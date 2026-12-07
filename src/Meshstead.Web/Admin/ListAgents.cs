@@ -24,7 +24,9 @@ public static class ListAgentsEndpoint
             : await RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
         return agents
             .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
-            .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds], [.. a.KnowledgeCollectionIds]) : new AgentView(a.Id, a.DisplayName))
+            .Select(a => admin
+                ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds], [.. a.KnowledgeCollectionIds], a.MemoryScope, a.ExcludePrivateChatsFromSharedMemory)
+                : new AgentView(a.Id, a.DisplayName, MemoryScope: a.MemoryScope, ExcludePrivateChatsFromSharedMemory: a.MemoryScope == AgentMemoryScope.Shared ? a.ExcludePrivateChatsFromSharedMemory : null))
             .ToList();
     }
 }

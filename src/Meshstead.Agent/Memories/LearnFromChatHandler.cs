@@ -207,9 +207,12 @@ public sealed record MemoryLearnCase(
     IReadOnlySet<PersonId> RoomPeopleNow)
 {
     public string Home =>
-        Room.Kind == RoomKind.Private
-            ? Scope.Person(new PersonId(Room.People[0])).ToString()
-            : Scope.Room(new RoomId(Room.Id)).ToString();
+        AgentMemoryAccess.ShouldWriteShared(Agent, Room.Kind == RoomKind.Private)
+        && AgentMemoryAccess.UsableForAudience(RoomPeopleNow, Agent, Org)
+            ? Scope.Agent(new AgentId(Agent.Id)).ToString()
+            : Room.Kind == RoomKind.Private
+                ? Scope.Person(new PersonId(Room.People[0])).ToString()
+                : Scope.Room(new RoomId(Room.Id)).ToString();
 
     public static async Task<MemoryLearnCase?> LoadAsync(IQuerySession q, IOrgSnapshotSource snapshots, Guid threadId, string agentName, CancellationToken ct)
     {

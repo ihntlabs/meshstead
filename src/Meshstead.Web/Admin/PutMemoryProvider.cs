@@ -19,7 +19,8 @@ public sealed record PutMemoryBankMapping(
     Guid TargetId,
     string? AgentId,
     string BankId,
-    bool ReadOnly = true);
+    bool ReadOnly = true,
+    bool ExcludePrivateWrites = false);
 
 public sealed record PutMemoryProvider(
     string ProviderKind,
@@ -37,9 +38,11 @@ public sealed record PutMemoryProvider(
 }
 
 public sealed record PutMemoryProviderLoaded(
+    Guid OrgId,
     ExternalMemoryConfig? Existing,
     IReadOnlySet<Guid> PersonIds,
     IReadOnlySet<Guid> RoomIds,
+    IReadOnlySet<Guid> GroupIds,
     IReadOnlySet<string> AgentIds);
 
 public static class PutMemoryProviderEndpoint
@@ -53,7 +56,7 @@ public static class PutMemoryProviderEndpoint
     public static readonly string ShortKey = $"An API key is at least {SecretForms.MinLength} characters.";
     public const string KeyCharacters = "An API key holds only printable characters with no spaces.";
     public static readonly string TooManyMappings = $"At most {ExternalMemoryConfig.MaxBankMappings} bank mappings may be configured.";
-    public const string InvalidMappingTargetKind = "Bank mapping targetKind must be 'private' or 'room'.";
+    public const string InvalidMappingTargetKind = "Bank mapping targetKind must be 'private', 'room', 'org', or 'group'.";
     public const string InvalidMappingTarget = "Bank mapping target was not found in this organization.";
     public const string InvalidMappingAgent = "Bank mapping agent was not found in this organization.";
     public const string InvalidMappingBankId = "Bank ID must be 1 to 128 characters and use only letters, digits, '.', '_', ':', or '-'.";
@@ -65,13 +68,16 @@ public static class PutMemoryProviderEndpoint
         var existingRead = batch.Load<ExternalMemoryConfig>(caller.OrgId);
         var peopleRead = batch.Query<Person>().Where(p => p.OrgId == caller.OrgId).Select(p => p.Id).ToList();
         var roomsRead = batch.Query<Room>().Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null).Select(r => r.Id).ToList();
+        var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == caller.OrgId).Select(g => g.Id).ToList();
         var agentsRead = batch.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId).Select(a => a.Id).ToList();
         await batch.Execute(ct);
 
         return new PutMemoryProviderLoaded(
+            caller.OrgId,
             await existingRead,
             (await peopleRead).ToHashSet(),
             (await roomsRead).ToHashSet(),
+            (await groupsRead).ToHashSet(),
             (await agentsRead).ToHashSet(StringComparer.OrdinalIgnoreCase));
     }
 
@@ -142,6 +148,7 @@ public static class PutMemoryProviderEndpoint
                 AgentId = string.IsNullOrWhiteSpace(m.AgentId) ? null : m.AgentId.Trim(),
                 BankId = m.BankId.Trim(),
                 ReadOnly = m.ReadOnly,
+                ExcludePrivateWrites = m.ExcludePrivateWrites,
             }).ToList();
         }
 
@@ -171,12 +178,17 @@ public static class PutMemoryProviderEndpoint
         foreach (var m in mappings)
         {
             var kind = m.TargetKind?.Trim().ToLowerInvariant();
-            if (kind is not ("private" or "room"))
+            if (kind is not ("private" or "room" or "org" or "group"))
                 return InvalidMappingTargetKind;
 
-            var targetExists = kind == "private"
-                ? loaded.PersonIds.Contains(m.TargetId)
-                : loaded.RoomIds.Contains(m.TargetId);
+            var targetExists = kind switch
+            {
+                "private" => loaded.PersonIds.Contains(m.TargetId),
+                "room" => loaded.RoomIds.Contains(m.TargetId),
+                "group" => loaded.GroupIds.Contains(m.TargetId),
+                "org" => m.TargetId == loaded.OrgId,
+                _ => false,
+            };
             if (m.TargetId == Guid.Empty || !targetExists)
                 return InvalidMappingTarget;
 

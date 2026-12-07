@@ -24,7 +24,8 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
-    List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null);
+    List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
+    AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -88,6 +89,9 @@ public static class UpdateAgentEndpoint
             ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
                 ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
                 : null)
+            ?? (cmd.MemoryScope is { } ms && !Enum.IsDefined(ms)
+                ? Refusals.BadRequest("MemoryScope must be Conversation or Shared.")
+                : null)
             ?? (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, agent.OrgId, groupIds, ct) is { } groupProblem
                 ? Refusals.BadRequest(groupProblem)
                 : null)
@@ -144,6 +148,8 @@ public static class UpdateAgentEndpoint
         if (cmd.TtsVoice is not null) agent.TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim();
         if (cmd.SkillReview is { } review) agent.SkillReviewOff = !review;
         if (cmd.Learns is { } learns) agent.MemoryLearningOff = !learns;
+        if (cmd.MemoryScope is { } memoryScope) agent.MemoryScope = memoryScope;
+        if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;

@@ -3,6 +3,13 @@ using Meshstead.Tools;
 
 namespace Meshstead.Agents;
 
+/// <summary>How an agent scopes memories it saves or learns.</summary>
+public enum AgentMemoryScope
+{
+    Conversation = 0,
+    Shared = 1,
+}
+
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
 public sealed class AgentDefinition
 {
@@ -66,6 +73,12 @@ public sealed class AgentDefinition
     /// Knowledge collection ids that this agent is explicitly linked to (in addition to org-wide or group-scoped visibility).
     /// </summary>
     public List<Guid> KnowledgeCollectionIds { get; set; } = [];
+
+    /// <summary>Whether memories saved or learned by this agent are scoped to the conversation or shared across everyone who can use the agent.</summary>
+    public AgentMemoryScope MemoryScope { get; set; } = AgentMemoryScope.Conversation;
+
+    /// <summary>When <see cref="MemoryScope"/> is <see cref="AgentMemoryScope.Shared"/>, keeps private 1:1 chats from writing into the agent's shared memory.</summary>
+    public bool ExcludePrivateChatsFromSharedMemory { get; set; }
 
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]

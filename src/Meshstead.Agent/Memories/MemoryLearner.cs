@@ -314,6 +314,12 @@ public sealed class MemoryLearner(
     {
         var committed = false;
         var syncedRows = new List<LearnedMemory>();
+        var syncedIsPrivate = found.Room.Kind == RoomKind.Private;
+        Guid? syncedPersonId = syncedIsPrivate ? found.Room.People[0] : null;
+        Guid? syncedRoomId = found.Room.Id;
+        var syncedSharedAgent = found.Agent.MemoryScope == AgentMemoryScope.Shared;
+        var syncedExcludePrivate = found.Agent.ExcludePrivateChatsFromSharedMemory;
+        IReadOnlyCollection<Guid> syncedAudienceGroups = [.. ExternalMemoryBankResolver.CommonGroupIds(found.RoomPeopleNow, found.Org)];
         try
         {
             await CommitRetry.RunAsync(async () =>
@@ -399,7 +405,7 @@ public sealed class MemoryLearner(
                     }, fact.Replaces));
                 }
 
-                var usable = await learned.UsableAsync(fresh.RoomPeopleNow, fresh.Org, [.. candidates.Select(c => c.Row)], ct);
+                var usable = await learned.UsableAsync(fresh.RoomPeopleNow, fresh.Org, [.. candidates.Select(c => c.Row)], ct, fresh.Agent);
                 var usableIds = usable.Select(m => m.Id).ToHashSet();
                 var shownMap = reloadedShown.ToDictionary(m => m.Id);
 
@@ -425,6 +431,12 @@ public sealed class MemoryLearner(
                 committed = true;
 
                 syncedRows = keptRows;
+                syncedIsPrivate = fresh.Room.Kind == RoomKind.Private;
+                syncedPersonId = syncedIsPrivate ? fresh.Room.People[0] : null;
+                syncedRoomId = fresh.Room.Id;
+                syncedSharedAgent = fresh.Agent.MemoryScope == AgentMemoryScope.Shared;
+                syncedExcludePrivate = fresh.Agent.ExcludePrivateChatsFromSharedMemory;
+                syncedAudienceGroups = [.. ExternalMemoryBankResolver.CommonGroupIds(fresh.RoomPeopleNow, fresh.Org)];
             }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -452,7 +464,6 @@ public sealed class MemoryLearner(
                             _ => null
                         };
                         if (scopeKey is null) continue;
-                        var parsedScopeId = Guid.TryParse(memScope.Id, out var g) ? g : (Guid?)null;
                         await bus.PublishAsync(new SyncExternalMemory(
                             row.OrgId,
                             scopeKey,
@@ -460,9 +471,12 @@ public sealed class MemoryLearner(
                             found.Agent.Id,
                             row.ThreadId,
                             row.At,
-                            PersonId: memScope.Kind == ScopeKind.Person ? parsedScopeId : null,
-                            RoomId: memScope.Kind == ScopeKind.Room ? parsedScopeId : null,
-                            IsPrivateChat: memScope.Kind == ScopeKind.Person));
+                            PersonId: syncedPersonId,
+                            RoomId: syncedRoomId,
+                            IsPrivateChat: syncedIsPrivate,
+                            SharedAgentMemory: syncedSharedAgent,
+                            ExcludePrivateWritesFromShared: syncedExcludePrivate,
+                            AudienceGroupIds: syncedAudienceGroups));
                     }
                 }
             }
