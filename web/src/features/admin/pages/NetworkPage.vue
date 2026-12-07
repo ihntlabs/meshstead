@@ -171,9 +171,9 @@ const error = computed(() => {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form class="flex flex-col gap-3" @submit.prevent="add.mutate()">
+        <form class="flex flex-col gap-4" @submit.prevent="add.mutate()">
           <p v-if="addError" data-add-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">{{ addError }}</p>
-          <div class="grid gap-3 sm:grid-cols-[1fr_10rem]">
+          <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9.5rem] items-start">
             <div class="flex flex-col gap-1.5">
               <Label for="network-endpoints">Addresses</Label>
               <Textarea
@@ -187,78 +187,83 @@ const error = computed(() => {
               />
             </div>
             <div class="flex flex-col gap-1.5">
-              <Label for="network-default-port">Default port (optional)</Label>
+              <Label for="network-default-port">Default port</Label>
               <Input
                 id="network-default-port"
                 v-model="defaultPortText"
                 data-network-default-port
                 inputmode="numeric"
                 placeholder="22"
-                class="font-mono"
-                :disabled="add.isPending.value"
-              />
-            </div>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div class="flex flex-col gap-1.5">
-              <Label for="network-alias">SSH alias (optional, single host)</Label>
-              <Input
-                id="network-alias"
-                v-model="aliasText"
-                data-network-alias
-                placeholder="pve1"
                 class="font-mono text-sm"
                 :disabled="add.isPending.value"
               />
             </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for="network-ssh-user">SSH user (optional)</Label>
-              <Input
-                id="network-ssh-user"
-                v-model="sshUserText"
-                data-network-ssh-user
-                placeholder="root"
-                class="font-mono text-sm"
-                :disabled="add.isPending.value"
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for="network-ssh-key">Default SSH key (optional)</Label>
-              <Select v-model="sshKeyText" :disabled="add.isPending.value">
-                <SelectTrigger id="network-ssh-key" data-network-ssh-key class="w-full font-mono text-sm">
-                  <SelectValue placeholder="None (pick per command)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem :value="NO_SSH_KEY">None (pick per command)</SelectItem>
-                  <SelectItem v-for="k in sshKeySuggestions" :key="k.name" :value="k.name" class="font-mono text-sm">
-                    {{ k.name }}{{ k.username ? ` (${k.username})` : '' }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for="network-notes">Notes (optional)</Label>
-              <Input
-                id="network-notes"
-                v-model="notesText"
-                data-network-notes
-                placeholder="Proxmox hypervisor"
-                class="text-sm"
-                :disabled="add.isPending.value"
-              />
+          </div>
+
+          <div class="flex flex-col gap-3 border-t border-border/60 pt-4">
+            <p class="text-xs font-medium text-muted-foreground">Optional SSH &amp; host details</p>
+            <div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+              <div class="flex flex-col gap-1.5">
+                <Label for="network-alias">SSH alias</Label>
+                <Input
+                  id="network-alias"
+                  v-model="aliasText"
+                  data-network-alias
+                  placeholder="pve1 (single host)"
+                  class="font-mono text-sm"
+                  :disabled="add.isPending.value"
+                />
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <Label for="network-ssh-user">SSH user</Label>
+                <Input
+                  id="network-ssh-user"
+                  v-model="sshUserText"
+                  data-network-ssh-user
+                  placeholder="root"
+                  class="font-mono text-sm"
+                  :disabled="add.isPending.value"
+                />
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <Label for="network-ssh-key">Default SSH key</Label>
+                <Select v-model="sshKeyText" :disabled="add.isPending.value">
+                  <SelectTrigger id="network-ssh-key" data-network-ssh-key class="w-full font-mono text-sm">
+                    <SelectValue placeholder="None" class="truncate" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem :value="NO_SSH_KEY">None</SelectItem>
+                    <SelectItem v-for="k in sshKeySuggestions" :key="k.name" :value="k.name" class="font-mono text-sm">
+                      {{ k.name }}{{ k.username ? ` (${k.username})` : '' }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <Label for="network-notes">Notes</Label>
+                <Input
+                  id="network-notes"
+                  v-model="notesText"
+                  data-network-notes
+                  placeholder="Proxmox hypervisor"
+                  class="text-sm"
+                  :disabled="add.isPending.value"
+                />
+              </div>
             </div>
           </div>
-          <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-            <input
-              v-model="allowSelfHost"
-              type="checkbox"
-              data-network-allow-self-host
-              class="size-4 rounded border-input accent-primary"
-              :disabled="add.isPending.value"
-            />
-            <span>Allow connections to this Meshstead server (self-host opt-in)</span>
-          </label>
-          <div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <input
+                v-model="allowSelfHost"
+                type="checkbox"
+                data-network-allow-self-host
+                class="size-4 rounded border-input accent-primary"
+                :disabled="add.isPending.value"
+              />
+              <span>Allow connections to this server</span>
+            </label>
             <Button type="submit" data-network-add :disabled="add.isPending.value || !endpointsText.trim()">
               {{ add.isPending.value ? 'Allowing…' : 'Allow addresses' }}
             </Button>
@@ -293,7 +298,7 @@ const error = computed(() => {
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id" :data-entry="row.id" class="border-b transition-colors hover:bg-muted/40">
-            <td class="px-4 py-2.5 whitespace-nowrap">
+            <td class="min-w-0 px-4 py-2.5">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span data-address class="font-mono font-semibold">{{ address(row) }}</span>
                 <Badge v-if="row.alias" variant="secondary" class="font-mono text-xs">{{ row.alias }}</Badge>
@@ -330,22 +335,24 @@ const error = computed(() => {
           <p v-if="saveEdit.error.value" role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
             {{ saveEdit.error.value instanceof ApiError ? saveEdit.error.value.message : 'Could not update host.' }}
           </p>
-          <div class="flex flex-col gap-1.5">
-            <Label for="edit-network-alias">SSH alias</Label>
-            <Input id="edit-network-alias" v-model="editAlias" placeholder="pve1" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <Label for="edit-network-ssh-user">SSH user</Label>
-            <Input id="edit-network-ssh-user" v-model="editSshUser" placeholder="root" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="flex flex-col gap-1.5">
+              <Label for="edit-network-alias">SSH alias</Label>
+              <Input id="edit-network-alias" v-model="editAlias" placeholder="pve1" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="edit-network-ssh-user">SSH user</Label>
+              <Input id="edit-network-ssh-user" v-model="editSshUser" placeholder="root" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+            </div>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="edit-network-ssh-key">Default SSH key</Label>
             <Select v-model="editSshKey" :disabled="saveEdit.isPending.value">
               <SelectTrigger id="edit-network-ssh-key" data-edit-ssh-key class="w-full font-mono text-sm">
-                <SelectValue placeholder="None (pick per command)" />
+                <SelectValue placeholder="None" class="truncate" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem :value="NO_SSH_KEY">None (pick per command)</SelectItem>
+                <SelectItem :value="NO_SSH_KEY">None</SelectItem>
                 <SelectItem v-for="k in editSshKeyOptions" :key="k.name" :value="k.name" class="font-mono text-sm">
                   {{ k.name }}{{ k.username ? ` (${k.username})` : '' }}
                 </SelectItem>
