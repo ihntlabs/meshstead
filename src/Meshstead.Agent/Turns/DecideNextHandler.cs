@@ -497,6 +497,15 @@ public static class DecideNextHandler
                 ? Math.Max(0, maxAgentHops - record.AgentHop)
                 : null;
 
+            IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection> knowledgeCollections = [];
+            if (Meshstead.Knowledge.KnowledgeTools.HasAnyReadTool(agent.Tools))
+            {
+                await using var kq = store.QuerySession();
+                var kOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
+                knowledgeCollections = await new Meshstead.Knowledge.KnowledgeStore(kq)
+                    .UsableCollectionsForTurnAsync(ctx, agent.KnowledgeCollectionIds, kOrg, timeout.Token);
+            }
+
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
@@ -514,7 +523,8 @@ public static class DecideNextHandler
                     workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments,
                     mailCalAccounts: offered.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar) ? mailCal.Accounts : null,
                     steeringNotes: record.SteeringNotes,
-                    remainingAgentHops: remainingAgentHops);
+                    remainingAgentHops: remainingAgentHops,
+                    knowledgeCollections: knowledgeCollections);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
