@@ -52,6 +52,7 @@ public static class ToolsServices
     public static IServiceCollection AddMeshsteadTools(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton<ToolSettings>();
+        services.TryAddSingleton<IAgentProviderCatalog, NoAgentProviderCatalog>();
         services.AddSingleton(sp => new ToolRegistry(sp.GetServices<ITool>()));
         services.AddSingleton<IToolCatalog>(sp => sp.GetRequiredService<ToolRegistry>());
         services.AddSingleton<IPluginCatalog>(sp => new PluginCatalog(
