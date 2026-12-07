@@ -3,9 +3,7 @@ using System.Text.RegularExpressions;
 namespace Meshstead.Web;
 
 /// <summary>
-/// Names that live in the database and so outlast a rename of the product. An install created under an older
-/// name keeps its data by setting these back to the old values (README, "Upgrading an install that was called
-/// Porchlight"). New installs use the defaults.
+/// Database schema configuration for Meshstead. New installs use the default schema.
 /// </summary>
 public static partial class DatabaseSettings
 {

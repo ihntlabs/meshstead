@@ -2,9 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 68 (`c91048c2`, PR #287 — Active-channel exclusive delivery routing suppressing duplicate Web Push & cross-channel pings during active Discord/Telegram chats; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-82c286e2.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#287 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul, Discord Channel, Active-Channel Delivery).
-- **Merged on `dev` (pending APPSVR2 Deploy 69):** PRs #288–#294 — Product README & Docs, `agentskills.io` Skill Packs (PR #289), OpenAI `/v1/*` API & Personal API Keys (PR #290), Pluggable External Memory Provider (PR #291), Voice TTS/STT + `/v1/audio/*` + Channel Voice Notes (PR #292), OIDC/SSO Sign-In (PR #293), First-Class Slack Channel Adapter (PR #294).
+- **Released on `dev`:** Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul, Discord Channel, Active-Channel Delivery).
+- **Phase 5 (Merged on `dev`):** Product README & Docs, `agentskills.io` Skill Packs (PR #289), OpenAI `/v1/*` API & Personal API Keys (PR #290), Pluggable External Memory Provider (PR #291), Voice TTS/STT + `/v1/audio/*` + Channel Voice Notes (PR #292), OIDC/SSO Sign-In (PR #293), First-Class Slack Channel Adapter (PR #294).
 
 ## Product Direction & Architectural Principles
 
@@ -33,7 +32,7 @@ If a security or isolation feature makes the personal/small-team happy path mate
 - Automatic background `MemoryLearner` + People Cards, `SkillReviewer`, and room-scoped `session_search`.
 - Web Push PWA + Telegram UX (topics, streaming drafts, per-agent bots), per-turn workspace checkpoints, and isolated-origin live workspace preview.
 
-### Freeze *(Working on APPSVR2 — Maintenance / Bug Fixes Only)*
+### Freeze *(Maintenance / Bug Fixes Only)*
 - **Cloud Hypervisor microVM engine** (`Meshstead.Sandbox.MicroVm`, `Meshstead.GuestAgent`, `deploy/vm/*`) — keep as the finished Hardened KVM tier; no more speculative `SandboxProtocol` or `GuestWire` expansion.
 - **Host egress relay & 3-tier allow-list** (`Meshstead.Tools/Egress`), **Git Smart-HTTP credential broker** (`Meshstead.Tools/Git`), and **Sealed Secrets per-command injection** (`Meshstead.Tools/Secrets`).
 - **Deferred / dropped security experiments:** no zero-trust plain-HTTP header-injection proxy, no additional taint/provenance layers, and no expanding custom CLI wrapper shims.
@@ -73,7 +72,7 @@ If a security or isolation feature makes the personal/small-team happy path mate
 ## Completed History
 
 - **Cleanup Phases 1–2 (PRs #250–#258):** Dropped the legacy rootless-Podman container backend and pruned stale handoff docs; simplified visibility to `Scope` + `StepWithholding` (removing tag rules, taint, `ReadPrivate`/`TurnOutputs`, `SkillSpecifics`, `MemoryReach`/`Basic`/`KnownTo`, and `SharedWith`/`VisibilityPreset`); added per-agent room workspaces (`r-{room}-{agent}`); audited Wolverine/Marten persistence.
-- **Completed Capabilities (PRs #247, #259–#277, live on APPSVR2):**
+- **Completed Capabilities (PRs #247, #259–#277):**
   - Provider fallback chain (PR #247).
   - Core Delivery + Web Push PWA (PR #259), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + topics + `sendMessageDraft` streaming + per-agent bots (PR #261), Settings/Admin Channels UI & layout (PRs #262–#264), and job/chat `yolo` mode (`8d60f35f`).
   - Live workspace web preview (`26796ee9`), `session_search` (`d825b5d5`), and Home Assistant plugin + service connections UI (PR #265).

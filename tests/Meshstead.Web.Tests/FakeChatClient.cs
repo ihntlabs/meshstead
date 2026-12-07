@@ -43,7 +43,7 @@ public sealed class FakeChatClient : IChatClient
 
     /// <summary>
     /// When set, a call whose messages hold an assistant tool call this fake never answered with is refused (<see cref="ForeignCallRefusal"/>),
-    /// as DeepSeek's thinking mode refused one on APPSVR2 (2026-11-17): the calls it made itself came back without their reasoning and were
+    /// as DeepSeek's thinking mode refused one in production (2026-11-17): the calls it made itself came back without their reasoning and were
     /// taken, across many steps and turns, and the one no model made (a gated job's job_check_1) was not. Recorded before it is refused, as a
     /// real request reaches the provider. Off by default; <see cref="Reset"/> turns it off.
     /// </summary>

@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (.NET)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Build solution
+        run: dotnet build Meshstead.slnx --configuration Release
+
+      - name: Run Meshstead.Core.Tests
+        run: dotnet test --project tests/Meshstead.Core.Tests/Meshstead.Core.Tests.csproj --configuration Release --no-build
+
+      - name: Run Meshstead.Sandbox.Tests
+        run: dotnet test --project tests/Meshstead.Sandbox.Tests/Meshstead.Sandbox.Tests.csproj --configuration Release --no-build
+
+  frontend:
+    name: Frontend (Vue)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm -C web install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm -C web exec vue-tsc --noEmit
+
+      - name: Run Vitest
+        run: pnpm -C web exec vitest run
+
+      - name: Build
+        run: pnpm -C web build
