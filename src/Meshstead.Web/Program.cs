@@ -206,6 +206,15 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<Meshstead.Voice.EdgeTtsClient>();
 builder.Services.AddSingleton<Meshstead.Voice.IVoiceClient, Meshstead.Voice.CompositeVoiceClient>();
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Voice.VoiceKeySecret>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Gifs.GifKeySecret>();
+builder.Services.AddHttpClient(Meshstead.Web.Chat.KlipyClient.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<Meshstead.Web.Chat.IKlipyClient, Meshstead.Web.Chat.KlipyClient>();
 builder.Services.AddSingleton<Meshstead.Web.Voice.VoiceService>();
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();
@@ -451,6 +460,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<SearchSetting>();
         // The org's image generation setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
+        // The org's KLIPY GIF setting: one per org, loaded by the org's id.
+        opts.Schema.For<Meshstead.Gifs.GifSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.
         opts.Schema.For<Meshstead.Voice.VoiceSettings>();
         // The org's runtime embeddings configuration: one per org, loaded by org id.

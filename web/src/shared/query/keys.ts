@@ -90,6 +90,12 @@ export const keys = {
     /** Every search query. */
     root: () => ['search'] as const,
   },
+  gifs: {
+    /** The org's KLIPY GIF setting, for the Capabilities page's card. */
+    setting: () => ['gifs', 'setting'] as const,
+    /** Every GIF admin query. */
+    root: () => ['gifs'] as const,
+  },
   imageGen: {
     /** The org's image generation setting, for the Providers page's card. */
     setting: () => ['image-gen', 'setting'] as const,

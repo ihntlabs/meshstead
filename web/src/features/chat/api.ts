@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -167,3 +167,17 @@ export const submitVaultRequest = (id: string, body: VaultSubmitPayload) =>
   api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/submit`, { method: 'POST', body })
 export const cancelVaultRequest = (id: string) =>
   api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+
+export const editMessage = (threadId: string, messageId: string, text: string) =>
+  api<{ messageId: string; text: string; editedAt: string | null }>(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}`, {
+    method: 'PUT',
+    body: { text },
+  })
+
+export const getGifStatus = () => api<GifStatus>('/api/gifs/status')
+
+export const getTrendingGifs = (page = 1, perPage = 24) =>
+  api<GifPage>(`/api/gifs/trending?page=${page}&perPage=${perPage}`)
+
+export const searchGifs = (q: string, page = 1, perPage = 24) =>
+  api<GifPage>(`/api/gifs/search?q=${encodeURIComponent(q)}&page=${page}&perPage=${perPage}`)

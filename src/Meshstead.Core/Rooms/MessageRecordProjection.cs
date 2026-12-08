@@ -1,5 +1,7 @@
 using JasperFx.Events;
+using Marten;
 using Marten.Events.Projections;
+using Marten.Patching;
 
 namespace Meshstead.Rooms;
 
@@ -30,6 +32,14 @@ public sealed partial class MessageRecordProjection : EventProjection
         ActsFor = e.Data.ActsFor,
         AgentHop = e.Data.AgentHop,
     };
+
+    /// <summary>Updates the stored message text and edit timestamp when an author edits their message.</summary>
+    public void Project(IEvent<MessageEdited> e, IDocumentOperations ops)
+    {
+        ops.Patch<MessageRecord>(e.Data.MessageId)
+            .Set(x => x.Text, e.Data.Text)
+            .Set(x => x.EditedAt, e.Data.EditedAt);
+    }
 
     /// <summary>
     /// The scope as <see cref="Meshstead.Scope.ToString"/> spells it when it parses (the reader's SQL

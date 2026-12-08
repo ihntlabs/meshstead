@@ -21,8 +21,10 @@ import type {
   Checkpoint,
   CheckpointsChangedEvent,
   ComposerAttachment,
+  GifStatus,
   Listening,
   ListeningChangedEvent,
+  MessageEditedEvent,
   MessageAlertEvent,
   MessageAttachment,
   NotificationLevel,
@@ -128,6 +130,8 @@ export const useChat = defineStore('chat', () => {
   let previewConfigLoaded = false
   const voiceStatus = ref<VoiceStatus>({ sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 })
   let voiceStatusLoaded = false
+  const gifStatus = ref<GifStatus>({ enabled: false })
+  let gifStatusLoaded = false
   const listeningByThread = ref<Record<string, Listening[]>>({})
   let alertNavigator: ((path: string) => void) | null = null
   function setAlertNavigator(fn: ((path: string) => void) | null) {
@@ -288,6 +292,23 @@ export const useChat = defineStore('chat', () => {
     addMessage(m)
     threads.value = threads.value.map((t) => (t.id === m.threadId ? { ...t, lastMessageAt: m.at, hasUnread: false } : t))
     void markThreadRead(m.threadId, m.at, m.messageId)
+  }
+
+  function onMessageEdited(e: MessageEditedEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    messages.value = messages.value.map((m) =>
+      m.messageId === e.messageId ? { ...m, text: e.text, editedAt: e.editedAt } : m,
+    )
+  }
+
+  async function editMessage(threadId: string, messageId: string, text: string) {
+    const res = await chatApi.editMessage(threadId, messageId, text)
+    if (threadId === currentThreadId.value) {
+      messages.value = messages.value.map((m) =>
+        m.messageId === res.messageId ? { ...m, text: res.text, editedAt: res.editedAt } : m,
+      )
+    }
+    return res
   }
 
   function onTurnStarted(e: TurnStartedEvent) {
@@ -809,6 +830,7 @@ export const useChat = defineStore('chat', () => {
     hub.value ??= createHub(
       {
         messagePosted: onMessagePosted as (p: never) => void,
+        messageEdited: onMessageEdited as (p: never) => void,
         turnStarted: onTurnStarted as (p: never) => void,
         turnSteered: onTurnSteered as (p: never) => void,
         turnDelta: onTurnDelta as (p: never) => void,
@@ -866,6 +888,7 @@ export const useChat = defineStore('chat', () => {
     }
     void loadPreviewConfig()
     void loadVoiceStatus()
+    void loadGifStatus()
   }
 
   async function loadPreviewConfig() {
@@ -883,6 +906,16 @@ export const useChat = defineStore('chat', () => {
     try {
       voiceStatus.value = await getVoiceStatus()
       voiceStatusLoaded = true
+    } catch {
+      // Keep disabled until a fetch succeeds.
+    }
+  }
+
+  async function loadGifStatus(force = false) {
+    if (gifStatusLoaded && !force) return
+    try {
+      gifStatus.value = await chatApi.getGifStatus()
+      gifStatusLoaded = true
     } catch {
       // Keep disabled until a fetch succeeds.
     }
@@ -1145,6 +1178,8 @@ export const useChat = defineStore('chat', () => {
     previewConfigLoaded = false
     voiceStatus.value = { sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 }
     voiceStatusLoaded = false
+    gifStatus.value = { enabled: false }
+    gifStatusLoaded = false
   }
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
@@ -1178,7 +1213,7 @@ export const useChat = defineStore('chat', () => {
     reset,
     rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
-    onMessagePosted, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onMessagePosted, onMessageEdited, editMessage, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, onMessageAlert, setAlertNavigator, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
@@ -1186,7 +1221,7 @@ export const useChat = defineStore('chat', () => {
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, loadGifStatus, gifStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
   }
 })
 

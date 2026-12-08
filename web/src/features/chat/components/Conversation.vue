@@ -244,6 +244,15 @@ function arrive(vnode: VNode) {
   if (live.value && vnode.el instanceof HTMLElement) vnode.el.dataset.arrive = ''
 }
 
+async function onEditMessage(messageId: string, text: string) {
+  if (!chat.currentThreadId) return
+  try {
+    await chat.editMessage(chat.currentThreadId, messageId, text)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Could not edit message.')
+  }
+}
+
 watch(
   () => [chat.timeline.length, chat.timeline.at(-1)?.kind === 'typing' ? (chat.timeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
   async (_, old) => {
@@ -308,11 +317,13 @@ watch(
                 :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
                 :grouped="row.continues"
                 :can-share="canShareFromPrivate"
+                :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
                 :reply-to-agent-name="replyToAgentName(row.item.message)"
                 :author-presence="row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined"
                 @share="(id) => (sharingMessageIds = [id])"
+                @edit="onEditMessage"
               />
               <ApprovalCard
                 v-else-if="row.item.kind === 'approval'"
@@ -440,6 +451,7 @@ watch(
           :stt-kind="voiceStatus?.sttKind ?? 'provider'"
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
+          :gifs-enabled="chat.gifStatus.enabled"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @toggle-voice-call="voiceCall.toggle()"
           @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"

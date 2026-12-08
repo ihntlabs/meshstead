@@ -140,3 +140,13 @@ public static class BroadcastTurnSteeredHandler
 {
     public static Task Handle(BroadcastTurnSteered m, HubTurnNotifier hub) => hub.TurnSteered(m);
 }
+
+/// <summary>Tells the thread's connections that a message was edited.</summary>
+[MessageIdentity("meshstead.message.edited.v1")]
+public sealed record BroadcastMessageEdited(Guid MessageId);
+
+public static class BroadcastMessageEditedHandler
+{
+    public static Task Handle(BroadcastMessageEdited m, [Entity("MessageId", Required = false)] MessageRecord? record, HubTurnNotifier hub) =>
+        record is null ? Task.CompletedTask : hub.MessageEdited(record);
+}

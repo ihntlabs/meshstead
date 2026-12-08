@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { FileText, Music, Share2, Square, Volume2 } from '@lucide/vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { FileText, Music, Pencil, Share2, Square, Volume2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { prepareSpokenText } from '@/features/voice/spokenText'
 import { synthesizeSpeech } from '@/features/voice/voiceApi'
@@ -12,6 +12,7 @@ import AgentTag from '@/shared/ui/AgentTag.vue'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
+import { Textarea } from '@/shared/ui/textarea'
 import { attachmentUrl } from '../api'
 import type { ChatMessage, MessageAttachment, PresenceStatus } from '../types'
 import ImageViewer from './ImageViewer.vue'
@@ -21,13 +22,38 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
-const emit = defineEmits<{ share: [messageId: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
-const html = computed(() => renderMarkdown(props.message.text, loadedImages.value, props.mentionNames))
+const html = computed(() =>
+  renderMarkdown(props.message.text, loadedImages.value, props.mentionNames, props.message.authorKind === 'Person'),
+)
+
+const editing = ref(false)
+const editText = ref('')
+const editBoxEl = ref<HTMLElement | null>(null)
+
+async function startEdit() {
+  editText.value = props.message.text
+  editing.value = true
+  await nextTick()
+  editBoxEl.value?.querySelector('textarea')?.focus()
+}
+
+function cancelEdit() {
+  editing.value = false
+  editText.value = ''
+}
+
+function saveEdit() {
+  const trimmed = editText.value.trim()
+  if (!trimmed) return
+  editing.value = false
+  if (trimmed !== props.message.text) emit('edit', props.message.messageId, trimmed)
+}
 const viewing = ref<{ src: string; alt: string; title?: string; label?: string; downloadUrl?: string } | null>(null)
 const viewerOpen = ref(false)
 
@@ -158,6 +184,7 @@ onBeforeUnmount(() => {
         </template>
         <span v-else class="sr-only">{{ message.authorName }}</span>
         <time class="text-xs text-muted-foreground tabular-nums" :datetime="message.at">{{ when }}</time>
+        <span v-if="message.editedAt" class="text-[11px] text-muted-foreground" data-edited>(edited)</span>
       </header>
       <time v-else class="sr-only" :datetime="message.at">{{ when }}</time>
       <div v-if="attachments.length" data-message-attachments :class="cn('flex flex-col gap-2', mine ? 'items-end' : 'items-start')">
@@ -202,8 +229,29 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <!-- Sanitized: markdown-it with html:false, then DOMPurify. -->
+      <div v-if="editing" ref="editBoxEl" class="w-full max-w-xl space-y-2 rounded-2xl border border-border bg-background/80 p-3">
+        <Textarea
+          v-model="editText"
+          rows="2"
+          class="min-h-16 resize-y text-sm"
+          aria-label="Edit message"
+          @keydown.enter.exact.prevent="saveEdit"
+          @keydown.escape.prevent="cancelEdit"
+        />
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
+          <div class="flex items-center gap-1.5">
+            <Button type="button" variant="ghost" size="sm" class="h-7 px-2.5 text-xs" @click="cancelEdit">
+              Cancel
+            </Button>
+            <Button type="button" size="sm" class="h-7 px-2.5 text-xs" :disabled="!editText.trim()" @click="saveEdit">
+              Save
+            </Button>
+          </div>
+        </div>
+      </div>
       <div
-        v-if="hasText || !attachments.length"
+        v-else-if="hasText || !attachments.length"
         :class="cn(
           'message-prose w-fit max-w-full rounded-2xl px-4 py-2.5',
           isAgent && 'bg-bubble-agent text-bubble-agent-foreground',
@@ -215,8 +263,13 @@ onBeforeUnmount(() => {
         @click="onProseClick"
         v-html="html"
       />
+      <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <div v-if="canShare || canListen" :class="cn('flex items-center gap-1 px-1 transition-opacity', (ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
+      <div v-if="!editing && (canEdit || canShare || canListen)" :class="cn('flex items-center gap-1 px-1 transition-opacity', (ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
+        <Button v-if="canEdit" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
+          <Pencil class="size-3" />
+          Edit
+        </Button>
         <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="toggleListen">
           <Spinner v-if="ttsLoading" class="size-3" />
           <Square v-else-if="ttsPlaying" class="size-3 fill-current" />

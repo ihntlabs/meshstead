@@ -1,0 +1,143 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderMarkdown } from '@/shared/lib/markdown'
+import GifPicker from '../components/GifPicker.vue'
+import MessageView from '../components/MessageView.vue'
+import { useChat } from '../store'
+import type { ChatMessage } from '../types'
+
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: () => ({
+    start: vi.fn().mockResolvedValue(undefined),
+    join: vi.fn().mockResolvedValue(undefined),
+    leave: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined),
+  }),
+}))
+
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn(), error: vi.fn(), success: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast: toastMock }))
+
+function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    messageId: 'm1',
+    threadId: 't1',
+    authorKind: 'Person',
+    authorId: 'p1',
+    authorName: 'Jeff',
+    text: 'Original message',
+    at: '2026-12-08T12:00:00Z',
+    turnId: null,
+    editedAt: null,
+    ...overrides,
+  }
+}
+
+describe('Message editing & KLIPY GIFs', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renderMarkdown auto-loads only HTTPS klipy.com GIFs when allowKlipyGifs is true', () => {
+    const klipyHtml = renderMarkdown('![Party](https://static.klipy.com/party.gif)', new Set(), [], true)
+    expect(klipyHtml).toContain('<img src="https://static.klipy.com/party.gif"')
+    expect(klipyHtml).not.toContain('data-load-image')
+
+    const nonKlipyHtml = renderMarkdown('![Evil](https://evil.example/evil.gif)', new Set(), [], true)
+    expect(nonKlipyHtml).toContain('data-load-image')
+    expect(nonKlipyHtml).not.toContain('<img')
+
+    const httpKlipyHtml = renderMarkdown('![Insecure](http://static.klipy.com/party.gif)', new Set(), [], true)
+    expect(httpKlipyHtml).not.toContain('<img')
+
+    const agentKlipyHtml = renderMarkdown('![Party](https://static.klipy.com/party.gif)', new Set(), [], false)
+    expect(agentKlipyHtml).toContain('data-load-image')
+    expect(agentKlipyHtml).not.toContain('<img')
+  })
+
+  it('MessageView supports inline editing and displays (edited) indicator', async () => {
+    const msg = makeMessage({ editedAt: '2026-12-08T12:05:00Z' })
+    const wrapper = mount(MessageView, {
+      props: { message: msg, mine: true, canEdit: true },
+    })
+
+    expect(wrapper.find('[data-edited]').text()).toBe('(edited)')
+    const editBtn = wrapper.find('[data-edit-message]')
+    expect(editBtn.exists()).toBe(true)
+
+    await editBtn.trigger('click')
+    const textarea = wrapper.find('textarea')
+    expect(textarea.exists()).toBe(true)
+    await textarea.setValue('Edited message')
+    await textarea.trigger('keydown', { key: 'Enter' })
+
+    expect(wrapper.emitted('edit')).toEqual([['m1', 'Edited message']])
+    expect(wrapper.find('textarea').exists()).toBe(false)
+
+    // Grouped messages also show (edited).
+    const grouped = mount(MessageView, {
+      props: { message: msg, mine: true, grouped: true, canEdit: false },
+    })
+    expect(grouped.find('[data-edited]').text()).toBe('(edited)')
+    expect(grouped.find('[data-edit-message]').exists()).toBe(false)
+  })
+
+  it('chat store onMessageEdited updates the message in place', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.messages = [makeMessage()]
+
+    chat.onMessageEdited({
+      messageId: 'm1',
+      threadId: 't1',
+      text: 'Updated via hub',
+      editedAt: '2026-12-08T12:10:00Z',
+    })
+
+    expect(chat.messages[0]?.text).toBe('Updated via hub')
+    expect(chat.messages[0]?.editedAt).toBe('2026-12-08T12:10:00Z')
+  })
+
+  it('GifPicker shows Powered by KLIPY, loads trending GIFs, and emits select on click', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/gifs/trending')) {
+        return new Response(JSON.stringify({
+          page: 1,
+          hasNext: false,
+          items: [
+            {
+              id: 'g1',
+              title: 'Wave',
+              url: 'https://static.klipy.com/wave.gif',
+              previewUrl: 'https://static.klipy.com/wave-sm.gif',
+              width: 300,
+              height: 200,
+              previewWidth: 150,
+              previewHeight: 100,
+            },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ page: 1, hasNext: false, items: [] }), { status: 200 })
+    }))
+
+    const wrapper = mount(GifPicker)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Powered by KLIPY')
+    const gifButton = wrapper.find('button[title="Wave"]')
+    expect(gifButton.exists()).toBe(true)
+    await gifButton.trigger('click')
+
+    expect(wrapper.emitted('select')?.[0]?.[0]).toMatchObject({
+      id: 'g1',
+      url: 'https://static.klipy.com/wave.gif',
+    })
+  })
+})

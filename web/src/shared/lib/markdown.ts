@@ -180,7 +180,18 @@ export function classifyImageSource(src: string): ImageSource {
   return url.origin === location.origin ? { kind: 'same' } : { kind: 'remote', host: url.host }
 }
 
-type RenderEnv = { loadedImages?: ReadonlySet<string> }
+type RenderEnv = { loadedImages?: ReadonlySet<string>; allowKlipyGifs?: boolean }
+
+export function isTrustedKlipyGif(src: string): boolean {
+  try {
+    const url = new URL(src)
+    if (url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    return host === 'klipy.com' || host.endsWith('.klipy.com')
+  } catch {
+    return false
+  }
+}
 
 // A remote image is a card until the reader taps "Tap to load": an <img> pointing elsewhere would be
 // fetched by itself, and its address can carry anything the agent was steered into writing there.
@@ -192,7 +203,7 @@ md.renderer.rules.image = (tokens, idx, _options, rawEnv) => {
   const esc = md.utils.escapeHtml
   const source = classifyImageSource(src)
   if (source.kind === 'refused') return esc(alt)
-  if (source.kind === 'same' || env.loadedImages?.has(src))
+  if (source.kind === 'same' || env.loadedImages?.has(src) || (env.allowKlipyGifs && isTrustedKlipyGif(src)))
     return `<button type="button" class="md-image" data-view-image data-src="${esc(src)}" data-alt="${esc(alt)}" aria-label="${esc(alt ? `View image: ${alt}` : 'View image')}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>`
   const from = source.host ? `Image from ${source.host}` : 'Message image'
   return (
@@ -206,6 +217,7 @@ md.renderer.rules.image = (tokens, idx, _options, rawEnv) => {
 
 // Set only for the duration of one sanitize call (it is synchronous): the images the reader has asked for.
 let allowedImages: ReadonlySet<string> = new Set()
+let allowKlipyInSanitize = false
 
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   // Belt and braces for links: whatever produced it, an <a> keeps an href only if it's https: or mailto:.
@@ -220,7 +232,8 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'IMG') {
     node.removeAttribute('srcset')
     const src = node.getAttribute('src') ?? ''
-    if (classifyImageSource(src).kind !== 'same' && !allowedImages.has(src)) node.removeAttribute('src')
+    if (classifyImageSource(src).kind !== 'same' && !allowedImages.has(src) && !(allowKlipyInSanitize && isTrustedKlipyGif(src)))
+      node.removeAttribute('src')
   }
 })
 
@@ -264,9 +277,11 @@ export function renderMarkdown(
   text: string,
   loadedImages: ReadonlySet<string> = new Set(),
   mentionNames: readonly string[] = [],
+  allowKlipyGifs = false,
 ): string {
-  const env: RenderEnv = { loadedImages }
+  const env: RenderEnv = { loadedImages, allowKlipyGifs }
   allowedImages = loadedImages
+  allowKlipyInSanitize = allowKlipyGifs
   try {
     const fragment = DOMPurify.sanitize(md.render(text, env), { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true })
     exposeInvisible(fragment)
@@ -276,5 +291,6 @@ export function renderMarkdown(
     return out.innerHTML
   } finally {
     allowedImages = new Set()
+    allowKlipyInSanitize = false
   }
 }
