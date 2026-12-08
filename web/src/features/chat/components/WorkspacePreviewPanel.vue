@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ExternalLink, Globe, RefreshCw, X } from '@lucide/vue'
+import { ExternalLink, Globe, RefreshCw, Square, X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
@@ -33,9 +33,9 @@ function writeSavedWidth(width: number | null) {
   }
 }
 
-const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null }>()
+const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null; stopping?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ close: []; openTab: [target: PreviewTarget] }>()
+const emit = defineEmits<{ close: []; openTab: [target: PreviewTarget]; stop: [] }>()
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
@@ -195,6 +195,9 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
         <h2 class="truncate font-serif text-base font-semibold tracking-[-0.01em]">{{ target?.title ?? 'Preview' }}</h2>
         <span v-if="target" class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">:{{ target.port }}{{ target.path !== '/' ? target.path : '' }}</span>
       </div>
+      <Button v-if="target" variant="ghost" size="icon" class="rounded-pill text-muted-foreground hover:text-destructive" :disabled="stopping" aria-label="Stop preview server" title="Stop preview server" data-preview-stop @click="emit('stop')">
+        <Square class="size-4 fill-current" />
+      </Button>
       <Button variant="ghost" size="icon" class="rounded-pill" aria-label="Refresh preview" data-preview-refresh @click="loadUrl">
         <RefreshCw class="size-4" />
       </Button>
@@ -232,6 +235,9 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
           <SheetTitle class="truncate font-serif text-base font-semibold">{{ target?.title ?? 'Preview' }}</SheetTitle>
           <span v-if="target" class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">:{{ target.port }}</span>
         </div>
+        <Button v-if="target" variant="ghost" size="icon" class="rounded-pill text-muted-foreground hover:text-destructive" :disabled="stopping" aria-label="Stop preview server" data-preview-stop @click="emit('stop')">
+          <Square class="size-4 fill-current" />
+        </Button>
         <Button variant="ghost" size="icon" class="rounded-pill" aria-label="Refresh preview" @click="loadUrl">
           <RefreshCw class="size-4" />
         </Button>

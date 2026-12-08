@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { clockTime } from '@/shared/lib/time'
 import { Button } from '@/shared/ui/button'
@@ -177,6 +178,23 @@ function handleOpenPort(port: number, newTab: boolean) {
   emit('openPreview', { reference: ref, port, path: '/', title: `Port ${port}` }, newTab)
 }
 
+const stoppingPreview = ref(false)
+async function handleStopPreview() {
+  const refVal = selectedRef.value
+  const roomId = chat.currentRoomId
+  if (!refVal || !roomId || stoppingPreview.value) return
+  stoppingPreview.value = true
+  try {
+    await chat.stopPreviewWorkspace({ roomId, threadId: props.threadId, reference: refVal })
+    toast.success('Preview stopped.')
+    await loadPorts()
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Could not stop preview.')
+  } finally {
+    stoppingPreview.value = false
+  }
+}
+
 function pick(ref: string) {
   if (ref === selectedRef.value) return
   generation++
@@ -276,11 +294,13 @@ const fileUrl = (path: string) =>
         :preview-enabled="chat.previewConfig.enabled"
         :ports="ports"
         :ports-failed="portsFailed"
+        :stopping-preview="stoppingPreview"
         @pick="pick"
         @activate="activate"
         @retry-workspaces="loadWorkspaces"
         @refresh-ports="loadPorts"
         @open-port="handleOpenPort"
+        @stop-preview="handleStopPreview"
       />
       <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
     </div>
@@ -308,11 +328,13 @@ const fileUrl = (path: string) =>
           :preview-enabled="chat.previewConfig.enabled"
           :ports="ports"
           :ports-failed="portsFailed"
+          :stopping-preview="stoppingPreview"
           @pick="pick"
           @activate="activate"
           @retry-workspaces="loadWorkspaces"
           @refresh-ports="loadPorts"
           @open-port="handleOpenPort"
+          @stop-preview="handleStopPreview"
         />
         <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
       </div>

@@ -128,6 +128,18 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
     }
 
     /// <summary>
+    /// Checks whether <paramref name="workspace"/> currently has a running machine capable of TCP tunnelling, without booting a
+    /// stopped machine and without updating its last-use timestamp (used for passive port inspection so polling never prevents idle sleep).
+    /// </summary>
+    public bool TryGetRunning(string workspace, out string id)
+    {
+        if (backend is ITcpTunnelBackend tcp && tcp.TryGetRunningId(workspace, out id))
+            return true;
+        id = "";
+        return false;
+    }
+
+    /// <summary>
     /// For a checkpoint. From the moment it is called it holds new commands out (so a stream of new commands cannot
     /// starve it), waits at most <paramref name="wait"/> for the commands already in flight, then runs
     /// <paramref name="work"/> with whether they had all ended. Commands held out start when it returns. Exclusives and

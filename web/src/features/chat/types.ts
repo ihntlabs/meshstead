@@ -162,6 +162,17 @@ export type PreviewPartData = { agent: string; port: number; path: string; title
 /** A clickable knowledge source citation part's data (`kind: 'knowledge-citation'`, `kindVersion: 1`). */
 export type KnowledgeCitationPartData = { collectionId: string; collectionSlug: string; collectionName: string; path: string; title: string; headingPath?: string | null }
 export type PreviewConfig = { enabled: boolean; wildcard: boolean }
+export type ActivePreview = {
+  id: string
+  roomId: string
+  roomName: string
+  threadId: string | null
+  threadTitle: string | null
+  agent: string | null
+  agentName: string | null
+  reference: string | null
+  ports: number[]
+}
 export type WorkspacePorts = { ports: number[]; running: boolean }
 export type OpenPreviewRequest = { reference?: string; agent?: string; port: number; path?: string }
 export type OpenPreviewResponse = { url: string; port: number; path: string }

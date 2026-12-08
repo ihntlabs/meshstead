@@ -9,6 +9,7 @@ import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import { getVoiceStatus, type VoiceStatus } from '@/features/voice/voiceApi'
 import type {
+  ActivePreview,
   AgentSummary,
   Approval,
   ApprovalDecidedForYouEvent,
@@ -133,6 +134,7 @@ export const useChat = defineStore('chat', () => {
   let voiceStatusLoaded = false
   const gifStatus = ref<GifStatus>({ enabled: false })
   let gifStatusLoaded = false
+  const activePreviews = ref<ActivePreview[]>([])
   const listeningByThread = ref<Record<string, Listening[]>>({})
   let alertNavigator: ((path: string) => void) | null = null
   function setAlertNavigator(fn: ((path: string) => void) | null) {
@@ -903,6 +905,7 @@ export const useChat = defineStore('chat', () => {
     void loadPreviewConfig()
     void loadVoiceStatus()
     void loadGifStatus()
+    void loadActivePreviews()
   }
 
   async function loadPreviewConfig() {
@@ -933,6 +936,35 @@ export const useChat = defineStore('chat', () => {
     } catch {
       // Keep disabled until a fetch succeeds.
     }
+  }
+
+  async function loadActivePreviews() {
+    try {
+      activePreviews.value = await chatApi.listActivePreviews()
+    } catch {
+      // Non-fatal background refresh.
+    }
+  }
+
+  async function stopPreviewWorkspace(target: { roomId: string; threadId?: string | null; reference?: string | null; agent?: string | null }) {
+    await chatApi.stopPreview(target)
+    await loadActivePreviews()
+  }
+
+  async function stopAllActivePreviews() {
+    const list = [...activePreviews.value]
+    await Promise.allSettled(
+      list.map((p) => chatApi.stopPreview({ roomId: p.roomId, threadId: p.threadId, reference: p.reference, agent: p.agent })),
+    )
+    await loadActivePreviews()
+  }
+
+  async function stopBackgroundProcess(threadId: string, processId: string) {
+    await chatApi.stopBackgroundProcess(threadId, processId)
+    if (threadId === currentThreadId.value) {
+      await reloadActivity(threadId)
+    }
+    void loadActivePreviews()
   }
 
   /** A directory read nobody waits for: a failure is dropped (the next event or reload corrects it), never an unhandled rejection. */
@@ -1194,6 +1226,7 @@ export const useChat = defineStore('chat', () => {
     voiceStatusLoaded = false
     gifStatus.value = { enabled: false }
     gifStatusLoaded = false
+    activePreviews.value = []
   }
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
@@ -1235,7 +1268,7 @@ export const useChat = defineStore('chat', () => {
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, loadGifStatus, gifStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, loadGifStatus, gifStatus, activePreviews, loadActivePreviews, stopPreviewWorkspace, stopAllActivePreviews, stopBackgroundProcess, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
   }
 })
 

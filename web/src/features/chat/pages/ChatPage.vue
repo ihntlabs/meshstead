@@ -146,6 +146,30 @@ function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
   screenOpen.value = false
 }
 
+const stoppingPreview = ref(false)
+async function stopCurrentPreview() {
+  const roomId = chat.currentRoomId
+  const target = previewTarget.value
+  if (!roomId || !target || stoppingPreview.value) return
+  stoppingPreview.value = true
+  try {
+    await chat.stopPreviewWorkspace({
+      roomId,
+      threadId: activeThreadId.value,
+      reference: target.reference,
+      agent: target.agent,
+    })
+    previewOpen.value = false
+    previewTarget.value = null
+    filesRefreshKey.value++
+    toast.success('Preview server stopped.')
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Could not stop preview server.')
+  } finally {
+    stoppingPreview.value = false
+  }
+}
+
 watch(
   () => chat.latestLiveScreen,
   (ev) => {
@@ -561,7 +585,9 @@ const subtitle = computed(() => {
         :thread-id="activeThreadId"
         :wide="wide"
         :target="previewTarget"
+        :stopping="stoppingPreview"
         @open-tab="openPreviewInNewTab"
+        @stop="stopCurrentPreview"
       />
       <AgentScreenPanel
         v-if="activeThreadId"

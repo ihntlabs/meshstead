@@ -275,6 +275,21 @@ async function onDeleteMessage(messageId: string) {
   }
 }
 
+const stoppingProcessId = ref<string | null>(null)
+async function onStopProcess(processId: string) {
+  const tid = chat.currentThreadId
+  if (!tid || stoppingProcessId.value) return
+  stoppingProcessId.value = processId
+  try {
+    await chat.stopBackgroundProcess(tid, processId)
+    toast.success('Process stopped.')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Could not stop process.')
+  } finally {
+    stoppingProcessId.value = null
+  }
+}
+
 watch(
   () => [chat.timeline.length, chat.timeline.at(-1)?.kind === 'typing' ? (chat.timeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
   async (_, old) => {
@@ -392,6 +407,8 @@ watch(
                 v-for="proc in chat.backgroundProcesses"
                 :key="proc.processId"
                 :process="proc"
+                :stopping="stoppingProcessId === proc.processId"
+                @stop="onStopProcess"
               />
             </div>
             <div v-if="chat.subagentRuns.length" class="flex flex-col gap-2">
