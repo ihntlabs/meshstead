@@ -2,10 +2,11 @@
 import { CornerDownLeft, Users } from '@lucide/vue'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
+import type { PresenceStatus } from '../types'
 import type { Starter } from '../lib/starters'
 
 /** An empty conversation is an invitation: who is here, and a few things worth asking. Picking one fills the composer; it doesn't send. */
-defineProps<{ roomName: string; shared?: boolean; direct?: boolean; agentNames: string[]; starters: Starter[] }>()
+defineProps<{ roomName: string; shared?: boolean; direct?: boolean; directPresence?: PresenceStatus; agentNames: string[]; starters: Starter[] }>()
 defineEmits<{ pick: [text: string] }>()
 </script>
 
@@ -14,7 +15,7 @@ defineEmits<{ pick: [text: string] }>()
     <EmptyHeader class="gap-2">
       <EmptyMedia>
         <span v-if="shared" class="grid size-14 place-items-center rounded-person bg-avatar-person text-avatar-person-foreground" aria-hidden="true"><Users class="size-6" /></span>
-        <SpeakerAvatar v-else-if="direct" :name="roomName" size="lg" />
+        <SpeakerAvatar v-else-if="direct" :name="roomName" size="lg" :presence="directPresence" />
         <SpeakerAvatar v-else :name="roomName" agent size="lg" />
       </EmptyMedia>
       <EmptyTitle class="font-serif text-2xl font-semibold tracking-[-0.01em] text-foreground">

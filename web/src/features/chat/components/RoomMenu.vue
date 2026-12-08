@@ -302,6 +302,7 @@ const mute = useMutation({
       v-if="asking === 'people'"
       :room="room"
       :people="peopleToPick"
+      :presence="chat.presence"
       :busy="changePeople.isPending.value"
       @save="(people) => changePeople.mutate(people)"
       @cancel="close"

@@ -82,6 +82,8 @@
   --avatar-agent: #f4cf74;
   --avatar-agent-foreground: #4a3511;
   --hearth: #e2a72e;
+  --presence-online: #22965a;
+  --presence-away: #d49428;
 
   /* A decision: calm, clearly set apart from the conversation */
   --notice: #f2effa;
@@ -155,6 +157,8 @@
     --avatar-agent: #6b5420;
     --avatar-agent-foreground: #fbe7b5;
     --hearth: #f2bd4c;
+    --presence-online: #45c97e;
+    --presence-away: #eab346;
 
     --notice: #25223a;
     --notice-border: #463f70;
@@ -243,6 +247,8 @@
   --avatar-agent: #f7b98c;
   --avatar-agent-foreground: #4f2412;
   --hearth: #e9703f;
+  --presence-online: #1e9670;
+  --presence-away: #d98236;
 
   /* A decision */
   --notice: #e4f2f0;
@@ -316,6 +322,8 @@
     --avatar-agent: #7a4526;
     --avatar-agent-foreground: #fde0cb;
     --hearth: #f58a5c;
+    --presence-online: #3dd19c;
+    --presence-away: #f2a057;
 
     --notice: #15302d;
     --notice-border: #2c5c56;
@@ -516,6 +524,33 @@
   }
   .ember-enter-active, .ember-leave-active { transition: scale var(--motion-base) var(--ease-nudge), opacity var(--motion-base) ease; }
   .ember-enter-from, .ember-leave-to { scale: 0; opacity: 0; }
+
+  /* Presence dot on a person's avatar (bottom-right corner, matching .ember). */
+  .presence-dot {
+    position: absolute;
+    right: -0.125rem;
+    bottom: -0.125rem;
+    width: 0.6875rem;
+    height: 0.6875rem;
+    border-radius: 50%;
+    outline: 2px solid var(--background);
+  }
+  .presence-dot[data-presence="online"] {
+    background: var(--presence-online);
+  }
+  .presence-dot[data-presence="away"] {
+    background: var(--presence-away);
+  }
+  .presence-dot-sm {
+    width: 0.5625rem;
+    height: 0.5625rem;
+  }
+  .presence-dot-lg {
+    right: 0;
+    bottom: 0;
+    width: 0.875rem;
+    height: 0.875rem;
+  }
 
   /* A native checkbox drawn from tokens: a comfortable box that fills with the main colour when ticked. */
   .check {

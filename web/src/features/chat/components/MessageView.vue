@@ -13,7 +13,7 @@ import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { attachmentUrl } from '../api'
-import type { ChatMessage, MessageAttachment } from '../types'
+import type { ChatMessage, MessageAttachment, PresenceStatus } from '../types'
 import ImageViewer from './ImageViewer.vue'
 
 /**
@@ -21,7 +21,7 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
 const emit = defineEmits<{ share: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
 <template>
   <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
     <template v-if="!mine">
-      <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
+      <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" :presence="!isAgent ? authorPresence : undefined" class="mt-0.5 max-sm:hidden" />
       <!-- A run keeps its column: later messages line up under the first one's bubble. -->
       <span v-else class="w-9 shrink-0 max-sm:hidden" aria-hidden="true" />
     </template>
@@ -149,7 +149,7 @@ onBeforeUnmount(() => {
           <span :data-scheduled="isJob ? '' : undefined" class="rounded-pill border px-2 text-xs leading-5 font-semibold text-muted-foreground">{{ message.authorName }}</span>
         </template>
         <template v-else-if="!mine">
-          <SpeakerAvatar :name="message.authorName" :agent="isAgent" size="sm" class="sm:hidden" />
+          <SpeakerAvatar :name="message.authorName" :agent="isAgent" :presence="!isAgent ? authorPresence : undefined" size="sm" class="sm:hidden" />
           <span class="font-semibold text-foreground">{{ message.authorName }}</span>
           <AgentTag v-if="isAgent" />
           <span v-if="isAgent && replyToAgentName !== undefined" data-agent-handoff class="rounded-pill border border-border/70 bg-muted/60 px-1.5 text-[0.6875rem] leading-[1.15rem] text-muted-foreground">

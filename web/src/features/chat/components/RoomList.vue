@@ -100,6 +100,10 @@ const sharedUnread = computed(() => totalUnread(sharedRooms.value))
 
 /** An agent is answering in the open conversation, which belongs to this room. */
 const working = (room: Room) => chat.answering && room.id === chat.currentRoomId
+/** The other person in a 1:1 direct room. */
+const directPeerId = (room: Room) => room.people.find((id) => id !== session.me?.personId)
+const directPresence = (room: Room) => chat.presenceOf(directPeerId(room))
+const presenceLabel = (status: 'online' | 'away' | 'offline') => (status === 'online' ? 'Online' : status === 'away' ? 'Away' : '')
 /** Who is in a shared room: people first, then its agents. */
 const members = (room: Room) => [...room.people.map(chat.personName), ...room.agents.map(chat.agentName)].join(', ')
 
@@ -191,8 +195,9 @@ const sectionHeaderClass =
             :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
             @click="emit('openRoom', room.id)"
           >
-            <SpeakerAvatar :name="room.name" />
+            <SpeakerAvatar :name="room.name" :presence="directPresence(room)" />
             <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
+            <span v-if="directPresence(room) !== 'offline'" class="sr-only">{{ presenceLabel(directPresence(room)) }}</span>
             <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
             <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
           </button>
@@ -219,8 +224,9 @@ const sectionHeaderClass =
             class="flex min-h-12 w-full items-center gap-3 rounded-xl border bg-card px-3.5 py-2 text-left font-semibold transition-colors hover:bg-muted/60"
             @click="startDirectMessage(person.id)"
           >
-            <SpeakerAvatar :name="person.displayName" />
+            <SpeakerAvatar :name="person.displayName" :presence="chat.presenceOf(person.id)" />
             <span class="min-w-0 flex-1 truncate">{{ person.displayName }}</span>
+            <span v-if="chat.presenceOf(person.id) !== 'offline'" class="text-xs font-normal text-muted-foreground">{{ presenceLabel(chat.presenceOf(person.id)) }}</span>
           </button>
           <p v-if="!filteredNewPeople.length" class="px-2 py-4 text-center text-sm text-muted-foreground">No matching members.</p>
         </div>

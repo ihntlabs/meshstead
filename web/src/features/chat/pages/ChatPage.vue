@@ -374,13 +374,23 @@ const title = computed(() => {
 })
 /** Who is here; while an agent answers, that takes its place. */
 const answeringNames = computed(() => [...new Set(chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.agentName] : [])))])
+const directPeerId = computed(() =>
+  chat.currentRoom?.kind === 'Direct' ? chat.currentRoom.people.find((id) => id !== session.me?.personId) : undefined,
+)
+const directPeerPresence = computed(() => chat.presenceOf(directPeerId.value))
 const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} responding`
   if (room.kind === 'Private') return 'Agent'
-  if (room.kind === 'Direct') return 'Direct message'
-  const people = room.openToOrg ? `Everyone in organization (${room.people.length})` : room.people.map(chat.personName).join(', ')
+  if (room.kind === 'Direct') {
+    if (directPeerPresence.value === 'online') return 'Online'
+    if (directPeerPresence.value === 'away') return 'Away'
+    return 'Direct message'
+  }
+  const basePeople = room.openToOrg ? `Everyone in organization (${room.people.length})` : room.people.map(chat.personName).join(', ')
+  const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
+  const people = onlineCount > 0 && basePeople ? `${basePeople} · ${onlineCount} online` : basePeople
   if (isMainStream.value) return people
   return people ? `${room.name} · ${people}` : room.name
 })
@@ -438,7 +448,7 @@ const subtitle = computed(() => {
           </Button>
           <template v-if="chat.currentRoom">
             <SpeakerAvatar v-if="chat.currentRoom.kind === 'Private'" :name="chat.currentRoom.name" agent :working="chat.answering" />
-            <SpeakerAvatar v-else-if="chat.currentRoom.kind === 'Direct'" :name="chat.currentRoom.name" :working="chat.answering" />
+            <SpeakerAvatar v-else-if="chat.currentRoom.kind === 'Direct'" :name="chat.currentRoom.name" :working="chat.answering" :presence="directPeerPresence" />
             <span v-else class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
               <Users class="size-[1.125rem]" />
               <Transition name="ember"><span v-if="chat.answering" class="ember" /></Transition>
