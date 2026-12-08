@@ -13,6 +13,8 @@ vi.mock('@/shared/realtime/hub', () => ({
     stop: vi.fn().mockResolvedValue(undefined),
   }),
 }))
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn(), error: vi.fn(), success: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast: toastMock }))
 import ChatMenu from '../components/ChatMenu.vue'
 import Composer from '../components/Composer.vue'
 import MessageView from '../components/MessageView.vue'
@@ -866,5 +868,92 @@ describe('P2P Chat & Notifications', () => {
     expect(tid).toBe('t-brand-new')
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/sh1/threads')).toBe(true)
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/threads/t-brand-new/messages')).toBe(true)
+  })
+
+  it('onMessageAlert updates cross-room unread state and triggers click-to-jump toast when notify is true', async () => {
+    toastMock.mockClear()
+    const dmRoom = makeRoom({ id: 'dm-wes', kind: 'Direct', name: 'Wes', people: ['p1', 'p2'], unreadCount: 0 })
+    const sharedRoom = makeRoom({ id: 'sh1', kind: 'Shared', name: 'Engineering', people: ['p1', 'p2'], unreadCount: 0 })
+    const calls = stubFetch({
+      'GET /api/rooms': { status: 200, body: [{ ...dmRoom, unreadCount: 1 }, sharedRoom] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+
+    const navSpy = vi.fn()
+    const chat = useChat()
+    chat.setAlertNavigator(navSpy)
+    chat.rooms = [dmRoom, sharedRoom]
+    chat.currentRoomId = 'sh1'
+    chat.currentThreadId = 't-sh-main'
+    chat.threads = [
+      makeThread({ id: 't-sh-main', title: 'Engineering', isMain: true, hasUnread: false }),
+      makeThread({ id: 't-sh-side', title: 'Side topic', isMain: false, hasUnread: false }),
+    ]
+
+    // 1. Alert for the currently open thread is ignored.
+    chat.onMessageAlert({
+      roomId: 'sh1',
+      threadId: 't-sh-main',
+      messageId: 'm0',
+      roomKind: 'Shared',
+      isMainThread: true,
+      authorKind: 'Person',
+      authorId: 'p2',
+      authorName: 'Wes',
+      title: 'Wes in Engineering',
+      preview: 'ignored',
+      at: '2026-12-08T12:00:00Z',
+      notify: true,
+    })
+    expect(toastMock).not.toHaveBeenCalled()
+
+    // 2. DM alert for another room bumps unreadCount, refreshes directory, and pops toast with Open action -> /rooms/dm-wes.
+    chat.onMessageAlert({
+      roomId: 'dm-wes',
+      threadId: 't-dm-wes',
+      messageId: 'm1',
+      roomKind: 'Direct',
+      isMainThread: true,
+      authorKind: 'Person',
+      authorId: 'p2',
+      authorName: 'Wes',
+      title: 'Wes',
+      preview: 'Hey, got a minute?',
+      at: '2026-12-08T12:01:00Z',
+      notify: true,
+    })
+    await settle()
+
+    expect(chat.rooms.find((r) => r.id === 'dm-wes')?.unreadCount).toBe(1)
+    expect(calls.some((c) => c.method === 'GET' && c.path === '/api/rooms')).toBe(true)
+    expect(toastMock).toHaveBeenCalledTimes(1)
+    const [toastTitle, toastOpts] = toastMock.mock.calls[0]!
+    expect(toastTitle).toBe('Wes')
+    expect(toastOpts.description).toBe('Hey, got a minute?')
+    toastOpts.action.onClick()
+    expect(navSpy).toHaveBeenCalledWith('/rooms/dm-wes')
+
+    // 3. Alert for another thread in the open room with notify: false marks hasUnread without toasting.
+    toastMock.mockClear()
+    chat.onMessageAlert({
+      roomId: 'sh1',
+      threadId: 't-sh-side',
+      messageId: 'm2',
+      roomKind: 'Shared',
+      isMainThread: false,
+      authorKind: 'Person',
+      authorId: 'p2',
+      authorName: 'Wes',
+      title: 'Wes in Engineering',
+      preview: 'muted update',
+      at: '2026-12-08T12:02:00Z',
+      notify: false,
+    })
+    await settle()
+
+    expect(chat.threads.find((t) => t.id === 't-sh-side')?.hasUnread).toBe(true)
+    expect(chat.threads.find((t) => t.id === 't-sh-side')?.lastMessageAt).toBe('2026-12-08T12:02:00Z')
+    expect(toastMock).not.toHaveBeenCalled()
   })
 })

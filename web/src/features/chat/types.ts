@@ -275,3 +275,17 @@ export type ThreadActivity = {
 
 export type ThreadActivityChangedEvent = { threadId: string }
 export type BoardChangedEvent = { boardId: string; cardId?: string | null; kind: string }
+export type MessageAlertEvent = {
+  roomId: string
+  threadId: string
+  messageId: string
+  roomKind: RoomKind
+  isMainThread: boolean
+  authorKind: AuthorKind
+  authorId: string
+  authorName: string
+  title: string
+  preview: string
+  at: string
+  notify: boolean
+}

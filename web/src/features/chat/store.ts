@@ -23,6 +23,7 @@ import type {
   ComposerAttachment,
   Listening,
   ListeningChangedEvent,
+  MessageAlertEvent,
   MessageAttachment,
   NotificationLevel,
   PersonSummary,
@@ -128,6 +129,10 @@ export const useChat = defineStore('chat', () => {
   const voiceStatus = ref<VoiceStatus>({ sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 })
   let voiceStatusLoaded = false
   const listeningByThread = ref<Record<string, Listening[]>>({})
+  let alertNavigator: ((path: string) => void) | null = null
+  function setAlertNavigator(fn: ((path: string) => void) | null) {
+    alertNavigator = fn
+  }
   // Listening expires on the clock, not on an event; re-check twice a minute.
   const now = ref(Date.now())
   setInterval(() => (now.value = Date.now()), 30_000)
@@ -231,6 +236,43 @@ export const useChat = defineStore('chat', () => {
     if (payload.status === 'online' || payload.status === 'away') next[payload.personId] = payload.status
     else delete next[payload.personId]
     presence.value = next
+  }
+
+  function onMessageAlert(e: MessageAlertEvent) {
+    if (e.threadId === currentThreadId.value) return
+
+    if (e.roomId === currentRoomId.value) {
+      if (threads.value.some((t) => t.id === e.threadId)) {
+        threadsSeq++
+        threads.value = threads.value.map((t) =>
+          t.id === e.threadId ? { ...t, hasUnread: true, lastMessageAt: e.at } : t,
+        )
+        const unreadThreads = threads.value.filter((t) => t.hasUnread).length
+        rooms.value = rooms.value.map((r) =>
+          r.id === e.roomId ? { ...r, unreadCount: Math.max(unreadThreads, r.unreadCount ?? 0, 1) } : r,
+        )
+      } else {
+        void refreshListening()
+        rooms.value = rooms.value.map((r) =>
+          r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+        )
+      }
+    } else if (rooms.value.some((r) => r.id === e.roomId)) {
+      rooms.value = rooms.value.map((r) =>
+        r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+      )
+    }
+
+    readDirectory()
+
+    if (e.notify && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+      const targetPath =
+        e.roomKind === 'Direct' || e.isMainThread ? `/rooms/${e.roomId}` : `/rooms/${e.roomId}/threads/${e.threadId}`
+      toast(e.title, {
+        description: e.preview || undefined,
+        action: alertNavigator ? { label: 'Open', onClick: () => alertNavigator!(targetPath) } : undefined,
+      })
+    }
   }
 
   function addMessage(m: ChatMessage) {
@@ -791,6 +833,7 @@ export const useChat = defineStore('chat', () => {
         roomDeleted: onRoomDeleted as (p: never) => void,
         presenceSnapshot: onPresenceSnapshot as (p: never) => void,
         presenceChanged: onPresenceChanged as (p: never) => void,
+        messageAlert: onMessageAlert as (p: never) => void,
       },
       () => void afterReconnect(),
       { queryClient },
@@ -1136,7 +1179,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, onMessageAlert, setAlertNavigator, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
