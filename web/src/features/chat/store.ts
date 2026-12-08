@@ -981,8 +981,10 @@ export const useChat = defineStore('chat', () => {
     try {
       const fallbackTitle = pendingAttachments?.[0]?.fileName || 'New conversation'
       const useMainStream = !options?.asNewThread && (currentRoom.value?.kind === 'Direct' || currentRoom.value?.kind === 'Shared')
-      const threadId = currentThreadId.value
-        ?? (useMainStream ? await ensureMainThread(currentRoomId.value!) : await startThread(text.trim() ? titleFrom(text) : fallbackTitle))
+      const threadId = options?.asNewThread
+        ? await startThread(text.trim() ? titleFrom(text) : fallbackTitle)
+        : (currentThreadId.value
+          ?? (useMainStream ? await ensureMainThread(currentRoomId.value!) : await startThread(text.trim() ? titleFrom(text) : fallbackTitle)))
       if (threadId !== currentThreadId.value) await openThread(threadId)
 
       const messageAttachments: MessageAttachment[] = []

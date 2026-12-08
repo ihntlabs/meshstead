@@ -690,4 +690,142 @@ describe('P2P Chat & Notifications', () => {
     expect(w.text()).toContain('Restored after hard refresh')
     w.unmount()
   })
+
+  it('navigating to /rooms/:roomId/new from a shared room main stream clears currentThreadId and back restores main stream', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+    const { getActivePinia } = await import('pinia')
+    const { createMemoryHistory, createRouter } = await import('vue-router')
+    const ChatPage = (await import('@/features/chat/pages/ChatPage.vue')).default
+
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      media: '',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+
+    const sharedRoom = makeRoom({ id: 'sh1', kind: 'Shared', name: 'Engineering', agents: ['bill'], people: ['p1'], mainThreadId: 't-sh-main' })
+    const now = '2026-04-12T10:00:00.000Z'
+    stubFetch({
+      'GET /api/rooms': { status: 200, body: [sharedRoom] },
+      'GET /api/people': { status: 200, body: [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }] },
+      'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
+      'GET /api/rooms/sh1/threads': {
+        status: 200,
+        body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Engineering', startedAt: now, lastMessageAt: now, isMain: true }],
+      },
+      'GET /api/rooms/sh1/notices': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=100': {
+        status: 200,
+        body: [{ messageId: 'm1', threadId: 't-sh-main', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'Main stream message', at: now, turnId: null }],
+      },
+      'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/citations': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-sh-main/remembered': { status: 200, body: [] },
+      'PUT /api/threads/t-sh-main/read': { status: 204 },
+    })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: { render: () => null } },
+        { path: '/rooms/:roomId', name: 'room', component: { render: () => null } },
+        { path: '/rooms/:roomId/new', name: 'new-thread', component: { render: () => null } },
+        { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: { render: () => null } },
+      ],
+    })
+    await router.push('/rooms/sh1')
+
+    const chat = useChat()
+    chat.rooms = [sharedRoom]
+    chat.people = [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }]
+    chat.agents = [{ id: 'bill', displayName: 'Bill' }]
+
+    const w = mount(ChatPage, {
+      global: {
+        plugins: [getActivePinia()!, router, queryPlugin()],
+        stubs: {
+          AppShell: { template: '<div><slot /></div>' },
+          NavButton: { template: '<div />' },
+          SpeakerAvatar: { template: '<div />' },
+          WorkspaceFilesPanel: { template: '<div />' },
+          WorkspacePreviewPanel: { template: '<div />' },
+          AgentScreenPanel: { template: '<div />' },
+          RememberedLines: { template: '<div />' },
+          RoomNotices: { template: '<div />' },
+        },
+      },
+      attachTo: document.body,
+    })
+    await settle()
+
+    expect(chat.currentThreadId).toBe('t-sh-main')
+    expect(chat.messages.length).toBe(1)
+
+    // Navigate to /rooms/sh1/new (same roomId, same undefined threadId, composingNew: false -> true)
+    await router.push('/rooms/sh1/new')
+    await settle()
+
+    expect(chat.currentThreadId).toBeNull()
+    expect(chat.messages.length).toBe(0)
+    expect(w.text()).toContain('New thread')
+
+    // Navigating back to /rooms/sh1 reopens the shared room main stream
+    await router.push('/rooms/sh1')
+    await settle()
+
+    expect(chat.currentThreadId).toBe('t-sh-main')
+    expect(chat.messages.length).toBe(1)
+    w.unmount()
+  })
+
+  it('send with asNewThread: true starts a new thread even if currentThreadId was set', async () => {
+    const sharedRoom = makeRoom({ id: 'sh1', kind: 'Shared', name: 'Engineering', agents: ['bill'], people: ['p1'], mainThreadId: 't-sh-main' })
+    const now = '2026-04-12T10:00:00.000Z'
+    const calls = stubFetch({
+      'GET /api/rooms': { status: 200, body: [sharedRoom] },
+      'GET /api/people': { status: 200, body: [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }] },
+      'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
+      'GET /api/rooms/sh1/threads': {
+        status: 200,
+        body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Engineering', startedAt: now, lastMessageAt: now, isMain: true }],
+      },
+      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/citations': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-brand-new/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/files': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/previews': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/citations': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'POST /api/rooms/sh1/threads': { status: 201, body: { threadId: 't-brand-new' } },
+      'POST /api/threads/t-brand-new/messages': { status: 202, body: { messageId: 'm-new' } },
+    })
+
+    const chat = useChat()
+    chat.rooms = [sharedRoom]
+    await chat.openRoom('sh1')
+    await chat.openThread('t-sh-main')
+
+    const tid = await chat.send('Fresh topic', undefined, { asNewThread: true })
+    expect(tid).toBe('t-brand-new')
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/sh1/threads')).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/threads/t-brand-new/messages')).toBe(true)
+  })
 })
