@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
 import RoomList from '@/features/chat/components/RoomList.vue'
+import ActivePreviewsWidget from '@/features/chat/components/ActivePreviewsWidget.vue'
 import { useChat } from '@/features/chat/store'
 import { greeting } from '@/shared/lib/greeting'
 import {
@@ -83,6 +84,7 @@ async function signOut() {
     </div>
 
     <div class="flex flex-col gap-0.5 border-t border-sidebar-border px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <ActivePreviewsWidget />
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
           <button class="mt-1 flex min-h-12 items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-sidebar-accent/70 aria-expanded:bg-sidebar-accent">

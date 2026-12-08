@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, ExternalLink, FileText, Folder, Globe, RefreshCw } from '@lucide/vue'
+import { ChevronRight, ExternalLink, FileText, Folder, Globe, RefreshCw, Square } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { Button } from '@/shared/ui/button'
 import type { WorkspaceFolder, WorkspacePorts } from '../types'
@@ -35,10 +35,12 @@ const props = withDefaults(defineProps<{
   previewEnabled?: boolean
   ports?: WorkspacePorts | null
   portsFailed?: boolean
+  stoppingPreview?: boolean
 }>(), {
   previewEnabled: false,
   ports: null,
   portsFailed: false,
+  stoppingPreview: false,
 })
 
 const emit = defineEmits<{
@@ -47,6 +49,7 @@ const emit = defineEmits<{
   retryWorkspaces: []
   refreshPorts: []
   openPort: [port: number, newTab: boolean]
+  stopPreview: []
 }>()
 
 const customPort = ref<string | number>('')
@@ -93,9 +96,24 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
           <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Globe class="size-3.5" />Live preview
           </span>
-          <Button variant="ghost" size="icon" class="size-6" aria-label="Refresh listening ports" data-refresh-ports @click="emit('refreshPorts')">
-            <RefreshCw class="size-3" />
-          </Button>
+          <div class="flex items-center gap-1">
+            <Button
+              v-if="ports && ports.running && ports.ports.length > 0"
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-stop-workspace-preview
+              class="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+              :disabled="stoppingPreview"
+              @click="emit('stopPreview')"
+            >
+              <Square class="size-3 fill-current" />
+              Stop
+            </Button>
+            <Button variant="ghost" size="icon" class="size-6" aria-label="Refresh listening ports" data-refresh-ports @click="emit('refreshPorts')">
+              <RefreshCw class="size-3" />
+            </Button>
+          </div>
         </div>
         <p v-if="portsFailed" class="text-xs text-muted-foreground">Couldn't check listening ports.</p>
         <p v-else-if="ports && !ports.running" class="text-xs text-muted-foreground">Workspace is stopped; open a port or start a server to resume it.</p>

@@ -94,10 +94,10 @@ public sealed class SandboxSettings
     /// </summary>
     public bool RoomRoot { get; set; } = true;
     /// <summary>
-    /// The longest a kept machine with processes of its own still running stays up after its last use, in hours. One with only
-    /// its own init and forwarder sleeps after <see cref="IdleSeconds"/>.
+    /// The longest a kept machine with processes of its own still running stays up after its last use, in hours (default 2).
+    /// One with only its own init and forwarder sleeps after <see cref="IdleSeconds"/>.
     /// </summary>
-    public int AwakeHours { get; set; } = 24;
+    public int AwakeHours { get; set; } = 2;
     /// <summary>
     /// The most memory all running workspace containers may hold together, in MB: a start that would take the sum past it is
     /// refused (409) until another sleeps. 0: no such check. Set it to the sandbox account's systemd memory cap, less 1 GB.

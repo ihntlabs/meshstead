@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -180,6 +180,14 @@ export const deleteMessage = (threadId: string, messageId: string) =>
   })
 
 export const getGifStatus = () => api<GifStatus>('/api/gifs/status')
+
+export const listActivePreviews = () => api<ActivePreview[]>('/api/previews/active')
+
+export const stopPreview = (body: { roomId: string; threadId?: string | null; reference?: string | null; agent?: string | null }) =>
+  api('/api/previews/stop', { method: 'POST', body })
+
+export const stopBackgroundProcess = (threadId: string, processId: string) =>
+  api(`/api/threads/${encodeURIComponent(threadId)}/processes/${encodeURIComponent(processId)}/stop`, { method: 'POST' })
 
 export const getTrendingGifs = (page = 1, perPage = 24) =>
   api<GifPage>(`/api/gifs/trending?page=${page}&perPage=${perPage}`)

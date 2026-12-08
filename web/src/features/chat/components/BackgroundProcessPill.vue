@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Ban, CheckCircle2, ChevronRight, Terminal } from '@lucide/vue'
+import { Ban, CheckCircle2, ChevronRight, Square, Terminal } from '@lucide/vue'
 import { computed, shallowRef } from 'vue'
 import { clockTime } from '@/shared/lib/time'
+import { Button } from '@/shared/ui/button'
 import type { BackgroundProcessActivity } from '../types'
 
-const props = defineProps<{ process: BackgroundProcessActivity }>()
+const props = defineProps<{ process: BackgroundProcessActivity; stopping?: boolean }>()
+const emit = defineEmits<{ stop: [processId: string] }>()
 
 const expanded = shallowRef(false)
 
@@ -78,9 +80,24 @@ const failed = computed(
       >
         {{ process.commandSummary }}
       </p>
-      <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground tabular-nums">
-        <span>Status: {{ statusText }}</span>
-        <span v-if="process.pollCount > 0">Polls: {{ process.pollCount }}</span>
+      <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-muted-foreground tabular-nums">
+        <div class="flex flex-wrap gap-x-3 gap-y-1">
+          <span>Status: {{ statusText }}</span>
+          <span v-if="process.pollCount > 0">Polls: {{ process.pollCount }}</span>
+        </div>
+        <Button
+          v-if="isWatching"
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-stop-process
+          class="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+          :disabled="stopping"
+          @click="emit('stop', process.processId)"
+        >
+          <Square class="size-3 fill-current" />
+          Stop
+        </Button>
       </div>
     </div>
   </div>

@@ -234,7 +234,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
 
     public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
     {
-        if (WorkspaceKey.IsScratch(workspace) || !Machines.TryTouchRunning(workspace, out var id))
+        if (WorkspaceKey.IsScratch(workspace) || !Machines.TryGetRunning(workspace, out var id))
             return new ListeningPorts([], Running: false);
         try
         {
