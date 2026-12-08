@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { ArrowDown, Zap } from '@lucide/vue'
+import { useQuery } from '@tanstack/vue-query'
 import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
 import { useVoiceConversation } from '@/features/voice/useVoiceConversation'
-import { groupTimeline } from '../lib/grouping'
+import { groupTimeline, interleaveRemembered } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
-import { setThreadYolo } from '../api'
+import { queryClient } from '@/shared/query/client'
+import { keys } from '@/shared/query/keys'
+import { listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
@@ -20,6 +23,7 @@ import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
+import RememberedLines from './RememberedLines.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
@@ -101,7 +105,24 @@ const slashCommands = computed<SlashCommand[]>(() => {
   return cmds
 })
 
-const rows = computed(() => groupTimeline(chat.timeline))
+const remembered = useQuery(
+  {
+    queryKey: computed(() => keys.memories.remembered(chat.currentThreadId ?? '')),
+    queryFn: async () => {
+      try {
+        const res = await listRemembered(chat.currentThreadId!)
+        return Array.isArray(res) ? res : []
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return []
+        throw e
+      }
+    },
+    enabled: computed(() => Boolean(chat.currentThreadId && chat.messages.length)),
+  },
+  queryClient,
+)
+
+const rows = computed(() => interleaveRemembered(groupTimeline(chat.timeline), remembered.data.value ?? []))
 
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 
@@ -278,6 +299,7 @@ watch(
             <div v-if="row.kind === 'day'" class="day-line" role="separator" @vue:mounted="arrive">
               <time :datetime="row.iso">{{ row.label }}</time>
             </div>
+            <RememberedLines v-else-if="row.kind === 'remembered'" :items="row.items" />
             <div v-else class="row" :data-continues="row.continues ? '' : undefined" @vue:mounted="arrive">
               <MessageView
                 v-if="row.item.kind === 'message'"
