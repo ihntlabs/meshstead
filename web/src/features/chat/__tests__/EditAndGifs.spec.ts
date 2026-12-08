@@ -186,4 +186,31 @@ describe('Message editing & KLIPY GIFs', () => {
     expect(toolbar.find('[data-voice-mic]').exists()).toBe(true)
     expect(toolbar.find('[data-voice-call-toggle]').exists()).toBe(true)
   })
+
+  it('MessageView renders inline checkpoint footer only when checkpoint prop is provided', () => {
+    const msg = makeMessage({ authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', turnId: 'turn-1' })
+    const withoutCp = mount(MessageView, { props: { message: msg } })
+    expect(withoutCp.find('[data-undo]').exists()).toBe(false)
+
+    const withCp = mount(MessageView, {
+      props: {
+        message: msg,
+        checkpoint: {
+          turnId: 'turn-1',
+          agent: 'jules',
+          createdAt: '2026-12-08T12:00:00Z',
+          undone: false,
+          canUndo: true,
+          canRedo: false,
+          alsoUndoes: [],
+          whyNot: null,
+          changedFiles: true,
+          changes: [{ path: 'notes.md', size: 12, kind: 'Added' }],
+          changeCount: 1,
+        },
+      },
+    })
+    expect(withCp.find('[data-undo]').exists()).toBe(true)
+    expect(withCp.find('[data-undo]').text()).toContain('changed 1 file: notes.md')
+  })
 })

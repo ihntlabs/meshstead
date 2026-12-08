@@ -294,4 +294,34 @@ describe('WorkspaceUndo', () => {
     await button(wrapper, 'Cancel').trigger('click')
     expect(wrapper.find('[data-undo-error]').exists()).toBe(false)
   })
+
+  it('inline_mode_renders_explicit_checkpoint_and_scopes_undo_error_to_acted_instance', async () => {
+    stubApi({
+      'POST /api/threads/t1/checkpoints/t-1/undo': {
+        status: 409,
+        body: { title: 'Something is still changing these files.' },
+      },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.agents = [{ id: 'jules', displayName: 'Jules' }]
+    const cp1 = cp({ turnId: 't-1', changeCount: 1, changes: [ch('a.ts')] })
+    const cp2 = cp({ turnId: 't-2', changeCount: 1, changes: [ch('b.ts')] })
+
+    const w1 = mount(WorkspaceUndo, { props: { checkpoint: cp1 as never, inline: true }, global: { plugins: [pinia] } })
+    const w2 = mount(WorkspaceUndo, { props: { checkpoint: cp2 as never, inline: true }, global: { plugins: [pinia] } })
+
+    expect(w1.get('[data-undo]').text()).toContain('Jules changed 1 file: a.ts')
+    expect(w2.get('[data-undo]').text()).toContain('Jules changed 1 file: b.ts')
+
+    await button(w1, 'Undo').trigger('click')
+    await button(w1, 'Undo changes').trigger('click')
+    await flush()
+    await flush()
+
+    expect(w1.get('[data-undo-error]').text()).toBe('Something is still changing these files.')
+    expect(w2.find('[data-undo-error]').exists()).toBe(false)
+  })
 })

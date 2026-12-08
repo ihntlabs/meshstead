@@ -14,15 +14,16 @@ import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Textarea } from '@/shared/ui/textarea'
 import { attachmentUrl } from '../api'
-import type { ChatMessage, MessageAttachment, PresenceStatus } from '../types'
+import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus } from '../types'
 import ImageViewer from './ImageViewer.vue'
+import WorkspaceUndo from './WorkspaceUndo.vue'
 
 /**
  * `mine`: written by the person reading, so it sits on the right.
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
 const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
@@ -271,6 +272,7 @@ onBeforeUnmount(() => {
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
+      <WorkspaceUndo v-if="checkpoint" :checkpoint="checkpoint" inline />
       <div v-if="!editing && (canEdit || canDelete || canShare || canListen)" :class="cn('flex items-center gap-1 px-1 transition-opacity', (confirmingDelete || ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
         <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
           <Pencil class="size-3" />
