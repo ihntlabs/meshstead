@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Wolverine.Http;
@@ -33,6 +34,9 @@ public static class ListRoomsEndpoint
         var peopleRead = batch.Query<Person>()
             .Where(p => p.OrgId == caller.OrgId)
             .ToList();
+        var agentsRead = batch.Query<AgentDefinition>()
+            .Where(a => a.OrgId == caller.OrgId)
+            .ToList();
         await batch.Execute(ct);
 
         var rooms = await roomsRead;
@@ -41,6 +45,7 @@ public static class ListRoomsEndpoint
         var hidden = (await hiddenRead).ToHashSet();
         var prefs = (await prefsRead).ToDictionary(p => p.RoomId);
         var people = (await peopleRead).ToDictionary(p => p.Id, p => p.DisplayName);
+        var agents = (await agentsRead).ToDictionary(a => a.Id, a => a.DisplayName, StringComparer.Ordinal);
 
         var unreadByRoom = new Dictionary<Guid, int>();
         foreach (var thread in threads)
@@ -60,11 +65,17 @@ public static class ListRoomsEndpoint
                 if (otherId != Guid.Empty && people.TryGetValue(otherId, out var otherName))
                     displayName = otherName;
             }
+            else if (r.Kind == RoomKind.Private && r.Agents.Count == 1
+                && agents.TryGetValue(r.Agents[0], out var agentName)
+                && !string.IsNullOrWhiteSpace(agentName))
+            {
+                displayName = agentName;
+            }
             var unreadCount = unreadByRoom.GetValueOrDefault(r.Id);
             var (level, mutedUntil) = prefs.TryGetValue(r.Id, out var pref)
                 ? pref.EffectiveAt(now)
                 : (NotificationLevel.All, (DateTimeOffset?)null);
             return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil);
-        }).ToList();
+        }).OrderBy(v => v.Name, StringComparer.Ordinal).ToList();
     }
 }
