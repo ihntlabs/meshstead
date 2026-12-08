@@ -41,6 +41,10 @@ public sealed partial class MessageRecordProjection : EventProjection
             .Set(x => x.EditedAt, e.Data.EditedAt);
     }
 
+    /// <summary>Removes the stored message completely when deleted by its author or an org admin.</summary>
+    public void Project(IEvent<MessageDeleted> e, IDocumentOperations ops) =>
+        ops.Delete<MessageRecord>(e.Data.MessageId);
+
     /// <summary>
     /// The scope as <see cref="Meshstead.Scope.ToString"/> spells it when it parses (the reader's SQL
     /// pre-filter matches that spelling exactly); an unparseable scope is kept as written and stays

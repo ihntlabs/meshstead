@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderMarkdown } from '@/shared/lib/markdown'
+import Composer from '../components/Composer.vue'
 import GifPicker from '../components/GifPicker.vue'
 import MessageView from '../components/MessageView.vue'
 import { useChat } from '../store'
@@ -139,5 +140,50 @@ describe('Message editing & KLIPY GIFs', () => {
       id: 'g1',
       url: 'https://static.klipy.com/wave.gif',
     })
+  })
+
+  it('MessageView delete confirmation emits delete only when confirmed and respects canDelete', async () => {
+    const msg = makeMessage()
+    const cannotDelete = mount(MessageView, {
+      props: { message: msg, mine: false, canDelete: false },
+    })
+    expect(cannotDelete.find('[data-delete-message]').exists()).toBe(false)
+
+    const wrapper = mount(MessageView, {
+      props: { message: msg, mine: true, canDelete: true },
+    })
+    await wrapper.find('[data-delete-message]').trigger('click')
+    expect(wrapper.find('[data-confirm-delete]').exists()).toBe(true)
+
+    await wrapper.find('[data-cancel-delete]').trigger('click')
+    expect(wrapper.find('[data-confirm-delete]').exists()).toBe(false)
+    expect(wrapper.emitted('delete')).toBeUndefined()
+
+    await wrapper.find('[data-delete-message]').trigger('click')
+    await wrapper.find('[data-confirm-delete]').trigger('click')
+    expect(wrapper.emitted('delete')).toEqual([['m1']])
+  })
+
+  it('chat store onMessageDeleted removes the message from the current thread', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.messages = [makeMessage({ messageId: 'm1' }), makeMessage({ messageId: 'm2', text: 'Keep me' })]
+
+    chat.onMessageDeleted({ messageId: 'm1', threadId: 't1' })
+    expect(chat.messages.map((m) => m.messageId)).toEqual(['m2'])
+  })
+
+  it('Composer renders full-width textarea above a separate compact toolbar', () => {
+    const wrapper = mount(Composer, {
+      props: { gifsEnabled: true, sttEnabled: true, voiceCallEnabled: true },
+    })
+    const textarea = wrapper.find('textarea#composer')
+    const toolbar = wrapper.find('[data-composer-toolbar]')
+    expect(textarea.exists()).toBe(true)
+    expect(toolbar.exists()).toBe(true)
+    expect(toolbar.find('[aria-label="Insert GIF"]').exists()).toBe(true)
+    expect(toolbar.find('[aria-label="Attach files"]').exists()).toBe(true)
+    expect(toolbar.find('[data-voice-mic]').exists()).toBe(true)
+    expect(toolbar.find('[data-voice-call-toggle]').exists()).toBe(true)
   })
 })

@@ -24,6 +24,7 @@ import type {
   GifStatus,
   Listening,
   ListeningChangedEvent,
+  MessageDeletedEvent,
   MessageEditedEvent,
   MessageAlertEvent,
   MessageAttachment,
@@ -309,6 +310,18 @@ export const useChat = defineStore('chat', () => {
       )
     }
     return res
+  }
+
+  function onMessageDeleted(e: MessageDeletedEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    messages.value = messages.value.filter((m) => m.messageId !== e.messageId)
+  }
+
+  async function deleteMessage(threadId: string, messageId: string) {
+    await chatApi.deleteMessage(threadId, messageId)
+    if (threadId === currentThreadId.value) {
+      messages.value = messages.value.filter((m) => m.messageId !== messageId)
+    }
   }
 
   function onTurnStarted(e: TurnStartedEvent) {
@@ -831,6 +844,7 @@ export const useChat = defineStore('chat', () => {
       {
         messagePosted: onMessagePosted as (p: never) => void,
         messageEdited: onMessageEdited as (p: never) => void,
+        messageDeleted: onMessageDeleted as (p: never) => void,
         turnStarted: onTurnStarted as (p: never) => void,
         turnSteered: onTurnSteered as (p: never) => void,
         turnDelta: onTurnDelta as (p: never) => void,
@@ -1213,7 +1227,7 @@ export const useChat = defineStore('chat', () => {
     reset,
     rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
-    onMessagePosted, onMessageEdited, editMessage, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onMessagePosted, onMessageEdited, editMessage, onMessageDeleted, deleteMessage, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, onMessageAlert, setAlertNavigator, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
