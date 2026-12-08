@@ -35,6 +35,8 @@ public sealed class ConversationThread
     public HashSet<Guid> StoppedTurns { get; set; } = [];
     /// <summary>The latest queued trigger message per agent (the debounce's "newest").</summary>
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
+    /// <summary>Queued <see cref="TurnMode.Required"/> turns still in Wolverine's outbox before <see cref="TurnWaiting"/> or <see cref="TurnStarted"/> is appended, keyed by turn id.</summary>
+    public Dictionary<Guid, string> PendingRequiredTurns { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
     public Dictionary<string, PendingApproval> PendingApprovals { get; set; } = [];
     /// <summary>Turns waiting for the thread, in arrival order; the first is handed the thread when it frees.</summary>
@@ -104,11 +106,16 @@ public sealed class ConversationThread
     {
         ActiveTurn = e.TurnId;
         StopWaiting(e.TurnId);
+        PendingRequiredTurns.Remove(e.TurnId);
     }
     public void Apply(TurnCompleted e) => End(e.TurnId);
     public void Apply(TurnFailed e) => End(e.TurnId);
     public void Apply(TurnPassed e) => End(e.TurnId);
-    public void Apply(TurnSkipped e) => StopWaiting(e.TurnId);
+    public void Apply(TurnSkipped e)
+    {
+        StopWaiting(e.TurnId);
+        PendingRequiredTurns.Remove(e.TurnId);
+    }
 
     public void Apply(TurnWaiting e)
     {
@@ -154,6 +161,7 @@ public sealed class ConversationThread
         if (ActiveTurn == turnId) ActiveTurn = null;
         StoppedTurns.Remove(turnId);
         StopWaiting(turnId);
+        PendingRequiredTurns.Remove(turnId);
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);
     }
@@ -172,7 +180,11 @@ public sealed class ConversationThread
         DismissedAt[e.Agent] = e.At;
     }
 
-    public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;
+    public void Apply(TurnQueued e)
+    {
+        LastQueued[e.Agent] = e.TriggerMessageId;
+        if (e.Mode == TurnMode.Required) PendingRequiredTurns[e.TurnId] = e.Agent;
+    }
 
     public void Apply(RecordingChanged e) => OffRecord = e.OffRecord;
 

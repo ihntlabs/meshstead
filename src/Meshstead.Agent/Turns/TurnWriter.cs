@@ -246,6 +246,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             : ended.Contains(before.Waiting[0].TurnId);
         if (!freed) return null;
 
-        return before.Waiting.FirstOrDefault(q => !ended.Contains(q.TurnId));
+        var remaining = before.Waiting.Where(q => !ended.Contains(q.TurnId)).ToList();
+        return remaining.FirstOrDefault(q => q.Resume) ?? remaining.FirstOrDefault();
     }
 }

@@ -861,6 +861,7 @@ public static class DecideNextHandler
                     spoke = true;
                     if (canMentionAgents)
                     {
+                        var currentThread = w.Stream.Aggregate!;
                         var roomAgentList = loaded.RoomAgents
                             .Select(a => new Meshstead.Addressing.RoomAgent(a.Id, a.DisplayName))
                             .ToList();
@@ -868,6 +869,12 @@ public static class DecideNextHandler
                             reply!, ctx.Agent.Value, roomAgentList);
                         foreach (var mentioned in mentionedAgents)
                         {
+                            var alreadyPending =
+                                currentThread.PendingRequiredTurns.Values.Any(a => string.Equals(a, mentioned.Id, StringComparison.Ordinal))
+                                || currentThread.Waiting.Any(q => string.Equals(q.Agent, mentioned.Id, StringComparison.Ordinal) && q.Mode == TurnMode.Required)
+                                || currentThread.PendingApprovals.Values.Any(p => string.Equals(p.Agent, mentioned.Id, StringComparison.Ordinal));
+                            if (alreadyPending) continue;
+
                             var nextTurnId = TurnIds.ForTrigger(finalPost.MessageId, mentioned.Id).Value;
                             w.Stream.AppendOne(new TurnQueued(nextTurnId, mentioned.Id, finalPost.MessageId, TurnMode.Required));
                             await w.Outbox.PublishAsync(new RunTurn(cmd.ThreadId, finalPost.MessageId, mentioned.Id, TurnMode.Required, NamedPlainly: false));
