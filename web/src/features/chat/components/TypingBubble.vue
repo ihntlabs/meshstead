@@ -18,7 +18,7 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
  * `neutral`: a turn rebuilt after a reload that this viewer can say nothing of (no tool, no card): a still "is working" line, no dots, no clock.
  * `stopping`: Stop was pressed and the turn has not ended yet.
  */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; steering?: SteeringNote[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean; stopping?: boolean }>(), {
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; steering?: SteeringNote[]; waiting?: 'you' | 'someone' | 'queued'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean; stopping?: boolean }>(), {
   narration: () => [],
   steering: () => [],
 })
@@ -75,7 +75,7 @@ function arrive(vnode: VNode) {
               <span data-steering-note class="text-bubble-agent-foreground/85">Steered by {{ note.byName }}: {{ note.text }}</span>
             </li>
             <li v-if="!text && waiting" class="step step-waiting">
-              <span>{{ waiting === 'you' ? 'Waiting for your approval' : 'Waiting for approval' }}</span>
+              <span>{{ waiting === 'you' ? 'Waiting for your approval' : waiting === 'queued' ? 'Queued to continue' : 'Waiting for approval' }}</span>
               <span v-if="elapsed" class="clock" aria-hidden="true"> · {{ elapsed }}</span>
             </li>
             <li v-else-if="!text" class="step step-now">

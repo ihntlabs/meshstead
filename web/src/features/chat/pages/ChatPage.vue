@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
+import ChatMenu from '../components/ChatMenu.vue'
 import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
@@ -487,6 +488,12 @@ const subtitle = computed(() => {
             v-if="chat.currentRoom && (isDirectRoom || (!wide && isSharedRoom))"
             :key="`header-${chat.currentRoom.id}`"
             :room="chat.currentRoom"
+          />
+          <ChatMenu
+            v-if="chat.currentThread && !isMainStream && !composingNew"
+            :key="`header-thread-${chat.currentThread.id}`"
+            :thread="chat.currentThread"
+            @hidden="router.replace(`/rooms/${roomId}`)"
           />
           <Button
             v-if="activeThreadId && roomAgents.length"

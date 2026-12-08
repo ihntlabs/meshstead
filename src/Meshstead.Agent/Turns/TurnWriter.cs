@@ -117,7 +117,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
-                else await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly));
+                else await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly, next.WaitForAgentIdle));
             }
             await session.SaveChangesAsync(ct);
             wrote = true;
@@ -239,14 +239,44 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
         if (appended.Any(e => e is TurnStarted or TurnResumed)) return null;
 
         var ended = appended.Where(e => e is TurnCompleted or TurnFailed or TurnPassed or TurnSkipped).Select(e => e.TurnId).ToHashSet();
+
+        var parkedByTurn = new Dictionary<Guid, string>(before.ParkedTurns);
+        foreach (var approval in before.PendingApprovals.Values)
+            parkedByTurn.TryAdd(approval.TurnId, approval.Agent);
+        foreach (var waiting in before.Waiting)
+            if (waiting.Resume)
+                parkedByTurn.TryAdd(waiting.TurnId, waiting.Agent);
+        foreach (var approval in appended.OfType<ApprovalRequested>())
+            parkedByTurn.TryAdd(approval.TurnId, approval.Agent);
+        foreach (var parked in appended.OfType<TurnParked>())
+        {
+            if (before.ActiveTurn == parked.TurnId && !string.IsNullOrEmpty(before.ActiveAgent))
+                parkedByTurn[parked.TurnId] = before.ActiveAgent;
+        }
+        foreach (var endedId in ended)
+            parkedByTurn.Remove(endedId);
+        var parkedAgents = parkedByTurn.Values.ToHashSet(StringComparer.Ordinal);
+
+        var unblockedWaiting = before.ActiveTurn is null
+            && before.Waiting.Any(q =>
+                !ended.Contains(q.TurnId)
+                && q.WaitForAgentIdle
+                && !q.Resume
+                && before.HasParkedTurnForAgent(q.Agent)
+                && !parkedAgents.Contains(q.Agent));
+
         var freed = before.ActiveTurn is { } active
             ? appended.Any(e => e.TurnId == active && e is TurnCompleted or TurnFailed or TurnPassed or TurnSkipped or TurnParked)
-            // The thread was already free and the turn it was handed to ended without starting (skipped):
-            // the next in line must not wait for its backstop.
-            : ended.Contains(before.Waiting[0].TurnId);
+            // The thread was already free and either the first eligible waiting turn ended without starting (skipped),
+            // or a parked turn ended and unblocked a WaitForAgentIdle turn behind it.
+            : (before.Waiting.FirstOrDefault(q => q.Resume || !q.WaitForAgentIdle || !before.HasParkedTurnForAgent(q.Agent)) is { } head
+                && ended.Contains(head.TurnId))
+              || unblockedWaiting;
         if (!freed) return null;
 
-        var remaining = before.Waiting.Where(q => !ended.Contains(q.TurnId)).ToList();
+        var remaining = before.Waiting
+            .Where(q => !ended.Contains(q.TurnId) && (q.Resume || !q.WaitForAgentIdle || !parkedAgents.Contains(q.Agent)))
+            .ToList();
         return remaining.FirstOrDefault(q => q.Resume) ?? remaining.FirstOrDefault();
     }
 }

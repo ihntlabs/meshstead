@@ -6,6 +6,9 @@ public enum AuthorKind { Person, Agent, Job, Process, Subagent }
 /// <summary>A chat began.</summary>
 public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
 
+/// <summary>Someone in the chat renamed it (<see cref="ConversationThread.Title"/>).</summary>
+public sealed record ThreadRenamed(string Title, Guid By, DateTimeOffset At);
+
 /// <summary>
 /// The chat was deleted (stored name <c>thread_closed</c>). Nothing writes to a closed thread: a post, a queued turn, a late
 /// tool result and a queued tool call all find it closed and stop (see <see cref="ThreadCloser"/>). <see cref="By"/> is
@@ -81,7 +84,7 @@ public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid T
 /// written before resumes waited in line has no such field, and reads as a start.
 /// </summary>
 public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At,
-    bool Resume = false) : ITurnEvent;
+    bool Resume = false, bool WaitForAgentIdle = false) : ITurnEvent;
 
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;

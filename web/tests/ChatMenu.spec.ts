@@ -92,15 +92,15 @@ describe('ChatMenu', () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    // Hide first, recording toggle, yolo toggle, notifications submenu, Delete after it as the destructive item.
-    expect(menuItems()).toEqual(['Hide thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)', 'Delete thread'])
+    // Hide first, rename, recording toggle, yolo toggle, notifications submenu, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Hide thread', 'Rename thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)', 'Delete thread'])
   })
 
   it('everyone_else_is_offered_only_hide', async () => {
     stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
-    expect(menuItems()).toEqual(['Hide thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)'])
+    expect(menuItems()).toEqual(['Hide thread', 'Rename thread', 'Off the record', 'Enable auto-approve', 'Notifications (All)'])
   })
 
   it('toggles_yolo_mode_with_confirm_dialog', async () => {

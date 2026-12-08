@@ -57,7 +57,7 @@ import type {
  * the turn began (the server's clock when it said, else when the browser heard of it); `arrivedAt` is when the browser first heard of
  * it, which a reconnect reads to tell a bubble the server's list could not know of from one that has gone.
  */
-type Typing = { turnId: string; agent: string; text: string; narration: string[]; steering: SteeringNote[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean }
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; steering: SteeringNote[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean; queued?: boolean }
 
 function appendSteeringNote(list: SteeringNote[], note: SteeringNote) {
   if (!list.some((n) => n.at === note.at && n.by === note.by && n.text === note.text)) {
@@ -142,6 +142,10 @@ export const useChat = defineStore('chat', () => {
     (personId ? presence.value[personId] ?? 'offline' : 'offline')
   const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
+  function hasOtherActiveTurn(turnId: string): boolean {
+    return typing.value.some((t) => t.turnId !== turnId && !t.queued && !approvals.value.some((a) => a.turnId === t.turnId))
+  }
+
   /**
    * A turn's bubble stays while its approval card is up, and sits above the card so the log reads top
    * to bottom: what the agent said, then what it's asking. `waiting` says whose decision it waits on.
@@ -149,7 +153,9 @@ export const useChat = defineStore('chat', () => {
   const timeline = computed<TimelineItem[]>(() => {
     const bubble = (t: Typing) => {
       const asks = approvals.value.filter((a) => a.turnId === t.turnId)
-      const waiting = asks.length ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const)) : undefined
+      const waiting = asks.length
+        ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const))
+        : (t.queued && !t.tool && !t.text ? ('queued' as const) : undefined)
       // A turn the browser rebuilt from the list, with no tool and no card in this viewer's hands (a parked turn whose card they may not see), has
       // nothing honest to say but that it is working: never "thinking" with a clock that has run for hours.
       const neutral = !!t.rebuilt && !t.tool && !waiting
@@ -244,7 +250,13 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], steering: [], listening: e.listening, startedAt: timeOf(e.startedAt), arrivedAt: Date.now() })
+    const existing = typing.value.find((t) => t.turnId === e.turnId)
+    if (existing) {
+      existing.queued = false
+      existing.rebuilt = false
+    } else {
+      typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], steering: [], listening: e.listening, startedAt: timeOf(e.startedAt), arrivedAt: Date.now() })
+    }
   }
 
   function onTurnSteered(e: TurnSteeredEvent) {
@@ -255,7 +267,10 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnDelta(e: TurnDeltaEvent) {
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
-    if (bubble) bubble.text += e.text
+    if (bubble) {
+      bubble.queued = false
+      bubble.text += e.text
+    }
   }
 
   function onTurnCompleted(e: TurnCompletedEvent) {
@@ -293,6 +308,7 @@ export const useChat = defineStore('chat', () => {
       bubble.tool = e.tool
       // This client has now heard the turn work live: it is no longer one the browser knows nothing of.
       bubble.rebuilt = false
+      bubble.queued = false
       // The step the event names, or none: a server that sends no step (before it does) must not leave an older number on the line.
       bubble.step = e.step
     }
@@ -304,7 +320,12 @@ export const useChat = defineStore('chat', () => {
     finishedCalls.set(e.turnId, finished)
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
     // The line stays while any other call of this turn is still running.
-    if (bubble && Array.from(startedCalls.get(e.turnId) ?? new Set<string>()).every((id) => finished.has(id))) bubble.tool = undefined
+    if (bubble && Array.from(startedCalls.get(e.turnId) ?? new Set<string>()).every((id) => finished.has(id))) {
+      bubble.tool = undefined
+      if (!approvals.value.some((a) => a.turnId === e.turnId) && hasOtherActiveTurn(e.turnId)) {
+        bubble.queued = true
+      }
+    }
   }
 
   function onTurnPart(e: TurnPart) {
@@ -354,7 +375,12 @@ export const useChat = defineStore('chat', () => {
     approvals.value = approvals.value.filter((x) => !(x.turnId === e.turnId && x.callId === e.callId))
     // A card that was held and is now decided: the turn was heard live, so it is not neutral once the card is gone.
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
-    if (bubble) bubble.rebuilt = false
+    if (bubble) {
+      bubble.rebuilt = false
+      if (!approvals.value.some((a) => a.turnId === e.turnId) && !bubble.tool && hasOtherActiveTurn(e.turnId)) {
+        bubble.queued = true
+      }
+    }
   }
 
   function onApprovalDecidedForYou(e: ApprovalDecidedForYouEvent) {
@@ -579,6 +605,11 @@ export const useChat = defineStore('chat', () => {
   function setThreadOffRecord(threadId: string, offRecord: boolean) {
     threadsSeq++
     threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, offRecord } : t))
+  }
+
+  function setThreadTitle(threadId: string, title: string) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, title } : t))
   }
 
   function setThreadYoloState(threadId: string, personId: string, active: boolean, until: string | null) {
@@ -1105,7 +1136,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, removeThread, setThreadOffRecord, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,

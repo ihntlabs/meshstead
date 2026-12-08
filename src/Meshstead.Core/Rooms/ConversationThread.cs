@@ -18,6 +18,10 @@ public sealed class ConversationThread
     /// <summary>A closed thread is written by nothing: every writer checks this under the thread's lock.</summary>
     public bool Closed => ClosedAt is not null;
     public Guid? ActiveTurn { get; set; }
+    /// <summary>The agent of <see cref="ActiveTurn"/>, when known; null when the thread is free.</summary>
+    public string? ActiveAgent { get; set; }
+    /// <summary>Parked turns waiting on approvals or resume hand-off, keyed by turn id with their agent id.</summary>
+    public Dictionary<Guid, string> ParkedTurns { get; set; } = [];
     /// <summary>Agents listening in this thread, by agent id.</summary>
     public Dictionary<string, Engagement> Engaged { get; set; } = [];
     /// <summary>
@@ -86,6 +90,12 @@ public sealed class ConversationThread
         && (Dismissed.Contains(turn.Agent)
             || DismissedAt.TryGetValue(turn.Agent, out var at) && turn.StartedAt is { } started && started <= at);
 
+    /// <summary>True when <paramref name="agent"/> has a turn currently parked on an approval or queued to resume on this thread.</summary>
+    public bool HasParkedTurnForAgent(string agent) =>
+        ParkedTurns.Values.Any(a => string.Equals(a, agent, StringComparison.Ordinal))
+        || PendingApprovals.Values.Any(p => string.Equals(p.Agent, agent, StringComparison.Ordinal))
+        || Waiting.Any(w => w.Resume && string.Equals(w.Agent, agent, StringComparison.Ordinal));
+
     public static ConversationThread Create(IEvent<ThreadStarted> e) => new()
     {
         Id = e.Data.ThreadId,
@@ -105,6 +115,8 @@ public sealed class ConversationThread
     public void Apply(TurnStarted e)
     {
         ActiveTurn = e.TurnId;
+        ActiveAgent = e.Agent;
+        ParkedTurns.Remove(e.TurnId);
         StopWaiting(e.TurnId);
         PendingRequiredTurns.Remove(e.TurnId);
     }
@@ -129,15 +141,32 @@ public sealed class ConversationThread
             NamedPlainly = e.NamedPlainly,
             At = e.At,
             Resume = e.Resume,
+            WaitForAgentIdle = e.WaitForAgentIdle,
         });
     }
 
     private void StopWaiting(Guid turnId) => Waiting.RemoveAll(w => w.TurnId == turnId);
 
-    public void Apply(TurnParked e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
+    public void Apply(TurnParked e)
+    {
+        var agent = (ActiveTurn == e.TurnId ? ActiveAgent : null)
+            ?? PendingApprovals.Values.FirstOrDefault(p => p.TurnId == e.TurnId)?.Agent;
+        if (!string.IsNullOrEmpty(agent))
+            ParkedTurns[e.TurnId] = agent;
+        if (ActiveTurn == e.TurnId)
+        {
+            ActiveTurn = null;
+            ActiveAgent = null;
+        }
+    }
+
     public void Apply(TurnResumed e)
     {
         ActiveTurn = e.TurnId;
+        ActiveAgent = ParkedTurns.Remove(e.TurnId, out var agent)
+            ? agent
+            : Waiting.FirstOrDefault(w => w.TurnId == e.TurnId)?.Agent
+                ?? PendingApprovals.Values.FirstOrDefault(p => p.TurnId == e.TurnId)?.Agent;
         StopWaiting(e.TurnId);
     }
 
@@ -158,7 +187,12 @@ public sealed class ConversationThread
 
     private void End(Guid turnId)
     {
-        if (ActiveTurn == turnId) ActiveTurn = null;
+        if (ActiveTurn == turnId)
+        {
+            ActiveTurn = null;
+            ActiveAgent = null;
+        }
+        ParkedTurns.Remove(turnId);
         StoppedTurns.Remove(turnId);
         StopWaiting(turnId);
         PendingRequiredTurns.Remove(turnId);
@@ -187,6 +221,8 @@ public sealed class ConversationThread
     }
 
     public void Apply(RecordingChanged e) => OffRecord = e.OffRecord;
+
+    public void Apply(ThreadRenamed e) => Title = e.Title;
 
     public void Apply(YoloTurnedOn e) => YoloUntil[e.Person] = e.Until;
 
@@ -225,6 +261,8 @@ public sealed class QueuedTurn
     public DateTimeOffset At { get; set; }
     /// <summary>A parked turn waiting to carry on: it is handed a <c>ResumeTurn</c>, not a <c>RunTurn</c>.</summary>
     public bool Resume { get; set; }
+    /// <summary>Automated completion turn that waits until its agent has no active or parked turn on this thread.</summary>
+    public bool WaitForAgentIdle { get; set; }
 }
 
 /// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>
