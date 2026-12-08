@@ -143,7 +143,7 @@ function formatDate(iso: string | null) {
 <template>
   <AdminPage
     title="Notifications"
-    description="Get notified when scheduled jobs post, an agent needs approval, or an agent replies while you are away."
+    description="Get notified about direct messages, @mentions, agent replies, approval requests, and scheduled jobs while you are away."
   >
     <p v-if="loadError || error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       {{ error ?? loadError }}

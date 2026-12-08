@@ -15,6 +15,7 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
     public static string OrgGroup(Guid org) => $"org:{org}";
     public const string PresenceSnapshot = "presenceSnapshot";
     public const string PresenceChanged = "presenceChanged";
+    public const string MessageAlert = "messageAlert";
 
     /// <summary>
     /// Registers the connection, then checks an application cookie's security stamp against the stored one (Identity's own check), and

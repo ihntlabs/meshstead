@@ -22,6 +22,7 @@ public sealed class HubClient : IAsyncDisposable
     public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart", "turnReset",
         "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "roomChanged", "roomDeleted", "threadDeleted", "threadChanged", "threadActivityChanged", "boardChanged", "sentinel"];
     public static readonly string[] PresenceEvents = [ChatHub.PresenceSnapshot, ChatHub.PresenceChanged];
+    public static readonly string[] AlertEvents = [ChatHub.MessageAlert];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
@@ -32,7 +33,7 @@ public sealed class HubClient : IAsyncDisposable
 
     public IReadOnlyList<(string Name, JsonElement Payload)> Received => _received.ToList();
 
-    public static async Task<HubClient> ConnectAsync(MeshsteadFixture f, Guid person, bool includePresence = false)
+    public static async Task<HubClient> ConnectAsync(MeshsteadFixture f, Guid person, bool includePresence = false, bool includeAlerts = false)
     {
         var server = f.Host.Server;
         var connection = new HubConnectionBuilder()
@@ -44,7 +45,10 @@ public sealed class HubClient : IAsyncDisposable
             })
             .Build();
         var client = new HubClient { Connection = connection };
-        foreach (var name in includePresence ? Events.Concat(PresenceEvents) : Events)
+        var events = Events.AsEnumerable();
+        if (includePresence) events = events.Concat(PresenceEvents);
+        if (includeAlerts) events = events.Concat(AlertEvents);
+        foreach (var name in events)
             connection.On<JsonElement>(name, payload => client.Record(name, payload));
         await connection.StartAsync();
         return client;

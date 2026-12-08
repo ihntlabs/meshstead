@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.SignalR;
 using Meshstead.Addressing;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Delivery;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -189,6 +190,131 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
 
         // An agent's post restarts its idle clock, so clients get the new expiry.
         if (record.AuthorKind == AuthorKind.Agent) await ListeningChanged(record.ThreadId);
+
+        await SendMessageAlertsAsync(q, record, org, visibility, authorName);
+    }
+
+    private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, OrgSnapshot org, Visibility visibility, string? authorName)
+    {
+        if (record.AuthorKind is AuthorKind.Subagent or AuthorKind.Process) return;
+
+        var room = await q.LoadAsync<Room>(record.RoomId);
+        if (room is null || room.Gone) return;
+
+        Guid? senderId = record.AuthorKind == AuthorKind.Person && Guid.TryParse(record.AuthorId, out var sid) ? sid : null;
+        var candidates = new List<Guid>();
+        foreach (var personId in room.People)
+        {
+            if (senderId == personId) continue;
+            var pid = new PersonId(personId);
+            if (!VisibilityPolicy.CanSee(pid, visibility, org)) continue;
+            if (registry.ConnectionsOf(pid).Count == 0) continue;
+            if (registry.IsViewingThread(pid, record.ThreadId)) continue;
+            candidates.Add(personId);
+        }
+        if (candidates.Count == 0) return;
+
+        var batch = q.CreateBatchQuery();
+        var hiddenRead = batch.Query<HiddenThread>()
+            .Where(h => h.ThreadId == record.ThreadId && h.PersonId.IsOneOf(candidates))
+            .Select(h => h.PersonId)
+            .ToList();
+        var threadPrefsRead = batch.Query<ThreadNotificationPref>()
+            .Where(p => p.ThreadId == record.ThreadId && p.PersonId.IsOneOf(candidates))
+            .ToList();
+        var roomPrefsRead = batch.Query<RoomNotificationPref>()
+            .Where(p => p.RoomId == record.RoomId && p.PersonId.IsOneOf(candidates))
+            .ToList();
+        var needsMentionLookup = record.AuthorKind == AuthorKind.Person && room.Kind == RoomKind.Shared;
+        var peopleRead = needsMentionLookup
+            ? batch.Query<Person>().Where(p => p.Id.IsOneOf(room.People)).ToList()
+            : null;
+        var agentsRead = needsMentionLookup && room.Agents.Count > 0
+            ? batch.Query<AgentDefinition>().Where(a => a.Id.IsOneOf(room.Agents)).ToList()
+            : null;
+        await batch.Execute(CancellationToken.None);
+
+        var hiddenSet = (await hiddenRead).ToHashSet();
+        var threadPrefs = (await threadPrefsRead).ToDictionary(p => p.PersonId);
+        var roomPrefs = (await roomPrefsRead).ToDictionary(p => p.PersonId);
+        var peopleNames = peopleRead is not null
+            ? (await peopleRead).ToDictionary(p => p.Id, p => p.DisplayName)
+            : new Dictionary<Guid, string>();
+        var roomAgents = agentsRead is not null
+            ? (await agentsRead).Select(a => new RoomAgent(a.Id, a.DisplayName)).ToList()
+            : new List<RoomAgent>();
+
+        var now = clock.GetUtcNow();
+        var preview = DeliveryText.PlainPreview(record.Text, 120);
+        var isShared = room.Kind == RoomKind.Shared;
+
+        foreach (var recipientId in candidates)
+        {
+            if (hiddenSet.Contains(recipientId)) continue;
+
+            var effectiveLevel = NotificationLevel.All;
+            if (threadPrefs.TryGetValue(recipientId, out var tp))
+            {
+                var expired = tp.Level != NotificationLevel.All && tp.MutedUntil is { } until && until <= now;
+                if (!expired)
+                    effectiveLevel = tp.Level;
+                else if (roomPrefs.TryGetValue(recipientId, out var rpFallback))
+                    effectiveLevel = rpFallback.EffectiveAt(now).Level;
+            }
+            else if (roomPrefs.TryGetValue(recipientId, out var rp))
+            {
+                effectiveLevel = rp.EffectiveAt(now).Level;
+            }
+
+            var isMention = false;
+            if (needsMentionLookup)
+            {
+                var recipientName = peopleNames.GetValueOrDefault(recipientId, "");
+                var otherPeople = room.People
+                    .Where(p => p != senderId)
+                    .Select(p => peopleNames.GetValueOrDefault(p, ""))
+                    .Where(n => !string.IsNullOrEmpty(n))
+                    .ToList();
+                isMention = !string.IsNullOrEmpty(recipientName)
+                    && Addressing.Addressing.IsPersonMentioned(record.Text, recipientName, roomAgents, otherPeople);
+            }
+
+            var notify = effectiveLevel switch
+            {
+                NotificationLevel.Muted => false,
+                NotificationLevel.MentionsOnly => isMention,
+                _ => true,
+            };
+
+            var title = record.AuthorKind switch
+            {
+                AuthorKind.Person when isMention => DeliveryText.PersonMentionTitle(authorName, room.Name, isShared),
+                AuthorKind.Person => DeliveryText.PersonMessageTitle(authorName, room.Name, isShared),
+                AuthorKind.Agent => DeliveryText.AgentReplyTitle(authorName, room.Name, isShared),
+                AuthorKind.Job => authorName ?? DeliveryText.JobNoticeTitle(),
+                _ => "Meshstead",
+            };
+
+            var connections = registry.ConnectionsOf(new PersonId(recipientId));
+            if (connections.Count > 0)
+            {
+                await hub.Clients.Clients(connections).SendAsync(ChatHub.MessageAlert, new
+                {
+                    roomId = record.RoomId,
+                    threadId = record.ThreadId,
+                    messageId = record.Id,
+                    roomKind = room.Kind.ToString(),
+                    isMainThread = room.MainThreadId == record.ThreadId,
+                    authorKind = record.AuthorKind.ToString(),
+                    authorId = record.AuthorId,
+                    authorName = authorName ?? "Someone",
+                    title,
+                    preview,
+                    at = record.At,
+                    notify,
+                });
+            }
+        }
     }
 
     /// <summary>
