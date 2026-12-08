@@ -9,9 +9,11 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Wolverine;
 using Wolverine.Http;
+using Wolverine.Marten;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
@@ -33,7 +35,7 @@ public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
 /// <summary>
 /// The shared rooms of the agent's org that list the agent: which per-agent room machines an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).
 /// </summary>
-public sealed record AgentRooms(IReadOnlyList<Guid> RoomIds);
+public sealed record AgentRooms(IReadOnlyList<Guid> RoomIds, IReadOnlyList<Room>? PrivateRooms = null);
 
 public static class UpdateAgentEndpoint
 {
@@ -68,8 +70,11 @@ public static class UpdateAgentEndpoint
         var batch = session.CreateBatchQuery();
         var peopleRead = batch.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToList();
         var roomIdsRead = batch.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).Select(r => r.Id).ToList();
+        var privateRoomsRead = batch.Query<Room>()
+            .Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Private && r.DeletingAt == null && r.Agents.Contains(agent.Id))
+            .ToList();
         await batch.Execute(ct);
-        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. await peopleRead]), new AgentRooms([.. await roomIdsRead]));
+        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. await peopleRead]), new AgentRooms([.. await roomIdsRead], [.. await privateRoomsRead]));
     }
 
     /// <summary>
@@ -131,10 +136,12 @@ public static class UpdateAgentEndpoint
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/agents/{id}"), EmptyResponse]
-    public static (Store<AgentDefinition>, IStorageAction<AgentAudit>, OutgoingMessages) Put(UpdateAgent cmd, [NotBody] AgentDefinition agent,
+    public static (IEnumerable<IMartenOp>, IStorageAction<AgentAudit>, OutgoingMessages) Put(UpdateAgent cmd, [NotBody] AgentDefinition agent,
         [NotBody] AgentOrgPeople people, [NotBody] AgentRooms rooms, [NotBody] Person caller, TimeProvider clock)
     {
-        agent.DisplayName = cmd.DisplayName.Trim();
+        var nextDisplayName = cmd.DisplayName.Trim();
+        var renamed = !string.Equals(agent.DisplayName, nextDisplayName, StringComparison.Ordinal);
+        agent.DisplayName = nextDisplayName;
         agent.Soul = cmd.Soul ?? "";
         agent.Provider = cmd.Provider;
         agent.Model = cmd.Model.Trim();
@@ -159,7 +166,18 @@ public static class UpdateAgentEndpoint
             foreach (var person in people.Ids) stops.Add(new StopWorkspace(WorkspaceKey.ForPerson(person, agent.Id)));
             foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId)));
         }
-        return (Storage.Store(agent), changed
+        List<IMartenOp> ops = [MartenOps.Store(agent)];
+        if (renamed && rooms.PrivateRooms is { Count: > 0 } privateRooms)
+        {
+            foreach (var room in privateRooms)
+            {
+                if (string.Equals(room.Name, nextDisplayName, StringComparison.Ordinal)) continue;
+                room.Name = nextDisplayName;
+                ops.Add(MartenOps.Update(room));
+                stops.Add(LifecycleNotice.RoomChanged(room, room.People));
+            }
+        }
+        return (ops, changed
             ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))
             : Storage.Nothing<AgentAudit>(), stops);
     }
