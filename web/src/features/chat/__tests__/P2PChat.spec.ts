@@ -487,4 +487,107 @@ describe('P2P Chat & Notifications', () => {
     expect(w.get('h2').text()).toBe('Testing 2')
     w.unmount()
   })
+
+  it('opens workspace preview in a new tab on a room main stream where route.params.threadId is unset', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+    const { getActivePinia } = await import('pinia')
+    const { createMemoryHistory, createRouter } = await import('vue-router')
+    const ChatPage = (await import('@/features/chat/pages/ChatPage.vue')).default
+
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      media: '',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+
+    const fakeTab = { opener: window as Window | null, location: { href: '' }, close: vi.fn() }
+    const openSpy = vi.fn(() => fakeTab)
+    vi.stubGlobal('open', openSpy)
+
+    const sharedRoom = makeRoom({
+      id: 'sh1',
+      kind: 'Shared',
+      name: 'Testing 2',
+      people: ['p1', 'p2'],
+      agents: ['bill'],
+      mainThreadId: 't-sh-main',
+    })
+
+    const calls = stubFetch({
+      'GET /api/rooms': { status: 200, body: [sharedRoom] },
+      'GET /api/people': {
+        status: 200,
+        body: [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }],
+      },
+      'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
+      'GET /api/rooms/sh1/threads': { status: 200, body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, createdAt: '2026-01-01T00:00:00Z', unreadCount: 0 }] },
+      'GET /api/rooms/sh1/notices': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-sh-main/remembered': { status: 200, body: [] },
+      'PUT /api/threads/t-sh-main/read': { status: 204 },
+      'POST /api/threads/t-sh-main/preview': {
+        status: 200,
+        body: { url: 'https://meshstead-preview.ihnt.dev/p/abc/', port: 5173, path: '/' },
+      },
+    })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: { render: () => null } },
+        { path: '/rooms/:roomId', name: 'room', component: { render: () => null } },
+        { path: '/rooms/:roomId/new', name: 'new-thread', component: { render: () => null } },
+        { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: { render: () => null } },
+      ],
+    })
+    await router.push('/rooms/sh1')
+
+    const chat = useChat()
+    chat.rooms = [sharedRoom]
+    chat.people = [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }]
+    chat.agents = [{ id: 'bill', displayName: 'Bill' }]
+    chat.currentThreadId = 't-sh-main'
+
+    const WorkspacePreviewPanelStub = {
+      name: 'WorkspacePreviewPanel',
+      props: ['open', 'threadId', 'wide', 'target'],
+      emits: ['update:open', 'openTab'],
+      template: '<button data-test-popout @click="$emit(\'openTab\', { port: 5173, path: \'/\', title: \'Dev\' })">Pop out</button>',
+    }
+
+    const w = mount(ChatPage, {
+      global: {
+        plugins: [getActivePinia()!, router, queryPlugin()],
+        stubs: {
+          AppShell: { template: '<div><slot /></div>' },
+          NavButton: { template: '<div />' },
+          SpeakerAvatar: { template: '<div />' },
+          WorkspaceFilesPanel: { template: '<div />' },
+          WorkspacePreviewPanel: WorkspacePreviewPanelStub,
+          AgentScreenPanel: { template: '<div />' },
+          RememberedLines: { template: '<div />' },
+          RoomNotices: { template: '<div />' },
+        },
+      },
+      attachTo: document.body,
+    })
+    await settle()
+
+    await w.get('[data-test-popout]').trigger('click')
+    await settle()
+
+    expect(openSpy).toHaveBeenCalledWith('', '_blank')
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/threads/t-sh-main/preview')).toBe(true)
+    expect(fakeTab.opener).toBeNull()
+    expect(fakeTab.location.href).toBe('https://meshstead-preview.ihnt.dev/p/abc/')
+    w.unmount()
+  })
 })

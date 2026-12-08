@@ -105,7 +105,7 @@ function toggleScreenPanel() {
 }
 
 async function openPreviewInNewTab(target: PreviewTarget) {
-  const tid = threadId.value
+  const tid = activeThreadId.value
   if (!tid) return
   const blank = window.open('', '_blank')
   try {
@@ -149,7 +149,7 @@ function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
 watch(
   () => chat.latestLiveScreen,
   (ev) => {
-    if (!ev || ev.threadId !== threadId.value) return
+    if (!ev || ev.threadId !== activeThreadId.value) return
     screenPreferredAgent.value = ev.agent || defaultScreenAgent.value
     screenPreferredViewOnly.value = ev.viewOnly
     filesOpen.value = false
@@ -259,7 +259,7 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
       return
     }
     if (trimmed === '/yolo off') {
-      if (!threadId.value || !chat.myThreadYolo) {
+      if (!activeThreadId.value || !chat.myThreadYolo) {
         toast.info('Auto-approve is already off.')
         return
       }
