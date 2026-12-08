@@ -43,6 +43,9 @@ public sealed class MessageRecord
     /// <summary>Agent-to-agent hop depth (0 for direct person/job/card turns; incremented on each agent @mention hop).</summary>
     public int AgentHop { get; set; }
 
+    /// <summary>When the author last edited the message text, if ever.</summary>
+    public DateTimeOffset? EditedAt { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);
 }

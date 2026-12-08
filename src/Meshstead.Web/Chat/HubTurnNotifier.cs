@@ -186,12 +186,29 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             attachments = MessageAttachmentView.ListOf(record),
             inReplyTo = record.InReplyTo,
             agentHop = record.AgentHop,
+            editedAt = record.EditedAt,
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.
         if (record.AuthorKind == AuthorKind.Agent) await ListeningChanged(record.ThreadId);
 
         await SendMessageAlertsAsync(q, record, org, visibility, authorName);
+    }
+
+    /// <summary>Tells connections currently in the thread that a message's text was edited.</summary>
+    public async Task MessageEdited(MessageRecord record)
+    {
+        await using var q = store.QuerySession();
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(record.OrgId), CancellationToken.None);
+        var visibility = record.ToVisibility();
+
+        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), ChatHub.MessageEdited, new
+        {
+            messageId = record.Id,
+            threadId = record.ThreadId,
+            text = record.Text,
+            editedAt = record.EditedAt,
+        });
     }
 
     private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, OrgSnapshot org, Visibility visibility, string? authorName)

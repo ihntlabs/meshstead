@@ -51,6 +51,35 @@ export type ChatMessage = {
   attachments?: MessageAttachment[] | null
   inReplyTo?: string | null
   agentHop?: number
+  editedAt?: string | null
+}
+
+export type MessageEditedEvent = {
+  messageId: string
+  threadId: string
+  text: string
+  editedAt: string | null
+}
+
+export type GifItem = {
+  id: string
+  title: string
+  url: string
+  previewUrl: string
+  width: number
+  height: number
+  previewWidth: number
+  previewHeight: number
+}
+
+export type GifPage = {
+  items: GifItem[]
+  page: number
+  hasNext: boolean
+}
+
+export type GifStatus = {
+  enabled: boolean
 }
 
 export type Room = {

@@ -28,6 +28,6 @@ public static class ReadMessagesEndpoint
         var records = await reader.ReadAsync(new ThreadId(threadId), new HashSet<PersonId> { new(caller.Id) }, org, last, ct);
         var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
         return records.Select(r => new MessageView(r.Id, r.ThreadId, r.AuthorKind, r.AuthorId, names.For(r), r.Text, r.At, r.TurnId,
-            MessageJob.Of(r), r.Fallback, MessageAttachmentView.ListOf(r), r.InReplyTo, r.AgentHop)).ToList();
+            MessageJob.Of(r), r.Fallback, MessageAttachmentView.ListOf(r), r.InReplyTo, r.AgentHop, r.EditedAt)).ToList();
     }
 }

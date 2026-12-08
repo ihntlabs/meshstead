@@ -9,7 +9,8 @@ import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
 import { deleteAttachment, uploadAttachment } from '../api'
-import type { AttachmentKind, ComposerAttachment } from '../types'
+import type { AttachmentKind, ComposerAttachment, GifItem } from '../types'
+import GifPicker from './GifPicker.vue'
 import MentionMenu from './MentionMenu.vue'
 import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
 
@@ -36,6 +37,7 @@ const props = withDefaults(
     sttKind?: VoiceSttKind
     voiceCallEnabled?: boolean
     voiceCallActive?: boolean
+    gifsEnabled?: boolean
   }>(),
   {
     maxAttachments: DEFAULT_MAX_ATTACHMENTS,
@@ -44,12 +46,31 @@ const props = withDefaults(
     sttKind: 'provider',
     voiceCallEnabled: false,
     voiceCallActive: false,
+    gifsEnabled: false,
   },
 )
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; toggleVoiceCall: [] }>()
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
+const gifPickerOpen = ref(false)
+
+function onSelectGif(gif: GifItem) {
+  gifPickerOpen.value = false
+  const alt = gif.title.replace(/[\[\]]/g, '').trim() || 'GIF'
+  const gifMarkdown = `![${alt}](${gif.url})`
+  const prefix = text.value.trim()
+  const payload = prefix ? `${prefix}\n\n${gifMarkdown}` : gifMarkdown
+  text.value = ''
+  const staged = readyAttachments.value
+  if (staged.length > 0) {
+    emit('send', payload, staged)
+    for (const item of attachments.value) revokePreview(item)
+    attachments.value = []
+  } else {
+    emit('send', payload)
+  }
+}
 const form = useTemplateRef<HTMLFormElement>('formEl')
 const fileInput = useTemplateRef<HTMLInputElement>('fileInputEl')
 /** True for a moment after a send, while the arrow takes off. */
@@ -510,6 +531,12 @@ function onKeydown(e: KeyboardEvent) {
     >
       <SlashCommandMenu v-if="activeMenu === 'command'" :items="commandSuggestions" :active="active" @pick="(i) => pickCommand(i, true)" />
       <MentionMenu v-else-if="activeMenu === 'mention'" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
+      <GifPicker
+        v-if="gifPickerOpen && gifsEnabled && !disabled"
+        class="mb-1"
+        @select="onSelectGif"
+        @close="gifPickerOpen = false"
+      />
       <div v-if="attachments.length" data-composer-attachments class="flex flex-wrap gap-2 px-2 pt-1.5">
         <div
           v-for="item in attachments"
@@ -570,6 +597,18 @@ function onKeydown(e: KeyboardEvent) {
           @click="openFilePicker"
         >
           <Paperclip class="size-4" />
+        </Button>
+        <Button
+          v-if="gifsEnabled"
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
+          :disabled="disabled"
+          aria-label="Insert GIF"
+          @click="gifPickerOpen = !gifPickerOpen"
+        >
+          <span class="text-[11px] font-semibold tracking-tight">GIF</span>
         </Button>
         <Button
           v-if="sttEnabled"

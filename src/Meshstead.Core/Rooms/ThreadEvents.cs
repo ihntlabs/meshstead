@@ -46,6 +46,15 @@ public sealed record MessagePosted(
     Guid? ActsFor = null,
     int AgentHop = 0);
 
+/// <summary>The person who wrote a message edited its text.</summary>
+public sealed record MessageEdited(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Text,
+    DateTimeOffset EditedAt);
+
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
 
