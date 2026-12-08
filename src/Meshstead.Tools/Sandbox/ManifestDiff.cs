@@ -30,13 +30,36 @@ public static class ManifestDiff
     /// <summary>The most entries kept per kind; the totals stay true past it.</summary>
     public const int MaxPerKind = 200;
 
+    /// <summary>True when any path segment begins with '.' (e.g. ".config/chromium-headless", ".playwright-mcp/console.log", "sub/.DS_Store").</summary>
+    public static bool IsDotPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        foreach (var segment in path.Split('/'))
+        {
+            if (segment.Length > 0 && segment[0] == '.') return true;
+        }
+        return false;
+    }
+
+    /// <summary>Returns a copy of <paramref name="diff"/> with dotfile/dot-directory paths removed and totals adjusted.</summary>
+    public static TurnChanges FilterDotPaths(TurnChanges diff)
+    {
+        var added = diff.Added.Where(c => !IsDotPath(c.Path)).ToList();
+        var modified = diff.Modified.Where(c => !IsDotPath(c.Path)).ToList();
+        var deleted = diff.Deleted.Where(c => !IsDotPath(c.Path)).ToList();
+        var addedTotal = Math.Max(added.Count, diff.AddedTotal - (diff.Added.Count - added.Count));
+        var modifiedTotal = Math.Max(modified.Count, diff.ModifiedTotal - (diff.Modified.Count - modified.Count));
+        var deletedTotal = Math.Max(deleted.Count, diff.DeletedTotal - (diff.Deleted.Count - deleted.Count));
+        return new TurnChanges(added, modified, deleted, addedTotal, modifiedTotal, deletedTotal);
+    }
+
     /// <summary>Both manifests must be complete (<see cref="WorkspaceManifest.TooMany"/> is never diffed): the caller leaves the turn unmeasured instead.</summary>
     public static TurnChanges Between(WorkspaceManifest before, WorkspaceManifest after)
     {
         if (before.TooMany || after.TooMany) throw new ArgumentException("A partial manifest is never diffed.");
 
-        var beforeByPath = before.Entries.Where(e => e.Type != ManifestKinds.Untracked).ToDictionary(e => e.Path, StringComparer.Ordinal);
-        var afterByPath = after.Entries.Where(e => e.Type != ManifestKinds.Untracked).ToDictionary(e => e.Path, StringComparer.Ordinal);
+        var beforeByPath = before.Entries.Where(e => e.Type != ManifestKinds.Untracked && !IsDotPath(e.Path)).ToDictionary(e => e.Path, StringComparer.Ordinal);
+        var afterByPath = after.Entries.Where(e => e.Type != ManifestKinds.Untracked && !IsDotPath(e.Path)).ToDictionary(e => e.Path, StringComparer.Ordinal);
 
         var added = afterByPath.Where(pair => !beforeByPath.ContainsKey(pair.Key))
             .Select(pair => new TurnChange(pair.Key, pair.Value.Size, ManifestChangeKind.Added)).ToList();

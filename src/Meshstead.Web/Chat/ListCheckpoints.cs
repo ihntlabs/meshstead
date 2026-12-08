@@ -39,6 +39,12 @@ public static class ListCheckpointsEndpoint
         var views = new List<CheckpointView>(listed.Count);
         foreach (var info in listed)
         {
+            if (info.Checkpoint.TurnChanges is { } rawDiff
+                && info.Checkpoint.UndoneAt is null
+                && ManifestDiff.FilterDotPaths(rawDiff).Total == 0)
+            {
+                continue;
+            }
             var includeDetails = Scope.TryParse(info.Checkpoint.Scope, out var scope)
                 && Workspaces.ViewerMayRead(new Workspace(info.Checkpoint.Workspace, scope), viewer, org);
             views.Add(CheckpointView.For(info, names, includeDetails));

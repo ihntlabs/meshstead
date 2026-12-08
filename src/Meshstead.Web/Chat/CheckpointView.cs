@@ -32,7 +32,8 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
     {
         var c = info.Checkpoint;
         var undone = c.UndoneAt is not null;
-        var (changes, count) = includeDetails && c.TurnChanges is { } diff ? (FirstFive(diff), diff.Total) : ([], 0);
+        var filtered = c.TurnChanges is { } rawDiff ? ManifestDiff.FilterDotPaths(rawDiff) : null;
+        var (changes, count) = includeDetails && filtered is not null ? (FirstFive(filtered), filtered.Total) : ([], 0);
         return new CheckpointView(c.TurnId, c.Agent, c.CreatedAt, undone,
             CanUndo: !undone && info.Undo.Allowed && c.UndoPoint == UndoPoint.Ready,
             info.CanRedo,

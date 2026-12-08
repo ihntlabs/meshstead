@@ -31,15 +31,28 @@ import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
-import WorkspaceUndo from './WorkspaceUndo.vue'
 
-import type { ChatMessage, ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
+import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
 const voiceStatus = computed(() => chat.voiceStatus)
 const voiceCallEnabled = computed(() => Boolean(voiceStatus.value?.sttEnabled && voiceStatus.value?.ttsEnabled))
+const checkpointByMessageId = computed(() => {
+  const byTurn = new Map<string, Checkpoint>()
+  for (const cp of chat.checkpoints) byTurn.set(cp.turnId, cp)
+  const lastMsgForTurn = new Map<string, string>()
+  for (const m of chat.messages) {
+    if (m.turnId && byTurn.has(m.turnId)) lastMsgForTurn.set(m.turnId, m.messageId)
+  }
+  const map = new Map<string, Checkpoint>()
+  for (const [turnId, msgId] of lastMsgForTurn) {
+    const cp = byTurn.get(turnId)
+    if (cp) map.set(msgId, cp)
+  }
+  return map
+})
 const activeTypingTurns = computed(() =>
   chat.timeline.filter((item): item is Extract<typeof item, { kind: 'typing' }> => item.kind === 'typing'),
 )
@@ -332,6 +345,7 @@ watch(
                 :mention-names="mentionNames"
                 :reply-to-agent-name="replyToAgentName(row.item.message)"
                 :author-presence="row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined"
+                :checkpoint="checkpointByMessageId.get(row.item.message.messageId)"
                 @share="(id) => (sharingMessageIds = [id])"
                 @edit="onEditMessage"
                 @delete="onDeleteMessage"
@@ -407,7 +421,6 @@ watch(
       </Transition>
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
         <ListeningChips class="mb-2" />
-        <WorkspaceUndo />
         <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           Off the record: nothing said here is remembered.
         </p>

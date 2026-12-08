@@ -195,4 +195,40 @@ public class ManifestDiffTests
         // And the reverse.
         ManifestDiff.Between(Of(File("src", size: 10)), Of(Dir("src"))).Total.ShouldBe(2);
     }
+
+    [Fact]
+    public void dotfile_and_dot_directory_paths_are_excluded_from_diffs_and_filtered_views()
+    {
+        var before = Of(File("notes.md", size: 5), File(".config/chromium-headless/lock", size: 1));
+        var after = Of(
+            File("notes.md", size: 5),
+            File("src/app.ts", size: 42),
+            File(".config/chromium-headless/lock", size: 2),
+            File(".playwright-mcp/console-1.log", size: 100),
+            File("sub/.DS_Store", size: 64));
+
+        var changes = ManifestDiff.Between(before, after);
+        changes.Added.ShouldBe([new TurnChange("src/app.ts", 42, ManifestChangeKind.Added)]);
+        changes.Modified.ShouldBeEmpty();
+        changes.Deleted.ShouldBeEmpty();
+        changes.Total.ShouldBe(1);
+
+        // Dotfile-only changes yield an empty diff.
+        var dotOnly = ManifestDiff.Between(
+            Of(),
+            Of(File(".config/chromium-headless/cache", size: 10), File(".playwright-mcp/console.log", size: 20)));
+        dotOnly.Total.ShouldBe(0);
+
+        // FilterDotPaths strips dot paths from pre-existing persisted TurnChanges and adjusts totals.
+        var raw = new TurnChanges(
+            [new TurnChange(".playwright-mcp/console.log", 20, ManifestChangeKind.Added), new TurnChange("readme.md", 10, ManifestChangeKind.Added)],
+            [new TurnChange(".config/state.json", 5, ManifestChangeKind.Modified)],
+            [new TurnChange("sub/.env", 3, ManifestChangeKind.Deleted)],
+            2, 1, 1);
+        var filtered = ManifestDiff.FilterDotPaths(raw);
+        filtered.Added.ShouldBe([new TurnChange("readme.md", 10, ManifestChangeKind.Added)]);
+        filtered.Modified.ShouldBeEmpty();
+        filtered.Deleted.ShouldBeEmpty();
+        filtered.Total.ShouldBe(1);
+    }
 }
