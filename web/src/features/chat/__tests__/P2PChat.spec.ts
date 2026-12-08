@@ -308,6 +308,45 @@ describe('P2P Chat & Notifications', () => {
     roomMenu.unmount()
   })
 
+  it('ChatMenu exposes Rename thread dialog, sends PUT /api/threads/:id/title, and updates store title', async () => {
+    const calls = stubFetch({
+      'PUT /api/threads/t1/title': { status: 204 },
+    })
+    const chat = useChat()
+    const r = makeRoom({ id: 'r1', kind: 'Shared', name: 'General' })
+    const t = makeThread({ id: 't1', title: 'Old title', isMain: false })
+    chat.rooms = [r]
+    chat.currentRoomId = 'r1'
+    chat.threads = [t]
+
+    const chatMenu = mount(ChatMenu, { props: { thread: t }, global: { plugins: [queryPlugin()] }, attachTo: document.body })
+    await chatMenu.get('button').trigger('click')
+    await settle()
+
+    const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Rename thread'),
+    ) as HTMLElement
+    expect(renameItem).toBeDefined()
+    renameItem.click()
+    await settle()
+
+    const input = document.body.querySelector('input[type="text"]') as HTMLInputElement
+    expect(input).not.toBeNull()
+    expect(input.value).toBe('Old title')
+
+    input.value = 'New thread title'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+
+    const form = document.body.querySelector('form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await settle()
+
+    expect(calls.some((c) => c.method === 'PUT' && c.path === '/api/threads/t1/title' && JSON.stringify(c.body) === JSON.stringify({ title: 'New thread title' }))).toBe(true)
+    expect(chat.threads[0]!.title).toBe('New thread title')
+    chatMenu.unmount()
+  })
+
   it('Composer supports @person alongside @agent autocomplete including multi-word names', async () => {
     const w = mount(Composer, {
       props: {

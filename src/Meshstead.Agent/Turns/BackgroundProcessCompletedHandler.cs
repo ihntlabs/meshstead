@@ -84,7 +84,7 @@ public static class BackgroundProcessCompletedHandler
         return
         [
             new BroadcastMessage(messageId, msg.ThreadId),
-            new RunTurn(msg.ThreadId, messageId, msg.AgentId, TurnMode.Required, NamedPlainly: false),
+            new RunTurn(msg.ThreadId, messageId, msg.AgentId, TurnMode.Required, NamedPlainly: false, WaitForAgentIdle: true),
             new ThreadActivityChangedNotice(msg.ThreadId, room.Id),
         ];
     }

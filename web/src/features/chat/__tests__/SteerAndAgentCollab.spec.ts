@@ -447,4 +447,66 @@ describe('Slices 2 & 3: /steer + Agent-to-Agent @tagging', () => {
     expect(billCall?.body).toEqual({ text: 'focus on tests' })
     expect(toast.success).toHaveBeenCalledWith('Steered Bill.')
   })
+
+  it('shows Queued to continue instead of a second thinking spinner when an approval resolves behind an active turn', async () => {
+    const chat = useChat()
+    chat.agents = [{ id: 'codewriter', displayName: 'CodeWriter' }]
+    chat.rooms = [makeRoom({ agents: ['codewriter'] })]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+
+    chat.onTurnStarted({ turnId: 'turn-1', threadId: 't1', agent: 'codewriter' })
+    chat.onTurnStarted({ turnId: 'turn-2', threadId: 't1', agent: 'codewriter' })
+    chat.onApprovalRequested({
+      threadId: 't1',
+      turnId: 'turn-2',
+      callId: 'c2',
+      agent: 'codewriter',
+      tool: 'knowledge_write',
+      arguments: '{}',
+      reason: 'write',
+      owner: 'p1',
+      ownerName: 'Jeff',
+      target: 'room',
+      canApprove: true,
+      canDeny: true,
+      requestedAt: '2026-12-08T10:00:00Z',
+      expiresAt: '2026-12-09T10:00:00Z',
+      canAllowTurn: true,
+      canAlwaysAllow: false,
+      standingLabel: null,
+      turnLabel: null,
+    })
+
+    const wrapper = mount(Conversation, {
+      global: { plugins: [queryPlugin()] },
+    })
+    await settle()
+
+    expect(wrapper.text()).toContain('CodeWriter is thinking')
+    expect(wrapper.text()).toContain('Waiting for your approval')
+
+    // Approving turn-2 while turn-1 is still active marks turn-2 queued, not a second spinning "is thinking".
+    chat.onApprovalResolved({
+      threadId: 't1',
+      turnId: 'turn-2',
+      callId: 'c2',
+      granted: true,
+      reason: 'approved',
+      by: 'p1',
+      byName: 'Jeff',
+    })
+    await settle()
+
+    expect(wrapper.text()).toContain('Queued to continue')
+    expect(wrapper.text().match(/CodeWriter is thinking/g) ?? []).toHaveLength(1)
+
+    // Once turn-1 completes and turn-2 resumes via onTurnStarted, turn-2 becomes the active thinking bubble.
+    chat.onTurnCompleted({ turnId: 'turn-1' })
+    chat.onTurnStarted({ turnId: 'turn-2', threadId: 't1', agent: 'codewriter' })
+    await settle()
+
+    expect(wrapper.text()).not.toContain('Queued to continue')
+    expect(wrapper.text().match(/CodeWriter is thinking/g) ?? []).toHaveLength(1)
+  })
 })

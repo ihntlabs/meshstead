@@ -200,7 +200,7 @@ export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
-  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
+  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' | 'queued'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }
 

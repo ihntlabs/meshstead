@@ -6,7 +6,7 @@ import { useSession } from '@/features/auth/store'
 import Composer from '@/features/chat/components/Composer.vue'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
-import { flush, type Route, stubApi } from './helpers'
+import { flush, queryPlugin, testQueryClient, type Route, stubApi } from './helpers'
 
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
@@ -64,7 +64,7 @@ describe('ChatPage /yolo command', () => {
     await router.push('/rooms/r1/threads/t1')
     const wrapper = mount(ChatPage, {
       global: {
-        plugins: [pinia, router],
+        plugins: [pinia, router, queryPlugin(testQueryClient())],
         stubs: {
           AppSidebar: { template: '<div />' },
           ThreadList: { template: '<div />' },
@@ -188,7 +188,7 @@ describe('ChatPage /yolo command', () => {
     await router.push('/rooms/r1/new')
     const wrapper = mount(ChatPage, {
       global: {
-        plugins: [pinia, router],
+        plugins: [pinia, router, queryPlugin(testQueryClient())],
         stubs: {
           AppSidebar: { template: '<div />' },
           ThreadList: { template: '<div />' },

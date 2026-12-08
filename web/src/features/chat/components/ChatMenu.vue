@@ -8,8 +8,10 @@ import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { deleteThread, hideThread, setRecording, setThreadMute, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
+import { Input } from '@/shared/ui/input'
+import { deleteThread, hideThread, renameThread, setRecording, setThreadMute, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
 import type { NotificationLevel, Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
@@ -25,7 +27,24 @@ const queryClient = useQueryClient()
 
 const confirming = ref(false)
 const confirmingYolo = ref(false)
+const renaming = ref(false)
+const titleInput = ref('')
 const clearWorkspace = ref(false)
+
+watch(renaming, (open) => {
+  if (open) titleInput.value = plainTitle(props.thread.title)
+})
+
+const rename = useMutation({
+  mutationFn: () => renameThread(props.thread.id, titleInput.value.trim()),
+  onSuccess: () => {
+    chat.setThreadTitle(props.thread.id, titleInput.value.trim())
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    renaming.value = false
+    toast.success('Thread renamed.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not rename thread.'),
+})
 /** Only a chat in a private room runs in a workspace that is the chat's own to clear. */
 const canClearWorkspace = computed(() => chat.currentRoom?.kind === 'Private')
 
@@ -124,6 +143,10 @@ const mute = useMutation({
     <DropdownMenuContent align="end" class="w-auto">
       <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide thread</DropdownMenuItem>
       <DropdownMenuItem
+        v-if="!chat.currentRoom?.archivedAt && !thread.isMain"
+        @select="renaming = true"
+      >Rename thread</DropdownMenuItem>
+      <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt"
         :disabled="record.isPending.value"
         @select="record.mutate(!thread.offRecord)"
@@ -169,4 +192,22 @@ const mute = useMutation({
     @confirm="yolo.mutate(true)"
     @cancel="confirmingYolo = false"
   />
+  <Dialog v-if="renaming" :open="true" @update:open="(open) => { if (!open) renaming = false }">
+    <DialogContent class="sm:max-w-md" :show-close-button="false">
+      <form class="grid gap-4" @submit.prevent="titleInput.trim() && rename.mutate()">
+        <DialogHeader>
+          <DialogTitle>Rename thread</DialogTitle>
+          <DialogDescription class="sr-only">The new title is shown to everyone in the room.</DialogDescription>
+        </DialogHeader>
+        <label class="flex flex-col gap-1.5 text-sm font-semibold">
+          Title
+          <Input v-model="titleInput" type="text" maxlength="200" autocomplete="off" />
+        </label>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="renaming = false">Cancel</Button>
+          <Button type="submit" :disabled="!titleInput.trim() || rename.isPending.value">Save</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
 </template>

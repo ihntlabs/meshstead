@@ -116,9 +116,19 @@ public static class ThreadClaim
             // Wait in line: the turn that frees the thread hands it to the first in line (TurnWriter).
             // The retry is a backstop for a hand-off that never comes; it is due when the holder's lease ends.
             if (thread?.Waiting.Any(q => q.TurnId == turn) != true)
-                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now));
+                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
+                    WaitForAgentIdle: cmd.WaitForAgentIdle));
             var backstop = LeaseEnd(holder, settings)!.Value - now;
             return new ClaimResult(ClaimOutcome.RetryAfter, backstop < MinimumBackstop ? MinimumBackstop : backstop, []);
+        }
+
+        if (cmd.WaitForAgentIdle && thread is not null && thread.HasParkedTurnForAgent(cmd.Agent))
+        {
+            logger.LogInformation("Turn {TurnId} waits: agent {Agent} has a parked turn on the thread.", turn, cmd.Agent);
+            if (thread.Waiting.All(q => q.TurnId != turn))
+                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
+                    Resume: false, WaitForAgentIdle: true));
+            return new ClaimResult(ClaimOutcome.RetryAfter, TurnSettings.Lease(settings.Timeout), interrupted);
         }
 
         // An optional turn only runs while the agent is still listening, and only for the newest
@@ -138,11 +148,13 @@ public static class ThreadClaim
         // A free thread with turns waiting is the first one's: the write that freed it handed it a RunTurn (TurnWriter),
         // which may still be queued behind this one. A turn that is not first joins the line instead of jumping it; the
         // turn ahead hands the thread on when it ends, and the retry is only a backstop.
-        if (thread?.Waiting.FirstOrDefault() is { } first && first.TurnId != turn)
+        var first = thread?.Waiting.FirstOrDefault(q => q.Resume || !q.WaitForAgentIdle || !thread.HasParkedTurnForAgent(q.Agent));
+        if (first is not null && first.TurnId != turn)
         {
             logger.LogInformation("Turn {TurnId} waits: turn {First} is first in line for the thread.", turn, first.TurnId);
-            if (thread.Waiting.All(q => q.TurnId != turn))
-                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now));
+            if (thread!.Waiting.All(q => q.TurnId != turn))
+                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
+                    WaitForAgentIdle: cmd.WaitForAgentIdle));
             return new ClaimResult(ClaimOutcome.RetryAfter, TurnSettings.Lease(settings.Timeout), interrupted);
         }
 

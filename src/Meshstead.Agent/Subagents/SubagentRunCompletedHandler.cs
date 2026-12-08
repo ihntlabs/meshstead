@@ -185,7 +185,7 @@ public static class SubagentRunCompletedHandler
         var outgoing = new OutgoingMessages
         {
             new BroadcastMessage(messageId, run.ParentThreadId),
-            new RunTurn(run.ParentThreadId, messageId, run.ParentAgentId, TurnMode.Required, NamedPlainly: false),
+            new RunTurn(run.ParentThreadId, messageId, run.ParentAgentId, TurnMode.Required, NamedPlainly: false, WaitForAgentIdle: true),
             new SettleCheckpoint(run.ParentThreadId, run.Id),
             new ThreadActivityChangedNotice(run.ParentThreadId, room.Id),
         };

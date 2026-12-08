@@ -872,7 +872,7 @@ public static class DecideNextHandler
                             var alreadyPending =
                                 currentThread.PendingRequiredTurns.Values.Any(a => string.Equals(a, mentioned.Id, StringComparison.Ordinal))
                                 || currentThread.Waiting.Any(q => string.Equals(q.Agent, mentioned.Id, StringComparison.Ordinal) && q.Mode == TurnMode.Required)
-                                || currentThread.PendingApprovals.Values.Any(p => string.Equals(p.Agent, mentioned.Id, StringComparison.Ordinal));
+                                || currentThread.HasParkedTurnForAgent(mentioned.Id);
                             if (alreadyPending) continue;
 
                             var nextTurnId = TurnIds.ForTrigger(finalPost.MessageId, mentioned.Id).Value;
