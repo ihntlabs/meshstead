@@ -12,7 +12,9 @@ const message = (authorId: string, at: string, authorKind: ChatMessage['authorKi
   return { kind: 'message', key: messageId, message: { messageId, threadId: 't1', authorKind, authorId, authorName: authorId, text: 'hi', at, turnId: null } }
 }
 const shape = (items: TimelineItem[]) =>
-  groupTimeline(items, now, 'en-US').map((row) => (row.kind === 'day' ? `day:${row.label}` : `${row.item.kind}${row.continues ? '+' : ''}`))
+  groupTimeline(items, now, 'en-US').map((row) =>
+    row.kind === 'day' ? `day:${row.label}` : row.kind === 'remembered' ? 'remembered' : `${row.item.kind}${row.continues ? '+' : ''}`,
+  )
 
 describe('dayLabel', () => {
   it('names_today_yesterday_then_the_weekday_then_the_date', () => {

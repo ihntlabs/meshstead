@@ -18,7 +18,6 @@ import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
-import RememberedLines from '../components/RememberedLines.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
 import AgentScreenPanel from '../components/AgentScreenPanel.vue'
@@ -504,7 +503,6 @@ const subtitle = computed(() => {
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
-            <RememberedLines v-if="activeThreadId" :key="activeThreadId" :thread-id="activeThreadId" />
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>

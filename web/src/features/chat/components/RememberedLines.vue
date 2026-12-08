@@ -5,30 +5,40 @@ import { computed, ref } from 'vue'
 import { listAgents } from '@/features/admin/api'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { listRemembered } from '../api'
+import { listRemembered, type RememberedItem } from '../api'
+import { useChat } from '../store'
 
 /**
  * What was remembered in this chat, oldest first: what the server lets the signed-in person read (in a private
  * chat, only its person). A chat they can no longer read (404) reads as nothing. A single item renders inline as a
  * quiet line; two or more collapse into a single summary toggle so multi-agent rooms don't clutter the thread.
  */
-const props = defineProps<{ threadId: string }>()
+const props = defineProps<{ threadId?: string; items?: RememberedItem[] }>()
+const chat = useChat()
 
 const remembered = useQuery({
-  queryKey: computed(() => keys.memories.remembered(props.threadId)),
+  queryKey: computed(() => keys.memories.remembered(props.threadId ?? '')),
   queryFn: async () => {
     try {
-      return await listRemembered(props.threadId)
+      return await listRemembered(props.threadId!)
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return []
       throw e
     }
   },
+  enabled: computed(() => !props.items && Boolean(props.threadId)),
 })
-const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
-const agentName = (id: string) => agents.data.value?.find((a) => a.id === id)?.displayName ?? id
+const agents = useQuery({
+  queryKey: keys.agents.all(),
+  queryFn: listAgents,
+  enabled: computed(() => !props.items),
+})
+const agentName = (id: string) =>
+  agents.data.value?.find((a) => a.id === id)?.displayName
+  ?? chat.agents.find((a) => a.id === id)?.displayName
+  ?? id
 
-const items = computed(() => remembered.data.value ?? [])
+const items = computed(() => props.items ?? remembered.data.value ?? [])
 const expanded = ref(false)
 
 const summary = computed(() => {
@@ -45,13 +55,13 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <section v-if="items.length === 1" aria-label="Remembered" class="mt-4 flex flex-col gap-1 text-sm text-muted-foreground">
+  <section v-if="items.length === 1" aria-label="Remembered" :class="props.items ? 'my-1.5 flex flex-col gap-1 text-sm text-muted-foreground' : 'mt-4 flex flex-col gap-1 text-sm text-muted-foreground'">
     <p v-for="item in items" :key="`${item.kind}:${item.id}`" data-remembered class="flex flex-wrap items-center gap-x-2">
       <span class="break-words">{{ agentName(item.agent) }} remembered: {{ item.text }}</span>
     </p>
   </section>
 
-  <section v-else-if="items.length > 1" aria-label="Remembered" class="mt-4 flex flex-col gap-2 text-sm text-muted-foreground">
+  <section v-else-if="items.length > 1" aria-label="Remembered" :class="props.items ? 'my-1.5 flex flex-col gap-2 text-sm text-muted-foreground' : 'mt-4 flex flex-col gap-2 text-sm text-muted-foreground'">
     <button
       type="button"
       data-remembered-toggle
