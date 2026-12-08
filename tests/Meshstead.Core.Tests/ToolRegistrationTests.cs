@@ -101,4 +101,21 @@ public class ToolRegistrationTests
         ToolLimits.CallOverheadSeconds.ShouldBe(45);
         ToolRegistry.DefaultLongBudget.ShouldBe(TimeSpan.FromSeconds(ToolLimits.DefaultCommandSeconds + 45));
     }
+
+    [Fact]
+    public void board_tools_include_card_dispatch_in_boards_group_and_card_create_has_dispatch_flag()
+    {
+        var types = ToolTypes();
+        types.ShouldContain(typeof(Meshstead.Tools.Boards.CardDispatchTool));
+        types.Count(t => t == typeof(Meshstead.Tools.Boards.CardDispatchTool)).ShouldBe(1);
+
+        var dispatchDef = new Meshstead.Tools.Boards.CardDispatchTool().Definition;
+        dispatchDef.Name.ShouldBe("card_dispatch");
+        dispatchDef.Group.ShouldBe(ToolGroups.Boards);
+        dispatchDef.Effect.ShouldBe(ToolEffect.Write);
+
+        var createDef = new Meshstead.Tools.Boards.CardCreateTool().Definition;
+        createDef.ParametersSchema.ShouldContain("\"dispatch\"");
+        createDef.Group.ShouldBe(ToolGroups.Boards);
+    }
 }

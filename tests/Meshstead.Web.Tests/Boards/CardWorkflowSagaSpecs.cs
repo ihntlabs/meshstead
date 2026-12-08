@@ -708,4 +708,191 @@ public class CardWorkflowSagaSpecs(MeshsteadFixture f) : IAsyncLifetime
         run.AllowedTools.ShouldContain("browser");
         run.WorkspaceKeyOverride.ShouldBe($"p-{fam.Jeff:N}-jules");
     }
+
+    [Fact]
+    public async Task card_dispatch_tool_dispatches_card_with_auto_dispatch_off_and_completes_saga()
+    {
+        var fam = await f.FamilyAsync(tools: ["board_list", "card_create", "card_dispatch", "card_comment", "card_move"]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var board = await CreateBoardAsync(fam.Jeff, "Manual Dispatch Board");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { autoDispatch = false }).ToUrl($"/api/boards/{board.Id}/settings");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var where = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda], Agent: "jules");
+        var createRes = await f.ExecutedListAsync(where.ListCall(
+            "card_create",
+            JsonSerializer.Serialize(new
+            {
+                title = "Backlog task to dispatch",
+                board = board.Id.ToString(),
+                column = "Backlog",
+                assignee = "jules",
+            }),
+            threadId: fam.GThread,
+            callId: "cd1"));
+        createRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        WorkCardView createdCard;
+        await using (var q = f.Query())
+        {
+            var stored = (await q.Query<WorkCard>().Where(c => c.BoardId == board.Id).ToListAsync()).ShouldHaveSingleItem();
+            stored.DispatchStatus.ShouldBe(CardDispatchStatus.Idle);
+            createdCard = WorkCardView.Of(stored);
+        }
+
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).ExecuteAndWaitAsync(new Func<IMessageContext, Task>(async _ =>
+        {
+            var dispatchRes = await f.InvokeListAsync(where.ListCall(
+                "card_dispatch",
+                JsonSerializer.Serialize(new { card = $"#{createdCard.Number}", board = board.Id.ToString() }),
+                threadId: fam.GThread,
+                callId: "cd2"));
+            dispatchRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            dispatchRes.Content.ShouldContain("Queued for Jules");
+        }));
+
+        tracked.Executed.MessagesOf<DispatchCard>().ShouldContain(m => m.CardId == createdCard.Id && m.Manual);
+
+        var updated = await GetCardAsync(fam.Jeff, board.Id, createdCard.Id);
+        updated.Column.ShouldBe(CardColumn.Backlog);
+        updated.LinkedRoomId.ShouldNotBeNull();
+        updated.LinkedThreadId.ShouldNotBeNull();
+        updated.DispatchStatus.ShouldBe(CardDispatchStatus.Idle);
+        updated.LastDispatchSummary.ShouldBe("Completed in Backlog.");
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<CardWorkflowSaga>(createdCard.Id)).ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public async Task card_dispatch_tool_refuses_done_unassigned_running_and_self_dispatch()
+    {
+        var fam = await f.FamilyAsync(tools: ["card_create", "card_dispatch"]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var board = await CreateBoardAsync(fam.Jeff, "Refusal Board");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { autoDispatch = false }).ToUrl($"/api/boards/{board.Id}/settings");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var where = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda], Agent: "jules");
+
+        // 1. Done card
+        await f.ExecutedListAsync(where.ListCall(
+            "card_create",
+            JsonSerializer.Serialize(new { title = "Already done", board = board.Id.ToString(), column = "Done", assignee = "jules" }),
+            threadId: fam.GThread,
+            callId: "r1"));
+        var doneRes = await f.ExecutedListAsync(where.ListCall("card_dispatch", JsonSerializer.Serialize(new { card = "#1", board = board.Id.ToString() }), threadId: fam.GThread, callId: "r2"));
+        doneRes.Outcome.ShouldBe(ToolOutcome.Failed);
+        doneRes.Content.ShouldContain("Done");
+
+        // 2. Unassigned card (no board coordinator)
+        await f.ExecutedListAsync(where.ListCall(
+            "card_create",
+            JsonSerializer.Serialize(new { title = "Unassigned", board = board.Id.ToString(), column = "Ready" }),
+            threadId: fam.GThread,
+            callId: "r3"));
+        var unassignedRes = await f.ExecutedListAsync(where.ListCall("card_dispatch", JsonSerializer.Serialize(new { card = "#2", board = board.Id.ToString() }), threadId: fam.GThread, callId: "r4"));
+        unassignedRes.Outcome.ShouldBe(ToolOutcome.Failed);
+        unassignedRes.Content.ShouldContain("Assign");
+
+        // 3. Running card & 4. Self-dispatch
+        await f.ExecutedListAsync(where.ListCall(
+            "card_create",
+            JsonSerializer.Serialize(new { title = "Running card", board = board.Id.ToString(), column = "Ready", assignee = "jules" }),
+            threadId: fam.GThread,
+            callId: "r5"));
+
+        Guid runningCardId;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var card = (await session.Query<WorkCard>().Where(c => c.BoardId == board.Id && c.Number == 3).ToListAsync()).Single();
+            runningCardId = card.Id;
+            card.DispatchStatus = CardDispatchStatus.Running;
+            card.ActiveDispatchTurnId = Guid.NewGuid();
+            session.Store(card);
+            await session.SaveChangesAsync();
+        }
+
+        var runningRes = await f.ExecutedListAsync(where.ListCall("card_dispatch", JsonSerializer.Serialize(new { card = "#3", board = board.Id.ToString() }), threadId: fam.GThread, callId: "r6"));
+        runningRes.Outcome.ShouldBe(ToolOutcome.Failed);
+        runningRes.Content.ShouldContain("already running");
+
+        var selfCall = where.ListCall("card_dispatch", JsonSerializer.Serialize(new { card = "#3", board = board.Id.ToString() }), threadId: fam.GThread, callId: "r7");
+        selfCall = selfCall with { Context = selfCall.Context with { InitiatedBy = [Initiators.BoardCard(runningCardId)] } };
+        var selfRes = await f.ExecutedListAsync(selfCall);
+        selfRes.Outcome.ShouldBe(ToolOutcome.Failed);
+        selfRes.Content.ShouldContain("cannot dispatch itself");
+    }
+
+    [Fact]
+    public async Task card_create_with_dispatch_true_defaults_to_ready_validates_assignee_and_dispatches_once()
+    {
+        var fam = await f.FamilyAsync(tools: ["card_create", "card_dispatch"]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var board = await CreateBoardAsync(fam.Jeff, "Create Dispatch Board");
+        board.Settings.AutoDispatch.ShouldBeTrue();
+
+        var where = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda], Agent: "jules");
+
+        // Refuses unassigned before creating card
+        var badRes = await f.ExecutedListAsync(where.ListCall(
+            "card_create",
+            JsonSerializer.Serialize(new { title = "No assignee", board = board.Id.ToString(), dispatch = true }),
+            threadId: fam.GThread,
+            callId: "cd-bad"));
+        badRes.Outcome.ShouldBe(ToolOutcome.Failed);
+        badRes.Content.ShouldContain("Assign");
+
+        await using (var q = f.Query())
+        {
+            (await q.Query<WorkCard>().Where(c => c.BoardId == board.Id).ToListAsync()).ShouldBeEmpty();
+        }
+
+        // Creates in Ready by default and dispatches exactly once
+        IReadOnlyList<DispatchCard> dispatches = [];
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).ExecuteAndWaitAsync(new Func<IMessageContext, Task>(async _ =>
+        {
+            var okRes = await f.InvokeListAsync(where.ListCall(
+                "card_create",
+                JsonSerializer.Serialize(new { title = "Auto-ready dispatch", board = board.Id.ToString(), assignee = "jules", dispatch = true }),
+                threadId: fam.GThread,
+                callId: "cd-ok"));
+            okRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            okRes.Content.ShouldContain("Column: Ready");
+        }));
+
+        dispatches = tracked.Executed.MessagesOf<DispatchCard>().ToList();
+        dispatches.Count.ShouldBe(1);
+        dispatches[0].Manual.ShouldBeTrue();
+
+        var created = (await f.Query().Query<WorkCard>().Where(c => c.BoardId == board.Id).ToListAsync()).ShouldHaveSingleItem();
+        created.Column.ShouldBe(CardColumn.InProgress);
+        created.DispatchStatus.ShouldBe(CardDispatchStatus.Idle);
+    }
+
+    [Fact]
+    public async Task api_tools_catalog_includes_card_dispatch_under_boards_group()
+    {
+        var fam = await f.FamilyAsync();
+        var res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/admin/tools");
+            s.StatusCodeShouldBe(200);
+        });
+        var rows = JsonSerializer.Deserialize<List<Meshstead.Web.Admin.ToolListing>>(await res.ReadAsTextAsync(), WebJson)!;
+        var cardDispatch = rows.Single(r => r.Name == "card_dispatch");
+        cardDispatch.Group.ShouldBe(ToolGroups.Boards);
+    }
 }

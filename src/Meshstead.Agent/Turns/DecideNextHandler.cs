@@ -186,7 +186,7 @@ public static class DecideNextHandler
             ? new[] { "browser", "network_allow_endpoints", "ssh_key_generate" }
             : Array.Empty<string>();
         var autoBoardTools = Initiators.BoardCardOf(ctx.InitiatedBy) is not null
-            ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign" }
+            ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign", "card_dispatch" }
             : Array.Empty<string>();
         var autoKnowledgeTools = agent.KnowledgeCollectionIds.Count > 0
             ? new[] { Meshstead.Knowledge.KnowledgeTools.Search, Meshstead.Knowledge.KnowledgeTools.List, Meshstead.Knowledge.KnowledgeTools.Read }
