@@ -187,15 +187,17 @@ async function resolveRoomLanding(room: string | null) {
 }
 
 watch(
-  [roomId, threadId],
-  async ([room, thread], old) => {
+  [roomId, threadId, composingNew],
+  async ([room, thread, isNew], old) => {
     loadingRoom.value = room !== old?.[0]
     try {
       await chat.openRoom(room)
       loadingRoom.value = false
       if (thread) {
         await chat.openThread(thread)
-      } else if (!composingNew.value && chat.currentRoom?.id === room && (chat.currentRoom.kind === 'Direct' || chat.currentRoom.kind === 'Shared')) {
+      } else if (isNew) {
+        await chat.openThread(null)
+      } else if (chat.currentRoom?.id === room && (chat.currentRoom.kind === 'Direct' || chat.currentRoom.kind === 'Shared')) {
         const mainId = chat.currentRoom.mainThreadId ?? chat.threads.find((t) => t.isMain)?.id ?? null
         await chat.openThread(mainId)
       } else {
@@ -425,6 +427,7 @@ const subtitle = computed(() => {
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <ThreadList
             :loading="loadingRoom"
+            :composing-new="composingNew"
             @open-main="router.push(`/rooms/${roomId}`)"
             @open-thread="(id) => router.push(`/rooms/${roomId}/threads/${id}`)"
             @new-thread="router.push(`/rooms/${roomId}/new`)"
@@ -526,6 +529,7 @@ const subtitle = computed(() => {
           <div class="min-h-0 flex-1 overflow-y-auto p-3">
             <ThreadList
               :loading="loadingRoom"
+              :composing-new="composingNew"
               @open-main="threadsSheetOpen = false; router.push(`/rooms/${roomId}`)"
               @open-thread="(id) => { threadsSheetOpen = false; router.push(`/rooms/${roomId}/threads/${id}`) }"
               @new-thread="threadsSheetOpen = false; router.push(`/rooms/${roomId}/new`)"

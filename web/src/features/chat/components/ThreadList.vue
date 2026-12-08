@@ -16,7 +16,7 @@ import type { Thread } from '../types'
 import ChatMenu from './ChatMenu.vue'
 
 /** `loading`: this room's conversations are being fetched, so the list shows its skeleton. */
-defineProps<{ loading?: boolean }>()
+const props = defineProps<{ loading?: boolean; composingNew?: boolean }>()
 /** `leaveThread`: the open chat was hidden, so the page should come back to its room. */
 const emit = defineEmits<{ openThread: [threadId: string]; openMain: []; newThread: []; leaveThread: [threadId: string] }>()
 const chat = useChat()
@@ -32,7 +32,7 @@ const sideThreads = computed(() => {
   return isShared.value && mainId ? chat.threads.filter((t) => t.id !== mainId) : chat.threads
 })
 const isMainActive = computed(() =>
-  isShared.value && (chat.currentThreadId === null || (mainThread.value != null && chat.currentThreadId === mainThread.value.id)),
+  isShared.value && !props.composingNew && (chat.currentThreadId === null || (mainThread.value != null && chat.currentThreadId === mainThread.value.id)),
 )
 
 /** Agents listening in a conversation right now: the open one from the live store, the rest from when the list was read. */
@@ -67,7 +67,13 @@ const unhide = useMutation({
 
 <template>
   <div class="flex flex-col gap-3">
-    <Button variant="outline" class="justify-start bg-card" @click="emit('newThread')">
+    <Button
+      :variant="composingNew ? 'secondary' : 'outline'"
+      class="justify-start bg-card"
+      :aria-current="composingNew ? 'page' : undefined"
+      data-new-thread-btn
+      @click="emit('newThread')"
+    >
       <Plus data-icon="inline-start" />
       New thread
     </Button>
