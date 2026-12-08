@@ -26,6 +26,7 @@ import type {
   MessageAttachment,
   NotificationLevel,
   PersonSummary,
+  PresenceStatus,
   PreviewConfig,
   Room,
   RoomChangedEvent,
@@ -81,6 +82,7 @@ const BARE_STATUS = new Set(
 export const useChat = defineStore('chat', () => {
   const rooms = ref<Room[]>([])
   const people = ref<PersonSummary[]>([])
+  const presence = ref<Record<string, Exclude<PresenceStatus, 'offline'>>>({})
   const agents = ref<AgentSummary[]>([])
   const threads = ref<Thread[]>([])
   const currentRoomId = ref<string | null>(null)
@@ -136,6 +138,8 @@ export const useChat = defineStore('chat', () => {
   const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt))
   const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
+  const presenceOf = (personId: string | null | undefined): PresenceStatus =>
+    (personId ? presence.value[personId] ?? 'offline' : 'offline')
   const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
   /**
@@ -207,6 +211,21 @@ export const useChat = defineStore('chat', () => {
   const composerDisabled = computed(() => sending.value || (!currentThreadId.value && !currentRoomId.value) || currentRoom.value?.archivedAt != null)
 
   // --- hub events -----------------------------------------------------------------------------
+
+  function onPresenceSnapshot(payload: { people?: { personId: string; status: PresenceStatus }[] }) {
+    const next: Record<string, Exclude<PresenceStatus, 'offline'>> = {}
+    for (const p of payload.people ?? []) {
+      if (p.status === 'online' || p.status === 'away') next[p.personId] = p.status
+    }
+    presence.value = next
+  }
+
+  function onPresenceChanged(payload: { personId: string; status: PresenceStatus }) {
+    const next = { ...presence.value }
+    if (payload.status === 'online' || payload.status === 'away') next[payload.personId] = payload.status
+    else delete next[payload.personId]
+    presence.value = next
+  }
 
   function addMessage(m: ChatMessage) {
     if (!messages.value.some((x) => x.messageId === m.messageId)) messages.value.push(m)
@@ -739,6 +758,8 @@ export const useChat = defineStore('chat', () => {
         boardChanged: onBoardChangedEvent as (p: never) => void,
         roomChanged: onRoomChanged as (p: never) => void,
         roomDeleted: onRoomDeleted as (p: never) => void,
+        presenceSnapshot: onPresenceSnapshot as (p: never) => void,
+        presenceChanged: onPresenceChanged as (p: never) => void,
       },
       () => void afterReconnect(),
       { queryClient },
@@ -1021,6 +1042,7 @@ export const useChat = defineStore('chat', () => {
     void old?.stop().catch(() => {})
     rooms.value = []
     people.value = []
+    presence.value = {}
     agents.value = []
     threads.value = []
     currentRoomId.value = null
@@ -1078,10 +1100,10 @@ export const useChat = defineStore('chat', () => {
 
   return {
     reset,
-    rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
+    rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, removeThread, setThreadOffRecord, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,

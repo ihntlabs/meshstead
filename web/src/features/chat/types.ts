@@ -2,6 +2,7 @@
 export type AuthorKind = 'Person' | 'Agent' | 'Job' | 'Process' | 'Subagent'
 export type RoomKind = 'Private' | 'Shared' | 'Direct'
 export type NotificationLevel = 'All' | 'MentionsOnly' | 'Muted'
+export type PresenceStatus = 'online' | 'away' | 'offline'
 
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }

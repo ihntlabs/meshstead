@@ -13,6 +13,8 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
 {
     public static string Group(Guid thread) => $"thread:{thread}";
     public static string OrgGroup(Guid org) => $"org:{org}";
+    public const string PresenceSnapshot = "presenceSnapshot";
+    public const string PresenceChanged = "presenceChanged";
 
     /// <summary>
     /// Registers the connection, then checks an application cookie's security stamp against the stored one (Identity's own check), and
@@ -36,17 +38,36 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
             Context.Abort();
             return;
         }
-        if (await TryLoadCallerAsync() is { } caller)
+        if (await TryLoadCallerAsync() is { DisabledAt: null } caller)
         {
+            var orgId = new OrgId(caller.OrgId);
+            var transition = registry.SetOrg(Context.ConnectionId, orgId);
             await Groups.AddToGroupAsync(Context.ConnectionId, OrgGroup(caller.OrgId), Context.ConnectionAborted);
+            if (transition is not null)
+            {
+                await Clients.OthersInGroup(OrgGroup(caller.OrgId))
+                    .SendAsync(PresenceChanged, new { personId = caller.Id, status = transition.Current }, Context.ConnectionAborted);
+            }
+            await Clients.Caller.SendAsync(PresenceSnapshot, new { people = registry.PresenceInOrg(orgId) }, Context.ConnectionAborted);
         }
         await base.OnConnectedAsync();
     }
 
-    public override Task OnDisconnectedAsync(Exception? exception)
+    public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        registry.Remove(Context.ConnectionId);
-        return base.OnDisconnectedAsync(exception);
+        if (registry.Remove(Context.ConnectionId) is { } transition)
+        {
+            try
+            {
+                await Clients.Group(OrgGroup(transition.Org.Value))
+                    .SendAsync(PresenceChanged, new { personId = transition.Person.Value, status = transition.Current }, CancellationToken.None);
+            }
+            catch
+            {
+                // Disconnection cleanup should not mask hub teardown errors.
+            }
+        }
+        await base.OnDisconnectedAsync(exception);
     }
 
     /// <summary>Joins a thread's live updates. Only a current member of the thread's room may join.</summary>
@@ -67,10 +88,13 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
     }
 
     /// <summary>Records whether the page owning this connection is currently visible to the user.</summary>
-    public Task SetVisibility(bool visible)
+    public async Task SetVisibility(bool visible)
     {
-        registry.SetVisibility(Context.ConnectionId, visible);
-        return Task.CompletedTask;
+        if (registry.SetVisibility(Context.ConnectionId, visible) is { } transition)
+        {
+            await Clients.Group(OrgGroup(transition.Org.Value))
+                .SendAsync(PresenceChanged, new { personId = transition.Person.Value, status = transition.Current }, Context.ConnectionAborted);
+        }
     }
 
     private async Task<Meshstead.Orgs.Person?> TryLoadCallerAsync() =>

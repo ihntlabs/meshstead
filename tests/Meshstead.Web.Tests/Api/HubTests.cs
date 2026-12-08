@@ -21,6 +21,7 @@ public sealed class HubClient : IAsyncDisposable
 {
     public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart", "turnReset",
         "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "roomChanged", "roomDeleted", "threadDeleted", "threadChanged", "threadActivityChanged", "boardChanged", "sentinel"];
+    public static readonly string[] PresenceEvents = [ChatHub.PresenceSnapshot, ChatHub.PresenceChanged];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
@@ -31,7 +32,7 @@ public sealed class HubClient : IAsyncDisposable
 
     public IReadOnlyList<(string Name, JsonElement Payload)> Received => _received.ToList();
 
-    public static async Task<HubClient> ConnectAsync(MeshsteadFixture f, Guid person)
+    public static async Task<HubClient> ConnectAsync(MeshsteadFixture f, Guid person, bool includePresence = false)
     {
         var server = f.Host.Server;
         var connection = new HubConnectionBuilder()
@@ -43,7 +44,7 @@ public sealed class HubClient : IAsyncDisposable
             })
             .Build();
         var client = new HubClient { Connection = connection };
-        foreach (var name in Events)
+        foreach (var name in includePresence ? Events.Concat(PresenceEvents) : Events)
             connection.On<JsonElement>(name, payload => client.Record(name, payload));
         await connection.StartAsync();
         return client;

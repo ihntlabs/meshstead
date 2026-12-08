@@ -291,6 +291,7 @@ watch(
             :room-name="chat.currentRoom.name"
             :shared="chat.currentRoom.kind === 'Shared'"
             :direct="chat.currentRoom.kind === 'Direct'"
+            :direct-presence="chat.currentRoom.kind === 'Direct' ? chat.presenceOf(chat.currentRoom.people.find((id) => id !== session.me?.personId)) : undefined"
             :agent-names="chat.currentRoom.agents.map(chat.agentName)"
             :starters="starters"
             @pick="useStarter"
@@ -310,6 +311,7 @@ watch(
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
                 :reply-to-agent-name="replyToAgentName(row.item.message)"
+                :author-presence="row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined"
                 @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard
