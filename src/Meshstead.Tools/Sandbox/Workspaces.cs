@@ -28,7 +28,7 @@ public static class Workspaces
 
     /// <summary>
     /// The speaker's own workspace for this agent when the turn's home scope is a person (<see cref="ListStore.HomeScope"/>),
-    /// otherwise this agent's workspace in the shared room.
+    /// otherwise the shared room's single workspace.
     /// </summary>
     public static Workspace For(TurnContext ctx)
     {
@@ -36,7 +36,7 @@ public static class Workspaces
             return overridden;
         return ListStore.HomeScope(ctx).Kind == ScopeKind.Person
             ? new Workspace(WorkspaceKey.ForPerson(ctx.Speaker.Value, ctx.Agent.Value), Scope.Person(ctx.Speaker))
-            : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value, ctx.Agent.Value), Scope.Room(ctx.Room));
+            : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
     }
 
     private static Workspace? TryOverride(TurnContext ctx)
@@ -65,14 +65,11 @@ public static class Workspaces
             ? new Workspace(WorkspaceKey.ForPerson(people[0], agents[0]), Scope.Person(new PersonId(people[0])))
             : null;
 
-    /// <summary>Every workspace a room's chats run in: in a shared room, one per listed agent; in a private room, its single person-agent workspace if present.</summary>
+    /// <summary>Every workspace a room's chats run in: in a shared room, its single room workspace; in a private room, its single person-agent workspace if present.</summary>
     public static IReadOnlyList<Workspace> AllOfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
     {
         if (shared)
-        {
-            var scope = Scope.Room(new RoomId(roomId));
-            return [.. agents.Distinct(StringComparer.Ordinal).Select(a => new Workspace(WorkspaceKey.ForRoom(roomId, a), scope))];
-        }
+            return [new Workspace(WorkspaceKey.ForRoom(roomId), Scope.Room(new RoomId(roomId)))];
         return TryOfPrivateRoom(people, agents) is { } w ? [w] : [];
     }
 

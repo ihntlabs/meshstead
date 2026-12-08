@@ -237,14 +237,14 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
             session.Store(alone, withPlain, withBoxy, without, outsiders);
             await session.SaveChangesAsync();
         }
-        string[] keys = [.. new[] { alone, withPlain, withBoxy, without, outsiders }.Select(r => WorkspaceKey.ForRoom(r.Id, "jules"))];
+        string[] keys = [.. new[] { alone, withPlain, withBoxy, without, outsiders }.Select(r => WorkspaceKey.ForRoom(r.Id))];
         List<string> Stopped() => [.. f.Sandbox.Stopped.Where(keys.Contains)];
 
         (await PutAsync(admin, Body(containers: true))).Status.ShouldBe(204);
         Stopped().ShouldBeEmpty("ticking stopped a room's machine");
 
         (await PutAsync(admin, Body(containers: false))).Status.ShouldBe(204);
-        Stopped().ShouldBe([WorkspaceKey.ForRoom(alone.Id, "jules"), WorkspaceKey.ForRoom(withPlain.Id, "jules"), WorkspaceKey.ForRoom(withBoxy.Id, "jules")], ignoreOrder: true);
+        Stopped().ShouldBe([WorkspaceKey.ForRoom(alone.Id), WorkspaceKey.ForRoom(withPlain.Id), WorkspaceKey.ForRoom(withBoxy.Id)], ignoreOrder: true);
     }
 
     /// <summary>The rooms' part of the decision, as a pure function: a stop for the agent in each room listing it.</summary>
@@ -258,7 +258,7 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
         var agent = new AgentDefinition { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = true };
 
         var (_, _, stops) = UpdateAgentEndpoint.Put(new UpdateAgent("Jules", "", "echo", "echo-1", Containers: false), agent, people, rooms, caller, TimeProvider.System);
-        stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(aloneId, "jules")), new StopWorkspace(WorkspaceKey.ForRoom(withBoxyId, "jules")) });
+        stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(aloneId)), new StopWorkspace(WorkspaceKey.ForRoom(withBoxyId)) });
         var unchanged = new AgentDefinition { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = false };
         UpdateAgentEndpoint.Put(new UpdateAgent("Jules", "", "echo", "echo-1", Containers: true), unchanged, people, rooms, caller, TimeProvider.System).Item3
             .ShouldBeEmpty("ticking returned stops");

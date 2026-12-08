@@ -358,11 +358,11 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var org = await OrgAsync();
         var (room, thread) = await RoomAsync(org);
-        var key = WorkspaceKey.ForRoom(room, "jules");
+        var key = WorkspaceKey.ForRoom(room);
 
         await TrackedAsync(org.Owner, room, "archive");
         f.Sandbox.Stopped.ShouldBe([key]);
-        key.ShouldBe($"r-{room:N}-jules");
+        key.ShouldBe($"r-{room:N}");
 
         // Quiet: a post is refused and nothing runs in the workspace.
         (await PostAsync(org.Owner, thread, "@jules ls")).Status.ShouldBe(409);
@@ -389,12 +389,12 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await LoadRoomAsync(room)).Archived.ShouldBeTrue();
         f.Sandbox.Stopped.ShouldBeEmpty();
-        f.Logs.Entries.ShouldContain(e => e.StartsWith("Warning") && e.Contains(WorkspaceKey.ForRoom(room, "jules")) && e.Contains("will not be retried"));
+        f.Logs.Entries.ShouldContain(e => e.StartsWith("Warning") && e.Contains(WorkspaceKey.ForRoom(room)) && e.Contains("will not be retried"));
         // Control: the sandbox back, restoring and archiving again stops it.
         f.Sandbox.Down = false;
         await TrackedAsync(org.Owner, room, "restore");
         await TrackedAsync(org.Owner, room, "archive");
-        f.Sandbox.Stopped.ShouldBe([WorkspaceKey.ForRoom(room, "jules")]);
+        f.Sandbox.Stopped.ShouldBe([WorkspaceKey.ForRoom(room)]);
     }
 
     [Fact]

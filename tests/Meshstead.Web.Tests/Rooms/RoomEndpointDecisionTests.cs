@@ -134,7 +134,7 @@ public class RoomEndpointDecisionTests
         (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
         told.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         told.People.ShouldBe([member, owner.Id], ignoreOrder: true);
-        messages[2].ShouldBe(new StopWorkspace(WorkspaceKey.ForRoom(room.Id, "jules")));
+        messages[2].ShouldBe(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
     }
 
     [Fact]
@@ -245,8 +245,9 @@ public class RoomEndpointDecisionTests
         var room = SharedRoom(owner, member);
         room.Agents = ["old"];
 
-        var (change, notice, stops) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, admin, new FixedClock());
-        stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(room.Id, "old")) });
+        var emptyContainers = new RoomAgentContainers(new HashSet<string>(StringComparer.Ordinal));
+        var (change, notice, stops) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, emptyContainers, admin, new FixedClock());
+        stops.ShouldBeEmpty();
         room.FormerAgents.ShouldBe(["old"]);
 
         room.Agents.ShouldBe(["b", "a"]);
@@ -260,41 +261,46 @@ public class RoomEndpointDecisionTests
     }
 
     /// <summary>
-    /// Removing an agent from a shared room stops only its workspace in that room and records it in <see cref="Room.FormerAgents"/>
-    /// (re-adding it moves it back out); adding or leaving agents unchanged emits no stops.
+    /// Removing an agent from a shared room records it in <see cref="Room.FormerAgents"/> (re-adding it moves it back out),
+    /// and stops the room's shared workspace only when the room becomes empty or when removing an agent drops its effective
+    /// <c>MachineContainers</c> flag from true to false.
     /// </summary>
     [Fact]
-    public void removing_agents_stops_their_room_workspaces_and_tracks_former_agents()
+    public void removing_agents_stops_shared_room_only_when_empty_or_containers_drop()
     {
         var owner = Owner();
         var admin = AdminOf(owner);
-        (Room Room, OutgoingMessages Stops) Run(string[] before, string[] former, params string[] after)
+        (Room Room, OutgoingMessages Stops) Run(string[] before, string[] former, string[] withContainers, params string[] after)
         {
             var room = SharedRoom(owner);
             room.Agents = [.. before];
             room.FormerAgents = [.. former];
-            var (_, _, stops) = SetRoomAgentsEndpoint.Put([.. after], room, admin, new FixedClock());
+            var containers = new RoomAgentContainers(new HashSet<string>(withContainers, StringComparer.Ordinal));
+            var (_, _, stops) = SetRoomAgentsEndpoint.Put([.. after], room, containers, admin, new FixedClock());
             return (room, stops);
         }
 
-        var (dropped, dropStops) = Run(["jules", "sage"], [], "sage");
-        dropStops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(dropped.Id, "jules")) });
+        var (dropped, dropStops) = Run(["jules", "sage"], [], [], "sage");
+        dropStops.ShouldBeEmpty();
         dropped.FormerAgents.ShouldBe(["jules"]);
 
-        var (emptied, emptyStops) = Run(["jules", "sage"], [], []);
-        emptyStops.ShouldBe(new List<object>
-        {
-            new StopWorkspace(WorkspaceKey.ForRoom(emptied.Id, "jules")),
-            new StopWorkspace(WorkspaceKey.ForRoom(emptied.Id, "sage")),
-        });
+        var (droppedContainer, dropContainerStops) = Run(["boxy", "sage"], [], ["boxy"], "sage");
+        dropContainerStops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(droppedContainer.Id)) });
+        droppedContainer.FormerAgents.ShouldBe(["boxy"]);
+
+        var (_, keptContainerStops) = Run(["boxy1", "boxy2"], [], ["boxy1", "boxy2"], "boxy2");
+        keptContainerStops.ShouldBeEmpty("another agent with containers remains");
+
+        var (emptied, emptyStops) = Run(["jules", "sage"], [], [], []);
+        emptyStops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(emptied.Id)) });
         emptied.FormerAgents.ShouldBe(["jules", "sage"]);
 
-        var (readded, readdStops) = Run(["sage"], ["jules"], "sage", "jules");
+        var (readded, readdStops) = Run(["sage"], ["jules"], [], "sage", "jules");
         readdStops.ShouldBeEmpty();
         readded.FormerAgents.ShouldBeEmpty();
 
-        Run(["jules"], [], "jules", "sage").Stops.ShouldBeEmpty("adding an agent stops nothing");
-        Run(["jules"], [], "jules").Stops.ShouldBeEmpty("unchanged stops nothing");
+        Run(["jules"], [], [], "jules", "sage").Stops.ShouldBeEmpty("adding an agent stops nothing");
+        Run(["jules"], [], [], "jules").Stops.ShouldBeEmpty("unchanged stops nothing");
     }
 
     // ---- SetRoomPeople, LeaveRoom, CreateSharedRoom ----

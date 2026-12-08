@@ -136,9 +136,9 @@ public class BoardModelsTests
             new AgentId("scout"), null, [Initiators.Person(jeff)], turn, billRoomKey);
         Meshstead.Tools.Workspaces.For(sharedCtx).Key.ShouldBe(billRoomKey);
 
-        // Cross-room override rejected -> falls back to scout's room workspace
+        // Cross-room override rejected -> falls back to shared room workspace
         var crossRoomCtx = sharedCtx with { WorkspaceKeyOverride = otherRoomKey };
-        Meshstead.Tools.Workspaces.For(crossRoomCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value, "scout"));
+        Meshstead.Tools.Workspaces.For(crossRoomCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value));
 
         // Single-person private override allowed when speaker matches
         var privateCtx = new TurnContext(org, room, thread, jeff, new HashSet<PersonId> { jeff },
@@ -151,6 +151,6 @@ public class BoardModelsTests
 
         // Multi-person audience cannot mount a personal workspace override
         var multiAudienceCtx = sharedCtx with { WorkspaceKeyOverride = jeffPersonKey };
-        Meshstead.Tools.Workspaces.For(multiAudienceCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value, "scout"));
+        Meshstead.Tools.Workspaces.For(multiAudienceCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value));
     }
 }

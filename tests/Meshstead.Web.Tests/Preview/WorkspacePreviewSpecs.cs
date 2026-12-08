@@ -236,7 +236,7 @@ public class WorkspacePreviewSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task workspace_preview_tool_ports_and_access_checks_enforce_membership()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["workspace_preview"]);
-        var roomWsKey = WorkspaceKey.ForRoom(fam.G, "jules");
+        var roomWsKey = WorkspaceKey.ForRoom(fam.G);
         f.Sandbox.ListeningPorts[roomWsKey] = new ListeningPorts([5173], Running: true);
         var orgId = await OrgAsync(fam.GThread);
 

@@ -85,10 +85,13 @@ public static class DeleteRoomHandler
             session.Events.TombstoneStream(rule.Id);
             session.Delete<StandingApprovalRule>(rule.Id);
         }
-        var workspaces = (room is null ? [] : room.Agents.Concat(room.FormerAgents))
-            .Distinct(StringComparer.Ordinal)
-            .Select(a => WorkspaceKey.ForRoom(roomId, a))
-            .ToList();
+        var workspaces = new List<string> { WorkspaceKey.ForRoom(roomId) };
+        if (room is not null)
+        {
+            workspaces.AddRange(room.Agents.Concat(room.FormerAgents)
+                .Distinct(StringComparer.Ordinal)
+                .Select(a => WorkspaceKey.ForRoom(roomId, a)));
+        }
         var messages = new OutgoingMessages();
         foreach (var ws in workspaces)
         {

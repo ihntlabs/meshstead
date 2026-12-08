@@ -504,7 +504,7 @@ public class CardWorkflowSagaSpecs(MeshsteadFixture f) : IAsyncLifetime
 
         var dispatched = await GetCardAsync(fam.Jeff, board.Id, created!.Id);
         dispatched.LinkedRoomId.ShouldBe(sharedRoom);
-        dispatched.WorkspaceKey.ShouldBe($"r-{sharedRoom:N}-jules");
+        dispatched.WorkspaceKey.ShouldBe($"r-{sharedRoom:N}");
 
         // Move to InReview -> hands off to QA in the SAME thread and keeps Jules's pinned WorkspaceKey
         await TrackAsync(async _ =>
@@ -522,7 +522,7 @@ public class CardWorkflowSagaSpecs(MeshsteadFixture f) : IAsyncLifetime
         reviewed.Assignee.ShouldNotBeNull().Id.ShouldBe("qa");
         reviewed.LinkedRoomId.ShouldBe(sharedRoom);
         reviewed.LinkedThreadId.ShouldBe(dispatched.LinkedThreadId);
-        reviewed.WorkspaceKey.ShouldBe($"r-{sharedRoom:N}-jules");
+        reviewed.WorkspaceKey.ShouldBe($"r-{sharedRoom:N}");
     }
 
     [Fact]

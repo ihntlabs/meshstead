@@ -159,7 +159,7 @@ public class QueryValueTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task workspace_missing_on_a_room_zip_is_true_and_workspace_false_is_read()
     {
         var fam = await f.FamilyAsync();
-        f.Sandbox.Usage[WorkspaceKey.ForRoom(fam.G, "jules")] = new WorkspaceUsage(900, 3L * 1_073_741_824, false); // too large: the zip says so when it is asked for
+        f.Sandbox.Usage[WorkspaceKey.ForRoom(fam.G)] = new WorkspaceUsage(900, 3L * 1_073_741_824, false); // too large: the zip says so when it is asked for
 
         (await ZipEntriesAsync(fam.Jeff, $"/api/rooms/{fam.G}/download")).ShouldContain("WORKSPACE-NOT-INCLUDED.txt");
         (await ZipEntriesAsync(fam.Jeff, $"/api/rooms/{fam.G}/download?workspace=false")).ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt");

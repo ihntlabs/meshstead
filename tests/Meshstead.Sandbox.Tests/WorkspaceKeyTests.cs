@@ -9,12 +9,19 @@ public class WorkspaceKeyTests
     {
         var g = Guid.NewGuid();
         var personKey = WorkspaceKey.ForPerson(g, "jules");
-        var roomKey = WorkspaceKey.ForRoom(g, "jules");
+        var legacyRoomKey = WorkspaceKey.ForRoom(g, "jules");
+        var sharedRoomKey = WorkspaceKey.ForRoom(g);
         WorkspaceKey.IsValid(personKey).ShouldBeTrue();
-        WorkspaceKey.IsValid(roomKey).ShouldBeTrue();
+        WorkspaceKey.IsValid(legacyRoomKey).ShouldBeTrue();
+        WorkspaceKey.IsValid(sharedRoomKey).ShouldBeTrue();
+        WorkspaceKey.IsSharedRoom(sharedRoomKey).ShouldBeTrue();
+        WorkspaceKey.IsSharedRoom(legacyRoomKey).ShouldBeFalse();
+        WorkspaceKey.IsSharedRoom(personKey).ShouldBeFalse();
         WorkspaceKey.AgentOf(personKey).ShouldBe("jules");
-        WorkspaceKey.AgentOf(roomKey).ShouldBe("jules");
-        WorkspaceKey.RoomOf(roomKey).ShouldBe(g);
+        WorkspaceKey.AgentOf(legacyRoomKey).ShouldBe("jules");
+        WorkspaceKey.AgentOf(sharedRoomKey).ShouldBeNull();
+        WorkspaceKey.RoomOf(legacyRoomKey).ShouldBe(g);
+        WorkspaceKey.RoomOf(sharedRoomKey).ShouldBe(g);
         WorkspaceKey.RoomOf(personKey).ShouldBeNull();
     }
 
@@ -22,7 +29,7 @@ public class WorkspaceKeyTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("p-")]
-    [InlineData("r-0123456789abcdef0123456789abcdef")] // bare room key without agent
+    [InlineData("r-0123456789abcdef0123456789abcdef-")] // trailing dash without agent
     [InlineData("r-0123456789abcdef0123456789abcde-jules")] // "r-" + 31 hex + "-jules"
     [InlineData("r-0123456789abcdef0123456789abcdef/x")] // "r-" + 32 hex + "/x"
     [InlineData("r-0123456789abcdef0123456789abcdef-jules\n")] // trailing newline

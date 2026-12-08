@@ -38,9 +38,8 @@ public static class ArchiveRoomEndpoint
         [
             new RoomArchived(room.Id),
             LifecycleNotice.RoomChanged(room, room.People),
+            new StopWorkspace(WorkspaceKey.ForRoom(room.Id)),
         ];
-        foreach (var agent in room.Agents.Distinct(StringComparer.Ordinal))
-            messages.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id, agent)));
         return (RoomChange.Of(room).Noted(RoomEventKind.Archived, caller.Id, null, now), messages);
     }
 }
