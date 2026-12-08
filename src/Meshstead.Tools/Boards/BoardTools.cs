@@ -64,6 +64,41 @@ internal static class BoardToolSupport
         }
     }
 
+    public static async Task<string?> TryDispatchCardAsync(
+        IServiceProvider services,
+        WorkBoard board,
+        WorkCard card,
+        TurnContext ctx,
+        CancellationToken ct)
+    {
+        if (Initiators.BoardCardOf(ctx.InitiatedBy) == card.Id)
+            return "A card's own turn cannot dispatch itself.";
+        if (card.Column == CardColumn.Done)
+            return "Cannot dispatch a card that is already Done.";
+        if (card.Assignee is not { Kind: AssigneeKind.Agent } && string.IsNullOrWhiteSpace(board.CoordinatorAgentId))
+            return "Assign the card to an agent before dispatching.";
+        if (card.DispatchStatus == CardDispatchStatus.Running && card.ActiveDispatchTurnId is not null)
+            return "This card is already running.";
+        if (services.GetService<IMessageBus>() is not { } bus)
+            return "Card dispatch is unavailable because the message bus is not configured.";
+
+        var targetName = card.Assignee is { Kind: AssigneeKind.Agent } a
+            ? a.DisplayName
+            : board.CoordinatorAgentId ?? "agent";
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        card.DispatchStatus = CardDispatchStatus.Queued;
+        card.LastDispatchSummary = $"Queued for {targetName}";
+        card.UpdatedAt = now;
+
+        var session = services.GetRequiredService<IDocumentSession>();
+        session.Store(card);
+        await session.SaveChangesAsync(ct);
+
+        await NotifyChangeAsync(services, card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id, ct);
+        await bus.PublishAsync(new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: true));
+        return null;
+    }
+
     public static Visibility VisibilityFor(WorkBoard board) => Visibility.Of(BoardStore.ScopeOf(board));
 
     public static bool TryParseObject(string json, out JsonElement root, out string error)
@@ -100,6 +135,20 @@ internal static class BoardToolSupport
         }
         var s = el.GetString()!.Trim();
         value = s.Length == 0 ? null : s;
+        return true;
+    }
+
+    public static bool TryReadOptionalBool(JsonElement root, string prop, out bool value, out string error)
+    {
+        value = false;
+        error = "";
+        if (!root.TryGetProperty(prop, out var el) || el.ValueKind == JsonValueKind.Null) return true;
+        if (el.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            error = $"\"{prop}\" must be a boolean.";
+            return false;
+        }
+        value = el.GetBoolean();
         return true;
     }
 
@@ -325,7 +374,8 @@ public sealed class CardCreateTool : ITool
             "labels": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 40 } },
             "acceptance_criteria": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 500 } },
             "assignee": { "type": "string", "maxLength": 100, "description": "Optional agent id or person id/name." },
-            "assignee_kind": { "type": "string", "description": "Optional 'agent' or 'person'." }
+            "assignee_kind": { "type": "string", "description": "Optional 'agent' or 'person'." },
+            "dispatch": { "type": "boolean", "description": "Set true to immediately queue the card for execution after creating it (defaults column to Ready)." }
           },
           "required": ["title"]
         }
@@ -333,7 +383,7 @@ public sealed class CardCreateTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Create a Kanban card with optional column, priority, labels, acceptance criteria, and assignee.",
+        "Create a Kanban card with optional column, priority, labels, acceptance criteria, assignee, and dispatch flag (dispatch: true defaults column to Ready and immediately queues execution).",
         Schema,
         ToolEffect.Write,
         BoardToolSupport.Timeout,
@@ -365,8 +415,10 @@ public sealed class CardCreateTool : ITool
             return ToolResult.Fail(err, fallbackVis);
         if (!BoardToolSupport.TryReadOptionalString(root, "assignee_kind", out var assigneeKind, out err))
             return ToolResult.Fail(err, fallbackVis);
+        if (!BoardToolSupport.TryReadOptionalBool(root, "dispatch", out var dispatch, out err))
+            return ToolResult.Fail(err, fallbackVis);
 
-        var column = CardColumn.Backlog;
+        var column = dispatch && colRaw is null ? CardColumn.Ready : CardColumn.Backlog;
         if (colRaw is not null && !BoardStore.TryParseColumn(colRaw, out column))
             return ToolResult.Fail("Invalid \"column\". Must be Backlog, Ready, InProgress, InReview, Blocked, or Done.", fallbackVis);
 
@@ -387,13 +439,30 @@ public sealed class CardCreateTool : ITool
         var (assignee, assigneeErr) = await store.ResolveAssigneeAsync(ctx.Org.Value, assigneeRaw, assigneeKind, ct);
         if (assigneeErr is not null) return ToolResult.Fail(assigneeErr, vis);
 
+        if (dispatch)
+        {
+            if (column == CardColumn.Done)
+                return ToolResult.Fail("Cannot dispatch a card that is already Done.", vis);
+            if (assignee is not { Kind: AssigneeKind.Agent } && string.IsNullOrWhiteSpace(board.CoordinatorAgentId))
+                return ToolResult.Fail("Assign the card to an agent before dispatching.", vis);
+        }
+
         var created = await store.CreateCardAsync(
             board.Id, title, description, column, priority, labels, criteria, assignee, actor, now, ctx.Thread.Value, ct);
         if (!created.Ok)
             return ToolResult.Fail(created.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCreated, created.Value!.Id, ct);
-        await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, created.Value!, ctx);
+        if (dispatch)
+        {
+            var dispatchErr = await BoardToolSupport.TryDispatchCardAsync(services, board, created.Value!, ctx, ct);
+            if (dispatchErr is not null)
+                return ToolResult.Fail(dispatchErr, vis);
+        }
+        else
+        {
+            await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, created.Value!, ctx);
+        }
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board), vis);
     }
 }
@@ -700,5 +769,60 @@ public sealed class CardCommentTool : ITool
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCommented, updated.Value!.Id, ct);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
+    }
+}
+
+public sealed class CardDispatchTool : ITool
+{
+    public const string Name = "card_dispatch";
+
+    private const string Schema =
+        """
+        {
+          "type": "object",
+          "properties": {
+            "card": { "type": "string", "description": "Card UUID or #number (e.g. '#1' or '1')." },
+            "board": { "type": "string", "maxLength": 100, "description": "Optional board name or UUID to disambiguate #number." }
+          },
+          "required": ["card"]
+        }
+        """;
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Dispatch an existing Kanban card to run immediately with its assigned agent (or the board's coordinator), even when auto-dispatch is disabled.",
+        Schema,
+        ToolEffect.Write,
+        BoardToolSupport.Timeout,
+        Group: ToolGroups.Boards);
+
+    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+        Task.FromResult<ApprovalNeed?>(null);
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var fallbackVis = Visibility.Of(Scope.Room(ctx.Room));
+        if (!BoardToolSupport.TryParseObject(call.ArgumentsJson, out var root, out var err))
+            return ToolResult.Fail(err, fallbackVis);
+        if (!BoardToolSupport.TryReadOptionalString(root, "card", out var cardRef, out err) || cardRef is null)
+            return ToolResult.Fail(err.Length > 0 ? err : "\"card\" is required.", fallbackVis);
+        if (!BoardToolSupport.TryReadOptionalString(root, "board", out var boardRef, out err))
+            return ToolResult.Fail(err, fallbackVis);
+
+        var store = services.GetRequiredService<BoardStore>();
+        var cardRes = await store.ResolveCardForTurnAsync(ctx, cardRef, boardRef, ct);
+        if (!cardRes.Ok) return ToolResult.Fail(cardRes.Error!, fallbackVis);
+
+        var session = services.GetRequiredService<IDocumentSession>();
+        var board = (await session.LoadAsync<WorkBoard>(cardRes.Value!.BoardId, ct))!;
+        var vis = BoardToolSupport.VisibilityFor(board);
+
+        var dispatchErr = await BoardToolSupport.TryDispatchCardAsync(services, board, cardRes.Value, ctx, ct);
+        if (dispatchErr is not null)
+            return ToolResult.Fail(dispatchErr, vis);
+
+        return ToolResult.Ok(
+            $"Dispatched card #{cardRes.Value.Number} ({cardRes.Value.LastDispatchSummary}).\n{BoardToolSupport.FormatCardDetails(cardRes.Value, board)}",
+            vis);
     }
 }

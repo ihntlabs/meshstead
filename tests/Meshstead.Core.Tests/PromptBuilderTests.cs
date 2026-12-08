@@ -2116,4 +2116,28 @@ public class PromptBuilderTests
         tail.ShouldContain("`pve1` → `10.0.0.12:22` (user: `root`) — Proxmox host");
         tail.ShouldContain("`appsvr2` → `10.0.0.11:22` (user: `jeff`) [this server] — Meshstead server");
     }
+
+    [Fact]
+    public void chat_to_board_guidance_is_added_to_tail_only_for_non_card_turns_with_board_tools()
+    {
+        var withBoardTools = new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = "fake", Model = "m", Tools = ["card_create", "card_dispatch"] };
+        var withoutBoardTools = new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = "fake", Model = "m", Tools = ["terminal"] };
+
+        var chatPrompt = PromptBuilder.Build(Ctx(Jeff, Jeff), withBoardTools, Names, [], toolsOffered: true, now: Noon);
+        Tail(chatPrompt).ShouldContain("## Kanban board execution");
+        Tail(chatPrompt).ShouldContain("card_create");
+        Tail(chatPrompt).ShouldContain("card_dispatch");
+        Tail(chatPrompt).ShouldNotContain("## Kanban card turn");
+
+        var noToolsOffered = PromptBuilder.Build(Ctx(Jeff, Jeff), withBoardTools, Names, [], toolsOffered: false, now: Noon);
+        Tail(noToolsOffered).ShouldNotContain("## Kanban board execution");
+
+        var plainAgent = PromptBuilder.Build(Ctx(Jeff, Jeff), withoutBoardTools, Names, [], toolsOffered: true, now: Noon);
+        Tail(plainAgent).ShouldNotContain("## Kanban board execution");
+
+        var cardCtx = Ctx(Jeff, Jeff) with { InitiatedBy = [Meshstead.Initiators.BoardCard(Guid.NewGuid())] };
+        var cardPrompt = PromptBuilder.Build(cardCtx, withBoardTools, Names, [], toolsOffered: true, now: Noon);
+        Tail(cardPrompt).ShouldContain("## Kanban card turn");
+        Tail(cardPrompt).ShouldNotContain("## Kanban board execution");
+    }
 }

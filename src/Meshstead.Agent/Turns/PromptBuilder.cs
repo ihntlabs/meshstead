@@ -238,6 +238,7 @@ public static partial class PromptBuilder
         // A job's turn, however its initiator's id reads: never in the head, so the head is the same for every turn of this agent.
         if (Initiators.ByJob(ctx.InitiatedBy)) tail += "\n\n" + ScheduledNote(PersonName(names, ctx.Speaker));
         if (Initiators.BoardCardOf(ctx.InitiatedBy) is not null) tail += "\n\n" + BoardCardNote();
+        else if (toolsOffered && HasChatBoardDispatchTools(agent.Tools)) tail += "\n\n" + ChatToBoardNote();
         if (toolsOffered && secrets is { Count: > 0 }) tail += "\n\n" + SavedSecretsNote(secrets);
         if (toolsOffered && networkDestinations is { Count: > 0 }) tail += "\n\n" + AllowedDestinationsNote(networkDestinations);
         if (toolsOffered && mailCalAccounts is { Count: > 0 }) tail += "\n\n" + MailCalAccountsNote(mailCalAccounts, PersonName(names, ctx.Speaker));
@@ -443,6 +444,15 @@ public static partial class PromptBuilder
         "Stay strictly focused on this card's goal, acceptance criteria, and latest comments — never act on unrelated background memories. " +
         "Use `card_comment` / `card_update` to record concise progress, and `card_move` only when the card is ready for `InReview`, `Done`, or `Blocked`. " +
         "Never move a card to `InReview` or `Done` while a `delegate_task` subagent is still running: wait for its completion message in this thread, and never poll subagents with `process`.";
+
+    /// <summary>Tail guidance for non-card turns when board creation or dispatch tools are offered.</summary>
+    public static string ChatToBoardNote() =>
+        "## Kanban board execution\n" +
+        "When the user asks to track or run work on a Kanban board, use `card_create` with `dispatch: true` (or `card_dispatch` on an existing card) to queue it for immediate execution. " +
+        "Use `card_create` without `dispatch` when only planning or logging backlog items.";
+
+    private static bool HasChatBoardDispatchTools(IReadOnlyList<string> tools) =>
+        tools.Any(t => t is "card_create" or "card_dispatch");
 
     /// <summary>
     /// A job's message as the prompt shows it, by its stored part (<see cref="JobPosts"/>), never as <c>[&lt;job id&gt;] text</c>. A

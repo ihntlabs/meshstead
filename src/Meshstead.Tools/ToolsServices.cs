@@ -252,6 +252,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardMoveTool>();
         services.AddSingleton<ITool, CardAssignTool>();
         services.AddSingleton<ITool, CardCommentTool>();
+        services.AddSingleton<ITool, CardDispatchTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();
