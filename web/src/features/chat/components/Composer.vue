@@ -526,7 +526,7 @@ function onKeydown(e: KeyboardEvent) {
     @drop="onDrop"
   >
     <div
-      class="relative flex flex-col gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60"
+      class="relative flex flex-col gap-1 rounded-composer border border-input bg-card p-2 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60"
       :class="{ 'border-primary ring-3 ring-primary/25': dragging }"
     >
       <SlashCommandMenu v-if="activeMenu === 'command'" :items="commandSuggestions" :active="active" @pick="(i) => pickCommand(i, true)" />
@@ -537,7 +537,7 @@ function onKeydown(e: KeyboardEvent) {
         @select="onSelectGif"
         @close="gifPickerOpen = false"
       />
-      <div v-if="attachments.length" data-composer-attachments class="flex flex-wrap gap-2 px-2 pt-1.5">
+      <div v-if="attachments.length" data-composer-attachments class="flex flex-wrap gap-2 px-1.5 pt-1">
         <div
           v-for="item in attachments"
           :key="item.key"
@@ -577,80 +577,12 @@ function onKeydown(e: KeyboardEvent) {
           </button>
         </div>
       </div>
-      <div class="flex items-end gap-1.5">
-        <input
-          ref="fileInputEl"
-          type="file"
-          multiple
-          :accept="ACCEPT"
-          class="sr-only"
-          aria-label="Choose attachments"
-          @change="onFileSelect"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
-          :disabled="disabled || attachments.length >= maxAttachments"
-          aria-label="Attach files"
-          @click="openFilePicker"
-        >
-          <Paperclip class="size-4" />
-        </Button>
-        <Button
-          v-if="gifsEnabled"
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
-          :disabled="disabled"
-          aria-label="Insert GIF"
-          @click="gifPickerOpen = !gifPickerOpen"
-        >
-          <span class="text-[11px] font-semibold tracking-tight">GIF</span>
-        </Button>
-        <Button
-          v-if="sttEnabled"
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          data-voice-mic
-          :class="[
-            'shrink-0 rounded-pill',
-            recording ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
-          ]"
-          :disabled="disabled || transcribing"
-          :aria-label="recording ? 'Stop recording' : 'Record voice message'"
-          @click="toggleRecording"
-        >
-          <Spinner v-if="transcribing" class="size-4" />
-          <Square v-else-if="recording" class="size-4 fill-current" />
-          <Mic v-else class="size-4" />
-        </Button>
-        <Button
-          v-if="voiceCallEnabled"
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          data-voice-call-toggle
-          :class="[
-            'shrink-0 rounded-pill',
-            voiceCallActive ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
-          ]"
-          :disabled="disabled"
-          :aria-label="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
-          :title="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
-          @click="emit('toggleVoiceCall')"
-        >
-          <PhoneOff v-if="voiceCallActive" class="size-4" />
-          <AudioLines v-else class="size-4" />
-        </Button>
+      <div class="w-full">
         <label for="composer" class="sr-only">Message</label>
         <Textarea
           id="composer"
           v-model="text"
-          class="max-h-[40dvh] min-h-11 resize-none rounded-xl border-0 bg-transparent px-1.5 py-2.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+          class="w-full max-h-[40dvh] min-h-9 resize-none rounded-lg border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
           :placeholder="placeholder ?? 'Write a message'"
           :disabled="disabled"
           rows="1"
@@ -662,10 +594,90 @@ function onKeydown(e: KeyboardEvent) {
           @keyup="track"
           @paste="onPaste"
         />
-        <Button type="submit" size="icon-lg" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
-          <Spinner v-if="busy" />
-          <ArrowUp v-else class="send-arrow" />
-        </Button>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <div class="flex items-center gap-0.5" data-composer-toolbar>
+          <input
+            ref="fileInputEl"
+            type="file"
+            multiple
+            :accept="ACCEPT"
+            class="sr-only"
+            aria-label="Choose attachments"
+            @change="onFileSelect"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
+            :disabled="disabled || attachments.length >= maxAttachments"
+            aria-label="Attach files"
+            title="Attach files"
+            @click="openFilePicker"
+          >
+            <Paperclip class="size-4" />
+          </Button>
+          <Button
+            v-if="gifsEnabled"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            :class="[
+              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground',
+              gifPickerOpen && 'bg-muted text-foreground',
+            ]"
+            :disabled="disabled"
+            aria-label="Insert GIF"
+            title="Insert GIF"
+            @click="gifPickerOpen = !gifPickerOpen"
+          >
+            <span class="text-[11px] font-semibold tracking-tight">GIF</span>
+          </Button>
+          <Button
+            v-if="sttEnabled"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-voice-mic
+            :class="[
+              'shrink-0 rounded-pill',
+              recording ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
+            ]"
+            :disabled="disabled || transcribing"
+            :aria-label="recording ? 'Stop recording' : 'Record voice message'"
+            :title="recording ? 'Stop recording' : 'Record voice message'"
+            @click="toggleRecording"
+          >
+            <Spinner v-if="transcribing" class="size-4" />
+            <Square v-else-if="recording" class="size-4 fill-current" />
+            <Mic v-else class="size-4" />
+          </Button>
+          <Button
+            v-if="voiceCallEnabled"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-voice-call-toggle
+            :class="[
+              'shrink-0 rounded-pill',
+              voiceCallActive ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
+            ]"
+            :disabled="disabled"
+            :aria-label="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
+            :title="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
+            @click="emit('toggleVoiceCall')"
+          >
+            <PhoneOff v-if="voiceCallActive" class="size-4" />
+            <AudioLines v-else class="size-4" />
+          </Button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <Button type="submit" size="icon-sm" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
+            <Spinner v-if="busy" />
+            <ArrowUp v-else class="send-arrow" />
+          </Button>
+        </div>
       </div>
     </div>
     <p v-if="remaining < 2000" class="px-3 text-xs text-muted-foreground" :class="{ 'text-destructive': remaining < 0 }">

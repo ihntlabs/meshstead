@@ -253,6 +253,15 @@ async function onEditMessage(messageId: string, text: string) {
   }
 }
 
+async function onDeleteMessage(messageId: string) {
+  if (!chat.currentThreadId) return
+  try {
+    await chat.deleteMessage(chat.currentThreadId, messageId)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Could not delete message.')
+  }
+}
+
 watch(
   () => [chat.timeline.length, chat.timeline.at(-1)?.kind === 'typing' ? (chat.timeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
   async (_, old) => {
@@ -318,12 +327,14 @@ watch(
                 :grouped="row.continues"
                 :can-share="canShareFromPrivate"
                 :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
+                :can-delete="!chat.currentRoom?.archivedAt && (session.me?.role === 'Admin' || (row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId))"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
                 :reply-to-agent-name="replyToAgentName(row.item.message)"
                 :author-presence="row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined"
                 @share="(id) => (sharingMessageIds = [id])"
                 @edit="onEditMessage"
+                @delete="onDeleteMessage"
               />
               <ApprovalCard
                 v-else-if="row.item.kind === 'approval'"

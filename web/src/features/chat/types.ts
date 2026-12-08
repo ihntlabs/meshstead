@@ -61,6 +61,11 @@ export type MessageEditedEvent = {
   editedAt: string | null
 }
 
+export type MessageDeletedEvent = {
+  messageId: string
+  threadId: string
+}
+
 export type GifItem = {
   id: string
   title: string

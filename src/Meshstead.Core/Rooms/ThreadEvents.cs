@@ -55,6 +55,15 @@ public sealed record MessageEdited(
     string Text,
     DateTimeOffset EditedAt);
 
+/// <summary>A message was deleted by its author or an org admin.</summary>
+public sealed record MessageDeleted(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    Guid DeletedBy,
+    DateTimeOffset DeletedAt);
+
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
 

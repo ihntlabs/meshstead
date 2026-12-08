@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileText, Music, Pencil, Share2, Square, Volume2 } from '@lucide/vue'
+import { FileText, Music, Pencil, Share2, Square, Trash2, Volume2 } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { prepareSpokenText } from '@/features/voice/spokenText'
@@ -22,8 +22,8 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
-const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
@@ -35,6 +35,12 @@ const html = computed(() =>
 const editing = ref(false)
 const editText = ref('')
 const editBoxEl = ref<HTMLElement | null>(null)
+const confirmingDelete = ref(false)
+
+function confirmDelete() {
+  confirmingDelete.value = false
+  emit('delete', props.message.messageId)
+}
 
 async function startEdit() {
   editText.value = props.message.text
@@ -265,11 +271,24 @@ onBeforeUnmount(() => {
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <div v-if="!editing && (canEdit || canShare || canListen)" :class="cn('flex items-center gap-1 px-1 transition-opacity', (ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
-        <Button v-if="canEdit" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
+      <div v-if="!editing && (canEdit || canDelete || canShare || canListen)" :class="cn('flex items-center gap-1 px-1 transition-opacity', (confirmingDelete || ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
+        <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
           <Pencil class="size-3" />
           Edit
         </Button>
+        <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 px-2 text-xs text-muted-foreground hover:text-destructive" @click="confirmingDelete = true">
+          <Trash2 class="size-3" />
+          Delete
+        </Button>
+        <template v-if="canDelete && confirmingDelete">
+          <span class="px-1 text-xs text-muted-foreground">Delete?</span>
+          <Button type="button" variant="destructive" size="sm" data-confirm-delete class="h-6 px-2 text-xs" @click="confirmDelete">
+            Confirm
+          </Button>
+          <Button type="button" variant="ghost" size="sm" data-cancel-delete class="h-6 px-2 text-xs text-muted-foreground" @click="confirmingDelete = false">
+            Cancel
+          </Button>
+        </template>
         <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="toggleListen">
           <Spinner v-if="ttsLoading" class="size-3" />
           <Square v-else-if="ttsPlaying" class="size-3 fill-current" />

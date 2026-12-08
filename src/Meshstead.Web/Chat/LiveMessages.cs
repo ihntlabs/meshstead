@@ -150,3 +150,29 @@ public static class BroadcastMessageEditedHandler
     public static Task Handle(BroadcastMessageEdited m, [Entity("MessageId", Required = false)] MessageRecord? record, HubTurnNotifier hub) =>
         record is null ? Task.CompletedTask : hub.MessageEdited(record);
 }
+
+/// <summary>Tells the thread's connections that a message was deleted and removes its attachment files.</summary>
+[MessageIdentity("meshstead.message.deleted.v1")]
+public sealed record BroadcastMessageDeleted(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Scope,
+    List<string>? AttachmentIds = null);
+
+public static class BroadcastMessageDeletedHandler
+{
+    public static async Task Handle(BroadcastMessageDeleted m, HubTurnNotifier hub, Meshstead.Artifacts.IArtifactFileStore files)
+    {
+        if (m.AttachmentIds is { Count: > 0 })
+        {
+            foreach (var attachmentId in m.AttachmentIds)
+            {
+                try { await files.DeleteAsync(m.ThreadId, attachmentId); }
+                catch { /* best-effort file cleanup after DB delete */ }
+            }
+        }
+        await hub.MessageDeleted(m);
+    }
+}

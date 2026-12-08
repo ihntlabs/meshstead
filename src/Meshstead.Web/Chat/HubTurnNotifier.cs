@@ -211,6 +211,20 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         });
     }
 
+    /// <summary>Tells connections currently in the thread that a message was deleted.</summary>
+    public async Task MessageDeleted(BroadcastMessageDeleted m)
+    {
+        await using var q = store.QuerySession();
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(m.OrgId), CancellationToken.None);
+        var visibility = RecordVisibility.From(m.Scope);
+
+        await SendAsync(m.ThreadId, m.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), ChatHub.MessageDeleted, new
+        {
+            messageId = m.MessageId,
+            threadId = m.ThreadId,
+        });
+    }
+
     private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, OrgSnapshot org, Visibility visibility, string? authorName)
     {
         if (record.AuthorKind is AuthorKind.Subagent or AuthorKind.Process) return;

@@ -355,6 +355,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/threads/{threadId}/screen"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["PUT /api/threads/{threadId}/messages/{messageId}"] = Audience.Member,
+        ["DELETE /api/threads/{threadId}/messages/{messageId}"] = Audience.Member,
         ["POST /api/threads/{threadId}/share/preview"] = Audience.Member,
         ["POST /api/threads/{threadId}/share"] = Audience.Member,
         ["POST /api/threads/{threadId}/record"] = Audience.Member,

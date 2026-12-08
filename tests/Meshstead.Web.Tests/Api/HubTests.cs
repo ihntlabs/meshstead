@@ -19,7 +19,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
 public sealed class HubClient : IAsyncDisposable
 {
-    public static readonly string[] Events = ["messagePosted", "messageEdited", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart", "turnReset",
+    public static readonly string[] Events = ["messagePosted", "messageEdited", "messageDeleted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart", "turnReset",
         "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "roomChanged", "roomDeleted", "threadDeleted", "threadChanged", "threadActivityChanged", "boardChanged", "sentinel"];
     public static readonly string[] PresenceEvents = [ChatHub.PresenceSnapshot, ChatHub.PresenceChanged];
     public static readonly string[] AlertEvents = [ChatHub.MessageAlert];

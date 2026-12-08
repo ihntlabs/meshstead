@@ -174,6 +174,11 @@ export const editMessage = (threadId: string, messageId: string, text: string) =
     body: { text },
   })
 
+export const deleteMessage = (threadId: string, messageId: string) =>
+  api(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}`, {
+    method: 'DELETE',
+  })
+
 export const getGifStatus = () => api<GifStatus>('/api/gifs/status')
 
 export const getTrendingGifs = (page = 1, perPage = 24) =>
