@@ -111,4 +111,65 @@ describe('AgentScreenPanel', () => {
       false,
     ])
   })
+
+  it('mints a fresh single-use screen ticket when opening in a new tab', async () => {
+    const requests: Array<{ key: string; body: unknown }> = []
+    let ticketCounter = 0
+    const { fetchMock } = stubApi({})
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const key = `${method} ${url.pathname}${url.search}`
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : null
+      requests.push({ key, body: parsedBody })
+
+      if (method === 'POST' && url.pathname === '/api/threads/t1/screen') {
+        ticketCounter += 1
+        const viewOnly = parsedBody?.viewOnly ?? true
+        return new Response(
+          JSON.stringify({
+            url: `https://slug${ticketCounter}000000.preview.test/_meshstead/enter?ticket=ticket-${ticketCounter}&next=${encodeURIComponent(`/vnc.html?autoconnect=1&resize=scale&view_only=${viewOnly ? '1' : '0'}`)}`,
+            port: 6080,
+            viewOnly,
+            agent: 'bill',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      throw new Error(`unexpected fetch: ${key}`)
+    })
+
+    const fakeTab = { opener: window as Window | null, location: { href: '' }, close: vi.fn() }
+    const openSpy = vi.fn(() => fakeTab)
+    vi.stubGlobal('open', openSpy)
+
+    const wrapper = mount(AgentScreenPanel, {
+      props: {
+        open: true,
+        threadId: 't1',
+        wide: true,
+        agents: [{ id: 'bill', displayName: 'Bill' }],
+        defaultAgent: 'bill',
+      },
+    })
+
+    await flush()
+    await flush()
+
+    expect(wrapper.get('[data-agent-screen-frame]').attributes('src')).toContain('ticket=ticket-1')
+
+    await wrapper.get('button[aria-label="Open screen in new tab"]').trigger('click')
+    await flush()
+    await flush()
+
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual({
+      key: 'POST /api/threads/t1/screen',
+      body: { agent: 'bill', viewOnly: true },
+    })
+    expect(openSpy).toHaveBeenCalledWith('', '_blank')
+    expect(fakeTab.opener).toBeNull()
+    expect(fakeTab.location.href).toContain('ticket=ticket-2')
+    expect(fakeTab.location.href).not.toContain('ticket=ticket-1')
+  })
 })
