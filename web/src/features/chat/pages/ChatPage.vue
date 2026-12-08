@@ -175,6 +175,18 @@ const depth = computed(() => {
 /** The room's conversations are on their way: the list shows its skeleton. */
 const loadingRoom = ref(false)
 
+async function resolveRoomLanding(room: string | null) {
+  if (!room || loadingRoom.value || roomId.value !== room || threadId.value || composingNew.value) return
+  const current = chat.currentRoom
+  if (!current || current.id !== room) return
+  if (current.kind === 'Direct' || current.kind === 'Shared') {
+    const mainId = current.mainThreadId ?? chat.threads.find((t) => t.isMain)?.id ?? null
+    await chat.openThread(mainId)
+  } else if (wide.value && current.kind === 'Private' && chat.threads.length) {
+    await router.replace(`/rooms/${room}/threads/${chat.threads[0]!.id}`)
+  }
+}
+
 watch(
   [roomId, threadId],
   async ([room, thread], old) => {
@@ -184,14 +196,12 @@ watch(
       loadingRoom.value = false
       if (thread) {
         await chat.openThread(thread)
-      } else if (!composingNew.value && (chat.currentRoom?.kind === 'Direct' || chat.currentRoom?.kind === 'Shared')) {
+      } else if (!composingNew.value && chat.currentRoom?.id === room && (chat.currentRoom.kind === 'Direct' || chat.currentRoom.kind === 'Shared')) {
         const mainId = chat.currentRoom.mainThreadId ?? chat.threads.find((t) => t.isMain)?.id ?? null
         await chat.openThread(mainId)
       } else {
         await chat.openThread(null)
-        // On a wide screen, opening a Private room continues its latest conversation.
-        if (room && !thread && !composingNew.value && wide.value && chat.currentRoom?.kind === 'Private' && chat.threads.length)
-          await router.replace(`/rooms/${room}/threads/${chat.threads[0]!.id}`)
+        await resolveRoomLanding(room)
       }
     } catch {
       toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
@@ -201,6 +211,15 @@ watch(
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => [chat.currentRoom?.id, chat.currentRoom?.kind, chat.currentRoom?.mainThreadId] as const,
+  ([id]) => {
+    if (id && id === roomId.value && !threadId.value && !composingNew.value) {
+      void resolveRoomLanding(id)
+    }
+  },
 )
 
 // The route owns where we are; the store only knows what it had open. When something we had open is deleted,

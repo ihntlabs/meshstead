@@ -521,7 +521,7 @@ describe('P2P Chat & Notifications', () => {
         body: [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }],
       },
       'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
-      'GET /api/rooms/sh1/threads': { status: 200, body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, createdAt: '2026-01-01T00:00:00Z', unreadCount: 0 }] },
+      'GET /api/rooms/sh1/threads': { status: 200, body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, startedAt: '2026-01-01T00:00:00Z', lastMessageAt: '2026-01-01T00:00:01Z', unreadCount: 0 }] },
       'GET /api/rooms/sh1/notices': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
@@ -588,6 +588,106 @@ describe('P2P Chat & Notifications', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/threads/t-sh-main/preview')).toBe(true)
     expect(fakeTab.opener).toBeNull()
     expect(fakeTab.location.href).toBe('https://meshstead-preview.ihnt.dev/p/abc/')
+    w.unmount()
+  })
+
+  it('loads main thread content on hard refresh when chat.rooms populates after openRoom', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+    const { getActivePinia } = await import('pinia')
+    const { createMemoryHistory, createRouter } = await import('vue-router')
+    const ChatPage = (await import('@/features/chat/pages/ChatPage.vue')).default
+
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      media: '',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+
+    const sharedRoom = makeRoom({
+      id: 'sh1',
+      kind: 'Shared',
+      name: 'Testing 2',
+      people: ['p1', 'p2'],
+      agents: ['bill'],
+      mainThreadId: 't-sh-main',
+    })
+
+    const calls = stubFetch({
+      'GET /api/rooms/sh1/threads': {
+        status: 200,
+        body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, startedAt: '2026-01-01T00:00:00Z', lastMessageAt: '2026-01-01T00:00:01Z', unreadCount: 0 }],
+      },
+      'GET /api/rooms/sh1/notices': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=100': {
+        status: 200,
+        body: [
+          {
+            messageId: 'm1',
+            threadId: 't-sh-main',
+            turnId: 'turn1',
+            role: 'Assistant',
+            speaker: 'bill',
+            text: 'Restored after hard refresh',
+            at: '2026-01-01T00:00:01Z',
+          },
+        ],
+      },
+      'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-sh-main/remembered': { status: 200, body: [] },
+      'PUT /api/threads/t-sh-main/read': { status: 204 },
+    })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: { render: () => null } },
+        { path: '/rooms/:roomId', name: 'room', component: { render: () => null } },
+        { path: '/rooms/:roomId/new', name: 'new-thread', component: { render: () => null } },
+        { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: { render: () => null } },
+      ],
+    })
+    await router.push('/rooms/sh1')
+
+    const chat = useChat()
+    // Simulate hard refresh: directory hasn't populated chat.rooms yet when ChatPage mounts.
+    chat.rooms = []
+    chat.people = [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }]
+    chat.agents = [{ id: 'bill', displayName: 'Bill' }]
+
+    const w = mount(ChatPage, {
+      global: {
+        plugins: [getActivePinia()!, router, queryPlugin()],
+        stubs: {
+          AppShell: { template: '<div><slot /></div>' },
+          NavButton: { template: '<div />' },
+          SpeakerAvatar: { template: '<div />' },
+          WorkspaceFilesPanel: { template: '<div />' },
+          WorkspacePreviewPanel: { template: '<div />' },
+          AgentScreenPanel: { template: '<div />' },
+          RememberedLines: { template: '<div />' },
+          RoomNotices: { template: '<div />' },
+        },
+      },
+      attachTo: document.body,
+    })
+    await settle()
+
+    expect(chat.currentThreadId).toBeNull()
+
+    // Directory finishes loading after openRoom already ran:
+    chat.rooms = [sharedRoom]
+    await settle()
+
+    expect(chat.currentThreadId).toBe('t-sh-main')
+    expect(calls.some((c) => c.method === 'GET' && c.path === '/api/threads/t-sh-main/messages')).toBe(true)
+    expect(w.text()).toContain('Restored after hard refresh')
     w.unmount()
   })
 })
