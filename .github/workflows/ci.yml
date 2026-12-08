@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
 
 concurrency:
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   backend:
     name: Backend (.NET)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, build-01]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -35,7 +35,7 @@ jobs:
 
   frontend:
     name: Frontend (Vue)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, build-01]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
