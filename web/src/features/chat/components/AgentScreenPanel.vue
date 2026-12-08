@@ -2,6 +2,7 @@
 import { ExternalLink, Hand, Monitor, Power, RefreshCw, X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { Button } from '@/shared/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
@@ -181,8 +182,26 @@ async function stopDesktop() {
   }
 }
 
-function openNewTab() {
-  if (url.value) window.open(url.value, '_blank', 'noopener,noreferrer')
+async function openNewTab() {
+  const threadId = props.threadId
+  const agent = selectedAgent.value || props.defaultAgent || props.agents[0]?.id
+  if (!threadId || !agent) return
+  const blank = window.open('', '_blank')
+  try {
+    const res = await chatApi.openScreen(threadId, {
+      agent,
+      viewOnly: viewOnly.value,
+    })
+    if (blank) {
+      blank.opener = null
+      blank.location.href = res.url
+    } else {
+      window.open(res.url, '_blank', 'noopener,noreferrer')
+    }
+  } catch (e) {
+    blank?.close()
+    toast.error(e instanceof Error ? e.message : 'Could not open agent screen.')
+  }
 }
 </script>
 
@@ -289,6 +308,9 @@ function openNewTab() {
           <Button type="button" size="sm" :variant="viewOnly ? 'outline' : 'secondary'" class="h-8 gap-1 px-2 text-xs" @click="toggleControl">
             <Hand class="size-3.5" />
             {{ viewOnly ? 'Take control' : 'View only' }}
+          </Button>
+          <Button v-if="url" type="button" variant="ghost" size="icon" class="size-8" aria-label="Open screen in new tab" @click="openNewTab">
+            <ExternalLink class="size-4" />
           </Button>
           <Button type="button" variant="ghost" size="icon" class="size-8" aria-label="Stop agent screen" @click="stopDesktop">
             <Power class="size-4" />
