@@ -157,7 +157,7 @@ public static class UpdateAgentEndpoint
         if (changed && !containers)
         {
             foreach (var person in people.Ids) stops.Add(new StopWorkspace(WorkspaceKey.ForPerson(person, agent.Id)));
-            foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId, agent.Id)));
+            foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId)));
         }
         return (Storage.Store(agent), changed
             ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))

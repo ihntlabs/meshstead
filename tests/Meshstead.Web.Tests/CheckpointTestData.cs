@@ -28,7 +28,7 @@ public static class CheckpointTestData
 
     public static Task<Family> CheckpointFamilyAsync(this MeshsteadFixture f) => f.FamilyAsync(provider: "fake", tools: Tools);
 
-    public static string RoomKey(Guid room, string agent = "jules") => WorkspaceKey.ForRoom(room, agent);
+    public static string RoomKey(Guid room) => WorkspaceKey.ForRoom(room);
     public static string PersonKey(Guid person) => WorkspaceKey.ForPerson(person, "jules");
 
     /// <summary>Runs <paramref name="tool"/> for <paramref name="speaker"/>'s turn in the thread, speaking to <paramref name="audience"/> as <paramref name="agent"/>.</summary>

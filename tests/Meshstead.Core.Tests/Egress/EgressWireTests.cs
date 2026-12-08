@@ -80,7 +80,7 @@ public class EgressWireTests
         // The key: not one WorkspaceKey makes.
         { $"{V} {Token} p-nope CONNECT pypi.org 443\n", Token },
         { $"{V} {Token} {Person.ToUpperInvariant()} CONNECT pypi.org 443\n", Token },
-        { $"{V} {Token} r-0123456789abcdef0123456789abcdef CONNECT pypi.org 443\n", Token },
+        { $"{V} {Token} p-0123456789abcdef0123456789abcdef CONNECT pypi.org 443\n", Token },
         // The kind.
         { $"{V} {Token} {Person} connect pypi.org 443\n", Token },
         { $"{V} {Token} {Person} GET pypi.org 443\n", Token },

@@ -412,7 +412,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Once, he may; and it allows nothing more.
         (await DecideAsync(fam.Jeff, fam.GThread, asked)).ShouldBe(204);
-        Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G, "jules"));
+        Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
         var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.By, decided.OnBehalfOf, decided.Mode).ShouldBe(((Guid?)fam.Jeff, (Guid?)fam.Amanda, ApprovalModes.Once));
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");

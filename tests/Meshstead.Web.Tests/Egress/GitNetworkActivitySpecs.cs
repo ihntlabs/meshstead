@@ -202,7 +202,7 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         _kind = F.Host.Services.GetRequiredService<GitProviderCatalog>().ForKind("github")
             ?? throw new InvalidOperationException("the test host registers no github kind");
         _connectionId = Guid.NewGuid();
-        var key = WorkspaceKey.ForRoom(_room, "jules");
+        var key = WorkspaceKey.ForRoom(_room);
         using var window = await Gate.OpenAsync(key, new OrgId(_org), new RoomId(_room), ResolvedGit(), CancellationToken.None);
         Brokered(key, GitOperation.Push);
         Brokered(key, GitOperation.Fetch);

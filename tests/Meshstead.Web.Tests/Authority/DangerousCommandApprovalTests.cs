@@ -99,7 +99,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await AskAsync(fam.Jeff, fam.PJThread, Command("ls -la && git status"))).ShouldBeNull();
         (await AskAsync(fam.Amanda, fam.GThread, Command("rm notes.txt"))).ShouldBeNull();
 
-        Sandbox.Runs.Select(r => r.Workspace).ShouldBe([WorkspaceKey.ForPerson(fam.Jeff, "jules"), WorkspaceKey.ForRoom(fam.G, "jules")]);
+        Sandbox.Runs.Select(r => r.Workspace).ShouldBe([WorkspaceKey.ForPerson(fam.Jeff, "jules"), WorkspaceKey.ForRoom(fam.G)]);
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
     }
@@ -278,7 +278,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         need.StandingLabel.ShouldBeNull();
 
         (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(204);
-        Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G, "jules"));
+        Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
     }
 
     [Fact]

@@ -42,7 +42,7 @@ internal static class ScreenWorkspaceResolver
         {
             workspace = room.Kind == RoomKind.Private
                 ? Workspaces.TryOfPrivateRoom(room.People, [agent])
-                : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+                : new Workspace(WorkspaceKey.ForRoom(room.Id), Scope.Room(new RoomId(room.Id)));
         }
         else
         {

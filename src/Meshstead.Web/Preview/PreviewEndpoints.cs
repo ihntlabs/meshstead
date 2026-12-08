@@ -111,7 +111,7 @@ public static class OpenPreviewEndpoint
         {
             workspace = room.Kind == RoomKind.Private
                 ? Workspaces.TryOfPrivateRoom(room.People, [agent])
-                : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+                : new Workspace(WorkspaceKey.ForRoom(room.Id), Scope.Room(new RoomId(room.Id)));
         }
         else
         {
@@ -136,7 +136,8 @@ public static class OpenPreviewEndpoint
             .FirstOrDefaultAsync(c => c.LinkedThreadId == threadId && c.OrgId == orgId, ct);
         if (card is null || !WorkspaceKey.IsValid(card.WorkspaceKey))
             return null;
-        if (!string.Equals(WorkspaceKey.AgentOf(card.WorkspaceKey), agent, StringComparison.Ordinal))
+        if (!WorkspaceKey.IsSharedRoom(card.WorkspaceKey)
+            && !string.Equals(WorkspaceKey.AgentOf(card.WorkspaceKey), agent, StringComparison.Ordinal))
             return null;
         if (WorkspaceKey.RoomOf(card.WorkspaceKey) is { } roomId)
             return new Workspace(card.WorkspaceKey!, Scope.Room(new RoomId(roomId)));

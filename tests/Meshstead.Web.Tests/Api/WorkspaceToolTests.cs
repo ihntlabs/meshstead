@@ -108,7 +108,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         (await ExecutedAsync(await SharedRoomCallAsync(fam, Ls))).Outcome.ShouldBe(ToolOutcome.Succeeded);
 
         var workspace = Sandbox.Runs.ShouldHaveSingleItem().Workspace;
-        workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G, "jules"));
+        workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
         workspace.ShouldNotContain(fam.Jeff.ToString("N"));
     }
 

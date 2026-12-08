@@ -398,12 +398,12 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             (await q.Events.FetchStreamStateAsync(roomRule)).ShouldBeNull();
             (await q.LoadAsync<StandingApprovalRule>(roomRule)).ShouldBeNull();
         }
-        // Only the room's own workspace is asked to go: whole, once (the second ask is the sweep's).
-        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
-        // The closing step schedules the sweep and the workspace's second removal once each; taking a chat schedules nothing
+        // Both the shared room workspace and legacy per-agent workspace are asked to go, once each (the second ask is the sweep's).
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey, WorkspaceKey.ForRoom(org.Room, "jules")], ignoreOrder: true);
+        // The closing step schedules the sweep and each workspace's second removal once; taking a chat schedules nothing
         // (each chat here was closed by this erase, with the room not yet complete).
         ScheduledCount<DeleteRoom>(answer.Tracked).ShouldBe(1);
-        ScheduledCount<RemoveWorkspace>(answer.Tracked).ShouldBe(1);
+        ScheduledCount<RemoveWorkspace>(answer.Tracked).ShouldBe(2);
 
         // What stays: the records of what was done, each person's other things, the people and the agents.
         var deletion = (await DeletionAsync(org.Room)).ShouldNotBeNull();
@@ -479,13 +479,13 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldBeNull();
         foreach (var chat in chats) (await RowsAsync(chat)).Where(r => r.Value != 0).ShouldBeEmpty();
         var completed = (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
-        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey, WorkspaceKey.ForRoom(org.Room, "jules")], ignoreOrder: true);
         (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(d => d.CompletedAt != null);
 
         // Delivered once more, it finds the record complete and does nothing.
         await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(org.Room));
         (await DeletionAsync(org.Room))!.CompletedAt.ShouldBe(completed);
-        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey, WorkspaceKey.ForRoom(org.Room, "jules")], ignoreOrder: true);
     }
 
     [Fact]
@@ -1168,7 +1168,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var record = (await DeletionAsync(emptied)).ShouldNotBeNull();
         record.CompletedAt.ShouldBe(completed);
         (record.Chats, record.Lists, record.StandingApprovals).ShouldBe((0, 1, 0));
-        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey], "the refused commit sent nothing");
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey, WorkspaceKey.ForRoom(emptied, "jules")], ignoreOrder: true, "the refused commit sent nothing");
     }
 
     /// <summary>
@@ -1228,7 +1228,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(emptied)).ShouldBeNull();
         await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(emptied));
         (await DeletionAsync(emptied)).ShouldNotBeNull().CompletedAt.ShouldBe(completed);
-        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey, WorkspaceKey.ForRoom(emptied, "jules")], ignoreOrder: true);
     }
 
     [Fact]

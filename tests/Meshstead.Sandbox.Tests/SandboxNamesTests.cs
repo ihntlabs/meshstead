@@ -8,7 +8,7 @@ public class SandboxNamesTests
     public void no_workspace_volume_is_ever_a_checkpoint_volume()
     {
         var g = Guid.NewGuid();
-        var keys = new List<string>();
+        var keys = new List<string> { WorkspaceKey.ForRoom(g) };
         foreach (var agent in new[] { "jules", "ckpt", "jules-ckpt", "ckpt-jules", "r-ckpt" })
         {
             keys.Add(WorkspaceKey.ForRoom(g, agent));

@@ -94,12 +94,24 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
         var flags = new MartenMachineFlags(store);
         var person = Guid.NewGuid();
         var roomId = Guid.NewGuid();
+        var sharedRoomWithBoxy = new Meshstead.Rooms.Room { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = Meshstead.Rooms.RoomKind.Shared, Name = "boxy-room", Agents = ["plain", "boxy"] };
+        var sharedRoomPlainOnly = new Meshstead.Rooms.Room { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = Meshstead.Rooms.RoomKind.Shared, Name = "plain-room", Agents = ["plain"] };
+        var sharedRoomEmpty = new Meshstead.Rooms.Room { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = Meshstead.Rooms.RoomKind.Shared, Name = "empty-room", Agents = [] };
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(sharedRoomWithBoxy, sharedRoomPlainOnly, sharedRoomEmpty);
+            await session.SaveChangesAsync();
+        }
 
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "boxy"), default)).ShouldBe(true);
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "ghost"), default)).ShouldBe(false);
         (await flags.ForKeyAsync(WorkspaceKey.ForRoom(roomId, "boxy"), default)).ShouldBe(true);
         (await flags.ForKeyAsync(WorkspaceKey.ForRoom(roomId, "plain"), default)).ShouldBe(false);
         (await flags.ForKeyAsync(WorkspaceKey.ForRoom(roomId, "ghost"), default)).ShouldBe(false);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(sharedRoomWithBoxy.Id), default)).ShouldBe(true);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(sharedRoomPlainOnly.Id), default)).ShouldBe(false);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(sharedRoomEmpty.Id), default)).ShouldBe(false);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default)).ShouldBe(false);
         (await flags.ForKeyAsync(WorkspaceKey.ForScratch(Guid.NewGuid()), default)).ShouldBeNull();
         (await flags.ForKeyAsync("not-a-key", default)).ShouldBeNull();
         // Control: another person's or room's key for the same agent reads the agent's flag.

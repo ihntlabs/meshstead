@@ -14,7 +14,7 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record AgentSharedRooms(IReadOnlyList<Room> Rooms);
+public sealed record AgentSharedRooms(IReadOnlyList<Room> Rooms, IReadOnlySet<string> AgentsWithContainers);
 
 public static class DeleteAgentEndpoint
 {
@@ -32,7 +32,22 @@ public static class DeleteAgentEndpoint
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.Agents.Contains(agent.Id))
             .ToListAsync(ct);
 
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms));
+        HashSet<string> withContainers = new(StringComparer.Ordinal);
+        if (agent.MachineContainers && rooms.Count > 0)
+        {
+            var otherIds = rooms.SelectMany(r => r.Agents)
+                .Where(a => !string.Equals(a, agent.Id, StringComparison.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (otherIds.Count > 0)
+            {
+                var others = await session.LoadManyAsync<AgentDefinition>(ct, otherIds);
+                foreach (var o in others)
+                    if (o.MachineContainers) withContainers.Add(o.Id);
+            }
+        }
+
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -66,7 +81,8 @@ public static class DeleteAgentEndpoint
                 Actor = caller.Id,
                 At = now,
             }));
-            cascade.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id, agent.Id)));
+            if (room.Agents.Count == 0 || (agent.MachineContainers && !room.Agents.Any(a => sharedRooms.AgentsWithContainers.Contains(a))))
+                cascade.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
             cascade.Add(LifecycleNotice.RoomChanged(room, room.People));
         }
 

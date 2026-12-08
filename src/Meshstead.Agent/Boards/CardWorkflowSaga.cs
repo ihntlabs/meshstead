@@ -5,6 +5,7 @@ using Meshstead.Boards;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Subagents;
 using Meshstead.Turns;
 using Wolverine;
@@ -746,13 +747,13 @@ public sealed class CardWorkflowSaga : Saga
     private static void PinWorkspaceKey(WorkCard card, Room room, string agentId, Guid triggerPersonId)
     {
         var defaultKey = room.Kind == RoomKind.Private
-            ? $"p-{triggerPersonId:N}-{agentId}"
-            : $"r-{room.Id:N}-{agentId}";
+            ? WorkspaceKey.ForPerson(triggerPersonId, agentId)
+            : WorkspaceKey.ForRoom(room.Id);
 
         if (!string.IsNullOrWhiteSpace(card.WorkspaceKey))
         {
             var compatible = room.Kind == RoomKind.Shared
-                ? card.WorkspaceKey.StartsWith($"r-{room.Id:N}-", StringComparison.Ordinal)
+                ? WorkspaceKey.RoomOf(card.WorkspaceKey) == room.Id
                 : card.WorkspaceKey.StartsWith($"p-{triggerPersonId:N}-", StringComparison.Ordinal);
             if (compatible)
                 return;
