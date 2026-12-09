@@ -1,5 +1,7 @@
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using JasperFx;
+using JasperFx.Core.Exceptions;
 using Npgsql;
 
 namespace Meshstead;
@@ -10,6 +12,25 @@ public sealed class UniqueConstraintConflictException(string title, string logLa
 {
     public string Title { get; } = title;
     public string LogLabel { get; } = logLabel;
+}
+
+/// <summary>Transforms wrapped PostgreSQL unique-constraint violations (23505) into typed <see cref="UniqueConstraintConflictException"/>s.</summary>
+public sealed class UniqueConstraintConflictTransform(
+    IReadOnlyDictionary<string, (string Title, string LogLabel)> conflicts)
+    : IExceptionTransform
+{
+    public bool TryTransform(Exception original, [NotNullWhen(true)] out Exception? transformed)
+    {
+        if (StoreRaces.FindPostgresUniqueViolation(original) is { ConstraintName: { } constraint }
+            && conflicts.TryGetValue(constraint, out var info))
+        {
+            transformed = new UniqueConstraintConflictException(info.Title, info.LogLabel, original);
+            return true;
+        }
+
+        transformed = null;
+        return false;
+    }
 }
 
 /// <summary>What a store's version-checked write treats as "another write got there first", so it reads again and tries again.</summary>
@@ -31,16 +52,31 @@ public static class StoreRaces
     }
 
     /// <summary>
-    /// Whether a unique index named <paramref name="constraint"/> refused a write: a <see cref="PostgresException"/> with SQL state 23505 and
-    /// that constraint name, anywhere in the inner chain (Marten wraps it). A unique violation on any other index is not.
+    /// Finds the first <see cref="PostgresException"/> with SQL state 23505 anywhere in <paramref name="e"/>'s
+    /// <see cref="Exception.InnerException"/> chain or <see cref="AggregateException.InnerExceptions"/>.
     /// </summary>
-    public static bool IsUniqueViolationOn(Exception e, string constraint)
+    public static PostgresException? FindPostgresUniqueViolation(Exception e)
     {
         for (Exception? x = e; x is not null; x = x.InnerException)
         {
-            if (x is PostgresException { SqlState: "23505" } pg && pg.ConstraintName == constraint) return true;
-            if (x is AggregateException agg && agg.InnerExceptions.Any(inner => IsUniqueViolationOn(inner, constraint))) return true;
+            if (x is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
+                return pg;
+            if (x is AggregateException agg)
+            {
+                foreach (var inner in agg.InnerExceptions)
+                {
+                    if (FindPostgresUniqueViolation(inner) is { } found)
+                        return found;
+                }
+            }
         }
-        return false;
+        return null;
     }
+
+    /// <summary>
+    /// Whether a unique index named <paramref name="constraint"/> refused a write: a <see cref="PostgresException"/> with SQL state 23505 and
+    /// that constraint name, anywhere in the inner chain (Marten wraps it). A unique violation on any other index is not.
+    /// </summary>
+    public static bool IsUniqueViolationOn(Exception e, string constraint) =>
+        FindPostgresUniqueViolation(e)?.ConstraintName == constraint;
 }

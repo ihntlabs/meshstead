@@ -584,16 +584,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
         };
-        opts.Advanced.ExceptionTransforms
-            .IfExceptionIs<PostgresException>()
-            .If(pg => pg.SqlState == PostgresErrorCodes.UniqueViolation
-                      && pg.ConstraintName is not null
-                      && uniqueConflicts.ContainsKey(pg.ConstraintName))
-            .ThenTransformTo(pg =>
-            {
-                var (title, logLabel) = uniqueConflicts[pg.ConstraintName!];
-                return new UniqueConstraintConflictException(title, logLabel, pg);
-            });
+        opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
         return opts;
     })
