@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import type { ChatMessage } from '@/features/chat/types'
 import { BrowserSpeechSession, isBrowserSpeechRecognitionSupported } from './browserStt'
 import { SentenceChunker } from './sentenceChunker'
@@ -19,13 +19,13 @@ export type FailureLike = {
 }
 
 export type UseVoiceConversationOptions = {
-  typing: Ref<TypingLike[]>
-  messages: Ref<ChatMessage[]>
-  failures: Ref<FailureLike[]>
-  currentThreadId: Ref<string | null>
-  currentRoomId: Ref<string | null>
-  disabled: Ref<boolean>
-  sttKind?: Ref<VoiceSttKind | undefined>
+  typing: MaybeRefOrGetter<TypingLike[]>
+  messages: MaybeRefOrGetter<ChatMessage[]>
+  failures: MaybeRefOrGetter<FailureLike[]>
+  currentThreadId: MaybeRefOrGetter<string | null>
+  currentRoomId: MaybeRefOrGetter<string | null>
+  disabled: MaybeRefOrGetter<boolean>
+  sttKind?: MaybeRefOrGetter<VoiceSttKind | undefined>
   send: (text: string) => void | Promise<void>
   stopActiveTurns: () => void | Promise<void>
   vadSilenceMs?: number
@@ -85,7 +85,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
   let speechStartedAt = 0
   let lastSpeechAt = 0
   const browserSession = new BrowserSpeechSession()
-  const isBrowserStt = () => options.sttKind?.value === 'browser'
+  const isBrowserStt = () => toValue(options.sttKind) === 'browser'
 
   const seenMessageIds = new Set<string>()
   const turnTrackers = new Map<string, TurnTracker>()
@@ -127,7 +127,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     thinkingFallbackTimer = setTimeout(() => {
       thinkingFallbackTimer = null
       if (gen !== sessionGeneration || !active.value) return
-      if (phase.value === 'thinking' && options.typing.value.length === 0 && !speechQueue.isActive) {
+      if (phase.value === 'thinking' && toValue(options.typing).length === 0 && !speechQueue.isActive) {
         maybeReturnToListening()
       }
     }, thinkingFallbackMs)
@@ -192,7 +192,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
   }
 
   function startBrowserCapture() {
-    if (!active.value || muted.value || options.disabled.value) return
+    if (!active.value || muted.value || toValue(options.disabled)) return
     if (browserSession.active) return
 
     const gen = sessionGeneration
@@ -252,7 +252,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
   }
 
   function startRecorderCapture() {
-    if (!active.value || muted.value || options.disabled.value) return
+    if (!active.value || muted.value || toValue(options.disabled)) return
     if (isBrowserStt()) {
       startBrowserCapture()
       return
@@ -380,14 +380,14 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
   function maybeReturnToListening() {
     if (!active.value) return
     if (phase.value !== 'thinking' && phase.value !== 'speaking') return
-    if (options.typing.value.length > 0 || speechQueue.isActive) return
+    if (toValue(options.typing).length > 0 || speechQueue.isActive) return
 
     clearEchoGuard()
     const gen = sessionGeneration
     echoGuardTimer = setTimeout(() => {
       echoGuardTimer = null
       if (gen !== sessionGeneration || !active.value) return
-      if (options.typing.value.length > 0 || speechQueue.isActive) return
+      if (toValue(options.typing).length > 0 || speechQueue.isActive) return
       phase.value = 'listening'
       if (handsFree.value && !muted.value) {
         startRecorderCapture()
@@ -397,7 +397,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
 
   async function start() {
     if (active.value) return
-    if (options.disabled.value) return
+    if (toValue(options.disabled)) return
 
     if (isBrowserStt()) {
       if (!isBrowserSpeechRecognitionSupported()) {
@@ -412,7 +412,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
       sessionGeneration += 1
 
       seenMessageIds.clear()
-      for (const m of options.messages.value) {
+      for (const m of toValue(options.messages)) {
         seenMessageIds.add(m.messageId)
       }
       turnTrackers.clear()
@@ -437,7 +437,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     const gen = ++sessionGeneration
 
     seenMessageIds.clear()
-    for (const m of options.messages.value) {
+    for (const m of toValue(options.messages)) {
       seenMessageIds.add(m.messageId)
     }
     turnTrackers.clear()
@@ -507,7 +507,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     clearEchoGuard()
     clearThinkingFallback()
     speechQueue.interrupt()
-    for (const bubble of options.typing.value) {
+    for (const bubble of toValue(options.typing)) {
       const existing = turnTrackers.get(bubble.turnId) ?? {
         chunker: new SentenceChunker(),
         seenLen: 0,
@@ -545,16 +545,16 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
 
   // Stream agent deltas into SentenceChunker -> SpeechQueue.
   watch(
-    () => options.typing.value.map((t) => `${t.turnId}:${t.text.length}`),
+    () => toValue(options.typing).map((t) => `${t.turnId}:${t.text.length}`),
     () => {
       if (!active.value) return
       clearEchoGuard()
-      if (phase.value === 'listening' && options.typing.value.length > 0) {
+      if (phase.value === 'listening' && toValue(options.typing).length > 0) {
         teardownRecorder(true)
         phase.value = 'thinking'
       }
 
-      for (const bubble of options.typing.value) {
+      for (const bubble of toValue(options.typing)) {
         let tracker = turnTrackers.get(bubble.turnId)
         if (!tracker) {
           tracker = { chunker: new SentenceChunker(), seenLen: 0, streamedAny: false, ignored: false }
@@ -581,7 +581,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
         }
       }
 
-      if (options.typing.value.length === 0 && (phase.value === 'thinking' || phase.value === 'speaking') && !speechQueue.isActive) {
+      if (toValue(options.typing).length === 0 && (phase.value === 'thinking' || phase.value === 'speaking') && !speechQueue.isActive) {
         maybeReturnToListening()
       }
     },
@@ -589,10 +589,10 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
 
   // Flush final agent messages (or speak full message when no deltas arrived).
   watch(
-    () => options.messages.value.length,
+    () => toValue(options.messages).length,
     () => {
       if (!active.value) return
-      for (const msg of options.messages.value) {
+      for (const msg of toValue(options.messages)) {
         if (seenMessageIds.has(msg.messageId)) continue
         seenMessageIds.add(msg.messageId)
         if (msg.authorKind !== 'Agent') continue
@@ -624,27 +624,27 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
         }
       }
 
-      if ((phase.value === 'thinking' || phase.value === 'speaking') && options.typing.value.length === 0 && !speechQueue.isActive) {
+      if ((phase.value === 'thinking' || phase.value === 'speaking') && toValue(options.typing).length === 0 && !speechQueue.isActive) {
         maybeReturnToListening()
       }
     },
   )
 
   watch(
-    () => options.failures.value.length,
+    () => toValue(options.failures).length,
     () => {
       if (!active.value) return
-      if (phase.value === 'thinking' && options.typing.value.length === 0 && !speechQueue.isActive) {
+      if (phase.value === 'thinking' && toValue(options.typing).length === 0 && !speechQueue.isActive) {
         maybeReturnToListening()
       }
     },
   )
 
-  watch(options.currentRoomId, (next, prev) => {
+  watch(() => toValue(options.currentRoomId), (next, prev) => {
     if (active.value && prev && next !== prev) stop()
   })
 
-  watch(options.currentThreadId, (next, prev) => {
+  watch(() => toValue(options.currentThreadId), (next, prev) => {
     // Keep the voice call alive when starting a brand-new thread (null -> id); stop if switching threads.
     if (active.value && prev && next !== prev) stop()
   })

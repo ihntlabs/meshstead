@@ -5,11 +5,10 @@ export type PageTab = { id: string; label: string }
 
 defineProps<{
   tabs: PageTab[]
-  modelValue: string
   label?: string
 }>()
 
-const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
+const modelValue = defineModel<string>({ required: true })
 </script>
 
 <template>
@@ -31,7 +30,7 @@ const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
           ? 'bg-background text-foreground shadow-soft'
           : 'text-muted-foreground hover:text-foreground',
       )"
-      @click="emit('update:modelValue', tab.id)"
+      @click="modelValue = tab.id"
     >
       {{ tab.label }}
     </button>

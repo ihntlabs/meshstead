@@ -1,4 +1,8 @@
-<script lang="ts">
+<script setup lang="ts">
+import { Hash, MessageCircle, MessageSquare, Search, Send } from '@lucide/vue'
+import { computed, ref, useId } from 'vue'
+import { Input } from '@/shared/ui/input'
+
 export type ChannelRailItem = {
   id: string
   label: string
@@ -6,25 +10,16 @@ export type ChannelRailItem = {
   tone: 'active' | 'muted' | 'paused'
   priority?: number
 }
-</script>
-
-<script setup lang="ts">
-import { Hash, MessageCircle, MessageSquare, Search, Send } from '@lucide/vue'
-import { computed, ref } from 'vue'
-import { Input } from '@/shared/ui/input'
 
 const props = withDefaults(defineProps<{
   items: ChannelRailItem[]
-  modelValue: string
   searchThreshold?: number
 }>(), {
   searchThreshold: 5,
 })
 
-const emit = defineEmits<{
-  'update:modelValue': [id: string]
-}>()
-
+const modelValue = defineModel<string>({ required: true })
+const tabIdPrefix = useId()
 const query = ref('')
 
 const sortedItems = computed(() =>
@@ -76,7 +71,7 @@ function dotClass(tone: ChannelRailItem['tone']) {
       >
         <button
           v-for="item in filteredItems"
-          :id="`channel-tab-${item.id}`"
+          :id="`${tabIdPrefix}-${item.id}`"
           :key="item.id"
           role="tab"
           type="button"
@@ -86,7 +81,7 @@ function dotClass(tone: ChannelRailItem['tone']) {
           :class="item.id === modelValue
             ? 'bg-secondary font-medium text-foreground shadow-xs'
             : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'"
-          @click="emit('update:modelValue', item.id)"
+          @click="modelValue = item.id"
         >
           <Send v-if="item.id === 'telegram'" class="size-4 shrink-0" />
           <MessageCircle v-else-if="item.id === 'discord'" class="size-4 shrink-0" />
@@ -113,7 +108,7 @@ function dotClass(tone: ChannelRailItem['tone']) {
 
     <div
       role="tabpanel"
-      :aria-labelledby="`channel-tab-${modelValue}`"
+      :aria-labelledby="`${tabIdPrefix}-${modelValue}`"
       class="min-w-0 flex-1"
     >
       <slot />

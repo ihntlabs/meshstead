@@ -1,37 +1,13 @@
 <script setup lang="ts">
 import { ExternalLink, Hand, Monitor, Power, RefreshCw, X } from '@lucide/vue'
-import { useEventListener } from '@vueuse/core'
-import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/shared/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
+import { useResizablePanel } from '../composables/useResizablePanel'
 
-const STORAGE_KEY = 'meshstead.screenPanelWidth'
-const MIN_WIDTH = 360
 const DEFAULT_WIDTH = 640
-const MAX_RATIO = 0.8
-const KEYBOARD_STEP = 32
-
-function readSavedWidth(): number | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed >= MIN_WIDTH ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function writeSavedWidth(width: number | null) {
-  try {
-    if (width === null) window.localStorage.removeItem(STORAGE_KEY)
-    else window.localStorage.setItem(STORAGE_KEY, String(width))
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
-}
 
 const props = defineProps<{
   threadId: string
@@ -43,67 +19,20 @@ const props = defineProps<{
 const open = defineModel<boolean>('open', { required: true })
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
-const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
-const savedWidth = ref<number | null>(typeof window !== 'undefined' ? readSavedWidth() : null)
-const dragging = ref(false)
-let dragStartX = 0
-let dragStartWidth = DEFAULT_WIDTH
-
-const maxWidth = computed(() => Math.max(MIN_WIDTH, Math.floor(viewportWidth.value * MAX_RATIO)))
-const clampWidth = (w: number) => Math.min(maxWidth.value, Math.max(MIN_WIDTH, Math.round(w)))
-const clampedWidth = computed(() => (savedWidth.value === null ? null : clampWidth(savedWidth.value)))
-
-function currentWidth(): number {
-  if (clampedWidth.value !== null) return clampedWidth.value
-  const measured = asideRef.value?.getBoundingClientRect().width ?? 0
-  return measured > 0 ? clampWidth(measured) : clampWidth(DEFAULT_WIDTH)
-}
-
-function onResizeStart(e: PointerEvent) {
-  if (e.button !== 0 && e.pointerType === 'mouse') return
-  e.preventDefault()
-  ;(e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
-  dragStartX = e.clientX
-  dragStartWidth = currentWidth()
-  dragging.value = true
-  document.body.classList.add('select-none')
-}
-
-function onResizeMove(e: PointerEvent) {
-  if (!dragging.value) return
-  savedWidth.value = clampWidth(dragStartWidth + (dragStartX - e.clientX))
-}
-
-function onResizeEnd() {
-  if (!dragging.value) return
-  dragging.value = false
-  document.body.classList.remove('select-none')
-  if (clampedWidth.value !== null) writeSavedWidth(clampedWidth.value)
-}
-
-function resetWidth() {
-  savedWidth.value = null
-  writeSavedWidth(null)
-}
-
-function onResizeKeydown(e: KeyboardEvent) {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-  e.preventDefault()
-  const delta = e.key === 'ArrowLeft' ? KEYBOARD_STEP : -KEYBOARD_STEP
-  const next = clampWidth(currentWidth() + delta)
-  savedWidth.value = next
-  writeSavedWidth(next)
-}
-
-onUnmounted(() => {
-  document.body.classList.remove('select-none')
+const {
+  clampedWidth,
+  onResizeStart,
+  onResizeMove,
+  onResizeEnd,
+  onResizeKeydown,
+  resetWidth,
+} = useResizablePanel({
+  storageKey: 'meshstead.screenPanelWidth',
+  minWidth: 360,
+  defaultWidth: DEFAULT_WIDTH,
+  maxRatio: 0.8,
+  panelRef: asideRef,
 })
-
-if (typeof window !== 'undefined') {
-  useEventListener(window, 'resize', () => {
-    viewportWidth.value = window.innerWidth
-  })
-}
 
 const selectedAgent = shallowRef('')
 const viewOnly = ref(true)

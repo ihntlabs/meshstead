@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import QuickJumpDialog from '@/app/QuickJumpDialog.vue'
+import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi } from './helpers'
@@ -97,7 +98,7 @@ describe('QuickJumpDialog', () => {
     // Admin sees capabilities & Semantic Embeddings and can open via custom event
     const admin = await mountQuickJump('Admin')
     try {
-      window.dispatchEvent(new CustomEvent('meshstead:open-quick-jump'))
+      useQuickJump().openQuickJump()
       await flush()
 
       const adminInput = document.body.querySelector('input[aria-label="Quick jump search"]') as HTMLInputElement
