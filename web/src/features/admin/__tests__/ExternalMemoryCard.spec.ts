@@ -23,8 +23,8 @@ describe('ExternalMemoryCard', () => {
 
   it('renders isolation toggle, bank mappings with human names, and computed bank IDs with copy', async () => {
     const putPayloads: unknown[] = []
-    const writeText = vi.fn(async () => {})
-    Object.assign(navigator, { clipboard: { writeText } })
+    const execCommand = vi.fn(() => true)
+    Object.assign(document, { execCommand })
 
     vi.stubGlobal(
       'fetch',
@@ -143,7 +143,9 @@ describe('ExternalMemoryCard', () => {
     const copyBtn = wrapper.findAll('button').find((b) => b.text().includes('Copy'))
     expect(copyBtn).toBeDefined()
     await copyBtn!.trigger('click')
-    expect(writeText).toHaveBeenCalledWith('prod:org:1111:private:p1:agent:jules')
+    await flushPromises()
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(copyBtn!.text()).toContain('Copied')
 
     // Unchecking read-only reveals the exclude private chat writes option
     expect(wrapper.find('#ext-mapping-exclude-private').exists()).toBe(false)
