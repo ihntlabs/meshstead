@@ -229,9 +229,9 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         await CommitRetry.RunAsync(async () =>
         {
             await using var session = store.LightweightSession();
-            session.Store(new ProviderCallRecord
+            session.Store(new BackgroundProviderCallRecord
             {
-                Id = CallId(run.Claim, call), ThreadId = run.Claim.ThreadId, Agent = run.Claim.Agent, Purpose = "skill review",
+                Id = CallId(run.Claim, call), OrgId = run.Found.Agent.OrgId, ThreadId = run.Claim.ThreadId, Agent = run.Claim.Agent, Purpose = "skill review",
                 Provider = run.Entry!.Provider, Model = run.Entry.Model, InputTokens = usage?.InputTokenCount,
                 OutputTokens = usage?.OutputTokenCount, CachedInputTokens = usage?.CachedInputTokenCount, At = clock.GetUtcNow(),
             });

@@ -3,6 +3,7 @@ import { Check, Copy, KeyRound, Pencil, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import { useClipboard, refAutoReset } from '@vueuse/core'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -31,7 +32,8 @@ const description = ref('')
 const username = ref('')
 const value = ref('')
 const generatedPublicKey = ref<{ name: string; publicKey: string } | null>(null)
-const copiedKeyName = ref<string | null>(null)
+const { copy } = useClipboard({ copiedDuring: 2000 })
+const copiedKeyName = refAutoReset<string | null>(null, 2000)
 
 const previewEnvVars = computed(() => {
   const n = (editingName.value ?? name.value).trim().toUpperCase() || 'SECRET_NAME'
@@ -94,12 +96,9 @@ const generateKey = useMutation({
 
 async function copyPublicKey(secretName: string, pubKey: string) {
   try {
-    await navigator.clipboard.writeText(pubKey)
+    await copy(pubKey)
     copiedKeyName.value = secretName
     toast.success(`Copied ${secretName} public key.`)
-    setTimeout(() => {
-      if (copiedKeyName.value === secretName) copiedKeyName.value = null
-    }, 2000)
   } catch {
     toast.error('Could not copy to clipboard.')
   }

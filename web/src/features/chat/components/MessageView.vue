@@ -1,23 +1,20 @@
 <script setup lang="ts">
-import { FileText, Music, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { toast } from 'vue-sonner'
-import { prepareSpokenText } from '@/features/voice/spokenText'
-import { synthesizeSpeech } from '@/features/voice/voiceApi'
-import { ApiError } from '@/shared/api/client'
+import { FileText, Music } from '@lucide/vue'
+import { onLongPress } from '@vueuse/core'
+import { computed, ref, shallowRef, useTemplateRef } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import AgentTag from '@/shared/ui/AgentTag.vue'
 import { Button } from '@/shared/ui/button'
-import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
-import { Textarea } from '@/shared/ui/textarea'
 import { attachmentUrl } from '../api'
-import { isJumboEmojiOnly, QUICK_REACT_EMOJIS } from '../lib/emojiData'
+import { useMessageTts } from '../composables/useMessageTts'
+import { isJumboEmojiOnly } from '../lib/emojiData'
 import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus } from '../types'
-import EmojiPicker from './EmojiPicker.vue'
 import ImageViewer from './ImageViewer.vue'
+import MessageEditForm from './MessageEditForm.vue'
+import MessageReactionBar from './MessageReactionBar.vue'
 import MessageReactions from './MessageReactions.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
@@ -28,8 +25,9 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
  */
 const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
 const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string] }>()
+
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
-const loadedImages = ref<ReadonlySet<string>>(new Set())
+const loadedImages = shallowRef<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
 const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(props.message.text))
@@ -38,33 +36,17 @@ const html = computed(() =>
 )
 
 const editing = ref(false)
-const editText = ref('')
-const editBoxEl = ref<HTMLElement | null>(null)
-const confirmingDelete = ref(false)
-
-function confirmDelete() {
-  confirmingDelete.value = false
-  emit('delete', props.message.messageId)
-}
-
-async function startEdit() {
-  editText.value = props.message.text
+function startEdit() {
   editing.value = true
-  await nextTick()
-  editBoxEl.value?.querySelector('textarea')?.focus()
 }
-
 function cancelEdit() {
   editing.value = false
-  editText.value = ''
 }
-
-function saveEdit() {
-  const trimmed = editText.value.trim()
-  if (!trimmed) return
+function saveEdit(trimmed: string) {
   editing.value = false
   if (trimmed !== props.message.text) emit('edit', props.message.messageId, trimmed)
 }
+
 const viewing = ref<{ src: string; alt: string; title?: string; label?: string; downloadUrl?: string } | null>(null)
 const viewerOpen = ref(false)
 
@@ -100,6 +82,7 @@ function onProseClick(e: MouseEvent) {
     viewerOpen.value = true
   }
 }
+
 const isAgent = computed(() => props.message.authorKind === 'Agent')
 /** A scheduled job, background process, or subagent notice: named by a chip, with no avatar, since no person or chat agent wrote it. */
 const isJob = computed(() => props.message.authorKind === 'Job')
@@ -108,154 +91,29 @@ const isSystemPost = computed(() => props.message.authorKind === 'Job' || props.
 const when = computed(() => clockTime(props.message.at))
 
 const canListen = computed(() => isAgent.value && hasText.value && !!props.ttsEnabled)
-const ttsLoading = ref(false)
-const ttsPlaying = ref(false)
-let activeAudio: HTMLAudioElement | null = null
-let activeAudioUrl: string | null = null
-let ttsAbort: AbortController | null = null
-let unmounted = false
-
-function stopPlayback() {
-  if (ttsAbort) {
-    ttsAbort.abort()
-    ttsAbort = null
-  }
-  if (activeAudio) {
-    activeAudio.pause()
-    activeAudio.src = ''
-    activeAudio = null
-  }
-  if (activeAudioUrl && typeof URL.revokeObjectURL === 'function') {
-    URL.revokeObjectURL(activeAudioUrl)
-    activeAudioUrl = null
-  }
-  ttsPlaying.value = false
-}
-
-async function toggleListen() {
-  if (ttsLoading.value) return
-  if (ttsPlaying.value) {
-    stopPlayback()
-    return
-  }
-
-  ttsLoading.value = true
-  const abort = new AbortController()
-  ttsAbort = abort
-  try {
-    const spokenText = prepareSpokenText(props.message.text) || props.message.text
-    const blob = await synthesizeSpeech(spokenText, abort.signal, { agentId: props.message.authorId })
-    if (unmounted || abort.signal.aborted) return
-    const url = URL.createObjectURL(blob)
-    activeAudioUrl = url
-    const audio = new Audio(url)
-    activeAudio = audio
-    audio.onended = () => stopPlayback()
-    audio.onerror = () => {
-      stopPlayback()
-      toast.error('Could not play audio.')
-    }
-    ttsPlaying.value = true
-    await audio.play()
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') return
-    stopPlayback()
-    toast.error(err instanceof ApiError ? err.message : 'Could not generate speech.')
-  } finally {
-    if (ttsAbort === abort) ttsAbort = null
-    ttsLoading.value = false
-  }
-}
+const { loading: ttsLoading, playing: ttsPlaying, toggleListen } = useMessageTts(
+  () => props.message.text,
+  () => props.message.authorId,
+)
 
 const reactionMenuOpen = ref(false)
 const reactionPickerOpen = ref(false)
-const reactionContainerEl = ref<HTMLElement | null>(null)
-
-function toggleReactionMenu() {
-  reactionMenuOpen.value = !reactionMenuOpen.value
-  if (reactionMenuOpen.value) reactionPickerOpen.value = false
-}
+const bubbleEl = useTemplateRef<HTMLElement>('bubbleEl')
 
 function openReactionPicker() {
   reactionMenuOpen.value = false
   reactionPickerOpen.value = true
 }
 
-function selectReaction(emoji: string) {
-  reactionMenuOpen.value = false
-  reactionPickerOpen.value = false
-  emit('toggleReaction', props.message.messageId, emoji)
-}
-
-function closeReactionMenus() {
-  reactionMenuOpen.value = false
-  reactionPickerOpen.value = false
-}
-
-function onDocPointerDown(e: PointerEvent) {
-  const el = reactionContainerEl.value
-  if (el && e.target instanceof Node && !el.contains(e.target)) {
-    closeReactionMenus()
-  }
-}
-
-function onDocKeyDown(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeReactionMenus()
-}
-
-watch(
-  () => reactionMenuOpen.value || reactionPickerOpen.value,
-  (open) => {
-    if (typeof document === 'undefined') return
-    if (open) {
-      document.addEventListener('pointerdown', onDocPointerDown)
-      document.addEventListener('keydown', onDocKeyDown)
-    } else {
-      document.removeEventListener('pointerdown', onDocPointerDown)
-      document.removeEventListener('keydown', onDocKeyDown)
-    }
-  },
-)
-
-let longPressTimer: ReturnType<typeof setTimeout> | null = null
-let longPressStart: { x: number; y: number } | null = null
-
-function clearLongPress() {
-  if (longPressTimer !== null) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
-  }
-  longPressStart = null
-}
-
-function onBubblePointerDown(e: PointerEvent) {
-  if (e.pointerType !== 'touch' || !props.canReact || editing.value) return
-  clearLongPress()
-  longPressStart = { x: e.clientX, y: e.clientY }
-  longPressTimer = setTimeout(() => {
-    longPressTimer = null
-    longPressStart = null
+onLongPress(
+  bubbleEl,
+  (e: PointerEvent) => {
+    if (e.pointerType !== 'touch' || !props.canReact || editing.value) return
     reactionPickerOpen.value = false
     reactionMenuOpen.value = true
-  }, 450)
-}
-
-function onBubblePointerMove(e: PointerEvent) {
-  if (!longPressStart) return
-  if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10) {
-    clearLongPress()
-  }
-}
-
-onBeforeUnmount(() => {
-  unmounted = true
-  stopPlayback()
-  clearLongPress()
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('pointerdown', onDocPointerDown)
-    document.removeEventListener('keydown', onDocKeyDown)
-  }
-})
+  },
+  { delay: 450, distanceThreshold: 10 },
+)
 </script>
 
 <template>
@@ -325,41 +183,24 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <!-- Sanitized: markdown-it with html:false, then DOMPurify. -->
-      <div v-if="editing" ref="editBoxEl" class="w-full max-w-xl space-y-2 rounded-2xl border border-border bg-background/80 p-3">
-        <Textarea
-          v-model="editText"
-          rows="2"
-          class="min-h-16 resize-y text-sm"
-          aria-label="Edit message"
-          @keydown.enter.exact.prevent="saveEdit"
-          @keydown.escape.prevent="cancelEdit"
-        />
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] text-muted-foreground">Enter to save · Esc to cancel</span>
-          <div class="flex items-center gap-1.5">
-            <Button type="button" variant="ghost" size="sm" class="h-7 px-2.5 text-xs" @click="cancelEdit">
-              Cancel
-            </Button>
-            <Button type="button" size="sm" class="h-7 px-2.5 text-xs" :disabled="!editText.trim()" @click="saveEdit">
-              Save
-            </Button>
-          </div>
-        </div>
-      </div>
+      <MessageEditForm
+        v-if="editing"
+        :initial-text="message.text"
+        @save="saveEdit"
+        @cancel="cancelEdit"
+      />
       <div
         v-else-if="isJumboEmoji"
+        ref="bubbleEl"
         data-jumbo-emoji
         class="px-1 py-0.5 text-4xl leading-snug tracking-wide"
         :title="grouped ? when : undefined"
-        @pointerdown="onBubblePointerDown"
-        @pointermove="onBubblePointerMove"
-        @pointerup="clearLongPress"
-        @pointercancel="clearLongPress"
       >
         {{ message.text.trim() }}
       </div>
       <div
         v-else-if="hasText || !attachments.length"
+        ref="bubbleEl"
         :class="cn(
           'message-prose w-fit max-w-full rounded-2xl px-4 py-2.5',
           isAgent && 'bg-bubble-agent text-bubble-agent-foreground',
@@ -369,10 +210,6 @@ onBeforeUnmount(() => {
         )"
         :title="grouped ? when : undefined"
         @click="onProseClick"
-        @pointerdown="onBubblePointerDown"
-        @pointermove="onBubblePointerMove"
-        @pointerup="clearLongPress"
-        @pointercancel="clearLongPress"
         v-html="html"
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
@@ -386,93 +223,24 @@ onBeforeUnmount(() => {
         @toggle="(emoji) => emit('toggleReaction', message.messageId, emoji)"
         @open-picker="openReactionPicker"
       />
-      <div
+      <MessageReactionBar
         v-if="!editing && (canReact || canEdit || canDelete || canShare || canListen)"
-        ref="reactionContainerEl"
-        :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || reactionMenuOpen || reactionPickerOpen) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
-      >
-        <Button
-          v-if="canReact && !confirmingDelete"
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-react-button
-          class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground"
-          aria-label="Add reaction"
-          :aria-expanded="reactionMenuOpen || reactionPickerOpen"
-          @click="toggleReactionMenu"
-        >
-          <SmilePlus class="size-3" />
-          React
-        </Button>
-        <div
-          v-if="reactionMenuOpen && canReact"
-          data-quick-react-bar
-          :class="cn('absolute bottom-full z-20 mb-1 flex max-w-[calc(100vw-2rem)] items-center gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg', mine ? 'right-0' : 'left-0')"
-          role="toolbar"
-          aria-label="Quick reactions"
-        >
-          <button
-            v-for="emoji in QUICK_REACT_EMOJIS"
-            :key="emoji"
-            type="button"
-            class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-base pointer-coarse:text-xl leading-none hover:bg-accent"
-            :aria-label="`React with ${emoji}`"
-            @click="selectReaction(emoji)"
-          >
-            {{ emoji }}
-          </button>
-          <button
-            type="button"
-            data-open-reaction-picker
-            class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="More emojis"
-            title="More emojis"
-            @click="openReactionPicker"
-          >
-            <Plus class="size-3.5" />
-          </button>
-        </div>
-        <div
-          v-if="reactionPickerOpen && canReact"
-          class="fixed inset-0 z-40 bg-black/40 sm:hidden"
-          aria-hidden="true"
-          @click="reactionPickerOpen = false"
-        />
-        <EmojiPicker
-          v-if="reactionPickerOpen && canReact"
-          :class="cn('fixed inset-x-2 bottom-2 z-50 mx-auto max-w-md sm:absolute sm:inset-auto sm:bottom-full sm:mb-1 sm:w-80', mine ? 'sm:right-0' : 'sm:left-0')"
-          @select="selectReaction"
-          @close="reactionPickerOpen = false"
-        />
-        <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground" @click="startEdit">
-          <Pencil class="size-3" />
-          Edit
-        </Button>
-        <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground hover:text-destructive" @click="confirmingDelete = true">
-          <Trash2 class="size-3" />
-          Delete
-        </Button>
-        <template v-if="canDelete && confirmingDelete">
-          <span class="px-1 text-xs text-muted-foreground">Delete?</span>
-          <Button type="button" variant="destructive" size="sm" data-confirm-delete class="h-6 px-2 text-xs" @click="confirmDelete">
-            Confirm
-          </Button>
-          <Button type="button" variant="ghost" size="sm" data-cancel-delete class="h-6 px-2 text-xs text-muted-foreground" @click="confirmingDelete = false">
-            Cancel
-          </Button>
-        </template>
-        <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="toggleListen">
-          <Spinner v-if="ttsLoading" class="size-3" />
-          <Square v-else-if="ttsPlaying" class="size-3 fill-current" />
-          <Volume2 v-else class="size-3" />
-          {{ ttsPlaying ? 'Stop' : 'Listen' }}
-        </Button>
-        <Button v-if="canShare" type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground" @click="emit('share', message.messageId)">
-          <Share2 class="size-3" />
-          Share to room
-        </Button>
-      </div>
+        v-model:menu-open="reactionMenuOpen"
+        v-model:picker-open="reactionPickerOpen"
+        :mine="mine"
+        :can-react="canReact"
+        :can-edit="canEdit"
+        :can-delete="canDelete"
+        :can-share="canShare"
+        :can-listen="canListen"
+        :tts-loading="ttsLoading"
+        :tts-playing="ttsPlaying"
+        @toggle-reaction="(emoji) => emit('toggleReaction', message.messageId, emoji)"
+        @start-edit="startEdit"
+        @delete="emit('delete', message.messageId)"
+        @share="emit('share', message.messageId)"
+        @toggle-listen="toggleListen"
+      />
       <ImageViewer
         v-if="viewing"
         v-model:open="viewerOpen"

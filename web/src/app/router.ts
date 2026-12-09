@@ -2,6 +2,7 @@ import { createRouter, type RouterHistory } from 'vue-router'
 import { useSession } from '@/features/auth/store'
 // One component for every chat route, so moving between rooms and threads never remounts it.
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
+const BoardsPage = () => import('@/features/boards/pages/BoardsPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -9,6 +10,8 @@ declare module 'vue-router' {
     public?: boolean
     /** Only for org admins. */
     admin?: boolean
+    /** Document title segment. */
+    title?: string
   }
 }
 
@@ -16,21 +19,21 @@ export function createAppRouter(history: RouterHistory) {
   const router = createRouter({
     history,
     routes: [
-      { path: '/', name: 'home', component: ChatPage },
-      { path: '/rooms/:roomId', name: 'room', component: ChatPage },
-      { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage },
-      { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage },
-      { path: '/boards', name: 'boards', component: () => import('@/features/boards/pages/BoardsPage.vue') },
-      { path: '/boards/:boardId', name: 'board-detail', component: () => import('@/features/boards/pages/BoardsPage.vue') },
-      { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue') },
-      { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue') },
-      { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue') },
-      { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemorySkillsPage.vue') },
-      { path: '/settings/integrations', name: 'settings-integrations', component: () => import('@/features/settings/pages/IntegrationsCredentialsPage.vue') },
-      { path: '/settings/workspace', name: 'settings-workspace', component: () => import('@/features/settings/pages/WorkspaceNetworkPage.vue') },
-      { path: '/settings/safety', name: 'settings-safety', component: () => import('@/features/settings/pages/SafetyApprovalsPage.vue') },
-      { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeopleRoomsPage.vue'), meta: { admin: true } },
-      { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsModelsUsagePage.vue'), meta: { admin: true } },
+      { path: '/', name: 'home', component: ChatPage, meta: { title: 'Chat' } },
+      { path: '/rooms/:roomId', name: 'room', component: ChatPage, meta: { title: 'Chat' } },
+      { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage, meta: { title: 'New thread' } },
+      { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage, meta: { title: 'Chat' } },
+      { path: '/boards', name: 'boards', component: BoardsPage, meta: { title: 'Boards' } },
+      { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
+      { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
+      { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue'), meta: { title: 'Account & Channels' } },
+      { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue'), meta: { title: 'Jobs' } },
+      { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemorySkillsPage.vue'), meta: { title: 'Knowledge, Memory & Skills' } },
+      { path: '/settings/integrations', name: 'settings-integrations', component: () => import('@/features/settings/pages/IntegrationsCredentialsPage.vue'), meta: { title: 'Integrations & Credentials' } },
+      { path: '/settings/workspace', name: 'settings-workspace', component: () => import('@/features/settings/pages/WorkspaceNetworkPage.vue'), meta: { title: 'Workspace & Network' } },
+      { path: '/settings/safety', name: 'settings-safety', component: () => import('@/features/settings/pages/SafetyApprovalsPage.vue'), meta: { title: 'Safety & Approvals' } },
+      { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeopleRoomsPage.vue'), meta: { admin: true, title: 'Members & Rooms' } },
+      { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsModelsUsagePage.vue'), meta: { admin: true, title: 'Agents, Models & Usage' } },
 
       // Legacy bookmarks and deep links preserved as redirects onto the consolidated screens.
       { path: '/settings/approvals', redirect: '/settings/safety' },
@@ -50,9 +53,9 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/integrations', redirect: '/settings/integrations?tab=plugins', meta: { admin: true } },
       { path: '/admin/network', redirect: '/settings/workspace?tab=network', meta: { admin: true } },
       { path: '/admin/approvals', redirect: '/settings/safety?tab=everyone', meta: { admin: true } },
-      { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true } },
-      { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true } },
-      { path: '/setup', name: 'setup', component: () => import('@/features/setup/pages/SetupPage.vue'), meta: { public: true } },
+      { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true, title: 'Sign in' } },
+      { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true, title: 'Register' } },
+      { path: '/setup', name: 'setup', component: () => import('@/features/setup/pages/SetupPage.vue'), meta: { public: true, title: 'Setup' } },
       { path: '/:rest(.*)*', redirect: '/' },
     ],
   })

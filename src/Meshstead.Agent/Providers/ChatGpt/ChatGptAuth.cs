@@ -87,7 +87,7 @@ public sealed class ChatGptRevocation(string refreshToken)
 }
 
 /// <summary>
-/// OpenAI's auth server, as the Codex CLI uses it (docs/research/2026-11-27-chatgpt-account-facts.md): device-code
+/// OpenAI's auth server, as the Codex CLI uses it: device-code
 /// sign-in, the exchange, refresh and revoke. Every failure is a <see cref="ProviderException"/> with a fixed message
 /// naming the step and the HTTP status only, never a body or an HTTP-stack message, since either could hold a token.
 /// </summary>

@@ -51,7 +51,7 @@ const failed = computed(
       <Ban v-else-if="process.status === 'cancelled'" class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <CheckCircle2
         v-else
-        :class="['size-3.5 shrink-0', failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400']"
+        :class="['size-3.5 shrink-0', failed ? 'text-destructive' : 'text-status-success']"
         aria-hidden="true"
       />
       <Terminal class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />

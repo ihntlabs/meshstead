@@ -54,6 +54,7 @@ async function mountScreen(component: unknown, url: string, role: 'Member' | 'Ad
       stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },
     },
   })
+  await vi.dynamicImportSettled()
   await flush()
   await flush()
   expect(wrapper.findAll('[data-app-shell]')).toHaveLength(1)
@@ -83,6 +84,7 @@ describe('consolidated settings and admin screens', () => {
     expect(admin.wrapper.text()).toContain('Connected.')
 
     await admin.wrapper.get('[data-tab="network"]').trigger('click')
+    await vi.dynamicImportSettled()
     await flush()
     expect(admin.router.currentRoute.value.query.tab).toBe('network')
     expect(admin.wrapper.text()).toContain('Allow addresses')
@@ -109,10 +111,12 @@ describe('consolidated settings and admin screens', () => {
     expect(admin.wrapper.text()).toContain('Built-in plugins')
 
     await admin.wrapper.get('[data-tab="secrets"]').trigger('click')
+    await vi.dynamicImportSettled()
     await flush()
     expect(admin.wrapper.text()).toContain('No saved secrets yet')
 
     await admin.wrapper.get('[data-tab="mail-cal"]').trigger('click')
+    await vi.dynamicImportSettled()
     await flush()
     expect(admin.router.currentRoute.value.query.tab).toBe('mail-cal')
     expect(admin.wrapper.text()).toContain('No mail or calendar accounts connected')

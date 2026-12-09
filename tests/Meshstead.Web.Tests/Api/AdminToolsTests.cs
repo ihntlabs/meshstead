@@ -105,8 +105,13 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
 
-        // Once this org has saved both settings, no tool has a note, and another org's admin still has both hints.
-        (await ListAsync(setup.PersonId)).ShouldAllBe(t => t.GetProperty("note").ValueKind == JsonValueKind.Null);
+        // Once this org has saved both settings, search/image-gen (and non-knowledge tools) have no note, and another org's admin still has both hints.
+        var callerRows = await ListAsync(setup.PersonId);
+        NoteOf(callerRows, SearchSetting.ToolName).ShouldBeNull();
+        NoteOf(callerRows, ImageGenSetting.ToolName).ShouldBeNull();
+        callerRows
+            .Where(t => t.GetProperty("group").GetString() != "Knowledge")
+            .ShouldAllBe(t => t.GetProperty("note").ValueKind == JsonValueKind.Null);
         NoteOf(await ListAsync(otherAdmin), SearchSetting.ToolName).ShouldBe(AdminToolsEndpoint.SearchNotSetUp);
         NoteOf(await ListAsync(otherAdmin), ImageGenSetting.ToolName).ShouldBe(AdminToolsEndpoint.ImageGenNotSetUp);
     }

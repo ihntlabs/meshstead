@@ -315,4 +315,16 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         await HubClient.SentinelAsync(f, otherHub);
         otherHub.Received.Where(r => r.Name == "boardChanged").ShouldBeEmpty();
     }
+
+    [Fact]
+    public void list_boards_endpoint_is_non_transactional_and_uses_query_session()
+    {
+        var loadParams = typeof(ListBoardsEndpoint).GetMethod(nameof(ListBoardsEndpoint.LoadAsync))!
+            .GetParameters()
+            .Select(p => p.ParameterType)
+            .ToList();
+        loadParams.ShouldContain(typeof(IQuerySession));
+        loadParams.ShouldNotContain(typeof(IDocumentSession));
+        loadParams.ShouldNotContain(typeof(BoardStore));
+    }
 }

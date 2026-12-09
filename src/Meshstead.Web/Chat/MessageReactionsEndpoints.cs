@@ -94,7 +94,7 @@ public static class AddMessageReactionEndpoint
         stream!.AppendOne(new MessageReactionAdded(messageId, threadId, currentRoom.Id, currentRoom.OrgId, emoji, AuthorKind.Person, reactorId, now));
 
         List<MessageReaction> updated = [.. existing, new MessageReaction(emoji, AuthorKind.Person, reactorId, now)];
-        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId)]);
+        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
     }
 }
 
@@ -140,6 +140,6 @@ public static class RemoveMessageReactionEndpoint
         stream!.AppendOne(new MessageReactionRemoved(messageId, threadId, currentRoom.Id, currentRoom.OrgId, normalized, AuthorKind.Person, reactorId, now));
 
         var updated = existing.Where(r => !MessageReactionEndpointHelpers.MatchesPerson(r, normalized, reactorId)).ToList();
-        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId)]);
+        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
     }
 }

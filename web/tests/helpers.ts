@@ -1,4 +1,5 @@
 import { type QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { flushPromises } from '@vue/test-utils'
 import { vi } from 'vitest'
 import { createQueryClient } from '@/shared/query/client'
 
@@ -48,7 +49,7 @@ export function stubApiDeferred(routes: Record<string, Route>, deferredKey: stri
   return { calls: stub.calls, fetchMock: stub.fetchMock, release }
 }
 
-export const flush = () => new Promise((r) => setTimeout(r, 0))
+export const flush = () => flushPromises()
 
 /**
  * A fresh query client with the app's defaults except that a failed query is not retried, so a test that makes a request
@@ -120,7 +121,7 @@ function selectPointer(type: string, at = 0): Event {
 export async function chooseOption(trigger: Element, label: string) {
   const before = new Set(document.querySelectorAll('[role="listbox"]'))
   trigger.dispatchEvent(selectPointer('pointerdown'))
-  for (let i = 0; i < 4; i++) await flush()
+  await flushPromises()
   const box = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((b) => !before.has(b))
   if (!box) throw new Error('the select did not open')
   const option = [...box.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.trim() === label)
@@ -130,18 +131,18 @@ export async function chooseOption(trigger: Element, label: string) {
   document.dispatchEvent(selectPointer('pointermove', 50))
   option.dispatchEvent(selectPointer('pointerdown', 50))
   option.dispatchEvent(selectPointer('pointerup', 50))
-  for (let i = 0; i < 4; i++) await flush()
+  await flushPromises()
 }
 
 /** The options of the select whose trigger is `trigger`, opened and closed again: label and whether each is disabled. */
 export async function optionsOf(trigger: Element): Promise<{ label: string; disabled: boolean }[]> {
   const before = new Set(document.querySelectorAll('[role="listbox"]'))
   trigger.dispatchEvent(selectPointer('pointerdown'))
-  for (let i = 0; i < 4; i++) await flush()
+  await flushPromises()
   const box = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((b) => !before.has(b))
   if (!box) throw new Error('the select did not open')
   const found = [...box.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => ({ label: o.textContent?.trim() ?? '', disabled: o.hasAttribute('data-disabled') }))
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-  for (let i = 0; i < 4; i++) await flush()
+  await flushPromises()
   return found
 }

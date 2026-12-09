@@ -1,3 +1,4 @@
+using Meshstead.Messages;
 using Meshstead.Turns;
 using Meshstead.Web.Chat;
 using Wolverine;
@@ -100,5 +101,57 @@ public class BroadcastOrderTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var thread in threads)
             Enumerable.Range(0, 10).Select(_ => QueueOf(thread)).Distinct().ShouldHaveSingleItem();
         threads.Select(QueueOf).Distinct().Count().ShouldBeGreaterThan(1);
+    }
+
+    [Fact]
+    public async Task all_thread_broadcast_types_co_partition_to_same_queue_and_preserve_order()
+    {
+        var runtime = f.Host.GetRuntime();
+        var thread = Guid.NewGuid();
+        var msgId = Guid.NewGuid();
+
+        string RouteOf(object message) =>
+            runtime.RoutingFor(message.GetType()).RouteForPublish(message, null).ShouldHaveSingleItem().Destination!.ToString();
+
+        var expectedQueue = RouteOf(new BroadcastMessage(msgId, thread));
+        RouteOf(new BroadcastMessageEdited(msgId, thread)).ShouldBe(expectedQueue);
+        RouteOf(new BroadcastMessageReactionsChanged(msgId, thread)).ShouldBe(expectedQueue);
+        RouteOf(new BroadcastMessageDeleted(msgId, thread, Guid.NewGuid(), Guid.NewGuid(), "room:x")).ShouldBe(expectedQueue);
+
+        // End-to-end ordering through the outbox: post then edit then react on one message arrive in order.
+        var fam = await f.FamilyAsync();
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await amanda.JoinAsync(fam.GThread);
+
+        var postRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { text = "original" }).ToUrl($"/api/threads/{fam.GThread}/messages");
+            s.StatusCodeShouldBe(202);
+        });
+        var postedId = (await f.MessagesAsync(fam.Jeff, fam.GThread)).Last().GetProperty("messageId").GetGuid();
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { text = "edited" }).ToUrl($"/api/threads/{fam.GThread}/messages/{postedId}");
+            s.StatusCodeShouldBe(200);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { emoji = "👍" }).ToUrl($"/api/threads/{fam.GThread}/messages/{postedId}/reactions");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await amanda.WaitForAsync((n, p) => n == "messagePosted" && p.GetProperty("messageId").GetGuid() == postedId);
+        await amanda.WaitForAsync((n, p) => n == "messageEdited" && p.GetProperty("messageId").GetGuid() == postedId);
+        await amanda.WaitForAsync((n, p) => n == "messageReactionsChanged" && p.GetProperty("messageId").GetGuid() == postedId);
+
+        var eventsForMsg = amanda.Received
+            .Where(r => r.Payload.TryGetProperty("messageId", out var id) && id.GetGuid() == postedId)
+            .Select(r => r.Name)
+            .ToList();
+        eventsForMsg.ShouldBe(["messagePosted", "messageEdited", "messageReactionsChanged"]);
     }
 }

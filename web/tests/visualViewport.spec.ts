@@ -108,8 +108,8 @@ describe('useVisualViewportHeight', () => {
   it('removes_its_listeners_and_the_variable_on_unmount', () => {
     const vv = fakeVisualViewport(800)
     mount(Host).unmount()
-    expect(vv.removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function))
-    expect(vv.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function))
+    expect(vv.removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function), undefined)
+    expect(vv.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function), undefined)
     expect(appHeight()).toBe('')
     vv.height = 300
     vv.dispatchEvent(new Event('resize')) // nobody is listening any more

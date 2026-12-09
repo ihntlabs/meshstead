@@ -1,46 +1,38 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { keys } from '@/shared/query/keys'
 import { FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { listGroups } from '../groupsApi'
 
-const props = defineProps<{
-  modelValue: string[]
-}>()
-
-const emit = defineEmits<{
-  'update:modelValue': [value: string[]]
-}>()
+const modelValue = defineModel<string[]>({ required: true })
+const scopeName = useId()
 
 const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
 const groups = computed(() => groupsQuery.data.value ?? [])
 
-const scope = ref<'all' | 'groups'>(props.modelValue.length > 0 ? 'groups' : 'all')
+const scope = shallowRef<'all' | 'groups'>(modelValue.value.length > 0 ? 'groups' : 'all')
 
 watch(
-  () => props.modelValue,
+  modelValue,
   (next) => {
     if (next.length > 0) scope.value = 'groups'
-    else if (scope.value === 'groups' && next.length === 0) {
-      // Keep explicit 'groups' selection while user is picking, unless externally reset via form open.
-    }
   },
 )
 
 function chooseScope(nextScope: 'all' | 'groups') {
   scope.value = nextScope
-  if (nextScope === 'all' && props.modelValue.length > 0) {
-    emit('update:modelValue', [])
+  if (nextScope === 'all' && modelValue.value.length > 0) {
+    modelValue.value = []
   }
 }
 
 function toggleGroup(groupId: string) {
-  const next = [...props.modelValue]
+  const next = [...modelValue.value]
   const idx = next.indexOf(groupId)
   if (idx >= 0) next.splice(idx, 1)
   else next.push(groupId)
-  emit('update:modelValue', next)
+  modelValue.value = next
 }
 </script>
 
@@ -52,7 +44,7 @@ function toggleGroup(groupId: string) {
       <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60">
         <input
           type="radio"
-          name="agent-group-scope"
+          :name="scopeName"
           value="all"
           :checked="scope === 'all'"
           @change="chooseScope('all')"
@@ -62,7 +54,7 @@ function toggleGroup(groupId: string) {
       <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60">
         <input
           type="radio"
-          name="agent-group-scope"
+          :name="scopeName"
           value="groups"
           :checked="scope === 'groups'"
           @change="chooseScope('groups')"

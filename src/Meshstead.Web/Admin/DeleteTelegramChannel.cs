@@ -5,7 +5,9 @@ using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -16,17 +18,8 @@ public static class DeleteTelegramChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/channels/telegram"), EmptyResponse]
-    public static async Task Delete(
-        [NotBody] ChannelConfig? existing,
-        IDocumentSession session,
-        TelegramPollingSignal signal,
-        CancellationToken ct)
-    {
-        if (existing is null)
-            return;
-
-        session.Delete(existing);
-        await session.SaveChangesAsync(ct);
-        signal.NotifyChanged();
-    }
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Delete([NotBody] ChannelConfig? existing) =>
+        existing is null
+            ? (Storage.Nothing<ChannelConfig>(), [])
+            : (Storage.Delete(existing), [new TelegramPollingConfigChanged()]);
 }

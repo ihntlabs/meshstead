@@ -189,7 +189,10 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // A thread id that is not a Guid never reaches the endpoint: Wolverine's route parse answers it, with ASP.NET's bare 404. It
         // differs from the refusals above, and says only what the caller sent: that the path holds no thread id.
         var malformed = await f.FetchUrlAsync(fam.Amanda, $"/api/threads/not-a-guid/artifacts/{roomFile}");
-        (await ShapeAsync(malformed)).ShouldBe("404||"); // nothing at all: no body, no header that says why
+        malformed.Status().ShouldBe(404);
+        (await malformed.ReadAsTextAsync()).ShouldBeEmpty();
+        malformed.Context.Response.Headers.Keys.Where(h => h != "Date").Order(StringComparer.OrdinalIgnoreCase)
+            .ShouldBe(new[] { "Permissions-Policy", "Referrer-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options" });
     }
 
     [Fact]

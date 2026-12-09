@@ -33,6 +33,12 @@ jobs:
       - name: Run Meshstead.Sandbox.Tests
         run: dotnet test --project tests/Meshstead.Sandbox.Tests/Meshstead.Sandbox.Tests.csproj --configuration Release --no-build
 
+      - name: Run DB-less architecture & idiom tests
+        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests"
+
+      - name: Verify Wolverine codegen
+        run: dotnet run --project src/Meshstead.Web -- codegen test
+
   frontend:
     name: Frontend (Vue)
     runs-on: [self-hosted, linux, x64, build-01]
@@ -54,8 +60,11 @@ jobs:
       - name: Install dependencies
         run: pnpm -C web install --frozen-lockfile
 
+      - name: Lint
+        run: pnpm -C web lint
+
       - name: Typecheck
-        run: pnpm -C web exec vue-tsc --noEmit
+        run: pnpm -C web typecheck
 
       - name: Run Vitest
         run: pnpm -C web exec vitest run

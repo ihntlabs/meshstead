@@ -2,7 +2,6 @@
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { useChat } from '@/features/chat/store'
 import { isBrowserSpeechRecognitionSupported } from '@/features/voice/browserStt'
 import {
   getAdminVoice,
@@ -173,11 +172,6 @@ async function submit() {
       queryClient.invalidateQueries({ queryKey: keys.voice.admin() }),
       queryClient.invalidateQueries({ queryKey: keys.voice.status() }),
     ])
-    try {
-      void useChat().loadVoiceStatus(true)
-    } catch {
-      // Pinia may not be installed in isolated component tests.
-    }
     toast.success('Voice settings saved.')
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : 'Could not save voice settings.')
@@ -351,7 +345,7 @@ async function runTest(mode: 'stt' | 'tts') {
               <Button id="voice-test-stt" type="button" variant="outline" size="sm" :disabled="testingStt" @click="runTest('stt')">
                 {{ testingStt ? 'Testing STT…' : 'Test STT' }}
               </Button>
-              <span v-if="sttTestResult" data-test-stt-result class="text-xs" :class="sttTestResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'">
+              <span v-if="sttTestResult" data-test-stt-result class="text-xs" :class="sttTestResult.ok ? 'text-status-success' : 'text-destructive'">
                 <template v-if="sttTestResult.ok">
                   {{ sttKind === 'browser' ? 'Browser Speech Recognition supported' : `STT reachable (${sttTestResult.latencyMs} ms)` }}
                 </template>
@@ -461,7 +455,7 @@ async function runTest(mode: 'stt' | 'tts') {
               <Button id="voice-test-tts" type="button" variant="outline" size="sm" :disabled="testingTts" @click="runTest('tts')">
                 {{ testingTts ? 'Testing TTS…' : 'Test TTS' }}
               </Button>
-              <span v-if="ttsTestResult" data-test-tts-result class="text-xs" :class="ttsTestResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'">
+              <span v-if="ttsTestResult" data-test-tts-result class="text-xs" :class="ttsTestResult.ok ? 'text-status-success' : 'text-destructive'">
                 <template v-if="ttsTestResult.ok">
                   TTS succeeded ({{ ttsTestResult.audioBytes ?? 0 }} bytes, {{ ttsTestResult.latencyMs }} ms)
                 </template>

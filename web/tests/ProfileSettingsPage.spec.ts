@@ -7,7 +7,7 @@ import ProfileSettingsPage from '@/features/settings/pages/ProfileSettingsPage.v
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 async function settle() {
-  for (let i = 0; i < 4; i++) await flush()
+  await flush()
 }
 
 describe('ProfileSettingsPage', () => {

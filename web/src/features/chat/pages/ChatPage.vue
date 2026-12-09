@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
@@ -14,7 +14,6 @@ import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
-import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import ChatMenu from '../components/ChatMenu.vue'
 import Conversation from '../components/Conversation.vue'
@@ -22,11 +21,13 @@ import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
-import AgentScreenPanel from '../components/AgentScreenPanel.vue'
-import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
-import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
-import type { ComposerAttachment, PreviewTarget } from '../types'
+
+const AgentScreenPanel = defineAsyncComponent(() => import('../components/AgentScreenPanel.vue'))
+const WorkspaceFilesPanel = defineAsyncComponent(() => import('../components/WorkspaceFilesPanel.vue'))
+const WorkspacePreviewPanel = defineAsyncComponent(() => import('../components/WorkspacePreviewPanel.vue'))
+import { useChatPanels } from '../composables/useChatPanels'
+import { useChatSlashCommands } from '../composables/useChatSlashCommands'
 import { useChat } from '../store'
 
 const route = useRoute()
@@ -47,20 +48,7 @@ const isMainStream = computed(() =>
 )
 const activeThreadId = computed(() => threadId.value ?? chat.currentThreadId)
 const sideThreads = computed(() => chat.threads.filter((t) => !t.isMain && t.id !== chat.currentRoom?.mainThreadId))
-const threadsSheetOpen = ref(false)
-const membersSheetOpen = ref(false)
 const conversationEl = useTemplateRef<InstanceType<typeof Conversation>>('conversationEl')
-/** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
-const filesOpen = ref(false)
-/** Live workspace preview panel state (mutually exclusive with Files & Screen panels). */
-const previewOpen = ref(false)
-const previewTarget = ref<PreviewTarget | null>(null)
-/** Live agent virtual desktop (noVNC) panel state. */
-const screenOpen = ref(false)
-const screenPreferredAgent = ref<string | null>(null)
-const screenPreferredViewOnly = ref(true)
-/** Bumped when the conversation says the thread's checkpoints were re-read: the panel refreshes badges, keeping the open path. */
-const filesRefreshKey = ref(0)
 
 const roomAgents = computed(() => {
   const room = chat.currentRoom
@@ -91,143 +79,41 @@ const sharedMemoryTooltip = computed(() => {
 
 const defaultScreenAgent = computed(() => screenPreferredAgent.value ?? roomAgents.value[0]?.id ?? null)
 
+const {
+  threadsSheetOpen,
+  membersSheetOpen,
+  filesRefreshKey,
+  stoppingPreview,
+  filesOpen,
+  previewOpen,
+  previewTarget,
+  screenOpen,
+  screenPreferredAgent,
+  screenPreferredViewOnly,
+  membersVisible,
+  toggleMembersPanel,
+  setMembersPanelOpen,
+  toggleFilesPanel,
+  toggleScreenPanel,
+  openPreviewInNewTab,
+  handleOpenPreview,
+  stopCurrentPreview,
+} = useChatPanels({
+  wide,
+  isSharedRoom,
+  activeThreadId,
+  roomId,
+  threadId,
+  composingNew,
+  defaultScreenAgent: computed(() => roomAgents.value[0]?.id ?? null),
+})
+
 const roomMemberCount = computed(() => (chat.currentRoom ? chat.currentRoom.people.length + chat.currentRoom.agents.length : 0))
-const membersVisible = computed(() =>
-  isSharedRoom.value
-  && (wide.value
-    ? chat.membersPanelPreferredOpen && !filesOpen.value && !previewOpen.value && !screenOpen.value
-    : membersSheetOpen.value),
-)
-
-function toggleMembersPanel() {
-  if (!isSharedRoom.value) return
-  if (wide.value) {
-    if (filesOpen.value || previewOpen.value || screenOpen.value) {
-      filesOpen.value = false
-      previewOpen.value = false
-      screenOpen.value = false
-      chat.setMembersPanelPreferredOpen(true)
-    } else {
-      chat.setMembersPanelPreferredOpen(!chat.membersPanelPreferredOpen)
-    }
-    return
-  }
-  membersSheetOpen.value = !membersSheetOpen.value
-}
-
-function setMembersPanelOpen(next: boolean) {
-  if (wide.value) chat.setMembersPanelPreferredOpen(next)
-  else membersSheetOpen.value = next
-}
 
 function handleMention(token: string) {
   if (!wide.value) membersSheetOpen.value = false
   conversationEl.value?.insertMention(token)
 }
-
-function toggleFilesPanel() {
-  filesOpen.value = !filesOpen.value
-  if (filesOpen.value) {
-    previewOpen.value = false
-    screenOpen.value = false
-  }
-}
-
-function toggleScreenPanel() {
-  screenOpen.value = !screenOpen.value
-  if (screenOpen.value) {
-    filesOpen.value = false
-    previewOpen.value = false
-  }
-}
-
-async function openPreviewInNewTab(target: PreviewTarget) {
-  const tid = activeThreadId.value
-  if (!tid) return
-  const blank = window.open('', '_blank')
-  try {
-    const res = await openPreview(tid, {
-      reference: target.reference,
-      agent: target.agent,
-      port: target.port,
-      path: target.path,
-    })
-    if (blank) {
-      blank.opener = null
-      blank.location.href = res.url
-    } else {
-      window.open(res.url, '_blank', 'noopener,noreferrer')
-    }
-  } catch (e) {
-    blank?.close()
-    toast.error(e instanceof Error ? e.message : "Couldn't open the live preview.")
-  }
-}
-
-function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
-  if (!newTab && target.port === 6080 && target.path.startsWith('/vnc.html')) {
-    screenPreferredAgent.value = target.agent ?? defaultScreenAgent.value
-    screenPreferredViewOnly.value = !target.path.includes('view_only=0')
-    screenOpen.value = true
-    filesOpen.value = false
-    previewOpen.value = false
-    return
-  }
-  if (newTab) {
-    void openPreviewInNewTab(target)
-    return
-  }
-  previewTarget.value = target
-  previewOpen.value = true
-  filesOpen.value = false
-  screenOpen.value = false
-}
-
-const stoppingPreview = ref(false)
-async function stopCurrentPreview() {
-  const roomId = chat.currentRoomId
-  const target = previewTarget.value
-  if (!roomId || !target || stoppingPreview.value) return
-  stoppingPreview.value = true
-  try {
-    await chat.stopPreviewWorkspace({
-      roomId,
-      threadId: activeThreadId.value,
-      reference: target.reference,
-      agent: target.agent,
-    })
-    previewOpen.value = false
-    previewTarget.value = null
-    filesRefreshKey.value++
-    toast.success('Preview server stopped.')
-  } catch (e) {
-    toast.error(e instanceof Error ? e.message : 'Could not stop preview server.')
-  } finally {
-    stoppingPreview.value = false
-  }
-}
-
-watch(
-  () => chat.latestLiveScreen,
-  (ev) => {
-    if (!ev || ev.threadId !== activeThreadId.value) return
-    screenPreferredAgent.value = ev.agent || defaultScreenAgent.value
-    screenPreferredViewOnly.value = ev.viewOnly
-    filesOpen.value = false
-    previewOpen.value = false
-    screenOpen.value = true
-  },
-)
-
-watch([roomId, threadId, composingNew], () => {
-  previewOpen.value = false
-  previewTarget.value = null
-  screenOpen.value = false
-  screenPreferredAgent.value = null
-  screenPreferredViewOnly.value = true
-  threadsSheetOpen.value = false
-  membersSheetOpen.value = false
-})
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */
 const depth = computed(() => {
   if (threadId.value || composingNew.value) return 2
@@ -249,12 +135,22 @@ async function resolveRoomLanding(room: string | null) {
   }
 }
 
+let navSeq = 0
+let departedWhileLoadingRoom: string | null = null
 watch(
   [roomId, threadId, composingNew],
   async ([room, thread, isNew], old) => {
+    const seq = ++navSeq
+    let cancelled = false
+    onWatcherCleanup(() => {
+      cancelled = true
+    })
+    const isStale = () => cancelled || seq !== navSeq
+
     loadingRoom.value = room !== old?.[0]
     try {
       await chat.openRoom(room)
+      if (isStale()) return
       loadingRoom.value = false
       if (thread) {
         await chat.openThread(thread)
@@ -265,13 +161,21 @@ watch(
         await chat.openThread(mainId)
       } else {
         await chat.openThread(null)
+        if (isStale()) return
         await resolveRoomLanding(room)
       }
     } catch {
+      if (isStale()) {
+        if (room && departedWhileLoadingRoom === room && !roomId.value) {
+          departedWhileLoadingRoom = null
+          toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
+        }
+        return
+      }
       toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
       await router.replace('/')
     } finally {
-      loadingRoom.value = false
+      if (!isStale()) loadingRoom.value = false
     }
   },
   { immediate: true },
@@ -296,6 +200,7 @@ watch(
     // says so itself when its chats can't be read (a link to a room they are no longer in): one notice, not two.
     if (d.threadId === null) {
       if (!d.own && !loadingRoom.value) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
+      else if (loadingRoom.value) departedWhileLoadingRoom = d.roomId
       void router.replace('/')
     } else if (d.threadId === threadId.value) {
       if (!d.own) toast.info('That thread was deleted.')
@@ -304,133 +209,14 @@ watch(
   },
 )
 
-const confirmingYolo = ref(false)
-const yoloBusy = ref(false)
-
-async function applyComposerYolo(enabled: boolean, message: string) {
-  const pid = session.me?.personId
-  if (!pid) return
-  yoloBusy.value = true
-  try {
-    let tid = activeThreadId.value
-    if (!tid) {
-      if (!enabled || !roomId.value) return
-      if (!composingNew.value && (isSharedRoom.value || isDirectRoom.value)) {
-        tid = await chat.ensureMainThread(roomId.value)
-        await chat.openThread(tid)
-      } else {
-        tid = await chat.startThread('New thread')
-        await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
-      }
-    }
-    const res = await setThreadYolo(tid, enabled)
-    chat.setThreadYoloState(tid, pid, res.active, res.until)
-    confirmingYolo.value = false
-    toast.success(message)
-  } catch (e) {
-    toast.error(`Auto-approve could not be updated: ${e instanceof Error ? e.message : 'unknown error'}.`)
-  } finally {
-    yoloBusy.value = false
-  }
-}
-
-async function send(text: string, attachments?: ComposerAttachment[]) {
-  const trimmed = text.trim().toLowerCase()
-  if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
-    if (chat.currentRoom?.archivedAt) {
-      toast.error('This room is archived.')
-      return
-    }
-    if (trimmed === '/yolo off') {
-      if (!activeThreadId.value || !chat.myThreadYolo) {
-        toast.info('Auto-approve is already off.')
-        return
-      }
-      await applyComposerYolo(false, 'Auto-approve disabled.')
-      return
-    }
-    if (chat.myThreadYolo) {
-      await applyComposerYolo(true, 'Auto-approve extended for 8 hours.')
-      return
-    }
-    confirmingYolo.value = true
-    return
-  }
-
-  if (trimmed === '/new') {
-    if (roomId.value) await router.push(`/rooms/${roomId.value}/new`)
-    return
-  }
-
-  const rawTrimmed = text.trim()
-  const steerMatch = /^\/steer(?:\s+([\s\S]*))?$/i.exec(rawTrimmed)
-  if (steerMatch) {
-    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item] : []))
-    if (!running.length) {
-      toast.info('No active response to steer.')
-      return
-    }
-    const rest = (steerMatch[1] ?? '').trim()
-    if (!rest) {
-      toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
-      return
-    }
-    let target = running[running.length - 1]!
-    let instruction = rest
-    if (running.length > 1 && rest.startsWith('@')) {
-      for (const turn of running) {
-        for (const handle of [turn.agent, turn.agentName]) {
-          if (!handle) continue
-          const prefix = `@${handle}`
-          if (rest.toLowerCase().startsWith(prefix.toLowerCase())) {
-            const after = rest.slice(prefix.length)
-            if (after === '' || /^\s/.test(after)) {
-              target = turn
-              instruction = after.trim()
-              break
-            }
-          }
-        }
-        if (instruction !== rest) break
-      }
-      if (!instruction) {
-        toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
-        return
-      }
-    }
-    try {
-      await chat.steerTurn(target.turnId, instruction)
-      toast.success(`Steered ${target.agentName}.`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not steer response. Try again.')
-    }
-    return
-  }
-
-  if (trimmed === '/stop') {
-    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.turnId] : []))
-    if (!running.length) {
-      toast.info('No active response.')
-      return
-    }
-    try {
-      await Promise.all(running.map((id) => chat.stopTurn(id)))
-      toast.success('Response stopped.')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not stop response. Try again.')
-    }
-    return
-  }
-
-  try {
-    const id = await chat.send(text, attachments, { asNewThread: composingNew.value })
-    if (composingNew.value || (chat.currentRoom?.kind === 'Private' && id !== threadId.value)) {
-      await router.replace(`/rooms/${roomId.value}/threads/${id}`)
-    }
-  } catch (e) {
-    toast.error(`Your message wasn't sent: ${e instanceof Error ? e.message : 'unknown error'}.`)
-  }
-}
+const { confirmingYolo, yoloBusy, applyComposerYolo, send } = useChatSlashCommands({
+  roomId,
+  threadId,
+  activeThreadId,
+  composingNew,
+  isDirectRoom,
+  isSharedRoom,
+})
 
 const title = computed(() => {
   if (isMainStream.value) return chat.currentRoom?.name ?? ''

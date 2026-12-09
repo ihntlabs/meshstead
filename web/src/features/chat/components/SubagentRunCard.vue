@@ -33,7 +33,7 @@ const statusLabel = computed(() => {
 
 const badgeClass = computed(() => {
   if (isActive.value) return 'border-primary/30 bg-primary/10 text-primary'
-  if (props.run.status === 'Completed') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+  if (props.run.status === 'Completed') return 'border-status-success/30 bg-status-success/10 text-status-success'
   if (props.run.status === 'Failed') return 'border-destructive/40 bg-destructive/10 text-destructive'
   return 'border-border bg-muted text-muted-foreground'
 })
@@ -57,7 +57,7 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
     >
       <span class="mt-0.5 shrink-0" aria-hidden="true">
         <Spinner v-if="isActive" class="size-4 text-primary" />
-        <CheckCircle2 v-else-if="run.status === 'Completed'" class="size-4 text-emerald-600 dark:text-emerald-400" />
+        <CheckCircle2 v-else-if="run.status === 'Completed'" class="size-4 text-status-success" />
         <AlertCircle v-else-if="run.status === 'Failed'" class="size-4 text-destructive" />
         <Ban v-else class="size-4 text-muted-foreground" />
       </span>
@@ -134,7 +134,7 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
               >
                 <span>{{ c.tool }}</span>
                 <span
-                  :class="c.outcome === 'Succeeded' ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'"
+                  :class="c.outcome === 'Succeeded' ? 'text-status-success' : 'text-destructive'"
                 >
                   {{ c.outcome }}
                 </span>

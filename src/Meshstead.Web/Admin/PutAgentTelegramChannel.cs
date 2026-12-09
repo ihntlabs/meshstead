@@ -8,7 +8,9 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -56,28 +58,22 @@ public static class PutAgentTelegramChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/channels/telegram/agents/{agentId}"), EmptyResponse]
-    public static Task Put(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Put(
         string agentId,
         PutTelegramChannel cmd,
         [NotBody] AgentDefinition agent,
         [NotBody] ChannelConfig? existing,
         [NotBody] TelegramBotInfo? bot,
         [NotBody] Person caller,
-        IDocumentSession session,
         ISecretProtector protector,
-        TelegramPollingSignal signal,
-        TimeProvider clock,
-        CancellationToken ct) =>
-        TelegramBotConfigHelper.SaveAsync(
+        TimeProvider clock) =>
+        TelegramBotConfigHelper.BuildStoreAction(
             cmd,
             ChannelIds.AgentConfigId(caller.OrgId, TelegramChannel.Id, agent.Id),
             agent.Id,
             existing,
             bot,
             caller,
-            session,
             protector,
-            signal,
-            clock,
-            ct);
+            clock);
 }

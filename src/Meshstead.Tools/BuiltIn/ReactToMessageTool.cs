@@ -84,10 +84,26 @@ public sealed class ReactToMessageTool : ITool
             stream.AppendOne(new MessageReactionRemoved(target.Id, ctx.Thread.Value, room.Id, room.OrgId, emoji, AuthorKind.Agent, ctx.Agent.Value, now));
         }
 
-        await session.SaveChangesAsync(ct);
+        var reactionNotice = new BroadcastMessageReactionsChanged(target.Id, ctx.Thread.Value);
+        var outboxEnrolled = false;
+        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+        {
+            await using var outboxScope = scopeFactory.CreateAsyncScope();
+            if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+            {
+                outbox.Enroll(session);
+                await outbox.PublishAsync(reactionNotice);
+                await session.SaveChangesAsync(ct);
+                outboxEnrolled = true;
+            }
+        }
 
-        if (services.GetService<IMessageBus>() is { } bus)
-            await bus.PublishAsync(new BroadcastMessageReactionsChanged(target.Id));
+        if (!outboxEnrolled)
+        {
+            await session.SaveChangesAsync(ct);
+            if (services.GetService<IMessageBus>() is { } bus)
+                await bus.PublishAsync(reactionNotice);
+        }
 
         return ToolResult.Ok(action == "add" ? $"Reacted with {emoji}." : $"Removed {emoji} reaction.", roomVis);
     }

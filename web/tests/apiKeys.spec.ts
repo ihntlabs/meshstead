@@ -65,12 +65,26 @@ describe('Personal API keys tab', () => {
     })
     await router.push('/settings/account?tab=api-keys')
 
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, {
+      clipboard: { write },
+      permissions: {
+        query: vi.fn().mockResolvedValue({
+          state: 'granted',
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }),
+      },
+    })
+    vi.stubGlobal('ClipboardItem', class { items: Record<string, Blob>; constructor(items: Record<string, Blob>) { this.items = items } })
+
     const wrapper = mount(AccountChannelsPage, {
       global: {
         plugins: [pinia, router, queryPlugin(testQueryClient())],
         stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },
       },
     })
+    await vi.dynamicImportSettled()
     await flush()
     await flush()
 
@@ -87,12 +101,12 @@ describe('Personal API keys tab', () => {
     expect(keyBanner.exists()).toBe(true)
     expect(keyBanner.text()).toContain('msk_new12345_secret_token_value')
 
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.assign(navigator, { clipboard: { writeText } })
     const copyBtn = wrapper.findAll('button').find((b) => b.text().includes('Copy'))
     expect(copyBtn).toBeDefined()
     await copyBtn!.trigger('click')
-    expect(writeText).toHaveBeenCalledWith('msk_new12345_secret_token_value')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(copyBtn!.text()).toContain('Copied')
 
     const revokeBtn = wrapper.findAll('button').find((b) => b.text().includes('Revoke'))
     expect(revokeBtn).toBeDefined()

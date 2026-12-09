@@ -1,375 +1,85 @@
 <script setup lang="ts">
 import { FolderSync, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, ref, watch } from 'vue'
-import { useSession } from '@/features/auth/store'
-import { ApiError } from '@/shared/api/client'
-import { keys } from '@/shared/query/keys'
+import { nextTick, useId, useTemplateRef } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
-import {
-  createCollection,
-  deleteCollection,
-  deleteDocument,
-  getDocumentContent,
-  getKnowledgeCapabilities,
-  listCollections,
-  listDocuments,
-  reembedCollection,
-  searchCollection,
-  triggerCollectionSync,
-  updateCollection,
-  updateCollectionSource,
-  uploadKnowledgeFiles,
-  upsertDocument,
-} from '../api'
-import { syncFolderToCollection, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
 import DocumentViewerModal from '../components/DocumentViewerModal.vue'
 import UploadDropzone from '../components/UploadDropzone.vue'
-import type {
-  CreateKnowledgeCollectionInput,
-  KnowledgeCollectionView,
-  KnowledgeDocumentDetail,
-  KnowledgeDocumentSummary,
-  KnowledgeSearchHit,
-  KnowledgeSourceKind,
-  KnowledgeUploadResult,
-  UpdateKnowledgeCollectionInput,
-} from '../types'
+import { useKnowledge } from '../composables/useKnowledge'
 
-const queryClient = useQueryClient()
-const session = useSession()
-const isAdmin = computed(() => session.me?.role === 'Admin')
+const fieldId = useId()
+const syncSectionEl = useTemplateRef<HTMLDetailsElement>('syncSectionEl')
 
-const capabilitiesQuery = useQuery({
-  queryKey: keys.knowledge.capabilities(),
-  queryFn: getKnowledgeCapabilities,
-})
-const directorySyncEnabled = computed(() => capabilitiesQuery.data.value?.directorySyncEnabled ?? false)
-const embeddingsEnabled = computed(() => capabilitiesQuery.data.value?.embeddingsEnabled ?? false)
-const embeddingsModel = computed(() => capabilitiesQuery.data.value?.embeddingsModel ?? null)
-
-const collectionsQuery = useQuery({
-  queryKey: keys.knowledge.collections(),
-  queryFn: listCollections,
-})
-const collections = computed(() => collectionsQuery.data.value ?? [])
-
-const selectedId = ref<string | null>(null)
-watch(
+const {
+  isAdmin,
+  capabilitiesQuery,
+  directorySyncEnabled,
+  embeddingsEnabled,
+  embeddingsModel,
+  collectionsQuery,
   collections,
-  (list) => {
-    if (list.length === 0) {
-      selectedId.value = null
-      return
-    }
-    if (!selectedId.value || !list.some((c) => c.id === selectedId.value)) {
-      selectedId.value = list[0].id
-    }
-  },
-  { immediate: true },
-)
-
-const selectedCollection = computed<KnowledgeCollectionView | null>(
-  () => collections.value.find((c) => c.id === selectedId.value) ?? null,
-)
-
-// Document browser filters
-const prefixFilter = ref('')
-const tagFilter = ref('')
-
-const documentsQuery = useQuery({
-  queryKey: computed(() =>
-    keys.knowledge.documents(selectedId.value ?? '', prefixFilter.value.trim(), tagFilter.value.trim()),
-  ),
-  queryFn: () =>
-    listDocuments(selectedId.value!, {
-      prefix: prefixFilter.value.trim() || undefined,
-      tag: tagFilter.value.trim() || undefined,
-    }),
-  enabled: computed(() => !!selectedId.value),
-})
-const documents = computed(() => documentsQuery.data.value ?? [])
-
-// Collection modal
-const collectionModalOpen = ref(false)
-const editingCollection = ref<KnowledgeCollectionView | null>(null)
-const collectionError = ref<string | null>(null)
-
-function openNewCollection() {
-  editingCollection.value = null
-  collectionError.value = null
-  collectionModalOpen.value = true
-}
-
-function openEditCollection(col: KnowledgeCollectionView) {
-  editingCollection.value = col
-  collectionError.value = null
-  collectionModalOpen.value = true
-}
-
-const saveCollectionMutation = useMutation({
-  mutationFn: async (payload: { id?: string; data: CreateKnowledgeCollectionInput | UpdateKnowledgeCollectionInput }) => {
-    if (payload.id) return updateCollection(payload.id, payload.data)
-    return createCollection(payload.data as CreateKnowledgeCollectionInput)
-  },
-  onSuccess: async (saved) => {
-    collectionModalOpen.value = false
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-    selectedId.value = saved.id
-  },
-  onError: (err) => {
-    collectionError.value = err instanceof ApiError ? err.message : 'Failed to save collection.'
-  },
-})
-const savingCollection = computed(() => saveCollectionMutation.isPending.value)
-const onSaveCollection = (payload: { id?: string; data: CreateKnowledgeCollectionInput | UpdateKnowledgeCollectionInput }) =>
-  saveCollectionMutation.mutate(payload)
-
-const deleteCollectionMutation = useMutation({
-  mutationFn: (id: string) => deleteCollection(id),
-  onSuccess: async () => {
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-})
-
-// Document viewer/editor modal
-const docModalOpen = ref(false)
-const docIsNew = ref(false)
-const activeDoc = ref<KnowledgeDocumentDetail | null>(null)
-const docError = ref<string | null>(null)
-
-async function openDocument(summary: KnowledgeDocumentSummary) {
-  if (!selectedId.value) return
-  docError.value = null
-  docIsNew.value = false
-  activeDoc.value = await getDocumentContent(selectedId.value, summary.path)
-  docModalOpen.value = true
-}
-
-function openNewDocument() {
-  docError.value = null
-  docIsNew.value = true
-  activeDoc.value = null
-  docModalOpen.value = true
-}
-
-const saveDocMutation = useMutation({
-  mutationFn: (payload: { path: string; title?: string; content: string }) =>
-    upsertDocument(selectedId.value!, payload),
-  onSuccess: async (saved) => {
-    activeDoc.value = saved
-    docIsNew.value = false
-    docModalOpen.value = false
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-  onError: (err) => {
-    docError.value = err instanceof ApiError ? err.message : 'Failed to save document.'
-  },
-})
-const savingDoc = computed(() => saveDocMutation.isPending.value)
-const onSaveDoc = (payload: { path: string; title?: string; content: string }) => saveDocMutation.mutate(payload)
-
-const deleteDocMutation = useMutation({
-  mutationFn: (path: string) => deleteDocument(selectedId.value!, path),
-  onSuccess: async () => {
-    docModalOpen.value = false
-    activeDoc.value = null
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-})
-const onDeleteDoc = (path: string) => deleteDocMutation.mutate(path)
-
-async function navigateWikilink(target: string) {
-  if (!selectedId.value) return
-  const norm = target.trim().toLowerCase()
-  const match = documents.value.find((d) => {
-    const p = d.path.toLowerCase()
-    const noExt = p.replace(/\.md$/i, '')
-    const base = noExt.split('/').pop() ?? noExt
-    return (
-      p === norm ||
-      noExt === norm ||
-      base === norm ||
-      d.title.toLowerCase() === norm ||
-      d.aliases.some((a) => a.toLowerCase() === norm)
-    )
-  })
-  if (match) {
-    activeDoc.value = await getDocumentContent(selectedId.value, match.path)
-    docIsNew.value = false
-  }
-}
-
-function filterByTag(tag: string) {
-  tagFilter.value = tag
-  docModalOpen.value = false
-}
-
-// Upload & Folder Sync
-const uploadResult = ref<KnowledgeUploadResult | null>(null)
-const folderSyncResult = ref<FolderSyncResult | null>(null)
-const uploadError = ref<string | null>(null)
-
-const uploadMutation = useMutation({
-  mutationFn: (files: File[]) => uploadKnowledgeFiles(selectedId.value!, files),
-  onSuccess: async (res) => {
-    uploadError.value = null
-    folderSyncResult.value = null
-    uploadResult.value = res
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-  onError: (err) => {
-    uploadError.value = err instanceof ApiError ? err.message : 'Upload failed.'
-  },
-})
-
-const folderSyncMutation = useMutation({
-  mutationFn: (payload: { entries: FolderSyncEntry[]; deleteMissing: boolean }) =>
-    syncFolderToCollection(selectedId.value!, payload.entries, { deleteMissing: payload.deleteMissing }),
-  onSuccess: async (res) => {
-    uploadError.value = null
-    uploadResult.value = null
-    folderSyncResult.value = res
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-  onError: (err) => {
-    uploadError.value = err instanceof ApiError ? err.message : 'Folder sync failed.'
-  },
-})
-
-const syncSectionEl = ref<HTMLDetailsElement | null>(null)
-const syncSectionOpen = ref(false)
+  selectedId,
+  selectedCollection,
+  prefixFilter,
+  tagFilter,
+  documents,
+  collectionModalOpen,
+  editingCollection,
+  collectionError,
+  openNewCollection,
+  openEditCollection,
+  savingCollection,
+  onSaveCollection,
+  deleteCollectionMutation,
+  docModalOpen,
+  docIsNew,
+  activeDoc,
+  docError,
+  openDocument,
+  openNewDocument,
+  savingDoc,
+  onSaveDoc,
+  onDeleteDoc,
+  navigateWikilink,
+  filterByTag,
+  uploadResult,
+  folderSyncResult,
+  uploadError,
+  uploadMutation,
+  folderSyncMutation,
+  syncSectionOpen,
+  searchQuery,
+  searchTag,
+  searchResults,
+  searchError,
+  searchMutation,
+  sourceKind,
+  directoryPath,
+  gitRepoUrl,
+  gitBranch,
+  pathPrefix,
+  authToken,
+  clearAuthToken,
+  rotateWebhookSecret,
+  ignoreGlobsText,
+  syncIntervalMinutes,
+  writebackSubfolder,
+  newWebhookSecret,
+  syncStatusMsg,
+  syncErrorMsg,
+  saveSourceMutation,
+  syncNowMutation,
+  reembedMutation,
+} = useKnowledge()
 
 async function openSyncSection() {
   syncSectionOpen.value = true
   await nextTick()
   syncSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 }
-
-// Search tester
-const searchQuery = ref('')
-const searchTag = ref('')
-const searchResults = ref<KnowledgeSearchHit[] | null>(null)
-const searchError = ref<string | null>(null)
-
-const searchMutation = useMutation({
-  mutationFn: () =>
-    searchCollection(selectedId.value!, {
-      query: searchQuery.value.trim() || undefined,
-      tag: searchTag.value.trim() || undefined,
-    }),
-  onSuccess: (res) => {
-    searchError.value = null
-    searchResults.value = res.results
-  },
-  onError: (err) => {
-    searchError.value = err instanceof ApiError ? err.message : 'Search failed.'
-  },
-})
-
-// Sync source editor
-const sourceKind = ref<KnowledgeSourceKind>('manual')
-const directoryPath = ref('')
-const gitRepoUrl = ref('')
-const gitBranch = ref('')
-const pathPrefix = ref('')
-const authToken = ref('')
-const clearAuthToken = ref(false)
-const rotateWebhookSecret = ref(false)
-const ignoreGlobsText = ref('')
-const syncIntervalMinutes = ref(15)
-const writebackSubfolder = ref('')
-const newWebhookSecret = ref<string | null>(null)
-const syncStatusMsg = ref<string | null>(null)
-const syncErrorMsg = ref<string | null>(null)
-
-watch(
-  selectedCollection,
-  (col) => {
-    uploadResult.value = null
-    folderSyncResult.value = null
-    uploadError.value = null
-    searchResults.value = null
-    searchError.value = null
-    newWebhookSecret.value = null
-    syncStatusMsg.value = null
-    syncErrorMsg.value = null
-    if (!col) return
-    syncSectionOpen.value = col.source.kind !== 'manual'
-    const s = col.source
-    sourceKind.value = s.kind
-    directoryPath.value = s.directoryPath ?? ''
-    gitRepoUrl.value = s.gitRepoUrl ?? ''
-    gitBranch.value = s.gitBranch ?? ''
-    pathPrefix.value = s.pathPrefix ?? ''
-    authToken.value = ''
-    clearAuthToken.value = false
-    rotateWebhookSecret.value = false
-    ignoreGlobsText.value = s.ignoreGlobs.join(', ')
-    syncIntervalMinutes.value = s.syncIntervalMinutes ?? 15
-    writebackSubfolder.value = s.writebackSubfolder ?? ''
-  },
-  { immediate: true },
-)
-
-const saveSourceMutation = useMutation({
-  mutationFn: () =>
-    updateCollectionSource(selectedId.value!, {
-      kind: sourceKind.value,
-      directoryPath: sourceKind.value === 'directory' ? directoryPath.value.trim() || null : null,
-      gitRepoUrl: sourceKind.value === 'git' ? gitRepoUrl.value.trim() || null : null,
-      gitBranch: sourceKind.value === 'git' ? gitBranch.value.trim() || null : null,
-      pathPrefix: pathPrefix.value.trim() || null,
-      authToken: authToken.value.trim() || undefined,
-      clearAuthToken: clearAuthToken.value || undefined,
-      rotateWebhookSecret: rotateWebhookSecret.value || undefined,
-      ignoreGlobs: ignoreGlobsText.value
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean),
-      syncIntervalMinutes: Number(syncIntervalMinutes.value) || 15,
-      writebackSubfolder: writebackSubfolder.value.trim() || null,
-    }),
-  onSuccess: async (res) => {
-    syncErrorMsg.value = null
-    newWebhookSecret.value = res.webhookSecret ?? null
-    authToken.value = ''
-    clearAuthToken.value = false
-    rotateWebhookSecret.value = false
-    syncStatusMsg.value = 'Source settings saved.'
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.collections() })
-  },
-  onError: (err) => {
-    syncErrorMsg.value = err instanceof ApiError ? err.message : 'Failed to save source settings.'
-  },
-})
-
-const syncNowMutation = useMutation({
-  mutationFn: () => triggerCollectionSync(selectedId.value!),
-  onSuccess: async (res) => {
-    syncErrorMsg.value = res.errors.length > 0 ? res.errors.join('; ') : null
-    syncStatusMsg.value = `Synced: ${res.upserted} upserted, ${res.unchanged} unchanged, ${res.deleted} deleted.`
-    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
-  },
-  onError: (err) => {
-    syncErrorMsg.value = err instanceof ApiError ? err.message : 'Sync failed.'
-  },
-})
-
-const reembedMutation = useMutation({
-  mutationFn: () => reembedCollection(selectedId.value!),
-  onSuccess: (res) => {
-    syncErrorMsg.value = null
-    syncStatusMsg.value = `Queued ${res.queued} documents for re-embedding.`
-  },
-  onError: (err) => {
-    syncErrorMsg.value = err instanceof ApiError ? err.message : 'Re-embed failed.'
-  },
-})
 </script>
 
 <template>
@@ -599,31 +309,31 @@ const reembedMutation = useMutation({
             </div>
 
             <div v-if="sourceKind === 'directory'" class="grid gap-1.5">
-              <label for="ks-dir" class="text-sm font-medium">Directory path</label>
-              <Input id="ks-dir" v-model="directoryPath" placeholder="/knowledge-sources/vault" />
+              <label :for="`${fieldId}-dir`" class="text-sm font-medium">Directory path</label>
+              <Input :id="`${fieldId}-dir`" v-model="directoryPath" placeholder="/knowledge-sources/vault" />
             </div>
 
             <div v-if="sourceKind === 'git'" class="grid gap-3 sm:grid-cols-2">
               <div class="grid gap-1.5 sm:col-span-2">
-                <label for="ks-git-url" class="text-sm font-medium">Git repository URL</label>
-                <Input id="ks-git-url" v-model="gitRepoUrl" placeholder="https://github.com/org/docs.git" />
+                <label :for="`${fieldId}-git-url`" class="text-sm font-medium">Git repository URL</label>
+                <Input :id="`${fieldId}-git-url`" v-model="gitRepoUrl" placeholder="https://github.com/org/docs.git" />
               </div>
               <div class="grid gap-1.5">
-                <label for="ks-git-branch" class="text-sm font-medium">Branch</label>
-                <Input id="ks-git-branch" v-model="gitBranch" placeholder="main" />
+                <label :for="`${fieldId}-git-branch`" class="text-sm font-medium">Branch</label>
+                <Input :id="`${fieldId}-git-branch`" v-model="gitBranch" placeholder="main" />
               </div>
               <div class="grid gap-1.5">
-                <label for="ks-prefix" class="text-sm font-medium">Path prefix (optional)</label>
-                <Input id="ks-prefix" v-model="pathPrefix" placeholder="docs/" />
+                <label :for="`${fieldId}-prefix`" class="text-sm font-medium">Path prefix (optional)</label>
+                <Input :id="`${fieldId}-prefix`" v-model="pathPrefix" placeholder="docs/" />
               </div>
               <div class="grid gap-1.5 sm:col-span-2">
-                <label for="ks-token" class="text-sm font-medium">
+                <label :for="`${fieldId}-token`" class="text-sm font-medium">
                   Auth token
                   <span v-if="selectedCollection.source.hasAuthToken" class="text-xs text-muted-foreground">
                     (saved: ****{{ selectedCollection.source.authTokenLast4 }})
                   </span>
                 </label>
-                <Input id="ks-token" v-model="authToken" type="password" placeholder="Leave blank to keep existing" />
+                <Input :id="`${fieldId}-token`" v-model="authToken" type="password" placeholder="Leave blank to keep existing" />
                 <label v-if="selectedCollection.source.hasAuthToken" class="flex items-center gap-2 text-xs">
                   <input v-model="clearAuthToken" type="checkbox" class="check" />
                   <span>Clear saved auth token</span>
@@ -638,16 +348,16 @@ const reembedMutation = useMutation({
               <div class="mt-3 grid gap-3">
                 <div v-if="sourceKind !== 'manual'" class="grid gap-3 sm:grid-cols-3">
                   <div class="grid gap-1.5 sm:col-span-2">
-                    <label for="ks-ignore" class="text-sm font-medium">Ignore globs</label>
-                    <Input id="ks-ignore" v-model="ignoreGlobsText" placeholder=".obsidian/**, .trash/**, .git/**" />
+                    <label :for="`${fieldId}-ignore`" class="text-sm font-medium">Ignore globs</label>
+                    <Input :id="`${fieldId}-ignore`" v-model="ignoreGlobsText" placeholder=".obsidian/**, .trash/**, .git/**" />
                   </div>
                   <div class="grid gap-1.5">
-                    <label for="ks-interval" class="text-sm font-medium">Sync interval (min)</label>
-                    <Input id="ks-interval" v-model.number="syncIntervalMinutes" type="number" min="1" />
+                    <label :for="`${fieldId}-interval`" class="text-sm font-medium">Sync interval (min)</label>
+                    <Input :id="`${fieldId}-interval`" v-model.number="syncIntervalMinutes" type="number" min="1" />
                   </div>
                   <div class="grid gap-1.5 sm:col-span-2">
-                    <label for="ks-writeback" class="text-sm font-medium">Inbox writeback subfolder (optional)</label>
-                    <Input id="ks-writeback" v-model="writebackSubfolder" placeholder="Inbox" />
+                    <label :for="`${fieldId}-writeback`" class="text-sm font-medium">Inbox writeback subfolder (optional)</label>
+                    <Input :id="`${fieldId}-writeback`" v-model="writebackSubfolder" placeholder="Inbox" />
                   </div>
                   <label class="flex items-center gap-2 self-end pb-2 text-xs">
                     <input v-model="rotateWebhookSecret" type="checkbox" class="check" />
@@ -671,7 +381,7 @@ const reembedMutation = useMutation({
               </div>
             </details>
 
-            <div v-if="newWebhookSecret" class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <div v-if="newWebhookSecret" class="rounded-lg border border-status-warning/40 bg-status-warning/10 p-3 text-xs">
               <div class="font-semibold">New webhook secret (shown once):</div>
               <code class="mt-1 block break-all font-mono">{{ newWebhookSecret }}</code>
             </div>
@@ -686,7 +396,7 @@ const reembedMutation = useMutation({
               </div>
             </div>
 
-            <p v-if="syncStatusMsg" class="text-xs text-emerald-600 dark:text-emerald-400">{{ syncStatusMsg }}</p>
+            <p v-if="syncStatusMsg" class="text-xs text-status-success">{{ syncStatusMsg }}</p>
             <p v-if="syncErrorMsg" class="text-xs text-destructive">{{ syncErrorMsg }}</p>
 
             <div>

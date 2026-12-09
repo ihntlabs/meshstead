@@ -794,8 +794,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     private const string SkillTable = "mt_doc_skill";
     private const string SkillVersionTable = "mt_doc_skillversion";
 
-    /// <summary>The org snapshot's commands: the org, its people, its rooms, its groups. Every skill gate that goes past the skill runs them.</summary>
-    private const int SnapshotCommands = 4;
+    /// <summary>The org snapshot's batched command: the org, its people, its rooms, its groups in 1 batch. Every skill gate that goes past the skill runs it.</summary>
+    private const int SnapshotCommands = 1;
 
     private static SkillWrite SkillWrittenBy(SkillWorld w, Guid room, Guid person) =>
         new(SkillTestData.Use(w.Org, SkillWorld.Agent, room, person), SkillAuthor.Agent, new PersonId(person), new ThreadId(Guid.NewGuid()),

@@ -1,81 +1,36 @@
 # Meshstead Roadmap
 
-## State
+## Product Vision & Principles
 
-- **Released on `dev`:** Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul, Discord Channel, Active-Channel Delivery).
-- **Phase 5 (Merged on `dev`):** Product README & Docs, `agentskills.io` Skill Packs (PR #289), OpenAI `/v1/*` API & Personal API Keys (PR #290), Pluggable External Memory Provider (PR #291), Voice TTS/STT + `/v1/audio/*` + Channel Voice Notes (PR #292), OIDC/SSO Sign-In (PR #293), First-Class Slack Channel Adapter (PR #294).
+Meshstead is an open-source, self-hosted, multi-user AI agent platform built with **.NET 10 (Wolverine + Marten on PostgreSQL/`pgvector`)** and **Vue 3.5 + Vite 8**.
 
-## Product Direction & Architectural Principles
+- **Zero-config quickstart:** Single-command `docker compose -f deploy/compose.quickstart.yaml up -d` works out of the box on Linux, macOS (Apple Silicon & Intel), Windows (WSL2), ARM64, and non-KVM VPSes.
+- **Scale up to hardened isolation:** On Linux `x86_64` servers with `/dev/kvm`, `deploy/setup.sh` enables per-workspace Cloud Hypervisor microVMs, automatic Caddy HTTPS, and external secrets key custody.
 
-> Full parity matrix, codebase audit, 2026 harness research synthesis, and Keep/Freeze/Unwind rationale: [2026-12-03 Hermes Parity & Harness North Star](research/2026-12-03-hermes-parity-and-harness-north-star.md).
+### Three Structural Security Walls
 
-**Positioning:** Meshstead is the clean, self-hosted, multi-user Hermes alternative in .NET — a **60-second `docker compose up`** on Windows/WSL, Mac (Apple Silicon), ARM/Pi, or any cheap non-KVM VPS for home hobbyists and small teams, scaling cleanly to **hardware-isolated KVM microVMs and company SSO/integrations** on Linux servers.
+1. **Identity & Scope Wall (`core`):** Per-person authentication (WebAuthn passkeys, passwords, OIDC/SSO), org/role membership, and strict audience scoping across rooms, memories, scheduled jobs, and `session_search` alongside per-person `ApprovalAuthority`.
+2. **Execution Isolation Wall (`Meshstead.Sandbox`):** Agent commands never run on the host OS or inside `core`, and never touch Postgres, LLM API keys, or `core` internal state.
+   - **MicroVM tier** *(default on Linux `x86_64` with `/dev/kvm`)*: Cloud Hypervisor per-workspace kernel isolation.
+   - **Container tier** *(default in quickstart and automatic fallback without KVM)*: isolated per-workspace directories inside the unprivileged `sandbox` container.
+3. **Credential Custody Wall (`core`):** Provider keys, sealed secrets, Git Smart-HTTP/SSH tokens, and Vault credentials stay in `core` and are never exposed into shared workspaces.
 
-If a security or isolation feature makes the personal/small-team happy path materially harder and is not one of the three structural walls below, we do not build it.
+---
 
-**Three Structural Security Walls** *(stop adding policy hoops beyond these):*
-1. **Identity & Scope Wall (`core`):** Per-person authentication, scoped rooms/memories/`session_search`, and scoped personal credentials (`ApprovalAuthority`).
-2. **Execution Isolation Wall (`sandbox`):** Agents never run on the host or touch Postgres, LLM API keys, or `core` data. Two tiers behind `ISandboxRunner`:
-   - **Container** *(default everywhere)*: in-sandbox workspace directories inside the isolated `sandbox` container for personal/trusted-team installs (Windows/WSL2, Mac, ARM, non-KVM VPS).
-   - **MicroVM** *(auto/opt-in on Linux KVM)*: Cloud Hypervisor per-workspace kernel isolation when `/dev/kvm` is present.
-3. **Credential Custody Wall (`core`):** Platform secrets and other people's credentials stay in `core`, never exposed to shared workspaces.
+## Shipped Today
 
-**Harness Discipline (2026 agent harness lessons):**
-- **Decoupled Session / Harness / Hands:** Marten event store (Session) + Wolverine stateless turn handlers (Harness) + `ISandboxRunner` (Hands) already matches the industry's decoupled reference model. Keep this core intact.
-- **Minimal, High-Leverage Primitives:** Invest in context engineering (prompt caching, tool-output pruning, MCP tool-search folding) and daily-driver agent primitives (`edit_file`, `search_files`, background `process`, multimodal input, `delegate_task`) rather than brittle regex policers or bespoke protocol sprawl.
+- **Multi-user Auth & Spaces:** Passkeys/WebAuthn, passwords with rate limiting, OIDC/SSO (Entra ID, Okta, Google, Authentik/Pocket ID), private 1-on-1 chats, shared rooms, and strict privacy boundaries.
+- **Messaging Channels:** Installable Web PWA with Web Push notifications, plus native **Telegram**, **Discord**, and **Slack** adapters (including per-agent bots, slash commands, approval cards, and active-channel routing).
+- **Isolated Workspaces & Built-in Browser:** Container and KVM MicroVM sandbox runners, automatic per-turn checkpoints with undo/redo, live isolated-origin workspace previews, persistent background `process` execution, `edit_file` / `search_files`, built-in Playwright Chromium browser with live screen streaming, Git Smart-HTTP/SSH credential brokers, and SSRF egress controls.
+- **Multi-Agent Orchestration & Automation:** Subagent delegation (`delegate_task`), Kanban work boards with `CardWorkflowSaga` dispatchers, scheduled & event-triggered jobs, and standards-first **Mail & Calendar** (JMAP, IMAP, CalDAV, Google).
+- **Knowledge, Memory & Extensibility:** Knowledge base with hybrid full-text + semantic search, `agentskills.io` skill packs, background `MemoryLearner` + People Cards, pluggable external memory (`Hindsight` / `Honcho`), MCP servers (Streamable HTTP & persistent `stdio` + registry catalog), Home Assistant, and an encrypted Vault.
+- **Models, Voice & APIs:** Anthropic (with 4-breakpoint prompt caching), OpenAI / ChatGPT account sign-in, OpenRouter, Google Gemini, DeepSeek, Groq, Mistral, xAI, local models (Ollama, LM Studio), provider fallback chains, Voice TTS/STT (`/v1/audio/*` + channel voice notes), and an OpenAI-compatible `/v1/*` API with personal API keys.
 
-## Keep, Freeze, Unwind
+---
 
-### Keep & Invest In
-- Decoupled Marten (Session) + Wolverine (Harness) + `ISandboxRunner` (Hands) architecture.
-- First-class multi-user Org / Person / Room / Agent scoping and `ApprovalAuthority`.
-- Automatic background `MemoryLearner` + People Cards, `SkillReviewer`, and room-scoped `session_search`.
-- Web Push PWA + Telegram UX (topics, streaming drafts, per-agent bots), per-turn workspace checkpoints, and isolated-origin live workspace preview.
+## Planned / Up Next
 
-### Freeze *(Maintenance / Bug Fixes Only)*
-- **Cloud Hypervisor microVM engine** (`Meshstead.Sandbox.MicroVm`, `Meshstead.GuestAgent`, `deploy/vm/*`) — keep as the finished Hardened KVM tier; no more speculative `SandboxProtocol` or `GuestWire` expansion.
-- **Host egress relay & 3-tier allow-list** (`Meshstead.Tools/Egress`), **Git Smart-HTTP credential broker** (`Meshstead.Tools/Git`), and **Sealed Secrets per-command injection** (`Meshstead.Tools/Secrets`).
-- **Deferred / dropped security experiments:** no zero-trust plain-HTTP header-injection proxy, no additional taint/provenance layers, and no expanding custom CLI wrapper shims.
-
-### Unwind / Simplify *(Phase 3)*
-- **One-shot killed `stdio` MCP runner (`McpStdioClient` + separate `m-{org}-{slug}` microVM cold-start per call):** breaks stateful MCPs (including featured Playwright Browser), adds cold-start latency, and isolates MCPs from workspace files. Replace with persistent long-lived `stdio` sessions (idle reaper + reconnect circuit breaker) or a persistent stdio-to-HTTP runner.
-- **20-page Settings/Admin firewall UX (`web/src/app/settingsNav.ts`):** consolidate the 10 personal + 10 admin pages into ~7–8 coherent screens (merge *Sandbox + Network + Network activity* → **Workspace & Network**; *Connections + Integrations + Secrets* → **Integrations & Credentials**; fold *Always allowed* → **Safety & Approvals**).
-- **Brittle CLI regex policing (`DangerousCommands.cs`):** trim to catastrophic hardline floors (`delete-all`, `fork-bomb`, `force-push`, `delete-remote`, `gh-delete-repo`, `gh-public`, `settings-file`); stop maintaining fragile `gh api` GraphQL / flag-cluster regex sprawl.
-- **Deployment & README bloat:** remove the stale *"The container backend (frozen)"* section from `README.md`, trim `README.md` (currently 1,381 lines) to a ~150-line hobbyist quickstart, move deep Linux/KVM ops detail into `docs/`, and eliminate mandatory `sudo deploy/setup.sh` / `.env` / `deploy/keys.sh` / UID `10002` friction from default `deploy/compose.yaml`.
-
-## Roadmap (In Order)
-
-### Phase 3 — Easy Self-Hosting, Working Playwright & Daily-Driver Harness *(Completed — PRs #278–#279)*
-- **3a. Portable In-Sandbox Container Backend (`ISandboxRunner`):** *(Done)* Run workspace commands directly inside the already-isolated multi-arch `sandbox` container (`/workspaces/<key>`, hardlink checkpoints `cp -al`, loopback port preview). Auto-selection: `MicroVm` (when `/dev/kvm` + VM kit ready) → `Container` (default everywhere else: Windows/WSL2, Mac Apple Silicon, ARM/Pi, Synology, non-KVM VPS) → `None` only when explicitly disabled. Show a clear UI isolation badge (`Container (shared kernel — personal / trusted team)` vs `MicroVM`).
-- **3b. Zero-Config First Boot, GHCR Images & Docs Trim:** *(Done)* Default `Meshstead:PublicUrl` to `http://localhost:8080` in quickstart mode, auto-generate the secrets key in `{DataDir}/secrets/kek` when no external mount is provided, add `deploy/compose.quickstart.yaml` with standard Docker named volumes, publish multi-arch (`amd64` + `arm64`) images to GHCR, and slim `README.md` to a single-file `docker compose up -d` quickstart (keeping `deploy/setup.sh` + `compose.microvm.yaml` documented under `docs/` for KVM servers).
-- **3c. Persistent `stdio` MCP Runner & Working Playwright Browser:** *(Done)* Unwind the one-shot per-call `McpStdioClient` + `m-{org}-{slug}` design; keep `stdio` MCP processes persistent across tool calls with an idle timeout and reconnect circuit breaker.
-- **3d. Daily-Driver Coding & Harness Upgrades:** *(Done)* Native Anthropic provider with explicit 4-breakpoint prompt caching; zero-LLM old-tool-output pruning before full LLM compaction; raise/remove the 60-step cap (`DefaultMaxSteps`) in favor of configurable step/time/token guards; deferred MCP tool-search folding (`tool_search`) for large MCP catalogs; `edit_file` (targeted patch), `search_files` (ripgrep/glob), and persistent background `process` tool (dev servers, long builds, `notify_on_complete`); multimodal chat uploads (`DataContent`); workspace `AGENTS.md`/`CLAUDE.md`/`.meshstead.md` auto-discovery and `/skill` slash commands.
-
-### Phase 4 — Personal Hermes Cutover *(Completed — PR #279)*
-- **4a. Mail & Calendar + Arrival Triggers:** *(Done)* Standards first (JMAP, IMAP, CalDAV), then Google; event/arrival trigger for jobs (morning brief, mail triage/sweep).
-- **4b. Subagent Delegation (`delegate_task`) & Kanban / Task Operations:** *(Done)* Spawn isolated child turns (clean context, intersected toolsets, configurable step budget) with durable Wolverine/Marten completion injection, plus a work board / card-based task flow where coordinator agents (e.g., Jules) assign and review cards across builder and QA agents.
-- **4c. Settings/Admin UX Consolidation & Approval Hygiene:** *(Done)* Consolidate the 20 Settings/Admin nav pages into 8 coherent screens; simplify `DangerousCommands.cs` to catastrophic floors; keep private-workspace egress defaulting to open internet (SSRF floor only) with allow-lists strictly opt-in.
-- **4d. Shared-Room Jobs & Multi-Room UX:** *(Done)* Scheduled jobs targeting shared rooms; optional "deny and carry on" overnight job mode (alternative to parking on cards); open-to-org `"Everyone in org"` shared rooms; private-to-shared preview-before-share excerpts.
-
-### Phase 5 — Ecosystem, Voice & Enterprise Wedges *(In Progress — PRs #289–#294 Merged)*
-- **Completed in Phase 5 (PRs #289–#294):**
-  - **`agentskills.io` pack import/export** (PR #289)
-  - **OpenAI-compatible `/v1/models`, `/v1/chat/completions`, `/v1/responses` + Personal API Keys** (PR #290)
-  - **Pluggable External Memory Provider (`IExternalMemoryProvider` + Hindsight/Honcho)** (PR #291)
-  - **Voice (TTS & STT) — Web UI, `/v1/audio/*`, Telegram/Discord Voice Notes** (PR #292)
-  - **OIDC / SSO Sign-In (Entra ID, Okta, Google, Authentik/Pocket ID)** (PR #293)
-  - **First-Class Slack Channel Adapter (`Meshstead.Channels.Slack`)** (PR #294)
-- **Remaining in Phase 5:**
-  - **Teams / Atlas:** Microsoft Teams adapter + strict per-channel tool scoping.
-  - **Enterprise & Remote Sandboxes:** MCP OAuth 2.1 + per-person SaaS tokens (Notion, Linear, Atlassian, Figma), pluggable remote sandbox backend (Daytona/Modal/E2B for Kubernetes/cloud without KVM).
-
-## Completed History
-
-- **Cleanup Phases 1–2 (PRs #250–#258):** Dropped the legacy rootless-Podman container backend and pruned stale handoff docs; simplified visibility to `Scope` + `StepWithholding` (removing tag rules, taint, `ReadPrivate`/`TurnOutputs`, `SkillSpecifics`, `MemoryReach`/`Basic`/`KnownTo`, and `SharedWith`/`VisibilityPreset`); added per-agent room workspaces (`r-{room}-{agent}`); audited Wolverine/Marten persistence.
-- **Completed Capabilities (PRs #247, #259–#277):**
-  - Provider fallback chain (PR #247).
-  - Core Delivery + Web Push PWA (PR #259), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + topics + `sendMessageDraft` streaming + per-agent bots (PR #261), Settings/Admin Channels UI & layout (PRs #262–#264), and job/chat `yolo` mode (`8d60f35f`).
-  - Live workspace web preview (`26796ee9`), `session_search` (`d825b5d5`), and Home Assistant plugin + service connections UI (PR #265).
-  - UX clean-up pass: inline passkey re-auth, resizable preview panel, and collapsed `"remembered:"` lines (PR #267).
-  - Three-tier workspace network allow-list (PR #268), Sealed Secrets + per-command injection + job grants (PR #269), and workspace SSH/non-443 egress + chat network proposals + SSH key secrets (PR #277).
-  - Streamable HTTP MCP client + org plugin toggles (PR #270), Integrations presets/UX (PR #271), sandboxed `stdio` MCP runner + JSON importer (PR #272), MCP registry catalog + agent MCP management tools (PR #273), MCP egress + plain env vars (PR #274), rich registry metadata & hints (PR #275), and stdio scope notes (PR #276).
+- **Microsoft Teams Channel Adapter:** Native Teams integration with per-channel tool scoping.
+- **Enterprise & SaaS Integrations:** MCP OAuth 2.1 and per-person SaaS connections (Notion, Linear, Atlassian, Figma).
+- **Pluggable Remote Sandbox Backends:** Support for remote cloud sandboxes (Daytona, Modal, E2B) for Kubernetes and non-KVM cloud deployments.
+- **Multi-Node Scaling:** External message broker and SignalR backplane support beyond single-instance `DurabilityMode.Solo`.

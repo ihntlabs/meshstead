@@ -12,7 +12,7 @@ namespace Meshstead.Tools;
 /// </summary>
 public sealed class BackgroundProcessEgressTracker(
     ISandboxClient sandbox,
-    NetworkUseStore networkUses,
+    NetworkUseStore? networkUses = null,
     TimeProvider? time = null,
     ILogger<BackgroundProcessEgressTracker>? logger = null) : IHostedService, IAsyncDisposable
 {
@@ -51,7 +51,7 @@ public sealed class BackgroundProcessEgressTracker(
             return;
 
         entry.Window.Dispose();
-        if (!entry.Window.Record.IsEmpty)
+        if (!entry.Window.Record.IsEmpty && networkUses is not null)
         {
             try
             {

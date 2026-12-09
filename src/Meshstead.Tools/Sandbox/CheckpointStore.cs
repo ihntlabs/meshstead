@@ -172,7 +172,13 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// earlier change whose own answer never came back, and restoring it would leave that change in place. Anything else is
     /// None. True when this was the last call under way of a turn whose end was already seen: its files are to be measured now.
     /// </summary>
-    public async Task<bool> NoteCallEndedAsync(Guid turn, string callId, CheckpointState? state, bool firstChange, CancellationToken ct)
+    public async Task<bool> NoteCallEndedAsync(
+        Guid turn,
+        string callId,
+        CheckpointState? state,
+        bool firstChange,
+        CancellationToken ct,
+        Func<IDocumentSession, Task>? beforeSaveWhenSettling = null)
     {
         var made = state is CheckpointState.Created or CheckpointState.CreatedWhileBusy && firstChange;
         var point = state switch
@@ -190,10 +196,13 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
                 record.UndoPoint = point;
             record.Running.Remove(callId);
             session.Update(record);
+            var shouldSettle = record.Running.Count == 0 && record.EndedAt is not null && record.Changes == FileChanges.Unmeasured;
+            if (shouldSettle && beforeSaveWhenSettling is not null)
+                await beforeSaveWhenSettling(session);
             try
             {
                 await session.SaveChangesAsync(ct);
-                return record.Running.Count == 0 && record.EndedAt is not null && record.Changes == FileChanges.Unmeasured;
+                return shouldSettle;
             }
             catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
             {
@@ -350,6 +359,34 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         await using var session = store.LightweightSession();
         session.DeleteWhere<TurnBaseline>(b => b.CreatedAt <= cutoff);
         await session.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Recent checkpoints across <paramref name="roomIds"/> in <paramref name="orgId"/> that <paramref name="viewer"/>
+    /// may see, newest last change first.
+    /// </summary>
+    public async Task<IReadOnlyList<WorkspaceCheckpoint>> VisibleRoomWorkspacesAsync(
+        Guid orgId,
+        IReadOnlyCollection<Guid> roomIds,
+        PersonId viewer,
+        CancellationToken ct,
+        int limit = 200)
+    {
+        if (roomIds.Count == 0) return [];
+        var roomIdArray = roomIds as Guid[] ?? roomIds.ToArray();
+        await using var query = store.QuerySession();
+        var recent = await query.Query<WorkspaceCheckpoint>()
+            .Where(c => c.OrgId == orgId && c.RoomId.IsOneOf(roomIdArray))
+            .OrderByDescending(c => c.LastChangedAt)
+            .ThenByDescending(c => c.CreatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+        if (recent.Count == 0) return [];
+
+        var org = await snapshots.GetAsync(new OrgId(orgId), ct);
+        return recent
+            .Where(c => CheckpointAuthority.CanSee(viewer, c, org))
+            .ToList();
     }
 
     /// <summary>

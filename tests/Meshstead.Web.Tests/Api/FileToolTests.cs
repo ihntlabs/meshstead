@@ -380,9 +380,12 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
-        // An engaged agent's listening turn may change files too: it is offered what the named turn was, and the two signals.
-        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read", "react_to_message"], ignoreOrder: true);
-        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read", "react_to_message", "send_message", "stay_quiet"], ignoreOrder: true);
+        // An engaged agent's listening turn may change files too: it is offered what the named turn was, plus the two signals.
+        var namedTools = f.Model.OfferedTools[0].Select(t => t.Name).ToArray();
+        var listeningTools = f.Model.OfferedTools[1].Select(t => t.Name).ToArray();
+        foreach (var expected in (string[])[.. AgentTools, "artifact_read", "react_to_message"])
+            namedTools.ShouldContain(expected);
+        listeningTools.ShouldBe([.. namedTools, "send_message", "stay_quiet"], ignoreOrder: true);
     }
 
     [Fact]

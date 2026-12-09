@@ -6,13 +6,7 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { FieldDescription, FieldLegend, FieldSet } from '@/shared/ui/field'
 
-const props = defineProps<{
-  modelValue: string[]
-}>()
-
-const emit = defineEmits<{
-  'update:modelValue': [value: string[]]
-}>()
+const modelValue = defineModel<string[]>({ required: true })
 
 const collectionsQuery = useQuery({
   queryKey: keys.knowledge.collections(),
@@ -21,11 +15,11 @@ const collectionsQuery = useQuery({
 const collections = computed(() => collectionsQuery.data.value ?? [])
 
 function toggleCollection(id: string) {
-  const next = [...props.modelValue]
+  const next = [...modelValue.value]
   const idx = next.indexOf(id)
   if (idx >= 0) next.splice(idx, 1)
   else next.push(id)
-  emit('update:modelValue', next)
+  modelValue.value = next
 }
 </script>
 

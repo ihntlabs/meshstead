@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { Bot, Hash, Search, Settings, User } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { cn } from '@/shared/lib/utils'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { useQuickJump } from './useQuickJump'
 
 type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Settings'
 
@@ -24,11 +26,11 @@ const router = useRouter()
 const chat = useChat()
 const session = useSession()
 
-const open = ref(false)
+const { open } = useQuickJump()
 const query = ref('')
 const activeIndex = ref(0)
 const navigating = ref(false)
-const inputWrapper = ref<HTMLElement | null>(null)
+const inputWrapper = useTemplateRef<HTMLElement>('inputWrapper')
 
 const isAdmin = computed(() => session.me?.role === 'Admin')
 
@@ -198,25 +200,11 @@ function onInputKeydown(e: KeyboardEvent) {
   }
 }
 
-function onGlobalKeydown(e: KeyboardEvent) {
+useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     open.value = !open.value
   }
-}
-
-function onOpenEvent() {
-  open.value = true
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', onGlobalKeydown)
-  window.addEventListener('meshstead:open-quick-jump', onOpenEvent)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onGlobalKeydown)
-  window.removeEventListener('meshstead:open-quick-jump', onOpenEvent)
 })
 </script>
 

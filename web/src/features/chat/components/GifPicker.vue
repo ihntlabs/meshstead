@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Search, X } from '@lucide/vue'
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { useInfiniteQuery } from '@tanstack/vue-query'
+import { refDebounced } from '@vueuse/core'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { getTrendingGifs, searchGifs } from '../api'
@@ -12,48 +14,30 @@ const emit = defineEmits<{
 }>()
 
 const query = ref('')
-const items = ref<GifItem[]>([])
-const page = ref(1)
-const hasNext = ref(false)
-const loading = ref(false)
-const error = ref<string | null>(null)
-const pickerEl = ref<HTMLElement | null>(null)
+const debouncedQuery = refDebounced(query, 250)
+const trimmedQuery = computed(() => debouncedQuery.value.trim())
+const pickerEl = useTemplateRef<HTMLElement>('pickerEl')
 
-let debounceTimer: ReturnType<typeof setTimeout> | null = null
-let requestSeq = 0
-
-async function fetchGifs(targetPage: number, append: boolean) {
-  const seq = ++requestSeq
-  loading.value = true
-  error.value = null
-  try {
-    const trimmed = query.value.trim()
-    const res = trimmed
-      ? await searchGifs(trimmed, targetPage, 24)
-      : await getTrendingGifs(targetPage, 24)
-    if (seq !== requestSeq) return
-    items.value = append ? [...items.value, ...res.items] : res.items
-    page.value = res.page
-    hasNext.value = res.hasNext
-  } catch {
-    if (seq !== requestSeq) return
-    error.value = 'Could not load GIFs right now.'
-  } finally {
-    if (seq === requestSeq) loading.value = false
-  }
-}
-
-watch(query, () => {
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => {
-    void fetchGifs(1, false)
-  }, 250)
+const gifsQuery = useInfiniteQuery({
+  queryKey: computed(() => ['gifs', 'picker', trimmedQuery.value] as const),
+  queryFn: ({ pageParam }) =>
+    trimmedQuery.value
+      ? searchGifs(trimmedQuery.value, pageParam, 24)
+      : getTrendingGifs(pageParam, 24),
+  initialPageParam: 1,
+  getNextPageParam: (lastPage) => (lastPage.hasNext ? lastPage.page + 1 : undefined),
 })
 
+const items = computed(() => gifsQuery.data.value?.pages.flatMap((p) => p.items) ?? [])
+const hasNext = computed(() => Boolean(gifsQuery.hasNextPage.value))
+const loading = computed(() => gifsQuery.isPending.value || gifsQuery.isFetchingNextPage.value)
+const error = computed(() => (gifsQuery.isError.value ? 'Could not load GIFs right now.' : null))
+
 onMounted(async () => {
-  void fetchGifs(1, false)
   await nextTick()
-  pickerEl.value?.querySelector('input')?.focus()
+  if (typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(pointer: fine)').matches) {
+    pickerEl.value?.querySelector('input')?.focus()
+  }
 })
 </script>
 
@@ -115,7 +99,7 @@ onMounted(async () => {
         </button>
       </div>
       <div v-if="hasNext && !loading" class="mt-2 flex justify-center">
-        <Button type="button" variant="outline" size="sm" @click="fetchGifs(page + 1, true)">
+        <Button type="button" variant="outline" size="sm" @click="gifsQuery.fetchNextPage()">
           Load more
         </Button>
       </div>

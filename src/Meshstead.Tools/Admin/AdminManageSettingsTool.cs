@@ -243,22 +243,43 @@ public sealed partial class AdminManageSettingsTool : ITool
             case "reembed_knowledge":
             {
                 var knowledge = services.GetRequiredService<KnowledgeStore>();
-                var bus = services.GetRequiredService<IMessageBus>();
                 var collections = p.Reembed!.Collection is { } single
                     ? [single]
                     : await knowledge.ListAllCollectionsInOrgAsync(ctx.Org.Value, ct);
 
+                var messages = new List<EmbedKnowledgeDocument>();
                 var collectionsQueued = 0;
-                var documentsQueued = 0;
                 foreach (var col in collections)
                 {
                     var manifest = await knowledge.ListDocumentManifestAsync(ctx.Org.Value, col.Id, ct);
                     if (manifest.Count == 0) continue;
                     collectionsQueued++;
                     foreach (var (docId, _, contentHash) in manifest)
+                        messages.Add(new EmbedKnowledgeDocument(ctx.Org.Value, col.Id, docId, contentHash));
+                }
+
+                if (messages.Count > 0)
+                {
+                    var outboxEnrolled = false;
+                    if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
                     {
-                        await bus.PublishAsync(new EmbedKnowledgeDocument(ctx.Org.Value, col.Id, docId, contentHash));
-                        documentsQueued++;
+                        await using var outboxScope = scopeFactory.CreateAsyncScope();
+                        if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+                        {
+                            await using var session = db.LightweightSession();
+                            outbox.Enroll(session);
+                            foreach (var msg in messages)
+                                await outbox.PublishAsync(msg);
+                            await session.SaveChangesAsync(ct);
+                            outboxEnrolled = true;
+                        }
+                    }
+
+                    if (!outboxEnrolled)
+                    {
+                        var bus = services.GetRequiredService<IMessageBus>();
+                        foreach (var msg in messages)
+                            await bus.PublishAsync(msg);
                     }
                 }
 
@@ -266,7 +287,7 @@ public sealed partial class AdminManageSettingsTool : ITool
                 {
                     target = "reembed_knowledge",
                     collections_queued = collectionsQueued,
-                    documents_queued = documentsQueued,
+                    documents_queued = messages.Count,
                 }, AdminToolHelpers.JsonOptions), vis);
             }
             case "external_memory":
@@ -336,7 +357,8 @@ public sealed partial class AdminManageSettingsTool : ITool
                 }
                 else
                 {
-                    col = (await session.LoadAsync<KnowledgeCollection>(kc.Existing!.Id, ct))!;
+                    var knowledge = services.GetRequiredService<KnowledgeStore>();
+                    col = (await knowledge.GetCollectionAsync(ctx.Org.Value, kc.Existing!.Id, ct))!;
                     if (kc.Name is not null) col.Name = kc.Name;
                     if (kc.HasDescription) col.Description = kc.Description ?? "";
                     if (kc.ScopeKind is { } sk) col.ScopeKind = sk;

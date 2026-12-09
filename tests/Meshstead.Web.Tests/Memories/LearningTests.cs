@@ -120,7 +120,7 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
 
         f.Model.CreatedFor.Skip(created).ShouldBe([("fake", backup)]);
         await using var q = f.Query();
-        (await q.Query<ProviderCallRecord>().Where(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning").ToListAsync())
+        (await q.Query<BackgroundProviderCallRecord>().Where(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning").ToListAsync())
             .ShouldHaveSingleItem().Model.ShouldBe(backup);
     }
 
@@ -358,7 +358,7 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
         async Task<int> LearnerRunsAsync()
         {
             await using var q = f.Query();
-            return await q.Query<ProviderCallRecord>().CountAsync(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning");
+            return await q.Query<BackgroundProviderCallRecord>().CountAsync(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning");
         }
         async Task DeliverDueAsync()
         {

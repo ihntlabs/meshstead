@@ -37,22 +37,12 @@ public static class KnowledgeUploadEndpoint
         return (problem, col);
     }
 
-    [RequestSizeLimit(MaxTotalBytes + 1024 * 1024)]
-    [RequestFormLimits(MultipartBodyLengthLimit = MaxTotalBytes + 1024 * 1024)]
-    [WolverinePost("/api/knowledge/collections/{id}/upload")]
-    public static async Task<IResult> Post(
-        Guid id,
+    public static async Task<(ProblemDetails, IFormCollection?)> ValidateAsync(
         HttpRequest request,
-        [NotBody] KnowledgeCollection col,
-        [NotBody] Person caller,
-        IDocumentSession session,
-        KnowledgeStore knowledge,
-        IMessageBus bus,
-        TimeProvider clock,
         CancellationToken ct)
     {
         if (!request.HasFormContentType)
-            return TypedResults.Problem(Refusals.BadRequest("Multipart form-data is required."));
+            return (Refusals.BadRequest("Multipart form-data is required."), null);
 
         IFormCollection form;
         try
@@ -61,11 +51,28 @@ public static class KnowledgeUploadEndpoint
         }
         catch (InvalidDataException)
         {
-            return TypedResults.Problem(Refusals.BadRequest("Invalid multipart upload payload."));
+            return (Refusals.BadRequest("Invalid multipart upload payload."), null);
         }
 
         if (form.Files.Count == 0)
-            return TypedResults.Problem(Refusals.BadRequest("Select at least one file to upload."));
+            return (Refusals.BadRequest("Select at least one file to upload."), null);
+
+        return (WolverineContinue.NoProblems, form);
+    }
+
+    [RequestSizeLimit(MaxTotalBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxTotalBytes + 1024 * 1024)]
+    [WolverinePost("/api/knowledge/collections/{id}/upload")]
+    public static async Task<(KnowledgeUploadResult, OutgoingMessages)> Post(
+        Guid id,
+        [NotBody] IFormCollection form,
+        [NotBody] KnowledgeCollection col,
+        [NotBody] Person caller,
+        IDocumentSession session,
+        KnowledgeStore knowledge,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
 
         var now = clock.GetUtcNow();
         var uploadedDocs = new List<KnowledgeDocument>();
@@ -211,21 +218,23 @@ public static class KnowledgeUploadEndpoint
             }
         }
 
+        var outgoing = new OutgoingMessages();
         if (uploadedDocs.Count > 0)
         {
-            await session.SaveChangesAsync(ct);
-            await knowledge.RecalculateCollectionStatsAsync(session, caller.OrgId, col.Id, now, ct);
-            await session.SaveChangesAsync(ct);
+            await knowledge.RecalculateCollectionStatsAsync(
+                session, caller.OrgId, col.Id, uploadedDocs, new HashSet<Guid>(), now, ct);
 
             foreach (var doc in uploadedDocs)
-                await bus.PublishAsync(new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash));
+                outgoing.Add(new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash));
         }
 
-        return TypedResults.Ok(new KnowledgeUploadResult(
-            Uploaded: uploadedDocs.Count,
-            Skipped: skipped,
-            Errors: errors,
-            Documents: [.. uploadedDocs.Select(KnowledgeDocumentSummaryView.From)]));
+        return (
+            new KnowledgeUploadResult(
+                Uploaded: uploadedDocs.Count,
+                Skipped: skipped,
+                Errors: errors,
+                Documents: [.. uploadedDocs.Select(KnowledgeDocumentSummaryView.From)]),
+            outgoing);
     }
 
     private static async Task<KnowledgeDocument?> IngestFileAsync(

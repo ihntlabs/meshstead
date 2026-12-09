@@ -275,7 +275,7 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         (stored.Outcome, stored.Changes).ShouldBe((SkillReview.Done, 1));
         await using (var q = f.Query())
         {
-            var calls = await q.Query<ProviderCallRecord>().Where(c => c.Purpose == "skill review").ToListAsync();
+            var calls = await q.Query<BackgroundProviderCallRecord>().Where(c => c.Purpose == "skill review").ToListAsync();
             calls.Count.ShouldBe(3, "its tokens are counted");
             calls.ShouldAllBe(c => c.ThreadId == thread && c.Agent == SkillWorld.Agent);
         }

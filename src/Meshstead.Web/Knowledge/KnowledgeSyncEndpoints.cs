@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Knowledge;
 
@@ -186,14 +187,12 @@ public static class PutKnowledgeSourceEndpoint
     }
 
     [WolverinePut("/api/knowledge/collections/{id}/source")]
-    public static async Task<UpdateKnowledgeSourceResponse> Put(
+    public static (UpdateKnowledgeSourceResponse, IStorageAction<KnowledgeCollection>) Put(
         Guid id,
         UpdateKnowledgeSourceRequest input,
         [NotBody] Plan plan,
-        IDocumentSession session,
         ISecretProtector protector,
-        TimeProvider clock,
-        CancellationToken ct)
+        TimeProvider clock)
     {
         var col = plan.Collection;
         col.Source.Kind = plan.Kind;
@@ -228,10 +227,9 @@ public static class PutKnowledgeSourceEndpoint
         }
 
         col.UpdatedAt = clock.GetUtcNow();
-        KnowledgeStore.StoreCollection(session, col);
-        await session.SaveChangesAsync(ct);
-
-        return new UpdateKnowledgeSourceResponse(KnowledgeSourceView.From(col.Source), newWebhookSecret);
+        return (
+            new UpdateKnowledgeSourceResponse(KnowledgeSourceView.From(col.Source), newWebhookSecret),
+            Storage.Store(col));
     }
 }
 

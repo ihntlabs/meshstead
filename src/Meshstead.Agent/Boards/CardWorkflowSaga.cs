@@ -21,14 +21,13 @@ namespace Meshstead.Agent.Boards;
 /// </summary>
 public sealed class CardWorkflowSaga : Saga
 {
-    private static readonly TimeSpan ConcurrencyRetryDelay = TimeSpan.FromSeconds(15);
-
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
     public Guid BoardId { get; set; }
     public Guid RoomId { get; set; }
     public Guid? LinkedThreadId { get; set; }
     public Guid? ActiveTurnId { get; set; }
+    public Guid? PendingRetryAttemptId { get; set; }
     public string? CurrentAgentId { get; set; }
     public Guid TriggerPersonId { get; set; }
     public int HandoffCount { get; set; }
@@ -51,13 +50,12 @@ public sealed class CardWorkflowSaga : Saga
             StartedAt = clock.GetUtcNow();
         }
 
+        PendingRetryAttemptId = null;
         var cascade = await ExecuteDispatchAsync(this, cmd, session, clock, ct);
-        if (isNew && ActiveTurnId is null && !IsCompleted())
+        if (isNew && ActiveTurnId is null && PendingRetryAttemptId is null && !IsCompleted())
         {
-            // Deferred (e.g. concurrency cap) or not eligible; if not queued/running, don't persist an empty saga.
-            var card = await session.LoadAsync<WorkCard>(cmd.CardId, ct);
-            if (card is not { DispatchStatus: CardDispatchStatus.Queued or CardDispatchStatus.Running })
-                MarkCompleted();
+            // Not eligible and no retry scheduled: don't persist an empty saga.
+            MarkCompleted();
         }
         return cascade;
     }
@@ -138,7 +136,14 @@ public sealed class CardWorkflowSaga : Saga
 
         if (existingThread)
         {
-            session.Events.Append(threadId, posted, queued);
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+            if (stream.Aggregate is not { Closed: false })
+            {
+                if (isNew && ActiveTurnId is null && PendingRetryAttemptId is null)
+                    MarkCompleted();
+                return cascade;
+            }
+            stream.AppendMany(posted, queued);
         }
         else
         {
@@ -226,12 +231,31 @@ public sealed class CardWorkflowSaga : Saga
         CancellationToken ct)
     {
         var cascade = new OutgoingMessages();
-        Id = msg.CardId;
+        var isNew = Id == Guid.Empty;
+        if (isNew)
+        {
+            Id = msg.CardId;
+            StartedAt = clock.GetUtcNow();
+        }
+
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is null)
         {
             MarkCompleted();
             return cascade;
+        }
+
+        if (isNew)
+        {
+            OrgId = card.OrgId;
+            BoardId = card.BoardId;
+            RoomId = card.LinkedRoomId ?? Guid.Empty;
+            LinkedThreadId ??= card.LinkedThreadId;
+            if (Guid.TryParse(card.CreatedById, out var creatorId))
+                TriggerPersonId = creatorId;
+            else if (await session.LoadAsync<WorkBoard>(card.BoardId, ct) is { } board
+                     && Guid.TryParse(board.CreatedById, out var boardCreatorId))
+                TriggerPersonId = boardCreatorId;
         }
 
         var now = clock.GetUtcNow();
@@ -281,6 +305,7 @@ public sealed class CardWorkflowSaga : Saga
     public async Task<OutgoingMessages> HandleAsync(
         CardTurnEnded msg,
         IDocumentSession session,
+        ThreadActivityReader activityReader,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -346,7 +371,7 @@ public sealed class CardWorkflowSaga : Saga
             return cascade;
         }
 
-        var activeSubagents = await new ThreadActivityReader(session).CountActiveForCardAsync(Id, ct);
+        var activeSubagents = await activityReader.CountActiveForCardAsync(Id, ct);
         if (activeSubagents > 0)
         {
             WaitingForSubagents = true;
@@ -431,6 +456,7 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         ActiveTurnId = null;
+        PendingRetryAttemptId = null;
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is not null)
         {
@@ -457,6 +483,7 @@ public sealed class CardWorkflowSaga : Saga
             return cascade;
 
         ActiveTurnId = null;
+        PendingRetryAttemptId = null;
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is not null)
         {
@@ -470,12 +497,28 @@ public sealed class CardWorkflowSaga : Saga
         return cascade;
     }
 
+    public Task<OutgoingMessages> HandleAsync(
+        CardDispatchRetryTimeout msg,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (PendingRetryAttemptId != msg.AttemptId)
+            return Task.FromResult(new OutgoingMessages());
+
+        PendingRetryAttemptId = null;
+        return ExecuteDispatchAsync(
+            this,
+            new DispatchCard(msg.CardId, msg.BoardId, msg.TriggerPersonId, msg.Manual),
+            session,
+            clock,
+            ct);
+    }
+
     public static void NotFound(CardTurnParked msg) { }
     public static void NotFound(CardTurnEnded msg) { }
     public static void NotFound(CardManuallyMoved msg) { }
-    public static void NotFound(CardStallTimeout msg) { }
     public static void NotFound(CardSubagentCompleted msg) { }
-    public static void NotFound(CardAgentMentionQueued msg) { }
 
     private static async Task<OutgoingMessages> ExecuteDispatchAsync(
         CardWorkflowSaga saga,
@@ -546,18 +589,30 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         // Board-wide concurrency gate: requeue with short delay when at capacity.
+        // Note: per-card partitioning serializes one card's saga, but two different cards dispatching
+        // simultaneously can still race on this soft count and exceed MaxConcurrentDispatches by the concurrent batch.
         var runningCount = await session.Query<WorkCard>()
             .CountAsync(c => c.BoardId == board.Id
                 && c.DispatchStatus == CardDispatchStatus.Running
                 && c.Id != card.Id, ct);
         if (runningCount >= Math.Max(1, board.MaxConcurrentDispatches))
         {
+            var retryTriggerPersonId = cmd.TriggerPersonId != Guid.Empty
+                ? cmd.TriggerPersonId
+                : (saga.TriggerPersonId != Guid.Empty
+                    ? saga.TriggerPersonId
+                    : (Guid.TryParse(board.CreatedById, out var retryCreatorId) ? retryCreatorId : Guid.Empty));
+            var attemptId = Guid.NewGuid();
+            saga.OrgId = board.OrgId;
+            saga.BoardId = board.Id;
+            saga.TriggerPersonId = retryTriggerPersonId;
+            saga.PendingRetryAttemptId = attemptId;
             card.DispatchStatus = CardDispatchStatus.Queued;
             card.LastDispatchSummary = $"Queued (board concurrency {runningCount}/{board.MaxConcurrentDispatches}).";
             card.UpdatedAt = now;
             session.Store(card);
             cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
-            cascade.Add(cmd.DelayedFor(ConcurrencyRetryDelay));
+            cascade.Add(new CardDispatchRetryTimeout(card.Id, board.Id, retryTriggerPersonId, cmd.Manual, attemptId));
             return cascade;
         }
 
@@ -626,7 +681,18 @@ public sealed class CardWorkflowSaga : Saga
 
         if (existingThread)
         {
-            session.Events.Append(threadId, posted, queued);
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+            if (stream.Aggregate is not { Closed: false })
+            {
+                card.DispatchStatus = CardDispatchStatus.Failed;
+                card.LastDispatchSummary = "Linked conversation thread is closed.";
+                card.UpdatedAt = now;
+                session.Store(card);
+                saga.MarkCompleted();
+                cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+                return cascade;
+            }
+            stream.AppendMany(posted, queued);
         }
         else
         {
@@ -736,7 +802,7 @@ public sealed class CardWorkflowSaga : Saga
     {
         if (card.LinkedThreadId is { } existingId)
         {
-            var existing = await session.Events.AggregateStreamAsync<ConversationThread>(existingId, token: ct);
+            var existing = await session.LoadAsync<ConversationThread>(existingId, ct);
             if (existing is { Closed: false } && existing.RoomId == room.Id)
                 return (existingId, true);
         }

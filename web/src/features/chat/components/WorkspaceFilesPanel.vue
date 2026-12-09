@@ -8,6 +8,7 @@ import { clockTime } from '@/shared/lib/time'
 import { Button } from '@/shared/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
+import { usePreviewConfigQuery } from '../composables/useChatConfig'
 import { useChat } from '../store'
 import type { PreviewTarget, ThreadWorkspace, WorkspaceFolder, WorkspacePorts } from '../types'
 import WorkspaceFilesPanelBody from './WorkspaceFilesPanelBody.vue'
@@ -27,6 +28,8 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ close: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 
 const chat = useChat()
+const previewConfigQuery = usePreviewConfigQuery()
+const previewEnabled = computed(() => previewConfigQuery.data.value?.enabled ?? false)
 
 const workspaces = shallowRef<ThreadWorkspace[] | null>(null)
 const workspacesFailed = shallowRef(false)
@@ -97,7 +100,7 @@ async function loadWorkspaces() {
       selectedRef.value = moved.ref
       for (const path of Object.keys(folders.value)) void loadFolder(path)
       if (openFile.value) void loadFile(openFile.value)
-      if (chat.previewConfig.enabled) void loadPorts()
+      if (previewEnabled.value) void loadPorts()
     } else if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
       // The newest read no longer names this workspace: the selection cannot stand, so the panel falls back to the list.
       generation++
@@ -106,7 +109,7 @@ async function loadWorkspaces() {
       // Fresh badges for the folder the reader is looking at, and fresh text for the open file; the paths are kept.
       for (const path of Object.keys(folders.value)) void loadFolder(path)
       if (openFile.value) void loadFile(openFile.value)
-      if (chat.previewConfig.enabled) void loadPorts()
+      if (previewEnabled.value) void loadPorts()
     }
   } catch {
     if (gen !== generation || props.threadId !== threadId) return
@@ -156,7 +159,7 @@ async function loadFile(path: string) {
 }
 
 async function loadPorts() {
-  if (!chat.previewConfig.enabled) return
+  if (!previewEnabled.value) return
   const ref = selectedRef.value
   if (!ref) return
   const gen = generation
@@ -208,7 +211,7 @@ function pick(ref: string) {
   ports.value = null
   portsFailed.value = false
   void loadFolder('.')
-  if (chat.previewConfig.enabled) void loadPorts()
+  if (previewEnabled.value) void loadPorts()
 }
 
 /** A directory row opens its folder on demand and folds it away when open; a file row opens the preview. */
@@ -291,7 +294,7 @@ const fileUrl = (path: string) =>
         :file-view="fileView"
         :file-failed="fileFailed"
         :file-url="fileUrl"
-        :preview-enabled="chat.previewConfig.enabled"
+        :preview-enabled="previewEnabled"
         :ports="ports"
         :ports-failed="portsFailed"
         :stopping-preview="stoppingPreview"
@@ -325,7 +328,7 @@ const fileUrl = (path: string) =>
           :file-view="fileView"
           :file-failed="fileFailed"
           :file-url="fileUrl"
-          :preview-enabled="chat.previewConfig.enabled"
+          :preview-enabled="previewEnabled"
           :ports="ports"
           :ports-failed="portsFailed"
           :stopping-preview="stoppingPreview"

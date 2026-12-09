@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Download, ExternalLink, Maximize2, Minus, Plus, X } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog'
 
@@ -27,7 +27,7 @@ const heading = computed(() => props.title ?? (props.alt || 'Image'))
 const description = computed(() => props.label ?? (host.value ? `From ${host.value}` : 'From this message'))
 watch(open, (o) => o && (level.value = 0))
 
-const scroller = ref<HTMLElement | null>(null)
+const scroller = useTemplateRef<HTMLElement>('scroller')
 let drag: { x: number; y: number; left: number; top: number } | null = null
 function onPointerDown(e: PointerEvent) {
   if (e.pointerType !== 'mouse' || level.value === 0 || !scroller.value) return
@@ -84,7 +84,7 @@ function toggleZoom() {
           draggable="false"
           :class="[
             level === 0 ? 'max-h-full max-w-full cursor-zoom-in object-contain' : 'max-w-none cursor-zoom-out',
-            src.startsWith('blob:') ? 'bg-white' : '',
+            src.startsWith('blob:') ? 'bg-canvas' : '',
           ]"
           :style="level === 0 ? undefined : { width: `${zoom * 100}%` }"
           @click="toggleZoom"

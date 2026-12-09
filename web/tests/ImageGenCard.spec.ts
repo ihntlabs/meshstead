@@ -50,7 +50,7 @@ const chatGptDefaultView = {
 }
 
 async function settle() {
-  for (let i = 0; i < 4; i++) await flush()
+  await flush()
 }
 
 async function mountCard(initialView: Record<string, unknown>, routes: Parameters<typeof stubApi>[0] = {}) {

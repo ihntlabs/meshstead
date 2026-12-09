@@ -5,7 +5,7 @@ import Conversation from '@/features/chat/components/Conversation.vue'
 import VaultRequestCard from '@/features/chat/components/VaultRequestCard.vue'
 import { useChat } from '@/features/chat/store'
 import type { VaultRequest } from '@/features/chat/types'
-import { flush, stubApi } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -147,7 +147,7 @@ describe('VaultRequestCard', () => {
     chat.onVaultRequest(makeRequest())
     chat.onVaultRequest(makeRequest({ id: 'vr-2', serviceName: 'GitHub', fields: ['token'], secretName: 'GITHUB_TOKEN' }))
 
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     const cards = wrapper.findAll('[data-vault-card]')
     expect(cards.length).toBe(2)
 

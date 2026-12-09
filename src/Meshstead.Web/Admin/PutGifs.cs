@@ -7,30 +7,49 @@ using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record PutGifs(bool Enabled, string? ApiKey);
+public sealed record PutGifs(bool Enabled, string? ApiKey)
+{
+    /// <summary>Leaves the key out, so logging or diagnostics never print it.</summary>
+    public override string ToString() => $"{nameof(PutGifs)} {{ Enabled = {Enabled} }}";
+}
 
 public static class PutGifsEndpoint
 {
     public const string KeyRequiredTitle = "A KLIPY app key is required to enable GIFs.";
     public const string KeyTooShortTitle = "The KLIPY app key looks too short.";
 
-    [Authorize(Policy = Policies.Admin)]
-    [WolverinePut("/api/admin/gifs")]
-    public static async Task<IResult> Put(PutGifs cmd, [NotBody] Person caller, IDocumentSession session,
-        ISecretProtector protector, TimeProvider clock, CancellationToken ct)
+    public static Task<GifSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.LoadAsync<GifSetting>(caller.OrgId, ct);
+
+    public static ProblemDetails Validate(PutGifs cmd, [NotBody] GifSetting? existing)
     {
-        var existing = await session.LoadAsync<GifSetting>(caller.OrgId, ct);
         var trimmedKey = cmd.ApiKey?.Trim();
         var hasNewKey = !string.IsNullOrEmpty(trimmedKey);
 
         if (hasNewKey && trimmedKey!.Length < SecretForms.MinLength)
-            return TypedResults.Problem(Refusals.BadRequest(KeyTooShortTitle));
+            return Refusals.BadRequest(KeyTooShortTitle);
 
         if (cmd.Enabled && !hasNewKey && existing?.HasKey != true)
-            return TypedResults.Problem(Refusals.BadRequest(KeyRequiredTitle));
+            return Refusals.BadRequest(KeyRequiredTitle);
+
+        return WolverineContinue.NoProblems;
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePut("/api/admin/gifs")]
+    public static (GifAdminView, IStorageAction<GifSetting>) Put(
+        PutGifs cmd,
+        [NotBody] GifSetting? existing,
+        [NotBody] Person caller,
+        ISecretProtector protector,
+        TimeProvider clock)
+    {
+        var trimmedKey = cmd.ApiKey?.Trim();
+        var hasNewKey = !string.IsNullOrEmpty(trimmedKey);
 
         var setting = existing ?? new GifSetting { Id = caller.OrgId };
         setting.Enabled = cmd.Enabled;
@@ -42,7 +61,6 @@ public static class PutGifsEndpoint
         setting.UpdatedAt = clock.GetUtcNow();
         setting.UpdatedBy = caller.Id;
 
-        session.Store(setting);
-        return TypedResults.Ok(new GifAdminView(setting.Enabled, setting.HasKey, setting.KeyLast4));
+        return (new GifAdminView(setting.Enabled, setting.HasKey, setting.KeyLast4), Storage.Store(setting));
     }
 }

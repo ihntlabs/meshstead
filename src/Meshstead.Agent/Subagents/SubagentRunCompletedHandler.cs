@@ -50,19 +50,27 @@ public static class SubagentRunCompletedHandler
             return new LoadedSubagentCompletion(run, ParentRun: parent);
         }
 
-        var room = await session.LoadAsync<Room>(run.RoomId, ct);
+        var batch = session.CreateBatchQuery();
+        var roomRead = batch.Load<Room>(run.RoomId);
+        var parentAgentRead = batch.Load<AgentDefinition>(run.ParentAgentId);
+        var targetAgentRead = run.TargetAgentId == run.ParentAgentId
+            ? null
+            : batch.Load<AgentDefinition>(run.TargetAgentId);
+        await batch.Execute(ct);
+
+        var room = await roomRead;
         if (room is null || room.OrgId != run.OrgId || room.Archived || room.Gone)
             return null;
         if (!room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
             return null;
 
-        var parentAgent = await session.LoadAsync<AgentDefinition>(run.ParentAgentId, ct);
+        var parentAgent = await parentAgentRead;
         if (parentAgent is null || parentAgent.OrgId != run.OrgId)
             return null;
 
-        var targetAgent = run.TargetAgentId == run.ParentAgentId
+        var targetAgent = targetAgentRead is null
             ? parentAgent
-            : await session.LoadAsync<AgentDefinition>(run.TargetAgentId, ct);
+            : await targetAgentRead;
 
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(run.ParentThreadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)

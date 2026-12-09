@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Upload } from '@lucide/vue'
 import { useMutation } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
@@ -36,7 +36,7 @@ const agentId = ref('')
 const dragging = ref(false)
 const fileError = ref<string | null>(null)
 const preview = ref<MemoryImportPreview | null>(null)
-const fileInput = ref<HTMLInputElement | null>(null)
+const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 
 watch(
   () => props.open,

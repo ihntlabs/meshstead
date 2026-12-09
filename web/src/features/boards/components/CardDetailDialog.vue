@@ -42,6 +42,8 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const reversedAuditTrail = computed(() => (props.card ? [...props.card.auditTrail].reverse() : []))
+
 const canDispatch = computed(() => {
   const c = props.card
   if (!c) return false
@@ -405,7 +407,7 @@ function submitComment() {
           </div>
 
           <div v-else class="flex min-w-0 flex-col gap-1.5" data-audit-list>
-            <div v-for="entry in [...card.auditTrail].reverse()" :key="entry.id" class="flex min-w-0 items-baseline justify-between gap-3 rounded-lg border px-3 py-2 text-xs">
+            <div v-for="entry in reversedAuditTrail" :key="entry.id" class="flex min-w-0 items-baseline justify-between gap-3 rounded-lg border px-3 py-2 text-xs">
               <span class="min-w-0 break-words">
                 <span class="font-semibold">{{ entry.actorName }}</span>
                 <span class="text-muted-foreground"> · {{ entry.summary }}</span>

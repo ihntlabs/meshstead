@@ -113,7 +113,7 @@ function onSubmit() {
             v-if="vaultRequest.status === 'submitted'"
             data-vault-badge="submitted"
             variant="outline"
-            class="border-emerald-600/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
+            class="border-status-success/30 bg-status-success/15 text-status-success"
           >
             ✓ Submitted
           </Badge>
@@ -274,7 +274,7 @@ function onSubmit() {
       </Button>
     </div>
 
-    <p v-else-if="vaultRequest.status === 'submitted'" data-vault-outcome class="text-sm font-medium text-emerald-800 dark:text-emerald-200">
+    <p v-else-if="vaultRequest.status === 'submitted'" data-vault-outcome class="text-sm font-medium text-status-success">
       ✓ Submitted — encrypted in your vault as <code class="font-mono">{{ vaultRequest.secretName }}</code>.
     </p>
 

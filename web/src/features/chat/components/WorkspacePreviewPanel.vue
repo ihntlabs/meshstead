@@ -1,97 +1,32 @@
 <script setup lang="ts">
 import { ExternalLink, Globe, RefreshCw, Square, X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
+import { useResizablePanel } from '../composables/useResizablePanel'
 import type { PreviewTarget } from '../types'
-
-const STORAGE_KEY = 'meshstead.previewPanelWidth'
-const MIN_WIDTH = 320
-const DEFAULT_WIDTH = 544
-const MAX_RATIO = 0.75
-const KEYBOARD_STEP = 32
-
-function readSavedWidth(): number | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed >= MIN_WIDTH ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function writeSavedWidth(width: number | null) {
-  try {
-    if (width === null) window.localStorage.removeItem(STORAGE_KEY)
-    else window.localStorage.setItem(STORAGE_KEY, String(width))
-  } catch {
-    // Storage may be unavailable in restricted contexts.
-  }
-}
 
 const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null; stopping?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ close: []; openTab: [target: PreviewTarget]; stop: [] }>()
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
-const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
-const savedWidth = ref<number | null>(typeof window !== 'undefined' ? readSavedWidth() : null)
-const dragging = ref(false)
-let dragStartX = 0
-let dragStartWidth = DEFAULT_WIDTH
-
-const maxWidth = computed(() => Math.max(MIN_WIDTH, Math.floor(viewportWidth.value * MAX_RATIO)))
-const clampWidth = (w: number) => Math.min(maxWidth.value, Math.max(MIN_WIDTH, Math.round(w)))
-const clampedWidth = computed(() => (savedWidth.value === null ? null : clampWidth(savedWidth.value)))
-
-function currentWidth(): number {
-  if (clampedWidth.value !== null) return clampedWidth.value
-  const measured = asideRef.value?.getBoundingClientRect().width ?? 0
-  return measured > 0 ? clampWidth(measured) : clampWidth(DEFAULT_WIDTH)
-}
-
-function onResizeStart(e: PointerEvent) {
-  if (e.button !== 0 && e.pointerType === 'mouse') return
-  e.preventDefault()
-  ;(e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
-  dragStartX = e.clientX
-  dragStartWidth = currentWidth()
-  dragging.value = true
-  document.body.classList.add('select-none')
-}
-
-function onResizeMove(e: PointerEvent) {
-  if (!dragging.value) return
-  savedWidth.value = clampWidth(dragStartWidth + (dragStartX - e.clientX))
-}
-
-function onResizeEnd() {
-  if (!dragging.value) return
-  dragging.value = false
-  document.body.classList.remove('select-none')
-  if (clampedWidth.value !== null) writeSavedWidth(clampedWidth.value)
-}
-
-function resetWidth() {
-  savedWidth.value = null
-  writeSavedWidth(null)
-}
-
-function onResizeKeydown(e: KeyboardEvent) {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-  e.preventDefault()
-  const delta = e.key === 'ArrowLeft' ? KEYBOARD_STEP : -KEYBOARD_STEP
-  const next = clampWidth(currentWidth() + delta)
-  savedWidth.value = next
-  writeSavedWidth(next)
-}
-
-onUnmounted(() => {
-  document.body.classList.remove('select-none')
+const {
+  minWidth: MIN_WIDTH,
+  maxWidth,
+  clampedWidth,
+  dragging,
+  onResizeStart,
+  onResizeKeydown,
+  resetWidth,
+} = useResizablePanel({
+  storageKey: 'meshstead.previewPanelWidth',
+  minWidth: 320,
+  defaultWidth: 544,
+  maxRatio: 0.75,
+  panelRef: asideRef,
 })
 
 const url = shallowRef<string | null>(null)
@@ -146,12 +81,6 @@ function close() {
   emit('close')
 }
 
-useEventListener(window, 'resize', () => {
-  viewportWidth.value = window.innerWidth
-})
-useEventListener(window, 'pointermove', onResizeMove)
-useEventListener(window, 'pointerup', onResizeEnd)
-useEventListener(window, 'pointercancel', onResizeEnd)
 useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   if (e.key === 'Escape' && open.value && props.wide) close()
 })
@@ -222,7 +151,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
         title="Workspace live preview"
         referrerpolicy="no-referrer"
         data-preview-iframe
-        :class="['h-full w-full flex-1 border-0 bg-white', dragging && 'pointer-events-none']"
+        :class="['h-full w-full flex-1 border-0 bg-canvas', dragging && 'pointer-events-none']"
       />
     </div>
   </aside>
@@ -259,7 +188,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
           title="Workspace live preview"
           referrerpolicy="no-referrer"
           data-preview-iframe
-          class="h-full w-full flex-1 border-0 bg-white"
+          class="h-full w-full flex-1 border-0 bg-canvas"
         />
       </div>
     </SheetContent>

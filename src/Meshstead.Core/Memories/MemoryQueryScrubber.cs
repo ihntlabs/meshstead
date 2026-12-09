@@ -47,13 +47,19 @@ public static class MemoryQueryScrubber
         return line.Length == 0 ? null : line;
     }
 
-    public static async Task<(float[]? Vector, string? Key)> EmbedQueryAsync(string text, IEmbedder embedder,
+    public static Task<(float[]? Vector, string? Key)> EmbedQueryAsync(string text, IEmbedder embedder,
+        IEnumerable<IKnownSecrets> secrets, CancellationToken ct) =>
+        EmbedQueryAsync(Guid.Empty, text, embedder, secrets, ct);
+
+    public static async Task<(float[]? Vector, string? Key)> EmbedQueryAsync(Guid orgId, string text, IEmbedder embedder,
         IEnumerable<IKnownSecrets> secrets, CancellationToken ct)
     {
         var scrubbed = await ScrubAsync(text, secrets, ct);
         if (scrubbed is null) return (null, null);
 
-        var batch = await embedder.EmbedAsync([scrubbed], ct);
+        var batch = orgId == Guid.Empty
+            ? await embedder.EmbedAsync([scrubbed], ct)
+            : await embedder.EmbedAsync(orgId, [scrubbed], ct);
         return batch is { Vectors.Length: > 0 } ? (batch.Vectors[0], batch.Key) : (null, null);
     }
 }

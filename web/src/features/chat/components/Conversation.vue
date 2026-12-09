@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, Zap } from '@lucide/vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -9,12 +9,12 @@ import { useVoiceConversation } from '@/features/voice/useVoiceConversation'
 import { groupTimeline, interleaveRemembered } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
-import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
+import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChat } from '../store'
 import ApprovalCard from './ApprovalCard.vue'
 import BackgroundProcessPill from './BackgroundProcessPill.vue'
@@ -37,7 +37,12 @@ import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, VaultS
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
-const voiceStatus = computed(() => chat.voiceStatus)
+const voiceStatusQuery = useVoiceStatusQuery()
+const previewConfigQuery = usePreviewConfigQuery()
+const gifStatusQuery = useGifStatusQuery()
+const voiceStatus = computed(() => voiceStatusQuery.data.value)
+const previewEnabled = computed(() => previewConfigQuery.data.value?.enabled ?? false)
+const gifsEnabled = computed(() => gifStatusQuery.data.value?.enabled ?? false)
 const voiceCallEnabled = computed(() => Boolean(voiceStatus.value?.sttEnabled && voiceStatus.value?.ttsEnabled))
 const checkpointByMessageId = computed(() => {
   const byTurn = new Map<string, Checkpoint>()
@@ -54,10 +59,10 @@ const checkpointByMessageId = computed(() => {
   return map
 })
 const activeTypingTurns = computed(() =>
-  chat.timeline.filter((item): item is Extract<typeof item, { kind: 'typing' }> => item.kind === 'typing'),
+  chat.liveTimeline.filter((item): item is Extract<typeof item, { kind: 'typing' }> => item.kind === 'typing'),
 )
 const failedTurns = computed(() =>
-  chat.timeline.filter((item): item is Extract<typeof item, { kind: 'failed' }> => item.kind === 'failed'),
+  chat.liveTimeline.filter((item): item is Extract<typeof item, { kind: 'failed' }> => item.kind === 'failed'),
 )
 const voiceCall = useVoiceConversation({
   typing: activeTypingTurns,
@@ -75,7 +80,7 @@ const voiceCall = useVoiceConversation({
   },
   onError: (msg) => toast.error(msg),
 })
-const scroller = ref<HTMLElement | null>(null)
+const scroller = useTemplateRef<HTMLElement>('scroller')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 const draft = ref('')
 
@@ -118,6 +123,8 @@ const slashCommands = computed<SlashCommand[]>(() => {
   return cmds
 })
 
+const queryClient = useQueryClient()
+
 const remembered = useQuery(
   {
     queryKey: computed(() => keys.memories.remembered(chat.currentThreadId ?? '')),
@@ -135,7 +142,8 @@ const remembered = useQuery(
   queryClient,
 )
 
-const rows = computed(() => interleaveRemembered(groupTimeline(chat.timeline), remembered.data.value ?? []))
+const historicalRows = computed(() => interleaveRemembered(groupTimeline(chat.historicalTimeline), remembered.data.value ?? []))
+const liveRows = computed(() => groupTimeline(chat.liveTimeline))
 
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 
@@ -165,13 +173,18 @@ function steerTurn(agentId: string) {
   void composer.value?.focus()
 }
 
-function replyToAgentName(message: ChatMessage): string | undefined {
-  if (message.authorKind !== 'Agent') return undefined
-  const parent = message.inReplyTo ? chat.messages.find((m) => m.messageId === message.inReplyTo) : undefined
-  if (parent?.authorKind === 'Agent') return parent.authorName
-  if ((message.agentHop ?? 0) > 0) return ''
-  return undefined
-}
+const replyToAgentMap = computed(() => {
+  const byId = new Map<string, ChatMessage>()
+  for (const m of chat.messages) byId.set(m.messageId, m)
+  const map = new Map<string, string>()
+  for (const m of chat.messages) {
+    if (m.authorKind !== 'Agent') continue
+    const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
+    if (parent?.authorKind === 'Agent') map.set(m.messageId, parent.authorName)
+    else if ((m.agentHop ?? 0) > 0) map.set(m.messageId, '')
+  }
+  return map
+})
 
 const starters = computed(() => starterPrompts(chat.currentRoom))
 
@@ -314,7 +327,7 @@ async function onStopProcess(processId: string) {
 }
 
 watch(
-  () => [chat.timeline.length, chat.timeline.at(-1)?.kind === 'typing' ? (chat.timeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
+  () => [chat.historicalTimeline.length, chat.liveTimeline.length, chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
   async (_, old) => {
     const threadChanged = old && old[2] !== chat.currentThreadId
     const follow = threadChanged || nearBottom()
@@ -356,7 +369,7 @@ watch(
         </div>
         <template v-else>
           <EmptyConversation
-            v-if="!chat.timeline.length && chat.currentRoom"
+            v-if="!chat.historicalTimeline.length && !chat.liveTimeline.length && chat.currentRoom"
             :room-name="chat.currentRoom.name"
             :shared="chat.currentRoom.kind === 'Shared'"
             :direct="chat.currentRoom.kind === 'Direct'"
@@ -365,12 +378,18 @@ watch(
             :starters="starters"
             @pick="useStarter"
           />
-          <template v-for="row in rows" :key="row.key">
-            <div v-if="row.kind === 'day'" class="day-line" role="separator" @vue:mounted="arrive">
-              <time :datetime="row.iso">{{ row.label }}</time>
-            </div>
+          <div
+            v-for="row in historicalRows"
+            :key="row.key"
+            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId)] : [row]"
+            :class="row.kind === 'day' ? 'day-line' : row.kind === 'item' ? 'row' : undefined"
+            :role="row.kind === 'day' ? 'separator' : undefined"
+            :data-continues="row.kind === 'item' && row.continues ? '' : undefined"
+            @vue:mounted="row.kind !== 'remembered' ? arrive($event) : undefined"
+          >
+            <time v-if="row.kind === 'day'" :datetime="row.iso">{{ row.label }}</time>
             <RememberedLines v-else-if="row.kind === 'remembered'" :items="row.items" />
-            <div v-else class="row" :data-continues="row.continues ? '' : undefined" @vue:mounted="arrive">
+            <template v-else>
               <MessageView
                 v-if="row.item.kind === 'message'"
                 :message="row.item.message"
@@ -383,24 +402,13 @@ watch(
                 :my-person-id="session.me?.personId ?? null"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
-                :reply-to-agent-name="replyToAgentName(row.item.message)"
+                :reply-to-agent-name="replyToAgentMap.get(row.item.message.messageId)"
                 :author-presence="row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined"
                 :checkpoint="checkpointByMessageId.get(row.item.message.messageId)"
                 @share="(id) => (sharingMessageIds = [id])"
                 @edit="onEditMessage"
                 @delete="onDeleteMessage"
                 @toggle-reaction="onToggleReaction"
-              />
-              <ApprovalCard
-                v-else-if="row.item.kind === 'approval'"
-                :approval="row.item.approval"
-                :agent-name="chat.agentName(row.item.approval.agent)"
-                :busy="chat.isPending(row.item.approval)"
-                @approve="chat.approve(row.item.approval)"
-                @approve-turn="chat.approve(row.item.approval, 'turn')"
-                @approve-always="chat.approve(row.item.approval, 'always')"
-                @deny="chat.deny(row.item.approval)"
-                @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
               <VaultRequestCard
                 v-else-if="row.item.kind === 'vault'"
@@ -411,13 +419,35 @@ watch(
                 @submit="onVaultSubmit(row.item.vaultRequest.id, $event)"
                 @cancel="chat.cancelVaultRequest(row.item.vaultRequest.id)"
               />
+              <TurnFiles
+                v-else-if="row.item.kind === 'files'"
+                :thread-id="chat.currentThreadId ?? ''"
+                :parts="row.item.parts"
+                :preview-enabled="previewEnabled"
+                @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
+              />
+            </template>
+          </div>
+          <template v-for="row in liveRows" :key="row.key">
+            <div v-if="row.kind === 'item'" class="row" :data-continues="row.continues ? '' : undefined" @vue:mounted="arrive">
+              <ApprovalCard
+                v-if="row.item.kind === 'approval'"
+                :approval="row.item.approval"
+                :agent-name="chat.agentName(row.item.approval.agent)"
+                :busy="chat.isPending(row.item.approval)"
+                @approve="chat.approve(row.item.approval)"
+                @approve-turn="chat.approve(row.item.approval, 'turn')"
+                @approve-always="chat.approve(row.item.approval, 'always')"
+                @deny="chat.deny(row.item.approval)"
+                @send-away="sendAwayWithNotice(row.item.approval.agent)"
+              />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :steering="row.item.steering" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" @steer="steerTurn(row.item.agent)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
               <TurnFiles
                 v-else-if="row.item.kind === 'files'"
                 :thread-id="chat.currentThreadId ?? ''"
                 :parts="row.item.parts"
-                :preview-enabled="chat.previewConfig.enabled"
+                :preview-enabled="previewEnabled"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
               />
             </div>
@@ -471,7 +501,7 @@ watch(
           v-if="chat.activeThreadYolos.length"
           role="status"
           data-yolo-status
-          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning"
         >
           <span class="flex min-w-0 items-center gap-1.5">
             <Zap class="size-3.5 shrink-0" />
@@ -518,7 +548,7 @@ watch(
           :stt-kind="voiceStatus?.sttKind ?? 'provider'"
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
-          :gifs-enabled="chat.gifStatus.enabled"
+          :gifs-enabled="gifsEnabled"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @toggle-voice-call="voiceCall.toggle()"
           @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"

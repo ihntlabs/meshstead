@@ -1,68 +1,77 @@
-# Production Deployment & Rollback Guide
+# Production Deployment, Upgrades & Rollback Guide
 
-This guide covers deploying Meshstead from a clean source archive to a Linux host using Docker Compose, along with pre-deploy backups, smoke checks, and rollback. Never print `deploy/.env` or any token, key, or password in logs or terminal output.
+This guide covers running, upgrading, backing up, and rolling back a production Meshstead deployment with Docker Compose. Never print `deploy/.env` or any token, key, or password in logs or terminal output.
+
+For local or trusted-LAN quickstarts, see [`deploy/compose.quickstart.yaml`](../deploy/compose.quickstart.yaml) in [README.md](../README.md). For initial hardened setup (HTTPS, `/etc/meshstead/keys`, and KVM microVMs), see [docs/hardened-deployment.md](hardened-deployment.md).
+
+---
 
 ## Layout & Services
 
-- **Install directory:** `/srv/meshstead` (a `git archive` of a reviewed commit plus a `REVISION` file containing the short SHA). Keep `deploy/.env`, `deploy/.env.bak-*`, and `backups/` outside any destructive sync so they survive every upgrade.
-- **Compose project:** `meshstead` in `/srv/meshstead/deploy`: `postgres` (`pgvector` `pg17`), `core` (`meshstead:local`), `sandbox` (`meshstead-sandbox:local`). HTTP listens on `localhost:8780` by default.
-- **Sandbox:**
-  - Default **Container** tier works on any Docker/Podman host.
-  - Optional **MicroVM** tier (`compose.microvm.yaml`) uses `cloud-hypervisor` over `/dev/kvm`. The data folder `MESHSTEAD_SANDBOX_DIR` (mode `0700`) holds per-workspace sockets and `vm/`.
-- **Nightly backup:** `15 3 * * *  /srv/meshstead/deploy/backup.sh >> /srv/meshstead/backups/backup.log 2>&1`
-- **Reverse proxy:** If TLS terminates on an upstream proxy (such as Traefik or Caddy on another host), set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the proxy's IP address so forwarded headers and per-IP password rate limits work accurately.
+- **Compose project:** `deploy/` (`postgres` on `pgvector` `pg17`, `core`, `sandbox`). HTTP listens on `localhost:8780` by default. Keep `deploy/.env`, `deploy/.env.bak-*`, and `backups/` outside any destructive sync so they survive every upgrade.
+- **Sandbox tiers:**
+  - **MicroVM** *(default on Linux `x86_64` when `/dev/kvm` is usable)*: `compose.microvm.yaml` runs each workspace inside a Cloud Hypervisor microVM (`Sandbox__Backend=auto`).
+  - **Container** *(automatic fallback without `/dev/kvm`, or `Sandbox__Backend=container`)*: isolates workspaces inside the unprivileged `sandbox` container.
+- **Nightly backup:** `15 3 * * *  /path/to/meshstead/deploy/backup.sh >> /path/to/meshstead/backups/backup.log 2>&1`
+- **External reverse proxy:** If TLS terminates on an upstream proxy (such as Traefik, nginx, or Caddy on another host), set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the proxy's IP address so forwarded headers and per-IP password rate limits work accurately.
 
-## Deploy Routine
+---
 
-Run every Compose command from `/srv/meshstead/deploy` (or pass `--project-directory /srv/meshstead/deploy`). Stop and roll back on any unexpected error.
+## Upgrade Routine
 
-0. **Pre-flight & tests:** Check available disk space (`df -h /`) on the target host. Run the test suites (`Meshstead.Sandbox.Tests`, `Meshstead.Core.Tests`, `Meshstead.Web.Tests`, frontend typecheck, and Vitest) before staging a release.
-1. **Stage:**
+Run Compose commands from `deploy/` (or pass `--project-directory deploy` so `deploy/.env` and its `COMPOSE_FILE` list are loaded). Stop and roll back on any unexpected error.
+
+1. **Pre-flight & backups:**
+   Check available disk space (`df -h`), then back up the database, Data Protection key ring, and shared artifacts:
    ```bash
-   git archive --format=tar <FULLSHA> | ssh <user>@<host> 'rm -rf ~/deploy-stage && mkdir ~/deploy-stage && tar -x -C ~/deploy-stage'
+   ./deploy/backup.sh
    ```
-2. **Dry run:**
+   `deploy/backup.sh` writes `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` into `backups/` (and intentionally never includes `/etc/meshstead/keys/kek`).
+
+2. **Tag rollback images:**
    ```bash
-   rsync -a --delete -n -i --exclude=/backups --exclude=/deploy/.env --exclude='/deploy/.env.bak-*' ~/deploy-stage/ /srv/meshstead/
+   docker tag meshstead:local meshstead:<OLD>
+   docker tag meshstead-sandbox:local meshstead-sandbox:<OLD>
+   docker tag meshstead-guest-root:local meshstead-guest-root:<OLD> 2>/dev/null || true
+   docker tag meshstead-sandbox-runtime:local meshstead-sandbox-runtime:<OLD> 2>/dev/null || true
    ```
-   Review every `*deleting` line. Only moved/deleted source files and `REVISION` should appear.
-3. **Safety net:**
-   - Tag rollback images:
+
+3. **Update code / images:**
+   - **From a git checkout:**
      ```bash
-     docker tag meshstead:local meshstead:<OLD>
-     docker tag meshstead-sandbox:local meshstead-sandbox:<OLD>
-     docker tag meshstead-guest-root:local meshstead-guest-root:<OLD> 2>/dev/null || true
-     docker tag meshstead-sandbox-runtime:local meshstead-sandbox-runtime:<OLD> 2>/dev/null || true
+     git pull --ff-only
+     sudo deploy/setup.sh
      ```
-   - Copy the current tree: `cp -a /srv/meshstead ~/rollback/meshstead-<OLD>`.
-   - Dump the database (with `umask 077`):
+   - **Or pull prebuilt images (when using registry tags):**
      ```bash
-     docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > /srv/meshstead/backups/meshstead-pre-<NEW>.dump
-     docker compose exec -T postgres pg_restore -l < /srv/meshstead/backups/meshstead-pre-<NEW>.dump | wc -l
+     docker compose --project-directory deploy pull
      ```
-4. **Sync and build:**
-   - Run the `rsync` without `-n` and write `REVISION` (`printf <shortsha> > /srv/meshstead/REVISION`).
-   - Build images:
-     ```bash
-     docker compose build core sandbox
-     ```
-   - If using the MicroVM tier, run `sudo /srv/meshstead/deploy/setup.sh` to rebuild runtime/guest/root images and update `.env` only where unset.
-5. **Start:** `docker compose up -d`, wait for `core` to report healthy, and run the smoke checks below.
-6. **Clean up:** Remove `~/deploy-stage`.
+
+4. **Restart services & verify:**
+   ```bash
+   docker compose --project-directory deploy up -d
+   ```
+   Wait for `core` to report healthy and run the smoke checks below.
+
+*(Tip: if deploying from an archive on an air-gapped or CI-built host without a git checkout on the server, extract into a staging directory and `rsync -a --delete --exclude=/backups --exclude=/deploy/.env --exclude='/deploy/.env.bak-*'` before running `deploy/setup.sh` and `docker compose up -d`.)*
+
+---
 
 ## Smoke Checks
 
-- `/` returns `200`, `/healthz` returns `200`.
+- `/health` returns `200` (`ok`) and `/` returns `200`.
 - Protected routes (`/api/rooms`, `/api/jobs`) return `401` when unauthenticated (not `404`).
-- `0` container restarts across `postgres`, `core`, and `sandbox`.
+- `0` unexpected container restarts across `postgres`, `core`, and `sandbox`.
 - `0` rows in `wolverine_dead_letters`; `wolverine-recurring-timer:///jobs-tick` is running; existing row counts are intact.
 - Core logs show no unexpected errors (the Npgsql `libgssapi_krb5.so.2` probe line is harmless).
-- If using MicroVMs, verify `/dev/kvm` is present in `sandbox` and `Admin -> Sandbox` reports `Isolation: microVM`.
+- If using MicroVMs, verify `/dev/kvm` is present in `sandbox` and **Admin → Workspace & Network** reports `Isolation: microVM`.
+
+---
 
 ## Rollback
 
-Restore `~/rollback/meshstead-<OLD>` over `/srv/meshstead` (preserving `deploy/.env`, `deploy/.env.bak-*`, and `backups/`), re-tag `meshstead:<OLD>` (plus `meshstead-sandbox`, `meshstead-sandbox-runtime`, and `meshstead-guest-root` if present) back to `:local`, and run:
+Restore the pre-upgrade database dump and key/artifact archives while `core` is stopped (see [docs/hardened-deployment.md](hardened-deployment.md#backups--upgrades)), re-tag `meshstead:<OLD>` (plus `meshstead-sandbox`, `meshstead-sandbox-runtime`, and `meshstead-guest-root` if present) back to `:local`, and run:
 
 ```bash
-docker compose --project-directory /srv/meshstead/deploy up -d
+docker compose --project-directory deploy up -d
 ```

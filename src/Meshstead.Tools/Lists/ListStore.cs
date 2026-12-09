@@ -60,6 +60,10 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
     public static async Task<int> CountInScopeAsync(IQuerySession session, string scope, CancellationToken ct) =>
         await session.Query<SharedList>().CountAsync(l => l.Scope == scope, ct);
 
+    /// <summary>Batched variant of <see cref="CountInScopeAsync"/>.</summary>
+    public static Task<long> CountInScopeAsync(Marten.Services.BatchQuerying.IBatchedQuery batch, string scope) =>
+        batch.Query<SharedList>().Where(l => l.Scope == scope).Count();
+
     /// <summary>
     /// The lists that belong to <paramref name="room"/> and that <paramref name="viewer"/> may read, against <paramref name="org"/> as
     /// it is now: those whose <see cref="VisibilityOf"/> they pass. By name. For a download, which reads outside any turn.

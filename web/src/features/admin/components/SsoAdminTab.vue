@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Check, Copy } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { useClipboard } from '@vueuse/core'
+import { computed, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   deleteAdminOidc,
@@ -25,21 +26,21 @@ const queryClient = useQueryClient()
 const configQuery = useQuery({ queryKey: keys.oidcAdmin.config(), queryFn: getAdminOidc })
 const config = computed(() => configQuery.data.value)
 
-const enabled = ref(false)
-const displayName = ref('Single sign-on')
-const issuerUrl = ref('')
-const clientId = ref('')
-const clientSecret = ref('')
-const scopesText = ref('openid profile email')
-const domainsText = ref('')
-const autoProvisionUsers = ref(false)
-const selectedPreset = ref<OidcProviderPreset['id']>('custom')
-const issuerHint = ref('https://idp.example.com')
+const enabled = shallowRef(false)
+const displayName = shallowRef('Single sign-on')
+const issuerUrl = shallowRef('')
+const clientId = shallowRef('')
+const clientSecret = shallowRef('')
+const scopesText = shallowRef('openid profile email')
+const domainsText = shallowRef('')
+const autoProvisionUsers = shallowRef(false)
+const selectedPreset = shallowRef<OidcProviderPreset['id']>('custom')
+const issuerHint = shallowRef('https://idp.example.com')
 
-const busy = ref<'save' | 'delete' | 'test' | null>(null)
-const error = ref('')
-const copied = ref(false)
-const testResult = ref<OidcDiscoveryTestView | null>(null)
+const busy = shallowRef<'save' | 'delete' | 'test' | null>(null)
+const error = shallowRef('')
+const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
+const testResult = shallowRef<OidcDiscoveryTestView | null>(null)
 
 watch(
   config,
@@ -67,11 +68,7 @@ function applyPreset(preset: OidcProviderPreset) {
 async function copyCallbackUrl() {
   if (!config.value?.callbackUrl) return
   try {
-    await navigator.clipboard.writeText(config.value.callbackUrl)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
+    await copy(config.value.callbackUrl)
   } catch {
     toast.error('Could not copy callback URL.')
   }

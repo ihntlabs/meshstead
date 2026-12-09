@@ -82,39 +82,36 @@ public static class ListKnowledgeDocumentsEndpoint
 
 public static class GetKnowledgeDocumentContentEndpoint
 {
-    public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
+    public static async Task<(ProblemDetails, KnowledgeDocument?)> LoadAsync(
         Guid id,
+        string path,
         [NotBody] Person caller,
         KnowledgeStore knowledge,
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
         var (problem, col, _) = await KnowledgeAccess.LoadReadableAsync(id, caller, knowledge, snapshots, ct);
-        return (problem, col);
-    }
+        if (col is null) return (problem, null);
 
-    [WolverineGet("/api/knowledge/collections/{id}/documents/content")]
-    public static async Task<IResult> Get(
-        Guid id,
-        string path,
-        [NotBody] KnowledgeCollection col,
-        [NotBody] Person caller,
-        KnowledgeStore knowledge,
-        CancellationToken ct)
-    {
         if (!KnowledgeDocument.TryNormalizePath(path, out var normalized, out var error))
-            return TypedResults.Problem(Refusals.BadRequest(error!));
+            return (Refusals.BadRequest(error!), null);
 
         var doc = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalized, ct);
         if (doc is null)
-            return TypedResults.Problem(Refusals.NotFound());
+            return (Refusals.NotFound(), null);
 
-        return TypedResults.Ok(KnowledgeDocumentDetailView.From(doc));
+        return (WolverineContinue.NoProblems, doc);
     }
+
+    [WolverineGet("/api/knowledge/collections/{id}/documents/content")]
+    public static KnowledgeDocumentDetailView Get([NotBody] KnowledgeDocument doc) =>
+        KnowledgeDocumentDetailView.From(doc);
 }
 
 public static class UpsertKnowledgeDocumentEndpoint
 {
+    public sealed record Plan(string NormalizedPath);
+
     public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
@@ -126,33 +123,38 @@ public static class UpsertKnowledgeDocumentEndpoint
         return (problem, col);
     }
 
+    public static (ProblemDetails, Plan?) Validate(UpsertKnowledgeDocumentRequest req)
+    {
+        if (!KnowledgeDocument.TryNormalizePath(req.Path, out var normalized, out var pathError))
+            return (Refusals.BadRequest(pathError!), null);
+
+        if (req.Content is null)
+            return (Refusals.BadRequest("Content is required."), null);
+
+        var byteCount = Encoding.UTF8.GetByteCount(req.Content);
+        if (byteCount > KnowledgeDocument.MaxContentBytes)
+            return (Refusals.BadRequest($"Document content exceeds the {KnowledgeDocument.MaxContentBytes / (1024 * 1024)} MB limit."), null);
+
+        return (WolverineContinue.NoProblems, new Plan(normalized));
+    }
+
     [WolverinePut("/api/knowledge/collections/{id}/documents")]
-    public static async Task<IResult> Put(
+    public static async Task<(KnowledgeDocumentDetailView, OutgoingMessages)> Put(
         Guid id,
         UpsertKnowledgeDocumentRequest req,
+        [NotBody] Plan plan,
         [NotBody] KnowledgeCollection col,
         [NotBody] Person caller,
         IDocumentSession session,
         KnowledgeStore knowledge,
-        IMessageBus bus,
         TimeProvider clock,
         CancellationToken ct)
     {
-        if (!KnowledgeDocument.TryNormalizePath(req.Path, out var normalized, out var pathError))
-            return TypedResults.Problem(Refusals.BadRequest(pathError!));
-
-        if (req.Content is null)
-            return TypedResults.Problem(Refusals.BadRequest("Content is required."));
-
-        var byteCount = Encoding.UTF8.GetByteCount(req.Content);
-        if (byteCount > KnowledgeDocument.MaxContentBytes)
-            return TypedResults.Problem(Refusals.BadRequest($"Document content exceeds the {KnowledgeDocument.MaxContentBytes / (1024 * 1024)} MB limit."));
-
-        var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalized, ct);
+        var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, plan.NormalizedPath, ct);
         var (doc, drafts) = KnowledgeIngestion.PrepareDocument(
             caller.OrgId,
             col.Id,
-            normalized,
+            plan.NormalizedPath,
             req.Title,
             req.Content,
             req.ContentType,
@@ -162,46 +164,44 @@ public static class UpsertKnowledgeDocumentEndpoint
 
         var now = clock.GetUtcNow();
         await knowledge.UpsertDocumentAsync(session, doc, drafts, now, ct);
-        await session.SaveChangesAsync(ct);
 
-        await bus.PublishAsync(new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash));
-        return TypedResults.Ok(KnowledgeDocumentDetailView.From(doc));
+        return (
+            KnowledgeDocumentDetailView.From(doc),
+            [new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash)]);
     }
 }
 
 public static class DeleteKnowledgeDocumentEndpoint
 {
-    public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
+    public static async Task<(ProblemDetails, KnowledgeDocument?)> LoadAsync(
         Guid id,
+        string path,
         [NotBody] Person caller,
         KnowledgeStore knowledge,
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
         var (problem, col, _) = await KnowledgeAccess.LoadManageableAsync(id, caller, knowledge, snapshots, ct);
-        return (problem, col);
+        if (col is null) return (problem, null);
+
+        if (!KnowledgeDocument.TryNormalizePath(path, out var normalized, out var pathError))
+            return (Refusals.BadRequest(pathError!), null);
+
+        var doc = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalized, ct);
+        if (doc is null)
+            return (Refusals.NotFound(), null);
+
+        return (WolverineContinue.NoProblems, doc);
     }
 
-    [WolverineDelete("/api/knowledge/collections/{id}/documents")]
-    public static async Task<IResult> Delete(
+    [WolverineDelete("/api/knowledge/collections/{id}/documents"), EmptyResponse]
+    public static Task Delete(
         Guid id,
-        string path,
-        [NotBody] KnowledgeCollection col,
+        [NotBody] KnowledgeDocument doc,
         [NotBody] Person caller,
         IDocumentSession session,
         KnowledgeStore knowledge,
         TimeProvider clock,
-        CancellationToken ct)
-    {
-        if (!KnowledgeDocument.TryNormalizePath(path, out var normalized, out var pathError))
-            return TypedResults.Problem(Refusals.BadRequest(pathError!));
-
-        var doc = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalized, ct);
-        if (doc is null)
-            return TypedResults.Problem(Refusals.NotFound());
-
-        await knowledge.DeleteDocumentAsync(session, caller.OrgId, doc.Id, clock.GetUtcNow(), ct);
-        await session.SaveChangesAsync(ct);
-        return TypedResults.NoContent();
-    }
+        CancellationToken ct) =>
+        knowledge.DeleteDocumentAsync(session, caller.OrgId, doc.Id, clock.GetUtcNow(), ct);
 }

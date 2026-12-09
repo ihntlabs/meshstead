@@ -4,8 +4,18 @@ using Meshstead.Channels.Discord;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Wolverine.Attributes;
 
 namespace Meshstead.Web.Channels;
+
+/// <summary>Published after a Discord bot config is saved or deleted so the Gateway worker reloads post-commit.</summary>
+[MessageIdentity("meshstead.channels.discord-gateway-config-changed.v1")]
+public sealed record DiscordGatewayConfigChanged;
+
+public static class DiscordGatewayConfigChangedHandler
+{
+    public static void Handle(DiscordGatewayConfigChanged _, DiscordGatewaySignal signal) => signal.NotifyChanged();
+}
 
 /// <summary>Signals the Discord Gateway worker immediately when an admin saves, enables, or deletes any Discord bot config.</summary>
 public sealed class DiscordGatewaySignal

@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/vue-query'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +7,8 @@ import { createAppRouter } from '@/app/router'
 import { useSession } from '@/features/auth/store'
 import BoardsPage from '@/features/boards/pages/BoardsPage.vue'
 import type { BoardDetail, BoardListResponse, BoardWorkflowSettings, WorkCard } from '@/features/boards/types'
-import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+import { queryClient } from '@/shared/query/client'
+import { flush, queryPlugin, stubApi, type Route } from './helpers'
 
 const defaultSettings: BoardWorkflowSettings = {
   autoDispatch: true,
@@ -19,12 +21,26 @@ const defaultSettings: BoardWorkflowSettings = {
 }
 
 const hubHandlers = vi.hoisted(() => ({ current: {} as Record<string, (payload: unknown) => void> }))
-vi.mock('@/shared/realtime/hub', () => ({
-  createHub: vi.fn((handlers: Record<string, (payload: unknown) => void>) => {
-    hubHandlers.current = handlers
-    return { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
-  }),
-}))
+vi.mock('@/shared/realtime/hub', async () => {
+  const { hubInvalidations } = await import('@/shared/query/hubInvalidation')
+  return {
+    createHub: vi.fn((handlers: Record<string, (payload: unknown) => void>, _onReconnected?: () => void, options?: { queryClient?: QueryClient }) => {
+      const merged = { ...handlers }
+      if (options?.queryClient) {
+        const inv = hubInvalidations(options.queryClient)
+        for (const event of inv.events) {
+          const prev = merged[event]
+          merged[event] = (payload: unknown) => {
+            prev?.(payload)
+            inv.onEvent(event)
+          }
+        }
+      }
+      hubHandlers.current = merged
+      return { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+    }),
+  }
+})
 
 const boardId = '11111111-1111-1111-1111-111111111111'
 const cardId = '22222222-2222-2222-2222-222222222222'
@@ -117,7 +133,7 @@ async function mountBoards(routes: Record<string, DynamicRoute>) {
   await router.push('/boards')
   const wrapper = mount(BoardsPage, {
     global: {
-      plugins: [pinia, router, queryPlugin(testQueryClient())],
+      plugins: [pinia, router, queryPlugin(queryClient)],
       stubs: { AppSidebar: { template: '<div />' } },
     },
     attachTo: document.body,
@@ -133,6 +149,7 @@ describe('BoardsPage', () => {
     while (mountedWrappers.length > 0) {
       mountedWrappers.pop()?.unmount()
     }
+    queryClient.clear()
     vi.unstubAllGlobals()
     document.body.innerHTML = ''
   })

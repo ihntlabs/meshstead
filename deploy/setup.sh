@@ -11,8 +11,9 @@
 #   --no-build       writes and makes everything but the images
 # In order, each step changing only what is not yet as it should be:
 #   1. checks: root through sudo, x86_64, the engine and Compose v2, and whether KVM is usable (/dev/kvm a device whose group is not
-#      root's). No KVM is not an error on an install without microVMs: workspace tools are then off, and the end says why. One whose
-#      COMPOSE_FILE names compose.microvm.yaml stops instead, rather than turn its workspaces off;
+#      root's). No KVM is not an error on a fresh install: `Sandbox__Backend=auto` falls back to in-sandbox container
+#      workspaces, and the end says why. One whose COMPOSE_FILE names compose.microvm.yaml stops instead, rather than
+#      silently downgrading from microVMs to container workspaces;
 #   2. deploy/.env, made from .env.example when missing, the sudo user's, mode 0600 (deploy/ 0700). A value already set is never
 #      replaced, except MESHSTEAD_KVM_GID when /dev/kvm's group changed. Written when unset: the three secrets (openssl rand -hex 32),
 #      the public URL, the host's addresses (hostname -I), the sandbox's number (10002) and folder (/var/lib/meshstead/sandbox, or an
@@ -310,10 +311,10 @@ compose_want=compose.yaml
 for entry in "${entries[@]}"; do
   # ./compose.microvm.yaml is compose.microvm.yaml: matched without a leading ./, and an operator's own entry kept as written.
   name=${entry#./}
-  # A microVM install whose /dev/kvm is missing right now (a module not loaded after a kernel update, say) is not turned into
-  # one without workspaces: setup stops and names both ways.
+  # A microVM install whose /dev/kvm is missing right now (a module not loaded after a kernel update, say) is not silently
+  # downgraded to container workspaces: setup stops and names both ways.
   if [ "$name" = compose.microvm.yaml ] && [ "$kvm_ok" = 0 ]; then
-    die "COMPOSE_FILE in $env_file names compose.microvm.yaml, and $kvm_why. Workspaces ran in microVMs here, so setup stops rather than turn them off: fix KVM and run this again, or, to turn workspace tools off on purpose, remove compose.microvm.yaml from COMPOSE_FILE and run this again; nothing was changed."
+    die "COMPOSE_FILE in $env_file names compose.microvm.yaml, and $kvm_why. Workspaces ran in microVMs here, so setup stops rather than downgrade them to container workspaces: fix KVM and run this again, or, to switch to container workspaces on purpose, remove compose.microvm.yaml from COMPOSE_FILE and run this again; nothing was changed."
   fi
   case $name in '' | compose.yaml | compose.microvm.yaml | compose.https.yaml) continue ;; esac
   case :$compose_want: in *":$entry:"*) continue ;; esac
@@ -416,7 +417,7 @@ if [ "$folder_made" = 1 ]; then echo "  The sandbox's folder: $sandbox_dir, made
 else echo "  The sandbox's folder: $sandbox_dir, already there, left as it was."
 fi
 if [ "$kvm_ok" = 1 ]; then echo "  Workspaces: microVMs ($kvm, group $kvm_gid)."
-else echo "  Workspaces: off. $kvm_why, so workspace tools are off; Meshstead runs everything else. Run setup again once KVM works."
+else echo "  Workspaces: container fallback. $kvm_why, so workspaces run inside the sandbox container instead of per-workspace microVMs. Run setup again once KVM works."
 fi
 if [ -n "$domain" ] && [ -n "$preview_domain" ]; then echo "  HTTPS: Caddy, for $domain (live previews on $preview_domain), on ports 80 and 443; the core's plain port is published at $core_publish."
 elif [ -n "$domain" ]; then echo "  HTTPS: Caddy, for $domain, on ports 80 and 443; the core's plain port is published at $core_publish."

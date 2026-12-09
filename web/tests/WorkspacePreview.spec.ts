@@ -6,7 +6,8 @@ import WorkspaceFilesPanel from '@/features/chat/components/WorkspaceFilesPanel.
 import WorkspacePreviewPanel from '@/features/chat/components/WorkspacePreviewPanel.vue'
 import { useChat } from '@/features/chat/store'
 import type { PreviewTarget, TurnPart } from '@/features/chat/types'
-import { stubApi } from './helpers'
+import { keys } from '@/shared/query/keys'
+import { queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
@@ -73,11 +74,12 @@ describe('Workspace live preview UI', () => {
     setActivePinia(pinia)
     const chat = useChat()
     chat.agents = [{ id: 'jules', displayName: 'Jules' }] as never
-    chat.previewConfig = { enabled: true, wildcard: true }
+    const qc = testQueryClient()
+    qc.setQueryData(keys.chat.previewConfig(), { enabled: true, wildcard: true })
 
     const wrapper = mount(WorkspaceFilesPanel, {
       props: { threadId: 't1', wide: true, open: true, refreshKey: 0 },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia, queryPlugin(qc)] },
       attachTo: document.body,
     })
     await flushPromises()

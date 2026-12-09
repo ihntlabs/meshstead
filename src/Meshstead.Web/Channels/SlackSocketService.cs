@@ -4,10 +4,12 @@ using Meshstead.Channels.Slack;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Wolverine.Attributes;
 
 namespace Meshstead.Web.Channels;
 
 /// <summary>Published after a Slack bot config is saved or deleted so the Socket Mode worker reloads post-commit.</summary>
+[MessageIdentity("meshstead.channels.slack-socket-config-changed.v1")]
 public sealed record SlackSocketConfigChanged;
 
 public static class SlackSocketConfigChangedHandler

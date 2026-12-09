@@ -93,6 +93,8 @@ export const keys = {
   gifs: {
     /** The org's KLIPY GIF setting, for the Capabilities page's card. */
     setting: () => ['gifs', 'setting'] as const,
+    /** Member GIF capability flag. */
+    status: () => ['gifs', 'status'] as const,
     /** Every GIF admin query. */
     root: () => ['gifs'] as const,
   },
@@ -185,10 +187,6 @@ export const keys = {
   memories: {
     /** Every memory query. Invalidate this when one is edited or forgotten. */
     root: () => ['memories'] as const,
-    /** What agents remember about the signed-in person, for Settings → Memory. */
-    mine: () => ['memories', 'mine'] as const,
-    /** What agents learned from chats the signed-in person can read. */
-    learned: () => ['memories', 'learned'] as const,
     /** One filtered list of what agents know (notes and learned facts), page by page. */
     known: (filter: { q?: string; agent?: string; from?: string }) => ['memories', 'known', filter] as const,
     /** What was remembered in one chat, for its lines there. Under `root`, so a flip in Settings refreshes them. */
@@ -280,5 +278,21 @@ export const keys = {
     /** Org-wide embedding model configuration. */
     root: () => ['admin', 'embeddings'] as const,
     setting: () => ['admin', 'embeddings', 'setting'] as const,
+  },
+  chat: {
+    /** Every chat-wide config/status query. */
+    root: () => ['chat'] as const,
+    /** Workspace preview capability flags. */
+    previewConfig: () => ['chat', 'preview-config'] as const,
+    /** Currently running workspace preview servers. */
+    activePreviews: () => ['chat', 'active-previews'] as const,
+  },
+  shareExcerpt: {
+    /** Every share-excerpt query. */
+    root: () => ['share-excerpt'] as const,
+    /** Preview of an excerpt for a thread and optional selected messages. */
+    preview: (threadId: string, messageIds: string[] = []) => ['share-excerpt', 'preview', threadId, ...messageIds] as const,
+    /** Candidate threads in a target shared room when sharing an excerpt. */
+    targetThreads: (roomId: string) => ['share-excerpt', 'target-threads', roomId] as const,
   },
 }

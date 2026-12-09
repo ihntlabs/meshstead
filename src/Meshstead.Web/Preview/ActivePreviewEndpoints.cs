@@ -42,6 +42,7 @@ public static class ListActivePreviewsEndpoint
     public static async Task<IReadOnlyList<ActivePreviewView>> Get(
         [NotBody] Person caller,
         IQuerySession session,
+        CheckpointStore checkpointStore,
         IOrgSnapshotSource snapshots,
         ISandboxClient sandbox,
         CancellationToken ct)
@@ -62,12 +63,7 @@ public static class ListActivePreviewsEndpoint
             .ToListAsync(ct);
         var agentNames = agents.ToDictionary(a => a.Id, a => a.DisplayName, StringComparer.Ordinal);
 
-        var checkpoints = await session.Query<WorkspaceCheckpoint>()
-            .Where(c => c.OrgId == caller.OrgId && c.RoomId.IsOneOf(roomIds))
-            .OrderByDescending(c => c.LastChangedAt)
-            .ThenByDescending(c => c.CreatedAt)
-            .Take(200)
-            .ToListAsync(ct);
+        var checkpoints = await checkpointStore.VisibleRoomWorkspacesAsync(caller.OrgId, roomIds, viewer, ct);
 
         var candidates = new Dictionary<string, Candidate>(StringComparer.Ordinal);
 
@@ -208,12 +204,13 @@ public static class StopPreviewEndpoint
             : (Refusals.NotFound(), null);
     }
 
-    [WolverinePost("/api/previews/stop")]
-    public static async Task<(IResult, OutgoingMessages)> Post(
+    [WolverinePost("/api/previews/stop"), EmptyResponse]
+    public static async Task<OutgoingMessages> Post(
         StopPreviewRequest request,
         [NotBody] Workspace workspace,
         [NotBody] Person caller,
         IDocumentSession session,
+        ThreadActivityReader activityReader,
         ISandboxClient sandbox,
         PreviewSessionStore sessions,
         TimeProvider clock,
@@ -236,9 +233,7 @@ public static class StopPreviewEndpoint
             // Continue to StopAsync and DB/session cleanup.
         }
 
-        var watches = await session.Query<BackgroundProcessWatch>()
-            .Where(w => w.OrgId == caller.OrgId && w.WorkspaceKey == workspace.Key && w.Status == BackgroundProcessWatchStatus.Watching)
-            .ToListAsync(ct);
+        var watches = await activityReader.ListWatchingForWorkspaceAsync(caller.OrgId, workspace.Key, ct);
 
         var outgoing = new OutgoingMessages();
         var now = clock.GetUtcNow();
@@ -252,7 +247,7 @@ public static class StopPreviewEndpoint
 
         await sandbox.StopAsync(workspace.Key, ct);
         sessions.RevokeForWorkspace(workspace.Key);
-        return (TypedResults.NoContent(), outgoing);
+        return outgoing;
     }
 }
 
@@ -263,13 +258,13 @@ public static class StopBackgroundProcessEndpoint
         string processId,
         [NotBody] Person caller,
         IQuerySession session,
+        ThreadActivityReader activityReader,
         CancellationToken ct)
     {
         var (gate, _, _) = await session.MemberOfThreadAsync(threadId, caller, ct);
         if (!ReferenceEquals(gate, WolverineContinue.NoProblems)) return (gate, null);
 
-        var watch = await session.Query<BackgroundProcessWatch>()
-            .FirstOrDefaultAsync(w => w.OrgId == caller.OrgId && w.ThreadId == threadId && w.ProcessId == processId, ct);
+        var watch = await activityReader.FindProcessWatchAsync(caller.OrgId, threadId, processId, ct);
         if (watch is null) return (Refusals.NotFound(), null);
 
         return (WolverineContinue.NoProblems, watch);
@@ -282,8 +277,8 @@ public static class StopBackgroundProcessEndpoint
         return WolverineContinue.NoProblems;
     }
 
-    [WolverinePost("/api/threads/{threadId}/processes/{processId}/stop")]
-    public static async Task<(IResult, OutgoingMessages)> Post(
+    [WolverinePost("/api/threads/{threadId}/processes/{processId}/stop"), EmptyResponse]
+    public static async Task<OutgoingMessages> Post(
         Guid threadId,
         string processId,
         [NotBody] BackgroundProcessWatch watch,
@@ -310,6 +305,6 @@ public static class StopBackgroundProcessEndpoint
             outgoing.Add(new ThreadActivityChangedNotice(threadId, watch.RoomId));
         }
 
-        return (TypedResults.NoContent(), outgoing);
+        return outgoing;
     }
 }

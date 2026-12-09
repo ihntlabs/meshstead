@@ -31,9 +31,9 @@ public sealed record GenerateSshKeyRequest(
     string? Description = null,
     string? Username = null);
 
-public static class UserSecretsEndpoints
+internal static class UserSecretViewMapper
 {
-    private static UserSecretView ToView(UserSecret s) => new(
+    public static UserSecretView ToView(UserSecret s) => new(
         s.Name,
         UserSecretRules.ToWireKind(s.Kind),
         s.Description,
@@ -42,41 +42,56 @@ public static class UserSecretsEndpoints
         s.UpdatedAt,
         s.PublicKey);
 
-    private static IResult BadRequestResult(string title) =>
-        TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest, title: title);
-
-    [WolverineGet("/api/me/secrets")]
-    public static async Task<SecretsListView> List([NotBody] Person caller, SecretKey key, UserSecretStore secrets, CancellationToken ct)
+    public static ProblemDetails ServiceUnavailable(string title) => new()
     {
-        var list = await secrets.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
-        return new SecretsListView(key.Present, [.. list.Select(ToView)]);
-    }
+        Status = StatusCodes.Status503ServiceUnavailable,
+        Title = title,
+    };
+}
 
-    [WolverinePut("/api/me/secrets/{name}")]
-    public static async Task<IResult> Put(
-        string name,
-        SaveUserSecretRequest? body,
+public static class ListUserSecretsEndpoint
+{
+    [WolverineGet("/api/me/secrets")]
+    public static async Task<SecretsListView> Get(
         [NotBody] Person caller,
         SecretKey key,
         UserSecretStore secrets,
-        TimeProvider clock,
         CancellationToken ct)
     {
+        var list = await secrets.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+        return new SecretsListView(key.Present, [.. list.Select(UserSecretViewMapper.ToView)]);
+    }
+}
+
+public static class PutUserSecretEndpoint
+{
+    public sealed record Plan(
+        string NormalizedName,
+        UserSecretKind Kind,
+        string Description,
+        string? Username,
+        string? Value);
+
+    public static (ProblemDetails, Plan?) Validate(
+        string name,
+        SaveUserSecretRequest? body,
+        SecretKey key)
+    {
         if (!key.Present)
-            return TypedResults.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: GitConnectionProblems.NoKey);
+            return (UserSecretViewMapper.ServiceUnavailable(GitConnectionProblems.NoKey), null);
 
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
-            return BadRequestResult(nameError!);
+            return (Refusals.BadRequest(nameError!), null);
 
         if (body is null)
-            return BadRequestResult("Send the secret details.");
+            return (Refusals.BadRequest("Send the secret details."), null);
 
         if (!UserSecretRules.TryParseKind(body.Kind, out var kind))
-            return BadRequestResult("Secret kind must be token, login, or ssh_key.");
+            return (Refusals.BadRequest("Secret kind must be token, login, or ssh_key."), null);
 
         var desc = (body.Description ?? "").Trim();
         if (desc.Length > UserSecretRules.MaxDescriptionLength)
-            return BadRequestResult($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters.");
+            return (Refusals.BadRequest($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters."), null);
 
         var username = kind switch
         {
@@ -85,102 +100,148 @@ public static class UserSecretsEndpoints
             _ => null,
         };
         if (kind == UserSecretKind.Login && string.IsNullOrEmpty(username))
-            return BadRequestResult("Enter a username for login credentials.");
+            return (Refusals.BadRequest("Enter a username for login credentials."), null);
         if (username is not null && username.Length > UserSecretRules.MaxUsernameLength)
-            return BadRequestResult($"Username must be at most {UserSecretRules.MaxUsernameLength} characters.");
+            return (Refusals.BadRequest($"Username must be at most {UserSecretRules.MaxUsernameLength} characters."), null);
 
         if (body.Value is not null)
         {
             if (body.Value.Contains('\0', StringComparison.Ordinal))
-                return BadRequestResult("Secret value contains an invalid character.");
+                return (Refusals.BadRequest("Secret value contains an invalid character."), null);
             if (System.Text.Encoding.UTF8.GetByteCount(body.Value) > UserSecretRules.MaxValueBytes)
-                return BadRequestResult($"Secret value must be at most {UserSecretRules.MaxValueBytes} bytes.");
+                return (Refusals.BadRequest($"Secret value must be at most {UserSecretRules.MaxValueBytes} bytes."), null);
         }
 
+        var value = string.IsNullOrEmpty(body.Value) ? null : body.Value;
+        return (WolverineContinue.NoProblems, new Plan(normalized, kind, desc, username, value));
+    }
+
+    [WolverinePut("/api/me/secrets/{name}")]
+    public static async Task<IResult> Put(
+        string name,
+        SaveUserSecretRequest? body,
+        [NotBody] Plan plan,
+        [NotBody] Person caller,
+        UserSecretStore secrets,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
         try
         {
             var saved = await secrets.SaveAsync(
                 new OrgId(caller.OrgId),
                 new PersonId(caller.Id),
-                normalized,
-                kind,
-                desc,
-                username,
-                string.IsNullOrEmpty(body.Value) ? null : body.Value,
+                plan.NormalizedName,
+                plan.Kind,
+                plan.Description,
+                plan.Username,
+                plan.Value,
                 clock.GetUtcNow(),
                 ct);
-            return TypedResults.Ok(ToView(saved));
+            return TypedResults.Ok(UserSecretViewMapper.ToView(saved));
         }
         catch (UserSecretRaceException e)
         {
-            return TypedResults.Problem(statusCode: StatusCodes.Status409Conflict, title: e.Message);
+            return TypedResults.Problem(Refusals.Conflict(e.Message));
         }
         catch (ArgumentException e)
         {
-            return BadRequestResult(e.Message);
+            return TypedResults.Problem(Refusals.BadRequest(e.Message));
         }
         catch (InvalidOperationException e)
         {
-            return BadRequestResult(e.Message);
+            return TypedResults.Problem(Refusals.BadRequest(e.Message));
         }
+    }
+}
+
+public static class GenerateSshKeyEndpoint
+{
+    public sealed record Plan(
+        string NormalizedName,
+        string Description,
+        string? Username);
+
+    public static (ProblemDetails, Plan?) Validate(
+        string name,
+        GenerateSshKeyRequest? body,
+        SecretKey key)
+    {
+        if (!key.Present)
+            return (UserSecretViewMapper.ServiceUnavailable(GitConnectionProblems.NoKey), null);
+
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
+            return (Refusals.BadRequest(nameError!), null);
+
+        var desc = (body?.Description ?? "").Trim();
+        if (desc.Length > UserSecretRules.MaxDescriptionLength)
+            return (Refusals.BadRequest($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters."), null);
+
+        var username = string.IsNullOrWhiteSpace(body?.Username) ? null : body.Username.Trim();
+        if (username is not null && username.Length > UserSecretRules.MaxUsernameLength)
+            return (Refusals.BadRequest($"Username must be at most {UserSecretRules.MaxUsernameLength} characters."), null);
+
+        return (WolverineContinue.NoProblems, new Plan(normalized, desc, username));
     }
 
     [WolverinePost("/api/me/secrets/{name}/generate-ssh-key")]
-    public static async Task<IResult> GenerateSshKey(
+    public static async Task<IResult> Post(
         string name,
         GenerateSshKeyRequest? body,
+        [NotBody] Plan plan,
         [NotBody] Person caller,
-        SecretKey key,
         UserSecretStore secrets,
         TimeProvider clock,
         CancellationToken ct)
     {
-        if (!key.Present)
-            return TypedResults.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: GitConnectionProblems.NoKey);
-
-        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
-            return BadRequestResult(nameError!);
-
-        var desc = (body?.Description ?? "").Trim();
-        if (desc.Length > UserSecretRules.MaxDescriptionLength)
-            return BadRequestResult($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters.");
-
-        var username = string.IsNullOrWhiteSpace(body?.Username) ? null : body.Username.Trim();
-        if (username is not null && username.Length > UserSecretRules.MaxUsernameLength)
-            return BadRequestResult($"Username must be at most {UserSecretRules.MaxUsernameLength} characters.");
-
         try
         {
             var saved = await secrets.GenerateSshKeyAsync(
                 new OrgId(caller.OrgId),
                 new PersonId(caller.Id),
-                normalized,
-                desc,
-                username,
+                plan.NormalizedName,
+                plan.Description,
+                plan.Username,
                 clock.GetUtcNow(),
                 ct);
-            return TypedResults.Ok(ToView(saved));
+            return TypedResults.Ok(UserSecretViewMapper.ToView(saved));
         }
         catch (UserSecretRaceException e)
         {
-            return TypedResults.Problem(statusCode: StatusCodes.Status409Conflict, title: e.Message);
+            return TypedResults.Problem(Refusals.Conflict(e.Message));
         }
         catch (ArgumentException e)
         {
-            return BadRequestResult(e.Message);
+            return TypedResults.Problem(Refusals.BadRequest(e.Message));
         }
         catch (InvalidOperationException e)
         {
-            return BadRequestResult(e.Message);
+            return TypedResults.Problem(Refusals.BadRequest(e.Message));
         }
+    }
+}
+
+public static class DeleteUserSecretEndpoint
+{
+    public sealed record NormalizedName(string Value);
+
+    public static (ProblemDetails, NormalizedName?) Validate(string name)
+    {
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out _))
+            return (Refusals.NotFound(), null);
+
+        return (WolverineContinue.NoProblems, new NormalizedName(normalized));
     }
 
     [WolverineDelete("/api/me/secrets/{name}")]
-    public static async Task<IResult> Delete(string name, [NotBody] Person caller, UserSecretStore secrets, CancellationToken ct)
+    public static async Task<IResult> Delete(
+        string name,
+        [NotBody] NormalizedName normalized,
+        [NotBody] Person caller,
+        UserSecretStore secrets,
+        CancellationToken ct)
     {
-        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out _))
-            return TypedResults.NotFound();
-        var removed = await secrets.DeleteAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), normalized, ct);
+        var removed = await secrets.DeleteAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), normalized.Value, ct);
         return removed ? TypedResults.NoContent() : TypedResults.NotFound();
     }
 }

@@ -81,7 +81,7 @@ describe('ChatPage /yolo command', () => {
 
     const chat = useChat()
     const sendSpy = vi.spyOn(chat, 'send')
-    const box = wrapper.get('#composer')
+    const box = wrapper.get('textarea')
     await box.setValue('/yolo')
     await wrapper.get('form').trigger('submit')
     await flush()
@@ -203,7 +203,7 @@ describe('ChatPage /yolo command', () => {
     wrappers.push(wrapper)
     for (let i = 0; i < 6; i++) await flush()
 
-    await wrapper.get('#composer').setValue('/yolo')
+    await wrapper.get('textarea').setValue('/yolo')
     await wrapper.get('form').trigger('submit')
     await flush()
     expect(dialog()!.textContent).toContain('Enable auto-approve for 8 hours?')

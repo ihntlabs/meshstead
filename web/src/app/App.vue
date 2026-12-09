@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { useChat } from '@/features/chat/store'
+import { useTitle } from '@vueuse/core'
+import { useRoute } from 'vue-router'
 import { Toaster } from '@/shared/ui/sonner'
 import 'vue-sonner/style.css'
 
-const router = useRouter()
-const chat = useChat()
-onMounted(() => chat.setAlertNavigator((path) => void router.push(path)))
-onUnmounted(() => chat.setAlertNavigator(null))
+const route = useRoute()
+useTitle(() => (route?.meta?.title ? `${route.meta.title} · Meshstead` : 'Meshstead'))
 </script>
 
 <template>

@@ -303,7 +303,7 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
         body.ShouldNotContain(Marker);
         using var doc = JsonDocument.Parse(body);
         doc.RootElement.EnumerateArray().Single().EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["turnId", "agent", "listening", "startedAt", "step", "tool"], ignoreOrder: true);
+            .ShouldBe(["turnId", "agent", "listening", "startedAt", "step", "tool", "steering"], ignoreOrder: true);
 
         // A person in the org but not in the room is told nothing, not even that the chat exists.
         (await ReadTextAsync(fam.Gus, fam.GThread, status: 404)).ShouldBe(ProblemBodies.NotFound);

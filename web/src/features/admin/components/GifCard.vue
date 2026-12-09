@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
-import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -50,7 +49,6 @@ const save = useMutation({
     enabled.value = res.enabled
     savedNote.value = res.enabled ? 'KLIPY GIFs enabled.' : 'KLIPY GIFs turned off.'
     await queryClient.invalidateQueries({ queryKey: keys.gifs.root() })
-    void useChat().loadGifStatus(true)
   },
   onError: (err) => {
     actionError.value = err instanceof ApiError ? err.message : 'Could not save KLIPY GIF settings.'
@@ -106,7 +104,7 @@ const canSave = computed(() => {
         </div>
 
         <p v-if="actionError" class="text-sm text-destructive">{{ actionError }}</p>
-        <p v-else-if="savedNote" class="text-sm text-emerald-600 dark:text-emerald-400">{{ savedNote }}</p>
+        <p v-else-if="savedNote" class="text-sm text-status-success">{{ savedNote }}</p>
 
         <div class="flex flex-wrap items-center gap-2">
           <Button type="button" :disabled="!canSave" @click="save.mutate(enabled)">

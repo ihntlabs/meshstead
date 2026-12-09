@@ -44,7 +44,7 @@ public static class BroadcastMessageHandler
 /// </summary>
 public static class RoomPeopleChangedHandler
 {
-    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IQuerySession q, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, Preview.PreviewSessionStore previews, CancellationToken ct)
+    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IDocumentSession q, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, Preview.PreviewSessionStore previews, CancellationToken ct)
     {
         // First, so deltas stop at once; the connections below are dropped from the groups right after.
         membership.Evict(m.RoomId);
@@ -100,8 +100,10 @@ public static class LifecycleNoticeHandler
 /// <summary>Something was remembered in a chat: told to the room's people as a chat change (no hub event of its own), so its line is re-read.</summary>
 public static class MemoryAddedHandler
 {
-    public static async Task<OutgoingMessages> Handle(Meshstead.Messages.MemoryAdded m, IQuerySession q, CancellationToken ct) =>
-        await q.LoadAsync<Room>(m.RoomId, ct) is { } room ? [LifecycleNotice.ThreadChanged(room, m.ThreadId)] : [];
+    public static OutgoingMessages Handle(
+        Meshstead.Messages.MemoryAdded m,
+        [Entity("RoomId", Required = false)] Room? room) =>
+        room is null ? [] : [LifecycleNotice.ThreadChanged(room, m.ThreadId)];
 }
 
 /// <summary>Someone other than its owner took back a standing rule: its owner's open pages are told, after the commit.</summary>
@@ -143,7 +145,7 @@ public static class BroadcastTurnSteeredHandler
 
 /// <summary>Tells the thread's connections that a message was edited.</summary>
 [MessageIdentity("meshstead.message.edited.v1")]
-public sealed record BroadcastMessageEdited(Guid MessageId);
+public sealed record BroadcastMessageEdited(Guid MessageId, Guid ThreadId) : Meshstead.Messages.IThreadBroadcast;
 
 public static class BroadcastMessageEditedHandler
 {
@@ -159,7 +161,7 @@ public sealed record BroadcastMessageDeleted(
     Guid RoomId,
     Guid OrgId,
     string Scope,
-    List<string>? AttachmentIds = null);
+    List<string>? AttachmentIds = null) : Meshstead.Messages.IThreadBroadcast;
 
 public static class BroadcastMessageDeletedHandler
 {

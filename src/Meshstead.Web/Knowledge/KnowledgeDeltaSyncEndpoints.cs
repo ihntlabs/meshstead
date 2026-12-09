@@ -37,6 +37,8 @@ public sealed record DeltaSyncApplyResponse(
 
 public static class DeltaSyncPlanEndpoint
 {
+    public sealed record Plan(Dictionary<string, string> NormalizedIncoming);
+
     public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
@@ -48,31 +50,37 @@ public static class DeltaSyncPlanEndpoint
         return (problem, col);
     }
 
-    [WolverinePost("/api/knowledge/collections/{id}/sync/plan")]
-    public static async Task<IResult> Post(
-        Guid id,
-        DeltaSyncPlanRequest req,
-        [NotBody] KnowledgeCollection col,
-        [NotBody] Person caller,
-        KnowledgeStore knowledge,
-        CancellationToken ct)
+    public static (ProblemDetails, Plan?) Validate(DeltaSyncPlanRequest req)
     {
         var files = req.Files ?? [];
         var normalizedIncoming = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var f in files)
         {
             if (!KnowledgeDocument.TryNormalizePath(f.Path, out var normalized, out var err))
-                return TypedResults.Problem(Refusals.BadRequest($"Invalid path '{f.Path}': {err}"));
+                return (Refusals.BadRequest($"Invalid path '{f.Path}': {err}"), null);
             normalizedIncoming[normalized] = f.Sha256 ?? "";
         }
 
+        return (WolverineContinue.NoProblems, new Plan(normalizedIncoming));
+    }
+
+    [WolverinePost("/api/knowledge/collections/{id}/sync/plan")]
+    public static async Task<DeltaSyncPlanResponse> Post(
+        Guid id,
+        DeltaSyncPlanRequest req,
+        [NotBody] Plan plan,
+        [NotBody] KnowledgeCollection col,
+        [NotBody] Person caller,
+        KnowledgeStore knowledge,
+        CancellationToken ct)
+    {
         var manifest = await knowledge.ListDocumentManifestAsync(caller.OrgId, col.Id, ct);
         var existingByPath = manifest.ToDictionary(m => m.Path, m => m.ContentHash, StringComparer.Ordinal);
 
         var uploadPaths = new List<string>();
         var unchangedCount = 0;
 
-        foreach (var (path, sha256) in normalizedIncoming)
+        foreach (var (path, sha256) in plan.NormalizedIncoming)
         {
             if (existingByPath.TryGetValue(path, out var existingHash)
                 && string.Equals(existingHash, sha256, StringComparison.OrdinalIgnoreCase))
@@ -90,17 +98,21 @@ public static class DeltaSyncPlanEndpoint
         {
             foreach (var existingPath in existingByPath.Keys)
             {
-                if (!normalizedIncoming.ContainsKey(existingPath))
+                if (!plan.NormalizedIncoming.ContainsKey(existingPath))
                     deletePaths.Add(existingPath);
             }
         }
 
-        return TypedResults.Ok(new DeltaSyncPlanResponse(uploadPaths, unchangedCount, deletePaths));
+        return new DeltaSyncPlanResponse(uploadPaths, unchangedCount, deletePaths);
     }
 }
 
 public static class DeltaSyncApplyEndpoint
 {
+    public sealed record Plan(
+        List<(string Path, DeltaSyncUpsertItem Item)> NormalizedUpserts,
+        List<string> NormalizedDeletes);
+
     public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
@@ -112,17 +124,7 @@ public static class DeltaSyncApplyEndpoint
         return (problem, col);
     }
 
-    [WolverinePost("/api/knowledge/collections/{id}/sync/apply")]
-    public static async Task<IResult> Post(
-        Guid id,
-        DeltaSyncApplyRequest req,
-        [NotBody] KnowledgeCollection col,
-        [NotBody] Person caller,
-        IDocumentSession session,
-        KnowledgeStore knowledge,
-        IMessageBus bus,
-        TimeProvider clock,
-        CancellationToken ct)
+    public static (ProblemDetails, Plan?) Validate(DeltaSyncApplyRequest req)
     {
         var upserts = req.Upserts ?? [];
         var deletes = req.Deletes ?? [];
@@ -131,11 +133,11 @@ public static class DeltaSyncApplyEndpoint
         foreach (var item in upserts)
         {
             if (!KnowledgeDocument.TryNormalizePath(item.Path, out var normalized, out var err))
-                return TypedResults.Problem(Refusals.BadRequest($"Invalid upsert path '{item.Path}': {err}"));
+                return (Refusals.BadRequest($"Invalid upsert path '{item.Path}': {err}"), null);
             if (item.Content is null)
-                return TypedResults.Problem(Refusals.BadRequest($"Content is required for '{normalized}'."));
+                return (Refusals.BadRequest($"Content is required for '{normalized}'."), null);
             if (Encoding.UTF8.GetByteCount(item.Content) > KnowledgeDocument.MaxContentBytes)
-                return TypedResults.Problem(Refusals.BadRequest($"Document '{normalized}' exceeds the {KnowledgeDocument.MaxContentBytes / (1024 * 1024)} MB limit."));
+                return (Refusals.BadRequest($"Document '{normalized}' exceeds the {KnowledgeDocument.MaxContentBytes / (1024 * 1024)} MB limit."), null);
             normalizedUpserts.Add((normalized, item));
         }
 
@@ -143,15 +145,30 @@ public static class DeltaSyncApplyEndpoint
         foreach (var rawPath in deletes)
         {
             if (!KnowledgeDocument.TryNormalizePath(rawPath, out var normalized, out var err))
-                return TypedResults.Problem(Refusals.BadRequest($"Invalid delete path '{rawPath}': {err}"));
+                return (Refusals.BadRequest($"Invalid delete path '{rawPath}': {err}"), null);
             normalizedDeletes.Add(normalized);
         }
 
-        var now = clock.GetUtcNow();
-        var queuedDocs = new List<KnowledgeDocument>(normalizedUpserts.Count);
-        var deletedCount = 0;
+        return (WolverineContinue.NoProblems, new Plan(normalizedUpserts, normalizedDeletes));
+    }
 
-        foreach (var (normalizedPath, item) in normalizedUpserts)
+    [WolverinePost("/api/knowledge/collections/{id}/sync/apply")]
+    public static async Task<(DeltaSyncApplyResponse, OutgoingMessages)> Post(
+        Guid id,
+        DeltaSyncApplyRequest req,
+        [NotBody] Plan plan,
+        [NotBody] KnowledgeCollection col,
+        [NotBody] Person caller,
+        IDocumentSession session,
+        KnowledgeStore knowledge,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var queuedDocs = new List<KnowledgeDocument>(plan.NormalizedUpserts.Count);
+        var deletedIds = new HashSet<Guid>();
+
+        foreach (var (normalizedPath, item) in plan.NormalizedUpserts)
         {
             var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalizedPath, ct);
             var (doc, drafts) = KnowledgeIngestion.PrepareDocument(
@@ -169,26 +186,28 @@ public static class DeltaSyncApplyEndpoint
             queuedDocs.Add(doc);
         }
 
-        foreach (var normalizedPath in normalizedDeletes)
+        foreach (var normalizedPath in plan.NormalizedDeletes)
         {
             var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, normalizedPath, ct);
             if (existing is not null && await knowledge.DeleteDocumentAsync(session, caller.OrgId, existing.Id, now, ct, recomputeStats: false))
-                deletedCount++;
+                deletedIds.Add(existing.Id);
         }
 
-        if (queuedDocs.Count > 0 || deletedCount > 0)
+        var outgoing = new OutgoingMessages();
+        if (queuedDocs.Count > 0 || deletedIds.Count > 0)
         {
-            await session.SaveChangesAsync(ct);
-            await knowledge.RecalculateCollectionStatsAsync(session, caller.OrgId, col.Id, now, ct);
-            await session.SaveChangesAsync(ct);
+            await knowledge.RecalculateCollectionStatsAsync(
+                session, caller.OrgId, col.Id, queuedDocs, deletedIds, now, ct);
 
             foreach (var doc in queuedDocs)
-                await bus.PublishAsync(new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash));
+                outgoing.Add(new EmbedKnowledgeDocument(caller.OrgId, col.Id, doc.Id, doc.ContentHash));
         }
 
-        return TypedResults.Ok(new DeltaSyncApplyResponse(
-            Upserted: queuedDocs.Count,
-            Deleted: deletedCount,
-            QueuedEmbeddings: queuedDocs.Count));
+        return (
+            new DeltaSyncApplyResponse(
+                Upserted: queuedDocs.Count,
+                Deleted: deletedIds.Count,
+                QueuedEmbeddings: queuedDocs.Count),
+            outgoing);
     }
 }

@@ -7,7 +7,9 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -36,26 +38,20 @@ public static class PutDiscordChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/channels/discord"), EmptyResponse]
-    public static Task Put(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Put(
         PutDiscordChannel cmd,
         [NotBody] ChannelConfig? existing,
         [NotBody] DiscordBotInfo? bot,
         [NotBody] Person caller,
-        IDocumentSession session,
         ISecretProtector protector,
-        DiscordGatewaySignal signal,
-        TimeProvider clock,
-        CancellationToken ct) =>
-        DiscordBotConfigHelper.SaveAsync(
+        TimeProvider clock) =>
+        DiscordBotConfigHelper.BuildStoreAction(
             cmd,
             ChannelIds.ConfigId(caller.OrgId, DiscordChannel.Id),
             agentId: null,
             existing,
             bot,
             caller,
-            session,
             protector,
-            signal,
-            clock,
-            ct);
+            clock);
 }

@@ -1,0 +1,343 @@
+import { useIntervalFn, useTimestamp } from '@vueuse/core'
+import { defineStore } from 'pinia'
+import { computed, ref, shallowRef } from 'vue'
+import { toast } from 'vue-sonner'
+import * as chatApi from './api'
+import type {
+  AgentSummary,
+  Listening,
+  ListeningChangedEvent,
+  MessageAlertEvent,
+  NotificationLevel,
+  PersonSummary,
+  PresenceStatus,
+  Room,
+  Thread,
+} from './types'
+
+/**
+ * Rooms, people, agents, presence, and the open room's thread list.
+ * Separated from active-thread message/streaming state in `store.ts`.
+ */
+export const useChatDirectory = defineStore('chatDirectory', () => {
+  const rooms = shallowRef<Room[]>([])
+  const people = shallowRef<PersonSummary[]>([])
+  const presence = shallowRef<Record<string, Exclude<PresenceStatus, 'offline'>>>({})
+  const agents = shallowRef<AgentSummary[]>([])
+  const threads = shallowRef<Thread[]>([])
+  const currentRoomId = ref<string | null>(null)
+  /**
+   * A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone.
+   * `own` says this person is the one who deleted it (or left it), whose own flow already says so: the page adds no notice
+   * of its own. `removed` says the room is gone from this person's directory without a delete: someone took them out of it.
+   */
+  const departed = ref<{ roomId: string; threadId: string | null; at: number; own?: boolean; removed?: boolean } | null>(null)
+  /** Deletes and leaves this person has sent and not yet seen come back, as `thread:<id>`, `room:<id>` or `leave:<id>`; see `beginSelfDelete`. */
+  const selfDeleting = new Set<string>()
+  const listeningByThread = shallowRef<Record<string, Listening[]>>({})
+  // Listening expires on the clock, not on an event; re-check twice a minute.
+  const now = useTimestamp({ scheduler: (cb) => useIntervalFn(cb, 30_000) })
+
+  /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
+  let directorySeq = 0
+  /** Counts thread-list reads and mutations, so a delayed listThreads reply cannot overwrite a newer off-record toggle or refresh. */
+  let threadsSeq = 0
+
+  let onDepartHook: (() => Promise<void>) | null = null
+  function registerDepartHook(hook: () => Promise<void>) {
+    onDepartHook = hook
+  }
+
+  const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
+  /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
+  const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt))
+  const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
+  const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
+  const presenceOf = (personId: string | null | undefined): PresenceStatus =>
+    (personId ? presence.value[personId] ?? 'offline' : 'offline')
+  const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
+
+  function onPresenceSnapshot(payload: { people?: { personId: string; status: PresenceStatus }[] }) {
+    const next: Record<string, Exclude<PresenceStatus, 'offline'>> = {}
+    for (const p of payload.people ?? []) {
+      if (p.status === 'online' || p.status === 'away') next[p.personId] = p.status
+    }
+    presence.value = next
+  }
+
+  function onPresenceChanged(payload: { personId: string; status: PresenceStatus }) {
+    const next = { ...presence.value }
+    if (payload.status === 'online' || payload.status === 'away') next[payload.personId] = payload.status
+    else delete next[payload.personId]
+    presence.value = next
+  }
+
+  function onListeningChanged(e: ListeningChangedEvent) {
+    now.value = Date.now()
+    listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
+  }
+
+  function rememberListening(list: Thread[]) {
+    const next = { ...listeningByThread.value }
+    for (const t of list) next[t.id] = t.listening ?? []
+    listeningByThread.value = next
+  }
+
+  /** Drops one chat from the room's list; the thread is kept if it is not there (it is in another room). */
+  function removeThread(threadId: string) {
+    threadsSeq++
+    threads.value = threads.value.filter((t) => t.id !== threadId)
+  }
+
+  function setThreadOffRecord(threadId: string, offRecord: boolean) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, offRecord } : t))
+  }
+
+  function setThreadTitle(threadId: string, title: string) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, title } : t))
+  }
+
+  function setThreadYoloState(threadId: string, personId: string, active: boolean, until: string | null) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => {
+      if (t.id !== threadId) return t
+      const rest = (t.yolo ?? []).filter((y) => y.personId !== personId)
+      return { ...t, yolo: active && until ? [...rest, { personId, until }] : rest }
+    })
+  }
+
+  function isMuted(target?: { notificationLevel?: NotificationLevel; mutedUntil?: string | null } | null): boolean {
+    if (!target || target.notificationLevel !== 'Muted') return false
+    return !target.mutedUntil || Date.parse(target.mutedUntil) > now.value
+  }
+
+  function setThreadMuteState(threadId: string, level: NotificationLevel, mutedUntil: string | null) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, notificationLevel: level, mutedUntil } : t))
+  }
+
+  function setRoomMuteState(roomId: string, level: NotificationLevel, mutedUntil: string | null) {
+    directorySeq++
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, notificationLevel: level, mutedUntil } : r))
+  }
+
+  async function markThreadRead(threadId: string, lastReadAt?: string | null, lastReadMessageId?: string | null) {
+    const wasUnread = threads.value.some((t) => t.id === threadId && t.hasUnread)
+    if (wasUnread) {
+      threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, hasUnread: false } : t))
+      if (currentRoomId.value) {
+        const anyUnreadLeft = threads.value.some((t) => t.hasUnread)
+        rooms.value = rooms.value.map((r) =>
+          r.id === currentRoomId.value
+            ? { ...r, unreadCount: anyUnreadLeft ? Math.max(0, (r.unreadCount ?? 0) - 1) : 0 }
+            : r,
+        )
+      }
+    }
+    await chatApi
+      .markThreadRead(threadId, { lastReadAt: lastReadAt ?? null, lastReadMessageId: lastReadMessageId ?? null })
+      .catch(() => {})
+  }
+
+  function beginSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
+    selfDeleting.add(`${kind}:${id}`)
+  }
+
+  function endSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
+    selfDeleting.delete(`${kind}:${id}`)
+  }
+
+  /** The open room is no longer this person's to be in: close its thread and the room, and tell the page to go home. */
+  async function depart(roomId: string, flags: { own: boolean; removed?: boolean }) {
+    departed.value = { roomId, threadId: null, at: Date.now(), own: flags.own, removed: flags.removed }
+    await onDepartHook?.()
+    currentRoomId.value = null
+    threads.value = []
+  }
+
+  async function loadDirectory() {
+    const seq = ++directorySeq
+    // The room open when the read STARTS is the one it can speak for: a room opened after that was never in what was asked.
+    const openAtStart = currentRoomId.value
+    const [r, p, a] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    // A newer read has started (or the rooms were set by a newer answer): this one is stale, and not even its lists are used.
+    if (seq !== directorySeq) return
+    ;[rooms.value, people.value, agents.value] = [r, p, a]
+    // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
+    // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
+    // was taken out of it, or it was deleted, and is told once.
+    if (openAtStart && currentRoomId.value === openAtStart && !r.some((x) => x.id === openAtStart)) {
+      const own = selfDeleting.has(`leave:${openAtStart}`) || selfDeleting.has(`room:${openAtStart}`)
+      await depart(openAtStart, { own, removed: true })
+    }
+  }
+
+  /** A directory read nobody waits for: a failure is dropped (the next event or reload corrects it), never an unhandled rejection. */
+  function readDirectory() {
+    void loadDirectory().catch(() => {})
+  }
+
+  async function openRoom(roomId: string | null) {
+    if (roomId === currentRoomId.value && (roomId === null || threads.value.length)) return
+    const seq = ++threadsSeq
+    currentRoomId.value = roomId
+    if (!roomId) {
+      threads.value = []
+      return
+    }
+    const list = await chatApi.listThreads(roomId)
+    if (seq !== threadsSeq || currentRoomId.value !== roomId) return
+    threads.value = list
+    rememberListening(list)
+  }
+
+  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
+  async function refreshListening(): Promise<boolean> {
+    const roomId = currentRoomId.value
+    if (!roomId) return true
+    const seq = ++threadsSeq
+    try {
+      const list = await chatApi.listThreads(roomId)
+      if (seq === threadsSeq && currentRoomId.value === roomId) {
+        threads.value = list
+        rememberListening(list)
+      }
+      return true
+    } catch {
+      // Best-effort; the next push or reload corrects it.
+      return false
+    }
+  }
+
+  async function openPrivateRoom(agentId: string) {
+    const { roomId } = await chatApi.openPrivateRoom(agentId)
+    if (!rooms.value.some((r) => r.id === roomId)) await loadDirectory()
+    return roomId
+  }
+
+  async function openDirectRoom(personId: string) {
+    const { roomId } = await chatApi.openDirectRoom(personId)
+    if (!rooms.value.some((r) => r.id === roomId)) await loadDirectory()
+    return roomId
+  }
+
+  async function ensureMainThread(roomId: string) {
+    const { threadId } = await chatApi.openMainThread(roomId)
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, mainThreadId: threadId } : r))
+    void refreshListening()
+    return threadId
+  }
+
+  async function startThread(title: string) {
+    const roomId = currentRoomId.value
+    if (!roomId) throw new Error('No room is open.')
+    const { threadId } = await chatApi.startThread(roomId, title)
+    const seq = ++threadsSeq
+    const list = await chatApi.listThreads(roomId)
+    if (seq === threadsSeq && currentRoomId.value === roomId) {
+      threads.value = list
+      rememberListening(list)
+    }
+    return threadId
+  }
+
+  function handleMessageAlert(e: MessageAlertEvent, currentThreadId: string | null, navigate?: (path: string) => void) {
+    if (e.threadId === currentThreadId) return
+
+    if (e.roomId === currentRoomId.value) {
+      if (threads.value.some((t) => t.id === e.threadId)) {
+        threadsSeq++
+        threads.value = threads.value.map((t) =>
+          t.id === e.threadId ? { ...t, hasUnread: true, lastMessageAt: e.at } : t,
+        )
+        const unreadThreads = threads.value.filter((t) => t.hasUnread).length
+        rooms.value = rooms.value.map((r) =>
+          r.id === e.roomId ? { ...r, unreadCount: Math.max(unreadThreads, r.unreadCount ?? 0, 1) } : r,
+        )
+      } else {
+        void refreshListening()
+        rooms.value = rooms.value.map((r) =>
+          r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+        )
+      }
+    } else if (rooms.value.some((r) => r.id === e.roomId)) {
+      rooms.value = rooms.value.map((r) =>
+        r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+      )
+    }
+
+    readDirectory()
+
+    if (e.notify && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+      const targetPath =
+        e.roomKind === 'Direct' || e.isMainThread ? `/rooms/${e.roomId}` : `/rooms/${e.roomId}/threads/${e.threadId}`
+      const router = useChatDirectory().router
+      const go = navigate ?? (router ? (path: string) => void router.push(path) : undefined)
+      toast(e.title, {
+        description: e.preview || undefined,
+        action: go ? { label: 'Open', onClick: () => go(targetPath) } : undefined,
+      })
+    }
+  }
+
+  function resetDirectory() {
+    directorySeq++
+    threadsSeq++
+    selfDeleting.clear()
+    departed.value = null
+    rooms.value = []
+    people.value = []
+    presence.value = {}
+    agents.value = []
+    threads.value = []
+    currentRoomId.value = null
+    listeningByThread.value = {}
+  }
+
+  return {
+    rooms,
+    people,
+    presence,
+    agents,
+    threads,
+    currentRoomId,
+    departed,
+    selfDeleting,
+    listeningByThread,
+    now,
+    currentRoom,
+    activeRooms,
+    archivedRooms,
+    personName,
+    presenceOf,
+    agentName,
+    registerDepartHook,
+    onPresenceSnapshot,
+    onPresenceChanged,
+    onListeningChanged,
+    rememberListening,
+    removeThread,
+    setThreadOffRecord,
+    setThreadTitle,
+    setThreadYoloState,
+    isMuted,
+    setThreadMuteState,
+    setRoomMuteState,
+    markThreadRead,
+    beginSelfDelete,
+    endSelfDelete,
+    depart,
+    loadDirectory,
+    readDirectory,
+    openRoom,
+    refreshListening,
+    openPrivateRoom,
+    openDirectRoom,
+    ensureMainThread,
+    startThread,
+    handleMessageAlert,
+    resetDirectory,
+  }
+})

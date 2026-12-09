@@ -24,7 +24,7 @@ public static class SendWebPushHandler
             .ScheduleRetry(5.Seconds(), 30.Seconds(), 2.Minutes())
             .Then.Discard();
 
-    public static async Task Handle(
+    public static async Task<RecordDeliveryChannelStatus?> Handle(
         SendWebPush cmd,
         IDocumentSession session,
         UserManager<MeshsteadUser> users,
@@ -43,7 +43,7 @@ public static class SendWebPushHandler
         var delivery = await deliveryTask;
         var device = await deviceTask;
         if (delivery is null || device is null || device.PersonId != delivery.PersonId || device.OrgId != delivery.OrgId)
-            return;
+            return null;
 
         var now = clock.GetUtcNow();
         var user = await users.FindByIdAsync(device.PersonId.ToString());
@@ -54,13 +54,13 @@ public static class SendWebPushHandler
         {
             session.Delete(device);
             logger.LogInformation("Dropped stale push device {DeviceId} for person {PersonId}.", device.Id, device.PersonId);
-            return;
+            return null;
         }
 
         // Re-verify live room membership in case the person lost access while a retry was waiting.
         var room = await session.LoadAsync<Room>(delivery.RoomId, ct);
         if (room is null || room.Gone || !room.People.Contains(delivery.PersonId))
-            return;
+            return null;
 
         var payload = new WebPushPayload(
             delivery.Title,
@@ -74,15 +74,13 @@ public static class SendWebPushHandler
         {
             case WebPushSendOutcome.Sent:
                 device.LastPushedAt = now;
-                delivery.Channels[WebPushChannel.Id] = new ChannelDeliveryStatus(ChannelDeliveryState.Sent, now);
                 session.Store(device);
-                session.Store(delivery);
-                break;
+                return new RecordDeliveryChannelStatus(delivery.Id, WebPushChannel.Id, ChannelDeliveryState.Sent, now);
 
             case WebPushSendOutcome.Gone:
                 session.Delete(device);
                 logger.LogInformation("Removed gone push device {DeviceId} after push status {StatusCode}.", device.Id, result.StatusCode);
-                break;
+                return null;
 
             case WebPushSendOutcome.TransientFailure:
                 logger.LogWarning("Transient Web Push failure for delivery {DeliveryId} device {DeviceId}: status {StatusCode}.",
@@ -92,7 +90,10 @@ public static class SendWebPushHandler
             case WebPushSendOutcome.PermanentFailure:
                 logger.LogWarning("Permanent Web Push failure for delivery {DeliveryId} device {DeviceId}: status {StatusCode} ({Reason}).",
                     delivery.Id, device.Id, result.StatusCode, result.Reason);
-                break;
+                return null;
+
+            default:
+                return null;
         }
     }
 }

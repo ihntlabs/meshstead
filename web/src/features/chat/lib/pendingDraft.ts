@@ -18,3 +18,8 @@ export function takePendingDraft(roomId: string | null): string | null {
   pending.value = null
   return text
 }
+
+/** Drop any queued draft (e.g. on sign-out or person switch). */
+export function clearPendingDraft() {
+  pending.value = null
+}

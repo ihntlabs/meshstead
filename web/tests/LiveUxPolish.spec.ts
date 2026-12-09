@@ -42,7 +42,7 @@ const boardId = '11111111-1111-1111-1111-111111111111'
 const mounted: Array<{ unmount: () => void }> = []
 
 async function settle() {
-  for (let i = 0; i < 4; i++) await flush()
+  await flush()
 }
 
 function sampleRun(overrides: Partial<SubagentRunActivity> = {}): SubagentRunActivity {
@@ -303,7 +303,7 @@ describe('Wave 4 Live UX Polish', () => {
     await router.push('/boards')
     const wrapper = mount(BoardsPage, {
       global: {
-        plugins: [pinia, router, queryPlugin(testQueryClient())],
+        plugins: [pinia, router, queryPlugin(queryClient)],
         stubs: { AppSidebar: { template: '<div />' } },
       },
       attachTo: document.body,

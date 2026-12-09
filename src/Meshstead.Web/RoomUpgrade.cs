@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Schema;
 using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -56,10 +57,9 @@ public static class RoomUpgrade
     }
 }
 
-/// <summary>Runs <see cref="RoomUpgrade"/> once at startup, after Marten has made the schema.</summary>
-public sealed class RoomUpgradeStartup(IDocumentStore store, TimeProvider clock, ILogger<RoomUpgradeStartup> log) : IHostedService
+/// <summary>Runs <see cref="RoomUpgrade"/> during Marten initial data population, after Marten has made the schema.</summary>
+public sealed class RoomUpgradeInitialData(TimeProvider clock, ILogger<RoomUpgradeInitialData> log) : IInitialData
 {
-    public async Task StartAsync(CancellationToken ct) => await RoomUpgrade.RunAsync(store, clock, ct, log);
-
-    public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+    public async Task Populate(IDocumentStore store, CancellationToken cancellation) =>
+        await RoomUpgrade.RunAsync(store, clock, cancellation, log);
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { useIntersectionObserver, useObjectUrl } from '@vueuse/core'
+import { computed, ref, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/shared/ui/card'
 import { sanitizeSvg } from '../svgSanitizer'
@@ -31,25 +32,8 @@ const showSource = ref(false)
 const viewerOpen = ref(false)
 
 const sanitizedSvg = computed(() => (content.value !== null ? sanitizeSvg(content.value) : null))
-const svgBlobUrl = ref<string | null>(null)
-
-function revokeBlobUrl() {
-  if (svgBlobUrl.value && typeof URL.revokeObjectURL === 'function') {
-    URL.revokeObjectURL(svgBlobUrl.value)
-  }
-  svgBlobUrl.value = null
-}
-
-watch(
-  sanitizedSvg,
-  (svg) => {
-    revokeBlobUrl()
-    if (svg && typeof URL.createObjectURL === 'function') {
-      svgBlobUrl.value = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-    }
-  },
-  { immediate: true },
-)
+const svgBlob = computed(() => (sanitizedSvg.value ? new Blob([sanitizedSvg.value], { type: 'image/svg+xml' }) : undefined))
+const svgBlobUrl = useObjectUrl(svgBlob)
 
 const isSvgPreview = computed(() => Boolean(sanitizedSvg.value && svgBlobUrl.value))
 
@@ -77,29 +61,20 @@ async function load() {
 }
 
 const card = useTemplateRef<{ $el: Element }>('card')
-let observer: IntersectionObserver | null = null
-onMounted(() => {
-  if (provided.value || typeof IntersectionObserver === 'undefined') {
-    if (!provided.value) void load()
-    return
-  }
-  const el = card.value?.$el
-  if (!(el instanceof Element)) {
+if (!provided.value) {
+  if (typeof IntersectionObserver === 'undefined') {
     void load()
-    return
+  } else {
+    const { stop } = useIntersectionObserver(
+      () => (card.value?.$el instanceof Element ? (card.value.$el as HTMLElement) : null),
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        stop()
+        void load()
+      },
+    )
   }
-  observer = new IntersectionObserver((entries) => {
-    if (!entries.some((e) => e.isIntersecting)) return
-    observer?.disconnect()
-    observer = null
-    void load()
-  })
-  observer.observe(el)
-})
-onBeforeUnmount(() => {
-  observer?.disconnect()
-  revokeBlobUrl()
-})
+}
 </script>
 
 <template>
@@ -130,7 +105,7 @@ onBeforeUnmount(() => {
           :aria-label="`View ${title}`"
           @click="viewerOpen = true"
         >
-          <div class="w-full overflow-hidden rounded-lg border bg-white p-2">
+          <div class="w-full overflow-hidden rounded-lg border bg-canvas p-2">
             <img
               :src="svgBlobUrl!"
               :alt="title"

@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { useMutation } from '@tanstack/vue-query'
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import { X } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
-import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -25,6 +24,7 @@ const emit = defineEmits<{ mention: [token: string]; openRoom: [roomId: string] 
 
 const chat = useChat()
 const session = useSession()
+const queryClient = useQueryClient()
 
 const filter = ref('')
 watch(

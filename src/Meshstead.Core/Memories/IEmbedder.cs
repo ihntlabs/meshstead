@@ -12,6 +12,10 @@ public sealed record EmbeddingBatch(string Key, float[][] Vectors);
 public interface IEmbedder
 {
     Task<EmbeddingBatch?> EmbedAsync(IReadOnlyList<string> texts, CancellationToken ct);
+
+    /// <summary>Org-scoped overload; defaults to <see cref="EmbedAsync(IReadOnlyList{string}, CancellationToken)"/> for single-config embedders.</summary>
+    Task<EmbeddingBatch?> EmbedAsync(Guid orgId, IReadOnlyList<string> texts, CancellationToken ct) =>
+        EmbedAsync(texts, ct);
 }
 
 /// <summary>Default no-op embedder when no embedding provider/model is configured.</summary>

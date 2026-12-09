@@ -3,8 +3,7 @@ using Marten;
 using Meshstead.Gifs;
 using Meshstead.Orgs;
 using Meshstead.Secrets;
-using Meshstead.Web.Auth;
-using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
@@ -203,70 +202,111 @@ public sealed class KlipyClient(IHttpClientFactory http) : IKlipyClient
         el.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var v) ? v : 0;
 }
 
-public static class GifsEndpoints
+public static class GifAccess
 {
     public const string NotEnabledTitle = "KLIPY GIFs are not enabled for this organization.";
     public const string QueryRequiredTitle = "A search query is required.";
     public const string UpstreamErrorTitle = "Could not load GIFs from KLIPY right now.";
 
-    [WolverineGet("/api/gifs/status")]
-    public static async Task<GifStatusView> Status([NotBody] Person caller, IQuerySession session, CancellationToken ct)
-    {
-        var setting = await session.LoadAsync<GifSetting>(caller.OrgId, ct);
-        return new GifStatusView(setting is { Enabled: true, HasKey: true });
-    }
+    public sealed record KlipyKey(string Value);
 
-    [WolverineGet("/api/gifs/trending")]
-    public static async Task<IResult> Trending([NotBody] Person caller, IQuerySession session, ISecretProtector protector,
-        IKlipyClient klipy, CancellationToken ct, int page = 1, int perPage = 24)
-    {
-        var (problem, key) = await LoadKeyAsync(caller.OrgId, session, protector, ct);
-        if (problem is not null) return TypedResults.Problem(problem);
-
-        var clampedPage = Math.Max(1, page);
-        var clampedPerPage = Math.Clamp(perPage, 1, 50);
-        try
-        {
-            var result = await klipy.TrendingAsync(key!, caller.Id.ToString(), clampedPage, clampedPerPage, ct);
-            return TypedResults.Ok(result);
-        }
-        catch (KlipyUnavailableException)
-        {
-            return TypedResults.Problem(new ProblemDetails { Status = StatusCodes.Status502BadGateway, Title = UpstreamErrorTitle });
-        }
-    }
-
-    [WolverineGet("/api/gifs/search")]
-    public static async Task<IResult> Search([NotBody] Person caller, IQuerySession session, ISecretProtector protector,
-        IKlipyClient klipy, CancellationToken ct, string? q = null, int page = 1, int perPage = 24)
-    {
-        var query = q?.Trim();
-        if (string.IsNullOrEmpty(query) || query.Length > 200)
-            return TypedResults.Problem(Refusals.BadRequest(QueryRequiredTitle));
-
-        var (problem, key) = await LoadKeyAsync(caller.OrgId, session, protector, ct);
-        if (problem is not null) return TypedResults.Problem(problem);
-
-        var clampedPage = Math.Max(1, page);
-        var clampedPerPage = Math.Clamp(perPage, 1, 50);
-        try
-        {
-            var result = await klipy.SearchAsync(key!, caller.Id.ToString(), query, clampedPage, clampedPerPage, ct);
-            return TypedResults.Ok(result);
-        }
-        catch (KlipyUnavailableException)
-        {
-            return TypedResults.Problem(new ProblemDetails { Status = StatusCodes.Status502BadGateway, Title = UpstreamErrorTitle });
-        }
-    }
-
-    private static async Task<(ProblemDetails? Problem, string? Key)> LoadKeyAsync(Guid orgId, IQuerySession session,
-        ISecretProtector protector, CancellationToken ct)
+    public static async Task<(ProblemDetails, KlipyKey?)> LoadKeyAsync(
+        Guid orgId,
+        IQuerySession session,
+        ISecretProtector protector,
+        CancellationToken ct)
     {
         var setting = await session.LoadAsync<GifSetting>(orgId, ct);
         if (setting is not { Enabled: true, HasKey: true } || !protector.TryUnprotect(setting.ProtectedKey!, out var key) || string.IsNullOrEmpty(key))
             return (Refusals.Conflict(NotEnabledTitle), null);
 
-        return (null, key);
+        return (WolverineContinue.NoProblems, new KlipyKey(key));
+    }
+}
+
+public static class GifStatusEndpoint
+{
+    public static Task<GifSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.LoadAsync<GifSetting>(caller.OrgId, ct);
+
+    [WolverineGet("/api/gifs/status")]
+    public static GifStatusView Get([NotBody] GifSetting? setting) =>
+        new(setting is { Enabled: true, HasKey: true });
+}
+
+public static class TrendingGifsEndpoint
+{
+    public static Task<(ProblemDetails, GifAccess.KlipyKey?)> LoadAsync(
+        [NotBody] Person caller,
+        IQuerySession session,
+        ISecretProtector protector,
+        CancellationToken ct) =>
+        GifAccess.LoadKeyAsync(caller.OrgId, session, protector, ct);
+
+    [WolverineGet("/api/gifs/trending")]
+    public static async Task<IResult> Get(
+        [NotBody] GifAccess.KlipyKey key,
+        [NotBody] Person caller,
+        IKlipyClient klipy,
+        CancellationToken ct,
+        int page = 1,
+        int perPage = 24)
+    {
+        var clampedPage = Math.Max(1, page);
+        var clampedPerPage = Math.Clamp(perPage, 1, 50);
+        try
+        {
+            var result = await klipy.TrendingAsync(key.Value, caller.Id.ToString(), clampedPage, clampedPerPage, ct);
+            return TypedResults.Ok(result);
+        }
+        catch (KlipyUnavailableException)
+        {
+            return TypedResults.Problem(new ProblemDetails { Status = StatusCodes.Status502BadGateway, Title = GifAccess.UpstreamErrorTitle });
+        }
+    }
+}
+
+public static class SearchGifsEndpoint
+{
+    public sealed record ValidatedQuery(string Value);
+
+    public static Task<(ProblemDetails, GifAccess.KlipyKey?)> LoadAsync(
+        [NotBody] Person caller,
+        IQuerySession session,
+        ISecretProtector protector,
+        CancellationToken ct) =>
+        GifAccess.LoadKeyAsync(caller.OrgId, session, protector, ct);
+
+    public static (ProblemDetails, ValidatedQuery?) Validate(string? q = null)
+    {
+        var query = q?.Trim();
+        if (string.IsNullOrEmpty(query) || query.Length > 200)
+            return (Refusals.BadRequest(GifAccess.QueryRequiredTitle), null);
+
+        return (WolverineContinue.NoProblems, new ValidatedQuery(query));
+    }
+
+    [WolverineGet("/api/gifs/search")]
+    public static async Task<IResult> Get(
+        [NotBody] GifAccess.KlipyKey key,
+        [NotBody] ValidatedQuery query,
+        [NotBody] Person caller,
+        IKlipyClient klipy,
+        CancellationToken ct,
+        string? q = null,
+        int page = 1,
+        int perPage = 24)
+    {
+        var clampedPage = Math.Max(1, page);
+        var clampedPerPage = Math.Clamp(perPage, 1, 50);
+        try
+        {
+            var result = await klipy.SearchAsync(key.Value, caller.Id.ToString(), query.Value, clampedPage, clampedPerPage, ct);
+            return TypedResults.Ok(result);
+        }
+        catch (KlipyUnavailableException)
+        {
+            return TypedResults.Problem(new ProblemDetails { Status = StatusCodes.Status502BadGateway, Title = GifAccess.UpstreamErrorTitle });
+        }
     }
 }
