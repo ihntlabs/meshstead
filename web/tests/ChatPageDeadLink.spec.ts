@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
-import { flush, stubApiDeferred } from './helpers'
+import { flush, queryPlugin, stubApiDeferred, testQueryClient } from './helpers'
 
 // The page opens a hub connection; these specs are about what the person is told, so the hub is a stand-in.
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -46,7 +46,7 @@ async function openDeadLink() {
   await router.push('/rooms/gone/threads/t1')
   const wrapper = mount(ChatPage, {
     global: {
-      plugins: [pinia, router],
+      plugins: [pinia, router, queryPlugin(testQueryClient())],
       stubs: {
         // The real AppShell is what reads the directory; its sidebar is not what is under test.
         AppSidebar: { template: '<div />' },

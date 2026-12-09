@@ -335,7 +335,7 @@ function formatBytes(bytes: number | null): string {
             data-image-gen-test-result
             role="status"
             :class="testResult.ok
-              ? 'rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300'
+              ? 'rounded-xl border border-status-success/30 bg-status-success/10 px-3.5 py-2.5 text-sm text-status-success'
               : 'rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive'"
           >
             <template v-if="testResult.ok">

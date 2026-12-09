@@ -34,10 +34,10 @@ const statusLabel = computed(() => {
 
 const dotClass = computed(() => {
   if (props.muted) return 'bg-muted-foreground/50'
-  if (props.phase === 'speaking') return 'bg-emerald-500 animate-pulse'
-  if (props.phase === 'thinking' || props.phase === 'transcribing') return 'bg-amber-500 animate-pulse'
-  if (props.speechDetected || props.manualRecording) return 'bg-rose-500 animate-pulse'
-  return 'bg-emerald-500'
+  if (props.phase === 'speaking') return 'bg-status-success animate-pulse'
+  if (props.phase === 'thinking' || props.phase === 'transcribing') return 'bg-status-warning animate-pulse'
+  if (props.speechDetected || props.manualRecording) return 'bg-destructive animate-pulse'
+  return 'bg-status-success'
 })
 
 const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.micLevel)) * 100)}%`)
@@ -57,7 +57,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         class="hidden h-1.5 w-14 overflow-hidden rounded-full bg-border sm:block"
         aria-hidden="true"
       >
-        <div class="h-full rounded-full bg-emerald-500 transition-all duration-75" :style="{ width: levelPct }" />
+        <div class="h-full rounded-full bg-status-success transition-all duration-75" :style="{ width: levelPct }" />
       </div>
     </div>
 

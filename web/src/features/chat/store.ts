@@ -1,3 +1,4 @@
+import { useIntervalFn, useTimestamp } from '@vueuse/core'
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -7,6 +8,7 @@ import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
+import { clearPendingDraft } from './lib/pendingDraft'
 import { getVoiceStatus, type VoiceStatus } from '@/features/voice/voiceApi'
 import type {
   ActivePreview,
@@ -17,7 +19,6 @@ import type {
   ApprovalRequestedEvent,
   ApprovalResolvedEvent,
   BackgroundProcessActivity,
-  BoardChangedEvent,
   ChatMessage,
   Checkpoint,
   CheckpointsChangedEvent,
@@ -130,7 +131,6 @@ export const useChat = defineStore('chat', () => {
   const checkpoints = ref<Checkpoint[]>([])
   const subagentRuns = ref<SubagentRunActivity[]>([])
   const backgroundProcesses = ref<BackgroundProcessActivity[]>([])
-  const boardChangedListeners = new Set<(event: BoardChangedEvent) => void>()
   const undoError = ref<string | null>(null)
   /** An undo or redo is on its way: the buttons go quiet and a second tap does nothing. */
   const undoBusy = ref(false)
@@ -162,8 +162,7 @@ export const useChat = defineStore('chat', () => {
     alertNavigator = fn
   }
   // Listening expires on the clock, not on an event; re-check twice a minute.
-  const now = ref(Date.now())
-  setInterval(() => (now.value = Date.now()), 30_000)
+  const now = useTimestamp({ scheduler: (cb) => useIntervalFn(cb, 30_000) })
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
   const currentThread = computed(() => threads.value.find((t) => t.id === currentThreadId.value) ?? null)
@@ -740,15 +739,6 @@ export const useChat = defineStore('chat', () => {
     if (e.threadId === currentThreadId.value) void reloadActivity(e.threadId)
   }
 
-  function onBoardChanged(listener: (event: BoardChangedEvent) => void): () => void {
-    boardChangedListeners.add(listener)
-    return () => boardChangedListeners.delete(listener)
-  }
-
-  function onBoardChangedEvent(e: BoardChangedEvent) {
-    for (const listener of boardChangedListeners) listener(e)
-  }
-
   function onListeningChanged(e: ListeningChangedEvent) {
     now.value = Date.now()
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
@@ -947,7 +937,6 @@ export const useChat = defineStore('chat', () => {
         threadDeleted: onThreadDeleted as (p: never) => void,
         threadChanged: onThreadChanged as (p: never) => void,
         threadActivityChanged: onThreadActivityChanged as (p: never) => void,
-        boardChanged: onBoardChangedEvent as (p: never) => void,
         roomChanged: onRoomChanged as (p: never) => void,
         roomDeleted: onRoomDeleted as (p: never) => void,
         presenceSnapshot: onPresenceSnapshot as (p: never) => void,
@@ -1285,6 +1274,8 @@ export const useChat = defineStore('chat', () => {
     currentThreadId.value = null
     messages.value = []
     parts.value = {}
+    latestLiveScreen.value = null
+    clearPendingDraft()
     typing.value = []
     approvals.value = []
     vaultRequests.value = []
@@ -1349,7 +1340,7 @@ export const useChat = defineStore('chat', () => {
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
-    subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
+    subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged,
     loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, loadGifStatus, gifStatus, activePreviews, loadActivePreviews, stopPreviewWorkspace, stopAllActivePreviews, stopBackgroundProcess, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
   }
 })

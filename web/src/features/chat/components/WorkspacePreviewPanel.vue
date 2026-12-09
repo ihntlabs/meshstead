@@ -222,7 +222,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
         title="Workspace live preview"
         referrerpolicy="no-referrer"
         data-preview-iframe
-        :class="['h-full w-full flex-1 border-0 bg-white', dragging && 'pointer-events-none']"
+        :class="['h-full w-full flex-1 border-0 bg-canvas', dragging && 'pointer-events-none']"
       />
     </div>
   </aside>
@@ -259,7 +259,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
           title="Workspace live preview"
           referrerpolicy="no-referrer"
           data-preview-iframe
-          class="h-full w-full flex-1 border-0 bg-white"
+          class="h-full w-full flex-1 border-0 bg-canvas"
         />
       </div>
     </SheetContent>

@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { renderMarkdown } from '@/shared/lib/markdown'
+import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
@@ -22,7 +23,7 @@ const chat = useChat()
 const queryClient = useQueryClient()
 
 const previewQuery = useQuery({
-  queryKey: computed(() => ['share-preview', props.threadId, ...(props.messageIds ?? [])]),
+  queryKey: computed(() => keys.shareExcerpt.preview(props.threadId, props.messageIds)),
   queryFn: () => previewShareExcerpt(props.threadId, props.messageIds),
 })
 
@@ -49,7 +50,7 @@ watch(targetRoomId, () => {
 })
 
 const threadsQuery = useQuery({
-  queryKey: computed(() => ['share-target-threads', targetRoomId.value]),
+  queryKey: computed(() => keys.shareExcerpt.targetThreads(targetRoomId.value)),
   queryFn: () => listThreads(targetRoomId.value),
   enabled: computed(() => !!targetRoomId.value),
 })
@@ -67,7 +68,7 @@ const share = useMutation({
     }),
   onSuccess: async (result) => {
     toast.success('Excerpt shared.')
-    void queryClient.invalidateQueries({ queryKey: ['share-target-threads', result.roomId] })
+    void queryClient.invalidateQueries({ queryKey: keys.shareExcerpt.targetThreads(result.roomId) })
     await chat.loadDirectory().catch(() => {})
     emit('shared', { roomId: result.roomId, threadId: result.threadId })
   },

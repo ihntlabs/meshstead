@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Conversation from '@/features/chat/components/Conversation.vue'
 import { useChat } from '@/features/chat/store'
-import { stubApi } from './helpers'
+import { queryPlugin, stubApi, testQueryClient } from './helpers'
 
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
@@ -28,7 +28,7 @@ describe('a turn rebuilt after a reload, in the conversation', () => {
     setActivePinia(pinia)
     const chat = useChat()
     await chat.openThread('t1')
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     expect(wrapper.get('.step-now').text()).toBe('jules is working · step 2')
   })

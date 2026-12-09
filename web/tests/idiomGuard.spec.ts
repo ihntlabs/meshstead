@@ -40,31 +40,7 @@ describe('frontend idiom guards (web/src/features/**)', () => {
     expect(RAW_TAILWIND_PALETTE_RE.test('bg-status-success text-muted-foreground')).toBe(false)
   })
 
-  it('forbids raw Tailwind palette color utilities outside the M4 ratcheted allowlist', () => {
-    // Temporary M4 allowlist — drain to empty in Milestone 4 when semantic CSS tokens replace raw palette classes.
-    const temporaryM4Allowlist = new Set([
-      'features/admin/components/EmbeddingsCard.vue',
-      'features/admin/components/GifCard.vue',
-      'features/admin/components/ImageGenCard.vue',
-      'features/admin/components/VoiceCard.vue',
-      'features/boards/components/WorkCardItem.vue',
-      'features/chat/components/ActivePreviewsWidget.vue',
-      'features/chat/components/AgentScreenPanel.vue',
-      'features/chat/components/BackgroundProcessPill.vue',
-      'features/chat/components/Conversation.vue',
-      'features/chat/components/FileTextPreview.vue',
-      'features/chat/components/ImageViewer.vue',
-      'features/chat/components/MessageView.vue',
-      'features/chat/components/SubagentRunCard.vue',
-      'features/chat/components/VaultRequestCard.vue',
-      'features/chat/components/VoiceCallBar.vue',
-      'features/chat/components/WorkspacePreviewPanel.vue',
-      'features/knowledge/pages/KnowledgePage.vue',
-      'features/settings/components/ChannelRailLayout.vue',
-      'features/settings/components/JobCard.vue',
-      'features/settings/components/MailCalAccountCard.vue',
-    ])
-
+  it('forbids raw Tailwind palette color utilities', () => {
     const offendingFiles: string[] = []
     for (const file of featureFiles) {
       const content = readFileSync(file, 'utf8')
@@ -73,14 +49,10 @@ describe('frontend idiom guards (web/src/features/**)', () => {
       }
     }
 
-    const unexpected = offendingFiles.filter((f) => !temporaryM4Allowlist.has(f))
-    expect(unexpected).toEqual([])
-
-    const stale = [...temporaryM4Allowlist].filter((f) => !offendingFiles.includes(f))
-    expect(stale).toEqual([])
+    expect(offendingFiles).toEqual([])
   })
 
-  it('forbids direct imports of @/shared/query/client outside allowlisted store/M4 files', () => {
+  it('forbids direct imports of @/shared/query/client outside allowlisted store files', () => {
     const permanentAllowlist = new Set([
       // Sign-out cache clear runs outside component setup.
       'features/auth/store.ts',
@@ -88,13 +60,6 @@ describe('frontend idiom guards (web/src/features/**)', () => {
       'features/chat/store.ts',
     ])
 
-    // Temporary M4 allowlist — migrate to useQueryClient() in Milestone 4.
-    const temporaryM4Allowlist = new Set([
-      'features/chat/components/Conversation.vue',
-      'features/chat/components/RoomMembersPanel.vue',
-    ])
-
-    const allowed = new Set([...permanentAllowlist, ...temporaryM4Allowlist])
     const offendingFiles: string[] = []
 
     for (const file of featureFiles) {
@@ -104,19 +69,14 @@ describe('frontend idiom guards (web/src/features/**)', () => {
       }
     }
 
-    const unexpected = offendingFiles.filter((f) => !allowed.has(f))
+    const unexpected = offendingFiles.filter((f) => !permanentAllowlist.has(f))
     expect(unexpected).toEqual([])
 
-    const stale = [...allowed].filter((f) => !offendingFiles.includes(f))
+    const stale = [...permanentAllowlist].filter((f) => !offendingFiles.includes(f))
     expect(stale).toEqual([])
   })
 
-  it('forbids uncleaned setInterval() calls outside the M4 ratcheted allowlist', () => {
-    // Temporary M4 allowlist — replace with @vueuse/core useTimestamp in Milestone 4.
-    const temporaryM4Allowlist = new Set([
-      'features/chat/store.ts',
-    ])
-
+  it('forbids uncleaned setInterval() calls', () => {
     const offendingFiles: string[] = []
     for (const file of featureFiles) {
       const content = readFileSync(file, 'utf8')
@@ -125,10 +85,6 @@ describe('frontend idiom guards (web/src/features/**)', () => {
       }
     }
 
-    const unexpected = offendingFiles.filter((f) => !temporaryM4Allowlist.has(f))
-    expect(unexpected).toEqual([])
-
-    const stale = [...temporaryM4Allowlist].filter((f) => !offendingFiles.includes(f))
-    expect(stale).toEqual([])
+    expect(offendingFiles).toEqual([])
   })
 })

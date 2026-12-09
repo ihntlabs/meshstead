@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
-import { flush, stubApi } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 // The page opens a hub connection; these specs are about navigation, so the hub is a stand-in.
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -56,7 +56,7 @@ async function mountChatPage(path: string) {
   await router.push(path)
   const wrapper = mount(ChatPage, {
     global: {
-      plugins: [pinia, router],
+      plugins: [pinia, router, queryPlugin(testQueryClient())],
       stubs: {
         AppShell: { template: '<div><slot /></div>' },
         Conversation: { template: '<div data-conversation />' },

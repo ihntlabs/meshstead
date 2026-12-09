@@ -1,7 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { getActivePinia } from 'pinia'
-import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
-import { useChat } from '@/features/chat/store'
+import { computed, shallowRef, watch, type Ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import {
@@ -33,19 +31,6 @@ import {
 
 export function useBoards(routeBoardId?: Ref<string | undefined>) {
   const queryClient = useQueryClient()
-
-  if (getActivePinia()) {
-    const chat = useChat()
-    const unsubscribe = chat.onBoardChanged((event) => {
-      void queryClient.invalidateQueries({ queryKey: keys.boards.list() })
-      if (event?.boardId) {
-        void queryClient.invalidateQueries({ queryKey: keys.boards.detail(event.boardId) })
-      } else {
-        void queryClient.invalidateQueries({ queryKey: keys.boards.root() })
-      }
-    })
-    onScopeDispose(unsubscribe)
-  }
 
   const boardsQuery = useQuery({
     queryKey: keys.boards.list(),

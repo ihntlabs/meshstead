@@ -5,7 +5,7 @@ import Conversation from '@/features/chat/components/Conversation.vue'
 import { starterPrompts } from '@/features/chat/lib/starters'
 import { useChat } from '@/features/chat/store'
 import type { Room } from '@/features/chat/types'
-import { flush, stubApi } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
@@ -20,7 +20,7 @@ function open(room: Room) {
   chat.rooms = [room]
   chat.agents = [{ id: 'jules', displayName: 'Jules' }, { id: 'sage', displayName: 'Sage' }]
   chat.currentRoomId = room.id
-  const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   return { wrapper, chat, box: () => wrapper.get('textarea').element as HTMLTextAreaElement }
 }
 

@@ -48,8 +48,8 @@ const filteredItems = computed(() => {
 })
 
 function dotClass(tone: ChannelRailItem['tone']) {
-  if (tone === 'active') return 'bg-emerald-500'
-  if (tone === 'paused') return 'bg-amber-500'
+  if (tone === 'active') return 'bg-status-success'
+  if (tone === 'paused') return 'bg-status-warning'
   return 'bg-muted-foreground/40'
 }
 </script>

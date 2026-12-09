@@ -24,7 +24,7 @@ import {
 const queryClient = useQueryClient()
 
 const setting = useQuery({ queryKey: keys.embeddings.setting(), queryFn: getEmbeddings })
-const providersQuery = useQuery({ queryKey: ['admin', 'providers', 'directory'] as const, queryFn: listProviderSettings })
+const providersQuery = useQuery({ queryKey: keys.providers.all(), queryFn: listProviderSettings })
 
 const view = computed(() => setting.data.value)
 const compatibleProviders = computed(() =>
@@ -214,7 +214,7 @@ const loadError = computed(() =>
           <div
             v-if="testResult"
             class="rounded-xl border px-3.5 py-2.5 text-sm"
-            :class="testResult.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-destructive/40 bg-destructive/10 text-destructive'"
+            :class="testResult.ok ? 'border-status-success/40 bg-status-success/10 text-status-success' : 'border-destructive/40 bg-destructive/10 text-destructive'"
           >
             <template v-if="testResult.ok">
               Connected ({{ testResult.dimensions }} dimensions · {{ testResult.latencyMs }} ms).

@@ -671,7 +671,7 @@ const reembedMutation = useMutation({
               </div>
             </details>
 
-            <div v-if="newWebhookSecret" class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <div v-if="newWebhookSecret" class="rounded-lg border border-status-warning/40 bg-status-warning/10 p-3 text-xs">
               <div class="font-semibold">New webhook secret (shown once):</div>
               <code class="mt-1 block break-all font-mono">{{ newWebhookSecret }}</code>
             </div>
@@ -686,7 +686,7 @@ const reembedMutation = useMutation({
               </div>
             </div>
 
-            <p v-if="syncStatusMsg" class="text-xs text-emerald-600 dark:text-emerald-400">{{ syncStatusMsg }}</p>
+            <p v-if="syncStatusMsg" class="text-xs text-status-success">{{ syncStatusMsg }}</p>
             <p v-if="syncErrorMsg" class="text-xs text-destructive">{{ syncErrorMsg }}</p>
 
             <div>

@@ -5,7 +5,7 @@ import { useSession } from '@/features/auth/store'
 import Conversation from '@/features/chat/components/Conversation.vue'
 import { setPendingDraft } from '@/features/chat/lib/pendingDraft'
 import { useChat } from '@/features/chat/store'
-import { flush, stubApi, stubApiDeferred } from './helpers'
+import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -62,7 +62,7 @@ describe('Conversation', () => {
       'POST /api/threads/t1/approvals/u2/c2/deny': { status: 204 },
     })
     const { pinia, chat } = withStore([a1, a2])
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     const approveSpy = vi.spyOn(chat, 'approve')
     const denySpy = vi.spyOn(chat, 'deny')
@@ -79,7 +79,7 @@ describe('Conversation', () => {
   it('allow_for_this_reply_and_always_allow_reach_the_store_with_their_modes', async () => {
     const wide = { ...a1, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }
     const { pinia, chat } = withStore([wide])
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     const approveSpy = vi.spyOn(chat, 'approve').mockResolvedValue(undefined)
 
     await button(wrapper, 'Allow for this reply').trigger('click')
@@ -93,7 +93,7 @@ describe('Conversation', () => {
   it('the_card_is_disabled_while_the_decision_is_in_flight', async () => {
     stubApiDeferred({}, 'POST /api/threads/t1/approvals/u1/c1/grant')
     const { pinia } = withStore([a1])
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     await button(wrapper, 'Approve once').trigger('click')
     await flush()
@@ -106,7 +106,7 @@ describe('Conversation', () => {
     const { pinia, chat } = withStore([])
     chat.currentRoomId = 'other-room'
     setPendingDraft('room-1', "Change the job 'Weekly summary': ")
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     await flush()
     const box = () => wrapper.get('textarea').element as HTMLTextAreaElement
 
@@ -131,7 +131,7 @@ describe('Conversation', () => {
     const { pinia, chat } = withStore([{ ...a1, listening: true }])
     chat.agents = [{ id: 'jules', displayName: 'Jules' }] // its name is not its id, so the call must use the id
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     // The working bubble above the card, and the card: each is the same call, for this thread and this agent.
     const buttons = wrapper.findAll('[data-send-away]')
@@ -148,7 +148,7 @@ describe('Conversation', () => {
     const { calls } = stubApi({ 'POST /api/threads/t1/turns/u1/stop': { status: 500 } })
     const { pinia, chat } = withStore([])
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     await wrapper.get('[data-stop]').trigger('click')
     await flush()
@@ -161,7 +161,7 @@ describe('Conversation', () => {
   it('a_named_turn_has_no_send_away_on_its_bubble_or_card', () => {
     const { pinia, chat } = withStore([{ ...a1, listening: false }])
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     expect(wrapper.find('article[aria-label="jules is answering"]').exists()).toBe(true)
     expect(wrapper.find('[data-send-away]').exists()).toBe(false)
@@ -171,14 +171,14 @@ describe('Conversation', () => {
     const { pinia, chat } = withStore([])
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', startedAt: new Date(Date.now() - 4 * 60_000 - 5_000).toISOString() })
     chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'terminal', step: 3 })
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     expect(wrapper.get('.step-now').text()).toBe('Using terminal… · step 3 · 4 min')
   })
 
   it('a_checkpoint_reload_emits_checkpoints_changed_for_the_files_panel', async () => {
     const { pinia, chat } = withStore([])
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     const cp = (turnId: string) => ({ turnId, agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null })
 
     chat.checkpoints = [cp('u1')] as never
@@ -192,7 +192,7 @@ describe('Conversation', () => {
   it('shows_the_off_record_banner_above_the_composer_while_off_the_record', async () => {
     const { pinia, chat } = withStore([])
     chat.threads = [{ id: 't1', title: 'Chat', startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, offRecord: false }]
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
 
     expect(wrapper.find('[data-off-record]').exists()).toBe(false)
     chat.setThreadOffRecord('t1', true)
@@ -210,7 +210,7 @@ describe('Conversation', () => {
     const until = new Date(Date.now() + 3600_000).toISOString()
     chat.threads = [{ id: 't1', title: 'Chat', startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, yolo: [{ personId: 'p1', until }] }]
 
-    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     expect(wrapper.get('[data-yolo-status]').text()).toContain('Auto-approve on until')
 
     await wrapper.get('[data-yolo-off]').trigger('click')

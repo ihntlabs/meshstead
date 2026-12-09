@@ -435,7 +435,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           v-if="reactionPickerOpen && canReact"
-          class="fixed inset-0 z-40 bg-black/40 sm:hidden"
+          class="fixed inset-0 z-40 bg-overlay/40 sm:hidden"
           aria-hidden="true"
           @click="reactionPickerOpen = false"
         />

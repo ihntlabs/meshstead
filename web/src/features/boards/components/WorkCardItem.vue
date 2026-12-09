@@ -19,7 +19,7 @@ const emit = defineEmits<Emits>()
 const priorityClasses: Record<CardPriority, string> = {
   Low: 'border-border bg-secondary/60 text-secondary-foreground',
   Medium: 'border-border bg-background text-foreground',
-  High: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  High: 'border-status-warning/40 bg-status-warning/10 text-status-warning',
   Urgent: 'border-destructive/40 bg-destructive/10 text-destructive',
 }
 
@@ -33,13 +33,13 @@ const criteriaProgress = computed(() => {
 const dispatchBadge = computed(() => {
   switch (props.card.dispatchStatus) {
     case 'Queued':
-      return { label: 'Queued', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' }
+      return { label: 'Queued', cls: 'border-status-warning/40 bg-status-warning/10 text-status-warning' }
     case 'Running':
       return { label: 'Running', cls: 'border-primary/40 bg-primary/10 text-primary' }
     case 'WaitingApproval':
-      return { label: 'Approval', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' }
+      return { label: 'Approval', cls: 'border-status-warning/40 bg-status-warning/10 text-status-warning' }
     case 'WaitingSubagents':
-      return { label: 'Subagents', cls: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300' }
+      return { label: 'Subagents', cls: 'border-status-info/40 bg-status-info/10 text-status-info' }
     case 'Failed':
       return { label: 'Failed', cls: 'border-destructive/40 bg-destructive/10 text-destructive' }
     default:

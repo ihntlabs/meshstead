@@ -106,7 +106,7 @@ const canSave = computed(() => {
         </div>
 
         <p v-if="actionError" class="text-sm text-destructive">{{ actionError }}</p>
-        <p v-else-if="savedNote" class="text-sm text-emerald-600 dark:text-emerald-400">{{ savedNote }}</p>
+        <p v-else-if="savedNote" class="text-sm text-status-success">{{ savedNote }}</p>
 
         <div class="flex flex-wrap items-center gap-2">
           <Button type="button" :disabled="!canSave" @click="save.mutate(enabled)">

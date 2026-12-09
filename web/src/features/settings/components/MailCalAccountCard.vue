@@ -140,7 +140,7 @@ const scopeLabel = computed(() => {
       data-mail-cal-check-result
       :role="checkResult.ok ? 'status' : 'alert'"
       :class="checkResult.ok
-        ? 'flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300'
+        ? 'flex items-center gap-2 rounded-xl border border-status-success/40 bg-status-success/10 px-3 py-2 text-xs font-medium text-status-success'
         : 'flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive'"
     >
       <CheckCircle2 v-if="checkResult.ok" class="size-4 shrink-0" />

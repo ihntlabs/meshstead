@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
           :aria-label="`View ${title}`"
           @click="viewerOpen = true"
         >
-          <div class="w-full overflow-hidden rounded-lg border bg-white p-2">
+          <div class="w-full overflow-hidden rounded-lg border bg-canvas p-2">
             <img
               :src="svgBlobUrl!"
               :alt="title"

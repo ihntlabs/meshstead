@@ -245,7 +245,7 @@ async function openNewTab() {
       <span
         v-if="!viewOnly"
         data-screen-controlling-pill
-        class="rounded-pill border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-amber-700 dark:text-amber-300"
+        class="rounded-pill border border-status-warning/40 bg-status-warning/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-status-warning"
       >
         Controlling
       </span>
@@ -277,11 +277,11 @@ async function openNewTab() {
       </div>
     </header>
 
-    <div class="relative min-h-0 flex-1 bg-black">
-      <div v-if="loading" class="flex size-full flex-col items-center justify-center gap-2 text-sm text-white/80">
+    <div class="relative min-h-0 flex-1 bg-screen">
+      <div v-if="loading" class="flex size-full flex-col items-center justify-center gap-2 text-sm text-screen-foreground/80">
         <span>Starting agent screen…</span>
       </div>
-      <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-white/85">
+      <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-screen-foreground/85">
         <p>{{ error }}</p>
         <Button type="button" size="sm" variant="secondary" @click="loadScreen">Retry</Button>
       </div>
@@ -291,7 +291,7 @@ async function openNewTab() {
         :src="url"
         data-agent-screen-frame
         title="Agent screen"
-        class="size-full border-0 bg-black"
+        class="size-full border-0 bg-screen"
         allow="clipboard-read; clipboard-write"
       />
     </div>
@@ -317,13 +317,13 @@ async function openNewTab() {
           </Button>
         </div>
       </header>
-      <div class="relative min-h-0 flex-1 bg-black">
-        <div v-if="loading" class="flex size-full items-center justify-center text-sm text-white/80">Starting agent screen…</div>
-        <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-white/85">
+      <div class="relative min-h-0 flex-1 bg-screen">
+        <div v-if="loading" class="flex size-full items-center justify-center text-sm text-screen-foreground/80">Starting agent screen…</div>
+        <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-screen-foreground/85">
           <p>{{ error }}</p>
           <Button type="button" size="sm" variant="secondary" @click="loadScreen">Retry</Button>
         </div>
-        <iframe v-else-if="url" :key="renderKey" :src="url" title="Agent screen" class="size-full border-0 bg-black" />
+        <iframe v-else-if="url" :key="renderKey" :src="url" title="Agent screen" class="size-full border-0 bg-screen" />
       </div>
     </SheetContent>
   </Sheet>

@@ -79,7 +79,7 @@ async function stopAll() {
       class="flex min-h-9 w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70"
       @click="expanded = !expanded"
     >
-      <span class="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+      <span class="size-2 shrink-0 rounded-full bg-status-success" aria-hidden="true" />
       <Globe class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate">Active previews</span>
       <span class="rounded-full bg-sidebar-accent px-1.5 py-0.5 text-[11px] font-semibold tabular-nums">

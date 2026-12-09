@@ -34,7 +34,9 @@ import {
 import { formatMcpArgs, looksLikeSecretEnvKey, mcpPresets, parseMcpArgs, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
 import AdminPage from '../components/AdminPage.vue'
 
+let nextEnvRowId = 0
 type EnvRow = {
+  id: string
   key: string
   value: string
   isSecret: boolean
@@ -43,6 +45,7 @@ type EnvRow = {
   description?: string
   required?: boolean
 }
+const makeEnvRow = (row: Omit<EnvRow, 'id'>): EnvRow => ({ id: `env-${++nextEnvRowId}`, ...row })
 
 const queryClient = useQueryClient()
 
@@ -164,7 +167,7 @@ function applyPreset(preset: McpPreset) {
   form.secret = ''
   form.command = preset.command ?? 'npx'
   form.argsText = formatMcpArgs(preset.args)
-  form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
+  form.envRows = (preset.envKeys ?? []).map((key) => makeEnvRow({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   mcpError.value = null
 }
 
@@ -190,15 +193,17 @@ function openFromCatalog(entry: McpRegistryEntry) {
   form.command = entry.command ?? 'npx'
   form.argsText = formatMcpArgs(entry.args)
   form.envRows = entry.envVars?.length
-    ? entry.envVars.map((v) => ({
-        key: v.key,
-        value: !v.isSecret ? (v.defaultValue ?? '') : '',
-        isSecret: v.isSecret,
-        secretManual: true,
-        description: v.description ?? undefined,
-        required: v.isRequired ?? false,
-      }))
-    : (entry.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
+    ? entry.envVars.map((v) =>
+        makeEnvRow({
+          key: v.key,
+          value: !v.isSecret ? (v.defaultValue ?? '') : '',
+          isSecret: v.isSecret,
+          secretManual: true,
+          description: v.description ?? undefined,
+          required: v.isRequired ?? false,
+        }),
+      )
+    : (entry.envKeys ?? []).map((key) => makeEnvRow({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   catalogOpen.value = false
   formOpen.value = true
 }
@@ -235,14 +240,16 @@ function openEdit(server: McpServerView) {
   form.command = server.command ?? 'npx'
   form.argsText = formatMcpArgs(server.args)
   form.envRows = server.envEntries?.length
-    ? server.envEntries.map((e) => ({
-        key: e.key,
-        value: e.value ?? '',
-        isSecret: e.isSecret,
-        secretManual: true,
-        saved: e.isSecret,
-      }))
-    : (server.envKeys ?? []).map((key) => ({ key, value: '', isSecret: true, secretManual: true, saved: true }))
+    ? server.envEntries.map((e) =>
+        makeEnvRow({
+          key: e.key,
+          value: e.value ?? '',
+          isSecret: e.isSecret,
+          secretManual: true,
+          saved: e.isSecret,
+        }),
+      )
+    : (server.envKeys ?? []).map((key) => makeEnvRow({ key, value: '', isSecret: true, secretManual: true, saved: true }))
   form.enabled = server.enabled
   mcpError.value = null
   formOpen.value = true
@@ -259,7 +266,7 @@ function toggleCustomizeSlug() {
 }
 
 function addEnvRow() {
-  form.envRows.push({ key: '', value: '', isSecret: false })
+  form.envRows.push(makeEnvRow({ key: '', value: '', isSecret: false }))
 }
 
 function removeEnvRow(idx: number) {
@@ -292,12 +299,14 @@ function applyJsonSnippet() {
   if (parsed.transport === 'stdio') {
     form.command = parsed.command
     form.argsText = formatMcpArgs(parsed.args)
-    form.envRows = parsed.env.map((e) => ({
-      key: e.key,
-      value: e.value,
-      isSecret: looksLikeSecretEnvKey(e.key),
-      secretManual: true,
-    }))
+    form.envRows = parsed.env.map((e) =>
+      makeEnvRow({
+        key: e.key,
+        value: e.value,
+        isSecret: looksLikeSecretEnvKey(e.key),
+        secretManual: true,
+      }),
+    )
   } else {
     form.url = parsed.url
     form.authKind = parsed.authKind
@@ -1029,7 +1038,7 @@ function effectLabel(effect: McpToolView['effect']) {
                   </Button>
                 </div>
 
-                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="flex flex-col gap-1">
+                <div v-for="(row, idx) in form.envRows" :key="row.id" data-mcp-env-row class="flex flex-col gap-1">
                   <div class="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
                     <Input
                       v-model="row.key"

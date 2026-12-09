@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, Zap } from '@lucide/vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -9,7 +9,6 @@ import { useVoiceConversation } from '@/features/voice/useVoiceConversation'
 import { groupTimeline, interleaveRemembered } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
-import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
@@ -117,6 +116,8 @@ const slashCommands = computed<SlashCommand[]>(() => {
   }
   return cmds
 })
+
+const queryClient = useQueryClient()
 
 const remembered = useQuery(
   {
@@ -471,7 +472,7 @@ watch(
           v-if="chat.activeThreadYolos.length"
           role="status"
           data-yolo-status
-          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning"
         >
           <span class="flex min-w-0 items-center gap-1.5">
             <Zap class="size-3.5 shrink-0" />

@@ -52,7 +52,6 @@ watch(
     hostsText.value = (n.allowedHosts ?? []).join('\n')
     editorOpen.value = m === 'allowlist'
   },
-  { deep: true },
 )
 
 const queryClient = useQueryClient()

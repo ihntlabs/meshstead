@@ -70,7 +70,7 @@ const arrivalPillLabel = computed(() => {
       <CardTitle class="flex flex-wrap items-center gap-2">
         <span class="min-w-0 break-words">{{ job.name }}</span>
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
-        <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Auto-approve</Badge>
+        <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-status-warning/50 bg-status-warning/10 text-status-warning">Auto-approve</Badge>
         <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; continue</Badge>
         <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
         <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1"><Mail class="size-3" />{{ arrivalPillLabel }}</Badge>
@@ -83,7 +83,7 @@ const arrivalPillLabel = computed(() => {
         <p
           v-if="job.waitingForApprovalSince"
           data-waiting-approval
-          class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium"
+          class="rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm font-medium"
         >
           Waiting for you since {{ when(job.waitingForApprovalSince, job.timeZone) }}.
           <RouterLink

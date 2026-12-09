@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
@@ -249,12 +249,22 @@ async function resolveRoomLanding(room: string | null) {
   }
 }
 
+let navSeq = 0
+let departedWhileLoadingRoom: string | null = null
 watch(
   [roomId, threadId, composingNew],
   async ([room, thread, isNew], old) => {
+    const seq = ++navSeq
+    let cancelled = false
+    onWatcherCleanup(() => {
+      cancelled = true
+    })
+    const isStale = () => cancelled || seq !== navSeq
+
     loadingRoom.value = room !== old?.[0]
     try {
       await chat.openRoom(room)
+      if (isStale()) return
       loadingRoom.value = false
       if (thread) {
         await chat.openThread(thread)
@@ -265,13 +275,21 @@ watch(
         await chat.openThread(mainId)
       } else {
         await chat.openThread(null)
+        if (isStale()) return
         await resolveRoomLanding(room)
       }
     } catch {
+      if (isStale()) {
+        if (room && departedWhileLoadingRoom === room && !roomId.value) {
+          departedWhileLoadingRoom = null
+          toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
+        }
+        return
+      }
       toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
       await router.replace('/')
     } finally {
-      loadingRoom.value = false
+      if (!isStale()) loadingRoom.value = false
     }
   },
   { immediate: true },
@@ -296,6 +314,7 @@ watch(
     // says so itself when its chats can't be read (a link to a room they are no longer in): one notice, not two.
     if (d.threadId === null) {
       if (!d.own && !loadingRoom.value) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
+      else if (loadingRoom.value) departedWhileLoadingRoom = d.roomId
       void router.replace('/')
     } else if (d.threadId === threadId.value) {
       if (!d.own) toast.info('That thread was deleted.')

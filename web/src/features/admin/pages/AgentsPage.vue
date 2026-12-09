@@ -44,7 +44,9 @@ const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.fil
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], groupIds: [] as string[], knowledgeCollectionIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true, memoryScope: 'Conversation' as 'Conversation' | 'Shared', excludePrivateChatsFromSharedMemory: false })
+let nextFallbackId = 0
+const newFallback = (provider = '', model = '') => ({ id: `fb-${++nextFallbackId}`, provider, model })
+const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { id: string; provider: string; model: string }[], groupIds: [] as string[], knowledgeCollectionIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true, memoryScope: 'Conversation' as 'Conversation' | 'Shared', excludePrivateChatsFromSharedMemory: false })
 type Draft = ReturnType<typeof blank>
 const form = ref<Draft>(blank())
 // The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
@@ -53,8 +55,9 @@ const form = ref<Draft>(blank())
 const baseline = ref<Draft>(blank())
 // A number field gives a number once it is edited and text until then: the same value either way.
 // The backups are copied row by row: the form's rows are never the baseline's.
-const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })), groupIds: [...d.groupIds].sort(), knowledgeCollectionIds: [...d.knowledgeCollectionIds].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
-const dirty = computed(() => JSON.stringify(copy(form.value)) !== JSON.stringify(copy(baseline.value)))
+const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => newFallback(f.provider, f.model)), groupIds: [...d.groupIds].sort(), knowledgeCollectionIds: [...d.knowledgeCollectionIds].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
+const comparable = (d: Draft) => ({ ...copy(d), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })) })
+const dirty = computed(() => JSON.stringify(comparable(form.value)) !== JSON.stringify(comparable(baseline.value)))
 const loadedContainers = computed(() => baseline.value.containers)
 const chat = useChat()
 const session = useSession()
@@ -93,7 +96,7 @@ const maxBackups = 2
 const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
 function addBackup() {
   if (form.value.fallbacks.length >= maxBackups) return
-  form.value.fallbacks.push({ provider: providers.value[0] ?? '', model: '' })
+  form.value.fallbacks.push(newFallback(providers.value[0] ?? '', ''))
 }
 
 // Non-empty and not a whole number of 30 to 600: an empty field sends null, which means the default 180.
@@ -176,7 +179,7 @@ function open(agent: AgentSummary) {
     model: agent.model ?? '',
     soul: agent.soul ?? '',
     tools: [...(agent.tools ?? [])],
-    fallbacks: (agent.fallbacks ?? []).map((f) => ({ provider: f.provider, model: f.model })),
+    fallbacks: (agent.fallbacks ?? []).map((f) => newFallback(f.provider, f.model)),
     groupIds: [...(agent.groupIds ?? [])],
     knowledgeCollectionIds: [...(agent.knowledgeCollectionIds ?? [])],
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
@@ -406,7 +409,7 @@ function save() {
             <FieldSet data-backups>
               <FieldLegend variant="label">Fallback models</FieldLegend>
               <FieldDescription>Tried in order if the primary model fails.</FieldDescription>
-              <div v-for="(backup, i) in form.fallbacks" :key="i" data-backup class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
+              <div v-for="(backup, i) in form.fallbacks" :key="backup.id" data-backup class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
                 <Select v-model="backup.provider">
                   <SelectTrigger :id="`agent-backup-provider-${i}`" class="w-full" :aria-label="`Fallback ${i + 1} provider`"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
                   <SelectContent>

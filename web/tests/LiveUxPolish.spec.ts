@@ -303,7 +303,7 @@ describe('Wave 4 Live UX Polish', () => {
     await router.push('/boards')
     const wrapper = mount(BoardsPage, {
       global: {
-        plugins: [pinia, router, queryPlugin(testQueryClient())],
+        plugins: [pinia, router, queryPlugin(queryClient)],
         stubs: { AppSidebar: { template: '<div />' } },
       },
       attachTo: document.body,

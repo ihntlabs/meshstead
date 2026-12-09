@@ -84,7 +84,7 @@ function toggleZoom() {
           draggable="false"
           :class="[
             level === 0 ? 'max-h-full max-w-full cursor-zoom-in object-contain' : 'max-w-none cursor-zoom-out',
-            src.startsWith('blob:') ? 'bg-white' : '',
+            src.startsWith('blob:') ? 'bg-canvas' : '',
           ]"
           :style="level === 0 ? undefined : { width: `${zoom * 100}%` }"
           @click="toggleZoom"
