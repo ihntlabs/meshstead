@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
@@ -22,10 +22,11 @@ import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
-import AgentScreenPanel from '../components/AgentScreenPanel.vue'
-import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
-import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
+
+const AgentScreenPanel = defineAsyncComponent(() => import('../components/AgentScreenPanel.vue'))
+const WorkspaceFilesPanel = defineAsyncComponent(() => import('../components/WorkspaceFilesPanel.vue'))
+const WorkspacePreviewPanel = defineAsyncComponent(() => import('../components/WorkspacePreviewPanel.vue'))
 import type { ComposerAttachment, PreviewTarget } from '../types'
 import { useChat } from '../store'
 

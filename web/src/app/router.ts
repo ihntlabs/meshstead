@@ -2,6 +2,7 @@ import { createRouter, type RouterHistory } from 'vue-router'
 import { useSession } from '@/features/auth/store'
 // One component for every chat route, so moving between rooms and threads never remounts it.
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
+const BoardsPage = () => import('@/features/boards/pages/BoardsPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -20,8 +21,8 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/rooms/:roomId', name: 'room', component: ChatPage },
       { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage },
       { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage },
-      { path: '/boards', name: 'boards', component: () => import('@/features/boards/pages/BoardsPage.vue') },
-      { path: '/boards/:boardId', name: 'board-detail', component: () => import('@/features/boards/pages/BoardsPage.vue') },
+      { path: '/boards', name: 'boards', component: BoardsPage },
+      { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage },
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue') },
       { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue') },
       { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue') },

@@ -2,7 +2,6 @@
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { useChat } from '@/features/chat/store'
 import { isBrowserSpeechRecognitionSupported } from '@/features/voice/browserStt'
 import {
   getAdminVoice,
@@ -173,11 +172,6 @@ async function submit() {
       queryClient.invalidateQueries({ queryKey: keys.voice.admin() }),
       queryClient.invalidateQueries({ queryKey: keys.voice.status() }),
     ])
-    try {
-      void useChat().loadVoiceStatus(true)
-    } catch {
-      // Pinia may not be installed in isolated component tests.
-    }
     toast.success('Voice settings saved.')
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : 'Could not save voice settings.')

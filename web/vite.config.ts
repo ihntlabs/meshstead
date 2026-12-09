@@ -21,6 +21,35 @@ export default defineConfig({
   build: {
     outDir: '../src/Meshstead.Web/wwwroot',
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 10_000,
+          groups: [
+            {
+              name: 'vendor-markdown',
+              test: /node_modules[\\/](markdown-it|highlight\.js|dompurify)/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-signalr',
+              test: /node_modules[\\/]@microsoft[\\/]signalr/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-query',
+              test: /node_modules[\\/]@tanstack[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'ui-primitives',
+              test: /([\\/]src[\\/]shared[\\/]ui[\\/]|node_modules[\\/](reka-ui|@lucide[\\/]vue|class-variance-authority|clsx|tailwind-merge))/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

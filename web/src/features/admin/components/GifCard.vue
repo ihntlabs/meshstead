@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
-import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -50,7 +49,6 @@ const save = useMutation({
     enabled.value = res.enabled
     savedNote.value = res.enabled ? 'KLIPY GIFs enabled.' : 'KLIPY GIFs turned off.'
     await queryClient.invalidateQueries({ queryKey: keys.gifs.root() })
-    void useChat().loadGifStatus(true)
   },
   onError: (err) => {
     actionError.value = err instanceof ApiError ? err.message : 'Could not save KLIPY GIF settings.'

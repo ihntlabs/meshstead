@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { nouns } from '@/shared/nouns'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
 import AdminPage from '../components/AdminPage.vue'
-import GroupsSection from '../components/GroupsSection.vue'
-import SsoAdminTab from '../components/SsoAdminTab.vue'
-import PeoplePage from './PeoplePage.vue'
-import RoomsAdminPage from './RoomsAdminPage.vue'
+
+const GroupsSection = defineAsyncComponent(() => import('../components/GroupsSection.vue'))
+const SsoAdminTab = defineAsyncComponent(() => import('../components/SsoAdminTab.vue'))
+const PeoplePage = defineAsyncComponent(() => import('./PeoplePage.vue'))
+const RoomsAdminPage = defineAsyncComponent(() => import('./RoomsAdminPage.vue'))
 
 const tabs: PageTab[] = [
   { id: 'people', label: 'Members' },

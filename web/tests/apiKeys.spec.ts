@@ -71,6 +71,7 @@ describe('Personal API keys tab', () => {
         stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },
       },
     })
+    await vi.dynamicImportSettled()
     await flush()
     await flush()
 

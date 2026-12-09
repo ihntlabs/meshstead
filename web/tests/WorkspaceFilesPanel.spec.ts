@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceFilesPanel from '@/features/chat/components/WorkspaceFilesPanel.vue'
 import { useChat } from '@/features/chat/store'
-import { stubApi, stubApiDeferred } from './helpers'
+import { keys } from '@/shared/query/keys'
+import { queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
@@ -33,9 +34,11 @@ function mountPanel(props: Record<string, unknown> = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useChat().agents = [{ id: 'jules', displayName: 'Jules' }] as never
+  const qc = testQueryClient()
+  qc.setQueryData(keys.chat.previewConfig(), { enabled: false, wildcard: false })
   return mount(WorkspaceFilesPanel, {
     props: { threadId: 't1', wide: true, open: true, refreshKey: 0, ...props },
-    global: { plugins: [pinia] },
+    global: { plugins: [pinia, queryPlugin(qc)] },
     attachTo: document.body,
   })
 }

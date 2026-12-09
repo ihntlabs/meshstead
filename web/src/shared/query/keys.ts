@@ -93,6 +93,8 @@ export const keys = {
   gifs: {
     /** The org's KLIPY GIF setting, for the Capabilities page's card. */
     setting: () => ['gifs', 'setting'] as const,
+    /** Member GIF capability flag. */
+    status: () => ['gifs', 'status'] as const,
     /** Every GIF admin query. */
     root: () => ['gifs'] as const,
   },
@@ -276,6 +278,14 @@ export const keys = {
     /** Org-wide embedding model configuration. */
     root: () => ['admin', 'embeddings'] as const,
     setting: () => ['admin', 'embeddings', 'setting'] as const,
+  },
+  chat: {
+    /** Every chat-wide config/status query. */
+    root: () => ['chat'] as const,
+    /** Workspace preview capability flags. */
+    previewConfig: () => ['chat', 'preview-config'] as const,
+    /** Currently running workspace preview servers. */
+    activePreviews: () => ['chat', 'active-previews'] as const,
   },
   shareExcerpt: {
     /** Every share-excerpt query. */

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
-import NetworkPage from '@/features/admin/pages/NetworkPage.vue'
-import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { useSession } from '@/features/auth/store'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
-import NetworkActivityPage from './NetworkActivityPage.vue'
+
+const NetworkPage = defineAsyncComponent(() => import('@/features/admin/pages/NetworkPage.vue'))
+const SandboxPage = defineAsyncComponent(() => import('@/features/admin/pages/SandboxPage.vue'))
+const NetworkActivityPage = defineAsyncComponent(() => import('./NetworkActivityPage.vue'))
 
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')
