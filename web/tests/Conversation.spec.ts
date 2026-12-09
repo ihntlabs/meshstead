@@ -227,4 +227,29 @@ describe('Conversation', () => {
     expect(calls).toEqual(['PUT /api/threads/t1/yolo'])
     expect(wrapper.find('[data-yolo-status]').exists()).toBe(false)
   })
+
+  it('streaming_does_not_yank_scroll_when_scrolled_up_and_snaps_on_thread_change', async () => {
+    const { pinia, chat } = withStore([])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+    Object.defineProperty(scrollerEl, 'scrollHeight', { value: 1000, configurable: true })
+    Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+    Object.defineProperty(scrollerEl, 'scrollTop', { value: 100, writable: true, configurable: true })
+    const scrollSpy = vi.fn()
+    scrollerEl.scrollTo = scrollSpy
+
+    await wrapper.get('.overflow-y-auto').trigger('scroll')
+    expect(wrapper.find('button[aria-label="Jump to the latest message"]').exists()).toBe(true)
+
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    await flush()
+    chat.onTurnDelta({ turnId: 'u1', text: 'Streaming token...' })
+    await flush()
+
+    expect(scrollSpy).not.toHaveBeenCalled()
+
+    chat.currentThreadId = 't2'
+    await flush()
+    expect(scrollSpy).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+  })
 })
