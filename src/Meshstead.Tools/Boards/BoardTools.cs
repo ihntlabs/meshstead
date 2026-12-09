@@ -92,10 +92,29 @@ internal static class BoardToolSupport
 
         var session = services.GetRequiredService<IDocumentSession>();
         session.Store(card);
-        await session.SaveChangesAsync(ct);
 
-        await NotifyChangeAsync(services, card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id, ct);
-        await bus.PublishAsync(new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: true));
+        var notice = new BoardChangedNotice(card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id);
+        var dispatch = new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: true);
+        var outboxEnrolled = false;
+        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+        {
+            await using var outboxScope = scopeFactory.CreateAsyncScope();
+            if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+            {
+                outbox.Enroll(session);
+                await outbox.PublishAsync(notice);
+                await outbox.PublishAsync(dispatch);
+                await session.SaveChangesAsync(ct);
+                outboxEnrolled = true;
+            }
+        }
+
+        if (!outboxEnrolled)
+        {
+            await session.SaveChangesAsync(ct);
+            await NotifyChangeAsync(services, card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id, ct);
+            await bus.PublishAsync(dispatch);
+        }
         return null;
     }
 

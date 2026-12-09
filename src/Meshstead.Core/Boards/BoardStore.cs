@@ -97,7 +97,16 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         return [.. all.Where(b => UsableFor(b, ctx, org)).OrderBy(b => b.NameKey, StringComparer.Ordinal).ThenBy(b => b.CreatedAt)];
     }
 
-    public async Task<IReadOnlyList<WorkBoard>> VisibleBoardsForPersonAsync(Guid orgId, PersonId viewer, bool includeArchived, CancellationToken ct)
+    public Task<IReadOnlyList<WorkBoard>> VisibleBoardsForPersonAsync(Guid orgId, PersonId viewer, bool includeArchived, CancellationToken ct) =>
+        VisibleBoardsForPersonAsync(session, snapshots, orgId, viewer, includeArchived, ct);
+
+    public static async Task<IReadOnlyList<WorkBoard>> VisibleBoardsForPersonAsync(
+        IQuerySession session,
+        IOrgSnapshotSource snapshots,
+        Guid orgId,
+        PersonId viewer,
+        bool includeArchived,
+        CancellationToken ct)
     {
         var org = await snapshots.GetAsync(new OrgId(orgId), ct);
         var all = await session.Query<WorkBoard>()

@@ -38,3 +38,15 @@ public sealed record SendWebPush(Guid DeliveryId, Guid DeviceId);
 /// </summary>
 [MessageIdentity("meshstead.delivery.channel.v1")]
 public sealed record SendChannelDelivery(Guid DeliveryId, Guid AccountId);
+
+/// <summary>
+/// Persists a channel outcome on <see cref="Delivery"/> separately from the external send so optimistic concurrency
+/// retries on <see cref="Delivery"/> never re-send the external notification.
+/// </summary>
+[MessageIdentity("meshstead.delivery.record-channel-status.v1")]
+public sealed record RecordDeliveryChannelStatus(
+    Guid DeliveryId,
+    string ChannelId,
+    ChannelDeliveryState State,
+    DateTimeOffset At,
+    string? Error = null);

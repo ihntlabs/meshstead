@@ -427,8 +427,6 @@ public sealed class MemoryLearner(
                 held.Learned = keptRows.Count;
                 held.MaxBatchChars = null;
                 session.Update(held);
-                await session.SaveChangesAsync(ct);
-                committed = true;
 
                 syncedRows = keptRows;
                 syncedIsPrivate = fresh.Room.Kind == RoomKind.Private;
@@ -437,6 +435,47 @@ public sealed class MemoryLearner(
                 syncedSharedAgent = fresh.Agent.MemoryScope == AgentMemoryScope.Shared;
                 syncedExcludePrivate = fresh.Agent.ExcludePrivateChatsFromSharedMemory;
                 syncedAudienceGroups = [.. ExternalMemoryBankResolver.CommonGroupIds(fresh.RoomPeopleNow, fresh.Org)];
+
+                var outboxEnrolled = false;
+                if (syncedRows.Count > 0)
+                {
+                    await using var outboxScope = scopes.CreateAsyncScope();
+                    if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+                    {
+                        outbox.Enroll(session);
+                        outboxEnrolled = true;
+                        foreach (var row in syncedRows)
+                        {
+                            if (!Scope.TryParse(row.Home, out var memScope)) continue;
+                            var scopeKey = memScope.Kind switch
+                            {
+                                ScopeKind.Person => ExternalMemoryScopeKey.ForPrivate(row.OrgId, memScope.Id),
+                                ScopeKind.Room => ExternalMemoryScopeKey.ForRoom(row.OrgId, memScope.Id),
+                                ScopeKind.Agent => ExternalMemoryScopeKey.ForAgent(row.OrgId, memScope.Id),
+                                _ => null
+                            };
+                            if (scopeKey is null) continue;
+                            await outbox.PublishAsync(new SyncExternalMemory(
+                                row.OrgId,
+                                scopeKey,
+                                row.Text,
+                                found.Agent.Id,
+                                row.ThreadId,
+                                row.At,
+                                PersonId: syncedPersonId,
+                                RoomId: syncedRoomId,
+                                IsPrivateChat: syncedIsPrivate,
+                                SharedAgentMemory: syncedSharedAgent,
+                                ExcludePrivateWritesFromShared: syncedExcludePrivate,
+                                AudienceGroupIds: syncedAudienceGroups));
+                        }
+                    }
+                }
+
+                await session.SaveChangesAsync(ct);
+                committed = true;
+                if (outboxEnrolled)
+                    syncedRows = [];
             }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)

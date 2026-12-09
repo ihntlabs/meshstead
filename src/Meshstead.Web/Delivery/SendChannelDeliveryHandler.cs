@@ -25,7 +25,7 @@ public static class SendChannelDeliveryHandler
             .ScheduleRetry(5.Seconds(), 30.Seconds(), 2.Minutes())
             .Then.Discard();
 
-    public static async Task Handle(
+    public static async Task<RecordDeliveryChannelStatus?> Handle(
         SendChannelDelivery cmd,
         IDocumentSession session,
         ChannelDirectory channels,
@@ -53,11 +53,11 @@ public static class SendChannelDeliveryHandler
 
         if (delivery is null || account is null || (!account.DeliveryEnabled && !isActiveInbound)
             || account.PersonId != delivery.PersonId || account.OrgId != delivery.OrgId)
-            return;
+            return null;
 
         var channel = channels.Find(account.ChannelId);
         if (channel is null)
-            return;
+            return null;
 
         var metaBatch = session.CreateBatchQuery();
         var roomTask = metaBatch.Load<Room>(delivery.RoomId);
@@ -68,9 +68,9 @@ public static class SendChannelDeliveryHandler
         var room = await roomTask;
         var thread = await threadTask;
         if (room is null || room.Gone || !room.People.Contains(delivery.PersonId))
-            return;
+            return null;
         if (thread is null || thread.Closed || thread.RoomId != room.Id)
-            return;
+            return null;
 
         var orgSnapshot = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(delivery.OrgId), ct);
 
@@ -78,23 +78,23 @@ public static class SendChannelDeliveryHandler
         if (delivery.MessageId is not null)
         {
             if (message is null || message.ThreadId != thread.Id)
-                return;
+                return null;
             if (!VisibilityPolicy.CanSee(new PersonId(delivery.PersonId), message.ToVisibility(), orgSnapshot))
-                return;
+                return null;
         }
 
         PendingApproval? pending = null;
         if (delivery.Kind == DeliveryKind.ApprovalRequested)
         {
             if (delivery.TurnId is not { } turnId || string.IsNullOrEmpty(delivery.CallId))
-                return;
+                return null;
             var key = TurnStepRecord.CallKey(turnId, delivery.CallId);
             if (!thread.PendingApprovals.TryGetValue(key, out pending))
-                return;
+                return null;
             if (pending.ExpiresAt <= now)
-                return;
+                return null;
             if (!ApprovalAuthority.CanSeeCard(new PersonId(delivery.PersonId), pending, new RoomId(room.Id), orgSnapshot))
-                return;
+                return null;
         }
 
         var agentId = delivery.Kind switch
@@ -114,7 +114,7 @@ public static class SendChannelDeliveryHandler
             room.Kind == RoomKind.Private,
             ct);
         if (resolvedBot is not { } bot)
-            return;
+            return null;
 
         string body;
         IReadOnlyList<ChannelActionButton>? buttons = null;
@@ -208,9 +208,7 @@ public static class SendChannelDeliveryHandler
         {
             case ChannelSendOutcome.Sent:
                 account.LastDeliveredAt = now;
-                delivery.Channels[account.ChannelId] = new ChannelDeliveryStatus(ChannelDeliveryState.Sent, now);
                 session.Store(account);
-                session.Store(delivery);
 
                 if (!string.IsNullOrEmpty(result.ExternalMessageId))
                 {
@@ -230,7 +228,7 @@ public static class SendChannelDeliveryHandler
                         CreatedAt = now,
                     });
                 }
-                break;
+                return new RecordDeliveryChannelStatus(delivery.Id, account.ChannelId, ChannelDeliveryState.Sent, now);
 
             case ChannelSendOutcome.Unreachable:
                 if (bot.IsDedicatedAgentBot && !string.IsNullOrEmpty(agentId))
@@ -241,14 +239,12 @@ public static class SendChannelDeliveryHandler
                 {
                     account.DeliveryEnabled = false;
                 }
-                delivery.Channels[account.ChannelId] = new ChannelDeliveryStatus(
-                    ChannelDeliveryState.Failed, now, result.Reason ?? "Unreachable");
                 session.Store(account);
-                session.Store(delivery);
                 logger.LogInformation(
                     "Disabled {ChannelId} delivery ({BotKey}) for account {AccountId} after unreachable response ({StatusCode}).",
                     account.ChannelId, bot.Config.BotKey, account.Id, result.StatusCode);
-                break;
+                return new RecordDeliveryChannelStatus(
+                    delivery.Id, account.ChannelId, ChannelDeliveryState.Failed, now, result.Reason ?? "Unreachable");
 
             case ChannelSendOutcome.TransientFailure:
                 logger.LogWarning(
@@ -257,13 +253,14 @@ public static class SendChannelDeliveryHandler
                 throw new ChannelTransientException(account.ChannelId, result.StatusCode, result.Reason);
 
             case ChannelSendOutcome.PermanentFailure:
-                delivery.Channels[account.ChannelId] = new ChannelDeliveryStatus(
-                    ChannelDeliveryState.Failed, now, result.Reason);
-                session.Store(delivery);
                 logger.LogWarning(
                     "Permanent {ChannelId} delivery failure for delivery {DeliveryId} account {AccountId}: status {StatusCode} ({Reason}).",
                     account.ChannelId, delivery.Id, account.Id, result.StatusCode, result.Reason);
-                break;
+                return new RecordDeliveryChannelStatus(
+                    delivery.Id, account.ChannelId, ChannelDeliveryState.Failed, now, result.Reason);
+
+            default:
+                return null;
         }
     }
 }

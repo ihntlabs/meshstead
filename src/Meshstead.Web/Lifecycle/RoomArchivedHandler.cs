@@ -26,7 +26,7 @@ public sealed record RoomArchived(Guid RoomId);
 /// </summary>
 public static class RoomArchivedHandler
 {
-    public static async Task<OutgoingMessages> Handle(RoomArchived m, IQuerySession q, TurnWriter writer, ILogger<RoomArchived> log, CancellationToken ct)
+    public static async Task<OutgoingMessages> Handle(RoomArchived m, IDocumentSession q, TurnWriter writer, ILogger<RoomArchived> log, CancellationToken ct)
     {
         if (await q.LoadAsync<Room>(m.RoomId, ct) is not { Archived: true })
         {

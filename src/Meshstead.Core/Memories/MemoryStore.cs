@@ -53,7 +53,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
     /// <summary>Saves <paramref name="text"/> in the turn's scope (or the agent's shared scope when enabled).</summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null)
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -80,7 +80,8 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
             Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
             ThreadId = ctx.Thread.Value,
         });
-        await session.SaveChangesAsync(ct);
+        if (saveChanges)
+            await session.SaveChangesAsync(ct);
         return MemorySave.Saved;
     }
 

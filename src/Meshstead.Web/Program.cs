@@ -13,6 +13,8 @@ using Marten.Schema;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
+using Meshstead;
+using Meshstead.Agent.Boards;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Channels;
@@ -497,11 +499,11 @@ builder.Services.AddMarten(sp =>
 
         opts.Schema.For<Meshstead.Knowledge.KnowledgeCollection>()
             .Index(c => c.OrgId)
-            .UniqueIndex(c => c.OrgId, c => c.Slug)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex, c => c.OrgId, c => c.Slug)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Knowledge.KnowledgeDocument>()
             .Index(d => new { d.OrgId, d.CollectionId })
-            .UniqueIndex(d => d.CollectionId, d => d.Path)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex, d => d.CollectionId, d => d.Path)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Knowledge.KnowledgeChunk>()
             .Index(c => new { c.OrgId, c.CollectionId })
@@ -531,7 +533,9 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.BoardId)
             .Index(c => new { c.BoardId, c.Column })
             .UseOptimisticConcurrency(true);
-        opts.Schema.For<Meshstead.Agent.Boards.CardWorkflowSaga>();
+        // Wolverine.Saga declares `int Version`, so Marten enforces numeric-revision optimistic concurrency automatically
+        // (calling UseOptimisticConcurrency(true) on a Saga throws InvalidDocumentException in Marten 9).
+        opts.Schema.For<CardWorkflowSaga>();
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)
@@ -541,7 +545,7 @@ builder.Services.AddMarten(sp =>
         // Delivery & Web Push: install-wide VAPID keys, per-browser push devices, and channel-agnostic delivery records.
         opts.Schema.For<VapidKeys>();
         opts.Schema.For<PushDevice>().Index(d => d.PersonId);
-        opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt);
+        opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt).UseOptimisticConcurrency(true);
         // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
         opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
@@ -562,6 +566,31 @@ builder.Services.AddMarten(sp =>
         opts.Projections.Add(new ThreadSummaryRecordProjection(), ProjectionLifecycle.Inline);
         // Inline, so a file is there to fetch as soon as the part that shared it is.
         opts.Projections.Add(new ChatArtifactProjection(), ProjectionLifecycle.Inline);
+
+        var uniqueConflicts = new Dictionary<string, (string Title, string LogLabel)>(StringComparer.Ordinal)
+        {
+            [SkillStore.LiveKeyIndex] = (SkillCopy.NameTakenNow, "one skill name"),
+            [ConnectionStore.UniqueIndex] = (ConnectionRaceException.Race, "one person's connection of a kind"),
+            [InternalDestinations.UniqueIndex] = (Meshstead.Web.Connections.PutServiceConnectionEndpoint.DestinationRace, "one org's internal destination"),
+            [Meshstead.Secrets.UserSecretStore.UniqueIndex] = ("A secret with this name was saved at the same moment.", "one person's saved secret"),
+            [Meshstead.Tools.Mcp.McpServerStore.UniqueIndex] = ("An MCP server with this slug was saved at the same moment.", "an MCP server slug"),
+            [Meshstead.Boards.BoardStore.UniqueBoardIndex] = ("A board with this name was created at the same moment.", "a work board name"),
+            [Meshstead.Auth.ExternalLoginLink.UniqueIndex] = (Meshstead.Web.Auth.Oidc.OidcCallbackEndpoint.AlreadyLinkedElsewhereTitle, "an external OIDC login link"),
+            [Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex] = ("An account with this label was saved at the same moment.", "a mail/calendar account label"),
+            [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
+            [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
+        };
+        opts.Advanced.ExceptionTransforms
+            .IfExceptionIs<PostgresException>()
+            .If(pg => pg.SqlState == PostgresErrorCodes.UniqueViolation
+                      && pg.ConstraintName is not null
+                      && uniqueConflicts.ContainsKey(pg.ConstraintName))
+            .ThenTransformTo(pg =>
+            {
+                var (title, logLabel) = uniqueConflicts[pg.ConstraintName!];
+                return new UniqueConstraintConflictException(title, logLabel, pg);
+            });
+
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
@@ -577,7 +606,9 @@ builder.Host.UseWolverine(opts =>
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
-    opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
+    opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -608,6 +639,14 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.OnException(DatabaseFaults.IsTransient, "a transient database fault")
         .RetryWithCooldown(250.Milliseconds(), 1.Seconds())
         .Then.ScheduleRetry(5.Seconds(), 30.Seconds());
+    // Marten throws JasperFx.ConcurrencyException (not Wolverine.SagaConcurrencyException) on optimistic concurrency conflicts.
+    opts.Policies.OnException<JasperFx.ConcurrencyException>()
+        .RetryWithCooldown(50.Milliseconds(), 150.Milliseconds(), 500.Milliseconds())
+        .Then.ScheduleRetry(2.Seconds())
+        .Then.MoveToErrorQueue();
+    opts.Policies.OnException<Wolverine.Persistence.Sagas.UnknownSagaException>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds())
+        .Then.MoveToErrorQueue();
     // Wolverine logs every failed attempt, retried or not, at Error by default; a retried blip is not one. A message that
     // runs out of attempts still logs at Error as it goes to the error queue.
     opts.Policies.MessageFailureLogLevel(LogLevel.Warning);
@@ -615,7 +654,7 @@ builder.Host.UseWolverine(opts =>
     // id is opaque; nothing else of a message is put on its span.
     opts.Policies.ForMessagesOfType<IThreadMessage>().Audit(x => x.ThreadId);
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
-    opts.Policies.ForMessagesOfType<BroadcastMessage>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<IThreadBroadcast>().Audit(x => x.ThreadId);
     opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
@@ -648,6 +687,18 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<ReconcileMemories>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);
+    // Knowledge document embedding runs on its own durable queue, two at a time, so bulk uploads don't starve turns or tools.
+    opts.PublishMessage<EmbedKnowledgeDocument>().ToLocalQueue("knowledge-embeddings");
+    opts.LocalQueue("knowledge-embeddings").UseDurableInbox().MaximumParallelMessages(2);
+    // Card workflow sagas are partitioned by CardId so one card's dispatch/turn/comment events serialize cleanly.
+    // Note: per-card partitioning does not serialize two different cards racing on board.MaxConcurrentDispatches (soft cap).
+    opts.MessagePartitioning
+        .ByMessage<ICardSagaMessage>(x => x.CardId.ToString())
+        .PublishToPartitionedLocalMessaging("boards", 4, topology =>
+        {
+            topology.MessagesImplementing<ICardSagaMessage>();
+            topology.ConfigureQueues(queue => queue.UseDurableInbox());
+        });
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
@@ -707,11 +758,13 @@ builder.Host.UseWolverine(opts =>
     // SignalR's client timeout (30 s), and the broadcasts in that lane wait with it: those of the threads the stalled page is
     // in, and of the others that hash to the same lanes (1 in 20), never all of them. Broadcasts queued before the thread id
     // existed carry an empty one and share one lane. Not on the turns partitions, where they would wait behind model steps.
+    // Co-partition all thread broadcasts (post, edit, delete, reactions) by ThreadId so open pages receive updates in commit order.
+    // Deploy note: rolling deploys drain in-flight envelopes on the previous shape; all broadcast types carry [MessageIdentity].
     opts.MessagePartitioning
-        .ByMessage<BroadcastMessage>(m => m.ThreadId.ToString())
+        .ByMessage<IThreadBroadcast>(m => m.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging(BroadcastMessageHandler.Queue, BroadcastMessageHandler.Queues, topology =>
         {
-            topology.Message<BroadcastMessage>();
+            topology.MessagesImplementing<IThreadBroadcast>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
 
@@ -768,62 +821,13 @@ app.Use(async (context, next) =>
     {
         await next(context);
     }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, SkillStore.LiveKeyIndex))
+    catch (UniqueConstraintConflictException e) when (!context.Response.HasStarted)
     {
-        // One line, no stack trace, and never the name: so an operator can see how often names race.
-        app.Logger.LogInformation("Two writes raced for one skill name; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
+        // One line, no stack trace, and never any PII/secret/slug value: so an operator can see how often writes race.
+        app.Logger.LogInformation("Two writes raced for {ConflictTarget}; the later one is answered 409 ({Method} {Path})",
+            e.LogLabel, context.Request.Method, context.Request.Path);
         context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SkillCopy.NameTakenNow).ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, ConnectionStore.UniqueIndex))
-    {
-        // One line, no stack trace, and never the person, the kind or a token: so an operator can see how often connects race.
-        app.Logger.LogInformation("Two writes raced for one person's connection of a kind; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: ConnectionRaceException.Race).ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, InternalDestinations.UniqueIndex))
-    {
-        // One line, no stack trace, and never the person, address, kind, or token: two admins allowed the same LAN destination concurrently.
-        app.Logger.LogInformation("Two writes raced for one org's internal destination; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: Meshstead.Web.Connections.PutServiceConnectionEndpoint.DestinationRace)
-            .ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Secrets.UserSecretStore.UniqueIndex))
-    {
-        app.Logger.LogInformation("Two writes raced for one person's saved secret; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A secret with this name was saved at the same moment.")
-            .ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex))
-    {
-        app.Logger.LogInformation("Two writes raced for an MCP server slug; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "An MCP server with this slug was saved at the same moment.")
-            .ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Boards.BoardStore.UniqueBoardIndex))
-    {
-        app.Logger.LogInformation("Two writes raced for a work board name; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A board with this name was created at the same moment.")
-            .ExecuteAsync(context);
-    }
-    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Auth.ExternalLoginLink.UniqueIndex))
-    {
-        app.Logger.LogInformation("Two writes raced for an external OIDC login link; the later one is answered 409 ({Method} {Path})",
-            context.Request.Method, context.Request.Path);
-        context.Response.Clear();
-        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: Meshstead.Web.Auth.Oidc.OidcCallbackEndpoint.AlreadyLinkedElsewhereTitle)
-            .ExecuteAsync(context);
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: e.Title).ExecuteAsync(context);
     }
 });
 
