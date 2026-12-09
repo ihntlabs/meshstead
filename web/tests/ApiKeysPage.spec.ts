@@ -65,6 +65,7 @@ describe('ApiKeysPage', () => {
       global: {
         plugins: [[VueQueryPlugin, { queryClient: qc }]],
       },
+      attachTo: document.body,
     })
   }
 
@@ -78,5 +79,28 @@ describe('ApiKeysPage', () => {
     const memberWrapper = mountPage('Member')
     await flushPromises()
     expect(memberWrapper.find('#api-key-allow-admin').exists()).toBe(false)
+    adminWrapper.unmount()
+    memberWrapper.unmount()
+  })
+
+  it('requires confirmation before revoking an API key', async () => {
+    const wrapper = mountPage('Admin')
+    await flushPromises()
+
+    await wrapper.get('[data-revoke-api-key]').trigger('click')
+    await flushPromises()
+
+    const fetchMock = vi.mocked(fetch)
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-revoke-api-key"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    await flushPromises()
+
+    expect(
+      fetchMock.mock.calls.some(([input, init]) => String(input).endsWith('/api/me/api-keys/k1') && init?.method === 'DELETE'),
+    ).toBe(true)
+    wrapper.unmount()
   })
 })

@@ -538,4 +538,157 @@ describe('BoardsPage', () => {
     expect(wfSelect).not.toBeNull()
     expect(wfSelect.textContent).toContain('Room: Bill/Scout')
   })
+
+  it('preserves comment draft, new criterion draft, and dirty title when card refreshes on poll or SignalR', async () => {
+    const initialCard = sampleCard({
+      id: cardId,
+      title: 'Original title',
+      description: 'Original description',
+      dispatchStatus: 'Queued',
+      auditTrail: [{ id: 'a1', action: 'created', at: '2026-12-04T12:00:00Z', actorKind: 'Person', actorId: 'p1', actorName: 'Jeff', summary: 'Created card' }],
+    })
+    const refreshedCard = sampleCard({
+      id: cardId,
+      title: 'Original title',
+      description: 'Updated description from server',
+      dispatchStatus: 'Running',
+      auditTrail: [
+        { id: 'a1', action: 'created', at: '2026-12-04T12:00:00Z', actorKind: 'Person', actorId: 'p1', actorName: 'Jeff', summary: 'Created card' },
+        { id: 'a2', action: 'dispatched', at: '2026-12-04T12:01:00Z', actorKind: 'Agent', actorId: 'coder', actorName: 'Coder', summary: 'Started work' },
+      ],
+    })
+
+    const list: BoardListResponse = {
+      boards: [{
+        id: boardId,
+        name: 'Engineering',
+        description: 'Main sprint board',
+        scope: 'org:o1',
+        roomId: null,
+        columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+        totalCards: 1,
+        settings: defaultSettings,
+        createdAt: '2026-12-03T20:00:00Z',
+        updatedAt: '2026-12-03T20:05:00Z',
+      }],
+      assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+      sharedRooms: [],
+    }
+    let currentCard = initialCard
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: list },
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: 'Main sprint board',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [currentCard],
+          assignees: list.assignees,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        } satisfies BoardDetail,
+      }),
+    })
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+
+    const commentInput = document.body.querySelector('[data-comment-input]') as HTMLTextAreaElement
+    commentInput.value = 'Draft review note'
+    commentInput.dispatchEvent(new Event('input'))
+
+    const criterionInput = document.body.querySelector('input[placeholder="Add acceptance criterion..."]') as HTMLInputElement
+    criterionInput.value = 'Draft criterion'
+    criterionInput.dispatchEvent(new Event('input'))
+
+    const titleInput = document.body.querySelector('#detail-title') as HTMLInputElement
+    titleInput.value = 'Locally edited title'
+    titleInput.dispatchEvent(new Event('input'))
+    await flush()
+
+    currentCard = refreshedCard
+    hubHandlers.current.boardChanged?.({ boardId })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect((document.body.querySelector('[data-comment-input]') as HTMLTextAreaElement).value).toBe('Draft review note')
+    expect((document.body.querySelector('input[placeholder="Add acceptance criterion..."]') as HTMLInputElement).value).toBe('Draft criterion')
+    expect((document.body.querySelector('#detail-title') as HTMLInputElement).value).toBe('Locally edited title')
+    expect((document.body.querySelector('#detail-desc') as HTMLTextAreaElement).value).toBe('Updated description from server')
+    expect(document.body.querySelector('[data-detail-dispatch-status]')?.textContent).toContain('Running')
+  })
+
+  it('requires confirmation before deleting a card or archiving a board', async () => {
+    const initialCard = sampleCard({ id: cardId, title: 'Disposable card' })
+    const list: BoardListResponse = {
+      boards: [{
+        id: boardId,
+        name: 'Engineering',
+        description: 'Main sprint board',
+        scope: 'org:o1',
+        roomId: null,
+        columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+        totalCards: 1,
+        settings: defaultSettings,
+        createdAt: '2026-12-03T20:00:00Z',
+        updatedAt: '2026-12-03T20:05:00Z',
+      }],
+      assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+      sharedRooms: [],
+    }
+    let deleteCardCalled = false
+    let archiveBoardCalled = false
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: list },
+      [`GET /api/boards/${boardId}`]: {
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: 'Main sprint board',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [initialCard],
+          assignees: list.assignees,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        } satisfies BoardDetail,
+      },
+      [`DELETE /api/boards/${boardId}/cards/${cardId}`]: () => {
+        deleteCardCalled = true
+        return { status: 204 }
+      },
+      [`DELETE /api/boards/${boardId}`]: () => {
+        archiveBoardCalled = true
+        return { status: 204 }
+      },
+    })
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+
+    const deleteCardBtn = document.body.querySelector('[data-delete-card]') as HTMLButtonElement
+    deleteCardBtn.click()
+    await flush()
+    expect(deleteCardCalled).toBe(false)
+    expect(document.body.querySelector('#detail-title')).not.toBeNull()
+
+    const confirmDeleteCardBtn = document.body.querySelector('[data-testid="confirm-delete-card"]') as HTMLButtonElement
+    expect(confirmDeleteCardBtn).toBeTruthy()
+    confirmDeleteCardBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(deleteCardCalled).toBe(true)
+
+    await wrapper.get('[data-archive-board]').trigger('click')
+    await flush()
+    expect(archiveBoardCalled).toBe(false)
+
+    const confirmArchiveBtn = document.body.querySelector('[data-testid="confirm-archive-board"]') as HTMLButtonElement
+    expect(confirmArchiveBtn).toBeTruthy()
+    confirmArchiveBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(archiveBoardCalled).toBe(true)
+  })
 })
