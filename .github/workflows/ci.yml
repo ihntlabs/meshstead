@@ -37,7 +37,7 @@ jobs:
         run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests"
 
       - name: Verify Wolverine codegen
-        run: dotnet run --project src/Meshstead.Web --configuration Release --no-build -- codegen test
+        run: dotnet run --project src/Meshstead.Web -- codegen test
 
   frontend:
     name: Frontend (Vue)
