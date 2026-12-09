@@ -11,6 +11,7 @@ const chat = useChat()
 const hint = computed(() => {
   const room = chat.currentRoom
   if (!room || room.kind !== 'Shared' || chat.listening.length || !room.agents.length) return null
+  if (room.agents.length > 3) return 'Mention an agent with @ to include them.'
   return `Mention ${room.agents.map(chat.agentName).join(' or ')} to include an agent.`
 })
 </script>

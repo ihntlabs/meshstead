@@ -201,6 +201,20 @@ const yoloSummary = computed(() =>
     .join(' · '),
 )
 
+/** Puts `@token ` into the composer draft and focuses it. */
+function insertMention(token: string) {
+  const mention = `@${token} `
+  const current = draft.value
+  draft.value = !current
+    ? mention
+    : /\s$/.test(current)
+      ? `${current}${mention}`
+      : `${current} ${mention}`
+  void composer.value?.focus()
+}
+
+defineExpose({ insertMention })
+
 /** A starter prompt fills the composer and hands over the caret. Sending stays the reader's call. */
 function useStarter(text: string) {
   draft.value = text

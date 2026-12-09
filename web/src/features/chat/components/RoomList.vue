@@ -104,8 +104,16 @@ const working = (room: Room) => chat.answering && room.id === chat.currentRoomId
 const directPeerId = (room: Room) => room.people.find((id) => id !== session.me?.personId)
 const directPresence = (room: Room) => chat.presenceOf(directPeerId(room))
 const presenceLabel = (status: 'online' | 'away' | 'offline') => (status === 'online' ? 'Online' : status === 'away' ? 'Away' : '')
-/** Who is in a shared room: people first, then its agents. */
-const members = (room: Room) => [...room.people.map(chat.personName), ...room.agents.map(chat.agentName)].join(', ')
+/** Compact member count for a shared room in the sidebar. */
+function roomSummary(room: Room): string {
+  const p = room.people.length
+  const a = room.agents.length
+  const parts: string[] = []
+  if (room.openToOrg) parts.push(`Everyone (${p})`)
+  else if (p > 0) parts.push(`${p} ${p === 1 ? 'person' : 'people'}`)
+  if (a > 0) parts.push(`${a} ${a === 1 ? 'agent' : 'agents'}`)
+  return parts.join(' · ')
+}
 
 const itemClass = (active: boolean) =>
   cn(
@@ -263,12 +271,12 @@ const sectionHeaderClass =
             </span>
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate">{{ room.name }}</span>
-              <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is responding' : members(room) }}</span>
+              <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is responding' : roomSummary(room) }}</span>
             </span>
             <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
             <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
           </button>
-          <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is responding now. ' : '' }}With {{ members(room) }}</span>
+          <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is responding now. ' : '' }}{{ roomSummary(room) }}</span>
         </div>
         <button v-if="canStartRoom" type="button" :class="itemClass(false)" @click="starting = true">
           <span class="grid size-9 shrink-0 place-items-center rounded-person border border-dashed text-muted-foreground" aria-hidden="true"><Plus class="size-[1.125rem]" /></span>

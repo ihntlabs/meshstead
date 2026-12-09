@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
@@ -18,6 +18,7 @@ import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import ChatMenu from '../components/ChatMenu.vue'
 import Conversation from '../components/Conversation.vue'
+import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
@@ -47,6 +48,8 @@ const isMainStream = computed(() =>
 const activeThreadId = computed(() => threadId.value ?? chat.currentThreadId)
 const sideThreads = computed(() => chat.threads.filter((t) => !t.isMain && t.id !== chat.currentRoom?.mainThreadId))
 const threadsSheetOpen = ref(false)
+const membersSheetOpen = ref(false)
+const conversationEl = useTemplateRef<InstanceType<typeof Conversation>>('conversationEl')
 /** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
 const filesOpen = ref(false)
 /** Live workspace preview panel state (mutually exclusive with Files & Screen panels). */
@@ -87,6 +90,40 @@ const sharedMemoryTooltip = computed(() => {
 })
 
 const defaultScreenAgent = computed(() => screenPreferredAgent.value ?? roomAgents.value[0]?.id ?? null)
+
+const roomMemberCount = computed(() => (chat.currentRoom ? chat.currentRoom.people.length + chat.currentRoom.agents.length : 0))
+const membersVisible = computed(() =>
+  isSharedRoom.value
+  && (wide.value
+    ? chat.membersPanelPreferredOpen && !filesOpen.value && !previewOpen.value && !screenOpen.value
+    : membersSheetOpen.value),
+)
+
+function toggleMembersPanel() {
+  if (!isSharedRoom.value) return
+  if (wide.value) {
+    if (filesOpen.value || previewOpen.value || screenOpen.value) {
+      filesOpen.value = false
+      previewOpen.value = false
+      screenOpen.value = false
+      chat.setMembersPanelPreferredOpen(true)
+    } else {
+      chat.setMembersPanelPreferredOpen(!chat.membersPanelPreferredOpen)
+    }
+    return
+  }
+  membersSheetOpen.value = !membersSheetOpen.value
+}
+
+function setMembersPanelOpen(next: boolean) {
+  if (wide.value) chat.setMembersPanelPreferredOpen(next)
+  else membersSheetOpen.value = next
+}
+
+function handleMention(token: string) {
+  if (!wide.value) membersSheetOpen.value = false
+  conversationEl.value?.insertMention(token)
+}
 
 function toggleFilesPanel() {
   filesOpen.value = !filesOpen.value
@@ -189,6 +226,7 @@ watch([roomId, threadId, composingNew], () => {
   screenPreferredAgent.value = null
   screenPreferredViewOnly.value = true
   threadsSheetOpen.value = false
+  membersSheetOpen.value = false
 })
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */
 const depth = computed(() => {
@@ -415,11 +453,17 @@ const subtitle = computed(() => {
     if (directPeerPresence.value === 'away') return 'Away'
     return 'Direct message'
   }
-  const basePeople = room.openToOrg ? `Everyone in organization (${room.people.length})` : room.people.map(chat.personName).join(', ')
+  const peopleCount = room.people.length
+  const agentCount = room.agents.length
   const onlineCount = room.people.filter((id) => chat.presenceOf(id) === 'online').length
-  const people = onlineCount > 0 && basePeople ? `${basePeople} · ${onlineCount} online` : basePeople
-  if (isMainStream.value) return people
-  return people ? `${room.name} · ${people}` : room.name
+  const parts: string[] = []
+  if (room.openToOrg) parts.push(`Everyone (${peopleCount})`)
+  else if (peopleCount > 0) parts.push(`${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}`)
+  if (agentCount > 0) parts.push(`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`)
+  if (onlineCount > 0) parts.push(`${onlineCount} online`)
+  const summary = parts.join(' · ')
+  if (isMainStream.value) return summary
+  return summary ? `${room.name} · ${summary}` : room.name
 })
 </script>
 
@@ -520,8 +564,21 @@ const subtitle = computed(() => {
             @hidden="router.replace(`/rooms/${roomId}`)"
           />
           <Button
+            v-if="isSharedRoom && chat.currentRoom"
+            :variant="membersVisible ? 'secondary' : 'ghost'"
+            size="sm"
+            class="h-9 gap-1.5 rounded-pill px-2.5"
+            aria-label="Members"
+            data-open-members
+            :aria-expanded="membersVisible"
+            @click="toggleMembersPanel"
+          >
+            <Users class="size-4" />
+            <span class="text-xs font-semibold tabular-nums">{{ roomMemberCount }}</span>
+          </Button>
+          <Button
             v-if="activeThreadId && roomAgents.length"
-            variant="ghost"
+            :variant="screenOpen ? 'secondary' : 'ghost'"
             size="icon"
             class="rounded-pill"
             aria-label="Agent screen"
@@ -533,7 +590,7 @@ const subtitle = computed(() => {
           </Button>
           <Button
             v-if="activeThreadId"
-            variant="ghost"
+            :variant="filesOpen ? 'secondary' : 'ghost'"
             size="icon"
             class="rounded-pill"
             aria-label="Files"
@@ -545,7 +602,7 @@ const subtitle = computed(() => {
           <NavButton />
         </header>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
-        <Conversation @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
+        <Conversation ref="conversationEl" @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
@@ -588,6 +645,15 @@ const subtitle = computed(() => {
         :stopping="stoppingPreview"
         @open-tab="openPreviewInNewTab"
         @stop="stopCurrentPreview"
+      />
+      <RoomMembersPanel
+        v-if="isSharedRoom && chat.currentRoom"
+        :open="membersVisible"
+        :room="chat.currentRoom"
+        :wide="wide"
+        @update:open="setMembersPanelOpen"
+        @mention="handleMention"
+        @open-room="(id) => router.push(`/rooms/${id}`)"
       />
       <AgentScreenPanel
         v-if="activeThreadId"
