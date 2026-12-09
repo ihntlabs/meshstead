@@ -225,6 +225,22 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         });
     }
 
+    /// <summary>Tells connections currently in the thread that a message's reactions changed.</summary>
+    public async Task MessageReactionsChanged(MessageRecord record)
+    {
+        await using var q = store.QuerySession();
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(record.OrgId), CancellationToken.None);
+        var names = await AuthorNames.LoadAsync(q, record.OrgId, CancellationToken.None);
+        var visibility = record.ToVisibility();
+
+        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), ChatHub.MessageReactionsChanged, new
+        {
+            messageId = record.Id,
+            threadId = record.ThreadId,
+            reactions = MessageReactionGroupView.ListOf(record, names) ?? [],
+        });
+    }
+
     private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, OrgSnapshot org, Visibility visibility, string? authorName)
     {
         if (record.AuthorKind is AuthorKind.Subagent or AuthorKind.Process) return;

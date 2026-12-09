@@ -1,3 +1,5 @@
+using JasperFx.Core;
+
 namespace Meshstead.Rooms;
 
 /// <summary>One stored message, projected from <see cref="MessagePosted"/>. Read only through <see cref="IConversationReader"/>.</summary>
@@ -23,6 +25,7 @@ public sealed class MessageRecord
     /// <summary>For a delegated subagent completion (<see cref="AuthorKind.Subagent"/>): its metadata and whom it acts for.</summary>
     public SubagentPost? Subagent { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
+    [JasperFxIgnore]
     public long Version { get; set; }
 
     /// <summary>Whether the message was posted while the chat was off the record.</summary>
@@ -45,6 +48,9 @@ public sealed class MessageRecord
 
     /// <summary>When the author last edited the message text, if ever.</summary>
     public DateTimeOffset? EditedAt { get; set; }
+
+    /// <summary>Emoji reactions on this message; null when none.</summary>
+    public List<MessageReaction>? Reactions { get; set; }
 
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);

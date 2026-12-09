@@ -79,7 +79,7 @@ public class SteerAndAgentCollabUnitTests
             ActsFor: Jeff.Value, AgentHop: 3))
         { Version = 42 };
 
-        var record = proj.Create(ev);
+        var record = proj.Evolve(null, msgId, ev)!;
         record.ActsFor.ShouldBe(Jeff.Value);
         record.AgentHop.ShouldBe(3);
     }
