@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { FileText, Music, Pencil, Share2, Square, Trash2, Volume2 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { FileText, Music, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { prepareSpokenText } from '@/features/voice/spokenText'
 import { synthesizeSpeech } from '@/features/voice/voiceApi'
@@ -14,8 +14,11 @@ import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Textarea } from '@/shared/ui/textarea'
 import { attachmentUrl } from '../api'
+import { isJumboEmojiOnly, QUICK_REACT_EMOJIS } from '../lib/emojiData'
 import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus } from '../types'
+import EmojiPicker from './EmojiPicker.vue'
 import ImageViewer from './ImageViewer.vue'
+import MessageReactions from './MessageReactions.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
 /**
@@ -23,12 +26,13 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
-const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
+const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(props.message.text))
 const html = computed(() =>
   renderMarkdown(props.message.text, loadedImages.value, props.mentionNames, props.message.authorKind === 'Person'),
 )
@@ -163,9 +167,63 @@ async function toggleListen() {
   }
 }
 
+const reactionMenuOpen = ref(false)
+const reactionPickerOpen = ref(false)
+const reactionContainerEl = ref<HTMLElement | null>(null)
+
+function toggleReactionMenu() {
+  reactionMenuOpen.value = !reactionMenuOpen.value
+  if (reactionMenuOpen.value) reactionPickerOpen.value = false
+}
+
+function openReactionPicker() {
+  reactionMenuOpen.value = false
+  reactionPickerOpen.value = true
+}
+
+function selectReaction(emoji: string) {
+  reactionMenuOpen.value = false
+  reactionPickerOpen.value = false
+  emit('toggleReaction', props.message.messageId, emoji)
+}
+
+function closeReactionMenus() {
+  reactionMenuOpen.value = false
+  reactionPickerOpen.value = false
+}
+
+function onDocPointerDown(e: PointerEvent) {
+  const el = reactionContainerEl.value
+  if (el && e.target instanceof Node && !el.contains(e.target)) {
+    closeReactionMenus()
+  }
+}
+
+function onDocKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeReactionMenus()
+}
+
+watch(
+  () => reactionMenuOpen.value || reactionPickerOpen.value,
+  (open) => {
+    if (typeof document === 'undefined') return
+    if (open) {
+      document.addEventListener('pointerdown', onDocPointerDown)
+      document.addEventListener('keydown', onDocKeyDown)
+    } else {
+      document.removeEventListener('pointerdown', onDocPointerDown)
+      document.removeEventListener('keydown', onDocKeyDown)
+    }
+  },
+)
+
 onBeforeUnmount(() => {
   unmounted = true
   stopPlayback()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('pointerdown', onDocPointerDown)
+    document.removeEventListener('keydown', onDocKeyDown)
+  }
 })
 </script>
 
@@ -258,6 +316,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div
+        v-else-if="isJumboEmoji"
+        data-jumbo-emoji
+        class="px-1 py-0.5 text-4xl leading-snug tracking-wide"
+        :title="grouped ? when : undefined"
+      >
+        {{ message.text.trim() }}
+      </div>
+      <div
         v-else-if="hasText || !attachments.length"
         :class="cn(
           'message-prose w-fit max-w-full rounded-2xl px-4 py-2.5',
@@ -273,7 +339,66 @@ onBeforeUnmount(() => {
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
       <WorkspaceUndo v-if="checkpoint" :checkpoint="checkpoint" inline />
-      <div v-if="!editing && (canEdit || canDelete || canShare || canListen)" :class="cn('flex items-center gap-1 px-1 transition-opacity', (confirmingDelete || ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
+      <MessageReactions
+        :reactions="message.reactions"
+        :my-person-id="myPersonId"
+        :can-react="canReact"
+        @toggle="(emoji) => emit('toggleReaction', message.messageId, emoji)"
+        @open-picker="openReactionPicker"
+      />
+      <div
+        v-if="!editing && (canReact || canEdit || canDelete || canShare || canListen)"
+        ref="reactionContainerEl"
+        :class="cn('relative flex items-center gap-1 px-1 transition-opacity', (confirmingDelete || ttsPlaying || ttsLoading || reactionMenuOpen || reactionPickerOpen) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')"
+      >
+        <Button
+          v-if="canReact && !confirmingDelete"
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-react-button
+          class="h-6 px-2 text-xs text-muted-foreground"
+          aria-label="Add reaction"
+          :aria-expanded="reactionMenuOpen || reactionPickerOpen"
+          @click="toggleReactionMenu"
+        >
+          <SmilePlus class="size-3" />
+          React
+        </Button>
+        <div
+          v-if="reactionMenuOpen && canReact"
+          data-quick-react-bar
+          class="absolute bottom-full left-0 z-20 mb-1 flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          role="toolbar"
+          aria-label="Quick reactions"
+        >
+          <button
+            v-for="emoji in QUICK_REACT_EMOJIS"
+            :key="emoji"
+            type="button"
+            class="grid size-7 place-items-center rounded-lg text-base leading-none hover:bg-accent"
+            :aria-label="`React with ${emoji}`"
+            @click="selectReaction(emoji)"
+          >
+            {{ emoji }}
+          </button>
+          <button
+            type="button"
+            data-open-reaction-picker
+            class="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label="More emojis"
+            title="More emojis"
+            @click="openReactionPicker"
+          >
+            <Plus class="size-3.5" />
+          </button>
+        </div>
+        <EmojiPicker
+          v-if="reactionPickerOpen && canReact"
+          class="absolute bottom-full left-0 z-20 mb-1"
+          @select="selectReaction"
+          @close="reactionPickerOpen = false"
+        />
         <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
           <Pencil class="size-3" />
           Edit

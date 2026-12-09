@@ -45,7 +45,7 @@ const INVISIBLE_ENCODED = /%F3%A0%8[01]%[89AB][0-9A-F]|%E2%80%8[B-F]|%E2%81%A[0-
 // Text is scanned for runs, letting two legitimate uses through: emoji joined by a zero-width joiner
 // (a family emoji) and the tag sequence that spells a subdivision flag (Scotland's).
 const INVISIBLE_RUNS = new RegExp(
-  `(\u{1F3F4}[\u{E0061}-\u{E007A}]{1,7}\u{E007F})|(\\p{Extended_Pictographic}\uFE0F?\u200D(?=\\p{Extended_Pictographic}))|([${INVISIBLE}]+)`,
+  `(\u{1F3F4}[\u{E0061}-\u{E007A}]{1,7}\u{E007F})|(\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?\\u200D(?=\\p{Extended_Pictographic}))|([${INVISIBLE}]+)`,
   'gu',
 )
 

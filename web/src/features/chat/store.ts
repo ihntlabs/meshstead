@@ -29,6 +29,8 @@ import type {
   MessageEditedEvent,
   MessageAlertEvent,
   MessageAttachment,
+  MessageReactionGroup,
+  MessageReactionsChangedEvent,
   NotificationLevel,
   PersonSummary,
   PresenceStatus,
@@ -342,6 +344,65 @@ export const useChat = defineStore('chat', () => {
     await chatApi.deleteMessage(threadId, messageId)
     if (threadId === currentThreadId.value) {
       messages.value = messages.value.filter((m) => m.messageId !== messageId)
+    }
+  }
+
+  function onMessageReactionsChanged(e: MessageReactionsChangedEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    messages.value = messages.value.map((m) =>
+      m.messageId === e.messageId ? { ...m, reactions: e.reactions } : m,
+    )
+  }
+
+  async function toggleReaction(threadId: string, messageId: string, emoji: string) {
+    const target = messages.value.find((m) => m.messageId === messageId && m.threadId === threadId)
+    const previousReactions = target?.reactions ?? []
+    const meId = session.me?.personId
+    const meName = session.me?.displayName ?? 'You'
+    const existingGroup = previousReactions.find((g) => g.emoji === emoji)
+    const alreadyReacted = Boolean(meId && existingGroup?.reactors.some((r) => r.kind === 'Person' && r.id === meId))
+
+    if (target && meId && threadId === currentThreadId.value) {
+      let optimistic: MessageReactionGroup[]
+      if (alreadyReacted) {
+        optimistic = previousReactions
+          .map((g) =>
+            g.emoji === emoji
+              ? { ...g, reactors: g.reactors.filter((r) => !(r.kind === 'Person' && r.id === meId)) }
+              : g,
+          )
+          .filter((g) => g.reactors.length > 0)
+      } else if (existingGroup) {
+        optimistic = previousReactions.map((g) =>
+          g.emoji === emoji
+            ? { ...g, reactors: [...g.reactors, { kind: 'Person', id: meId, name: meName }] }
+            : g,
+        )
+      } else {
+        optimistic = [...previousReactions, { emoji, reactors: [{ kind: 'Person', id: meId, name: meName }] }]
+      }
+      messages.value = messages.value.map((m) =>
+        m.messageId === messageId ? { ...m, reactions: optimistic } : m,
+      )
+    }
+
+    try {
+      const res = alreadyReacted
+        ? await chatApi.removeMessageReaction(threadId, messageId, emoji)
+        : await chatApi.addMessageReaction(threadId, messageId, emoji)
+      if (res.threadId === currentThreadId.value) {
+        messages.value = messages.value.map((m) =>
+          m.messageId === res.messageId ? { ...m, reactions: res.reactions } : m,
+        )
+      }
+      return res
+    } catch (err) {
+      if (target && threadId === currentThreadId.value) {
+        messages.value = messages.value.map((m) =>
+          m.messageId === messageId ? { ...m, reactions: previousReactions } : m,
+        )
+      }
+      throw err
     }
   }
 
@@ -866,6 +927,7 @@ export const useChat = defineStore('chat', () => {
         messagePosted: onMessagePosted as (p: never) => void,
         messageEdited: onMessageEdited as (p: never) => void,
         messageDeleted: onMessageDeleted as (p: never) => void,
+        messageReactionsChanged: onMessageReactionsChanged as (p: never) => void,
         turnStarted: onTurnStarted as (p: never) => void,
         turnSteered: onTurnSteered as (p: never) => void,
         turnDelta: onTurnDelta as (p: never) => void,
@@ -1279,7 +1341,7 @@ export const useChat = defineStore('chat', () => {
     reset,
     rooms, people, presence, presenceOf, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
-    onMessagePosted, onMessageEdited, editMessage, onMessageDeleted, deleteMessage, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onMessagePosted, onMessageEdited, editMessage, onMessageDeleted, deleteMessage, onMessageReactionsChanged, toggleReaction, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, onMessageAlert, setAlertNavigator, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     membersPanelPreferredOpen, setMembersPanelPreferredOpen,
