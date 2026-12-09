@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.ApiKeys;
+using Meshstead.Channels;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -71,12 +72,15 @@ public static class DeactivatePersonEndpoint
         return WolverineContinue.NoProblems;
     }
 
+    // Idiom deviation: async Post because ASP.NET Identity UserManager<MeshsteadUser> runs against its own EF Core store outside Marten's transaction.
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/people/{personId}/deactivate"), EmptyResponse]
     public static async Task<(IEnumerable<IMartenOp>, OutgoingMessages)> Post(
         [NotBody] TargetPerson target,
         [NotBody] Person caller,
         [NotBody] DeactivatePersonContext ctx,
+        HttpContext httpContext,
+        ConnectionRegistry connections,
         UserManager<MeshsteadUser> users,
         TimeProvider clock)
     {
@@ -89,7 +93,11 @@ public static class DeactivatePersonEndpoint
         if (login is not null)
             await users.UpdateSecurityStampAsync(login);
 
-        List<IMartenOp> ops = [MartenOps.Store(person)];
+        List<IMartenOp> ops =
+        [
+            MartenOps.Store(person),
+            MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
+        ];
         foreach (var key in ctx.ActiveKeys)
         {
             key.RevokedAt = now;
@@ -133,6 +141,8 @@ public static class DeactivatePersonEndpoint
             cascade.Add(new RoomPeopleChanged(room.Id, [person.Id]));
             cascade.Add(LifecycleNotice.RoomChanged(room, before));
         }
+
+        SignIns.CloseChatsOnceSent(httpContext, connections, person.Id);
 
         return (ops, cascade);
     }

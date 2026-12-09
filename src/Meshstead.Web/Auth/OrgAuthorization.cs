@@ -1,6 +1,7 @@
 using Marten;
-using Microsoft.AspNetCore.Authorization;
+using Meshstead.ApiKeys;
 using Meshstead.Orgs;
+using Microsoft.AspNetCore.Authorization;
 using Wolverine.Attributes;
 
 namespace Meshstead.Web.Auth;
@@ -8,10 +9,11 @@ namespace Meshstead.Web.Auth;
 public static class Policies
 {
     public const string Admin = "admin";
+    public const string ApiChat = "api-chat";
 }
 
 /// <summary>The caller must be a person in the org; with <see cref="Role"/> set, they must also hold that role.</summary>
-public sealed record OrgPersonRequirement(OrgRole? Role) : IAuthorizationRequirement;
+public sealed record OrgPersonRequirement(OrgRole? Role, string? ApiKeyScope = null) : IAuthorizationRequirement;
 
 /// <remarks>An ASP.NET authorization handler, not a Wolverine message handler (the name would otherwise match).</remarks>
 [WolverineIgnore]
@@ -24,13 +26,15 @@ public sealed class OrgPersonHandler(IQuerySession session) : AuthorizationHandl
         var person = await session.LoadAsync<Person>(personId.Value);
         // A role this build does not know (a removed one, or one from a later build) is not in the org: it fails closed.
         if (person is null || person.DisabledAt is not null || !Enum.IsDefined(person.Role)) return;
-        if (requirement.Role is { } role)
+        if (context.User.HasClaim(c => c.Type == ApiKeyAuthenticationHandler.ApiKeyIdClaim))
         {
-            if (person.Role != role) return;
-            if (context.User.HasClaim(c => c.Type == ApiKeyAuthenticationHandler.ApiKeyIdClaim)
-                && !context.User.IsInRole(role.ToString()))
+            if (requirement.ApiKeyScope is null) return;
+            if (!context.User.HasClaim(c =>
+                    c.Type == ApiKeyAuthenticationHandler.ApiKeyScopeClaim
+                    && c.Value.Equals(requirement.ApiKeyScope, StringComparison.OrdinalIgnoreCase)))
                 return;
         }
+        if (requirement.Role is { } role && person.Role != role) return;
 
         context.Succeed(requirement);
     }
@@ -42,7 +46,7 @@ public static class AuthorizationSetup
     {
         var anyPerson = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
-            .AddRequirements(new OrgPersonRequirement(null))
+            .AddRequirements(new OrgPersonRequirement(Role: null, ApiKeyScope: null))
             .Build();
 
         services.AddScoped<IAuthorizationHandler, OrgPersonHandler>();
@@ -52,7 +56,10 @@ public static class AuthorizationSetup
             .SetDefaultPolicy(anyPerson)
             .AddPolicy(Policies.Admin, p => p
                 .RequireAuthenticatedUser()
-                .AddRequirements(new OrgPersonRequirement(OrgRole.Admin)));
+                .AddRequirements(new OrgPersonRequirement(Role: OrgRole.Admin, ApiKeyScope: ApiKeyScopes.Admin)))
+            .AddPolicy(Policies.ApiChat, p => p
+                .RequireAuthenticatedUser()
+                .AddRequirements(new OrgPersonRequirement(Role: null, ApiKeyScope: ApiKeyScopes.Chat)));
         return services;
     }
 }

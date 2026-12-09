@@ -60,10 +60,15 @@ public static class SendChannelDeliveryHandler
             return null;
 
         var metaBatch = session.CreateBatchQuery();
+        var personTask = metaBatch.Load<Person>(delivery.PersonId);
         var roomTask = metaBatch.Load<Room>(delivery.RoomId);
         var threadTask = metaBatch.Load<ConversationThread>(delivery.ThreadId);
         var messageTask = delivery.MessageId is { } mid ? metaBatch.Load<MessageRecord>(mid) : null;
         await metaBatch.Execute(ct);
+
+        var person = await personTask;
+        if (person is null || person.DisabledAt is not null || person.OrgId != delivery.OrgId || !Enum.IsDefined(person.Role))
+            return null;
 
         var room = await roomTask;
         var thread = await threadTask;

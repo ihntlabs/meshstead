@@ -717,4 +717,75 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             CancellationToken.None);
         f.Telegram.Sent.Last().HtmlText.ShouldNotContain("Yolo: On");
     }
+
+    [Fact]
+    public async Task deactivated_person_is_refused_on_dm_interaction_and_link_code()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await ConfigureTelegramAsync(fam.Jeff);
+        await LinkViaTelegramAsync(fam.Amanda, "9001", display: "@amanda");
+
+        // Issue a link code for Amanda before deactivating; DeactivatePerson also deletes unused codes,
+        // and we also seed a fresh code directly to test RedeemLinkCodeAsync's disabled-person check.
+        var freshCode = "DEACT-CODE-1";
+        Guid orgId;
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            orgId = (await session.LoadAsync<Meshstead.Orgs.Person>(fam.Amanda))!.OrgId;
+            session.Store(new ChannelLinkCode
+            {
+                Id = ChannelLinkCodeFormat.Hash(freshCode),
+                OrgId = orgId,
+                PersonId = fam.Amanda,
+                ChannelId = TelegramChannel.Id,
+                CreatedAt = f.Clock.GetUtcNow(),
+                ExpiresAt = f.Clock.GetUtcNow().AddMinutes(15),
+            });
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/admin/people/{fam.Amanda}/deactivate");
+            s.StatusCodeShouldBe(204);
+        });
+
+        // 1. Inbound DM from deactivated Amanda's linked Telegram account -> refused without running a turn.
+        f.Telegram.Reset();
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "9001", "@amanda", "9001", true, "dm-disabled", null, "hello?", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Sent.ShouldContain(m => m.HtmlText.Contains("This account is currently unavailable."));
+
+        // 2. Interactive callback from deactivated Amanda -> answered with "Account unavailable."
+        f.Telegram.Reset();
+        await Sink.HandleActionAsync(
+            new ChannelInboundAction(TelegramChannel.Id, "cb-disabled", "9001", "9001", "msg-1", "cmd:new", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Callbacks.ShouldContain(c => c.Text == "Account unavailable.");
+
+        // 3. Link code redemption for deactivated Amanda -> refused with "That link code is no longer valid."
+        // Seed a code directly since DeactivatePerson purged the previous unused one.
+        var (postDeactDisplay, _, postDeactHash) = ChannelLinkCodeFormat.Generate();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new ChannelLinkCode
+            {
+                Id = postDeactHash,
+                OrgId = orgId,
+                PersonId = fam.Amanda,
+                ChannelId = TelegramChannel.Id,
+                CreatedAt = f.Clock.GetUtcNow(),
+                ExpiresAt = f.Clock.GetUtcNow().AddMinutes(15),
+            });
+            await session.SaveChangesAsync();
+        }
+
+        f.Telegram.Reset();
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "9002", "@amanda2", "9002", true, "dm-link-disabled", null, $"/link {postDeactDisplay}", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Sent.ShouldContain(m => m.HtmlText.Contains("That link code is no longer valid."));
+    }
 }

@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Marten;
+using Meshstead.Channels;
+using Meshstead.Channels.Telegram;
 using Meshstead.Delivery;
 using Meshstead.Identity;
 using Meshstead.Jobs;
@@ -386,6 +388,80 @@ public class WebPushDeliveryTests(MeshsteadFixture f) : IAsyncLifetime
         recorder.CapturedRequest.Headers.GetValues("Topic").Single().ShouldBe(payload.Topic);
         recorder.CapturedRequest.Content!.Headers.ContentEncoding.ShouldContain("aes128gcm");
         Encoding.UTF8.GetString(recorder.CapturedBody!).ShouldNotContain("Ready for morning review.");
+    }
+
+    [Fact]
+    public async Task deactivated_person_is_skipped_by_request_and_channel_delivery()
+    {
+        var fam = await f.FamilyAsync();
+        await EnsureLoginAsync(fam.Jeff, "jeff");
+        await EnsureLoginAsync(fam.Amanda, "amanda");
+        await RegisterDeviceAsync(fam.Amanda, ValidEndpointB, "Amanda Phone");
+
+        // Configure Telegram and link Amanda so SendChannelDeliveryHandler has a real channel + account.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = true, botToken = "123456789:SECRET_TELEGRAM_TOKEN_ABC_0001" })
+                .ToUrl("/api/admin/channels/telegram");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var accountId = ChannelIds.AccountId(TelegramChannel.Id, "amanda-tg-1");
+        var deliveryId = Guid.NewGuid();
+        Guid orgId;
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            orgId = (await session.LoadAsync<Meshstead.Orgs.Person>(fam.Amanda))!.OrgId;
+            session.Store(new ChannelAccount
+            {
+                Id = accountId,
+                OrgId = orgId,
+                PersonId = fam.Amanda,
+                ChannelId = TelegramChannel.Id,
+                ExternalUserId = "amanda-tg-1",
+                ExternalSpaceId = "amanda-tg-1",
+                DeliveryEnabled = true,
+                LinkedAt = f.Clock.GetUtcNow(),
+            });
+            session.Store(new Meshstead.Delivery.Delivery
+            {
+                Id = deliveryId,
+                OrgId = orgId,
+                PersonId = fam.Amanda,
+                RoomId = fam.G,
+                ThreadId = fam.GThread,
+                Kind = DeliveryKind.PersonMessage,
+                SourceKey = $"deact-test:{deliveryId:N}",
+                CreatedAt = f.Clock.GetUtcNow(),
+            });
+            await session.SaveChangesAsync();
+        }
+
+        // Deactivate Amanda (keep her in a private room or test directly before/after; G is a shared room so DeactivatePerson removes her,
+        // and we can also test with DisabledAt set directly so room membership alone would have passed).
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var amanda = await session.LoadAsync<Meshstead.Orgs.Person>(fam.Amanda);
+            amanda!.DisabledAt = f.Clock.GetUtcNow();
+            session.Store(amanda);
+            await session.SaveChangesAsync();
+        }
+
+        f.WebPush.Reset();
+        f.Telegram.Reset();
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new RequestDelivery(orgId, fam.Amanda, fam.G, fam.GThread, $"deact-req:{Guid.NewGuid():N}",
+                DeliveryKind.PersonMessage));
+
+        f.WebPush.Sent.ShouldNotContain(p => p.PersonId == fam.Amanda);
+        f.Telegram.Sent.ShouldBeEmpty();
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new SendChannelDelivery(deliveryId, accountId));
+
+        f.Telegram.Sent.ShouldBeEmpty();
     }
 
     private sealed class CapturingHttpHandler : HttpMessageHandler

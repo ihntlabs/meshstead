@@ -1,6 +1,7 @@
 using System.Globalization;
 using JasperFx;
 using Marten;
+using Meshstead.Orgs;
 using Wolverine;
 using Wolverine.ErrorHandling;
 using Wolverine.Marten;
@@ -25,15 +26,28 @@ public static class MailCalAccountActivityHandler
         if (activity.SharedAccount)
         {
             var inOrg = await JobStore.InOrgAsync(session, activity.OrgId, ct);
-            return
-            [
-                .. inOrg.Where(j =>
-                    j.State == JobState.On
-                    && j.Run is null
-                    && j.Arrival is { } arr
-                    && arr.AccountId == activity.AccountId),
-            ];
+            var candidates = inOrg.Where(j =>
+                j.State == JobState.On
+                && j.Run is null
+                && j.Arrival is { } arr
+                && arr.AccountId == activity.AccountId)
+                .ToList();
+            if (candidates.Count == 0)
+                return [];
+
+            var ownerIds = candidates.Select(j => j.Owner).Distinct().ToArray();
+            var owners = await session.LoadManyAsync<Person>(ct, ownerIds);
+            var activeOwners = owners
+                .Where(p => p.DisabledAt is null && p.OrgId == activity.OrgId && Enum.IsDefined(p.Role))
+                .Select(p => p.Id)
+                .ToHashSet();
+
+            return [.. candidates.Where(j => activeOwners.Contains(j.Owner))];
         }
+
+        var owner = await session.LoadAsync<Person>(activity.Owner, ct);
+        if (owner is null || owner.DisabledAt is not null || owner.OrgId != activity.OrgId || !Enum.IsDefined(owner.Role))
+            return [];
 
         var mine = await JobStore.MineAsync(session, activity.Owner, activity.OrgId, ct);
         return
