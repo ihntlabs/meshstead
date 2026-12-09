@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -194,3 +194,15 @@ export const getTrendingGifs = (page = 1, perPage = 24) =>
 
 export const searchGifs = (q: string, page = 1, perPage = 24) =>
   api<GifPage>(`/api/gifs/search?q=${encodeURIComponent(q)}&page=${page}&perPage=${perPage}`)
+
+export const addMessageReaction = (threadId: string, messageId: string, emoji: string) =>
+  api<MessageReactionsChangedEvent>(
+    `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+    { method: 'PUT', body: { emoji } },
+  )
+
+export const removeMessageReaction = (threadId: string, messageId: string, emoji: string) =>
+  api<MessageReactionsChangedEvent>(
+    `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/reactions?emoji=${encodeURIComponent(emoji)}`,
+    { method: 'DELETE' },
+  )

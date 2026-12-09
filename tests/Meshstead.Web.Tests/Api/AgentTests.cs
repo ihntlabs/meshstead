@@ -553,7 +553,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
         echo.GetProperty("description").GetString().ShouldNotBeNullOrWhiteSpace();
         tools.Single(t => t.GetProperty("name").GetString() == "danger_tool").GetProperty("effect").GetString().ShouldBe("Destructive");
         // Nobody ticks these: every agent may read an artifact, and only a turn a job's check woke is handed its output.
-        tools.Where(t => t.GetProperty("automatic").GetBoolean()).Select(t => t.GetProperty("name").GetString()).ShouldBe(["artifact_read", "job_check"]);
+        tools.Where(t => t.GetProperty("automatic").GetBoolean()).Select(t => t.GetProperty("name").GetString()).ShouldBe(["artifact_read", "job_check", "react_to_message"]);
         tools.Where(t => new[] { "memory_save", "terminal", "web_fetch", "skill_view", "job_manage", "list_add", "current_time" }.Contains(t.GetProperty("name").GetString()))
             .Select(t => t.GetProperty("group").GetString()).ShouldBe(["Basics", "Jobs", "Lists", "Memory", "Skills", "Workspace", "Web"], ignoreOrder: true);
         echo.TryGetProperty("parametersSchema", out _).ShouldBeFalse(); // the picker needs name, description and effect only

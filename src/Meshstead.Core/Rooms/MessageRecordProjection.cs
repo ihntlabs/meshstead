@@ -1,49 +1,78 @@
 using JasperFx.Events;
-using Marten;
 using Marten.Events.Projections;
-using Marten.Patching;
 
 namespace Meshstead.Rooms;
 
-/// <summary>Inline: one <see cref="MessageRecord"/> per <see cref="MessagePosted"/>.</summary>
-public sealed partial class MessageRecordProjection : EventProjection
+/// <summary>Inline multi-stream projection: one <see cref="MessageRecord"/> per <see cref="IMessageEvent"/>.</summary>
+public sealed partial class MessageRecordProjection : MultiStreamProjection<MessageRecord, Guid>
 {
-    public MessageRecord Create(IEvent<MessagePosted> e) => new()
-    {
-        Id = e.Data.MessageId,
-        ThreadId = e.Data.ThreadId,
-        RoomId = e.Data.RoomId,
-        OrgId = e.Data.OrgId,
-        AuthorKind = e.Data.AuthorKind,
-        AuthorId = e.Data.AuthorId,
-        Text = e.Data.Text,
-        Scope = Canonical(e.Data.Scope),
-        At = e.Data.At,
-        TurnId = e.Data.TurnId,
-        InReplyTo = e.Data.InReplyTo,
-        Job = e.Data.Job,
-        Process = e.Data.Process,
-        Subagent = e.Data.Subagent,
-        Version = e.Version,
-        OffRecord = e.Data.OffRecord,
-        Fallback = e.Data.Fallback,
-        Attachments = e.Data.Attachments,
-        BoardCardId = e.Data.BoardCardId,
-        ActsFor = e.Data.ActsFor,
-        AgentHop = e.Data.AgentHop,
-    };
+    public MessageRecordProjection() => Identity<IMessageEvent>(e => e.MessageId);
 
-    /// <summary>Updates the stored message text and edit timestamp when an author edits their message.</summary>
-    public void Project(IEvent<MessageEdited> e, IDocumentOperations ops)
+    public override MessageRecord? Evolve(MessageRecord? snapshot, Guid id, IEvent e)
     {
-        ops.Patch<MessageRecord>(e.Data.MessageId)
-            .Set(x => x.Text, e.Data.Text)
-            .Set(x => x.EditedAt, e.Data.EditedAt);
+        switch (e.Data)
+        {
+            case MessagePosted p:
+                return new MessageRecord
+                {
+                    Id = p.MessageId,
+                    ThreadId = p.ThreadId,
+                    RoomId = p.RoomId,
+                    OrgId = p.OrgId,
+                    AuthorKind = p.AuthorKind,
+                    AuthorId = p.AuthorId,
+                    Text = p.Text,
+                    Scope = Canonical(p.Scope),
+                    At = p.At,
+                    TurnId = p.TurnId,
+                    InReplyTo = p.InReplyTo,
+                    Job = p.Job,
+                    Process = p.Process,
+                    Subagent = p.Subagent,
+                    Version = e.Version,
+                    OffRecord = p.OffRecord,
+                    Fallback = p.Fallback,
+                    Attachments = p.Attachments,
+                    BoardCardId = p.BoardCardId,
+                    ActsFor = p.ActsFor,
+                    AgentHop = p.AgentHop,
+                };
+
+            case MessageEdited ed when snapshot is not null:
+                snapshot.Text = ed.Text;
+                snapshot.EditedAt = ed.EditedAt;
+                return snapshot;
+
+            case MessageDeleted:
+                return null;
+
+            case MessageReactionAdded a when snapshot is not null:
+                snapshot.Reactions ??= [];
+                if (!snapshot.Reactions.Any(r => Matches(r, a.Emoji, a.ReactorKind, a.ReactorId)))
+                    snapshot.Reactions.Add(new MessageReaction(a.Emoji, a.ReactorKind, a.ReactorId, a.At));
+                return snapshot;
+
+            case MessageReactionRemoved r when snapshot is not null:
+                if (snapshot.Reactions is not null)
+                {
+                    snapshot.Reactions.RemoveAll(existing => Matches(existing, r.Emoji, r.ReactorKind, r.ReactorId));
+                    if (snapshot.Reactions.Count == 0)
+                        snapshot.Reactions = null;
+                }
+                return snapshot;
+
+            default:
+                return snapshot;
+        }
     }
 
-    /// <summary>Removes the stored message completely when deleted by its author or an org admin.</summary>
-    public void Project(IEvent<MessageDeleted> e, IDocumentOperations ops) =>
-        ops.Delete<MessageRecord>(e.Data.MessageId);
+    private static bool Matches(MessageReaction r, string emoji, AuthorKind kind, string reactorId)
+    {
+        if (!string.Equals(r.Emoji, emoji, StringComparison.Ordinal)) return false;
+        if (r.ReactorKind != kind) return false;
+        var comparison = kind == AuthorKind.Person ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(r.ReactorId, reactorId, comparison);
+    }
 
     /// <summary>
     /// The scope as <see cref="Meshstead.Scope.ToString"/> spells it when it parses (the reader's SQL

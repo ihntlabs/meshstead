@@ -373,7 +373,7 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "can you check the page?");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
-        f.Model.OfferedTools[first].Select(t => t.Name).ShouldBe(["artifact_read", "echo_tool", "send_message", "stay_quiet"]);
+        f.Model.OfferedTools[first].Select(t => t.Name).ShouldBe(["artifact_read", "echo_tool", "react_to_message", "send_message", "stay_quiet"]);
         var tail = f.Model.Calls[first].TailText();
         tail.ShouldContain("## Listening", Case.Sensitive);
         tail.ShouldNotContain("You can change things", Case.Sensitive);

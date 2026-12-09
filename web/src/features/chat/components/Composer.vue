@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUp, AudioLines, FileText, Mic, Music, Paperclip, PhoneOff, Square, X } from '@lucide/vue'
+import { ArrowUp, AudioLines, FileText, Mic, Music, Paperclip, PhoneOff, Smile, Square, X } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { BrowserSpeechSession, isBrowserSpeechRecognitionSupported } from '@/features/voice/browserStt'
@@ -9,7 +9,11 @@ import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
 import { deleteAttachment, uploadAttachment } from '../api'
+import { useEmojiPrefs } from '../composables/useEmojiPrefs'
+import { applySkinTone, loadEmojiData, searchEmojis, type EmojiEntry } from '../lib/emojiData'
 import type { AttachmentKind, ComposerAttachment, GifItem } from '../types'
+import EmojiPicker from './EmojiPicker.vue'
+import EmojiShortcodeMenu from './EmojiShortcodeMenu.vue'
 import GifPicker from './GifPicker.vue'
 import MentionMenu from './MentionMenu.vue'
 import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
@@ -54,6 +58,35 @@ const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
 const gifPickerOpen = ref(false)
+const emojiPickerOpen = ref(false)
+const { skinTone, recordRecent } = useEmojiPrefs()
+const emojiEntries = ref<EmojiEntry[]>([])
+
+function toggleGifPicker() {
+  gifPickerOpen.value = !gifPickerOpen.value
+  if (gifPickerOpen.value) emojiPickerOpen.value = false
+}
+
+function toggleEmojiPicker() {
+  emojiPickerOpen.value = !emojiPickerOpen.value
+  if (emojiPickerOpen.value) gifPickerOpen.value = false
+}
+
+function onSelectEmoji(emoji: string) {
+  emojiPickerOpen.value = false
+  const box = form.value?.querySelector('textarea') ?? null
+  const pos = box?.selectionStart ?? caret.value ?? text.value.length
+  const next = text.value.slice(0, pos) + emoji + text.value.slice(pos)
+  text.value = next
+  const nextCaret = pos + emoji.length
+  caret.value = nextCaret
+  void nextTick(() => {
+    const el = form.value?.querySelector('textarea')
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(nextCaret, nextCaret)
+  })
+}
 
 function onSelectGif(gif: GifItem) {
   gifPickerOpen.value = false
@@ -393,14 +426,44 @@ const commandSuggestions = computed(() => {
   if (q === undefined || q === null || dismissed.value || !props.commands?.length) return []
   return props.commands.filter((c) => c.command.toLowerCase().startsWith(`/${q}`) || (q.length > 0 && c.command.slice(1).toLowerCase().includes(q)))
 })
-const activeMenu = computed<'command' | 'mention' | null>(() =>
-  commandSuggestions.value.length ? 'command' : suggestions.value.length ? 'mention' : null,
+const activeMenu = computed<'command' | 'mention' | 'emoji' | null>(() =>
+  commandSuggestions.value.length
+    ? 'command'
+    : suggestions.value.length
+      ? 'mention'
+      : emojiSuggestions.value.length
+        ? 'emoji'
+        : null,
 )
+
+/** A ":shortcode" being typed right before the caret (at least 2 chars after ":"). */
+const emojiQuery = computed(() => /(?:^|[\s(]):([a-z0-9_+-]{2,})$/i.exec(text.value.slice(0, caret.value))?.[1] ?? null)
+watch(emojiQuery, (q) => {
+  if (q && emojiEntries.value.length === 0) {
+    void loadEmojiData().then((loaded) => {
+      emojiEntries.value = loaded
+    })
+  }
+})
+const emojiSuggestions = computed(() => {
+  const q = emojiQuery.value
+  if (!q || dismissed.value || !emojiEntries.value.length) return []
+  return searchEmojis(emojiEntries.value, q, 8).map((e) => ({
+    unicode: applySkinTone(e, skinTone.value),
+    label: e.label,
+    shortcode: e.shortcodes[0] ?? q,
+  }))
+})
 
 function track(e: Event) {
   caret.value = (e.target as HTMLTextAreaElement).selectionStart ?? text.value.length
   dismissed.value = false
-  const count = activeMenu.value === 'command' ? commandSuggestions.value.length : suggestions.value.length
+  const count =
+    activeMenu.value === 'command'
+      ? commandSuggestions.value.length
+      : activeMenu.value === 'mention'
+        ? suggestions.value.length
+        : emojiSuggestions.value.length
   active.value = Math.min(active.value, Math.max(0, count - 1))
 }
 
@@ -436,6 +499,22 @@ function pick(index: number, box?: HTMLTextAreaElement | null) {
   caret.value = start + insert.length
   active.value = 0
   dismissed.value = true
+  if (box) {
+    box.value = text.value
+    box.setSelectionRange(caret.value, caret.value)
+  }
+}
+
+function pickEmoji(index: number, box?: HTMLTextAreaElement | null) {
+  const target = emojiSuggestions.value[index]
+  if (!target || emojiQuery.value === null) return
+  const start = caret.value - emojiQuery.value.length - 1
+  const insert = target.unicode
+  text.value = text.value.slice(0, start) + insert + text.value.slice(caret.value)
+  caret.value = start + insert.length
+  active.value = 0
+  dismissed.value = true
+  recordRecent(target.unicode)
   if (box) {
     box.value = text.value
     box.setSelectionRange(caret.value, caret.value)
@@ -491,7 +570,12 @@ function onFocus(e: FocusEvent) {
 function onKeydown(e: KeyboardEvent) {
   const box = e.target as HTMLTextAreaElement | null
   if (activeMenu.value && !e.isComposing) {
-    const count = activeMenu.value === 'command' ? commandSuggestions.value.length : suggestions.value.length
+    const count =
+      activeMenu.value === 'command'
+        ? commandSuggestions.value.length
+        : activeMenu.value === 'mention'
+          ? suggestions.value.length
+          : emojiSuggestions.value.length
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       active.value = (active.value + (e.key === 'ArrowDown' ? 1 : count - 1)) % count
@@ -500,7 +584,8 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault()
       if (activeMenu.value === 'command') pickCommand(active.value, e.key === 'Enter', box)
-      else pick(active.value, box)
+      else if (activeMenu.value === 'mention') pick(active.value, box)
+      else pickEmoji(active.value, box)
       return
     }
     if (e.key === 'Escape') {
@@ -531,6 +616,13 @@ function onKeydown(e: KeyboardEvent) {
     >
       <SlashCommandMenu v-if="activeMenu === 'command'" :items="commandSuggestions" :active="active" @pick="(i) => pickCommand(i, true)" />
       <MentionMenu v-else-if="activeMenu === 'mention'" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
+      <EmojiShortcodeMenu v-else-if="activeMenu === 'emoji'" :items="emojiSuggestions" :active="active" @pick="(i) => pickEmoji(i)" />
+      <EmojiPicker
+        v-if="emojiPickerOpen && !disabled"
+        class="mb-1"
+        @select="onSelectEmoji"
+        @close="emojiPickerOpen = false"
+      />
       <GifPicker
         v-if="gifPickerOpen && gifsEnabled && !disabled"
         class="mb-1"
@@ -619,6 +711,22 @@ function onKeydown(e: KeyboardEvent) {
             <Paperclip class="size-4" />
           </Button>
           <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-emoji-button
+            :class="[
+              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground',
+              emojiPickerOpen && 'bg-muted text-foreground',
+            ]"
+            :disabled="disabled"
+            aria-label="Insert emoji"
+            title="Insert emoji"
+            @click="toggleEmojiPicker"
+          >
+            <Smile class="size-4" />
+          </Button>
+          <Button
             v-if="gifsEnabled"
             type="button"
             variant="ghost"
@@ -630,7 +738,7 @@ function onKeydown(e: KeyboardEvent) {
             :disabled="disabled"
             aria-label="Insert GIF"
             title="Insert GIF"
-            @click="gifPickerOpen = !gifPickerOpen"
+            @click="toggleGifPicker"
           >
             <span class="text-[11px] font-semibold tracking-tight">GIF</span>
           </Button>

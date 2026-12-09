@@ -91,7 +91,7 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 
-        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "work_tool"]);
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "react_to_message", "work_tool"]);
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 
         // Offered to every agent; it does not bring the tool-results section with it.
-        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read"]);
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "react_to_message"]);
         f.Model.Calls[0].SystemText().ShouldNotContain("## Tool results");
     }
 
@@ -347,8 +347,8 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         // The listening turn's tools are the named turn's, then the two signals: danger_tool (destructive) included.
-        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "danger_tool", "echo_tool"]);
-        Names(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "danger_tool", "echo_tool", "send_message", "stay_quiet"]);
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "danger_tool", "echo_tool", "react_to_message"]);
+        Names(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "danger_tool", "echo_tool", "react_to_message", "send_message", "stay_quiet"]);
     }
 
     [Fact]

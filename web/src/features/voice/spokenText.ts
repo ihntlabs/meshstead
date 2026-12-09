@@ -16,7 +16,7 @@ const BLOCKQUOTE_RE = /^\s*>\s?/gm
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+/gm
 const HR_RE = /^\s*[-*_]{3,}\s*$/gm
 const TABLE_PIPE_RE = /\s*\|\s*/g
-const EMOJI_RE = /\p{Extended_Pictographic}+/gu
+const EMOJI_RE = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|[\u{1F1E6}-\u{1F1FF}]|\u200D)+/gu
 const VARIATION_RE = /[\uFE0E\uFE0F]/g
 const MULTI_SPACE_RE = /\s+/g
 

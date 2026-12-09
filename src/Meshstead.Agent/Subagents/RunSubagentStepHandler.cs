@@ -102,7 +102,7 @@ public static class RunSubagentStepHandler
         var offered = new List<ToolDefinition>();
         if (!atLimit)
         {
-            var requestedNames = allowedSet.Concat(catalog.AlwaysOffered).Distinct(StringComparer.Ordinal);
+            var requestedNames = allowedSet.Append("artifact_read").Distinct(StringComparer.Ordinal);
             offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
             foreach (var server in mcpServers)
             {

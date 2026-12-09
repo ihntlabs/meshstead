@@ -52,7 +52,12 @@ export type ChatMessage = {
   inReplyTo?: string | null
   agentHop?: number
   editedAt?: string | null
+  reactions?: MessageReactionGroup[] | null
 }
+
+export type MessageReactor = { kind: AuthorKind; id: string; name: string }
+export type MessageReactionGroup = { emoji: string; reactors: MessageReactor[] }
+export type MessageReactionsChangedEvent = { messageId: string; threadId: string; reactions: MessageReactionGroup[] }
 
 export type MessageEditedEvent = {
   messageId: string

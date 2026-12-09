@@ -289,6 +289,15 @@ async function onDeleteMessage(messageId: string) {
   }
 }
 
+async function onToggleReaction(messageId: string, emoji: string) {
+  if (!chat.currentThreadId) return
+  try {
+    await chat.toggleReaction(chat.currentThreadId, messageId, emoji)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Could not update reaction.')
+  }
+}
+
 const stoppingProcessId = ref<string | null>(null)
 async function onStopProcess(processId: string) {
   const tid = chat.currentThreadId
@@ -370,6 +379,8 @@ watch(
                 :can-share="canShareFromPrivate"
                 :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
                 :can-delete="!chat.currentRoom?.archivedAt && (session.me?.role === 'Admin' || (row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId))"
+                :can-react="!chat.currentRoom?.archivedAt"
+                :my-person-id="session.me?.personId ?? null"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
                 :reply-to-agent-name="replyToAgentName(row.item.message)"
@@ -378,6 +389,7 @@ watch(
                 @share="(id) => (sharingMessageIds = [id])"
                 @edit="onEditMessage"
                 @delete="onDeleteMessage"
+                @toggle-reaction="onToggleReaction"
               />
               <ApprovalCard
                 v-else-if="row.item.kind === 'approval'"
