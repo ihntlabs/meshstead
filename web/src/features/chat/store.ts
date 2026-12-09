@@ -83,8 +83,27 @@ const BARE_STATUS = new Set(
     'not implemented', 'bad gateway', 'service unavailable', 'gateway timeout'],
 )
 
+const MEMBERS_PANEL_STORAGE_KEY = 'meshstead.chat.membersPanelOpen'
+
+function readMembersPanelPreferredOpen(): boolean {
+  try {
+    return localStorage.getItem(MEMBERS_PANEL_STORAGE_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
 /** Rooms, the open thread, and its live turn — fed by the API and the chat hub. */
 export const useChat = defineStore('chat', () => {
+  const membersPanelPreferredOpen = ref<boolean>(readMembersPanelPreferredOpen())
+  function setMembersPanelPreferredOpen(open: boolean) {
+    membersPanelPreferredOpen.value = open
+    try {
+      localStorage.setItem(MEMBERS_PANEL_STORAGE_KEY, String(open))
+    } catch {
+      // Ignore storage errors (e.g. private browsing)
+    }
+  }
   const rooms = ref<Room[]>([])
   const people = ref<PersonSummary[]>([])
   const presence = ref<Record<string, Exclude<PresenceStatus, 'offline'>>>({})
@@ -1263,6 +1282,7 @@ export const useChat = defineStore('chat', () => {
     onMessagePosted, onMessageEdited, editMessage, onMessageDeleted, deleteMessage, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, onPresenceSnapshot, onPresenceChanged, onMessageAlert, setAlertNavigator, removeThread, setThreadOffRecord, setThreadTitle, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
+    membersPanelPreferredOpen, setMembersPanelPreferredOpen,
     parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
