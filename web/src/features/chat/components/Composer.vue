@@ -70,7 +70,9 @@ const {
   hasUploading,
   hasError,
   removeAttachment,
-  consumeAttachmentsForSend,
+  takeAttachmentsForSend,
+  commitSentAttachments,
+  restoreAttachments,
   openFilePicker,
   onFileSelect,
   onPaste,
@@ -100,7 +102,7 @@ async function focus() {
   box.setSelectionRange(box.value.length, box.value.length)
   caret.value = box.value.length
 }
-defineExpose({ focus })
+defineExpose({ focus, restoreAttachments, commitSentAttachments })
 
 const {
   caret,
@@ -156,7 +158,7 @@ function onSelectGif(gif: GifItem) {
   const prefix = text.value.trim()
   const payload = prefix ? `${prefix}\n\n${gifMarkdown}` : gifMarkdown
   text.value = ''
-  const staged = consumeAttachmentsForSend()
+  const staged = takeAttachmentsForSend()
   if (staged.length > 0) emit('send', payload, staged)
   else emit('send', payload)
 }
@@ -173,10 +175,11 @@ const canSend = computed(
 
 function submit() {
   if (!canSend.value) return
-  const staged = consumeAttachmentsForSend()
-  if (staged.length > 0) emit('send', text.value, staged)
-  else emit('send', text.value)
+  const staged = takeAttachmentsForSend()
+  const payload = text.value
   text.value = ''
+  if (staged.length > 0) emit('send', payload, staged)
+  else emit('send', payload)
   launched.value = true
 }
 

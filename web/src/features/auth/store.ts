@@ -5,6 +5,7 @@ import { queryClient } from '@/shared/query/client'
 import { getSetupStatus } from '@/features/setup/api'
 import { getMe, type Me, signOut as apiSignOut } from './api'
 import { syncPushOnBoot, unsubscribePushOnSignOut } from '@/shared/push/pushClient'
+import { clearStoredChatDrafts } from '@/features/chat/composables/useChatDrafts'
 
 /** Who is signed in, and whether this install still needs its first-run setup. */
 export const useSession = defineStore('session', () => {
@@ -29,8 +30,10 @@ export const useSession = defineStore('session', () => {
   }
 
   async function signOut() {
+    const departingPersonId = me.value?.personId
     // Before the request, so nothing cached is refetched or shown while the old session is ending.
     queryClient.clear()
+    clearStoredChatDrafts(departingPersonId)
     await unsubscribePushOnSignOut()
     await apiSignOut()
     me.value = null
@@ -43,7 +46,10 @@ export const useSession = defineStore('session', () => {
   watch(
     () => me.value?.personId ?? null,
     (now, before) => {
-      if (now !== before) queryClient.clear()
+      if (now !== before) {
+        queryClient.clear()
+        if (before) clearStoredChatDrafts(before)
+      }
       if (now && now !== before) void syncPushOnBoot()
     },
     { flush: 'sync' },

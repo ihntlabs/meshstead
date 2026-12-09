@@ -135,28 +135,28 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
     }
   }
 
-  async function send(text: string, attachments?: ComposerAttachment[]) {
+  async function send(text: string, attachments?: ComposerAttachment[]): Promise<boolean> {
     const trimmed = text.trim().toLowerCase()
     if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
       await handleYoloCommand(trimmed)
-      return
+      return true
     }
 
     if (trimmed === '/new') {
       if (roomId.value) await router.push(`/rooms/${roomId.value}/new`)
-      return
+      return true
     }
 
     const rawTrimmed = text.trim()
     const steerMatch = /^\/steer(?:\s+([\s\S]*))?$/i.exec(rawTrimmed)
     if (steerMatch) {
       await handleSteerCommand(steerMatch[1] ?? '')
-      return
+      return true
     }
 
     if (trimmed === '/stop') {
       await handleStopCommand()
-      return
+      return true
     }
 
     try {
@@ -164,8 +164,10 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
       if (composingNew.value || (chat.currentRoom?.kind === 'Private' && id !== threadId.value)) {
         await router.replace(`/rooms/${roomId.value}/threads/${id}`)
       }
+      return true
     } catch (e) {
       toast.error(`Your message wasn't sent: ${e instanceof Error ? e.message : 'unknown error'}.`)
+      return false
     }
   }
 

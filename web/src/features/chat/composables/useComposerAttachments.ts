@@ -55,13 +55,37 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions) {
     }
   }
 
-  function consumeAttachmentsForSend(): ComposerAttachment[] {
-    const staged = readyAttachments.value
+  function takeAttachmentsForSend(): ComposerAttachment[] {
+    const staged = [...readyAttachments.value]
     if (staged.length > 0) {
-      for (const item of attachments.value) revokePreview(item)
+      const stagedKeys = new Set(staged.map((a) => a.key))
+      for (const item of attachments.value) {
+        if (!stagedKeys.has(item.key)) revokePreview(item)
+      }
       attachments.value = []
     }
     return staged
+  }
+
+  function commitSentAttachments(staged: ComposerAttachment[]) {
+    for (const item of staged) revokePreview(item)
+  }
+
+  function restoreAttachments(staged: ComposerAttachment[]) {
+    if (!staged.length) return
+    const existingKeys = new Set(attachments.value.map((a) => a.key))
+    const next = [...attachments.value]
+    for (const item of staged) {
+      if (next.length >= maxAttachments.value) {
+        revokePreview(item)
+        continue
+      }
+      if (!existingKeys.has(item.key)) {
+        existingKeys.add(item.key)
+        next.push(item)
+      }
+    }
+    attachments.value = next
   }
 
   watch(threadId, (next, prev) => {
@@ -200,7 +224,9 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions) {
     addFiles,
     removeAttachment,
     clearAttachments,
-    consumeAttachmentsForSend,
+    takeAttachmentsForSend,
+    commitSentAttachments,
+    restoreAttachments,
     openFilePicker,
     onFileSelect,
     onPaste,

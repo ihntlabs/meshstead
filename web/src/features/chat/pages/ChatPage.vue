@@ -29,6 +29,7 @@ const WorkspacePreviewPanel = defineAsyncComponent(() => import('../components/W
 import { useChatPanels } from '../composables/useChatPanels'
 import { useChatSlashCommands } from '../composables/useChatSlashCommands'
 import { useChat } from '../store'
+import type { ComposerAttachment } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -113,6 +114,11 @@ const roomMemberCount = computed(() => (chat.currentRoom ? chat.currentRoom.peop
 function handleMention(token: string) {
   if (!wide.value) membersSheetOpen.value = false
   conversationEl.value?.insertMention(token)
+}
+
+async function handleSend(text: string, attachments?: ComposerAttachment[]) {
+  const ok = await send(text, attachments)
+  conversationEl.value?.settleSend(ok)
 }
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */
 const depth = computed(() => {
@@ -388,7 +394,7 @@ const subtitle = computed(() => {
           <NavButton />
         </header>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
-        <Conversation ref="conversationEl" @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
+        <Conversation ref="conversationEl" @send="handleSend" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
