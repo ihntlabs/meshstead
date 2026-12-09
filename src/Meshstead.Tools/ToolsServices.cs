@@ -209,6 +209,7 @@ public static class ToolsServices
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();
+        services.AddSingleton<ITool, ReactToMessageTool>();
 
         // The skill tools, always (an admin ticks them per agent). Their SkillStore is registered by the host, scoped.
         services.AddSingleton<ITool, SkillViewTool>();

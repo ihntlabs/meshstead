@@ -29,8 +29,7 @@ public sealed class SubagentToolRunner(
         var roomScope = Scope.Room(request.Context.Room).ToString();
         var name = request.Call.Tool;
         var allowedSet = request.AllowedTools.ToHashSet(StringComparer.Ordinal);
-        foreach (var always in registry.AlwaysOffered)
-            allowedSet.Add(always);
+        allowedSet.Add(ArtifactReadTool.Name);
 
         if (!allowedSet.Contains(name))
         {

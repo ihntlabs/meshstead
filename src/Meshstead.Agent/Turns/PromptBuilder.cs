@@ -211,15 +211,16 @@ public static partial class PromptBuilder
                 continue;
             }
             var m = entry.Message!;
+            var reactions = FormatReactions(m, Name, agentNames);
             messages.Add(m.AuthorKind switch
             {
-                AuthorKind.Person => PersonMessage(m, Name, attachments),
-                AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
-                AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
-                AuthorKind.Process => new ChatMessage(ChatRole.User, ProcessMessage(m)),
-                AuthorKind.Subagent => new ChatMessage(ChatRole.User, SubagentMessage(m)),
+                AuthorKind.Person => PersonMessage(m, Name, attachments, reactions),
+                AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text + reactions),
+                AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker) + reactions),
+                AuthorKind.Process => new ChatMessage(ChatRole.User, ProcessMessage(m) + reactions),
+                AuthorKind.Subagent => new ChatMessage(ChatRole.User, SubagentMessage(m) + reactions),
                 _ => new ChatMessage(ChatRole.User,
-                    $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
+                    $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}" + reactions),
             });
         }
         if (SkillSlashCommand.FormatExpansion(invokedSkill) is { } expandedSkill)
@@ -483,13 +484,40 @@ public static partial class PromptBuilder
         return $"[{label}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
     }
 
+    internal static string FormatReactions(
+        MessageRecord m,
+        Func<PersonId, string> personName,
+        IReadOnlyDictionary<string, string>? agentNames)
+    {
+        if (m.Reactions is not { Count: > 0 }) return "";
+        var groups = new List<string>();
+        foreach (var g in m.Reactions.GroupBy(r => r.Emoji, StringComparer.Ordinal))
+        {
+            var reactors = g.Select(r =>
+            {
+                var raw = r.ReactorKind switch
+                {
+                    AuthorKind.Person => Guid.TryParse(r.ReactorId, out var pid) ? personName(new PersonId(pid)) : Unknown,
+                    AuthorKind.Agent => agentNames is not null && agentNames.TryGetValue(r.ReactorId, out var an) ? an : r.ReactorId,
+                    _ => r.ReactorId,
+                };
+                var clean = Neutralised(OneLine(raw));
+                if (clean.Length > 0) return clean;
+                return r.ReactorKind == AuthorKind.Agent ? Neutralised(OneLine(r.ReactorId)) : Unknown;
+            });
+            groups.Add($"{g.Key} {string.Join(", ", reactors)}");
+        }
+        return "\n[Reactions: " + string.Join("; ", groups) + "]";
+    }
+
     private static ChatMessage PersonMessage(
         MessageRecord m,
         Func<PersonId, string> name,
-        IReadOnlyDictionary<string, PromptAttachment>? attachments)
+        IReadOnlyDictionary<string, PromptAttachment>? attachments,
+        string reactions)
     {
         var who = Guid.TryParse(m.AuthorId, out var id) ? name(new PersonId(id)) : Unknown;
-        var textLine = string.IsNullOrEmpty(m.Text) ? $"[{who}]" : $"[{who}] {m.Text}";
+        var textLine = (string.IsNullOrEmpty(m.Text) ? $"[{who}]" : $"[{who}] {m.Text}") + reactions;
         if (m.Attachments is not { Count: > 0 })
             return new ChatMessage(ChatRole.User, textLine);
 
