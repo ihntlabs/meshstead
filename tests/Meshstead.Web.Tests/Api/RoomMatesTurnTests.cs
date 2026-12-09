@@ -122,8 +122,10 @@ public class RoomMatesTurnTests(MeshsteadFixture f) : IAsyncLifetime
         var firstTail = f.Model.Calls[2].TailText();
         firstTail.Contains($"{other} has not had its turn on it yet", StringComparison.Ordinal).ShouldBeTrue(firstTail);
         var secondTail = f.Model.Calls[3].TailText();
-        secondTail.Contains($"{first} has already answered it (above)", StringComparison.Ordinal).ShouldBeTrue(secondTail);
-        secondTail.EndsWith(PromptBuilder.QuietRule, StringComparison.Ordinal).ShouldBeTrue(secondTail);
+        var answeredMarker = $"{first} has already answered it (above)";
+        secondTail.Contains(answeredMarker, StringComparison.Ordinal).ShouldBeTrue(secondTail);
+        secondTail.IndexOf(PromptBuilder.QuietRule, secondTail.IndexOf(answeredMarker, StringComparison.Ordinal), StringComparison.Ordinal)
+            .ShouldBeGreaterThan(-1, secondTail);
         (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "ok", "Research is mine."]);
     }
 

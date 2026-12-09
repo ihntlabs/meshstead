@@ -55,7 +55,8 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         // Nothing else: no Accept-Ranges, ETag or Last-Modified (range requests and revalidation are not offered).
         r.Context.Response.Headers.Keys.Where(k => k != "Date").Order(StringComparer.OrdinalIgnoreCase)
             .ShouldBe(new[] { "Cache-Control", "Content-Disposition", "Content-Length", "Content-Security-Policy", "Content-Type",
-                "Cross-Origin-Resource-Policy", "X-Content-Type-Options" }, ignoreOrder: false, customMessage: "a header beyond the listed ones");
+                "Cross-Origin-Resource-Policy", "Permissions-Policy", "Referrer-Policy", "Strict-Transport-Security",
+                "X-Content-Type-Options", "X-Frame-Options" }, ignoreOrder: false, customMessage: "a header beyond the listed ones");
     }
 
     [Fact]
@@ -92,7 +93,8 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         // carries), with nothing about the file.
         r.Status().ShouldBe(404);
         (await r.ReadAsTextAsync()).ShouldBeEmpty();
-        r.Context.Response.Headers.Keys.Where(k => k != "Date").ShouldBeEmpty();
+        r.Context.Response.Headers.Keys.Where(k => k != "Date").Order(StringComparer.OrdinalIgnoreCase)
+            .ShouldBe(new[] { "Permissions-Policy", "Referrer-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options" });
 
         // Control: a GET of the same id by the same person is served, so the 404 is the method's, not the file's.
         var get = await f.FetchAsync(fam.Amanda, fam.GThread, id);

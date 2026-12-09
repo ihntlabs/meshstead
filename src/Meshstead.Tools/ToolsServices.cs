@@ -182,7 +182,11 @@ public static class ToolsServices
         services.AddSingleton<EgressWindows>();
         // What each command that connected did, kept 30 days under its result's label; the only reader and writer of NetworkUse.
         services.AddSingleton<NetworkUseStore>();
-        services.AddSingleton<BackgroundProcessEgressTracker>();
+        services.AddSingleton(sp => new BackgroundProcessEgressTracker(
+            sp.GetRequiredService<ISandboxClient>(),
+            sp.GetService<Marten.IDocumentStore>() is not null ? sp.GetRequiredService<NetworkUseStore>() : null,
+            sp.GetService<TimeProvider>(),
+            sp.GetService<ILogger<BackgroundProcessEgressTracker>>()));
         services.AddHostedService(sp => sp.GetRequiredService<BackgroundProcessEgressTracker>());
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
@@ -335,6 +339,8 @@ public static class ToolsServices
     private static HttpClient NewSandboxHttpClient(SandboxOptions options, IMachineFlags flags, ILogger<MachineHeaderHandler>? log)
     {
         var url = options.Url!.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new InvalidOperationException($"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)} must be an absolute http or https address.");
         // The machine header goes on every request for a workspace, whichever route the client takes.
         return new HttpClient(new MachineHeaderHandler(flags, log)
         {
