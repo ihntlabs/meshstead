@@ -126,9 +126,29 @@ public static class Workspaces
         try
         {
             // Not the call's token: the change has been made, and what became of its undo point must be kept.
-            if (await services.GetRequiredService<CheckpointStore>().NoteCallEndedAsync(ctx.Turn.Value, CallId(services), state, firstChange,
-                    CancellationToken.None))
-                await services.GetRequiredService<IMessageBus>().PublishAsync(new SettleCheckpoint(ctx.Thread.Value, ctx.Turn.Value));
+            var outboxEnrolled = false;
+            var checkpoints = services.GetRequiredService<CheckpointStore>();
+            var settle = new SettleCheckpoint(ctx.Thread.Value, ctx.Turn.Value);
+            var shouldSettle = await checkpoints.NoteCallEndedAsync(
+                ctx.Turn.Value,
+                CallId(services),
+                state,
+                firstChange,
+                CancellationToken.None,
+                services.GetService<IServiceScopeFactory>() is { } scopeFactory
+                    ? async session =>
+                    {
+                        await using var outboxScope = scopeFactory.CreateAsyncScope();
+                        if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+                        {
+                            outbox.Enroll(session);
+                            await outbox.PublishAsync(settle);
+                            outboxEnrolled = true;
+                        }
+                    }
+                    : null);
+            if (shouldSettle && !outboxEnrolled)
+                await services.GetRequiredService<IMessageBus>().PublishAsync(settle);
         }
         catch (Exception e)
         {

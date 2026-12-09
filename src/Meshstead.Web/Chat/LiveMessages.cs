@@ -44,7 +44,7 @@ public static class BroadcastMessageHandler
 /// </summary>
 public static class RoomPeopleChangedHandler
 {
-    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IQuerySession q, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, Preview.PreviewSessionStore previews, CancellationToken ct)
+    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IDocumentSession q, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, Preview.PreviewSessionStore previews, CancellationToken ct)
     {
         // First, so deltas stop at once; the connections below are dropped from the groups right after.
         membership.Evict(m.RoomId);
@@ -143,7 +143,7 @@ public static class BroadcastTurnSteeredHandler
 
 /// <summary>Tells the thread's connections that a message was edited.</summary>
 [MessageIdentity("meshstead.message.edited.v1")]
-public sealed record BroadcastMessageEdited(Guid MessageId);
+public sealed record BroadcastMessageEdited(Guid MessageId, Guid ThreadId) : Meshstead.Messages.IThreadBroadcast;
 
 public static class BroadcastMessageEditedHandler
 {
@@ -159,7 +159,7 @@ public sealed record BroadcastMessageDeleted(
     Guid RoomId,
     Guid OrgId,
     string Scope,
-    List<string>? AttachmentIds = null);
+    List<string>? AttachmentIds = null) : Meshstead.Messages.IThreadBroadcast;
 
 public static class BroadcastMessageDeletedHandler
 {

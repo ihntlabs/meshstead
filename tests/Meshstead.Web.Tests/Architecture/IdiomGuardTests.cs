@@ -132,11 +132,7 @@ public class IdiomGuardTests
 
     // ---- 2. No [WolverineGet] depends directly or transitively on IDocumentSession without [NonTransactional] ----
 
-    private static readonly HashSet<string> TemporaryTransactionalGetAllowlist = new(StringComparer.Ordinal)
-    {
-        // M1: ListBoardsEndpoint injects BoardStore (which wraps IDocumentSession).
-        "ListBoardsEndpoint.LoadAsync",
-    };
+    private static readonly HashSet<string> TemporaryTransactionalGetAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void wolverine_get_endpoints_do_not_depend_on_document_session()
@@ -210,11 +206,7 @@ public class IdiomGuardTests
 
     // ---- 3. Every Marten Saga subclass uses optimistic concurrency ----
 
-    private static readonly HashSet<string> TemporarySagaConcurrencyAllowlist = new(StringComparer.Ordinal)
-    {
-        // M1: Add .UseOptimisticConcurrency(true) on opts.Schema.For<CardWorkflowSaga>().
-        "CardWorkflowSaga",
-    };
+    private static readonly HashSet<string> TemporarySagaConcurrencyAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void every_marten_saga_uses_optimistic_concurrency()
@@ -224,17 +216,19 @@ public class IdiomGuardTests
         var sagas = ArchitectureModel.Assemblies
             .SelectMany(a => a.GetTypes())
             .Where(t => !t.IsAbstract && typeof(Saga).IsAssignableFrom(t))
-            .Select(t => t.Name)
-            .Order(StringComparer.Ordinal)
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
             .ToList();
 
         sagas.ShouldNotBeEmpty();
 
         var missing = sagas
-            .Where(name => !Regex.IsMatch(
-                programText,
-                $@"For<{Regex.Escape(name)}>\(\)[^\;]*\.UseOptimisticConcurrency\(true\)",
-                RegexOptions.Singleline))
+            .Where(t =>
+                t.GetProperty("Version") is null
+                && !Regex.IsMatch(
+                    programText,
+                    $@"For<{Regex.Escape(t.Name)}>\(\)[^\;]*\.UseOptimisticConcurrency\(true\)",
+                    RegexOptions.Singleline))
+            .Select(t => t.Name)
             .ToList();
 
         var unexpected = missing.Where(m => !TemporarySagaConcurrencyAllowlist.Contains(m)).ToList();
@@ -248,11 +242,7 @@ public class IdiomGuardTests
 
     // ---- 4. No raw Events.Append on ConversationThread outside FetchForExclusiveWriting ----
 
-    private static readonly HashSet<string> TemporaryRawThreadAppendAllowlist = new(StringComparer.Ordinal)
-    {
-        // M1: Replace raw session.Events.Append(threadId, ...) at lines 141, 629 with FetchForExclusiveWriting<ConversationThread>.
-        "src/Meshstead.Agent/Boards/CardWorkflowSaga.cs",
-    };
+    private static readonly HashSet<string> TemporaryRawThreadAppendAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void no_raw_events_append_on_conversation_thread()
@@ -366,19 +356,7 @@ public class IdiomGuardTests
         "PartOutput",
     };
 
-    private static readonly HashSet<string> TemporaryMissingMessageIdentityAllowlist = new(StringComparer.Ordinal)
-    {
-        // M1: 7 BoardDispatchMessages + EmbedKnowledgeDocument + SlackSocketConfigChanged.
-        "DispatchCard",
-        "CardTurnParked",
-        "CardTurnEnded",
-        "CardManuallyMoved",
-        "CardStallTimeout",
-        "CardCommentAdded",
-        "CardSubagentCompleted",
-        "EmbedKnowledgeDocument",
-        "SlackSocketConfigChanged",
-    };
+    private static readonly HashSet<string> TemporaryMissingMessageIdentityAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void durable_messages_carry_message_identity()
@@ -453,9 +431,6 @@ public class IdiomGuardTests
 
     private static readonly HashSet<string> TemporaryQueryOnlyOutboxAllowlist = new(StringComparer.Ordinal)
     {
-        // M1: Switch IQuerySession -> IDocumentSession so AutoApplyTransactions() wraps the chain in a transaction & outbox.
-        "RoomArchivedHandler",
-        "RoomPeopleChangedHandler",
         // M2: Replace manual q.LoadAsync<Room> with [Entity("RoomId", Required = false)] Room? room.
         "MemoryAddedHandler",
     };

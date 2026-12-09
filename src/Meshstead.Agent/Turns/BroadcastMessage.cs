@@ -1,3 +1,4 @@
+using Meshstead.Messages;
 using Wolverine.Attributes;
 
 namespace Meshstead.Turns;
@@ -9,4 +10,4 @@ namespace Meshstead.Turns;
 /// pinned, so the move stranded nothing already queued.
 /// </summary>
 [MessageIdentity("meshstead.chat.broadcast-message.v1")]
-public sealed record BroadcastMessage(Guid MessageId, Guid ThreadId);
+public sealed record BroadcastMessage(Guid MessageId, Guid ThreadId) : IThreadBroadcast;

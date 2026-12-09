@@ -52,6 +52,6 @@ public static class EditMessageEndpoint
 
         var editedAt = clock.GetUtcNow();
         stream.AppendOne(new MessageEdited(messageId, threadId, currentRoom.Id, currentRoom.OrgId, text, editedAt));
-        return (TypedResults.Ok(new EditMessageResult(messageId, text, editedAt)), [new BroadcastMessageEdited(messageId)]);
+        return (TypedResults.Ok(new EditMessageResult(messageId, text, editedAt)), [new BroadcastMessageEdited(messageId, threadId)]);
     }
 }

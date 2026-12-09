@@ -10,6 +10,8 @@ namespace Meshstead.Knowledge;
 /// </summary>
 public sealed class KnowledgeStore(IQuerySession q)
 {
+    public const string CollectionUniqueIndex = "idx_knowledge_collections_org_slug";
+    public const string DocumentUniqueIndex = "idx_knowledge_documents_collection_path";
     public const double MinVectorCosine = 0.25;
     public const int DefaultSearchLimit = 10;
     public const int MaxSearchLimit = 30;

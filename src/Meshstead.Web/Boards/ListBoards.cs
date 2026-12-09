@@ -11,11 +11,11 @@ public static class ListBoardsEndpoint
 {
     public static async Task<BoardListResponse> LoadAsync(
         [NotBody] Person caller,
-        BoardStore boards,
         IQuerySession session,
+        IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
-        var visibleBoards = await boards.VisibleBoardsForPersonAsync(caller.OrgId, new PersonId(caller.Id), includeArchived: false, ct);
+        var visibleBoards = await BoardStore.VisibleBoardsForPersonAsync(session, snapshots, caller.OrgId, new PersonId(caller.Id), includeArchived: false, ct);
         var boardIds = visibleBoards.Select(b => b.Id).ToArray();
 
         var cards = boardIds.Length == 0

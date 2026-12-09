@@ -64,21 +64,22 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         var home = writeShared ? Visibility.Of(Scope.Agent(ctx.Agent)) : MemoryToolset.Home(ctx);
         var text = MemoryToolset.Text(call, "text")!;
         var now = clock.GetUtcNow();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, text, now, ct, agent);
-        // The chat's line for it: after the save has committed, so a page that re-reads finds it.
+        await using var writeSession = services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
+        var saved = await new MemoryStore(writeSession, snapshots).SaveAsync(ctx, text, now, ct, agent, saveChanges: false);
+        // The chat's line for it: staged in the outbox with the insert so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
         {
-            var bus = services.GetRequiredService<IMessageBus>();
-            await bus.PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
+            var outgoing = new List<object> { new MemoryAdded(ctx.Room.Value, ctx.Thread.Value) };
             var line = MemoryStore.Line(text);
             var scrubbed = await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct);
             if (scrubbed is not null)
             {
-                var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+                var org = await snapshots.GetAsync(ctx.Org, ct);
                 var scopeKey = writeShared
                     ? ExternalMemoryScopeKey.ForAgent(ctx.Org.Value, ctx.Agent.Value)
                     : ExternalMemoryScopeKey.ForTurn(ctx);
-                await bus.PublishAsync(new SyncExternalMemory(
+                outgoing.Add(new SyncExternalMemory(
                     ctx.Org.Value,
                     scopeKey,
                     scrubbed,
@@ -91,6 +92,28 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
                     SharedAgentMemory: agent?.MemoryScope == AgentMemoryScope.Shared,
                     ExcludePrivateWritesFromShared: agent?.ExcludePrivateChatsFromSharedMemory == true,
                     AudienceGroupIds: [.. ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)]));
+            }
+
+            var outboxEnrolled = false;
+            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+            {
+                await using var outboxScope = scopeFactory.CreateAsyncScope();
+                if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
+                {
+                    outbox.Enroll(writeSession);
+                    foreach (var msg in outgoing)
+                        await outbox.PublishAsync(msg);
+                    await writeSession.SaveChangesAsync(ct);
+                    outboxEnrolled = true;
+                }
+            }
+
+            if (!outboxEnrolled)
+            {
+                await writeSession.SaveChangesAsync(ct);
+                var bus = services.GetRequiredService<IMessageBus>();
+                foreach (var msg in outgoing)
+                    await bus.PublishAsync(msg);
             }
         }
         return saved switch

@@ -78,31 +78,37 @@ public sealed class MemoryReconciler(
             int externalBanksConsolidated = 0;
             int agentsProcessed = 0;
 
-            await using var session = store.LightweightSession();
+            // 1. Read all inputs in a read-only IQuerySession (no open write session across LLM / Hindsight HTTP I/O).
+            IReadOnlyList<Memory> notes;
+            IReadOnlyList<LearnedMemory> activeLearned;
+            IReadOnlyList<AgentDefinition> activeAgents;
+            ExternalMemoryConfig? extConfig;
+            IReadOnlyList<string> bankKeys = [];
+            await using (var query = store.QuerySession())
+            {
+                notes = await MemoryStore.AllForOrgAsync(query, orgId, ct);
+                activeLearned = await LearnedStore.AllActiveForOrgAsync(query, orgId, ct);
+                activeAgents = await query.Query<AgentDefinition>()
+                    .Where(a => a.OrgId == orgId && a.ArchivedAt == null && !a.MemoryLearningOff)
+                    .OrderBy(a => a.Id)
+                    .ToListAsync(ct);
+                extConfig = await query.LoadAsync<ExternalMemoryConfig>(orgId, ct);
+                if (extConfig is { ProviderKind: ExternalMemoryProviderKind.Hindsight } && !string.IsNullOrWhiteSpace(extConfig.BaseUrl))
+                    bankKeys = await CollectActiveBankKeysAsync(query, orgId, extConfig, ct);
+            }
 
-            // 1. Deterministic exact-duplicate cleanup via MemoryStore & LearnedStore.
-            var notes = await MemoryStore.AllForOrgAsync(session, orgId, ct);
             var dupNotes = MemoryReconciliationPlanner.FindDuplicateNotes(notes);
-            notesDeduplicated = await MemoryStore.DeleteDuplicatesAsync(session, dupNotes, ct);
-
-            var activeLearned = await LearnedStore.AllActiveForOrgAsync(session, orgId, ct);
             var dupLearned = MemoryReconciliationPlanner.FindDuplicateLearned(activeLearned);
-            learnedDeduplicated = await LearnedStore.MarkReplacedAsync(session, dupLearned, ct);
-
             var justSupersededIds = dupLearned.Select(d => d.OlderId).ToHashSet();
             var remainingActive = activeLearned.Where(m => !justSupersededIds.Contains(m.Id)).ToList();
 
-            // 2. LLM-assisted superseding per active agent (!MemoryLearningOff).
-            var activeAgents = await session.Query<AgentDefinition>()
-                .Where(a => a.OrgId == orgId && a.ArchivedAt == null && !a.MemoryLearningOff)
-                .OrderBy(a => a.Id)
-                .ToListAsync(ct);
-
+            // 2. LLM-assisted superseding per active agent (!MemoryLearningOff) with no open write session.
             var byAgentAndHome = remainingActive
                 .GroupBy(m => (m.Agent, m.Home))
                 .Where(g => g.Count() >= 2)
                 .ToList();
 
+            var validatedSupersessions = new List<MemorySupersession>();
             foreach (var agentDef in activeAgents)
             {
                 ct.ThrowIfCancellationRequested();
@@ -143,26 +149,25 @@ public sealed class MemoryReconciler(
                     if (proposed.Count == 0) continue;
 
                     var validated = MemoryReconciliationPlanner.ValidateSupersessions(items, proposed);
-                    if (validated.Count == 0) continue;
-
-                    learnedSuperseded += await LearnedStore.MarkReplacedAsync(session, validated, ct);
+                    if (validated.Count > 0)
+                        validatedSupersessions.AddRange(validated);
                 }
             }
 
-            // 3. External Hindsight consolidation for active org banks when configured.
-            var extConfig = await session.LoadAsync<ExternalMemoryConfig>(orgId, ct);
-            if (extConfig is { ProviderKind: ExternalMemoryProviderKind.Hindsight } && !string.IsNullOrWhiteSpace(extConfig.BaseUrl))
+            // 3. External Hindsight consolidation for active org banks with no open write session.
+            foreach (var bankKey in bankKeys)
             {
-                var bankKeys = await CollectActiveBankKeysAsync(session, orgId, extConfig, ct);
-                foreach (var bankKey in bankKeys)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (await externalMemory.ConsolidateAsync(orgId, bankKey, ct))
-                        externalBanksConsolidated++;
-                }
+                ct.ThrowIfCancellationRequested();
+                if (await externalMemory.ConsolidateAsync(orgId, bankKey, ct))
+                    externalBanksConsolidated++;
             }
 
-            // 4. Save completed run summary.
+            // 4. Open a short LightweightSession solely to commit database updates and the run summary.
+            await using var session = store.LightweightSession();
+            notesDeduplicated = await MemoryStore.DeleteDuplicatesAsync(session, dupNotes, ct);
+            learnedDeduplicated = await LearnedStore.MarkReplacedAsync(session, dupLearned, ct);
+            learnedSuperseded = await LearnedStore.MarkReplacedAsync(session, validatedSupersessions, ct);
+
             run.LastRunAt = clock.GetUtcNow();
             run.Status = MemoryReconciliationRun.StatusSucceeded;
             run.NotesDeduplicated = notesDeduplicated;

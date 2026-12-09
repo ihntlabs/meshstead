@@ -4,6 +4,14 @@ using Npgsql;
 
 namespace Meshstead;
 
+/// <summary>Typed 409 conflict raised by Marten's <c>ExceptionTransforms</c> when a named unique index rejects a concurrent write.</summary>
+public sealed class UniqueConstraintConflictException(string title, string logLabel, Exception innerException)
+    : Exception(title, innerException)
+{
+    public string Title { get; } = title;
+    public string LogLabel { get; } = logLabel;
+}
+
 /// <summary>What a store's version-checked write treats as "another write got there first", so it reads again and tries again.</summary>
 public static class StoreRaces
 {
