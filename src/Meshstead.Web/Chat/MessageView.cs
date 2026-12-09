@@ -16,6 +16,33 @@ public sealed record MessageAttachmentView(
             : null;
 }
 
+public sealed record MessageReactorView(AuthorKind Kind, string Id, string Name);
+
+public sealed record MessageReactionGroupView(string Emoji, IReadOnlyList<MessageReactorView> Reactors)
+{
+    public static IReadOnlyList<MessageReactionGroupView>? ListOf(MessageRecord r, AuthorNames names) =>
+        ListOf(r.Reactions, names);
+
+    public static IReadOnlyList<MessageReactionGroupView>? ListOf(IReadOnlyList<MessageReaction>? list, AuthorNames names)
+    {
+        if (list is not { Count: > 0 }) return null;
+
+        return list
+            .GroupBy(rx => rx.Emoji, StringComparer.Ordinal)
+            .Select(g => new MessageReactionGroupView(
+                g.Key,
+                [.. g.Select(rx => new MessageReactorView(rx.ReactorKind, rx.ReactorId, ResolveName(rx, names)))]))
+            .ToList();
+    }
+
+    private static string ResolveName(MessageReaction rx, AuthorNames names) => rx.ReactorKind switch
+    {
+        AuthorKind.Person when Guid.TryParse(rx.ReactorId, out var id) => names.Person(id),
+        AuthorKind.Agent => names.Agent(rx.ReactorId),
+        _ => "Someone",
+    };
+}
+
 /// <summary>
 /// A message as the chat shows it. <see cref="Job"/>: for a job's message (<see cref="AuthorKind.Job"/>), which of its messages it is
 /// and the job's name when it was posted; null on every other message. <see cref="Fallback"/>: on an agent's reply that a backup answered, the
@@ -23,7 +50,8 @@ public sealed record MessageAttachmentView(
 /// </summary>
 public sealed record MessageView(Guid MessageId, Guid ThreadId, AuthorKind AuthorKind, string AuthorId, string AuthorName, string Text, DateTimeOffset At, Guid? TurnId,
     MessageJob? Job = null, string? Fallback = null, IReadOnlyList<MessageAttachmentView>? Attachments = null,
-    Guid? InReplyTo = null, int AgentHop = 0, DateTimeOffset? EditedAt = null);
+    Guid? InReplyTo = null, int AgentHop = 0, DateTimeOffset? EditedAt = null,
+    IReadOnlyList<MessageReactionGroupView>? Reactions = null);
 
 /// <summary>What a job's message carries to the chat: its part and the job's name. Never whom the job acts for.</summary>
 public sealed record MessageJob(JobPart Part, string Name)

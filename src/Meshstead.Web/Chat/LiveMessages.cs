@@ -176,3 +176,9 @@ public static class BroadcastMessageDeletedHandler
         await hub.MessageDeleted(m);
     }
 }
+
+public static class BroadcastMessageReactionsChangedHandler
+{
+    public static Task Handle(Meshstead.Messages.BroadcastMessageReactionsChanged m, [Entity("MessageId", Required = false)] MessageRecord? record, HubTurnNotifier hub) =>
+        record is null ? Task.CompletedTask : hub.MessageReactionsChanged(record);
+}

@@ -16,6 +16,12 @@ public sealed record ThreadRenamed(string Title, Guid By, DateTimeOffset At);
 /// </summary>
 public sealed record ThreadClosed(Guid By, DateTimeOffset At);
 
+/// <summary>Every event targeting a specific message carries its message id; <see cref="MessageRecord"/> is keyed on it.</summary>
+public interface IMessageEvent
+{
+    Guid MessageId { get; }
+}
+
 /// <summary>
 /// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string), an AgentId slug or, for a job's message, the
 /// job's id (as a guid string), always taken from the authenticated author, never from the text. An agent's reply carries
@@ -44,7 +50,7 @@ public sealed record MessagePosted(
     List<MessageAttachment>? Attachments = null,
     Guid? BoardCardId = null,
     Guid? ActsFor = null,
-    int AgentHop = 0);
+    int AgentHop = 0) : IMessageEvent;
 
 /// <summary>The person who wrote a message edited its text.</summary>
 public sealed record MessageEdited(
@@ -53,7 +59,7 @@ public sealed record MessageEdited(
     Guid RoomId,
     Guid OrgId,
     string Text,
-    DateTimeOffset EditedAt);
+    DateTimeOffset EditedAt) : IMessageEvent;
 
 /// <summary>A message was deleted by its author or an org admin.</summary>
 public sealed record MessageDeleted(
@@ -62,7 +68,29 @@ public sealed record MessageDeleted(
     Guid RoomId,
     Guid OrgId,
     Guid DeletedBy,
-    DateTimeOffset DeletedAt);
+    DateTimeOffset DeletedAt) : IMessageEvent;
+
+/// <summary>A person or agent added an emoji reaction to a message.</summary>
+public sealed record MessageReactionAdded(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Emoji,
+    AuthorKind ReactorKind,
+    string ReactorId,
+    DateTimeOffset At) : IMessageEvent;
+
+/// <summary>A person or agent removed an emoji reaction from a message.</summary>
+public sealed record MessageReactionRemoved(
+    Guid MessageId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Emoji,
+    AuthorKind ReactorKind,
+    string ReactorId,
+    DateTimeOffset At) : IMessageEvent;
 
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
