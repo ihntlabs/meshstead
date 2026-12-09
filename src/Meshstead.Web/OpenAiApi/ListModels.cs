@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
+using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Wolverine.Http;
 
 namespace Meshstead.Web.OpenAiApi;
@@ -19,6 +21,7 @@ public sealed record OpenAiModelInfo(
 
 public static class ListModelsEndpoint
 {
+    [Authorize(Policy = Policies.ApiChat)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverineGet("/v1/models")]
     public static async Task<OpenAiModelList> Get(

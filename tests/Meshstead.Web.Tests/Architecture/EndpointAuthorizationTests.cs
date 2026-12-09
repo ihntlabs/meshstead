@@ -28,6 +28,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         Anonymous,
         /// <summary><c>[Authorize(Policy = Policies.Admin)]</c>: an admin of the org, refused to everyone else before the endpoint runs.</summary>
         AdminPolicy,
+        /// <summary><c>[Authorize(Policy = Policies.ApiChat)]</c>: an active org person, including personal API keys with <c>chat</c> scope.</summary>
+        ApiChatPolicy,
         /// <summary>The fallback policy: any person in the org. The endpoint answers only for what the caller is in.</summary>
         Member,
         /// <summary>
@@ -302,12 +304,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/me/api-keys"] = Audience.Member,
         ["POST /api/me/api-keys"] = Audience.Member,
         ["DELETE /api/me/api-keys/{id}"] = Audience.InlineGate,
-        // OpenAI-compatible v1 API (member-scoped, private rooms).
-        ["GET /v1/models"] = Audience.Member,
-        ["POST /v1/chat/completions"] = Audience.Member,
-        ["POST /v1/responses"] = Audience.Member,
-        ["POST /v1/audio/transcriptions"] = Audience.Member,
-        ["POST /v1/audio/speech"] = Audience.Member,
+        // OpenAI-compatible v1 API (Policies.ApiChat: interactive sessions or personal API keys with chat scope).
+        ["GET /v1/models"] = Audience.ApiChatPolicy,
+        ["POST /v1/chat/completions"] = Audience.ApiChatPolicy,
+        ["POST /v1/responses"] = Audience.ApiChatPolicy,
+        ["POST /v1/audio/transcriptions"] = Audience.ApiChatPolicy,
+        ["POST /v1/audio/speech"] = Audience.ApiChatPolicy,
         // Voice (STT & TTS) member endpoints.
         ["GET /api/voice/status"] = Audience.Member,
         ["POST /api/voice/transcribe"] = Audience.Member,
@@ -421,6 +423,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         if (e.Metadata.GetMetadata<AuthorizationPolicy>() is not null || e.Metadata.GetMetadata<IAuthorizationRequirementData>() is not null) return null;
         var authorize = e.Metadata.GetOrderedMetadata<IAuthorizeData>();
         if (authorize.Any(a => a.Policy == Policies.Admin)) return Audience.AdminPolicy;
+        if (authorize.Any(a => a.Policy == Policies.ApiChat)) return Audience.ApiChatPolicy;
         if (authorize.Any(a => a.Policy is not null || a.Roles is not null || a.AuthenticationSchemes is not null)) return null;
         return Audience.Member;
     }

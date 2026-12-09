@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Voice;
+using Meshstead.Web.Auth;
 using Meshstead.Web.Voice;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Http;
 
@@ -45,6 +47,7 @@ public static class AudioSpeechEndpoint
         return (WolverineContinue.Result(), resolution);
     }
 
+    [Authorize(Policy = Policies.ApiChat)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/audio/speech")]
     public static async Task<IResult> Post(

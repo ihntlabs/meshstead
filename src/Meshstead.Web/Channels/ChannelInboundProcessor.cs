@@ -91,8 +91,13 @@ public sealed class ChannelInboundProcessor(
             return;
 
         var person = await readSession.LoadAsync<Person>(account.PersonId, ct);
-        if (person is null || person.OrgId != account.OrgId)
+        if (person is null || person.DisabledAt is not null || person.OrgId != account.OrgId || !Enum.IsDefined(person.Role))
+        {
+            await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "This account is currently unavailable.",
+                msg.ExternalMessageId, ct);
             return;
+        }
 
         // Auto-activate per-agent bot access for already-linked users on first /start or message.
         if (isDedicatedBot && !account.ActivatedAgentBots.Contains(msg.TargetAgentId!, StringComparer.Ordinal))
@@ -246,7 +251,7 @@ public sealed class ChannelInboundProcessor(
             return;
 
         var person = await q.LoadAsync<Person>(account.PersonId, ct);
-        if (person is null || person.OrgId != account.OrgId)
+        if (person is null || person.DisabledAt is not null || person.OrgId != account.OrgId || !Enum.IsDefined(person.Role))
         {
             await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Account unavailable.", ct);
             return;
@@ -541,7 +546,7 @@ public sealed class ChannelInboundProcessor(
         var secret = cfg != default ? cfg.Secret : fallbackSecret;
 
         var person = await session.LoadAsync<Person>(linkCode.PersonId, ct);
-        if (person is null || person.OrgId != linkCode.OrgId)
+        if (person is null || person.DisabledAt is not null || person.OrgId != linkCode.OrgId || !Enum.IsDefined(person.Role))
         {
             await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That link code is no longer valid.",

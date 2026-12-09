@@ -103,7 +103,7 @@ public static class RequestDeliveryHandler
         var person = await personTask;
         var room = await roomTask;
         var thread = await threadTask;
-        if (person is null || person.OrgId != cmd.OrgId) return [];
+        if (person is null || person.DisabledAt is not null || person.OrgId != cmd.OrgId || !Enum.IsDefined(person.Role)) return [];
         if (room is null || room.Gone || room.OrgId != cmd.OrgId || !room.People.Contains(cmd.PersonId)) return [];
         if (thread is null || thread.Closed || thread.RoomId != room.Id) return [];
 

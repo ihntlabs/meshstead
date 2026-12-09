@@ -5,6 +5,7 @@ using Marten;
 using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Http;
 
@@ -74,6 +75,7 @@ public static class ResponsesEndpoint
         return OpenAiTurnBridge.ValidatePrompt(prompt, "input must not be empty.");
     }
 
+    [Authorize(Policy = Policies.ApiChat)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/responses")]
     public static async Task<IResult> Post(

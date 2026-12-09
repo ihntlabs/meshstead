@@ -5,6 +5,7 @@ using Marten;
 using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Wolverine.Http;
 
@@ -82,6 +83,7 @@ public static class ChatCompletionsEndpoint
         return OpenAiTurnBridge.ValidatePrompt(prompt, "messages must contain at least one non-empty user message.");
     }
 
+    [Authorize(Policy = Policies.ApiChat)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/chat/completions")]
     public static async Task<IResult> Post(

@@ -70,6 +70,7 @@ public static class JobRuns
 
     // Why the run paused the job instead of running it (scheduling design §3, lifecycle). Shown on the Jobs page.
     public const string OwnerLeft = "Paused because the person it runs for is no longer in this organization. It won't run unless it is resumed.";
+    public const string OwnerDeactivated = "Paused because the person it runs for was deactivated. It won't run unless they are reactivated and it is resumed.";
     public const string AgentLeft = "Paused because its agent is no longer in the private chat. It won't run unless it is resumed.";
     public const string RoomLeft = "Paused because its private chat with the agent is gone. It won't run unless it is resumed.";
     public const string OwnerLeftRoom = "Paused because the person it runs for is no longer in its private chat with the agent. It won't run unless it is resumed.";
@@ -283,6 +284,7 @@ public static class JobRuns
     internal static string? WhyPause(Job job, Person? owner, AgentDefinition? agent, Room? room)
     {
         if (owner is null || owner.OrgId != job.OrgId || !Enum.IsDefined(owner.Role)) return OwnerLeft;
+        if (owner.DisabledAt is not null) return OwnerDeactivated;
         var shared = job.TargetRoomId is not null;
         if (agent is null || agent.OrgId != job.OrgId) return shared ? SharedAgentLeft : AgentLeft;
         if (room is null || room.Gone || room.OrgId != job.OrgId || (shared && room.Kind != RoomKind.Shared))
