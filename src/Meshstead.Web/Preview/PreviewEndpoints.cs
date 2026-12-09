@@ -61,8 +61,9 @@ public static class ListThreadPreviewsEndpoint
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var person = new PersonId(caller.Id);
+        var eventTypeName = ((Marten.Events.EventGraph)session.DocumentStore.Options.Events).EventMappingFor(typeof(TurnPartAdded)).EventTypeName;
         var events = await session.Events.QueryAllRawEvents()
-            .Where(e => e.StreamId == threadId && e.EventType == typeof(TurnPartAdded))
+            .Where(e => e.StreamId == threadId && e.EventTypeName == eventTypeName)
             .OrderBy(e => e.Version)
             .ToListAsync(ct);
         var views = new List<TurnPartView>();
