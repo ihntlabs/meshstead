@@ -5,12 +5,12 @@ import { nextTick } from 'vue'
 import { useSession } from '@/features/auth/store'
 import { prepareSpokenText } from '@/features/voice/spokenText'
 import { renderMarkdown } from '@/shared/lib/markdown'
-import Composer from '../components/Composer.vue'
-import MessageReactions from '../components/MessageReactions.vue'
-import MessageView from '../components/MessageView.vue'
-import { isJumboEmojiOnly } from '../lib/emojiData'
-import { useChat } from '../store'
-import type { ChatMessage } from '../types'
+import Composer from '@/features/chat/components/Composer.vue'
+import MessageReactions from '@/features/chat/components/MessageReactions.vue'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import { isJumboEmojiOnly } from '@/features/chat/lib/emojiData'
+import { useChat } from '@/features/chat/store'
+import type { ChatMessage } from '@/features/chat/types'
 
 vi.mock('@/shared/realtime/hub', () => ({
   createHub: () => ({

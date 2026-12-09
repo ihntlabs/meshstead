@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
-import type { ChatMessage, Room, RunningTurn, Thread } from '../types'
+import type { ChatMessage, Room, RunningTurn, Thread } from '@/features/chat/types'
 
 const hubHandlers: Record<string, (payload: unknown) => void> = {}
 
@@ -29,12 +29,12 @@ vi.mock('vue-sonner', () => ({
   },
 }))
 
-import Composer from '../components/Composer.vue'
-import Conversation from '../components/Conversation.vue'
-import MessageView from '../components/MessageView.vue'
-import TypingBubble from '../components/TypingBubble.vue'
-import ChatPage from '../pages/ChatPage.vue'
-import { useChat } from '../store'
+import Composer from '@/features/chat/components/Composer.vue'
+import Conversation from '@/features/chat/components/Conversation.vue'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import TypingBubble from '@/features/chat/components/TypingBubble.vue'
+import ChatPage from '@/features/chat/pages/ChatPage.vue'
+import { useChat } from '@/features/chat/store'
 
 type FetchMockReply = { status: number; body?: unknown }
 type FetchRouteHandler = FetchMockReply | ((body: unknown) => FetchMockReply)

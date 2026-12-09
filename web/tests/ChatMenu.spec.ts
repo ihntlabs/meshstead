@@ -63,7 +63,7 @@ const mountList = (threads: Thread[], roomKind: 'Private' | 'Shared' = 'Shared')
   return { w, chat }
 }
 
-const settle = async () => { for (let i = 0; i < 4; i++) await flushPromises() }
+const settle = () => flushPromises()
 /** The menu the last openMenu opened: items are looked up inside it, never document-wide, so a menu left over from elsewhere cannot answer. */
 let opened: HTMLElement | null = null
 async function openMenu(w: VueWrapper, title: string) {

@@ -2,7 +2,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import MemoryReconciliationCard from '../components/MemoryReconciliationCard.vue'
+import MemoryReconciliationCard from '@/features/admin/components/MemoryReconciliationCard.vue'
 
 vi.mock('vue-sonner', () => ({
   toast: {

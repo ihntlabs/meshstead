@@ -3,8 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import PeoplePage from '../pages/PeoplePage.vue'
-import AgentsPage from '../pages/AgentsPage.vue'
+import PeoplePage from '@/features/admin/pages/PeoplePage.vue'
+import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 
 vi.mock('vue-sonner', () => ({
   toast: {

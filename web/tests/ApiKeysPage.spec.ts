@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSession } from '@/features/auth/store'
-import ApiKeysPage from '../pages/ApiKeysPage.vue'
+import ApiKeysPage from '@/features/settings/pages/ApiKeysPage.vue'
 
 vi.mock('vue-sonner', () => ({
   toast: {

@@ -2,7 +2,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import KnowledgePage from '../pages/KnowledgePage.vue'
+import KnowledgePage from '@/features/knowledge/pages/KnowledgePage.vue'
 
 describe('KnowledgePage', () => {
   beforeEach(() => {

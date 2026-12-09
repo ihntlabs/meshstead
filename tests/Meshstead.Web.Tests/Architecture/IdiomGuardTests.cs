@@ -16,9 +16,8 @@ using Wolverine.Marten;
 namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
-/// Pure DB-less ratcheting idiom guards for Wolverine 6 and Marten 9.
-/// Each rule starts green with explicit documented permanent exceptions and temporary M1/M2 allowlists,
-/// plus stale-allowlist assertions so allowlists must shrink as M1/M2 remediation lands.
+/// Pure DB-less idiom guards for Wolverine 6 and Marten 9.
+/// Every rule enforces zero temporary exceptions, retaining only explicit documented permanent exceptions.
 /// </summary>
 public class IdiomGuardTests
 {
@@ -42,8 +41,6 @@ public class IdiomGuardTests
         "DeleteProviderEndpoint",
     };
 
-    private static readonly HashSet<string> TemporarySaveChangesAllowlist = new(StringComparer.Ordinal);
-
     [Fact]
     public void no_injected_document_session_save_changes()
     {
@@ -56,14 +53,10 @@ public class IdiomGuardTests
             .ToList();
 
         var unexpected = callers
-            .Where(c => !PermanentSaveChangesExceptions.Contains(c) && !TemporarySaveChangesAllowlist.Contains(c))
+            .Where(c => !PermanentSaveChangesExceptions.Contains(c))
             .ToList();
         unexpected.ShouldBeEmpty(
             "Wolverine endpoints/handlers taking IDocumentSession must rely on AutoApplyTransactions() instead of calling SaveChangesAsync():\n");
-
-        var stale = TemporarySaveChangesAllowlist.Where(a => !callers.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporarySaveChangesAllowlist contains entries that no longer call SaveChangesAsync(); remove them:\n");
     }
 
     private static bool IsWolverineEndpointOrHandler(IType type)
@@ -116,8 +109,6 @@ public class IdiomGuardTests
 
     // ---- 2. No [WolverineGet] depends directly or transitively on IDocumentSession without [NonTransactional] ----
 
-    private static readonly HashSet<string> TemporaryTransactionalGetAllowlist = new(StringComparer.Ordinal);
-
     [Fact]
     public void wolverine_get_endpoints_do_not_depend_on_document_session()
     {
@@ -151,13 +142,8 @@ public class IdiomGuardTests
         }
 
         var distinct = offenders.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var unexpected = distinct.Where(o => !TemporaryTransactionalGetAllowlist.Contains(o)).ToList();
-        unexpected.ShouldBeEmpty(
+        distinct.ShouldBeEmpty(
             "[WolverineGet] endpoints must use IQuerySession (or [NonTransactional]), never IDocumentSession directly or transitively:\n");
-
-        var stale = TemporaryTransactionalGetAllowlist.Where(a => !distinct.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryTransactionalGetAllowlist contains entries that no longer depend on IDocumentSession; remove them:\n");
     }
 
     private static bool DependsOnDocumentSession(Type root)
@@ -190,8 +176,6 @@ public class IdiomGuardTests
 
     // ---- 3. Every Marten Saga subclass uses optimistic concurrency ----
 
-    private static readonly HashSet<string> TemporarySagaConcurrencyAllowlist = new(StringComparer.Ordinal);
-
     [Fact]
     public void every_marten_saga_uses_optimistic_concurrency()
     {
@@ -215,18 +199,11 @@ public class IdiomGuardTests
             .Select(t => t.Name)
             .ToList();
 
-        var unexpected = missing.Where(m => !TemporarySagaConcurrencyAllowlist.Contains(m)).ToList();
-        unexpected.ShouldBeEmpty(
+        missing.ShouldBeEmpty(
             "Every Marten Saga must configure .UseOptimisticConcurrency(true) in Program.cs:\n");
-
-        var stale = TemporarySagaConcurrencyAllowlist.Where(a => !missing.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporarySagaConcurrencyAllowlist contains sagas that now enable optimistic concurrency; remove them:\n");
     }
 
     // ---- 4. No raw Events.Append on ConversationThread outside FetchForExclusiveWriting ----
-
-    private static readonly HashSet<string> TemporaryRawThreadAppendAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void no_raw_events_append_on_conversation_thread()
@@ -245,18 +222,11 @@ public class IdiomGuardTests
         }
 
         offenders.Sort(StringComparer.Ordinal);
-        var unexpected = offenders.Where(o => !TemporaryRawThreadAppendAllowlist.Contains(o)).ToList();
-        unexpected.ShouldBeEmpty(
+        offenders.ShouldBeEmpty(
             "ConversationThread writes must use FetchForExclusiveWriting<ConversationThread>, never raw Events.Append(threadId, ...):\n");
-
-        var stale = TemporaryRawThreadAppendAllowlist.Where(a => !offenders.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryRawThreadAppendAllowlist contains files that no longer use raw Events.Append(threadId, ...); remove them:\n");
     }
 
     // ---- 5. Multi-endpoint classes must consume class-level LoadAsync/Validate/Before outputs ----
-
-    private static readonly HashSet<string> TemporaryMultiEndpointBeforeAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void multi_endpoint_classes_consume_class_level_before_outputs()
@@ -296,13 +266,8 @@ public class IdiomGuardTests
         }
 
         offenders.Sort(StringComparer.Ordinal);
-        var unexpected = offenders.Where(o => !TemporaryMultiEndpointBeforeAllowlist.Contains(o)).ToList();
-        unexpected.ShouldBeEmpty(
+        offenders.ShouldBeEmpty(
             "Multi-endpoint classes with class-level LoadAsync/Validate/Before must consume its outputs in every endpoint method (or split into 1-endpoint classes):\n");
-
-        var stale = TemporaryMultiEndpointBeforeAllowlist.Where(a => !offenders.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryMultiEndpointBeforeAllowlist contains classes that now consume all outputs or were split; remove them:\n");
     }
 
     private static IEnumerable<Type> UnwrapOutputTypes(Type returnType)
@@ -336,8 +301,6 @@ public class IdiomGuardTests
         "PartOutput",
     };
 
-    private static readonly HashSet<string> TemporaryMissingMessageIdentityAllowlist = new(StringComparer.Ordinal);
-
     [Fact]
     public void durable_messages_carry_message_identity()
     {
@@ -356,13 +319,8 @@ public class IdiomGuardTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        var unexpected = missing.Where(m => !TemporaryMissingMessageIdentityAllowlist.Contains(m)).ToList();
-        unexpected.ShouldBeEmpty(
+        missing.ShouldBeEmpty(
             "Every durable message in Meshstead.Messages (and durable-routed messages) must carry [MessageIdentity(\"meshstead.*.v1\")]:\n");
-
-        var stale = TemporaryMissingMessageIdentityAllowlist.Where(a => !missing.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryMissingMessageIdentityAllowlist contains messages that now carry [MessageIdentity]; remove them:\n");
     }
 
     // ---- 7. No Wolverine HTTP endpoint injects IMessageBus ----
@@ -372,8 +330,6 @@ public class IdiomGuardTests
         // Correlation-ID middleware only attaches X-Correlation-ID when IMessageBus is injected.
         "DeleteRoomEndpoint",
     };
-
-    private static readonly HashSet<string> TemporaryMessageBusAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void http_endpoints_do_not_inject_message_bus()
@@ -391,19 +347,13 @@ public class IdiomGuardTests
             .ToList();
 
         var unexpected = offenders
-            .Where(o => !PermanentMessageBusExceptions.Contains(o) && !TemporaryMessageBusAllowlist.Contains(o))
+            .Where(o => !PermanentMessageBusExceptions.Contains(o))
             .ToList();
         unexpected.ShouldBeEmpty(
             "Wolverine HTTP endpoints must return OutgoingMessages instead of injecting IMessageBus:\n");
-
-        var stale = TemporaryMessageBusAllowlist.Where(a => !offenders.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryMessageBusAllowlist contains endpoints that no longer inject IMessageBus; remove them:\n");
     }
 
     // ---- 8. No IQuerySession-only handler returns OutgoingMessages without IDocumentSession or [Transactional] ----
-
-    private static readonly HashSet<string> TemporaryQueryOnlyOutboxAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void query_session_handlers_do_not_claim_transactional_outbox()
@@ -445,13 +395,8 @@ public class IdiomGuardTests
         }
 
         offenders = offenders.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var unexpected = offenders.Where(o => !TemporaryQueryOnlyOutboxAllowlist.Contains(o)).ToList();
-        unexpected.ShouldBeEmpty(
+        offenders.ShouldBeEmpty(
             "Handlers returning OutgoingMessages with IQuerySession (no IDocumentSession or [Transactional]) bypass the Marten outbox transaction:\n");
-
-        var stale = TemporaryQueryOnlyOutboxAllowlist.Where(a => !offenders.Contains(a)).Order(StringComparer.Ordinal).ToList();
-        stale.ShouldBeEmpty(
-            "TemporaryQueryOnlyOutboxAllowlist contains handlers that now use IDocumentSession or [Transactional]; remove them:\n");
     }
 
     private static bool ReturnsOutgoingMessages(Type returnType)

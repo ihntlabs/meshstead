@@ -2,12 +2,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderMarkdown } from '@/shared/lib/markdown'
-import { queryPlugin, testQueryClient } from '../../../../tests/helpers'
-import Composer from '../components/Composer.vue'
-import GifPicker from '../components/GifPicker.vue'
-import MessageView from '../components/MessageView.vue'
-import { useChat } from '../store'
-import type { ChatMessage } from '../types'
+import { queryPlugin, testQueryClient } from './helpers'
+import Composer from '@/features/chat/components/Composer.vue'
+import GifPicker from '@/features/chat/components/GifPicker.vue'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import { useChat } from '@/features/chat/store'
+import type { ChatMessage } from '@/features/chat/types'
 
 vi.mock('@/shared/realtime/hub', () => ({
   createHub: () => ({

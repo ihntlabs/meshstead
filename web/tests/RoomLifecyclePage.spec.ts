@@ -97,7 +97,7 @@ async function mountPage(path: string, routes: Record<string, Route>, me = 'p-ow
   return { wrapper, router, chat, calls }
 }
 
-const settle = async () => { for (let i = 0; i < 5; i++) await flushPromises() }
+const settle = () => flushPromises()
 /** The menu the last openMenu opened: items are looked up inside it, never document-wide, so a menu left over from elsewhere cannot answer. */
 let opened: HTMLElement | null = null
 const menuItem = (label: string) => [...opened!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.trim() === label)!

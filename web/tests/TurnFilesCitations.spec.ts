@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import TurnFiles from '../components/TurnFiles.vue'
-import type { TurnPart } from '../types'
+import TurnFiles from '@/features/chat/components/TurnFiles.vue'
+import type { TurnPart } from '@/features/chat/types'
 
 function citationPart(id: string, collectionId: string, path: string, title: string, headingPath?: string): TurnPart {
   return {

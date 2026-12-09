@@ -38,7 +38,7 @@ function mountSettings() {
 }
 
 async function settle() {
-  for (let i = 0; i < 4; i++) await flush()
+  await flush()
 }
 
 describe('a settings page opened directly (no thread opened) is live', () => {

@@ -15,14 +15,14 @@ vi.mock('@/shared/realtime/hub', () => ({
 }))
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn(), error: vi.fn(), success: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast: toastMock }))
-import ChatMenu from '../components/ChatMenu.vue'
-import Composer from '../components/Composer.vue'
-import MessageView from '../components/MessageView.vue'
-import RoomList from '../components/RoomList.vue'
-import RoomMenu from '../components/RoomMenu.vue'
-import ThreadList from '../components/ThreadList.vue'
-import { useChat } from '../store'
-import type { ChatMessage, Room, Thread } from '../types'
+import ChatMenu from '@/features/chat/components/ChatMenu.vue'
+import Composer from '@/features/chat/components/Composer.vue'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import RoomList from '@/features/chat/components/RoomList.vue'
+import RoomMenu from '@/features/chat/components/RoomMenu.vue'
+import ThreadList from '@/features/chat/components/ThreadList.vue'
+import { useChat } from '@/features/chat/store'
+import type { ChatMessage, Room, Thread } from '@/features/chat/types'
 
 function queryPlugin(): [typeof VueQueryPlugin, { queryClient: QueryClient }] {
   const client = new QueryClient({

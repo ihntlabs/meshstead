@@ -90,7 +90,7 @@ function mountMenu(r: Room, me: string) {
   return { w, chat }
 }
 
-const settle = async () => { for (let i = 0; i < 4; i++) await flushPromises() }
+const settle = () => flushPromises()
 /** Waits for something to be true, instead of guessing how many turns the page needs to get there. */
 const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 })
 const newRoomBoxes = () => [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]

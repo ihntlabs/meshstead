@@ -16,10 +16,10 @@ vi.mock('@/shared/realtime/hub', () => ({
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn(), error: vi.fn(), success: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast: toastMock }))
 
-import RoomList from '../components/RoomList.vue'
-import RoomMembersPanel from '../components/RoomMembersPanel.vue'
-import { useChat } from '../store'
-import type { Room, Thread } from '../types'
+import RoomList from '@/features/chat/components/RoomList.vue'
+import RoomMembersPanel from '@/features/chat/components/RoomMembersPanel.vue'
+import { useChat } from '@/features/chat/store'
+import type { Room, Thread } from '@/features/chat/types'
 
 function queryPlugin(): [typeof VueQueryPlugin, { queryClient: QueryClient }] {
   const client = new QueryClient({

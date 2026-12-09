@@ -1,10 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import ActivePreviewsWidget from '../components/ActivePreviewsWidget.vue'
-import BackgroundProcessPill from '../components/BackgroundProcessPill.vue'
-import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
-import { queryPlugin, testQueryClient } from '../../../../tests/helpers'
+import ActivePreviewsWidget from '@/features/chat/components/ActivePreviewsWidget.vue'
+import BackgroundProcessPill from '@/features/chat/components/BackgroundProcessPill.vue'
+import WorkspacePreviewPanel from '@/features/chat/components/WorkspacePreviewPanel.vue'
+import { queryPlugin, testQueryClient } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
   createHub: () => ({

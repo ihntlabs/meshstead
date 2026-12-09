@@ -26,7 +26,7 @@ const GET = 'GET /api/admin/search'
 const PUT = 'PUT /api/admin/search'
 
 async function settle() {
-  for (let i = 0; i < 4; i++) await flush()
+  await flush()
 }
 
 async function mountCard(view: unknown, routes: Parameters<typeof stubApi>[0] = {}) {

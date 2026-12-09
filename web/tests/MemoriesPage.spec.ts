@@ -1,7 +1,8 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import MemoryImportDialog from '@/features/settings/components/MemoryImportDialog.vue'
 import type { KnownItem, LearnedMemory, Memory } from '@/features/settings/memoriesApi'
 import MemoriesPage from '@/features/settings/pages/MemoriesPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
@@ -147,5 +148,122 @@ describe('the memory page', () => {
     expect(urls.at(-1)).toContain('after=cursor-1')
     expect(wrapper.findAll('[data-memory]').map((r) => r.text())).toEqual([expect.stringContaining('Jeff drives a blue truck'), expect.stringContaining('An older note')])
     expect(wrapper.find('[data-more]').exists()).toBe(false)
+  })
+})
+
+describe('Memory portability UI', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('renders Import and Export (JSON/Markdown) actions on MemoriesPage', async () => {
+    setActivePinia(createPinia())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.startsWith('/api/agents')) {
+          return new Response(JSON.stringify([{ id: 'jules', displayName: 'Jules' }]), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response(JSON.stringify({ items: [], next: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }] })
+    const wrapper = mount(MemoriesPage, {
+      global: {
+        plugins: [router, queryPlugin(testQueryClient())],
+        stubs: {
+          AdminPage: { template: '<div><slot /></div>' },
+        },
+      },
+    })
+    mounted.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-open-import]').exists()).toBe(true)
+    expect(wrapper.find('[data-export-menu]').exists()).toBe(true)
+  })
+
+  it('runs 2-step preview and import flow in MemoryImportDialog', async () => {
+    setActivePinia(createPinia())
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/me/memories/import/preview')) {
+        return new Response(
+          JSON.stringify({
+            totalCount: 2,
+            addCount: 1,
+            duplicateCount: 1,
+            tooLongCount: 0,
+            overLimitCount: 0,
+            remainingCapacity: 999,
+            truncated: false,
+            items: [
+              { text: 'Prefers concise replies', status: 'add', agent: '', allAgents: true },
+              { text: 'Existing note', status: 'duplicate', agent: '', allAgents: true },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/api/me/memories/import')) {
+        return new Response(
+          JSON.stringify({
+            addedCount: 1,
+            duplicateCount: 1,
+            tooLongCount: 0,
+            overLimitCount: 0,
+            remainingCapacity: 998,
+            addedMemories: [{ id: 'm1', text: 'Prefers concise replies', agent: '', allAgents: true, at: '2026-05-01T00:00:00Z' }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(MemoryImportDialog, {
+      props: {
+        open: true,
+        agents: [{ id: 'jules', displayName: 'Jules' } as never],
+      },
+      global: {
+        plugins: [queryPlugin(testQueryClient())],
+        stubs: {
+          Dialog: { props: ['open'], template: '<div v-if="open"><slot /></div>' },
+          DialogContent: { template: '<div><slot /></div>' },
+          DialogHeader: { template: '<div><slot /></div>' },
+          DialogTitle: { template: '<h2><slot /></h2>' },
+          DialogDescription: { template: '<p><slot /></p>' },
+          DialogFooter: { template: '<div><slot /></div>' },
+        },
+      },
+    })
+    mounted.push(wrapper)
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('Personal Knowledge Collection')
+
+    await wrapper.find('[data-import-textarea]').setValue('- Prefers concise replies\n- Existing note')
+    await wrapper.find('[data-preview-btn]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-preview-counts]').text()).toContain('1 to add')
+    expect(wrapper.find('[data-preview-counts]').text()).toContain('1 duplicates')
+    expect(wrapper.find('[data-import-btn]').text()).toContain('Import 1 memory')
+
+    await wrapper.find('[data-import-btn]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.emitted('imported')).toBeTruthy()
+    expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
   })
 })
