@@ -46,7 +46,7 @@ public static class EmbedKnowledgeDocumentHandler
                     ? $"{c.DocumentTitle}\n{c.Text}"
                     : $"{c.DocumentTitle} ({c.HeadingPath})\n{c.Text}").ToList();
 
-            var result = await embedder.EmbedAsync(texts, ct);
+            var result = await embedder.EmbedAsync(msg.OrgId, texts, ct);
             if (result is null || result.Vectors.Length != batch.Count || string.IsNullOrWhiteSpace(result.Key))
                 return null;
 

@@ -15,7 +15,11 @@ public sealed class TurnQueryEmbeddings
     private readonly Dictionary<(Guid TurnId, string Text), (float[]? Vector, string? Key)> _cache = new();
     private readonly Queue<(Guid TurnId, string Text)> _order = new();
 
-    public async Task<(float[]? Vector, string? Key)> GetOrEmbedAsync(Guid turnId, string triggerText,
+    public Task<(float[]? Vector, string? Key)> GetOrEmbedAsync(Guid turnId, string triggerText,
+        IEmbedder embedder, IEnumerable<IKnownSecrets> secrets, CancellationToken ct) =>
+        GetOrEmbedAsync(Guid.Empty, turnId, triggerText, embedder, secrets, ct);
+
+    public async Task<(float[]? Vector, string? Key)> GetOrEmbedAsync(Guid orgId, Guid turnId, string triggerText,
         IEmbedder embedder, IEnumerable<IKnownSecrets> secrets, CancellationToken ct)
     {
         var scrubbed = await MemoryQueryScrubber.ScrubAsync(triggerText, secrets, ct);
@@ -27,7 +31,9 @@ public sealed class TurnQueryEmbeddings
             if (_cache.TryGetValue(cacheKey, out var cached)) return cached;
         }
 
-        var batch = await embedder.EmbedAsync([scrubbed], ct);
+        var batch = orgId == Guid.Empty
+            ? await embedder.EmbedAsync([scrubbed], ct)
+            : await embedder.EmbedAsync(orgId, [scrubbed], ct);
         var entry = batch is { Vectors.Length: > 0 } ? (batch.Vectors[0], (string?)batch.Key) : ((float[]?)null, (string?)null);
 
         lock (_lock)

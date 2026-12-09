@@ -156,4 +156,66 @@ public class UsageTests(MeshsteadFixture f) : IAsyncLifetime
         (await UsageAsync(fam.Jeff, "?days=0")).Sum(r => r.InputTokens).ShouldBe(1);    // at least one day
         (await UsageAsync(fam.Jeff, "?days=9999")).Sum(r => r.InputTokens).ShouldBe(3); // at most 366
     }
+
+    [Fact]
+    public async Task usage_is_scoped_to_caller_org_and_includes_background_calls()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var otherOrgId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        await AppendCompactionAsync(fam, "jules", "m", now, 100, 10);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var famOrgId = (await session.LoadAsync<Meshstead.Orgs.Person>(fam.Jeff))!.OrgId;
+            session.Store(new BackgroundProviderCallRecord
+            {
+                Id = Guid.NewGuid(),
+                OrgId = famOrgId,
+                ThreadId = fam.PJThread,
+                Agent = "jules",
+                Purpose = "memory learning",
+                Provider = "fake",
+                Model = "m",
+                InputTokens = 50,
+                OutputTokens = 5,
+                At = now,
+            });
+            session.Store(new ProviderCallRecord
+            {
+                Id = Guid.NewGuid(),
+                OrgId = otherOrgId,
+                ThreadId = Guid.NewGuid(),
+                TurnId = Guid.NewGuid(),
+                Agent = "other-agent",
+                Purpose = "turn",
+                Provider = "fake",
+                Model = "m",
+                InputTokens = 999,
+                OutputTokens = 99,
+                At = now,
+            });
+            session.Store(new BackgroundProviderCallRecord
+            {
+                Id = Guid.NewGuid(),
+                OrgId = otherOrgId,
+                ThreadId = Guid.NewGuid(),
+                Agent = "other-agent",
+                Purpose = "skill review",
+                Provider = "fake",
+                Model = "m",
+                InputTokens = 777,
+                OutputTokens = 77,
+                At = now,
+            });
+            await session.SaveChangesAsync();
+        }
+
+        var famRows = await UsageAsync(fam.Jeff);
+        var famRow = famRows.ShouldHaveSingleItem();
+        famRow.Agent.ShouldBe("jules");
+        famRow.Calls.ShouldBe(2);
+        famRow.InputTokens.ShouldBe(150);
+        famRow.OutputTokens.ShouldBe(15);
+    }
 }

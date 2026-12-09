@@ -242,7 +242,7 @@ public sealed class MemoryLearner(
         // Compute embeddings before acquiring the exclusive stream lock so network latency never holds a DB lock.
         EmbeddingBatch? embeddings = null;
         if (eligibleFacts.Count > 0)
-            embeddings = await embedder.EmbedAsync([.. eligibleFacts.Select(f => f.Text)], ct);
+            embeddings = await embedder.EmbedAsync(agent.OrgId, [.. eligibleFacts.Select(f => f.Text)], ct);
 
         return await CommitUnderLockAsync(claim, found, transcript.UpToVersion, fittedShown, eligibleFacts, embeddings, hasMore, ct);
 
@@ -555,9 +555,10 @@ public sealed class MemoryLearner(
         await CommitRetry.RunAsync(async () =>
         {
             await using var session = store.LightweightSession();
-            session.Store(new ProviderCallRecord
+            session.Store(new BackgroundProviderCallRecord
             {
                 Id = CallId(claim),
+                OrgId = agent.OrgId,
                 ThreadId = claim.ThreadId,
                 Agent = claim.Agent,
                 Purpose = "memory learning",

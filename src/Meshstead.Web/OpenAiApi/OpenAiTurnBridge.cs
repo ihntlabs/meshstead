@@ -55,7 +55,7 @@ public static class OpenAiTurnBridge
             if (prevTurn is null || existingRoom is null)
                 return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
 
-            var thread = await session.Events.AggregateStreamAsync<ConversationThread>(prevTurn.ThreadId, token: ct);
+            var thread = await session.LoadAsync<ConversationThread>(prevTurn.ThreadId, ct);
             if (thread is null || thread.Closed || thread.RoomId != existingRoom.Id)
                 return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
 
@@ -65,7 +65,7 @@ public static class OpenAiTurnBridge
         if (!string.IsNullOrWhiteSpace(sessionKey))
         {
             var derivedId = DeriveSessionThreadId(caller.Id, privateRoomId, sessionKey.Trim());
-            var thread = await session.Events.AggregateStreamAsync<ConversationThread>(derivedId, token: ct);
+            var thread = await session.LoadAsync<ConversationThread>(derivedId, ct);
             if (thread is { Closed: false })
                 return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, derivedId, IsNewThread: false));
 

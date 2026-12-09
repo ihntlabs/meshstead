@@ -150,17 +150,8 @@ public static class DecideNextHandler
         var atLimit = guardHit is not null;
         // What people are told when this step fails the turn, when it is not the plain "couldn't answer" (the step limit says so).
         string? failureMessage = null;
-        Organization? orgDoc;
-        IReadOnlyList<McpServer> mcpServers;
-        await using (var toolQ = store.QuerySession())
-        {
-            var toolBatch = toolQ.CreateBatchQuery();
-            var orgRead = toolBatch.Load<Organization>(ctx.Org.Value);
-            var mcpRead = toolBatch.Query<McpServer>().Where(m => m.OrgId == ctx.Org.Value && m.Enabled).ToList();
-            await toolBatch.Execute(ct);
-            orgDoc = await orgRead;
-            mcpServers = await mcpRead;
-        }
+        var orgDoc = loaded.Organization;
+        var mcpServers = loaded.McpServers;
 
         bool ToolAllowed(string toolName) =>
             plugins is null || orgDoc is null || orgDoc.IsPluginEnabled(plugins.PluginOfTool(toolName));
@@ -299,14 +290,8 @@ public static class DecideNextHandler
         // The window this call is sized for. Like the provider lookup, a failure here propagates; a provider that can't
         // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
-        long? lastInput;
-        bool chatOffRecord;
-        await using (var q = store.QuerySession())
-        {
-            var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
-            lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
-            chatOffRecord = chat?.OffRecord == true;
-        }
+        long? lastInput = loaded.Thread?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
+        var chatOffRecord = loaded.Thread?.OffRecord == true;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
@@ -400,10 +385,9 @@ public static class DecideNextHandler
                 var recallQuery = history.Any(m => m.Id == trigger.Id) ? trigger.Text : "";
                 var (qVector, qKey) = string.IsNullOrWhiteSpace(recallQuery) || trigger.OffRecord || chatOffRecord
                     ? (null, null)
-                    : await queryEmbeddings.GetOrEmbedAsync(cmd.TurnId, recallQuery, embedder, secrets, timeout.Token);
+                    : await queryEmbeddings.GetOrEmbedAsync(ctx.Org.Value, cmd.TurnId, recallQuery, embedder, secrets, timeout.Token);
 
-                // Refresh org membership after awaiting the embedder so room removals during that wait are respected.
-                var recallOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
+                var recallOrg = org;
                 // Notes too, with the same refreshed snapshot: another room's are read only while its people still include this one's.
                 memories = await MemoryStore.ForPromptAsync(q, ctx, recallOrg, timeout.Token, agent);
                 var learnedStore = new LearnedStore(q, reader, snapshots, clock);
@@ -524,9 +508,8 @@ public static class DecideNextHandler
             if (agent.KnowledgeCollectionIds.Count > 0 || Meshstead.Knowledge.KnowledgeTools.HasAnyReadTool(agent.Tools))
             {
                 await using var kq = store.QuerySession();
-                var kOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
                 knowledgeCollections = await new Meshstead.Knowledge.KnowledgeStore(kq)
-                    .UsableCollectionsForTurnAsync(ctx, agent.KnowledgeCollectionIds, kOrg, timeout.Token);
+                    .UsableCollectionsForTurnAsync(ctx, agent.KnowledgeCollectionIds, org, timeout.Token);
             }
 
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)

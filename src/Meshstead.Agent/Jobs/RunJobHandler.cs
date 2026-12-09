@@ -36,15 +36,23 @@ public static class RunJobHandler
         var job = await JobStore.LoadAsync(session, run.JobId, ct);
         if (job is not { State: JobState.On } || job.Run is not { } current || current.RunId != run.RunId || current.TurnId is not null)
             return (null, null, null, null, null, null);
-        if (await session.LoadAsync<Organization>(job.OrgId, ct) is not { } org)
+
+        var batch = session.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(job.OrgId);
+        var ownerRead = batch.Load<Person>(job.Owner);
+        var agentRead = batch.Load<AgentDefinition>(job.Agent);
+        var roomRead = AgentId.TryParse(job.Agent, out var agentId)
+            ? batch.Load<Room>(job.EffectiveRoomId(agentId))
+            : null;
+        await batch.Execute(ct);
+
+        if (await orgRead is not { } org)
             return (null, null, null, null, null, null);
         if (org.JobsPaused) return (job, org, null, null, null, null);
 
-        var owner = await session.LoadAsync<Person>(job.Owner, ct);
-        var agent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
-        var room = AgentId.TryParse(job.Agent, out var agentId)
-            ? await session.LoadAsync<Room>(job.EffectiveRoomId(agentId), ct)
-            : null;
+        var owner = await ownerRead;
+        var agent = await agentRead;
+        var room = roomRead is not null ? await roomRead : null;
         // Idiom deviation: the chat's stream id comes from a loaded document (the room's BriefsThreadId), so [WriteAggregate] cannot
         // name it (the Admin PR's finding); it is locked here, after the checks above, as PostMessage's Post locks its chat after its
         // gate. The lock serialises this run with every other writer of the chat (people, turns, other jobs' runs).

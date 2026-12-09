@@ -67,7 +67,7 @@ public static class SearchKnowledgeCollectionEndpoint
         string? embeddingKey = null;
         if (!string.IsNullOrWhiteSpace(plan.Query) && embedder is not NoEmbedder)
         {
-            var embedded = await embedder.EmbedAsync([plan.Query], ct);
+            var embedded = await embedder.EmbedAsync(caller.OrgId, [plan.Query], ct);
             if (embedded is { Vectors.Length: > 0 } && embedded.Vectors[0] is { Length: > 0 } v)
             {
                 vector = v;

@@ -270,7 +270,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             foreach (var rawTerm in options.Terms)
             {
                 var term = rawTerm;
-                q = q.Where(m => m.Text.Contains(term, StringComparison.OrdinalIgnoreCase));
+                q = q.Where(m => m.Text.WebStyleSearch(term));
             }
             return q;
         }
@@ -308,6 +308,28 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         if (matched.Count == 0) return [];
 
+        var prevTasks = new Dictionary<Guid, Task<IReadOnlyList<MessageRecord>>>();
+        var nextTasks = new Dictionary<Guid, Task<IReadOnlyList<MessageRecord>>>();
+        if (contextCount > 0)
+        {
+            var fetchCount = contextCount * 3;
+            var batch = session.CreateBatchQuery();
+            foreach (var msg in matched)
+            {
+                prevTasks[msg.Id] = batch.Query<MessageRecord>()
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version < msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .OrderByDescending(m => m.Version)
+                    .Take(fetchCount)
+                    .ToList();
+                nextTasks[msg.Id] = batch.Query<MessageRecord>()
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version > msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .OrderBy(m => m.Version)
+                    .Take(fetchCount)
+                    .ToList();
+            }
+            await batch.Execute(ct);
+        }
+
         var hits = new List<ConversationSearchHit>(matched.Count);
         foreach (var msg in matched)
         {
@@ -317,12 +339,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             IReadOnlyList<MessageRecord> afterCtx = [];
             if (contextCount > 0)
             {
-                var fetchCount = contextCount * 3;
-                var prevCandidates = await session.Query<MessageRecord>()
-                    .Where(m => m.ThreadId == msg.ThreadId && m.Version < msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
-                    .OrderByDescending(m => m.Version)
-                    .Take(fetchCount)
-                    .ToListAsync(ct);
+                var prevCandidates = await prevTasks[msg.Id];
                 var prev = prevCandidates
                     .Where(m => VisibilityPolicy.UsableFor(audience, m.ToVisibility(), org))
                     .Take(contextCount)
@@ -330,11 +347,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 prev.Reverse();
                 beforeCtx = prev;
 
-                var nextCandidates = await session.Query<MessageRecord>()
-                    .Where(m => m.ThreadId == msg.ThreadId && m.Version > msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
-                    .OrderBy(m => m.Version)
-                    .Take(fetchCount)
-                    .ToListAsync(ct);
+                var nextCandidates = await nextTasks[msg.Id];
                 afterCtx = nextCandidates
                     .Where(m => VisibilityPolicy.UsableFor(audience, m.ToVisibility(), org))
                     .Take(contextCount)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Marten;
 using Meshstead.Memories;
 
@@ -19,15 +20,17 @@ public sealed class DynamicEmbedder(
     private readonly OpenAiEmbedder _inner = new(directory, fallbackSettings, http, clock);
     private readonly TimeProvider _time = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, (EmbeddingConfig? Config, DateTimeOffset ExpiresAt)> _cacheByOrg = new();
 
-    private EmbeddingConfig? _cached;
-    private DateTimeOffset _cacheExpiresAt;
-    private bool _hasCache;
+    private EmbeddingConfig? _cachedFallback;
+    private DateTimeOffset _fallbackExpiresAt;
+    private bool _hasFallbackCache;
 
     public void InvalidateCache()
     {
-        _hasCache = false;
-        _cached = null;
+        _cacheByOrg.Clear();
+        _hasFallbackCache = false;
+        _cachedFallback = null;
     }
 
     public async Task<EmbeddingStatus> ResolveStatusAsync(Guid orgId, CancellationToken ct)
@@ -52,6 +55,18 @@ public sealed class DynamicEmbedder(
         return await _inner.EmbedWithAsync(status.Provider, status.Model, texts, ct);
     }
 
+    public async Task<EmbeddingBatch?> EmbedAsync(Guid orgId, IReadOnlyList<string> texts, CancellationToken ct)
+    {
+        if (texts.Count == 0) return null;
+
+        var config = await GetCachedConfigAsync(orgId, ct);
+        var status = StatusFrom(config);
+        if (!status.Enabled || string.IsNullOrWhiteSpace(status.Provider) || string.IsNullOrWhiteSpace(status.Model))
+            return null;
+
+        return await _inner.EmbedWithAsync(status.Provider, status.Model, texts, ct);
+    }
+
     private EmbeddingStatus StatusFrom(EmbeddingConfig? config)
     {
         if (config is not null)
@@ -66,24 +81,48 @@ public sealed class DynamicEmbedder(
             : new EmbeddingStatus(false, null, null, "off");
     }
 
-    private async Task<EmbeddingConfig?> GetCachedConfigAsync(CancellationToken ct)
+    private async Task<EmbeddingConfig?> GetCachedConfigAsync(Guid orgId, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        if (_hasCache && now < _cacheExpiresAt)
-            return _cached;
+        if (_cacheByOrg.TryGetValue(orgId, out var entry) && now < entry.ExpiresAt)
+            return entry.Config;
 
         await _loadLock.WaitAsync(ct);
         try
         {
             now = _time.GetUtcNow();
-            if (_hasCache && now < _cacheExpiresAt)
-                return _cached;
+            if (_cacheByOrg.TryGetValue(orgId, out entry) && now < entry.ExpiresAt)
+                return entry.Config;
 
             await using var session = store.QuerySession();
-            _cached = await session.Query<EmbeddingConfig>().FirstOrDefaultAsync(ct);
-            _cacheExpiresAt = now + CacheTtl;
-            _hasCache = true;
-            return _cached;
+            var config = await session.LoadAsync<EmbeddingConfig>(orgId, ct);
+            _cacheByOrg[orgId] = (config, now + CacheTtl);
+            return config;
+        }
+        finally
+        {
+            _loadLock.Release();
+        }
+    }
+
+    private async Task<EmbeddingConfig?> GetCachedConfigAsync(CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        if (_hasFallbackCache && now < _fallbackExpiresAt)
+            return _cachedFallback;
+
+        await _loadLock.WaitAsync(ct);
+        try
+        {
+            now = _time.GetUtcNow();
+            if (_hasFallbackCache && now < _fallbackExpiresAt)
+                return _cachedFallback;
+
+            await using var session = store.QuerySession();
+            _cachedFallback = await session.Query<EmbeddingConfig>().FirstOrDefaultAsync(ct);
+            _fallbackExpiresAt = now + CacheTtl;
+            _hasFallbackCache = true;
+            return _cachedFallback;
         }
         finally
         {

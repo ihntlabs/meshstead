@@ -57,7 +57,14 @@ public static class JobStore
     /// </summary>
     public static async Task<IReadOnlyList<Job>> DueAsync(IQuerySession session, DateTimeOffset now, IReadOnlyCollection<Guid> pausedOrgs, int take,
         CancellationToken ct) =>
-        await DueQuery(session, now, pausedOrgs, take).ToListAsync(ct);
+        pausedOrgs.Count == 0
+            ? (await session.QueryAsync(new DueJobsUnpausedQuery
+            {
+                Now = now,
+                Lapsed = now - JobLimits.Lease,
+                TakeCount = take,
+            }, ct)).ToList()
+            : await DueQuery(session, now, pausedOrgs, take).ToListAsync(ct);
 
     internal static IQueryable<Job> DueQuery(IQuerySession session, DateTimeOffset now, IReadOnlyCollection<Guid> pausedOrgs, int take)
     {
@@ -68,6 +75,19 @@ public static class JobStore
                 && ((j.Run == null && j.NextRunAt <= now) || (j.Run != null && j.Run.ClaimedAt <= lapsed)))
             .OrderBy(j => j.NextRunAt)
             .Take(take);
+    }
+
+    private sealed class DueJobsUnpausedQuery : Marten.Linq.ICompiledListQuery<Job>
+    {
+        public DateTimeOffset Now { get; init; }
+        public DateTimeOffset Lapsed { get; init; }
+        public int TakeCount { get; init; }
+
+        public System.Linq.Expressions.Expression<Func<Marten.Linq.IMartenQueryable<Job>, IEnumerable<Job>>> QueryIs() =>
+            q => q.Where(j => j.State == JobState.On
+                    && ((j.Run == null && j.NextRunAt <= Now) || (j.Run != null && j.Run.ClaimedAt <= Lapsed)))
+                .OrderBy(j => j.NextRunAt)
+                .Take(TakeCount);
     }
 
     internal static IQueryable<Job> MineQuery(IQuerySession session, Guid owner, Guid org) =>

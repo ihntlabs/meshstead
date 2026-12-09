@@ -101,7 +101,7 @@ public sealed class KnowledgeSearchTool : ITool
             {
                 var embedder = services.GetRequiredService<IEmbedder>();
                 var secrets = services.GetServices<IKnownSecrets>();
-                (qVector, qKey) = await MemoryQueryScrubber.EmbedQueryAsync(query, embedder, secrets, ct);
+                (qVector, qKey) = await MemoryQueryScrubber.EmbedQueryAsync(ctx.Org.Value, query, embedder, secrets, ct);
             }
         }
 

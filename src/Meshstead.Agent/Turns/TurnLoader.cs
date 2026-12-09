@@ -3,6 +3,7 @@ using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.ImageGen;
 using Meshstead.Jobs;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Rooms;
@@ -53,6 +54,15 @@ public sealed record LoadedTurn(
 
     /// <summary>Profile details for the current speaker, when any non-default profile field is set.</summary>
     public SpeakerProfile? SpeakerProfile { get; init; }
+
+    /// <summary>The org document as loaded for this step.</summary>
+    public Organization? Organization { get; init; }
+
+    /// <summary>Enabled MCP servers for this org.</summary>
+    public IReadOnlyList<McpServer> McpServers { get; init; } = [];
+
+    /// <summary>The thread document as loaded for this step.</summary>
+    public ConversationThread? Thread { get; init; }
 }
 
 /// <summary>
@@ -71,21 +81,83 @@ public static class TurnLoader
     public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, IOrgSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
     {
         await using var q = store.QuerySession();
+        return await LoadAsync(q, snapshots, threadId, turnId, ct);
+    }
+
+    /// <summary>Session-scoped overload of <see cref="LoadAsync(IDocumentStore, IOrgSnapshotSource, Guid, Guid, CancellationToken)"/>.</summary>
+    public static async Task<LoadedTurn?> LoadAsync(IQuerySession q, IOrgSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
+    {
         var record = await q.LoadAsync<TurnRecord>(turnId, ct);
         if (record is null || record.ThreadId != threadId) return null;
 
-        var trigger = await q.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
+        var cardId = Initiators.BoardCardOf(record.InitiatedBy);
+        var batch2 = q.CreateBatchQuery();
+        var triggerRead = batch2.Load<MessageRecord>(record.TriggerMessageId);
+        var agentRead = batch2.Load<AgentDefinition>(record.Agent);
+        var cardRead = cardId is { } cid ? batch2.Load<WorkCard>(cid) : null;
+        var chatRead = batch2.Load<ConversationThread>(threadId);
+        await batch2.Execute(ct);
+
+        var trigger = await triggerRead;
         if (trigger is null || trigger.ThreadId != threadId)
             throw new TurnCannotRunException("The message the turn answers is gone.");
-        var room = await q.LoadAsync<Room>(trigger.RoomId, ct);
+        var agent = await agentRead;
+        var card = cardRead is not null ? await cardRead : null;
+        var chat = await chatRead;
+
+        var batch3 = q.CreateBatchQuery();
+        var roomRead = batch3.Load<Room>(trigger.RoomId);
+        Task<Organization?>? orgRead = null;
+        Task<IReadOnlyList<Person>>? peopleRead = null;
+        Task<IReadOnlyList<Room>>? orgRoomsRead = null;
+        Task<IReadOnlyList<OrgGroup>>? groupsRead = null;
+        Task<IReadOnlyList<AgentDefinition>>? orgAgentsRead = null;
+        Task<IReadOnlyList<McpServer>>? mcpRead = null;
+        Task<SearchSetting?>? searchRead = null;
+        Task<ImageGenSetting?>? imageGenRead = null;
+        Task<bool>? chatGptRead = null;
+        Task<IReadOnlyList<TurnRecord>>? onTriggerRead = null;
+
+        if (agent is not null)
+        {
+            var orgId = agent.OrgId;
+            var wantsSearch = agent.Tools.Contains(SearchSetting.ToolName);
+            var wantsImageGen = agent.Tools.Contains(ImageGenSetting.ToolName);
+            orgRead = batch3.Load<Organization>(orgId);
+            peopleRead = batch3.Query<Person>().Where(p => p.OrgId == orgId).ToList();
+            orgRoomsRead = batch3.Query<Room>().Where(r => r.OrgId == orgId && r.DeletingAt == null).ToList();
+            groupsRead = batch3.Query<OrgGroup>().Where(g => g.OrgId == orgId).ToList();
+            orgAgentsRead = batch3.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToList();
+            mcpRead = batch3.Query<McpServer>().Where(m => m.OrgId == orgId && m.Enabled).ToList();
+            searchRead = wantsSearch ? batch3.Load<SearchSetting>(orgId) : null;
+            imageGenRead = wantsImageGen ? batch3.Load<ImageGenSetting>(orgId) : null;
+            chatGptRead = wantsImageGen
+                ? batch3.Query<ChatGptAccountTokens>().Where(t => t.OrgId == orgId && !t.NeedsSignIn).Any()
+                : null;
+            onTriggerRead = record.Mode == TurnMode.Optional
+                ? batch3.Query<TurnRecord>().Where(r => r.ThreadId == threadId && r.TriggerMessageId == trigger.Id).ToList()
+                : null;
+        }
+        await batch3.Execute(ct);
+
+        var room = await roomRead;
         if (room is null or { Gone: true }) throw new TurnCannotRunException("The room is gone.");
         // An archived room is quiet: a step that has not begun does not begin, and the turn ends with this reason.
         if (room.Archived) throw new TurnCannotRunException(Approvals.RoomArchivedReason);
-        var agent = await q.LoadAsync<AgentDefinition>(record.Agent, ct);
         if (agent is null || agent.OrgId != room.OrgId || !AgentId.TryParse(record.Agent, out var agentId))
             throw new TurnCannotRunException("The agent is gone.");
 
-        var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
+        var organization = await orgRead!;
+        var people = await peopleRead!;
+        var orgRooms = await orgRoomsRead!;
+        var groups = await groupsRead!;
+        var orgAgents = await orgAgentsRead!;
+        var mcpServers = await mcpRead!;
+
+        var org = snapshots is MartenOrgSnapshotSource
+            ? MartenOrgSnapshotSource.BuildSnapshot(new OrgId(room.OrgId), organization, people, orgRooms, groups)
+            : await snapshots.GetAsync(new OrgId(room.OrgId), ct);
+
         TurnContext ctx;
         try
         {
@@ -98,35 +170,18 @@ public static class TurnLoader
         }
         if (ctx.Turn.Value != turnId)
             throw new TurnCannotRunException("The turn does not belong to its trigger.");
-        if (Initiators.BoardCardOf(ctx.InitiatedBy) is { } cardId)
-        {
-            var card = await q.LoadAsync<WorkCard>(cardId, ct);
-            if (!string.IsNullOrWhiteSpace(card?.WorkspaceKey))
-                ctx = ctx with { WorkspaceKeyOverride = card.WorkspaceKey };
-        }
-        // Batch organization + conditional SearchSetting/ImageGenSetting in one round-trip.
-        var wantsSearch = agent.Tools.Contains(SearchSetting.ToolName);
-        var wantsImageGen = agent.Tools.Contains(ImageGenSetting.ToolName);
-        var batch = q.CreateBatchQuery();
-        var orgRead = batch.Load<Organization>(room.OrgId);
-        var searchRead = wantsSearch ? batch.Load<SearchSetting>(room.OrgId) : null;
-        var imageGenRead = wantsImageGen ? batch.Load<ImageGenSetting>(room.OrgId) : null;
-        var chatGptRead = wantsImageGen
-            ? batch.Query<ChatGptAccountTokens>().Where(t => t.OrgId == room.OrgId && !t.NeedsSignIn).Any()
-            : null;
-        await batch.Execute(ct);
+        if (!string.IsNullOrWhiteSpace(card?.WorkspaceKey))
+            ctx = ctx with { WorkspaceKeyOverride = card.WorkspaceKey };
 
-        var organization = await orgRead;
         if (organization is { JobsPaused: true } && Initiators.ByJob(ctx.InitiatedBy))
             throw new TurnCannotRunException(JobRuns.PausedReason);
         var searchReady = searchRead is not null && await searchRead is not null;
         var imageGenSetting = imageGenRead is not null ? await imageGenRead : null;
         var hasLinkedChatGptAccount = chatGptRead is not null && await chatGptRead;
-        var imageGenReady = wantsImageGen
+        var imageGenReady = agent.Tools.Contains(ImageGenSetting.ToolName)
             && (imageGenSetting is { Disabled: false }
                 || (imageGenSetting is null && hasLinkedChatGptAccount));
 
-        var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
         var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
         var speakerDoc = people.FirstOrDefault(p => p.Id == ctx.Speaker.Value);
@@ -136,7 +191,6 @@ public static class TurnLoader
                 || !string.IsNullOrWhiteSpace(speakerDoc.About))
             ? new SpeakerProfile(speakerDoc.Location, speakerDoc.Units, speakerDoc.About)
             : null;
-        var orgAgents = await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct);
         var agentNames = orgAgents.ToDictionary(a => a.Id, a => a.DisplayName);
         // The roster is the room's own agents, never the whole org. Taken from the org's list (one row per id) and kept
         // when the room lists it, so an id the room lists twice, or that is not an agent of this org, gives no mate.
@@ -149,10 +203,13 @@ public static class TurnLoader
         // What the others did with this message, for a turn that may pass (the only one told it). Their turn ids derive from
         // the message and the agent, so one batched read; the thread and trigger are checked again, as for the turn itself.
         IReadOnlyDictionary<string, TurnStatus> onTrigger = new Dictionary<string, TurnStatus>();
-        if (record.Mode == TurnMode.Optional && roomAgents.Count > 0)
-            onTrigger = (await q.LoadManyAsync<TurnRecord>(ct, roomAgents.Select(a => TurnIds.ForTrigger(trigger.Id, a.Id).Value)))
-                .Where(r => r.ThreadId == threadId && r.TriggerMessageId == trigger.Id)
+        if (onTriggerRead is not null && roomAgents.Count > 0)
+        {
+            var roomAgentIds = roomAgents.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+            onTrigger = (await onTriggerRead)
+                .Where(r => roomAgentIds.Contains(r.Agent) && r.Id == TurnIds.ForTrigger(trigger.Id, r.Agent).Value)
                 .ToDictionary(r => r.Agent, r => r.Status);
+        }
         var orgName = organization?.Name ?? "";
         return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones)
         {
@@ -163,6 +220,9 @@ public static class TurnLoader
             ImageGenReady = imageGenReady,
             RoomKind = room.Kind,
             SpeakerProfile = speakerProfile,
+            Organization = organization,
+            McpServers = mcpServers,
+            Thread = chat,
         };
     }
 

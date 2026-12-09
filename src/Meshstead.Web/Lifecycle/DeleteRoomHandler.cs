@@ -60,10 +60,16 @@ public static class DeleteRoomHandler
 
         if (await NextChatAsync(session, roomId, ct) is { } chat) return await RetireAsync(chat, deletion, session, clock, ct);
 
-        var room = await session.LoadAsync<Room>(roomId, ct);
         var scope = Scope.Room(new RoomId(roomId)).ToString();
-        var rules = await session.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToListAsync(ct);
-        var lists = await ListStore.CountInScopeAsync(session, scope, ct);
+        var batch = session.CreateBatchQuery();
+        var roomRead = batch.Load<Room>(roomId);
+        var rulesRead = batch.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToList();
+        var listsRead = ListStore.CountInScopeAsync(batch, scope);
+        await batch.Execute(ct);
+
+        var room = await roomRead;
+        var rules = await rulesRead;
+        var lists = (int)await listsRead;
 
         if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
 

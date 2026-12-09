@@ -158,20 +158,40 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public async Task MessagePosted(MessageRecord record)
     {
         await using var q = store.QuerySession();
-        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(record.OrgId), CancellationToken.None);
+        var batch = q.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(record.OrgId);
+        var peopleRead = batch.Query<Person>().Where(p => p.OrgId == record.OrgId && p.DisabledAt == null).ToList();
+        var roomsRead = batch.Query<Room>().Where(r => r.OrgId == record.OrgId && r.DeletingAt == null).ToList();
+        var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == record.OrgId).ToList();
+        var roomRead = batch.Load<Room>(record.RoomId);
+        var authorAgentRead = record.AuthorKind == AuthorKind.Agent
+            ? batch.Load<AgentDefinition>(record.AuthorId)
+            : null;
+        var authorPersonRead = record.AuthorKind is not (AuthorKind.Agent or AuthorKind.Job or AuthorKind.Process or AuthorKind.Subagent)
+            && Guid.TryParse(record.AuthorId, out var pid)
+            ? batch.Load<Person>(pid)
+            : null;
+        var threadRead = record.AuthorKind == AuthorKind.Agent
+            ? batch.Load<ConversationThread>(record.ThreadId)
+            : null;
+        await batch.Execute(CancellationToken.None);
+
+        var org = MartenOrgSnapshotSource.BuildSnapshot(
+            new OrgId(record.OrgId), await orgRead, await peopleRead, await roomsRead, await groupsRead);
+        var room = await roomRead;
         var visibility = record.ToVisibility();
 
         var authorName = record.AuthorKind switch
         {
-            AuthorKind.Agent => (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName,
+            AuthorKind.Agent => (await authorAgentRead!)?.DisplayName,
             // From the name the job's message was posted with, never by loading the job.
             AuthorKind.Job => JobPosts.Label(record.Job),
             AuthorKind.Process => ProcessPosts.Label(record.Process),
             AuthorKind.Subagent => SubagentPosts.Label(record.Subagent),
-            _ => Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null,
+            _ => authorPersonRead is not null ? (await authorPersonRead)?.DisplayName : null,
         };
 
-        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), "messagePosted", new
+        await SendWithRoomAsync(record.ThreadId, room, p => VisibilityPolicy.CanSee(p, visibility, org), "messagePosted", new
         {
             messageId = record.Id,
             threadId = record.ThreadId,
@@ -190,9 +210,13 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.
-        if (record.AuthorKind == AuthorKind.Agent) await ListeningChanged(record.ThreadId);
+        if (record.AuthorKind == AuthorKind.Agent && await threadRead! is { } thread && room is not null)
+        {
+            await SendWithRoomAsync(record.ThreadId, room, null, "listeningChanged",
+                new { threadId = record.ThreadId, listening = ListeningView.For(thread, room, engagement, clock.GetUtcNow()) });
+        }
 
-        await SendMessageAlertsAsync(q, record, org, visibility, authorName);
+        await SendMessageAlertsAsync(q, record, room, org, visibility, authorName);
     }
 
     /// <summary>Tells connections currently in the thread that a message's text was edited.</summary>
@@ -241,11 +265,10 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         });
     }
 
-    private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, OrgSnapshot org, Visibility visibility, string? authorName)
+    private async Task SendMessageAlertsAsync(IQuerySession q, MessageRecord record, Room? room, OrgSnapshot org, Visibility visibility, string? authorName)
     {
         if (record.AuthorKind is AuthorKind.Subagent or AuthorKind.Process) return;
 
-        var room = await q.LoadAsync<Room>(record.RoomId);
         if (room is null || room.Gone) return;
 
         Guid? senderId = record.AuthorKind == AuthorKind.Person && Guid.TryParse(record.AuthorId, out var sid) ? sid : null;
@@ -462,6 +485,17 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
 
         await using var q = store.QuerySession();
         var room = await q.LoadAsync<Room>(roomId);
+        await SendToJoinedAsync(joined, room, canSee, method, payload);
+    }
+
+    private Task SendWithRoomAsync(Guid thread, Room? room, Func<PersonId, bool>? canSee, string method, object payload)
+    {
+        var joined = registry.InThread(thread);
+        return joined.Count == 0 ? Task.CompletedTask : SendToJoinedAsync(joined, room, canSee, method, payload);
+    }
+
+    private async Task SendToJoinedAsync(IReadOnlyList<(string ConnectionId, PersonId Person)> joined, Room? room, Func<PersonId, bool>? canSee, string method, object payload)
+    {
         if (room is null) return;
 
         var recipients = joined

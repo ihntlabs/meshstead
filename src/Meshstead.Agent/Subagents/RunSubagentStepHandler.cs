@@ -65,12 +65,25 @@ public static class RunSubagentStepHandler
             if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
                 return;
 
-            thread = await q.LoadAsync<ConversationThread>(run.ParentThreadId, ct);
-            room = await q.LoadAsync<Room>(run.RoomId, ct);
-            targetAgent = await q.LoadAsync<AgentDefinition>(run.TargetAgentId, ct);
-            org = await q.LoadAsync<Organization>(run.OrgId, ct);
-            orgSnapshot = await snapshots.GetAsync(new OrgId(run.OrgId), ct);
-            mcpServers = await q.Query<McpServer>().Where(m => m.OrgId == run.OrgId && m.Enabled).ToListAsync(ct);
+            var batch = q.CreateBatchQuery();
+            var threadRead = batch.Load<ConversationThread>(run.ParentThreadId);
+            var roomRead = batch.Load<Room>(run.RoomId);
+            var targetAgentRead = batch.Load<AgentDefinition>(run.TargetAgentId);
+            var orgRead = batch.Load<Organization>(run.OrgId);
+            var peopleRead = batch.Query<Person>().Where(p => p.OrgId == run.OrgId && p.DisabledAt == null).ToList();
+            var orgRoomsRead = batch.Query<Room>().Where(r => r.OrgId == run.OrgId && r.DeletingAt == null).ToList();
+            var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == run.OrgId).ToList();
+            var mcpRead = batch.Query<McpServer>().Where(m => m.OrgId == run.OrgId && m.Enabled).ToList();
+            await batch.Execute(ct);
+
+            thread = await threadRead;
+            room = await roomRead;
+            targetAgent = await targetAgentRead;
+            org = await orgRead;
+            orgSnapshot = snapshots is MartenOrgSnapshotSource
+                ? MartenOrgSnapshotSource.BuildSnapshot(new OrgId(run.OrgId), org, await peopleRead, await orgRoomsRead, await groupsRead)
+                : await snapshots.GetAsync(new OrgId(run.OrgId), ct);
+            mcpServers = await mcpRead;
         }
 
         if (thread is null or { Closed: true } || room is null or { Archived: true } or { Gone: true }

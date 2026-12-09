@@ -413,6 +413,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<MessageRecord>().Index(m => new { m.OrgId, m.RoomId, m.At });
+        opts.Schema.For<MessageRecord>().FullTextIndex(m => m.Text);
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         // Erased by thread when a chat is deleted.
         opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
@@ -430,7 +431,8 @@ builder.Services.AddMarten(sp =>
         // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
-        opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
+        opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
+        opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
@@ -492,6 +494,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Memories.LearnedMemory>()
             .Index(m => new { m.OrgId, m.Agent, m.Home })
             .Index(m => m.ThreadId)
+            .FullTextIndex(m => m.Text)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Memories.ForgottenSource>().Index(f => f.ThreadId);
         opts.Schema.For<Meshstead.Memories.MemoryLearning>().Index(l => l.ThreadId).UseOptimisticConcurrency(true);
@@ -507,7 +510,8 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Knowledge.KnowledgeChunk>()
             .Index(c => new { c.OrgId, c.CollectionId })
-            .Index(c => c.DocumentId);
+            .Index(c => c.DocumentId)
+            .FullTextIndex(c => c.DocumentTitle, c => c.HeadingPath, c => c.Text);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
@@ -596,6 +600,7 @@ builder.Services.AddMarten(sp =>
     .ApplyAllDatabaseChangesOnStartup()
     .InitializeWith<RoomUpgradeInitialData>()
     .InitializeWith<Meshstead.Web.Skills.SkillUpgradeInitialData>()
+    .InitializeWith<Meshstead.Web.Admin.ProviderCallRecordInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 
