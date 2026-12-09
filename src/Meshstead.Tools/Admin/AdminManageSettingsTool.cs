@@ -336,7 +336,8 @@ public sealed partial class AdminManageSettingsTool : ITool
                 }
                 else
                 {
-                    col = (await session.LoadAsync<KnowledgeCollection>(kc.Existing!.Id, ct))!;
+                    var knowledge = services.GetRequiredService<KnowledgeStore>();
+                    col = (await knowledge.GetCollectionAsync(ctx.Org.Value, kc.Existing!.Id, ct))!;
                     if (kc.Name is not null) col.Name = kc.Name;
                     if (kc.HasDescription) col.Description = kc.Description ?? "";
                     if (kc.ScopeKind is { } sk) col.ScopeKind = sk;

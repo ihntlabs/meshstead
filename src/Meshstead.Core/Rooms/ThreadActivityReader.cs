@@ -69,4 +69,20 @@ public sealed class ThreadActivityReader(IQuerySession session)
                 && (r.Status == SubagentStatus.Queued
                     || r.Status == SubagentStatus.Running
                     || r.Status == SubagentStatus.WaitingOnChild), ct);
+
+    public Task<BackgroundProcessWatch?> FindProcessWatchAsync(
+        Guid orgId,
+        Guid threadId,
+        string processId,
+        CancellationToken ct = default) =>
+        session.Query<BackgroundProcessWatch>()
+            .FirstOrDefaultAsync(w => w.OrgId == orgId && w.ThreadId == threadId && w.ProcessId == processId, ct);
+
+    public Task<IReadOnlyList<BackgroundProcessWatch>> ListWatchingForWorkspaceAsync(
+        Guid orgId,
+        string workspaceKey,
+        CancellationToken ct = default) =>
+        session.Query<BackgroundProcessWatch>()
+            .Where(w => w.OrgId == orgId && w.WorkspaceKey == workspaceKey && w.Status == BackgroundProcessWatchStatus.Watching)
+            .ToListAsync(ct);
 }

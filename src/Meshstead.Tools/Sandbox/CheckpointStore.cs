@@ -353,6 +353,34 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
+    /// Recent checkpoints across <paramref name="roomIds"/> in <paramref name="orgId"/> that <paramref name="viewer"/>
+    /// may see, newest last change first.
+    /// </summary>
+    public async Task<IReadOnlyList<WorkspaceCheckpoint>> VisibleRoomWorkspacesAsync(
+        Guid orgId,
+        IReadOnlyCollection<Guid> roomIds,
+        PersonId viewer,
+        CancellationToken ct,
+        int limit = 200)
+    {
+        if (roomIds.Count == 0) return [];
+        var roomIdArray = roomIds as Guid[] ?? roomIds.ToArray();
+        await using var query = store.QuerySession();
+        var recent = await query.Query<WorkspaceCheckpoint>()
+            .Where(c => c.OrgId == orgId && c.RoomId.IsOneOf(roomIdArray))
+            .OrderByDescending(c => c.LastChangedAt)
+            .ThenByDescending(c => c.CreatedAt)
+            .Take(limit)
+            .ToListAsync(ct);
+        if (recent.Count == 0) return [];
+
+        var org = await snapshots.GetAsync(new OrgId(orgId), ct);
+        return recent
+            .Where(c => CheckpointAuthority.CanSee(viewer, c, org))
+            .ToList();
+    }
+
+    /// <summary>
     /// The thread's workspaces that <paramref name="viewer"/> may see, as the latest record of each, newest last change first.
     /// Every record counts, <see cref="FileChanges.Unchanged"/> included: the panel lists a workspace its turns touched whether
     /// or not the files moved. A turn that only read or listed created no record, so it lists no workspace.

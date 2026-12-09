@@ -62,13 +62,11 @@ public sealed class AdminInspectHarnessTool : ITool
         var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == orgId).ToList();
         var roomsRead = batch.Query<Room>().Where(r => r.OrgId == orgId && r.DeletingAt == null).ToList();
         var agentsRead = batch.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToList();
-        var collectionsRead = batch.Query<KnowledgeCollection>().Where(c => c.OrgId == orgId).ToList();
         var searchRead = batch.Load<SearchSetting>(orgId);
         var voiceRead = batch.Load<VoiceSettings>(VoiceSettings.IdFor(orgId));
         var imageGenRead = batch.Load<ImageGenSetting>(orgId);
         var embeddingsRead = batch.Load<EmbeddingConfig>(orgId);
         var externalMemoryRead = batch.Load<ExternalMemoryConfig>(orgId);
-        var destinationsRead = batch.Query<InternalDestination>().Where(d => d.OrgId == orgId).ToList();
         await batch.Execute(ct);
 
         var people = (await peopleRead)
@@ -125,7 +123,8 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
-        var knowledgeCollections = (await collectionsRead)
+        var knowledgeStore = services.GetRequiredService<KnowledgeStore>();
+        var knowledgeCollections = (await knowledgeStore.ListAllCollectionsInOrgAsync(orgId, ct))
             .OrderBy(c => c.Slug, StringComparer.Ordinal)
             .Select(c => new
             {
@@ -207,7 +206,8 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
-        var networkDestinations = (await destinationsRead)
+        var destinationsStore = services.GetRequiredService<InternalDestinations>();
+        var networkDestinations = (await destinationsStore.ListAsync(ctx.Org, ct))
             .OrderBy(d => d.Host, StringComparer.Ordinal)
             .ThenBy(d => d.Port)
             .Select(d => new
