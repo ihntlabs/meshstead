@@ -199,7 +199,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(id, 64_000))]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the rest");
 
-        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read"]);
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read", "react_to_message"]);
         var read = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         read.Outcome.ShouldBe(ToolOutcome.Succeeded);
         read.Content.ShouldContain("tail-4747");

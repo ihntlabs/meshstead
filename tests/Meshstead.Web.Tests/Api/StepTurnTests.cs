@@ -676,8 +676,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(w.MemberA, thread, "and now this");
 
         f.Model.OfferedTools.Count.ShouldBe(2);
-        OfferedNames(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "skill_view"], ignoreOrder: true);
-        OfferedNames(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "echo_tool", "skill_manage", "skill_view"], ignoreOrder: true);
+        OfferedNames(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "react_to_message", "skill_view"], ignoreOrder: true);
+        OfferedNames(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "echo_tool", "react_to_message", "skill_manage", "skill_view"], ignoreOrder: true);
     }
 
     [Fact]
@@ -703,7 +703,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).SendMessageAndWaitAsync(new DecideNext(thread, turn, 1));
 
-        OfferedNames(f.Model.OfferedTools.ShouldHaveSingleItem()).ShouldBe(["artifact_read", "echo_tool", "skill_view"], ignoreOrder: true);
+        OfferedNames(f.Model.OfferedTools.ShouldHaveSingleItem()).ShouldBe(["artifact_read", "echo_tool", "react_to_message", "skill_view"], ignoreOrder: true);
     }
 
     [Theory]
