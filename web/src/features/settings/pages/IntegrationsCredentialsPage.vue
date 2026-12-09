@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
-import IntegrationsPage from '@/features/admin/pages/IntegrationsPage.vue'
 import { useSession } from '@/features/auth/store'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
-import ConnectionsPage from './ConnectionsPage.vue'
-import MailCalPage from './MailCalPage.vue'
-import SecretsPage from './SecretsPage.vue'
+
+const IntegrationsPage = defineAsyncComponent(() => import('@/features/admin/pages/IntegrationsPage.vue'))
+const ConnectionsPage = defineAsyncComponent(() => import('./ConnectionsPage.vue'))
+const MailCalPage = defineAsyncComponent(() => import('./MailCalPage.vue'))
+const SecretsPage = defineAsyncComponent(() => import('./SecretsPage.vue'))
 
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')

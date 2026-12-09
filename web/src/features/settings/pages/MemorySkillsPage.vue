@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
-import ExternalMemoryCard from '@/features/admin/components/ExternalMemoryCard.vue'
-import MemoryReconciliationCard from '@/features/admin/components/MemoryReconciliationCard.vue'
 import { useSession } from '@/features/auth/store'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
-import KnowledgePage from '@/features/knowledge/pages/KnowledgePage.vue'
-import MemoriesPage from './MemoriesPage.vue'
-import SkillsPage from './SkillsPage.vue'
+
+const ExternalMemoryCard = defineAsyncComponent(() => import('@/features/admin/components/ExternalMemoryCard.vue'))
+const MemoryReconciliationCard = defineAsyncComponent(() => import('@/features/admin/components/MemoryReconciliationCard.vue'))
+const KnowledgePage = defineAsyncComponent(() => import('@/features/knowledge/pages/KnowledgePage.vue'))
+const MemoriesPage = defineAsyncComponent(() => import('./MemoriesPage.vue'))
+const SkillsPage = defineAsyncComponent(() => import('./SkillsPage.vue'))
 
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')

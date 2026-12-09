@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Search, X } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -31,7 +31,7 @@ const SKIN_TONE_SWATCHES: { tone: SkinTone; label: string; sample: string }[] = 
 const { recentEmojis, skinTone, recordRecent, setSkinTone } = useEmojiPrefs()
 
 const query = ref('')
-const entries = ref<EmojiEntry[]>([])
+const entries = shallowRef<EmojiEntry[]>([])
 const loading = ref(true)
 const activeCategory = ref<'recent' | number>(recentEmojis.value.length > 0 ? 'recent' : 0)
 const pickerEl = ref<HTMLElement | null>(null)

@@ -1102,4 +1102,19 @@ describe('the status line, rebuilt from the running turns the server lists', () 
 
     expect(chat.threads[0]?.offRecord).toBe(true)
   })
+
+  it('turnDelta_streaming_does_not_recompute_historicalTimeline', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onMessagePosted(posted({ messageId: 'm0', turnId: 'u0', text: 'Earlier message' }))
+
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    const beforeDeltas = chat.historicalTimeline
+    chat.onTurnDelta({ turnId: 'u1', text: 'Hel' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'lo' })
+    const afterDeltas = chat.historicalTimeline
+
+    expect(afterDeltas).toBe(beforeDeltas)
+    expect(chat.liveTimeline.find((i) => i.kind === 'typing')).toMatchObject({ text: 'Hello' })
+  })
 })

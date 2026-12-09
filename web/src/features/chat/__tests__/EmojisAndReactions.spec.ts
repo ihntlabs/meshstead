@@ -83,12 +83,14 @@ describe('Emojis and Message Reactions', () => {
 
     // Open emoji picker
     await wrapper.find('[data-emoji-button]').trigger('click')
-    expect(wrapper.find('[data-emoji-picker]').exists()).toBe(true)
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-emoji-picker]').exists()).toBe(true)
+    }, { timeout: 5000 })
 
     // Pick first emoji from grid (wait for dynamic import of emojibase-data)
     await vi.waitFor(() => {
       expect(wrapper.find('[data-emoji-picker] .grid button').exists()).toBe(true)
-    })
+    }, { timeout: 5000 })
     const firstEmojiBtn = wrapper.find('[data-emoji-picker] .grid button')
     const pickedUnicode = firstEmojiBtn.text()
     await firstEmojiBtn.trigger('click')

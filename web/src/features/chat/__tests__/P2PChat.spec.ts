@@ -882,7 +882,7 @@ describe('P2P Chat & Notifications', () => {
 
     const navSpy = vi.fn()
     const chat = useChat()
-    chat.setAlertNavigator(navSpy)
+    chat.router = { push: navSpy } as never
     chat.rooms = [dmRoom, sharedRoom]
     chat.currentRoomId = 'sh1'
     chat.currentThreadId = 't-sh-main'

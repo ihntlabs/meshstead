@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FileText, Music, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { prepareSpokenText } from '@/features/voice/spokenText'
 import { synthesizeSpeech } from '@/features/voice/voiceApi'
@@ -16,10 +16,11 @@ import { Textarea } from '@/shared/ui/textarea'
 import { attachmentUrl } from '../api'
 import { isJumboEmojiOnly, QUICK_REACT_EMOJIS } from '../lib/emojiData'
 import type { ChatMessage, Checkpoint, MessageAttachment, PresenceStatus } from '../types'
-import EmojiPicker from './EmojiPicker.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageReactions from './MessageReactions.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
+
+const EmojiPicker = defineAsyncComponent(() => import('./EmojiPicker.vue'))
 
 /**
  * `mine`: written by the person reading, so it sits on the right.
@@ -29,7 +30,7 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
 const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
 const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
-const loadedImages = ref<ReadonlySet<string>>(new Set())
+const loadedImages = shallowRef<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
 const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(props.message.text))

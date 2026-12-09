@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
-import StandingApprovalsPage from '@/features/admin/pages/StandingApprovalsPage.vue'
 import { useSession } from '@/features/auth/store'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
-import ApprovalsPage from './ApprovalsPage.vue'
+
+const StandingApprovalsPage = defineAsyncComponent(() => import('@/features/admin/pages/StandingApprovalsPage.vue'))
+const ApprovalsPage = defineAsyncComponent(() => import('./ApprovalsPage.vue'))
 
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')

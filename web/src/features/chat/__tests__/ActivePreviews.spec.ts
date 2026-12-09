@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ActivePreviewsWidget from '../components/ActivePreviewsWidget.vue'
 import BackgroundProcessPill from '../components/BackgroundProcessPill.vue'
 import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
-import { useChat } from '../store'
+import { queryPlugin, testQueryClient } from '../../../../tests/helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
   createHub: () => ({
@@ -41,8 +41,7 @@ describe('Active previews & stop controls', () => {
   })
 
   it('ActivePreviewsWidget hides when empty and lists/stops active previews when populated', async () => {
-    const chat = useChat()
-    const emptyWrapper = mount(ActivePreviewsWidget)
+    const emptyWrapper = mount(ActivePreviewsWidget, { global: { plugins: [queryPlugin(testQueryClient())] } })
     await flushPromises()
     expect(emptyWrapper.find('[data-active-previews]').exists()).toBe(false)
 
@@ -84,8 +83,7 @@ describe('Active previews & stop controls', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    chat.activePreviews = [...previews]
-    const wrapper = mount(ActivePreviewsWidget)
+    const wrapper = mount(ActivePreviewsWidget, { global: { plugins: [queryPlugin(testQueryClient())] } })
     await flushPromises()
 
     expect(wrapper.find('[data-active-previews-trigger]').text()).toContain('Active previews')
@@ -99,7 +97,7 @@ describe('Active previews & stop controls', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith('/api/previews/stop', expect.objectContaining({ method: 'POST' }))
-    expect(chat.activePreviews).toHaveLength(1)
+    expect(wrapper.findAll('[data-active-preview-item]')).toHaveLength(1)
   })
 
   it('WorkspacePreviewPanel emits stop when clicking Stop preview server', async () => {

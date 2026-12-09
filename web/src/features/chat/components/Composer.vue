@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowUp, AudioLines, FileText, Mic, Music, Paperclip, PhoneOff, Smile, Square, X } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { BrowserSpeechSession, isBrowserSpeechRecognitionSupported } from '@/features/voice/browserStt'
 import { transcribeAudio, type VoiceSttKind } from '@/features/voice/voiceApi'
@@ -12,11 +12,12 @@ import { deleteAttachment, uploadAttachment } from '../api'
 import { useEmojiPrefs } from '../composables/useEmojiPrefs'
 import { applySkinTone, loadEmojiData, searchEmojis, type EmojiEntry } from '../lib/emojiData'
 import type { AttachmentKind, ComposerAttachment, GifItem } from '../types'
-import EmojiPicker from './EmojiPicker.vue'
 import EmojiShortcodeMenu from './EmojiShortcodeMenu.vue'
-import GifPicker from './GifPicker.vue'
 import MentionMenu from './MentionMenu.vue'
 import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
+
+const EmojiPicker = defineAsyncComponent(() => import('./EmojiPicker.vue'))
+const GifPicker = defineAsyncComponent(() => import('./GifPicker.vue'))
 
 const MAX = 64_000
 const DEFAULT_MAX_ATTACHMENTS = 5
@@ -60,7 +61,7 @@ const text = defineModel<string>({ default: '' })
 const gifPickerOpen = ref(false)
 const emojiPickerOpen = ref(false)
 const { skinTone, recordRecent } = useEmojiPrefs()
-const emojiEntries = ref<EmojiEntry[]>([])
+const emojiEntries = shallowRef<EmojiEntry[]>([])
 
 function toggleGifPicker() {
   gifPickerOpen.value = !gifPickerOpen.value
@@ -309,7 +310,7 @@ async function addFiles(list: FileList | File[]) {
     const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
     const entry: ComposerAttachment = {
       key,
-      file,
+      file: markRaw(file),
       fileName: file.name || 'attachment',
       mediaType: file.type || 'application/octet-stream',
       kind,
