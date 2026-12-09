@@ -53,8 +53,8 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync();
         var roomsSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "room-steps", "1. Build.");
-        var agentsOwn = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
-        var target = act == Act.Share ? roomsSkill : agentsOwn;
+        var librarySkill = await f.SeedLibrarySkillAsync(w.Org, "shared-steps", "1. Ship.", sharedAgents: [SkillWorld.Agent]);
+        var target = act == Act.Share ? roomsSkill : librarySkill;
         var roomsChange = (await f.AllSkillVersionsAsync(roomsSkill.Id)).Single().Id;
         var targetChange = (await f.AllSkillVersionsAsync(target.Id)).Single().Id;
         var before = await WorldAsync();
@@ -75,14 +75,14 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
         switch (act)
         {
             case Act.Share:
-                skills.Count(s => s.Reach == "agent").ShouldBe(2, "the share made the agent's own skill of the room's skill's name");
+                skills.Count(s => s.Reach == "library").ShouldBe(2, "the share made the library skill of the room's skill's name");
                 skills.Single(s => s.Id == roomsSkill.Id).SharedVersion.ShouldBe(1);
                 break;
             case Act.Undo:
-                skills.Single(s => s.Id == agentsOwn.Id).DeletedAt.ShouldNotBeNull("undoing the first version of the agent's own skill removes it");
+                skills.Single(s => s.Id == librarySkill.Id).DeletedAt.ShouldNotBeNull("undoing the first version of the library skill removes it");
                 break;
             default:
-                skills.ShouldNotContain(s => s.Id == agentsOwn.Id, "erased for good");
+                skills.ShouldNotContain(s => s.Id == librarySkill.Id, "erased for good");
                 break;
         }
     }
@@ -101,7 +101,7 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_skill_of_another_org_is_not_there_for_this_orgs_admin(Act act)
     {
         var w = await f.SkillWorldAsync();
-        var foreign = await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, "agent", "foreign-steps", "1. Elsewhere.");
+        var foreign = await f.SeedLibrarySkillAsync(Guid.NewGuid(), "foreign-steps", "1. Elsewhere.", sharedAgents: [SkillWorld.Agent]);
         var foreignRoom = await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, ReachOf(w.Shared), "foreign-room-steps", "1. Elsewhere.");
         var before = await WorldAsync();
 
@@ -118,8 +118,10 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
         }
         (await WorldAsync()).ShouldBe(before, "a refusal changes nothing");
 
-        // Control: this org's skill of the same name (the shared room's for a Share, which the admin owns; the agent's own otherwise).
-        var own = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, act == Act.Share ? ReachOf(w.Shared) : "agent", "foreign-steps", "1. Here.");
+        // Control: this org's skill of the same name (the shared room's for a Share, which the admin owns; the library skill otherwise).
+        var own = act == Act.Share
+            ? await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "foreign-steps", "1. Here.")
+            : await f.SeedLibrarySkillAsync(w.Org, "foreign-steps", "1. Here.", sharedAgents: [SkillWorld.Agent]);
         var ownChange = (await f.AllSkillVersionsAsync(own.Id)).Single().Id;
         (await SendAsync(act, w.Admin, own, ownChange)).Status.ShouldBe(act == Act.Share ? 200 : 204);
     }

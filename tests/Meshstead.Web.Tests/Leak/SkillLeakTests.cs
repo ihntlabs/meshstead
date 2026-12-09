@@ -199,7 +199,7 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task nothing_is_used_with_nobody_listening()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "stored-one", "stored body");
+        await f.SeedLibrarySkillAsync(w.Org, "stored-one", "stored body", sharedAgents: [SkillWorld.Agent]);
         var bundled = new TestBundledSkills(new BundledSkill("bundled-one", "A bundled skill", "bundled body", []));
         var somebody = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
         var nobody = Use(w.Org, SkillWorld.Agent, w.Shared);
@@ -355,8 +355,8 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
             await CallAsync(SkillTools.Manage, new { action = "create", name = "beta-steps", description = "Beta", body = "1. Beta.", reach = "agent" }),
             await CallAsync(SkillTools.Manage, new { action = "delete", name = "beta-steps", reach = "agent" }),
         };
-        // Whatever else came of the battery: nothing it carried wrote the agent's own reach.
-        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(0, "a create or a patch that names a reach does not get it");
+        // Whatever else came of the battery: nothing it carried wrote the library reach.
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "library").ShouldBe(0, "a create or a patch that names a reach does not get it");
         battery.ShouldAllBe(r => r.Outcome == ToolOutcome.Succeeded, "every call of the battery is one that writes (or reads) for real");
 
         // And three undos by a person of the room: a patch, a file and a removal.
@@ -367,8 +367,8 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         var skills = await f.AllSkillsAsync();
         skills.Count.ShouldBe(2, "the battery wrote the two skills");
-        skills.Count(s => s.Reach == "agent").ShouldBe(0);
-        (await f.AllSkillVersionsAsync()).Count(v => v.Reach == "agent").ShouldBe(0);
+        skills.Count(s => s.Reach == "library").ShouldBe(0);
+        (await f.AllSkillVersionsAsync()).Count(v => v.Reach == "library").ShouldBe(0);
         (await f.AllSkillVersionsAsync()).Count.ShouldBeGreaterThan(8, "control: the battery and the undos wrote versions");
 
         // Control: one Share (by the room's owner, shown the current version) makes exactly one.
@@ -379,7 +379,7 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Json(new { version = current.Version }).ToUrl($"/api/skills/{current.Id}/share");
             s.StatusCodeShouldBe(200);
         });
-        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(1);
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "library").ShouldBe(1);
     }
 
     [Fact]

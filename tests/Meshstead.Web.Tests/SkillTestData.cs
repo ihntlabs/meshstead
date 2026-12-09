@@ -50,6 +50,85 @@ public static class SkillTestData
     public static string ReachOf(Guid room) => SkillReach.InRoom(new RoomId(room)).ToString();
 
     /// <summary>
+    /// Test-only: stores a library skill head and its version 1 straight into the store.
+    /// </summary>
+    public static async Task<Skill> SeedLibrarySkillAsync(this MeshsteadFixture f, Guid org, string name, string body,
+        string description = "A test skill", bool allAgents = false, string[]? sharedAgents = null,
+        bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null, IReadOnlyList<SkillFile>? files = null)
+    {
+        files ??= [];
+        var at = createdAt ?? DateTimeOffset.UtcNow;
+        var versionId = Guid.NewGuid();
+        var reach = SkillReach.Library.ToString();
+        var skill = new Skill
+        {
+            Id = id ?? Guid.NewGuid(),
+            OrgId = org,
+            Agent = "",
+            Reach = reach,
+            LiveKey = $"{reach}|{name}",
+            Name = name,
+            Description = description,
+            Version = 1,
+            CurrentVersion = versionId,
+            BodyBytes = System.Text.Encoding.UTF8.GetByteCount(body),
+            FilesBytes = files.Sum(x => (long)System.Text.Encoding.UTF8.GetByteCount(x.Text)),
+            AllAgents = allAgents,
+            SharedAgents = allAgents ? [] : [.. sharedAgents ?? []],
+            Imported = imported,
+            CreatedAt = at,
+            UpdatedAt = at,
+        };
+        var version = new SkillVersion
+        {
+            Id = versionId,
+            SkillId = skill.Id,
+            OrgId = org,
+            Agent = "",
+            Reach = reach,
+            Number = 1,
+            Kind = SkillChangeKind.Created,
+            By = SkillAuthor.Person,
+            At = at,
+            Name = name,
+            Description = description,
+            Body = body,
+            Files = [.. files],
+        };
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Insert(skill);
+        session.Insert(version);
+        await session.SaveChangesAsync();
+        return skill;
+    }
+
+    /// <summary>Test-only: <paramref name="count"/> live library skills in one save, straight into the store (the 200 limit).</summary>
+    public static async Task SeedManyLibraryAsync(this MeshsteadFixture f, Guid org, int count, string prefix = "seeded",
+        bool allAgents = true, string[]? sharedAgents = null)
+    {
+        var reach = SkillReach.Library.ToString();
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        for (var i = 0; i < count; i++)
+        {
+            var version = Guid.NewGuid();
+            var name = $"{prefix}-{i:000}";
+            var skill = new Skill
+            {
+                Id = Guid.NewGuid(), OrgId = org, Agent = "", Reach = reach, Name = name, LiveKey = $"{reach}|{name}", Description = "Seeded",
+                AllAgents = allAgents, SharedAgents = allAgents ? [] : [.. sharedAgents ?? []],
+                Version = 1, CurrentVersion = version, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            session.Insert(skill);
+            session.Insert(new SkillVersion
+            {
+                Id = version, SkillId = skill.Id, OrgId = org, Agent = "", Reach = reach, Number = 1, Name = name,
+                Description = "Seeded", Body = "body", At = DateTimeOffset.UtcNow,
+            });
+        }
+        await session.SaveChangesAsync();
+    }
+
+    /// <summary>
     /// Test-only: stores a skill's head and its version 1 straight into the store, bypassing the tools. <paramref name="reach"/> is
     /// <c>agent</c> or <see cref="ReachOf"/>. <paramref name="createdAt"/> and <paramref name="id"/> are for the rows that need to
     /// order skills.

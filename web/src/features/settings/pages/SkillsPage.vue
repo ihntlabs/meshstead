@@ -82,7 +82,7 @@ function close() {
   openInitialStep.value = 'read'
 }
 
-const reachRank = (reach: SkillRow['reach']) => (reach === 'agent' ? 0 : reach === 'org' ? 1 : 2)
+const reachRank = (reach: SkillRow['reach']) => (reach === 'library' ? 0 : 1)
 
 type SkillGroup = {
   name: string
@@ -120,19 +120,21 @@ const openGroupRows = computed<SkillRow[]>(() => {
   return groupedSkills.value.find((g) => g.rows.some((r) => r.id === openId.value))?.rows ?? []
 })
 
+const agentDisplayName = (id: string) => agents.data.value?.find((a) => a.id === id)?.displayName ?? id
 const agentName = computed(() =>
-  isSharedScope.value ? 'Shared across agents' : (agents.data.value?.find((a) => a.id === agent.value)?.displayName ?? 'this agent'),
+  isSharedScope.value ? 'Shared library' : agentDisplayName(agent.value) || 'this agent',
 )
 const allChats = computed(() => `all ${agentName.value} threads`)
-const orgBadge = (row: SkillRow) => {
+const libraryBadge = (row: SkillRow) => {
   const shared = row.sharedAgents ?? []
-  return row.allAgents ? 'Shared · All agents' : `Shared · ${shared.length} ${shared.length === 1 ? 'agent' : 'agents'}`
+  if (row.allAgents) return 'Shared · All agents'
+  if (shared.length === 1) return `Shared · ${agentDisplayName(shared[0]!)}`
+  return `Shared · ${shared.length} ${shared.length === 1 ? 'agent' : 'agents'}`
 }
 const copied = (row: SkillRow) =>
-  row.sharedVersion === null ? '' : ` · shared across ${allChats.value}${row.sharedVersion < row.version ? ' · updated since' : ''}`
+  row.sharedVersion === null ? '' : ` · shared in library${row.sharedVersion < row.version ? ' · updated since' : ''}`
 const where = (row: SkillRow) => {
-  if (row.reach === 'org') return orgBadge(row)
-  if (row.reach === 'agent') return `In ${allChats.value}`
+  if (row.reach === 'library') return libraryBadge(row)
   return `${row.private ? 'Private thread' : `In ${row.roomName ?? 'a room'}`}${copied(row)}`
 }
 const who = (c: RecentSkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
@@ -147,7 +149,7 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
       <label class="flex w-full max-w-xs flex-col gap-1.5 text-sm font-semibold">
         Agent
         <select v-model="agent" data-agent class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" @change="close">
-          <option value="__shared__">Shared across agents</option>
+          <option value="__shared__">Shared library</option>
           <option v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</option>
         </select>
       </label>
@@ -176,7 +178,7 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <button type="button" class="flex w-full flex-col gap-1 rounded-2xl border bg-card p-4 text-left shadow-soft" @click="show(group.primary.id)">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-[0.9375rem] font-semibold break-words text-foreground">{{ group.primary.name }}</span>
-              <Badge v-if="group.primary.reach === 'org'" variant="secondary" data-shared-badge>{{ orgBadge(group.primary) }}</Badge>
+              <Badge v-if="group.primary.reach === 'library'" variant="secondary" data-shared-badge>{{ libraryBadge(group.primary) }}</Badge>
               <Badge v-if="group.extraCount > 0" variant="outline" data-extra-copies>{{ group.extraLabel }}</Badge>
             </div>
             <span class="text-sm break-words text-muted-foreground">{{ group.primary.description }}</span>
@@ -211,8 +213,10 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
       :open-id="openId"
       :initial-step="openInitialStep"
       :group-rows="openGroupRows"
+      :agent-id="agent"
       :agent-name="agentName"
       :agents="agents.data.value ?? []"
+      :is-admin="isAdmin"
       @select-id="(id) => { openInitialStep = 'read'; openId = id }"
       @close="close"
     />

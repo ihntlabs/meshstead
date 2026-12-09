@@ -56,7 +56,7 @@ public class SkillPackTests(MeshsteadFixture f) : IAsyncLifetime
         var importRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(org.Admin);
-            s.Post.Json(new { markdown, files, scope = "agent" }).ToUrl($"/api/agents/{org.Agent}/skills/import");
+            s.Post.Json(new { markdown, files, scope = "library" }).ToUrl($"/api/agents/{org.Agent}/skills/import");
             s.StatusCodeShouldBe(200);
         });
 
@@ -150,12 +150,21 @@ public class SkillPackTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var org = await SetupAsync();
 
-        // Non-admin cannot import to agent scope, even with invalid payload (403, not 400)
+        // Non-admin cannot import to library scope, even with invalid payload (403, not 400)
         await f.Host.Scenario(s =>
         {
             s.AsPerson(org.Member);
-            s.Post.Json(new { markdown = "invalid", scope = "agent" }).ToUrl($"/api/agents/{org.Agent}/skills/import");
+            s.Post.Json(new { markdown = "invalid", scope = "library" }).ToUrl($"/api/agents/{org.Agent}/skills/import");
             s.StatusCodeShouldBe(403);
+        });
+
+        // Legacy scope = "agent" is rejected with 400 for admin.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new { markdown = "---\nname: bad-scope\ndescription: Desc\n---\n\nBody", scope = "agent" })
+                .ToUrl($"/api/agents/{org.Agent}/skills/import");
+            s.StatusCodeShouldBe(400);
         });
 
         // Outsider cannot import to a room they are not in (404, not 400)
@@ -207,7 +216,7 @@ public class SkillPackTests(MeshsteadFixture f) : IAsyncLifetime
             using (var s = e2.Open()) s.Write("nope"u8);
         }
 
-        using var resp = await UploadAsync(org.Admin, org.Agent, ms.ToArray(), "bad.zip", "application/zip", scope: "agent");
+        using var resp = await UploadAsync(org.Admin, org.Agent, ms.ToArray(), "bad.zip", "application/zip", scope: "library");
         resp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 

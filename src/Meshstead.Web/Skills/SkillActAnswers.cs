@@ -30,6 +30,7 @@ internal static class SkillActAnswers
     public static ProblemDetails Problem(this SkillActAnswer answer) => answer.Result switch
     {
         SkillActResult.Done => WolverineContinue.NoProblems,
+        SkillActResult.Forbidden => Refusals.Forbidden(),
         // SkillActAnswer.Conflict always carries its sentence (were it null, the writer would fill in "Conflict", as Results.Problem did).
         SkillActResult.Conflict => Refusals.Conflict(answer.Title!),
         SkillActResult.Invalid => Refusals.BadRequest(answer.Title!),

@@ -20,9 +20,9 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void an_agents_own_skill_is_usable_in_every_room_of_that_agent_and_no_other_agents()
+    public void a_library_skill_assigned_to_an_agent_is_usable_in_every_room_of_that_agent()
     {
-        var skill = Own();
+        var skill = LibrarySkill(allAgents: false, Helper.Value);
 
         Usable(skill, Use(Shared, Member, OtherMember)).ShouldBeTrue();
         Usable(skill, Use(OtherShared, Member)).ShouldBeTrue("a room the skill was never written in");
@@ -35,17 +35,17 @@ public class SkillReachTests
     [Fact]
     public void a_skill_of_another_org_is_never_usable()
     {
-        var skill = Own();
+        var skill = LibrarySkill(allAgents: false, Helper.Value);
         skill.OrgId = Guid.NewGuid();
 
         Usable(skill, Use(Shared, Member)).ShouldBeFalse();
-        Usable(Own(), Use(Shared, Member)).ShouldBeTrue("the control: the same skill of this org");
+        Usable(LibrarySkill(allAgents: false, Helper.Value), Use(Shared, Member)).ShouldBeTrue("the control: the same skill of this org");
     }
 
     [Fact]
     public void a_use_judged_against_another_orgs_snapshot_is_refused()
     {
-        var skill = Own();
+        var skill = LibrarySkill(allAgents: false, Helper.Value);
         Usable(skill, Use(Shared, Member)).ShouldBeTrue("the control: the use is of this org");
 
         Usable(skill, new SkillUse(OtherOrg, Helper, Shared, Set(Member))).ShouldBeFalse();
@@ -88,11 +88,11 @@ public class SkillReachTests
         // Each row: the skill and use with the one fault, then the same pair with it mended (the control).
         var (skill, use, mendedSkill, mendedUse, org) = what switch
         {
-            "empty audience" => (Own(), Use(Shared), Own(), Use(Shared, Member), Snapshot()),
-            "unknown person" => (Own(), Use(Shared, Member, Stranger), Own(), Use(Shared, Member), Snapshot()),
+            "empty audience" => (LibrarySkill(allAgents: true), Use(Shared), LibrarySkill(allAgents: true), Use(Shared, Member), Snapshot()),
+            "unknown person" => (LibrarySkill(allAgents: true), Use(Shared, Member, Stranger), LibrarySkill(allAgents: true), Use(Shared, Member), Snapshot()),
             "missing room" => (InRoom(Shared), Use(null, Member, OtherMember), InRoom(Shared), Use(Shared, Member, OtherMember), Snapshot()),
             "room gone" => (InRoom(Shared), Use(Shared, Member, OtherMember), InRoom(Shared), Use(Shared, Member, OtherMember), Snapshot(without: [Shared])),
-            _ => (SkillAt(what), Use(Shared, Member, OtherMember), SkillAt("agent"), Use(Shared, Member, OtherMember), Snapshot()),
+            _ => (SkillAt(what), Use(Shared, Member, OtherMember), LibrarySkill(allAgents: true), Use(Shared, Member, OtherMember), Snapshot()),
         };
 
         Usable(mendedSkill, mendedUse).ShouldBeTrue("the control: the fault mended");
@@ -106,9 +106,9 @@ public class SkillReachTests
         SkillReach.Visible(skill, Member, Snapshot()).ShouldBeTrue("a person in its room");
         SkillReach.Visible(skill, Admin, Snapshot()).ShouldBeFalse("an admin who is not in its room");
 
-        var own = Own();
-        SkillReach.Visible(own, Admin, Snapshot()).ShouldBeTrue("the agent's own skill is seen by anyone in the org");
-        SkillReach.Visible(own, Stranger, Snapshot()).ShouldBeFalse("someone not in the org");
+        var lib = LibrarySkill(allAgents: true);
+        SkillReach.Visible(lib, Admin, Snapshot()).ShouldBeTrue("all-agents library skill is seen by anyone in the org");
+        SkillReach.Visible(lib, Stranger, Snapshot()).ShouldBeFalse("someone not in the org");
         SkillReach.Visible(SkillAt("room:x"), Member, Snapshot()).ShouldBeFalse("an unreadable reach");
 
         var memberSkill = InRoom(MemberPrivate, privateTo: Member.Value);
@@ -133,15 +133,10 @@ public class SkillReachTests
     [Fact]
     public void reach_text_round_trips()
     {
-        SkillReach.Agent.ToString().ShouldBe("agent");
-        SkillReach.TryParse("agent", out var agent).ShouldBeTrue();
-        agent.ShouldBe(SkillReach.Agent);
-        agent.Kind.ShouldBe(SkillReachKind.Agent);
-
-        SkillReach.Org.ToString().ShouldBe("org");
-        SkillReach.TryParse("org", out var orgReach).ShouldBeTrue();
-        orgReach.ShouldBe(SkillReach.Org);
-        orgReach.Kind.ShouldBe(SkillReachKind.Org);
+        SkillReach.Library.ToString().ShouldBe("library");
+        SkillReach.TryParse("library", out var libReach).ShouldBeTrue();
+        libReach.ShouldBe(SkillReach.Library);
+        libReach.Kind.ShouldBe(SkillReachKind.Library);
 
         var id = Guid.Parse("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
         var room = SkillReach.InRoom(new RoomId(id));
@@ -153,7 +148,7 @@ public class SkillReachTests
 
         foreach (var bad in new[]
         {
-            null, "", "room:", "room:x", "Agent", "AGENT", "agent ", "room:" + id.ToString("N"), "person:" + id,
+            null, "", "agent", "org", "room:", "room:x", "Library", "LIBRARY", "library ", "room:" + id.ToString("N"), "person:" + id,
             "room: " + id, "room:" + id + " ", "room:" + id + "\n", "room:" + id.ToString().ToUpperInvariant(),
         })
         {
@@ -189,26 +184,26 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void an_org_skill_is_usable_only_when_all_agents_or_the_turning_agent_is_assigned()
+    public void a_library_skill_is_usable_only_when_all_agents_or_the_turning_agent_is_assigned()
     {
-        var all = OrgSkill(allAgents: true);
+        var all = LibrarySkill(allAgents: true);
         Usable(all, Use(Shared, Member)).ShouldBeTrue("allAgents: helper");
         Usable(all, new SkillUse(Org, OtherAgent, Shared, Set(Member))).ShouldBeTrue("allAgents: other agent");
 
-        var assigned = OrgSkill(allAgents: false, Helper.Value);
+        var assigned = LibrarySkill(allAgents: false, Helper.Value);
         Usable(assigned, Use(Shared, Member)).ShouldBeTrue("assigned to helper");
         Usable(assigned, new SkillUse(Org, OtherAgent, Shared, Set(Member))).ShouldBeFalse("not assigned to other-helper");
 
-        var none = OrgSkill(allAgents: false);
+        var none = LibrarySkill(allAgents: false);
         Usable(none, Use(Shared, Member)).ShouldBeFalse("fail closed when no agents are assigned");
 
-        var badAgent = OrgSkill(allAgents: true);
+        var badAgent = LibrarySkill(allAgents: true);
         badAgent.Agent = Helper.Value;
-        Usable(badAgent, Use(Shared, Member)).ShouldBeFalse("org skill must have empty Agent sentinel");
+        Usable(badAgent, Use(Shared, Member)).ShouldBeFalse("library skill must have empty Agent sentinel");
     }
 
     [Fact]
-    public void an_org_skill_visibility_respects_admin_all_agents_and_group_access()
+    public void a_library_skill_visibility_respects_admin_all_agents_and_group_access()
     {
         var groupA = Guid.NewGuid();
         var groupB = Guid.NewGuid();
@@ -223,28 +218,28 @@ public class SkillReachTests
             AgentDef(OtherAgent.Value, groupB),
         };
 
-        // Admin sees all org skills even with no assigned agents.
-        var emptyOrgSkill = OrgSkill(allAgents: false);
-        SkillReach.Visible(emptyOrgSkill, Admin, org, agents).ShouldBeTrue("admin sees unassigned org skill");
-        SkillReach.Visible(emptyOrgSkill, Member, org, agents).ShouldBeFalse("member does not see unassigned org skill");
+        // Admin sees all library skills even with no assigned agents.
+        var emptyLibSkill = LibrarySkill(allAgents: false);
+        SkillReach.Visible(emptyLibSkill, Admin, org, agents).ShouldBeTrue("admin sees unassigned library skill");
+        SkillReach.Visible(emptyLibSkill, Member, org, agents).ShouldBeFalse("member does not see unassigned library skill");
 
         // AllAgents is visible to every org member, never to strangers.
-        var allSkill = OrgSkill(allAgents: true);
-        SkillReach.Visible(allSkill, Member, org, agents).ShouldBeTrue("member sees allAgents org skill");
-        SkillReach.Visible(allSkill, Outsider, org, agents).ShouldBeTrue("outsider in org sees allAgents org skill");
-        SkillReach.Visible(allSkill, Stranger, org, agents).ShouldBeFalse("stranger outside org never sees org skill");
+        var allSkill = LibrarySkill(allAgents: true);
+        SkillReach.Visible(allSkill, Member, org, agents).ShouldBeTrue("member sees allAgents library skill");
+        SkillReach.Visible(allSkill, Outsider, org, agents).ShouldBeTrue("outsider in org sees allAgents library skill");
+        SkillReach.Visible(allSkill, Stranger, org, agents).ShouldBeFalse("stranger outside org never sees library skill");
 
         // Assigned to Helper (groupA): Member sees it, OtherMember & Outsider do not.
-        var helperSkill = OrgSkill(allAgents: false, Helper.Value);
+        var helperSkill = LibrarySkill(allAgents: false, Helper.Value);
         SkillReach.Visible(helperSkill, Member, org, agents).ShouldBeTrue("member has group access to helper");
         SkillReach.Visible(helperSkill, OtherMember, org, agents).ShouldBeFalse("otherMember lacks group access to helper");
         SkillReach.Visible(helperSkill, Outsider, org, agents).ShouldBeFalse("outsider lacks group access");
         SkillReach.Visible(helperSkill, Member, org, agents: null).ShouldBeFalse("fail closed without agent definitions");
 
-        // Deleted org skill is hidden from Visible, but VisibleIfLive still applies group/admin rules.
+        // Deleted library skill is hidden from Visible, but VisibleIfLive still applies group/admin rules.
         helperSkill.DeletedAt = DateTimeOffset.UtcNow;
-        SkillReach.Visible(helperSkill, Admin, org, agents).ShouldBeFalse("deleted org skill is hidden");
-        SkillReach.Visible(helperSkill, Member, org, agents).ShouldBeFalse("deleted org skill is hidden");
+        SkillReach.Visible(helperSkill, Admin, org, agents).ShouldBeFalse("deleted library skill is hidden");
+        SkillReach.Visible(helperSkill, Member, org, agents).ShouldBeFalse("deleted library skill is hidden");
         SkillReach.VisibleIfLive(helperSkill, Admin, org, agents).ShouldBeTrue("admin VisibleIfLive");
         SkillReach.VisibleIfLive(helperSkill, Member, org, agents).ShouldBeTrue("member VisibleIfLive");
         SkillReach.VisibleIfLive(helperSkill, OtherMember, org, agents).ShouldBeFalse("otherMember VisibleIfLive");

@@ -52,19 +52,7 @@ public class SkillAuthorityTests
         var fallbackOwnerNotInRoom = SharedRoom(Shared, Admin.Value, Member, OtherMember);
         SkillAuthority.MayShare(skill, fallbackOwnerNotInRoom, AdminPerson).ShouldBeFalse("an owner who is not in the room");
 
-        SkillAuthority.MayShare(Own(), room, AdminPerson).ShouldBeFalse("the agent's own skill is already shared");
-    }
-
-    [Fact]
-    public void an_agents_own_skill_is_undone_by_an_admin_or_whoever_shared_it()
-    {
-        var skill = Own();
-        var sharedByMember = ChangeBy(skill, Member);
-
-        SkillAuthority.MayUndo(skill, sharedByMember, null, MemberPerson).ShouldBeTrue("the person who shared it");
-        SkillAuthority.MayUndo(skill, sharedByMember, null, AdminPerson).ShouldBeTrue("an admin");
-        SkillAuthority.MayUndo(skill, sharedByMember, null, OtherMemberPerson).ShouldBeFalse("another member");
-        SkillAuthority.MayUndo(skill, ChangeBy(skill, null), null, OtherMemberPerson).ShouldBeFalse("a change nobody is recorded for");
+        SkillAuthority.MayShare(LibrarySkill(allAgents: false, Helper.Value), room, AdminPerson).ShouldBeFalse("a library skill is already shared");
     }
 
     [Fact]
@@ -88,11 +76,12 @@ public class SkillAuthorityTests
             SkillAuthority.MayEdit(skill, room, outside).ShouldBeFalse($"edit, {outside.Role} not in the room");
         }
 
-        // The agent's own skill is erased by an admin only.
-        SkillAuthority.MayErase(Own(), null, AdminPerson).ShouldBeTrue("an admin erases an agent's own skill");
-        SkillAuthority.MayErase(Own(), null, MemberPerson).ShouldBeFalse("a member does not");
-        SkillAuthority.MayEdit(Own(), null, AdminPerson).ShouldBeTrue("an admin edits an agent's own skill");
-        SkillAuthority.MayEdit(Own(), null, MemberPerson).ShouldBeFalse("a member does not");
+        // A library skill is erased and edited by an admin only.
+        var lib = LibrarySkill(allAgents: false, Helper.Value);
+        SkillAuthority.MayErase(lib, null, AdminPerson).ShouldBeTrue("an admin erases a library skill");
+        SkillAuthority.MayErase(lib, null, MemberPerson).ShouldBeFalse("a member does not");
+        SkillAuthority.MayEdit(lib, null, AdminPerson).ShouldBeTrue("an admin edits a library skill");
+        SkillAuthority.MayEdit(lib, null, MemberPerson).ShouldBeFalse("a member does not");
     }
 
     [Fact]
@@ -134,14 +123,14 @@ public class SkillAuthorityTests
     [Fact]
     public void a_caller_from_another_org_authorises_nothing()
     {
-        var own = Own();
+        var lib = LibrarySkill(allAgents: false, Helper.Value);
         var room = SharedRoom(Shared, Member.Value, Member, OtherMember, Admin);
         var roomSkill = InRoom(Shared);
         var outsider = PersonOf(Admin, OrgRole.Admin, OtherOrg);
 
-        SkillAuthority.MayErase(own, null, AdminPerson).ShouldBeTrue("the control: this org's admin erases the agent's own skill");
-        SkillAuthority.MayErase(own, null, outsider).ShouldBeFalse("erase, another org's admin");
-        SkillAuthority.MayUndo(own, ChangeBy(own, Admin), null, outsider).ShouldBeFalse("undo, another org's admin");
+        SkillAuthority.MayErase(lib, null, AdminPerson).ShouldBeTrue("the control: this org's admin erases the library skill");
+        SkillAuthority.MayErase(lib, null, outsider).ShouldBeFalse("erase, another org's admin");
+        SkillAuthority.MayUndo(lib, ChangeBy(lib, Admin), null, outsider).ShouldBeFalse("undo, another org's admin");
 
         SkillAuthority.MayShare(roomSkill, room, AdminPerson).ShouldBeTrue("the control: this org's admin in the room shares it");
         SkillAuthority.MayShare(roomSkill, room, outsider).ShouldBeFalse("share, another org's admin listed in the room");
@@ -184,51 +173,42 @@ public class SkillAuthorityTests
     public void a_change_of_another_skill_is_not_undone_here()
     {
         var roomSkill = InRoom(Shared);
-        var own = Own();
+        var lib = LibrarySkill(allAgents: false, Helper.Value);
         var room = SharedRoom(Shared, Member.Value, Member);
         var someOtherSkillsChange = new SkillVersion { Id = Guid.NewGuid(), SkillId = Guid.NewGuid(), Person = Member.Value };
 
         SkillAuthority.MayUndo(roomSkill, ChangeBy(roomSkill, Member), room, MemberPerson).ShouldBeTrue("the control: its own change");
         SkillAuthority.MayUndo(roomSkill, someOtherSkillsChange, room, MemberPerson).ShouldBeFalse("a room skill");
 
-        SkillAuthority.MayUndo(own, ChangeBy(own, Member), null, AdminPerson).ShouldBeTrue("the control: the agent's own skill, its own change");
-        SkillAuthority.MayUndo(own, someOtherSkillsChange, null, AdminPerson).ShouldBeFalse("the agent's own skill");
+        SkillAuthority.MayUndo(lib, ChangeBy(lib, Admin), null, AdminPerson).ShouldBeTrue("the control: the library skill, its own change");
+        SkillAuthority.MayUndo(lib, someOtherSkillsChange, null, AdminPerson).ShouldBeFalse("the library skill");
     }
 
     [Fact]
-    public void org_sharing_and_mutations_are_strictly_admin_only()
+    public void library_sharing_and_mutations_are_strictly_admin_only()
     {
         var roomSkill = InRoom(Shared);
-        var own = Own();
-        var orgSkill = OrgSkill(allAgents: true);
-        var memberChangeOnOrg = ChangeBy(orgSkill, Member);
-        var adminChangeOnOrg = ChangeBy(orgSkill, Admin);
+        var libSkill = LibrarySkill(allAgents: true);
+        var memberChangeOnLib = ChangeBy(libSkill, Member);
+        var adminChangeOnLib = ChangeBy(libSkill, Admin);
         var otherOrgAdmin = PersonOf(Admin, OrgRole.Admin, OtherOrg);
 
-        // MayShareToOrg: Admin + agent reach only (no direct room -> org).
-        SkillAuthority.MayShareToOrg(own, AdminPerson).ShouldBeTrue("admin shares agent skill to org");
-        SkillAuthority.MayShareToOrg(own, MemberPerson).ShouldBeFalse("member cannot share to org");
-        SkillAuthority.MayShareToOrg(roomSkill, AdminPerson).ShouldBeFalse("no direct room -> org promotion");
-        SkillAuthority.MayShareToOrg(orgSkill, AdminPerson).ShouldBeFalse("already org reach");
-        SkillAuthority.MayShareToOrg(own, otherOrgAdmin).ShouldBeFalse("other org admin");
+        // MayManageSharing: Admin + library reach only.
+        SkillAuthority.MayManageSharing(libSkill, AdminPerson).ShouldBeTrue("admin manages library sharing");
+        SkillAuthority.MayManageSharing(libSkill, MemberPerson).ShouldBeFalse("member cannot manage library sharing");
+        SkillAuthority.MayManageSharing(roomSkill, AdminPerson).ShouldBeFalse("not library reach");
+        SkillAuthority.MayManageSharing(libSkill, otherOrgAdmin).ShouldBeFalse("other org admin");
 
-        // MayManageSharing: Admin + org reach only.
-        SkillAuthority.MayManageSharing(orgSkill, AdminPerson).ShouldBeTrue("admin manages org sharing");
-        SkillAuthority.MayManageSharing(orgSkill, MemberPerson).ShouldBeFalse("member cannot manage org sharing");
-        SkillAuthority.MayManageSharing(own, AdminPerson).ShouldBeFalse("not org reach");
-        SkillAuthority.MayManageSharing(roomSkill, AdminPerson).ShouldBeFalse("not org reach");
-        SkillAuthority.MayManageSharing(orgSkill, otherOrgAdmin).ShouldBeFalse("other org admin");
-
-        // Org Edit, Erase, Undo: strictly Admin-only (even if Member authored the change).
-        SkillAuthority.MayEdit(orgSkill, null, AdminPerson).ShouldBeTrue();
-        SkillAuthority.MayEdit(orgSkill, null, MemberPerson).ShouldBeFalse();
-        SkillAuthority.MayErase(orgSkill, null, AdminPerson).ShouldBeTrue();
-        SkillAuthority.MayErase(orgSkill, null, MemberPerson).ShouldBeFalse();
-        SkillAuthority.MayUndo(orgSkill, adminChangeOnOrg, null, AdminPerson).ShouldBeTrue();
-        SkillAuthority.MayUndo(orgSkill, memberChangeOnOrg, null, AdminPerson).ShouldBeTrue();
-        SkillAuthority.MayUndo(orgSkill, memberChangeOnOrg, null, MemberPerson).ShouldBeFalse("no demoted-author exception for org skills");
-        SkillAuthority.MayEdit(orgSkill, null, otherOrgAdmin).ShouldBeFalse();
-        SkillAuthority.MayErase(orgSkill, null, otherOrgAdmin).ShouldBeFalse();
-        SkillAuthority.MayUndo(orgSkill, adminChangeOnOrg, null, otherOrgAdmin).ShouldBeFalse();
+        // Library Edit, Erase, Undo: strictly Admin-only (even if Member authored the change).
+        SkillAuthority.MayEdit(libSkill, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayEdit(libSkill, null, MemberPerson).ShouldBeFalse();
+        SkillAuthority.MayErase(libSkill, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayErase(libSkill, null, MemberPerson).ShouldBeFalse();
+        SkillAuthority.MayUndo(libSkill, adminChangeOnLib, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayUndo(libSkill, memberChangeOnLib, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayUndo(libSkill, memberChangeOnLib, null, MemberPerson).ShouldBeFalse("no demoted-author exception for library skills");
+        SkillAuthority.MayEdit(libSkill, null, otherOrgAdmin).ShouldBeFalse();
+        SkillAuthority.MayErase(libSkill, null, otherOrgAdmin).ShouldBeFalse();
+        SkillAuthority.MayUndo(libSkill, adminChangeOnLib, null, otherOrgAdmin).ShouldBeFalse();
     }
 }

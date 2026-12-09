@@ -68,8 +68,8 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // skill_view ticked, so the turn's head lists the skills it may use.
         var w = await f.SkillWorldAsync(provider: "fake", tools: ["skill_view"]);
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "shared-room-steps", "the shared room's steps", description: "Marker: heron");
-        // Controls: the agent's own skill, and one of the owner's private room.
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "agent-steps", "the agent's steps", description: "Marker: otter");
+        // Controls: a library skill, and one of the owner's private room.
+        await f.SeedLibrarySkillAsync(w.Org, "agent-steps", "the agent's steps", description: "Marker: otter", sharedAgents: [SkillWorld.Agent]);
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "own-room-steps", "the owner's steps", description: "Marker: badger",
             privateTo: w.MemberA);
         await f.InsertJobsAsync(JobTestData.Weekly(w));

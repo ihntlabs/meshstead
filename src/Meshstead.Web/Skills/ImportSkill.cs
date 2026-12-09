@@ -63,7 +63,7 @@ public static class ImportSkillEndpoint
             return (Refusals.BadRequest(packResult.Error!), null, SkillActTarget.None, SkillActReads.None);
 
         var pack = packResult.Value!;
-        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Agent;
+        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Library;
         var reads = await SkillStore.ImportReadsAsync(session, caller.OrgId, agentId, reach, pack.Name, ct);
         return (WolverineContinue.NoProblems, new SkillPackInput(agentId, pack, scope), target, reads);
     }
@@ -77,13 +77,13 @@ public static class ImportSkillEndpoint
         TimeProvider clock)
     {
         if (!string.IsNullOrEmpty(input.Scope)
-            && !string.Equals(input.Scope, "agent", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(input.Scope, "library", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(input.Scope, "room", StringComparison.OrdinalIgnoreCase))
         {
-            return (Refusals.BadRequest("scope must be 'agent' or 'room'."), null);
+            return (Refusals.BadRequest("scope must be 'library' or 'room'."), null);
         }
 
-        var (answer, write) = SkillStore.Import(input.AgentId, target, reads, input.Pack, caller, clock.GetUtcNow());
+        var (answer, write) = SkillStore.Import(input.AgentId, target, reads, input.Pack, caller, clock.GetUtcNow(), explicitAssignment: false);
         return (answer.Problem(), write);
     }
 

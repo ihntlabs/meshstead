@@ -854,10 +854,10 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_refused_share_is_read_nothing_beyond_the_skill_the_org_and_the_room()
     {
         var w = await f.SkillWorldAsync();
-        // The room's skill (the shared room is the admin's), and the agent's own skill of that name already there.
+        // The room's skill (the shared room is the admin's), and the library skill of that name already there.
         var source = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.Shared), "deploy-checks", "1. Build.");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "1. Old.");
-        const string ownKey = "agent|deploy-checks";
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Old.", sharedAgents: [SkillWorld.Agent]);
+        const string ownKey = "library|deploy-checks";
 
         var (member, memberTarget, memberLoaded, memberReads) = await ShareLoadAsync(source.Id, w.MemberA);
         var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await ShareLoadAsync(source.Id, w.Guest);
@@ -875,36 +875,36 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         memberReads.Commands.ShouldBe(1 + SnapshotCommands + 1, "the skill, the org's, the room (the caller is the middleware's)");
         outsiderReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's: a skill that cannot be seen is not read further");
 
-        // Control: the room's owner is let through, and then the current version and the agent's own skill are read.
+        // Control: the room's owner is let through, and then the current version and the library skill are read.
         var (owner, ownerTarget, ownerLoaded, ownerReads) = await ShareLoadAsync(source.Id, w.Admin);
         owner.ShouldBeSameAs(WolverineContinue.NoProblems);
         ownerTarget.Skill.ShouldNotBeNull().Id.ShouldBe(source.Id);
         ownerTarget.Room.ShouldNotBeNull().Id.ShouldBe(w.Shared);
         ownerLoaded.Current.ShouldNotBeNull().SkillId.ShouldBe(source.Id);
-        ownerLoaded.Holder.ShouldNotBeNull().Reach.ShouldBe("agent");
-        ownerReads.Bound(ownKey).ShouldBeTrue("once allowed, the agent's own skill of that name is looked up");
+        ownerLoaded.Holder.ShouldNotBeNull().Reach.ShouldBe("library");
+        ownerReads.Bound(ownKey).ShouldBeTrue("once allowed, the library skill of that name is looked up");
         ownerLoaded.HolderCurrent.ShouldNotBeNull().SkillId.ShouldBe(ownerLoaded.Holder.Id);
-        ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the agent's own skill's are read");
-        ownerReads.Commands.ShouldBe(1 + SnapshotCommands + 1 + 3,
-            "the gate's reads, then the version, the agent's own skill and its version (no count: it exists)");
+        ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the library skill's are read");
+        ownerReads.Commands.ShouldBe(1 + SnapshotCommands + 1 + 1 + 3,
+            "the gate's reads (skill, org, agents, room), then the version, the library skill and its version (no count: it exists)");
     }
 
     [Fact]
-    public async Task a_refused_share_to_org_is_read_nothing_beyond_the_skill_and_the_org()
+    public async Task a_refused_cross_agent_share_by_non_admin_reads_nothing_beyond_the_gate()
     {
         var w = await f.SkillWorldAsync();
-        var agentSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "org-candidate", "1. Ship.");
-        const string orgKey = "org|org-candidate";
+        var roomSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.PrivateA), "org-candidate", "1. Ship.", privateTo: w.MemberA);
+        const string libraryKey = "library|org-candidate";
 
         var (member, memberTarget, memberLoaded, memberReads) = await ShareLoadAsync(
-            agentSkill.Id, w.MemberA, new ShareSkill(1, Target: "org", AllAgents: true));
+            roomSkill.Id, w.MemberA, new ShareSkill(1, AllAgents: true));
 
-        await ShouldRefuseAsync(member, 403, "a non-admin cannot share an agent skill to org");
+        await ShouldRefuseAsync(member, 403, "a non-admin cannot share a room skill to all agents");
         memberTarget.ShouldBe(SkillActTarget.None);
         memberLoaded.ShouldBe(SkillActReads.None);
         memberReads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
-        memberReads.Touched(SkillVersionTable).ShouldBeFalse("a refused ShareToOrg must not read any version");
-        memberReads.Bound(orgKey).ShouldBeFalse("a refused ShareToOrg must not look up the org holder");
+        memberReads.Touched(SkillVersionTable).ShouldBeFalse("a refused cross-agent Share must not read any version");
+        memberReads.Bound(libraryKey).ShouldBeFalse("a refused cross-agent Share must not look up the library holder");
     }
 
     [Fact]
@@ -916,14 +916,14 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var created = (await WithSkillStoreAsync(s => s.CreateAsync(write, "old-name", "Steps", "1. Build.", CancellationToken.None))).Skill!;
         var rename = (await WithSkillStoreAsync(s => s.PatchAsync(write, "old-name", null, null, null, null, "new-name", CancellationToken.None))).ChangeId!.Value;
         var oldKey = $"{SkillTestData.ReachOf(w.Shared)}|old-name";
-        // And an agent's own skill, which only an admin or its sharer may undo.
-        var agents = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
+        // And a library skill, which only an admin may undo.
+        var agents = await f.SeedLibrarySkillAsync(w.Org, "shared-steps", "1. Ship.", sharedAgents: [SkillWorld.Agent]);
         var agentsChange = (await f.AllSkillVersionsAsync(agents.Id)).Single().Id;
 
         var (member, memberTarget, memberLoaded, memberReads) = await UndoLoadAsync(agentsChange, w.MemberA);
         var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await UndoLoadAsync(rename, w.Guest);
 
-        await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not undo its change");
+        await ShouldRefuseAsync(member, 403, "a member who may see the library skill and not undo its change");
         await ShouldRefuseAsync(outsider, 404, "a member outside the room, from whom the room's skill is hidden");
         foreach (var (target, loaded, reads) in new[] { (memberTarget, memberLoaded, memberReads), (outsiderTarget, outsiderLoaded, outsiderReads) })
         {
@@ -933,7 +933,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.StatementsTouching(SkillVersionTable).ShouldBe(1, "the change itself is the only version a refusal is read");
             reads.Bound(oldKey).ShouldBeFalse("a refusal is not read the skill that holds the earlier name");
         }
-        memberReads.Commands.ShouldBe(2 + SnapshotCommands, "the change, its skill and the org's (the agent's own has no room; the caller is the middleware's)");
+        memberReads.Commands.ShouldBe(2 + SnapshotCommands + 1, "the change, its skill, the org's, and the agents (library skill has no room)");
         outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the change, its skill and the org's: a skill that cannot be seen is not read further");
 
         // Control: a person of the room is let through, and then the version before and the holder of the earlier name are read.
@@ -953,19 +953,19 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync();
         var roomSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.Shared), "room-steps", "1. Build.");
-        var agents = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
+        var agents = await f.SeedLibrarySkillAsync(w.Org, "shared-steps", "1. Ship.", sharedAgents: [SkillWorld.Agent]);
 
         var (member, memberTarget, memberReads) = await EraseLoadAsync(agents.Id, w.MemberA);
         var (outsider, outsiderTarget, outsiderReads) = await EraseLoadAsync(roomSkill.Id, w.Guest);
 
-        await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not erase it");
+        await ShouldRefuseAsync(member, 403, "a member who may see the library skill and not erase it");
         await ShouldRefuseAsync(outsider, 404, "a member outside the room, from whom the room's skill is hidden");
         foreach (var (target, reads) in new[] { (memberTarget, memberReads), (outsiderTarget, outsiderReads) })
         {
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
             reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
         }
-        memberReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's (the agent's own has no room; the caller is the middleware's)");
+        memberReads.Commands.ShouldBe(1 + SnapshotCommands + 1, "the skill, the org's, and the agents (library skill has no room)");
         outsiderReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's: a skill that cannot be seen is not read further");
 
         // Control: an admin may erase the agent's own, a person of the room the room's. Delete reads no version, allowed or not.
@@ -1028,7 +1028,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_refused_agent_read_is_read_nothing_but_the_agent()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "agent-steps", "1. Everyone.");
+        await f.SeedLibrarySkillAsync(w.Org, "agent-steps", "1. Everyone.", sharedAgents: [SkillWorld.Agent]);
         // A person of another org, stored straight in (a second org cannot be set up through the API).
         var stranger = new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin, DisplayName = "Stranger" };
         await using (var s = f.Host.DocumentStore().LightweightSession())

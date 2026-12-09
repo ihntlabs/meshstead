@@ -1,11 +1,11 @@
 import { api, ApiError } from '@/shared/api/client'
 
-/** One skill as a list row. `reach` is `room` (one conversation), `agent` (every chat of the agent), or `org` (shared across agents). */
+/** One skill as a list row. `reach` is `room` (one conversation) or `library` (shared across assigned agents). */
 export type SkillRow = {
   id: string
   name: string
   description: string
-  reach: 'room' | 'agent' | 'org'
+  reach: 'room' | 'library'
   roomId?: string | null
   roomName: string | null
   private: boolean
@@ -21,7 +21,6 @@ export type SkillRow = {
   sharedAgents?: string[]
   sharingRevision?: number
   matchesWiderCopy?: boolean
-  canShareOrg?: boolean
   canManageSharing?: boolean
 }
 
@@ -64,7 +63,6 @@ export type SkillImported = { skillId: string; name: string; version: number; dr
 
 export type ShareSkillRequest = {
   version: number
-  target?: 'agent' | 'org' | null
   expectedTargetVersion?: number | null
   allAgents?: boolean | null
   sharedAgents?: string[] | null
@@ -106,7 +104,7 @@ async function parseImportResponse(response: Response): Promise<SkillImported> {
 export async function importSkill(
   agent: string,
   file: File,
-  options: { scope?: 'agent' | 'room'; roomId?: string } = {},
+  options: { scope?: 'library' | 'room'; roomId?: string } = {},
 ): Promise<SkillImported> {
   const form = new FormData()
   form.append('file', file)

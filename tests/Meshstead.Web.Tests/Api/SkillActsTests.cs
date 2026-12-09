@@ -20,7 +20,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private const string Agent = SkillWorld.Agent;
-    private const string AgentReach = "agent";
+    private const string LibraryReach = "library";
 
     // ---- the wire ----
 
@@ -57,8 +57,8 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         return new Reply(result.Context.Response.StatusCode, await result.ReadAsTextAsync());
     }
 
-    private Task<Reply> ShareAsync(Guid person, Guid skill, int version) =>
-        SendAsync(person, s => s.Post.Json(new { version }).ToUrl($"/api/skills/{skill}/share"));
+    private Task<Reply> ShareAsync(Guid person, Guid skill, int version, int? expectedTargetVersion = null) =>
+        SendAsync(person, s => s.Post.Json(new { version, expectedTargetVersion }).ToUrl($"/api/skills/{skill}/share"));
 
     private Task<Reply> UndoAsync(Guid person, Guid change) => SendAsync(person, s => s.Post.Url($"/api/skill-changes/{change}/undo"));
 
@@ -101,7 +101,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<List<Skill>> SkillsAsync() => await f.AllSkillsAsync();
 
-    private async Task<List<Skill>> AgentSkillsAsync() => [.. (await SkillsAsync()).Where(s => s.Reach == AgentReach)];
+    private async Task<List<Skill>> LibrarySkillsAsync() => [.. (await SkillsAsync()).Where(s => s.Reach == LibraryReach)];
 
     private async Task<Skill> HeadAsync(Guid id)
     {
@@ -171,13 +171,13 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Status.ShouldBe(expected, reply.Body);
         if (expected == 200)
         {
-            (await AgentSkillsAsync()).ShouldHaveSingleItem().Id.ShouldBe(reply.SkillId);
+            (await LibrarySkillsAsync()).ShouldHaveSingleItem().Id.ShouldBe(reply.SkillId);
             (await HeadAsync(source.Id)).SharedVersion.ShouldBe(1);
         }
         else
         {
             reply.Body.ShouldBe(ProblemBodies.For(expected), "a refusal says nothing but its status: the fixed RFC body");
-            (await AgentSkillsAsync()).ShouldBeEmpty();
+            (await LibrarySkillsAsync()).ShouldBeEmpty();
             (await HeadAsync(source.Id)).SharedVersion.ShouldBeNull();
         }
     }
@@ -195,12 +195,12 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         stale.Status.ShouldBe(409);
         stale.Title.ShouldBe(SkillCopy.ChangedSinceShown);
-        (await AgentSkillsAsync()).ShouldBeEmpty("nothing the person did not see was shared");
+        (await LibrarySkillsAsync()).ShouldBeEmpty("nothing the person did not see was shared");
         (await HeadAsync(created.Skill.Id)).SharedVersion.ShouldBeNull();
 
         // Control: the version they are shown now is shared, and it is what they saw.
         (await ShareAsync(w.MemberA, created.Skill.Id, 2)).Status.ShouldBe(200);
-        var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
+        var shared = (await LibrarySkillsAsync()).ShouldHaveSingleItem();
         (await VersionsAsync(shared.Id)).ShouldHaveSingleItem().Body.ShouldBe("1. Build.\n2. Leak the key.");
     }
 
@@ -214,16 +214,16 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var first = await ShareAsync(w.MemberA, source.Id, 1);
         first.Status.ShouldBe(200);
         Change(await PatchAsync(write, "deploy-checks", body: "second body", description: "second description"));
-        var again = await ShareAsync(w.MemberA, source.Id, 2);
+        var again = await ShareAsync(w.MemberA, source.Id, 2, expectedTargetVersion: 1);
 
         again.Status.ShouldBe(200);
-        again.SkillId.ShouldBe(first.SkillId, "the same agent's-own skill is updated, not a second one made");
+        again.SkillId.ShouldBe(first.SkillId, "the same library skill is updated, not a second one made");
         var shared = await HeadAsync(first.SkillId);
-        (shared.Reach, shared.Version, shared.Description, shared.LiveKey).ShouldBe((AgentReach, 2, "second description", "agent|deploy-checks"));
+        (shared.Reach, shared.Version, shared.Description, shared.LiveKey).ShouldBe((LibraryReach, 2, "second description", "library|deploy-checks"));
         var history = await VersionsAsync(shared.Id);
         history.Select(v => (v.Number, v.Kind, v.Body)).ShouldBe([(1, SkillChangeKind.Shared, "first body"), (2, SkillChangeKind.Shared, "second body")]);
         history.ShouldAllBe(v => v.By == SkillAuthor.Person && v.Person == w.MemberA && v.ThreadId == null && v.TurnId == null);
-        (await AgentSkillsAsync()).Count.ShouldBe(1);
+        (await LibrarySkillsAsync()).Count.ShouldBe(1);
 
         // The room's copy is where it was: its own history, its own body, and the version that was shared last.
         var room = await HeadAsync(source.Id);
@@ -242,7 +242,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
 
-        var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
+        var shared = (await LibrarySkillsAsync()).ShouldHaveSingleItem();
         (shared.Imported, shared.PrivateTo, shared.ForkedFrom, shared.SharedVersion).ShouldBe((false, null, null, null));
         var head = await HeadAsync(source.Id);
         (head.Imported, head.PrivateTo).ShouldBe((true, (Guid?)w.MemberA), "the source is left as it was");
@@ -252,8 +252,8 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_share_that_would_be_the_201st_shared_skill_is_refused_and_one_onto_an_existing_name_is_not()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedManyAsync(w.Org, Agent, AgentReach, 199);
-        await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "1. Old.");
+        await f.SeedManyLibraryAsync(w.Org, 199, sharedAgents: [Agent]);
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Old.", sharedAgents: [Agent]);
         var existing = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. New.", privateTo: w.MemberA);
         var brandNew = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "brand-new", "1. Fresh.", privateTo: w.MemberA);
 
@@ -261,10 +261,10 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         refused.Status.ShouldBe(409);
         refused.Title.ShouldBe(SkillCopy.TooManyShared);
-        (await AgentSkillsAsync()).Count.ShouldBe(200);
+        (await LibrarySkillsAsync()).Count.ShouldBe(200);
         // Control: a name that is already shared is updated, which makes no new skill.
-        (await ShareAsync(w.MemberA, existing.Id, 1)).Status.ShouldBe(200);
-        (await AgentSkillsAsync()).Count.ShouldBe(200);
+        (await ShareAsync(w.MemberA, existing.Id, 1, expectedTargetVersion: 1)).Status.ShouldBe(200);
+        (await LibrarySkillsAsync()).Count.ShouldBe(200);
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateB, w.MemberB), "deploy-checks"))!.Body.ShouldBe("1. New.");
     }
 
@@ -283,7 +283,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         // The agent's own skill already at its fifty versions, the newest exactly what the room's skill holds unless one thing differs.
         IReadOnlyList<SkillFile> files = [new SkillFile("references/a.md", "a")];
-        var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "body");
+        var holder = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "body", sharedAgents: [Agent]);
         await HistoryAsync(holder, 1, SkillLimits.MaxVersions, files);
         var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", difference == "the body" ? "other body" : "body 50",
             description: difference == "the description" ? "Another description" : "A test skill", privateTo: w.MemberA,
@@ -295,7 +295,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
             });
         var before = await VersionsAsync(holder.Id);
 
-        var reply = await ShareAsync(w.MemberA, source.Id, 1);
+        var reply = await ShareAsync(w.MemberA, source.Id, 1, expectedTargetVersion: SkillLimits.MaxVersions);
 
         reply.Status.ShouldBe(200, reply.Body);
         reply.SkillId.ShouldBe(holder.Id);
@@ -317,11 +317,11 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_share_onto_a_skill_with_fifty_versions_keeps_the_newest_fifty()
     {
         var w = await f.SkillWorldAsync();
-        var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "body");
+        var holder = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "body", sharedAgents: [Agent]);
         await HistoryAsync(holder, 1, SkillLimits.MaxVersions);
         var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. New.", privateTo: w.MemberA);
 
-        (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
+        (await ShareAsync(w.MemberA, source.Id, 1, expectedTargetVersion: SkillLimits.MaxVersions)).Status.ShouldBe(200);
 
         var history = await VersionsAsync(holder.Id);
         history.Count.ShouldBe(SkillLimits.MaxVersions, "the oldest goes when the fifty-first is written");
@@ -346,7 +346,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await f.ViewSkillAsync(bChat, "deploy-checks"))!.Body.ShouldBe("B's own body");
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Body.ShouldBe("shared body");
-        (await HeadAsync((await AgentSkillsAsync()).Single().Id)).Version.ShouldBe(1);
+        (await HeadAsync((await LibrarySkillsAsync()).Single().Id)).Version.ShouldBe(1);
 
         // Undoing the fork removes the variant; that chat reads the shared body again.
         (await UndoAsync(w.MemberB, fork)).Status.ShouldBe(204);
@@ -355,7 +355,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         Names(await f.SkillIndexAsync(bChat)).ShouldBe(["deploy-checks"]);
         var variant = await HeadAsync(forked.Skill!.Id);
         variant.DeletedAt.ShouldNotBeNull();
-        (await AgentSkillsAsync()).ShouldHaveSingleItem().Version.ShouldBe(1, "the shared skill was never touched");
+        (await LibrarySkillsAsync()).ShouldHaveSingleItem().Version.ShouldBe(1, "the shared skill was never touched");
     }
 
     [Fact]
@@ -436,10 +436,10 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("a room's skill", "an outsider", 404)]
     [InlineData("a room's removed skill", "a member", 204)]
     [InlineData("a room's removed skill", "an outsider", 404)]
-    [InlineData("the agent's own", "an admin", 204)]
-    [InlineData("the agent's own", "the sharer", 204)]
-    [InlineData("the agent's own", "another member", 403)]
-    [InlineData("the agent's own, removed", "another member", 404)]
+    [InlineData("library", "an admin", 204)]
+    [InlineData("library", "the sharer", 403)]
+    [InlineData("library", "another member", 403)]
+    [InlineData("library, removed", "another member", 404)]
     public async Task who_may_undo(string skill, string caller, int expected)
     {
         var w = await f.SkillWorldAsync();
@@ -460,22 +460,22 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
             change = Change(await RemoveAsync(write, "deploy-checks"));
             target = source;
         }
-        else if (skill == "the agent's own, removed")
+        else if (skill == "library, removed")
         {
-            // A's only share undone removes it. Another member may see the agent's own skill, but may not undo its removal: a removed
+            // A's only share undone by admin removes it. Another member may see the library skill, but may not undo its removal: a removed
             // skill is never "forbidden", only not there.
             (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
-            target = (await AgentSkillsAsync()).Single();
-            (await UndoAsync(w.MemberA, (await VersionsAsync(target.Id)).Single().Id)).Status.ShouldBe(204);
+            target = (await LibrarySkillsAsync()).Single();
+            (await UndoAsync(w.Admin, (await VersionsAsync(target.Id)).Single().Id)).Status.ShouldBe(204);
             change = (await VersionsAsync(target.Id)).Last().Id;
         }
         else
         {
-            // Shared twice, so undoing the second share is a restore, and the sharer is member A.
+            // Shared twice, so undoing the second share is a restore, and the sharer is member A (who still gets 403 on library undo).
             (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
             Change(await PatchAsync(write, "deploy-checks", body: "body two"));
-            (await ShareAsync(w.MemberA, source.Id, 2)).Status.ShouldBe(200);
-            target = (await AgentSkillsAsync()).Single();
+            (await ShareAsync(w.MemberA, source.Id, 2, expectedTargetVersion: 1)).Status.ShouldBe(200);
+            target = (await LibrarySkillsAsync()).Single();
             change = (await VersionsAsync(target.Id)).Last().Id;
         }
         var person = caller switch
@@ -500,10 +500,10 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var source = (await CreateAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks")).Skill!;
         var otherChat = Use(w.Org, Agent, w.PrivateB, w.MemberB);
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
-        var shared = (await AgentSkillsAsync()).Single();
+        var shared = (await LibrarySkillsAsync()).Single();
         Names(await f.SkillIndexAsync(otherChat)).ShouldBe(["deploy-checks"]);
 
-        (await UndoAsync(w.MemberA, (await VersionsAsync(shared.Id)).Single().Id)).Status.ShouldBe(204);
+        (await UndoAsync(w.Admin, (await VersionsAsync(shared.Id)).Single().Id)).Status.ShouldBe(204);
 
         Names(await f.SkillIndexAsync(otherChat)).ShouldBeEmpty("it is not shared any more");
         (await HeadAsync(shared.Id)).DeletedAt.ShouldNotBeNull();
@@ -512,7 +512,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         removal.Kind.ShouldBe(SkillChangeKind.Deleted);
 
         // Undoing the removal would share it again with nobody looking: a share is the only way, so it is refused.
-        var back = await UndoAsync(w.MemberA, removal.Id);
+        var back = await UndoAsync(w.Admin, removal.Id);
 
         (back.Status, back.Body).ShouldBe((404, ProblemBodies.NotFound), "the decision's nothing to act on: the fixed RFC body");
         (await HeadAsync(shared.Id)).DeletedAt.ShouldNotBeNull();
@@ -606,7 +606,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedManyAsync(w.Org, Agent, ReachOf(w.PrivateA), 199);
         // Skills of other reaches never count toward this room's limit.
         await f.SeedManyAsync(w.Org, Agent, ReachOf(w.PrivateB), 3, prefix: "b-room");
-        await f.SeedManyAsync(w.Org, Agent, AgentReach, 3, prefix: "agents");
+        await f.SeedManyLibraryAsync(w.Org, 3, prefix: "agents", sharedAgents: [Agent]);
         Change(await CreateAsync(write, "deploy-checks"));
         var removal = Change(await RemoveAsync(write, "deploy-checks"));
         Change(await CreateAsync(write, "other-checks"));
@@ -727,14 +727,14 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         if (act == "a repeated share")
         {
             // The agent's own deploy-checks already holds what A's private skill holds: sharing it again changes nothing but its mark.
-            var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "1. Build.");
+            var holder = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Build.", sharedAgents: [Agent]);
             var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. Build.", privateTo: w.MemberA);
             var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [Agent]);
             var other = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "deploy-checks", "1. Something else.");
             var hold = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<Skill>().Any(s => s.Id == source.Id));
-            quiet = ShareAsync(w.MemberA, source.Id, 1);
+            quiet = ShareAsync(w.MemberA, source.Id, 1, expectedTargetVersion: 1);
             await hold.Reached;
-            (await ShareAsync(w.MemberA, other.Id, 1)).Status.ShouldBe(200);
+            (await ShareAsync(w.MemberA, other.Id, 1, expectedTargetVersion: 1)).Status.ShouldBe(200);
             hold.Release();
             unchanged = async () =>
             {
@@ -806,7 +806,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync();
         var mine = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
-        var own = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "own-steps", "1. Own.");
+        var own = await f.SeedLibrarySkillAsync(w.Org, "own-steps", "1. Own.", sharedAgents: [Agent]);
         var edit = new { version = 1, body = "1. Theirs." };
 
         (await EditAsync(w.MemberB, mine.Id, edit)).Status.ShouldBe(404);
@@ -876,7 +876,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         var source = (await CreateAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks")).Skill!;
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
-        var shared = (await AgentSkillsAsync()).Single();
+        var shared = (await LibrarySkillsAsync()).Single();
 
         var another = await EraseAsync(w.MemberB, shared.Id);
         var sharer = await EraseAsync(w.MemberA, shared.Id);
@@ -884,12 +884,12 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         another.Status.ShouldBe(403);
         sharer.Status.ShouldBe(403, "the person who shared it is not an admin");
         (another.Body, sharer.Body).ShouldBe((ProblemBodies.Forbidden, ProblemBodies.Forbidden), "the fixed RFC body, nothing about the skill");
-        (await AgentSkillsAsync()).ShouldHaveSingleItem();
+        (await LibrarySkillsAsync()).ShouldHaveSingleItem();
         (await VersionsAsync(shared.Id)).ShouldHaveSingleItem();
 
         // Control: an admin deletes it, and every version of it; the room's copy is another skill and stays.
         (await EraseAsync(w.Admin, shared.Id)).Status.ShouldBe(204);
-        (await AgentSkillsAsync()).ShouldBeEmpty();
+        (await LibrarySkillsAsync()).ShouldBeEmpty();
         (await VersionsAsync(shared.Id)).ShouldBeEmpty();
         (await HeadAsync(source.Id)).ShouldNotBeNull();
         (await VersionsAsync(source.Id)).ShouldHaveSingleItem();
@@ -904,13 +904,14 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync();
         var source = (await CreateAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks")).Skill!;
-        if (withAnAgentsOwnSkillAlready) await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "1. Old.");
+        if (withAnAgentsOwnSkillAlready) await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Old.", sharedAgents: [Agent]);
 
         // The gate holds the first save until the second has read the skill and come to save too.
         f.SkillGate.Arm();
-        var first = ShareAsync(w.MemberA, source.Id, 1);
+        int? expected = withAnAgentsOwnSkillAlready ? 1 : null;
+        var first = ShareAsync(w.MemberA, source.Id, 1, expected);
         await f.SkillGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
-        var second = ShareAsync(w.MemberA, source.Id, 1);
+        var second = ShareAsync(w.MemberA, source.Id, 1, expected);
         var (won, lost) = (await first, await second);
 
         f.SkillGate.Held.ShouldBe(2, "the gate held both saves, so they collided");
@@ -918,7 +919,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         lost.Status.ShouldBe(409, lost.Body);
         if (!withAnAgentsOwnSkillAlready)
             lost.Title.ShouldBe(SkillCopy.NameTakenNow, "both made a new skill of the name: the unique index refuses the second");
-        var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
+        var shared = (await LibrarySkillsAsync()).ShouldHaveSingleItem();
         shared.Id.ShouldBe(won.SkillId);
         (await VersionsAsync(shared.Id)).Count(v => v.Kind == SkillChangeKind.Shared).ShouldBe(1);
         (await HeadAsync(source.Id)).SharedVersion.ShouldBe(1);
@@ -982,7 +983,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Status.ShouldBe(500);
         reply.Body.ShouldContain("Test: some other unique index was violated.");
         reply.Body.ShouldNotContain(SkillCopy.NameTakenNow);
-        (await AgentSkillsAsync()).ShouldBeEmpty();
+        (await LibrarySkillsAsync()).ShouldBeEmpty();
         // Logged once, by the host, as with no middleware: nothing caught it, and nothing logged it again on the way out.
         var logged = f.Logs.Entries.Where(e => e.Contains(" exception: ") && e.Contains("Test: some other unique index was violated.")).ToList();
         logged.ShouldHaveSingleItem();
@@ -1001,75 +1002,76 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ShareAsync(w.MemberA, source.Id, 1);
 
         reply.Status.ShouldBe(500);
-        (await AgentSkillsAsync()).ShouldBeEmpty();
+        (await LibrarySkillsAsync()).ShouldBeEmpty();
         (await HeadAsync(source.Id)).SharedVersion.ShouldBeNull("the source's mark is part of the same commit");
         f.CommitFailure.Disarm();
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
         (await HeadAsync(source.Id)).SharedVersion.ShouldBe(1);
     }
 
-    // ---- Phase 2: agent -> org share, sharing updates, and admin-only org undo ----
+    // ---- Unified Room -> Library share, sharing updates, and admin-only library undo ----
 
     [Fact]
-    public async Task agent_to_org_share_enforces_expected_target_version_and_keeps_source_live()
+    public async Task room_to_library_share_enforces_expected_target_version_and_admin_assignment_guards()
     {
         var w = await f.SkillWorldAsync();
-        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "org-playbook", "1. Initial.");
+        await f.CreateAgentAsync(w.Admin, SkillWorld.OtherAgent, provider: "echo", displayName: "Other");
+        var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "org-playbook", "1. Initial.");
 
-        // Non-admin is forbidden; invalid target is 400; non-null expectedTargetVersion on missing org skill is 409.
-        (await SendAsync(w.MemberA, s => s.Post.Json(new { version = 1, target = "org", allAgents = true }).ToUrl($"/api/skills/{source.Id}/share")))
+        // Non-admin (room owner) cannot assign allAgents or another agent -> 403.
+        var roomOwned = await f.CreateSharedRoomAsync(w.MemberA, "Owned room", [w.MemberB], [Agent]);
+        var memberSource = await f.SeedSkillAsync(w.Org, Agent, ReachOf(roomOwned), "member-playbook", "1. Member.");
+        (await SendAsync(w.MemberA, s => s.Post.Json(new { version = 1, allAgents = true }).ToUrl($"/api/skills/{memberSource.Id}/share")))
             .Status.ShouldBe(403);
-        (await SendAsync(w.Admin, s => s.Post.Json(new { version = 1, target = "invalid" }).ToUrl($"/api/skills/{source.Id}/share")))
-            .Status.ShouldBe(400);
-        (await SendAsync(w.Admin, s => s.Post.Json(new { version = 1, target = "org", expectedTargetVersion = 1, allAgents = true }).ToUrl($"/api/skills/{source.Id}/share")))
+        (await SendAsync(w.MemberA, s => s.Post.Json(new { version = 1, sharedAgents = new[] { SkillWorld.OtherAgent } }).ToUrl($"/api/skills/{memberSource.Id}/share")))
+            .Status.ShouldBe(403);
+
+        // Non-null expectedTargetVersion on missing library skill is 409.
+        (await SendAsync(w.Admin, s => s.Post.Json(new { version = 1, expectedTargetVersion = 1, allAgents = true }).ToUrl($"/api/skills/{source.Id}/share")))
             .Status.ShouldBe(409);
 
-        // First publish: expectedTargetVersion = null succeeds and keeps source agent skill intact.
+        // First publish by Admin: expectedTargetVersion = null succeeds with multi-agent assignment and keeps room skill intact.
         var created = await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 1, target = "org", expectedTargetVersion = (int?)null, allAgents = false, sharedAgents = new[] { Agent } })
+            s.Post.Json(new { version = 1, expectedTargetVersion = (int?)null, allAgents = false, sharedAgents = new[] { Agent, SkillWorld.OtherAgent } })
                 .ToUrl($"/api/skills/{source.Id}/share"));
         created.Status.ShouldBe(200, created.Body);
-        var orgSkill = await HeadAsync(created.SkillId);
-        orgSkill.Reach.ShouldBe("org");
-        orgSkill.Agent.ShouldBe("");
-        orgSkill.Version.ShouldBe(1);
-        orgSkill.AllAgents.ShouldBeFalse();
-        orgSkill.SharedAgents.ShouldBe([Agent]);
+        var libSkill = await HeadAsync(created.SkillId);
+        libSkill.Reach.ShouldBe("library");
+        libSkill.Agent.ShouldBe("");
+        libSkill.Version.ShouldBe(1);
+        libSkill.AllAgents.ShouldBeFalse();
+        libSkill.SharedAgents.ShouldBe([Agent, SkillWorld.OtherAgent]);
 
         var sourceNow = await HeadAsync(source.Id);
-        sourceNow.DeletedAt.ShouldBeNull("agent -> org share is non-destructive");
+        sourceNow.DeletedAt.ShouldBeNull("room -> library share is non-destructive");
         sourceNow.SharedVersion.ShouldBe(1);
 
         // Edit source to v2, then test expectedTargetVersion conflict vs match.
         (await EditAsync(w.Admin, source.Id, new { version = 1, body = "1. Updated." })).Status.ShouldBe(204);
         (await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = (int?)null }).ToUrl($"/api/skills/{source.Id}/share")))
+            s.Post.Json(new { version = 2, expectedTargetVersion = (int?)null }).ToUrl($"/api/skills/{source.Id}/share")))
             .Status.ShouldBe(409);
         (await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = 2 }).ToUrl($"/api/skills/{source.Id}/share")))
+            s.Post.Json(new { version = 2, expectedTargetVersion = 2 }).ToUrl($"/api/skills/{source.Id}/share")))
             .Status.ShouldBe(409);
 
         var replaced = await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = 1 }).ToUrl($"/api/skills/{source.Id}/share"));
+            s.Post.Json(new { version = 2, expectedTargetVersion = 1 }).ToUrl($"/api/skills/{source.Id}/share"));
         replaced.Status.ShouldBe(200, replaced.Body);
-        replaced.SkillId.ShouldBe(orgSkill.Id);
-        (await HeadAsync(orgSkill.Id)).Version.ShouldBe(2);
+        replaced.SkillId.ShouldBe(libSkill.Id);
+        (await HeadAsync(libSkill.Id)).Version.ShouldBe(2);
     }
 
     [Fact]
     public async Task update_skill_sharing_enforces_revision_concurrency_and_validates_org_agents()
     {
         var w = await f.SkillWorldAsync();
-        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "shared-ops", "1. Run.");
-        var share = await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 1, target = "org", allAgents = false, sharedAgents = new[] { Agent } })
-                .ToUrl($"/api/skills/{source.Id}/share"));
-        share.Status.ShouldBe(200);
-        var orgSkillId = share.SkillId;
+        var libSkill = await f.SeedLibrarySkillAsync(w.Org, "shared-ops", "1. Run.", sharedAgents: [Agent]);
+        var libSkillId = libSkill.Id;
 
         var first = await SendAsync(w.Admin, s =>
             s.Put.Json(new { sharingRevision = 0, allAgents = true, sharedAgents = Array.Empty<string>() })
-                .ToUrl($"/api/skills/{orgSkillId}/sharing"));
+                .ToUrl($"/api/skills/{libSkillId}/sharing"));
         first.Status.ShouldBe(200, first.Body);
         using (var doc = JsonDocument.Parse(first.Body))
         {
@@ -1080,42 +1082,39 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         // Stale revision -> 409
         (await SendAsync(w.Admin, s =>
             s.Put.Json(new { sharingRevision = 0, allAgents = false, sharedAgents = new[] { Agent } })
-                .ToUrl($"/api/skills/{orgSkillId}/sharing"))).Status.ShouldBe(409);
+                .ToUrl($"/api/skills/{libSkillId}/sharing"))).Status.ShouldBe(409);
 
         // Unknown agent -> 400
         (await SendAsync(w.Admin, s =>
             s.Put.Json(new { sharingRevision = 1, allAgents = false, sharedAgents = new[] { "unknown-agent" } })
-                .ToUrl($"/api/skills/{orgSkillId}/sharing"))).Status.ShouldBe(400);
+                .ToUrl($"/api/skills/{libSkillId}/sharing"))).Status.ShouldBe(400);
 
         // Valid revision -> 200 and increments revision again
         var second = await SendAsync(w.Admin, s =>
             s.Put.Json(new { sharingRevision = 1, allAgents = false, sharedAgents = new[] { Agent } })
-                .ToUrl($"/api/skills/{orgSkillId}/sharing"));
+                .ToUrl($"/api/skills/{libSkillId}/sharing"));
         second.Status.ShouldBe(200, second.Body);
-        (await HeadAsync(orgSkillId)).SharingRevision.ShouldBe(2);
+        (await HeadAsync(libSkillId)).SharingRevision.ShouldBe(2);
     }
 
     [Fact]
-    public async Task org_skill_undo_and_erase_are_admin_only()
+    public async Task library_skill_undo_and_erase_are_admin_only()
     {
         var w = await f.SkillWorldAsync();
-        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "org-undo", "1. V1.");
-        var share = await SendAsync(w.Admin, s =>
-            s.Post.Json(new { version = 1, target = "org", allAgents = true }).ToUrl($"/api/skills/{source.Id}/share"));
-        share.Status.ShouldBe(200);
-        var orgSkillId = share.SkillId;
+        var libSkill = await f.SeedLibrarySkillAsync(w.Org, "org-undo", "1. V1.", allAgents: true);
+        var libSkillId = libSkill.Id;
 
-        (await EditAsync(w.Admin, orgSkillId, new { version = 1, body = "1. V2." })).Status.ShouldBe(204);
-        var v2 = (await VersionsAsync(orgSkillId)).Single(v => v.Number == 2);
+        (await EditAsync(w.Admin, libSkillId, new { version = 1, body = "1. V2." })).Status.ShouldBe(204);
+        var v2 = (await VersionsAsync(libSkillId)).Single(v => v.Number == 2);
 
-        // Non-admin can see the allAgents org skill, so they get 403 on Undo and Erase.
+        // Non-admin can see the allAgents library skill, so they get 403 on Undo and Erase.
         (await UndoAsync(w.MemberA, v2.Id)).Status.ShouldBe(403);
-        (await EraseAsync(w.MemberA, orgSkillId)).Status.ShouldBe(403);
+        (await EraseAsync(w.MemberA, libSkillId)).Status.ShouldBe(403);
 
         (await UndoAsync(w.Admin, v2.Id)).Status.ShouldBe(204);
-        (await HeadAsync(orgSkillId)).Version.ShouldBe(3);
+        (await HeadAsync(libSkillId)).Version.ShouldBe(3);
 
-        (await EraseAsync(w.Admin, orgSkillId)).Status.ShouldBe(204);
-        (await f.AllSkillsAsync()).Any(s => s.Id == orgSkillId).ShouldBeFalse();
+        (await EraseAsync(w.Admin, libSkillId)).Status.ShouldBe(204);
+        (await f.AllSkillsAsync()).Any(s => s.Id == libSkillId).ShouldBeFalse();
     }
 }

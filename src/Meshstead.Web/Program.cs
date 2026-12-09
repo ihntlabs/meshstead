@@ -740,6 +740,7 @@ builder.Services.CritterStackDefaults(x =>
 builder.Services.AddHostedService<SetupTokenStartup>();
 // Also after Marten: gives rooms from before ownership an owner. Idempotent.
 builder.Services.AddHostedService<RoomUpgradeStartup>();
+builder.Services.AddHostedService<Meshstead.Web.Skills.SkillUpgradeStartup>();
 builder.Services.AddHostedService<Meshstead.Web.Knowledge.KnowledgeSyncWorker>();
 
 var app = builder.Build();

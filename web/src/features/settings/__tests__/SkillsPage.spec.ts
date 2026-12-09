@@ -19,7 +19,7 @@ function makeRow(overrides: Partial<SkillRow> = {}): SkillRow {
     id: 'skill-1',
     name: 'delegated-artifact-qa',
     description: 'Verify delegated artifacts before handoff.',
-    reach: 'agent',
+    reach: 'library',
     roomId: null,
     roomName: null,
     private: false,
@@ -34,7 +34,6 @@ function makeRow(overrides: Partial<SkillRow> = {}): SkillRow {
     sharedAgents: [],
     sharingRevision: 0,
     matchesWiderCopy: false,
-    canShareOrg: false,
     canManageSharing: false,
     ...overrides,
   }
@@ -90,7 +89,7 @@ describe('SkillsPage', () => {
   }
 
   it('groups duplicate skill names into a single card, switches scopes, and retires matching thread copy', async () => {
-    const agentRow = makeRow({ id: 'sk-agent', reach: 'agent', version: 2, canShareOrg: true })
+    const libraryRow = makeRow({ id: 'sk-lib', reach: 'library', version: 2, sharedAgents: ['jules'] })
     const privateRoomRow = makeRow({
       id: 'sk-room-priv',
       reach: 'room',
@@ -110,19 +109,19 @@ describe('SkillsPage', () => {
       matchesWiderCopy: false,
       canDelete: true,
     })
-    const assignedOrgRow = makeRow({
-      id: 'sk-org-1',
+    const assignedLibRow = makeRow({
+      id: 'sk-lib-2',
       name: 'web-research',
       description: 'Search and summarize docs.',
-      reach: 'org',
+      reach: 'library',
       allAgents: true,
       sharedAgents: [],
       sharingRevision: 1,
     })
 
     const details: Record<string, SkillDetail> = {
-      'sk-agent': { row: agentRow, body: 'Agent body', files: [], history: [] },
-      'sk-room-priv': { row: privateRoomRow, body: 'Agent body', files: [], history: [] },
+      'sk-lib': { row: libraryRow, body: 'Library body', files: [], history: [] },
+      'sk-room-priv': { row: privateRoomRow, body: 'Library body', files: [], history: [] },
       'sk-room-grp': { row: groupRoomRow, body: 'Custom group body', files: [], history: [] },
     }
 
@@ -137,7 +136,7 @@ describe('SkillsPage', () => {
       }
       if (url === '/api/agents/jules/skills') {
         return jsonResponse({
-          skills: [privateRoomRow, groupRoomRow, agentRow, assignedOrgRow],
+          skills: [privateRoomRow, groupRoomRow, libraryRow, assignedLibRow],
           hiddenCount: 0,
           bundled: [],
         })
@@ -159,15 +158,16 @@ describe('SkillsPage', () => {
     const wrapper = mountPage('Admin')
     await flushPromises()
 
-    // Grouped into 2 cards: delegated-artifact-qa (primary = agent) and web-research (org)
+    // Grouped into 2 cards: delegated-artifact-qa (primary = library) and web-research (library)
     const cards = wrapper.findAll('[data-skill]')
     expect(cards).toHaveLength(2)
     expect(cards[0]!.text()).toContain('delegated-artifact-qa')
+    expect(cards[0]!.find('[data-shared-badge]').text()).toBe('Shared · Jules')
     expect(cards[0]!.find('[data-extra-copies]').text()).toContain('+ 2 thread copies')
     expect(cards[1]!.text()).toContain('web-research')
     expect(cards[1]!.find('[data-shared-badge]').text()).toBe('Shared · All agents')
 
-    // Open delegated-artifact-qa -> opens agent copy with scope switcher
+    // Open delegated-artifact-qa -> opens library copy with scope switcher
     await cards[0]!.find('button').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-scope-switcher]').exists()).toBe(true)
@@ -176,7 +176,7 @@ describe('SkillsPage', () => {
     // Switch to group room copy (matchesWiderCopy: false)
     await wrapper.find('[data-scope-switch="sk-room-grp"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-wider-notice]').text()).toContain('Removing this thread copy will fall back to all Jules threads.')
+    expect(wrapper.find('[data-wider-notice]').text()).toContain('Removing this thread copy will fall back to the shared library.')
     expect(wrapper.find('[data-matches-wider]').exists()).toBe(false)
 
     // Switch to private room copy (matchesWiderCopy: true)
@@ -194,18 +194,20 @@ describe('SkillsPage', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/skills/sk-room-priv', expect.objectContaining({ method: 'DELETE' }))
   })
 
-  it('supports Shared across agents scope, agent->org publish with expectedTargetVersion, and Manage agents with sharingRevision', async () => {
-    const agentSkill = makeRow({
-      id: 'sk-agent-1',
+  it('supports Shared library scope, 1-step room->library publish with expectedTargetVersion, and Manage agents with sharingRevision', async () => {
+    const roomSkill = makeRow({
+      id: 'sk-room-1',
       name: 'weather-svg',
-      reach: 'agent',
+      reach: 'room',
+      roomId: 'r1',
+      private: true,
       version: 4,
-      canShareOrg: true,
+      canShare: true,
     })
-    const existingOrgSkill = makeRow({
-      id: 'sk-org-existing',
+    const existingLibSkill = makeRow({
+      id: 'sk-lib-existing',
       name: 'weather-svg',
-      reach: 'org',
+      reach: 'library',
       version: 7,
       allAgents: false,
       sharedAgents: ['atlas'],
@@ -223,28 +225,28 @@ describe('SkillsPage', () => {
         ])
       }
       if (url === '/api/agents/jules/skills') {
-        return jsonResponse({ skills: [agentSkill], hiddenCount: 0, bundled: [] })
+        return jsonResponse({ skills: [roomSkill], hiddenCount: 0, bundled: [] })
       }
       if (url === '/api/skills/shared') {
-        return jsonResponse({ skills: [existingOrgSkill], hiddenCount: 0, bundled: [] })
+        return jsonResponse({ skills: [existingLibSkill], hiddenCount: 0, bundled: [] })
       }
       if (url.startsWith('/api/agents/jules/skills/changes')) {
         return jsonResponse({ changes: [], ready: [], unread: 0, newest: null })
       }
-      if (url === '/api/skills/sk-agent-1') {
-        return jsonResponse({ row: agentSkill, body: 'SVG weather steps', files: [], history: [] })
+      if (url === '/api/skills/sk-room-1') {
+        return jsonResponse({ row: roomSkill, body: 'SVG weather steps', files: [], history: [] })
       }
-      if (url === '/api/skills/sk-agent-1/versions/4') {
-        return jsonResponse({ number: 4, name: 'weather-svg', description: agentSkill.description, body: 'SVG weather steps', files: [] })
+      if (url === '/api/skills/sk-room-1/versions/4') {
+        return jsonResponse({ number: 4, name: 'weather-svg', description: roomSkill.description, body: 'SVG weather steps', files: [] })
       }
-      if (url === '/api/skills/sk-org-existing') {
-        return jsonResponse({ row: existingOrgSkill, body: 'Org weather steps', files: [], history: [] })
+      if (url === '/api/skills/sk-lib-existing') {
+        return jsonResponse({ row: existingLibSkill, body: 'Library weather steps', files: [], history: [] })
       }
-      if (url === '/api/skills/sk-agent-1/share' && method === 'POST') {
-        return jsonResponse({ skillId: 'sk-org-existing' })
+      if (url === '/api/skills/sk-room-1/share' && method === 'POST') {
+        return jsonResponse({ skillId: 'sk-lib-existing' })
       }
-      if (url === '/api/skills/sk-org-existing/sharing' && method === 'PUT') {
-        return jsonResponse({ skillId: 'sk-org-existing', sharingRevision: 4, allAgents: true, sharedAgents: [] })
+      if (url === '/api/skills/sk-lib-existing/sharing' && method === 'PUT') {
+        return jsonResponse({ skillId: 'sk-lib-existing', sharingRevision: 4, allAgents: true, sharedAgents: [] })
       }
       return jsonResponse({})
     })
@@ -256,39 +258,38 @@ describe('SkillsPage', () => {
     // Verify __shared__ is the first option in the scope selector
     const options = wrapper.findAll('[data-agent] option')
     expect(options[0]!.attributes('value')).toBe('__shared__')
-    expect(options[0]!.text()).toBe('Shared across agents')
+    expect(options[0]!.text()).toBe('Shared library')
 
-    // Open agent skill -> Share across agents
+    // Open room skill -> Share to library in 1 step
     await wrapper.find('[data-skill] button').trigger('click')
     await flushPromises()
-    await wrapper.find('[data-share-org]').trigger('click')
+    await wrapper.find('[data-share]').trigger('click')
     await flushPromises()
 
-    const preview = wrapper.find('[data-share-org-preview]').text()
+    const preview = wrapper.find('[data-share-preview]').text()
     expect(preview).toContain('Replaces existing shared skill (v7).')
-    expect(preview).toContain('Visible to admins and members with access to: Atlas.')
+    expect(preview).toContain('Visible to admins and members with access to: Atlas, Jules.')
 
-    await wrapper.find('[data-share-org-confirm]').trigger('click')
+    await wrapper.find('[data-share-confirm]').trigger('click')
     await flushPromises()
 
-    const shareCall = fetchMock.mock.calls.find(([u, i]) => u === '/api/skills/sk-agent-1/share' && i?.method === 'POST')
+    const shareCall = fetchMock.mock.calls.find(([u, i]) => u === '/api/skills/sk-room-1/share' && i?.method === 'POST')
     expect(shareCall).toBeTruthy()
     expect(JSON.parse(String(shareCall![1]!.body))).toEqual({
       version: 4,
-      target: 'org',
       expectedTargetVersion: 7,
       allAgents: false,
-      sharedAgents: ['atlas'],
+      sharedAgents: ['atlas', 'jules'],
     })
 
-    // Switch scope to Shared across agents (__shared__)
+    // Switch scope to Shared library (__shared__)
     await wrapper.find('[data-agent]').setValue('__shared__')
     await flushPromises()
 
     const sharedCard = wrapper.find('[data-skill]')
-    expect(sharedCard.find('[data-shared-badge]').text()).toBe('Shared · 1 agent')
+    expect(sharedCard.find('[data-shared-badge]').text()).toBe('Shared · Atlas')
 
-    // Open org skill and Manage agents
+    // Open library skill and Manage agents
     await sharedCard.find('button').trigger('click')
     await flushPromises()
     await wrapper.find('[data-manage-sharing]').trigger('click')
@@ -298,7 +299,7 @@ describe('SkillsPage', () => {
     await wrapper.find('[data-manage-save]').trigger('click')
     await flushPromises()
 
-    const manageCall = fetchMock.mock.calls.find(([u, i]) => u === '/api/skills/sk-org-existing/sharing' && i?.method === 'PUT')
+    const manageCall = fetchMock.mock.calls.find(([u, i]) => u === '/api/skills/sk-lib-existing/sharing' && i?.method === 'PUT')
     expect(manageCall).toBeTruthy()
     expect(JSON.parse(String(manageCall![1]!.body))).toEqual({
       sharingRevision: 3,
@@ -307,7 +308,7 @@ describe('SkillsPage', () => {
     })
   })
 
-  it('imports directly into Shared across agents (org) and blocks non-admins from org import', async () => {
+  it('imports directly into Shared library and blocks non-admins from library import', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/agents') {
@@ -323,7 +324,7 @@ describe('SkillsPage', () => {
         return jsonResponse({ changes: [], ready: [], unread: 0, newest: null })
       }
       if (url === '/api/skills/shared/import') {
-        return jsonResponse({ skillId: 'sk-new-org', name: 'my-skill', version: 1, dropped: [] })
+        return jsonResponse({ skillId: 'sk-new-lib', name: 'my-skill', version: 1, dropped: [] })
       }
       return jsonResponse({})
     })
@@ -336,7 +337,7 @@ describe('SkillsPage', () => {
     await flushPromises()
     expect(memberWrapper.find('[data-import-open]').attributes('disabled')).toBeDefined()
 
-    // Admin can import directly into org scope
+    // Admin can import directly into library scope
     const adminWrapper = mountPage('Admin')
     await flushPromises()
     await adminWrapper.find('[data-agent]').setValue('__shared__')
@@ -346,8 +347,8 @@ describe('SkillsPage', () => {
     await adminWrapper.find('[data-import-open]').trigger('click')
     await flushPromises()
 
-    expect((adminWrapper.find('[data-import-scope]').element as HTMLSelectElement).value).toBe('org')
-    expect(adminWrapper.find('[data-import-org-agents]').exists()).toBe(true)
+    expect((adminWrapper.find('[data-import-scope]').element as HTMLSelectElement).value).toBe('library')
+    expect(adminWrapper.find('[data-import-library-agents]').exists()).toBe(true)
 
     const file = new File(['---\nname: my-skill\ndescription: A shared skill\n---\nDo things'], 'SKILL.md', { type: 'text/markdown' })
     Object.defineProperty(file, 'text', { value: async () => '---\nname: my-skill\ndescription: A shared skill\n---\nDo things' })

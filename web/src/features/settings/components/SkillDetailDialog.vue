@@ -24,18 +24,22 @@ import {
   updateSkillSharing,
 } from '../skillsApi'
 
-type Step = 'read' | 'share' | 'share-org' | 'delete' | 'edit' | 'manage-sharing'
+type Step = 'read' | 'share' | 'delete' | 'edit' | 'manage-sharing'
 
 const props = withDefaults(
   defineProps<{
     openId: string | null
     initialStep?: Step
     groupRows: SkillRow[]
+    agentId?: string
     agentName: string
     agents: AgentSummary[]
+    isAdmin?: boolean
   }>(),
   {
     initialStep: 'read',
+    agentId: '',
+    isAdmin: false,
   },
 )
 
@@ -48,14 +52,15 @@ const queryClient = useQueryClient()
 const step = ref<Step>('read')
 const draft = ref<{ id: string; was: SkillVersion; now: SkillVersion } | null>(null)
 
-// Share-to-org state
-const shareAllAgents = ref(true)
+// Share-to-library state
+const shareAllAgents = ref(false)
 const shareSelectedAgents = ref<string[]>([])
-const shareOrgInitialized = ref(false)
+const shareInitialized = ref(false)
 
 // Manage-sharing state
 const manageAllAgents = ref(true)
 const manageSharedAgents = ref<string[]>([])
+const manageSharingRevision = ref(0)
 
 const open = useQuery({
   queryKey: computed(() => keys.skills.one(props.openId ?? '')),
@@ -64,33 +69,50 @@ const open = useQuery({
 })
 const shown = computed(() => (props.openId ? open.data.value : undefined))
 
-// Full version preview for room->agent or agent->org share
+// Full version preview for room->library share
 const sharing = useQuery({
   queryKey: computed(() => keys.skills.version(props.openId ?? '', shown.value?.row.version ?? 0)),
   queryFn: () => getSkillVersion(props.openId!, shown.value!.row.version),
-  enabled: computed(() => (step.value === 'share' || step.value === 'share-org') && shown.value !== undefined),
+  enabled: computed(() => step.value === 'share' && shown.value !== undefined),
 })
 
-// Shared library lookup for expectedTargetVersion during agent->org publish
+// Shared library lookup for expectedTargetVersion during room->library publish
 const sharedLibrary = useQuery({
   queryKey: keys.skills.of('__shared__'),
   queryFn: listSharedSkills,
-  enabled: computed(() => step.value === 'share-org' && shown.value !== undefined),
+  enabled: computed(() => step.value === 'share' && shown.value !== undefined),
 })
 
-const existingOrgSkill = computed(() => {
+const existingLibrarySkill = computed(() => {
   const name = shown.value?.row.name
   if (!name) return undefined
-  return sharedLibrary.data.value?.skills.find((s) => s.reach === 'org' && s.name === name)
+  return sharedLibrary.data.value?.skills.find((s) => s.reach === 'library' && s.name === name)
 })
 
-watch(existingOrgSkill, (existing) => {
-  if (step.value === 'share-org' && !shareOrgInitialized.value && sharedLibrary.data.value) {
-    shareAllAgents.value = existing ? (existing.allAgents ?? false) : true
-    shareSelectedAgents.value = existing ? [...(existing.sharedAgents ?? [])] : []
-    shareOrgInitialized.value = true
+function initShareDefaults() {
+  const existing = existingLibrarySkill.value
+  const currentAgent = props.agentId && props.agentId !== '__shared__' ? props.agentId : ''
+  if (existing) {
+    shareAllAgents.value = existing.allAgents ?? false
+    const list = [...(existing.sharedAgents ?? [])]
+    if (!shareAllAgents.value && currentAgent && !list.includes(currentAgent)) list.push(currentAgent)
+    shareSelectedAgents.value = list
+  } else {
+    shareAllAgents.value = false
+    shareSelectedAgents.value = currentAgent ? [currentAgent] : []
   }
-})
+}
+
+watch(
+  [() => step.value, () => sharedLibrary.data.value, existingLibrarySkill],
+  ([currentStep, libData]) => {
+    if (currentStep === 'share' && !shareInitialized.value && libData) {
+      initShareDefaults()
+      shareInitialized.value = true
+    }
+  },
+  { immediate: true },
+)
 
 const opening = useMutation({
   mutationFn: async ({ id, version }: { id: string; version: number }) => ({ id, was: await getSkillVersion(id, version) }),
@@ -124,8 +146,12 @@ watch(
     act.reset()
     opening.reset()
     draft.value = null
-    shareOrgInitialized.value = false
+    shareInitialized.value = false
     step.value = id ? props.initialStep : 'read'
+    if (id && props.initialStep === 'share' && sharedLibrary.data.value) {
+      initShareDefaults()
+      shareInitialized.value = true
+    }
   },
 )
 
@@ -145,14 +171,12 @@ function save(d: Draft) {
   act.mutate({ run: () => editSkill(d.id, edit), saves: d })
 }
 
-function openShareOrg() {
+function openShare() {
   act.reset()
-  shareOrgInitialized.value = false
-  const existing = existingOrgSkill.value
-  shareAllAgents.value = existing ? (existing.allAgents ?? false) : true
-  shareSelectedAgents.value = existing ? [...(existing.sharedAgents ?? [])] : []
-  if (sharedLibrary.data.value) shareOrgInitialized.value = true
-  step.value = 'share-org'
+  shareInitialized.value = false
+  initShareDefaults()
+  if (sharedLibrary.data.value) shareInitialized.value = true
+  step.value = 'share'
 }
 
 function openManageSharing() {
@@ -161,6 +185,7 @@ function openManageSharing() {
   if (!row) return
   manageAllAgents.value = row.allAgents ?? false
   manageSharedAgents.value = [...(row.sharedAgents ?? [])]
+  manageSharingRevision.value = row.sharingRevision ?? 0
   step.value = 'manage-sharing'
 }
 
@@ -174,17 +199,14 @@ const allChats = computed(() => `all ${props.agentName} threads`)
 const widerCopy = computed(() => {
   const row = shown.value?.row
   if (!row || row.reach !== 'room') return undefined
-  return props.groupRows.find((r) => r.reach === 'agent') ?? props.groupRows.find((r) => r.reach === 'org')
+  return props.groupRows.find((r) => r.reach === 'library')
 })
 
-const widerLabel = computed(() => {
-  if (!widerCopy.value) return ''
-  return widerCopy.value.reach === 'agent' ? allChats.value : 'the shared library'
-})
+const widerLabel = computed(() => (widerCopy.value ? 'the shared library' : ''))
 
 const agentDisplayName = (id: string) => props.agents.find((a) => a.id === id)?.displayName ?? id
 
-const orgSummary = (row: SkillRow) => {
+const librarySummary = (row: SkillRow) => {
   if (row.allAgents) return 'Assigned to all agents'
   const shared = row.sharedAgents ?? []
   if (!shared.length) return 'Assigned to 0 agents'
@@ -193,24 +215,25 @@ const orgSummary = (row: SkillRow) => {
 
 const scopeButtonLabel = (r: SkillRow) => {
   const shared = r.sharedAgents ?? []
-  if (r.reach === 'org') return r.allAgents ? 'Shared · All agents' : `Shared · ${shared.length} ${shared.length === 1 ? 'agent' : 'agents'}`
-  if (r.reach === 'agent') return `All ${props.agentName} threads`
+  if (r.reach === 'library') {
+    if (r.allAgents) return 'Shared · All agents'
+    if (shared.length === 1) return `Shared · ${agentDisplayName(shared[0]!)}`
+    return `Shared · ${shared.length} agents`
+  }
   return r.private ? 'Private thread' : (r.roomName ?? 'Room')
 }
 
-const shareOrgSelectedNames = computed(() => shareSelectedAgents.value.map(agentDisplayName).join(', '))
+const shareSelectedNames = computed(() => shareSelectedAgents.value.map(agentDisplayName).join(', '))
 
 const title = computed(() => {
   switch (step.value) {
     case 'share':
-      return `Use it in ${allChats.value}?`
-    case 'share-org':
-      return 'Share across agents?'
+      return props.isAdmin ? 'Share to library?' : `Use it in ${allChats.value}?`
     case 'manage-sharing':
       return 'Manage agents'
     case 'delete':
       if (shown.value?.row.reach === 'room' && widerCopy.value) return 'Remove thread copy?'
-      if (shown.value?.row.reach === 'org') return 'Delete shared skill?'
+      if (shown.value?.row.reach === 'library') return 'Delete shared skill?'
       return 'Delete this skill?'
     case 'edit':
       return `Edit ${draft.value?.was.name}`
@@ -222,19 +245,16 @@ const title = computed(() => {
 const describes = computed(() => {
   switch (step.value) {
     case 'share':
-      return `Makes this skill available to everyone using ${props.agentName} across private threads and rooms (other agents do not receive it). Replaces any existing shared copy:`
-    case 'share-org':
-      return 'Publishes a copy to the cross-agent shared library. The agent-level skill remains intact.'
+      return props.isAdmin
+        ? 'Publishes this skill to the shared library and assigns it to the selected agents.'
+        : `Makes this skill available to everyone using ${props.agentName} across private threads and rooms (other agents do not receive it). Replaces any existing shared copy:`
     case 'manage-sharing':
       return 'Choose which agents can use this shared skill and who can see it.'
     case 'delete':
       if (shown.value?.row.reach === 'room' && widerCopy.value) {
         return `Removes this thread copy. ${props.agentName} will fall back to ${widerLabel.value}.${shown.value.row.matchesWiderCopy ? ' This copy is identical to the wider copy.' : ''}`
       }
-      if (shown.value?.row.reach === 'agent') {
-        return `Removes this skill and its history from ${allChats.value}. Thread-specific copies are kept.`
-      }
-      if (shown.value?.row.reach === 'org') {
+      if (shown.value?.row.reach === 'library') {
         return 'Removes this shared skill and its history from all assigned agents. This cannot be undone.'
       }
       return 'Removes this skill and its history. This cannot be undone.'
@@ -288,7 +308,7 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
           </div>
         </div>
 
-        <p v-if="shown.row.reach === 'org'" data-org-sharing-summary class="text-sm text-muted-foreground">{{ orgSummary(shown.row) }}</p>
+        <p v-if="shown.row.reach === 'library'" data-library-sharing-summary class="text-sm text-muted-foreground">{{ librarySummary(shown.row) }}</p>
 
         <pre data-body class="rounded-xl border bg-secondary/40 p-3 text-sm break-words whitespace-pre-wrap">{{ shown.body }}</pre>
         <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
@@ -311,12 +331,11 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
             Export .zip
           </Button>
           <Button v-if="shown.row.canDelete" variant="outline" data-delete :disabled="act.isPending.value" @click="step = 'delete'">
-            {{ shown.row.reach === 'room' && widerCopy ? 'Remove thread copy' : shown.row.reach === 'agent' ? 'Delete agent copy' : shown.row.reach === 'org' ? 'Delete shared skill' : 'Delete' }}
+            {{ shown.row.reach === 'room' && widerCopy ? 'Remove thread copy' : shown.row.reach === 'library' ? 'Delete shared skill' : 'Delete' }}
           </Button>
           <Button v-if="shown.row.canEdit" variant="outline" data-edit :disabled="act.isPending.value || opening.isPending.value" @click="act.reset(); opening.mutate({ id: shown.row.id, version: shown.row.version })">Edit</Button>
           <Button v-if="shown.row.canManageSharing" variant="outline" data-manage-sharing :disabled="act.isPending.value" @click="openManageSharing">Manage agents</Button>
-          <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="step = 'share'">Use in {{ allChats }}</Button>
-          <Button v-if="shown.row.canShareOrg" data-share-org :disabled="act.isPending.value" @click="openShareOrg">Share across agents</Button>
+          <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="openShare">Use in {{ allChats }}</Button>
         </DialogFooter>
       </template>
 
@@ -339,6 +358,42 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
       </form>
 
       <template v-else-if="shown && step === 'share'">
+        <template v-if="isAdmin">
+          <div class="flex flex-col gap-2 rounded-xl border bg-secondary/20 p-3 text-sm">
+            <label class="flex items-center gap-2 font-semibold">
+              <input v-model="shareAllAgents" type="checkbox" data-share-all-agents />
+              All agents
+            </label>
+            <div v-if="!shareAllAgents" class="flex flex-col gap-1.5 pl-1">
+              <p class="text-xs text-muted-foreground">Select agents that will receive this skill:</p>
+              <label v-for="a in agents" :key="a.id" class="flex items-center gap-2 font-normal">
+                <input
+                  type="checkbox"
+                  :data-share-agent="a.id"
+                  :checked="shareSelectedAgents.includes(a.id)"
+                  @change="shareSelectedAgents = toggleAgentSelection(shareSelectedAgents, a.id, ($event.target as HTMLInputElement).checked)"
+                />
+                {{ a.displayName }}
+              </label>
+            </div>
+          </div>
+
+          <div data-share-preview class="flex flex-col gap-1 rounded-xl border bg-secondary/30 p-3 text-sm">
+            <p>
+              <strong>Visibility:</strong>
+              {{ shareAllAgents ? 'Visible to all organization members.' : `Visible to admins and members with access to: ${shareSelectedNames || 'none'}.` }}
+            </p>
+            <p>
+              <strong>Recipients:</strong>
+              {{ shareAllAgents ? `All agents (${agents.length})` : (shareSelectedNames || 'No agents selected') }}
+            </p>
+            <p>
+              <strong>Target:</strong>
+              {{ existingLibrarySkill ? `Replaces existing shared skill (v${existingLibrarySkill.version}).` : 'Creates a new shared skill.' }}
+            </p>
+          </div>
+        </template>
+
         <template v-if="sharing.data.value">
           <p class="text-sm font-semibold break-words">{{ sharing.data.value.name }}</p>
           <p class="text-sm break-words">{{ sharing.data.value.description }}</p>
@@ -351,67 +406,24 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
         <p v-if="sharing.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(sharing.error.value) }}</p>
         <DialogFooter>
           <Button variant="outline" @click="step = 'read'">Back</Button>
-          <Button data-share-confirm :disabled="!sharing.data.value || act.isPending.value" @click="sharing.data.value && act.mutate({ run: () => shareSkill(openId!, sharing.data.value!.number) })">Use in {{ allChats }}</Button>
-        </DialogFooter>
-      </template>
-
-      <template v-else-if="shown && step === 'share-org'">
-        <div class="flex flex-col gap-2 rounded-xl border bg-secondary/20 p-3 text-sm">
-          <label class="flex items-center gap-2 font-semibold">
-            <input v-model="shareAllAgents" type="checkbox" data-share-all-agents />
-            All agents
-          </label>
-          <div v-if="!shareAllAgents" class="flex flex-col gap-1.5 pl-1">
-            <p class="text-xs text-muted-foreground">Select agents that will receive this skill:</p>
-            <label v-for="a in agents" :key="a.id" class="flex items-center gap-2 font-normal">
-              <input
-                type="checkbox"
-                :data-share-agent="a.id"
-                :checked="shareSelectedAgents.includes(a.id)"
-                @change="shareSelectedAgents = toggleAgentSelection(shareSelectedAgents, a.id, ($event.target as HTMLInputElement).checked)"
-              />
-              {{ a.displayName }}
-            </label>
-          </div>
-        </div>
-
-        <div data-share-org-preview class="flex flex-col gap-1 rounded-xl border bg-secondary/30 p-3 text-sm">
-          <p>
-            <strong>Visibility:</strong>
-            {{ shareAllAgents ? 'Visible to all organization members.' : `Visible to admins and members with access to: ${shareOrgSelectedNames || 'none'}.` }}
-          </p>
-          <p>
-            <strong>Recipients:</strong>
-            {{ shareAllAgents ? `All agents (${agents.length})` : (shareOrgSelectedNames || 'No agents selected') }}
-          </p>
-          <p>
-            <strong>Target:</strong>
-            {{ existingOrgSkill ? `Replaces existing shared skill (v${existingOrgSkill.version}).` : 'Creates a new shared skill.' }}
-          </p>
-        </div>
-
-        <template v-if="sharing.data.value">
-          <p class="text-sm font-semibold break-words">{{ sharing.data.value.name }}</p>
-          <p class="text-sm break-words">{{ sharing.data.value.description }}</p>
-          <pre class="rounded-xl border bg-secondary/40 p-3 text-sm break-words whitespace-pre-wrap">{{ sharing.data.value.body }}</pre>
-        </template>
-        <p v-if="sharing.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(sharing.error.value) }}</p>
-        <DialogFooter>
-          <Button variant="outline" @click="step = 'read'">Back</Button>
           <Button
-            data-share-org-confirm
-            :disabled="!sharing.data.value || sharedLibrary.isLoading.value || act.isPending.value || (!shareAllAgents && shareSelectedAgents.length === 0)"
+            data-share-confirm
+            :disabled="!sharing.data.value || sharedLibrary.isLoading.value || act.isPending.value || (isAdmin && !shareAllAgents && shareSelectedAgents.length === 0)"
             @click="sharing.data.value && act.mutate({
-              run: () => shareSkill(openId!, {
-                version: sharing.data.value!.number,
-                target: 'org',
-                expectedTargetVersion: existingOrgSkill?.version ?? null,
-                allAgents: shareAllAgents,
-                sharedAgents: shareAllAgents ? [] : shareSelectedAgents,
-              }),
+              run: () => shareSkill(openId!, isAdmin
+                ? {
+                  version: sharing.data.value!.number,
+                  expectedTargetVersion: existingLibrarySkill?.version ?? null,
+                  allAgents: shareAllAgents,
+                  sharedAgents: shareAllAgents ? [] : shareSelectedAgents,
+                }
+                : {
+                  version: sharing.data.value!.number,
+                  expectedTargetVersion: existingLibrarySkill?.version ?? null,
+                }),
             })"
           >
-            Share across agents
+            {{ isAdmin ? 'Share to library' : `Use in ${allChats}` }}
           </Button>
         </DialogFooter>
       </template>
@@ -442,7 +454,7 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
             :disabled="act.isPending.value || (!manageAllAgents && manageSharedAgents.length === 0)"
             @click="act.mutate({
               run: () => updateSkillSharing(openId!, {
-                sharingRevision: shown!.row.sharingRevision ?? 0,
+                sharingRevision: manageSharingRevision,
                 allAgents: manageAllAgents,
                 sharedAgents: manageAllAgents ? [] : manageSharedAgents,
               }),

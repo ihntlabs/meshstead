@@ -16,7 +16,7 @@ public static class UpdateSkillSharingEndpoint
 {
     /// <summary>
     /// Gate (<see cref="SkillStore.ActTargetAsync"/> with <see cref="SkillAct.ManageSharing"/>): hidden/missing skills are 404,
-    /// non-admin or non-org skills are 403. Loads org <see cref="Agents.AgentDefinition"/> rows for validation.
+    /// non-admin or non-library skills are 403. Loads org <see cref="Agents.AgentDefinition"/> rows for validation.
     /// </summary>
     // Idiom deviation: Skill and SkillVersion are read only through SkillStore (ReadPathTests).
     public static async Task<(ProblemDetails, SkillActTarget)> LoadAsync(Guid skillId, [NotBody] Person caller,

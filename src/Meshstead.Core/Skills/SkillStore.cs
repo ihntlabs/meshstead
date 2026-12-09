@@ -295,7 +295,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (skill is null || skill.OrgId != caller.OrgId) return (SkillGate.NotFound, SkillActTarget.None);
 
         var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(caller.OrgId), ct);
-        var agents = IsOrgSkill(skill) || act == SkillAct.ShareToOrg ? await AgentsOfAsync(q, caller.OrgId, ct) : null;
+        var agents = IsLibrarySkill(skill) ? await AgentsOfAsync(q, caller.OrgId, ct) : null;
         var seen = act == SkillAct.Erase
             ? SkillReach.VisibleIfLive(skill, new PersonId(caller.Id), org, agents)
             : SkillReach.Visible(skill, new PersonId(caller.Id), org, agents);
@@ -305,7 +305,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var may = act switch
         {
             SkillAct.Share => SkillAuthority.MayShare(skill, room, caller),
-            SkillAct.ShareToOrg => SkillAuthority.MayShareToOrg(skill, caller),
             SkillAct.ManageSharing => SkillAuthority.MayManageSharing(skill, caller),
             SkillAct.Edit => SkillAuthority.MayEdit(skill, room, caller),
             _ => SkillAuthority.MayErase(skill, room, caller),
@@ -319,9 +318,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// The gate of Undo: reads the change, its skill, the org and the room. A skill the caller may not see is
     /// <see cref="SkillGate.NotFound"/>, and one they may see and not undo is <see cref="SkillGate.Forbidden"/>. A removed skill is
     /// not <see cref="SkillReach.Visible"/> to anyone, so it is judged as if it were live (<see cref="SkillReach.VisibleIfLive"/>: its
-    /// tags still hide it), and then by <see cref="SkillAuthority.MayUndo"/> (the room's people, or an admin, or whoever
-    /// shared it): anyone else reads it as not there, never as forbidden. <c>MayUndo</c> is handed the loaded change, which must be a
-    /// version of the skill.
+    /// tags still hide it), and then by <see cref="SkillAuthority.MayUndo"/> (the room's people, or an admin for library skills):
+    /// anyone else reads it as not there, never as forbidden. <c>MayUndo</c> is handed the loaded change, which must be a version of the skill.
     /// </summary>
     public static async Task<(SkillGate Gate, SkillActTarget Target)> ChangeTargetAsync(IQuerySession q, Guid changeId, Person caller,
         CancellationToken ct)
@@ -332,7 +330,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (skill is null || skill.OrgId != caller.OrgId) return (SkillGate.NotFound, SkillActTarget.None);
 
         var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(caller.OrgId), ct);
-        var agents = IsOrgSkill(skill) ? await AgentsOfAsync(q, caller.OrgId, ct) : null;
+        var agents = IsLibrarySkill(skill) ? await AgentsOfAsync(q, caller.OrgId, ct) : null;
         if (!SkillReach.VisibleIfLive(skill, new PersonId(caller.Id), org, agents)) return (SkillGate.NotFound, SkillActTarget.None);
 
         var room = await RoomOfAsync(q, skill, ct);
@@ -341,21 +339,19 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
-    /// What an allowed Share needs: the skill's current version (what the person was shown), the agent's own skill already holding the
-    /// name and its current version (to tell a share that would change nothing), and, only when there is none, how many skills of the
-    /// agent's own the agent has. The holder's version is read even when <see cref="Share"/> then refuses it as hidden from the caller
+    /// What an allowed Share needs: the skill's current version (what the person was shown), the library skill already holding the
+    /// name and its current version (to tell a share that would change nothing), and, only when there is none, how many live library
+    /// skills the org has. The holder's version is read even when <see cref="Share"/> then refuses it as hidden from the caller
     /// (deciding that here would repeat the decision's rule).
     /// </summary>
-    public static async Task<SkillActReads> ShareReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct,
-        SkillReachKind targetReach = SkillReachKind.Agent)
+    public static async Task<SkillActReads> ShareReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct)
     {
         var skill = t.Skill!;
         var current = await CurrentOfAsync(q, skill, ct);
-        var ownerAgent = targetReach == SkillReachKind.Org ? "" : skill.Agent;
-        var reachText = targetReach == SkillReachKind.Org ? SkillReach.Org.ToString() : SkillReach.Agent.ToString();
-        var holder = await LiveHolderAsync(q, skill.OrgId, ownerAgent, reachText, skill.Name, skill.Id, ct);
+        var reachText = SkillReach.Library.ToString();
+        var holder = await LiveHolderAsync(q, skill.OrgId, "", reachText, skill.Name, skill.Id, ct);
         if (holder is not null) return new SkillActReads(current, null, holder, await CurrentOfAsync(q, holder, ct), 0);
-        return new SkillActReads(current, null, null, null, await LiveCountInAsync(q, skill.OrgId, ownerAgent, reachText, ct));
+        return new SkillActReads(current, null, null, null, await LiveCountInAsync(q, skill.OrgId, "", reachText, ct));
     }
 
     /// <summary>
@@ -388,7 +384,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var holder = name is not null && (removal || name != skill.Name)
             ? await LiveHolderAsync(q, skill.OrgId, skill.Agent, skill.Reach, name, skill.Id, ct)
             : null;
-        var count = removal && skill.DeletedAt is not null && !IsAgentsOwn(skill) && !IsOrgSkill(skill)
+        var count = removal && skill.DeletedAt is not null && !IsLibrarySkill(skill)
             ? await LiveCountInAsync(q, skill.OrgId, skill.Agent, skill.Reach, ct)
             : 0;
         return new SkillActReads(current, previous, holder, null, count);
@@ -399,7 +395,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// <see cref="SkillChangeKind.Restored"/> by the person; later changes stay in the history and tags never shrink. The first
     /// version (a create, a fork, an import, the first share) removes the skill, as the agent's delete does. A removal is brought
     /// back as it was, unless a live skill took the name meanwhile or the room has its 200 skills again (a conflict each), and unless the
-    /// skill is the agent's own: that is shared again only by Share. Nothing to undo (already undone, a removed skill's earlier change, a
+    /// skill is in the shared library: that is shared again only by Share. Nothing to undo (already undone, a removed skill's earlier change, a
     /// removal already undone) is not found. Undoing the restore that brought a removed skill back removes it again (a real change, a
     /// version). An undo that would leave the skill exactly as it is (live, and <see cref="SameContent"/> with the same note: undoing
     /// a change a later one already reverted) writes no version: it marks the change undone and stores the head unchanged, so its
@@ -416,7 +412,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
         if (standingRemoval)
         {
-            if (IsAgentsOwn(skill) || IsOrgSkill(skill)) return (SkillActAnswer.NotFound, null);
+            if (IsLibrarySkill(skill)) return (SkillActAnswer.NotFound, null);
             if (r.Holder is not null) return (SkillActAnswer.Conflict(SkillCopy.NameTakenNow), null);
             if (r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManyToBringBack), null);
             return Restored(skill, change, change, by, now);
@@ -462,46 +458,50 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     /// <summary>
     /// Share: writes what the person was shown (the shown name, description, body and files) as a new version of kind
-    /// <see cref="SkillChangeKind.Shared"/> on the agent's own skill of that name, making it when there is none (at most
+    /// <see cref="SkillChangeKind.Shared"/> on the shared library skill of that name, making it when there is none (at most
     /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. It
     /// belongs to no thread or turn: the person did it. The shown version must still be the
-    /// skill's, else it is a conflict and nothing is written. An agent's own skill of the name that the caller may not see is not
+    /// skill's, else it is a conflict and nothing is written. A library skill of the name that the caller may not see is not
     /// theirs to write over: a conflict, as the tool path's own refusal of a name held by a skill its audience may not use. A share
     /// that would change nothing (<see cref="SameContent"/>: a repeat, a double click) writes no
-    /// version; it stores the agent's own skill unchanged (its version check still runs) and marks the source when its mark is not this
-    /// version yet. This is the only code that makes a skill of the agent's
-    /// own reach, or writes one from a room's. A refusal changes nothing; an act changes the loaded source (and the agent's own skill,
-    /// when there is one) and returns them.
+    /// version; it stores the library skill unchanged (its version check still runs) and marks the source when its mark is not this
+    /// version yet. Non-admins may only share for the source skill's own agent; admins may set <paramref name="allAgents"/> or
+    /// <paramref name="sharedAgents"/> in one step.
     /// </summary>
     public static (SkillActAnswer Answer, SkillChange? Write) Share(SkillActTarget t, SkillActReads r, int shownVersion, Person by,
-        DateTimeOffset now, SkillReachKind targetReach = SkillReachKind.Agent, int? expectedTargetVersion = null,
-        bool? allAgents = null, IReadOnlyList<string>? sharedAgents = null)
+        DateTimeOffset now, int? expectedTargetVersion = null, bool? allAgents = null, IReadOnlyList<string>? sharedAgents = null)
     {
         var source = t.Skill!;
         if (shownVersion != source.Version) return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
         if (r.Current is not { } shown || shown.SkillId != source.Id) return (SkillActAnswer.NotFound, null);
 
-        if (targetReach == SkillReachKind.Org)
+        if (by.Role != OrgRole.Admin)
         {
-            if (r.Holder is null && expectedTargetVersion is not null)
-                return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
-            if (r.Holder is { } existing && expectedTargetVersion != existing.Version)
-                return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
+            if (allAgents == true) return (SkillActAnswer.Forbidden, null);
+            if (sharedAgents is not null && NormalizeAgents(sharedAgents).Any(id => !string.Equals(id, source.Agent, StringComparison.Ordinal)))
+                return (SkillActAnswer.Forbidden, null);
+        }
 
-            if (allAgents != true && sharedAgents is not null && t.Agents is { } orgAgents)
-            {
-                var valid = orgAgents.Where(a => a.OrgId == source.OrgId).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                if (NormalizeAgents(sharedAgents).Any(id => !valid.Contains(id)))
-                    return (SkillActAnswer.Invalid("One or more selected agents do not belong to this organization."), null);
-            }
+        if (allAgents != true && sharedAgents is not null && t.Agents is { } orgAgents)
+        {
+            var valid = orgAgents.Where(a => a.OrgId == source.OrgId).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+            if (NormalizeAgents(sharedAgents).Any(id => !valid.Contains(id)))
+                return (SkillActAnswer.Invalid("One or more selected agents do not belong to this organization."), null);
         }
 
         if (r.Holder is { } held)
         {
             if (!SkillReach.Visible(held, new PersonId(by.Id), t.Org!, t.Agents)) return (SkillActAnswer.Conflict(SkillCopy.SharedNameHidden), null);
 
+            if (by.Role != OrgRole.Admin
+                && (held.AllAgents || held.SharedAgents.Any(a => !string.Equals(a, source.Agent, StringComparison.Ordinal))))
+                return (SkillActAnswer.Forbidden, null);
+
+            if (expectedTargetVersion != held.Version)
+                return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
+
             var assignmentChanged = false;
-            if (targetReach == SkillReachKind.Org && (allAgents is not null || sharedAgents is not null))
+            if (by.Role == OrgRole.Admin && (allAgents is not null || sharedAgents is not null))
             {
                 var nextAll = allAgents ?? held.AllAgents;
                 var nextShared = nextAll ? [] : (sharedAgents is not null ? NormalizeAgents(sharedAgents) : held.SharedAgents);
@@ -513,6 +513,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                     assignmentChanged = true;
                 }
             }
+            else if (!IsAssignedTo(held, source.Agent))
+            {
+                held.SharedAgents = [.. held.SharedAgents, source.Agent];
+                held.SharingRevision++;
+                assignmentChanged = true;
+            }
 
             if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow))
             {
@@ -523,33 +529,35 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 return (SkillActAnswer.Done, new SkillChange { Head = held, Source = source });
             }
         }
+        else if (expectedTargetVersion is not null)
+        {
+            return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
+        }
 
         var isNew = r.Holder is null;
         if (isNew && r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManyShared), null);
-        // Only Share and Undo write the agent's own skills, so one never holds a private, imported or dropped mark to clear (Undo
-        // copies none of them).
+
         Skill head;
         if (r.Holder is not null)
         {
             head = r.Holder;
         }
-        else if (targetReach == SkillReachKind.Org)
+        else
         {
-            var nextAll = allAgents ?? false;
+            var nextAll = by.Role == OrgRole.Admin && (allAgents ?? false);
+            var nextShared = nextAll
+                ? []
+                : (by.Role == OrgRole.Admin && sharedAgents is not null ? NormalizeAgents(sharedAgents) : [source.Agent]);
             head = new Skill
             {
                 Id = Guid.NewGuid(),
                 OrgId = source.OrgId,
                 Agent = "",
-                Reach = SkillReach.Org.ToString(),
+                Reach = SkillReach.Library.ToString(),
                 AllAgents = nextAll,
-                SharedAgents = nextAll ? [] : NormalizeAgents(sharedAgents),
+                SharedAgents = nextShared,
                 CreatedAt = now,
             };
-        }
-        else
-        {
-            head = new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
         }
 
         var version = Built(head, SkillChangeKind.Shared, shown, by, now);
@@ -560,7 +568,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
-    /// Updates which agents may use an <c>org</c> skill, with optimistic concurrency on <see cref="Skill.SharingRevision"/>.
+    /// Updates which agents may use a <c>library</c> skill, with optimistic concurrency on <see cref="Skill.SharingRevision"/>.
     /// </summary>
     public static (SkillActAnswer Answer, SkillChange? Write) UpdateSharing(
         SkillActTarget t,
@@ -570,7 +578,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         DateTimeOffset now)
     {
         var skill = t.Skill!;
-        if (skill.DeletedAt is not null || !IsOrgSkill(skill)) return (SkillActAnswer.NotFound, null);
+        if (skill.DeletedAt is not null || !IsLibrarySkill(skill)) return (SkillActAnswer.NotFound, null);
         if (expectedSharingRevision != skill.SharingRevision) return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceOpened), null);
 
         var nextShared = allAgents ? [] : NormalizeAgents(sharedAgents);
@@ -668,25 +676,23 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             .Where(s => s.OrgId == orgId && (s.Agent == agentId || s.Agent == "") && s.DeletedAt == null)
             .ToListAsync(ct);
 
-        var relevant = live.Where(s => !IsOrgSkill(s) || IsAssignedTo(s, agentId)).ToList();
-        var agents = relevant.Any(IsOrgSkill) ? await AgentsOfAsync(q, orgId, ct) : null;
+        var relevant = live.Where(s => !IsLibrarySkill(s) || IsAssignedTo(s, agentId)).ToList();
+        var agents = relevant.Any(IsLibrarySkill) ? await AgentsOfAsync(q, orgId, ct) : null;
         var seen = relevant.Where(s => SkillReach.Visible(s, me, org, agents)).ToList();
         var seenIds = seen.Select(s => s.Id).ToHashSet();
         var hidden = viewer.Role == OrgRole.Admin
-            ? relevant.Where(s => !seenIds.Contains(s.Id) && !IsOrgSkill(s) && RoomReach(s) is { } room && org.RoomMembers.ContainsKey(new RoomId(room))).ToList()
+            ? relevant.Where(s => !seenIds.Contains(s.Id) && !IsLibrarySkill(s) && RoomReach(s) is { } room && org.RoomMembers.ContainsKey(new RoomId(room))).ToList()
             : [];
         var rooms = await RoomsAsync(q, seen, ct);
 
-        var agentHolders = seen.Where(IsAgentsOwn).ToDictionary(s => s.Name, StringComparer.Ordinal);
-        var orgHolders = seen.Where(IsOrgSkill).ToDictionary(s => s.Name, StringComparer.Ordinal);
-        var shared = agentHolders.Keys.ToHashSet(StringComparer.Ordinal);
+        var libraryHolders = seen.Where(IsLibrarySkill).ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var shared = libraryHolders.Keys.ToHashSet(StringComparer.Ordinal);
 
-        // Compute MatchesWiderCopy by comparing actual CurrentVersion snapshots against the winning wider skill (agent, else org).
+        // Compute MatchesWiderCopy by comparing actual CurrentVersion snapshots against the library skill.
         var roomToWider = new Dictionary<Guid, Skill>();
-        foreach (var s in seen.Where(s => !IsAgentsOwn(s) && !IsOrgSkill(s)))
+        foreach (var s in seen.Where(s => !IsLibrarySkill(s)))
         {
-            if (agentHolders.TryGetValue(s.Name, out var agentWider)) roomToWider[s.Id] = agentWider;
-            else if (orgHolders.TryGetValue(s.Name, out var orgWider)) roomToWider[s.Id] = orgWider;
+            if (libraryHolders.TryGetValue(s.Name, out var libraryWider)) roomToWider[s.Id] = libraryWider;
         }
         var versionIds = roomToWider.Keys.Select(id => seen.First(s => s.Id == id).CurrentVersion)
             .Concat(roomToWider.Values.Select(w => w.CurrentVersion))
@@ -705,28 +711,28 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         }
 
         return new SkillListing(
-            [.. seen.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(ReachOrder).Select(s => Listed(s, RoomOf(rooms, s), shared, MatchesWider(s)))],
+            [.. seen.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(ReachOrder).Select(s => Listed(s, RoomOf(rooms, s), shared, MatchesWider(s), VisibleSharedAgents(s, viewer, org, agents)))],
             hidden.Count,
             SkillReach.BundledUsable(new SkillUse(org.Id, agent, null, new HashSet<PersonId> { me }), org) ? bundled.All : []);
     }
 
     /// <summary>
-    /// All live <c>org</c>-scoped shared skills in the viewer's org that <paramref name="viewer"/> may see (<see cref="SkillReach.Visible"/>),
+    /// All live <c>library</c>-scoped shared skills in the viewer's org that <paramref name="viewer"/> may see (<see cref="SkillReach.Visible"/>),
     /// plus the bundled skills.
     /// </summary>
-    public static async Task<SkillListing> ListSharedForViewerAsync(IQuerySession q, IBundledSkills bundled, Person viewer, CancellationToken ct)
+    public static async Task<SkillListing> ListLibraryForViewerAsync(IQuerySession q, IBundledSkills bundled, Person viewer, CancellationToken ct)
     {
         var org = await OrgOfAsync(q, viewer, ct);
         var me = new PersonId(viewer.Id);
         var orgId = viewer.OrgId;
-        var orgReach = SkillReach.Org.ToString();
-        var liveOrg = await q.Query<Skill>()
-            .Where(s => s.OrgId == orgId && s.Agent == "" && s.Reach == orgReach && s.DeletedAt == null)
+        var libraryReach = SkillReach.Library.ToString();
+        var liveLibrary = await q.Query<Skill>()
+            .Where(s => s.OrgId == orgId && s.Agent == "" && s.Reach == libraryReach && s.DeletedAt == null)
             .ToListAsync(ct);
-        var agents = liveOrg.Count > 0 ? await AgentsOfAsync(q, orgId, ct) : null;
-        var seen = liveOrg.Where(s => SkillReach.Visible(s, me, org, agents))
+        var agents = liveLibrary.Count > 0 ? await AgentsOfAsync(q, orgId, ct) : null;
+        var seen = liveLibrary.Where(s => SkillReach.Visible(s, me, org, agents))
             .OrderBy(s => s.Name, StringComparer.Ordinal)
-            .Select(s => new ListedSkill(s, null, null))
+            .Select(s => new ListedSkill(s, null, null, false, VisibleSharedAgents(s, viewer, org, agents)))
             .ToList();
 
         return new SkillListing(seen, 0, org.People.ContainsKey(me) ? bundled.All : []);
@@ -742,7 +748,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (skill is null || skill.OrgId != viewer.OrgId) return null;
         var org = await OrgOfAsync(q, viewer, ct);
         var me = new PersonId(viewer.Id);
-        var agents = IsOrgSkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
+        var agents = IsLibrarySkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
         if (!SkillReach.Visible(skill, me, org, agents)) return null;
 
         var id = skill.Id;
@@ -751,30 +757,27 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (history.FirstOrDefault(v => v.Id == skill.CurrentVersion) is not { } current) return null;
 
         var room = await RoomOfAsync(q, skill, ct);
-        var isRoomSkill = !IsAgentsOwn(skill) && !IsOrgSkill(skill);
-        var own = isRoomSkill ? await LiveHolderAsync(q, skill.OrgId, skill.Agent, SkillReach.Agent.ToString(), skill.Name, skill.Id, ct) : null;
-        var shared = own is not null && SkillReach.Visible(own, me, org) ? new HashSet<string>(StringComparer.Ordinal) { own.Name } : [];
-
+        var isRoomSkill = !IsLibrarySkill(skill);
+        var shared = new HashSet<string>(StringComparer.Ordinal);
         var matchesWider = false;
         if (isRoomSkill)
         {
-            Skill? wider = own is not null && SkillReach.Visible(own, me, org) ? own : null;
-            if (wider is null)
+            var libraryHolder = await LiveHolderAsync(q, skill.OrgId, "", SkillReach.Library.ToString(), skill.Name, skill.Id, ct);
+            if (libraryHolder is not null && IsAssignedTo(libraryHolder, skill.Agent))
             {
-                var orgHolder = await LiveHolderAsync(q, skill.OrgId, "", SkillReach.Org.ToString(), skill.Name, skill.Id, ct);
-                if (orgHolder is not null && IsAssignedTo(orgHolder, skill.Agent))
+                agents ??= await AgentsOfAsync(q, viewer.OrgId, ct);
+                if (SkillReach.Visible(libraryHolder, me, org, agents))
                 {
-                    agents ??= await AgentsOfAsync(q, viewer.OrgId, ct);
-                    if (SkillReach.Visible(orgHolder, me, org, agents)) wider = orgHolder;
+                    shared.Add(libraryHolder.Name);
+                    if (await CurrentOfAsync(q, libraryHolder, ct) is { } widerCurrent)
+                        matchesWider = SameContent(current, widerCurrent);
                 }
             }
-            if (wider is not null && await CurrentOfAsync(q, wider, ct) is { } widerCurrent)
-                matchesWider = SameContent(current, widerCurrent);
         }
 
         var rooms = room is null ? new Dictionary<Guid, Room>() : new Dictionary<Guid, Room> { [room.Id] = room };
         var changes = await SeenAsync(q, reader, history, new Dictionary<Guid, Skill> { [skill.Id] = skill }, rooms, me, org, ct);
-        return new ShownSkill(Listed(skill, room, shared, matchesWider), current, changes);
+        return new ShownSkill(Listed(skill, room, shared, matchesWider, VisibleSharedAgents(skill, viewer, org, agents)), current, changes);
     }
 
     /// <summary>
@@ -787,7 +790,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (skill is null || skill.OrgId != viewer.OrgId) return null;
         var org = await OrgOfAsync(q, viewer, ct);
         var me = new PersonId(viewer.Id);
-        var agents = IsOrgSkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
+        var agents = IsLibrarySkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
         if (!SkillReach.Visible(skill, me, org, agents)) return null;
 
         var id = skill.Id;
@@ -803,7 +806,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var skill = await q.LoadAsync<Skill>(skillId, ct);
         if (skill is null || skill.OrgId != viewer.OrgId) return null;
         var org = await OrgOfAsync(q, viewer, ct);
-        var agents = IsOrgSkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
+        var agents = IsLibrarySkill(skill) ? await AgentsOfAsync(q, viewer.OrgId, ct) : null;
         if (!SkillReach.Visible(skill, new PersonId(viewer.Id), org, agents)) return null;
 
         if (await CurrentOfAsync(q, skill, ct) is not { } current) return null;
@@ -814,7 +817,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// The gate for importing a skill pack to <paramref name="agent"/>:
     /// for <c>scope == "room"</c> (or when <paramref name="roomId"/> is given), the room must belong to the org, not be gone,
     /// include <paramref name="agent"/>, and contain <paramref name="caller"/> (else 404).
-    /// For <c>scope == "agent"</c> (default), <paramref name="caller"/> must be an org admin (else 403).
+    /// For <c>scope == "library"</c> (default), <paramref name="caller"/> must be an org admin (else 403).
     /// </summary>
     public static async Task<(SkillGate Gate, SkillActTarget Target)> ImportTargetAsync(
         IQuerySession q,
@@ -839,9 +842,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (caller.Role != OrgRole.Admin)
             return (SkillGate.Forbidden, SkillActTarget.None);
 
-        var isOrgScope = string.Equals(scope, "org", StringComparison.OrdinalIgnoreCase);
         var callerOrg = await OrgOfAsync(q, caller, ct);
-        var agents = isOrgScope ? await AgentsOfAsync(q, caller.OrgId, ct) : null;
+        var agents = await AgentsOfAsync(q, caller.OrgId, ct);
         return (SkillGate.Allowed, new SkillActTarget(null, null, null, callerOrg, agents));
     }
 
@@ -857,7 +859,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         string name,
         CancellationToken ct)
     {
-        var ownerAgent = reach.Kind == SkillReachKind.Org ? "" : agent.Value;
+        var ownerAgent = reach.Kind == SkillReachKind.Library ? "" : agent.Value;
         var reachText = reach.ToString();
         var holder = await LiveHolderAsync(q, orgId, ownerAgent, reachText, name, excludeId: null, ct);
         if (holder is not null)
@@ -879,17 +881,15 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         SkillPack pack,
         Person by,
         DateTimeOffset now,
-        bool isOrgScope = false,
+        bool explicitAssignment = false,
         bool allAgents = false,
         IReadOnlyList<string>? sharedAgents = null)
     {
-        var reach = isOrgScope
-            ? SkillReach.Org
-            : target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Agent;
+        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Library;
         var reachText = reach.ToString();
-        var ownerAgent = reach.Kind == SkillReachKind.Org ? "" : agent.Value;
+        var ownerAgent = reach.Kind == SkillReachKind.Library ? "" : agent.Value;
 
-        if (reach.Kind == SkillReachKind.Org && !allAgents && sharedAgents is not null && target.Agents is { } orgAgents)
+        if (reach.Kind == SkillReachKind.Library && explicitAssignment && !allAgents && sharedAgents is not null && target.Agents is { } orgAgents)
         {
             var valid = orgAgents.Where(a => a.OrgId == by.OrgId).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
             if (NormalizeAgents(sharedAgents).Any(id => !valid.Contains(id)))
@@ -899,16 +899,25 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (reads.Holder is { } held)
         {
             if (!SkillReach.Visible(held, new PersonId(by.Id), target.Org!, target.Agents))
-                return (SkillActAnswer.Conflict(reach.Kind is SkillReachKind.Agent or SkillReachKind.Org ? SkillCopy.SharedNameHidden : SkillCopy.NameUnusable(pack.Name)), null);
+                return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Library ? SkillCopy.SharedNameHidden : SkillCopy.NameUnusable(pack.Name)), null);
 
             var assignmentChanged = false;
-            if (reach.Kind == SkillReachKind.Org)
+            if (reach.Kind == SkillReachKind.Library)
             {
-                var nextShared = allAgents ? [] : NormalizeAgents(sharedAgents);
-                if (held.AllAgents != allAgents || !held.SharedAgents.SequenceEqual(nextShared, StringComparer.Ordinal))
+                if (explicitAssignment)
                 {
-                    held.AllAgents = allAgents;
-                    held.SharedAgents = nextShared;
+                    var nextShared = allAgents ? [] : NormalizeAgents(sharedAgents);
+                    if (held.AllAgents != allAgents || !held.SharedAgents.SequenceEqual(nextShared, StringComparer.Ordinal))
+                    {
+                        held.AllAgents = allAgents;
+                        held.SharedAgents = nextShared;
+                        held.SharingRevision++;
+                        assignmentChanged = true;
+                    }
+                }
+                else if (!string.IsNullOrEmpty(agent.Value) && !IsAssignedTo(held, agent.Value))
+                {
+                    held.SharedAgents = [.. held.SharedAgents, agent.Value];
                     held.SharingRevision++;
                     assignmentChanged = true;
                 }
@@ -948,7 +957,14 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         }
 
         if (reads.Count >= SkillLimits.MaxSkills)
-            return (SkillActAnswer.Conflict(reach.Kind is SkillReachKind.Agent or SkillReachKind.Org ? SkillCopy.TooManyShared : SkillCopy.TooManySkills), null);
+            return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Library ? SkillCopy.TooManyShared : SkillCopy.TooManySkills), null);
+
+        var initialAllAgents = reach.Kind == SkillReachKind.Library && explicitAssignment && allAgents;
+        List<string> initialSharedAgents = reach.Kind == SkillReachKind.Library
+            ? (explicitAssignment
+                ? (allAgents ? [] : NormalizeAgents(sharedAgents))
+                : (string.IsNullOrEmpty(agent.Value) ? [] : [agent.Value]))
+            : [];
 
         var head = new Skill
         {
@@ -957,8 +973,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             Agent = ownerAgent,
             Reach = reachText,
             PrivateTo = target.Room?.Kind == RoomKind.Private ? target.Room.People.FirstOrDefault() : null,
-            AllAgents = reach.Kind == SkillReachKind.Org && allAgents,
-            SharedAgents = reach.Kind == SkillReachKind.Org && !allAgents ? NormalizeAgents(sharedAgents) : [],
+            AllAgents = initialAllAgents,
+            SharedAgents = initialSharedAgents,
             Imported = true,
             Dropped = [.. pack.Dropped],
             CreatedAt = now,
@@ -1056,32 +1072,34 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     // The kinds stored on each skill, less a person's name the rule no longer finds (a flag from before it asked for a capital). A skill
     // Of the reviewed skills a person may share, the ones a Share would change something with: not shared as it is (Ruling 33: decided
-    // by the agent's own skill of the name, never by the source's SharedVersion, which an undone share leaves).
+    // by the shared library skill of the name, never by the source's SharedVersion, which an undone share leaves).
     private static async Task<IReadOnlyList<Skill>> ReadyAsync(IQuerySession q, IReadOnlyList<Skill> mayShare, PersonId me, OrgSnapshot org,
         CancellationToken ct)
     {
         if (mayShare.Count == 0) return [];
         var current = (await q.LoadManyAsync<SkillVersion>(ct, mayShare.Select(s => s.CurrentVersion))).ToDictionary(v => v.Id);
         var orgId = mayShare[0].OrgId;
-        var agent = mayShare[0].Agent;
-        var keys = mayShare.Select(s => $"{SkillReach.Agent}|{s.Name}").Distinct().ToArray();
-        var holders = (await q.Query<Skill>().Where(s => s.OrgId == orgId && s.Agent == agent && s.LiveKey.IsOneOf(keys)).ToListAsync(ct));
-        var agentHolders = holders.Where(IsAgentsOwn).ToDictionary(s => s.Name, StringComparer.Ordinal);
-        _ = holders.Where(IsOrgSkill).ToDictionary(s => s.Name, StringComparer.Ordinal);
-        var held = agentHolders.Count == 0
+        var keys = mayShare.Select(s => $"{SkillReach.Library}|{s.Name}").Distinct().ToArray();
+        var holders = await q.Query<Skill>().Where(s => s.OrgId == orgId && s.Agent == "" && s.LiveKey.IsOneOf(keys)).ToListAsync(ct);
+        var agents = holders.Count > 0 ? await AgentsOfAsync(q, orgId, ct) : null;
+        var libraryHolders = holders.Where(IsLibrarySkill).ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var held = libraryHolders.Count == 0
             ? new Dictionary<Guid, SkillVersion>()
-            : (await q.LoadManyAsync<SkillVersion>(ct, agentHolders.Values.Select(h => h.CurrentVersion))).ToDictionary(v => v.Id);
+            : (await q.LoadManyAsync<SkillVersion>(ct, libraryHolders.Values.Select(h => h.CurrentVersion))).ToDictionary(v => v.Id);
 
         return [.. mayShare.Where(s => current.TryGetValue(s.CurrentVersion, out var shown) && shown.SkillId == s.Id
-            && !SharedAsItIs(s, shown, agentHolders.GetValueOrDefault(s.Name), held, me, org))];
+            && !SharedAsItIs(s, shown, libraryHolders.GetValueOrDefault(s.Name), held, me, org, agents))];
     }
 
-    // Shared as it is: the agent's own skill of the name is live, the person may see it, and it holds this skill's content:
+    // Shared as it is: the library skill of the name is live, assigned to this agent, the person may see it, and it holds this skill's content:
     // exactly what Share would leave as it is (its "changes nothing" test).
     private static bool SharedAsItIs(Skill source, SkillVersion shown, Skill? holder, IReadOnlyDictionary<Guid, SkillVersion> held, PersonId me,
-        OrgSnapshot org) =>
-        holder is not null && SkillReach.Visible(holder, me, org)
-        && held.TryGetValue(holder.CurrentVersion, out var now) && now.SkillId == holder.Id
+        OrgSnapshot org, IReadOnlyList<AgentDefinition>? agents) =>
+        holder is not null
+        && IsAssignedTo(holder, source.Agent)
+        && SkillReach.Visible(holder, me, org, agents)
+        && held.TryGetValue(holder.CurrentVersion, out var now)
+        && now.SkillId == holder.Id
         && SameContent(shown, now);
 
     // The changes as a person reads them: no content; the cited line only for a reviewer's change backed by a person's message, of a skill
@@ -1161,9 +1179,23 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         Evidence = v.Evidence,
     };
 
-    // A skill a person may see, with the version last shared while the agent's own skill of its name is one they may see live.
-    private static ListedSkill Listed(Skill skill, Room? room, IReadOnlySet<string> sharedNames, bool matchesWiderCopy = false) =>
-        new(skill, room, !IsAgentsOwn(skill) && !IsOrgSkill(skill) && sharedNames.Contains(skill.Name) ? skill.SharedVersion : null, matchesWiderCopy);
+    // A skill a person may see, with the version last shared while the library skill of its name is one they may see live.
+    private static ListedSkill Listed(Skill skill, Room? room, IReadOnlySet<string> sharedNames, bool matchesWiderCopy = false,
+        IReadOnlyList<string>? visibleSharedAgents = null) =>
+        new(skill, room, !IsLibrarySkill(skill) && sharedNames.Contains(skill.Name) ? skill.SharedVersion : null, matchesWiderCopy, visibleSharedAgents);
+
+    private static IReadOnlyList<string> VisibleSharedAgents(Skill skill, Person viewer, OrgSnapshot org, IReadOnlyList<AgentDefinition>? agents)
+    {
+        if (!IsLibrarySkill(skill) || skill.AllAgents) return [];
+        if (viewer.Role == OrgRole.Admin) return skill.SharedAgents;
+        if (agents is null || agents.Count == 0) return [];
+        var me = new PersonId(viewer.Id);
+        var accessible = agents
+            .Where(a => a.OrgId == org.Id.Value && a.ArchivedAt is null && GroupAccess.CanAccessAgent(a, me, org))
+            .Select(a => a.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        return [.. skill.SharedAgents.Where(accessible.Contains)];
+    }
 
     // Whether the person is in the skill's own room: the one rule for a cited message's line. Never for the agent's own.
     private static bool InItsOwnRoom(Skill skill, PersonId viewer, OrgSnapshot org) =>
@@ -1236,27 +1268,28 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     // The versions beyond the newest fifty go (never the one just written).
     private static int? Oldest(SkillVersion added) => added.Number > SkillLimits.MaxVersions ? added.Number - SkillLimits.MaxVersions : null;
 
-    private static bool IsAgentsOwn(Skill skill) => SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Agent;
+    private static bool IsLibrarySkill(Skill skill) => SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Library;
 
-    private static bool IsOrgSkill(Skill skill) => SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Org;
-
-    private static bool IsAssignedTo(Skill orgSkill, string agentId) =>
-        orgSkill.AllAgents || orgSkill.SharedAgents.Contains(agentId, StringComparer.Ordinal);
+    private static bool IsAssignedTo(Skill librarySkill, string agentId) =>
+        librarySkill.AllAgents || librarySkill.SharedAgents.Contains(agentId, StringComparer.Ordinal);
 
     private static int ReachOrder(Skill skill) =>
         SkillReach.TryParse(skill.Reach, out var reach) ? reach.Kind switch
         {
             SkillReachKind.Room => 0,
-            SkillReachKind.Agent => 1,
-            SkillReachKind.Org => 2,
-            _ => 3,
-        } : 3;
+            SkillReachKind.Library => 1,
+            _ => 2,
+        } : 2;
 
     private static List<string> NormalizeAgents(IReadOnlyList<string>? agentIds) =>
         agentIds is null ? [] : [.. agentIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal)];
 
+    /// <summary>Live (unarchived) agents of an organization, loaded only after authority gates pass.</summary>
+    public static Task<IReadOnlyList<AgentDefinition>> LiveAgentsAsync(IQuerySession q, Guid orgId, CancellationToken ct) =>
+        AgentsOfAsync(q, orgId, ct);
+
     private static async Task<IReadOnlyList<AgentDefinition>> AgentsOfAsync(IQuerySession q, Guid orgId, CancellationToken ct) =>
-        await q.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct);
+        await q.Query<AgentDefinition>().Where(a => a.OrgId == orgId && a.ArchivedAt == null).ToListAsync(ct);
 
     private static async Task<Room?> RoomOfAsync(IQuerySession q, Skill skill, CancellationToken ct) =>
         SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room ? await q.LoadAsync<Room>(reach.Room, ct) : null;
@@ -1596,15 +1629,192 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 g => g.OrderBy(s => Rank(s, use)).First(),
                 StringComparer.Ordinal);
 
-    // 0: the conversation's own room. 1: the agent's own. 2: org-wide shared. (Bundled is 3, handled after Winners.)
+    // 0: the conversation's own room. 1: shared library. (Bundled is 2, handled after Winners.)
     private static int Rank(Skill skill, SkillUse use) =>
         SkillReach.TryParse(skill.Reach, out var reach) ? reach.Kind switch
         {
             SkillReachKind.Room => 0,
-            SkillReachKind.Agent => 1,
-            SkillReachKind.Org => 2,
-            _ => 3,
-        } : 3;
+            SkillReachKind.Library => 1,
+            _ => 2,
+        } : 2;
+
+    /// <summary>
+    /// One-time idempotent startup migration converting legacy <c>agent</c> and <c>org</c> reach documents into unified
+    /// <c>library</c> skills. Handles deleted records, identical-content cross-agent merges, and different-content name collisions.
+    /// </summary>
+    public static async Task<int> MigrateLegacyReachesAsync(
+        IDocumentSession session,
+        DateTimeOffset now,
+        CancellationToken ct,
+        ILogger? log = null)
+    {
+        var legacy = await session.Query<Skill>()
+            .Where(s => s.Reach == "agent" || s.Reach == "org")
+            .ToListAsync(ct);
+        if (legacy.Count == 0) return 0;
+
+        var libraryReach = SkillReach.Library.ToString();
+        var migrated = 0;
+
+        foreach (var group in legacy.GroupBy(s => s.OrgId))
+        {
+            var orgId = group.Key;
+            var existingLive = (await session.Query<Skill>()
+                .Where(s => s.OrgId == orgId && s.Agent == "" && s.Reach == libraryReach && s.DeletedAt == null)
+                .ToListAsync(ct))
+                .ToDictionary(s => s.Name, StringComparer.Ordinal);
+
+            var legacyIds = group.Select(s => s.Id).ToArray();
+            var legacyVersions = (await session.Query<SkillVersion>()
+                .Where(v => v.SkillId.IsOneOf(legacyIds))
+                .ToListAsync(ct))
+                .GroupBy(v => v.SkillId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var liveVersionIds = existingLive.Values.Select(s => s.CurrentVersion).Distinct().ToArray();
+            var liveVersions = liveVersionIds.Length == 0
+                ? new Dictionary<Guid, SkillVersion>()
+                : (await session.LoadManyAsync<SkillVersion>(ct, liveVersionIds)).ToDictionary(v => v.Id);
+
+            // 1. Deleted legacy skills: never collide on LiveKey because Id:N is included.
+            foreach (var skill in group.Where(s => s.DeletedAt is not null))
+            {
+                var oldReach = skill.Reach;
+                var oldAgent = skill.Agent;
+                skill.Reach = libraryReach;
+                skill.Agent = "";
+                skill.LiveKey = $"{libraryReach}|{skill.Name}|{skill.Id:N}";
+                if (oldReach == "agent")
+                {
+                    skill.AllAgents = false;
+                    skill.SharedAgents = string.IsNullOrWhiteSpace(oldAgent) ? [] : [oldAgent];
+                }
+                session.Store(skill);
+                UpdateLegacyVersions(session, legacyVersions.GetValueOrDefault(skill.Id), libraryReach);
+                migrated++;
+            }
+
+            // 2. Live legacy "org" skills first, then live legacy "agent" skills.
+            var liveLegacy = group.Where(s => s.DeletedAt is null)
+                .OrderBy(s => s.Reach == "org" ? 0 : 1)
+                .ThenByDescending(s => s.UpdatedAt)
+                .ThenBy(s => s.Id)
+                .ToList();
+            var reservedNames = existingLive.Keys.Concat(liveLegacy.Select(s => s.Name)).ToHashSet(StringComparer.Ordinal);
+
+            foreach (var skill in liveLegacy)
+            {
+                var oldReach = skill.Reach;
+                var oldAgent = skill.Agent;
+                var versions = legacyVersions.GetValueOrDefault(skill.Id);
+                var current = versions?.FirstOrDefault(v => v.Id == skill.CurrentVersion);
+
+                if (!existingLive.TryGetValue(skill.Name, out var holder))
+                {
+                    skill.Reach = libraryReach;
+                    skill.Agent = "";
+                    skill.LiveKey = $"{libraryReach}|{skill.Name}";
+                    if (oldReach == "agent")
+                    {
+                        skill.AllAgents = false;
+                        skill.SharedAgents = string.IsNullOrWhiteSpace(oldAgent) ? [] : [oldAgent];
+                    }
+                    session.Store(skill);
+                    UpdateLegacyVersions(session, versions, libraryReach);
+                    existingLive[skill.Name] = skill;
+                    if (current is not null) liveVersions[current.Id] = current;
+                    migrated++;
+                    continue;
+                }
+
+                // Collision with an already-live library skill of the same name.
+                if (oldReach == "agent"
+                    && current is not null
+                    && liveVersions.TryGetValue(holder.CurrentVersion, out var holderCurrent)
+                    && SameContent(current, holderCurrent))
+                {
+                    if (!holder.AllAgents && !string.IsNullOrWhiteSpace(oldAgent)
+                        && !holder.SharedAgents.Contains(oldAgent, StringComparer.Ordinal))
+                    {
+                        holder.SharedAgents = [.. holder.SharedAgents, oldAgent];
+                        holder.SharingRevision++;
+                        holder.UpdatedAt = now;
+                        session.Store(holder);
+                    }
+
+                    session.Delete<Skill>(skill.Id);
+                    session.DeleteWhere<SkillVersion>(v => v.SkillId == skill.Id);
+                    migrated++;
+                    continue;
+                }
+
+                // Different content: preserve both by disambiguating the migrated skill's name.
+                var suffix = string.IsNullOrWhiteSpace(oldAgent) ? "legacy" : oldAgent;
+                var newName = DisambiguateName(skill.Name, suffix, reservedNames);
+                skill.Name = newName;
+                skill.Reach = libraryReach;
+                skill.Agent = "";
+                skill.LiveKey = $"{libraryReach}|{newName}";
+                if (oldReach == "agent")
+                {
+                    skill.AllAgents = false;
+                    skill.SharedAgents = string.IsNullOrWhiteSpace(oldAgent) ? [] : [oldAgent];
+                }
+                session.Store(skill);
+                UpdateLegacyVersions(session, versions, libraryReach, renameCurrent: (skill.CurrentVersion, newName));
+                existingLive[newName] = skill;
+                reservedNames.Add(newName);
+                if (current is not null) liveVersions[current.Id] = current;
+                log?.LogWarning("Migrated legacy skill {SkillId} in org {OrgId} with a disambiguated name due to collision.", skill.Id, orgId);
+                migrated++;
+            }
+        }
+
+        await session.SaveChangesAsync(ct);
+        return migrated;
+    }
+
+    private static void UpdateLegacyVersions(
+        IDocumentSession session,
+        List<SkillVersion>? versions,
+        string libraryReach,
+        (Guid VersionId, string NewName)? renameCurrent = null)
+    {
+        if (versions is null) return;
+        foreach (var v in versions)
+        {
+            v.Reach = libraryReach;
+            v.Agent = "";
+            if (renameCurrent is { } rc && v.Id == rc.VersionId)
+                v.Name = rc.NewName;
+            session.Store(v);
+        }
+    }
+
+    private static string DisambiguateName(string baseName, string suffix, IEnumerable<string> taken)
+    {
+        var takenSet = taken.ToHashSet(StringComparer.Ordinal);
+        var cleanSuffix = new string(suffix.ToLowerInvariant().Select(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' ? c : '-').ToArray()).Trim('-');
+        if (cleanSuffix.Length > 16) cleanSuffix = cleanSuffix[..16].TrimEnd('-');
+        if (string.IsNullOrEmpty(cleanSuffix)) cleanSuffix = "shared";
+
+        var candidate = TrimSkillName(baseName, $"-{cleanSuffix}");
+        if (!takenSet.Contains(candidate)) return candidate;
+
+        for (var i = 2; ; i++)
+        {
+            var numbered = TrimSkillName(baseName, $"-{cleanSuffix}-{i}");
+            if (!takenSet.Contains(numbered)) return numbered;
+        }
+    }
+
+    private static string TrimSkillName(string baseName, string suffix)
+    {
+        var maxBase = Math.Max(1, SkillLimits.MaxNameChars - suffix.Length);
+        var trimmed = (baseName.Length > maxBase ? baseName[..maxBase] : baseName).TrimEnd('-');
+        if (trimmed.Length == 0 || trimmed[0] is < 'a' or > 'z') trimmed = "s";
+        return trimmed + suffix;
+    }
 
     /// <summary>
     /// The shape of every stored name: 2 to 64 characters, a lower-case letter, then lower-case letters, digits or dashes

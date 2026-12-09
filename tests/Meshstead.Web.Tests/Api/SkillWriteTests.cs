@@ -119,7 +119,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task patching_a_shared_skill_from_one_room_makes_a_variant_there_and_leaves_the_shared_one()
     {
         var w = await f.SkillWorldAsync();
-        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.\n2. Ship.");
+        var shared = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Build.\n2. Ship.", sharedAgents: [Agent]);
 
         var forked = await WithStoreAsync(s => s.PatchAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "2. Ship.", "2. Ship and tell.",
             null, null, null, CancellationToken.None));
@@ -150,7 +150,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task deleting_a_shared_skill_from_a_room_is_refused()
     {
         var w = await f.SkillWorldAsync();
-        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.");
+        var shared = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Build.", sharedAgents: [Agent]);
 
         var refused = await WithStoreAsync(s => s.DeleteAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", CancellationToken.None));
 
@@ -455,7 +455,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         // its next step is red here.
         var w = await f.SkillWorldAsync();
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "Run the step. Run the step.");
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-checks", "1. Build.");
+        await f.SeedLibrarySkillAsync(w.Org, "shared-checks", "1. Build.", sharedAgents: [Agent]);
         var write = Write(w, w.PrivateA, w.MemberA);
         var view = Use(w.Org, Agent, w.PrivateA, w.MemberA);
         string? json = null;
@@ -724,7 +724,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var write = Write(w, w.PrivateA, w.MemberA);
         var first = (await CreateAsync(write, "first-steps")).Skill!;
         await CreateAsync(write, "other-steps");
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-steps", "body");
+        await f.SeedLibrarySkillAsync(w.Org, "shared-steps", "body", sharedAgents: [Agent]);
         Task<SkillOutcome> Rename(string to) =>
             WithStoreAsync(s => s.PatchAsync(write, "first-steps", null, null, null, null, to, CancellationToken.None));
 
@@ -821,7 +821,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task two_forks_of_one_skill_into_one_room_at_once_make_one_variant()
     {
         var w = await f.SkillWorldAsync();
-        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.");
+        var shared = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "1. Build.", sharedAgents: [Agent]);
         f.SkillGate.Arm();
         var one = WriteFileAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "references/a.md", "A");
         await f.SkillGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));

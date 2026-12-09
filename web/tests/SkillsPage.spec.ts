@@ -21,6 +21,7 @@ async function mountPage(extra: Record<string, Route> = {}, deferred?: string) {
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
+    'GET /api/skills/shared': { status: 200, body: { skills: [], hiddenCount: 0, bundled: [] } },
     'GET /api/agents/jules/skills': { status: 200, body: { skills: [row], hiddenCount: 2, bundled: [] } },
     'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], unread: 0, newest: null } },
     'GET /api/skills/s1': { status: 200, body: detail() },
@@ -165,27 +166,27 @@ describe('the skills page', () => {
 
   it.each([
     [null, 'Private thread'],
-    [3, 'Private thread · shared across all Jules threads'],
-    [2, 'Private thread · shared across all Jules threads · updated since'],
+    [3, 'Private thread · shared in library'],
+    [2, 'Private thread · shared in library · updated since'],
   ])('says whether a copy is shared (%s)', async (sharedVersion, words) => {
     const { wrapper } = await mountPage({ 'GET /api/agents/jules/skills': { status: 200, body: { skills: [{ ...row, sharedVersion }], hiddenCount: 0, bundled: [] } } })
     expect(wrapper.get('[data-where]').text().split(' · changed 1')[0]).toBe(words)
   })
 
   it('opens the shared copy, which is deleted as a copy', async () => {
-    const copy = { ...row, id: 's2', reach: 'agent', private: false }
+    const copy: SkillRow = { ...row, id: 's2', reach: 'library', private: false, sharedAgents: ['jules'] }
     await mountPage({
       'GET /api/agents/jules/skills': { status: 200, body: { skills: [{ ...row, sharedVersion: 3 }, copy], hiddenCount: 0, bundled: [] } },
       'GET /api/skills/s1': { status: 200, body: detail({ sharedVersion: 3 }) },
-      'GET /api/skills/s2': { status: 200, body: detail({ id: 's2', reach: 'agent', private: false }) },
+      'GET /api/skills/s2': { status: 200, body: detail({ id: 's2', reach: 'library', private: false, sharedAgents: ['jules'] }) },
     })
     expect(document.querySelectorAll('[data-where]')).toHaveLength(1)
-    expect(document.querySelector('[data-where]')!.textContent).toContain('In all Jules threads')
+    expect(document.querySelector('[data-where]')!.textContent).toContain('Shared · Jules')
     expect(document.querySelector('[data-extra-copies]')!.textContent).toContain('+ 1 thread copy')
     await click('[data-skill] button')
-    expect(document.querySelector('[data-delete]')!.textContent).toContain('Delete agent copy')
+    expect(document.querySelector('[data-delete]')!.textContent).toContain('Delete shared skill')
     await click('[data-delete]')
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Thread-specific copies are kept')
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Removes this shared skill and its history')
   })
 
   it('offers export .md and .zip links for an open skill', async () => {
@@ -197,9 +198,15 @@ describe('the skills page', () => {
 
   it('previews and imports a skill pack file', async () => {
     const { wrapper, stub } = await mountPage({
+      'GET /api/rooms': { status: 200, body: [{ id: 'r1', name: 'General', agents: ['jules'], archivedAt: null }] },
       'POST /api/agents/jules/skills/import': { status: 200, body: { skillId: 's9', name: 'packed-skill', version: 1, dropped: [] } },
     })
     await wrapper.get('[data-import-open]').trigger('click')
+    await flush()
+
+    const roomSelect = document.querySelector<HTMLSelectElement>('[data-import-room]')!
+    roomSelect.value = 'r1'
+    roomSelect.dispatchEvent(new Event('change'))
     await flush()
 
     const file = new File(['---\nname: packed-skill\ndescription: Imported from pack\n---\n\nDo the thing.\n'], 'SKILL.md', { type: 'text/markdown' })

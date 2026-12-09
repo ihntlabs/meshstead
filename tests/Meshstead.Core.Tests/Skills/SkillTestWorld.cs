@@ -77,16 +77,14 @@ internal static class SkillTestWorld
 
     public static Skill InRoom(RoomId room, Guid? privateTo = null) => SkillAt(SkillReach.InRoom(room).ToString(), privateTo);
 
-    public static Skill Own() => SkillAt(SkillReach.Agent.ToString());
-
-    public static Skill OrgSkill(bool allAgents = false, params string[] sharedAgents) => new()
+    public static Skill LibrarySkill(bool allAgents = false, params string[] sharedAgents) => new()
     {
         Id = Guid.NewGuid(),
         OrgId = Org.Value,
         Agent = "",
-        Reach = SkillReach.Org.ToString(),
+        Reach = SkillReach.Library.ToString(),
         Name = "deploy-checks",
-        LiveKey = $"{SkillReach.Org}|deploy-checks",
+        LiveKey = $"{SkillReach.Library}|deploy-checks",
         AllAgents = allAgents,
         SharedAgents = [.. sharedAgents],
     };

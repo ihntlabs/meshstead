@@ -21,7 +21,7 @@ public sealed record SharedSkillPackInput(SkillPack Pack, bool AllAgents, IReadO
 public static class ImportSharedSkillEndpoint
 {
     /// <summary>
-    /// Admin-only gate and reads for importing a skill pack directly into <c>org</c> scope (JSON or multipart <c>.md</c>/<c>.zip</c>).
+    /// Admin-only gate and reads for importing a skill pack directly into <c>library</c> scope (JSON or multipart <c>.md</c>/<c>.zip</c>).
     /// Admin authority is checked before any payload validation error is returned.
     /// </summary>
     // Idiom deviation: Skill and SkillVersion are read only through SkillStore (ReadPathTests).
@@ -31,7 +31,7 @@ public static class ImportSharedSkillEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        var (gate, target) = await SkillStore.ImportTargetAsync(session, default, "org", null, caller, ct);
+        var (gate, target) = await SkillStore.ImportTargetAsync(session, default, "library", null, caller, ct);
         if (gate != SkillGate.Allowed)
             return (gate.Problem(), null, SkillActTarget.None, SkillActReads.None);
 
@@ -43,11 +43,11 @@ public static class ImportSharedSkillEndpoint
             return (Refusals.BadRequest(packResult.Error!), null, SkillActTarget.None, SkillActReads.None);
 
         var pack = packResult.Value!;
-        var reads = await SkillStore.ImportReadsAsync(session, caller.OrgId, default, SkillReach.Org, pack.Name, ct);
+        var reads = await SkillStore.ImportReadsAsync(session, caller.OrgId, default, SkillReach.Library, pack.Name, ct);
         return (WolverineContinue.NoProblems, new SharedSkillPackInput(pack, allAgents, sharedAgents), target, reads);
     }
 
-    /// <summary>Validates org agents and runs <see cref="SkillStore.Import"/> in <c>org</c> scope.</summary>
+    /// <summary>Validates org agents and runs <see cref="SkillStore.Import"/> in <c>library</c> scope.</summary>
     public static (ProblemDetails, SkillChange?) Validate(
         [NotBody] SharedSkillPackInput input,
         [NotBody] SkillActTarget target,
@@ -62,7 +62,7 @@ public static class ImportSharedSkillEndpoint
             input.Pack,
             caller,
             clock.GetUtcNow(),
-            isOrgScope: true,
+            explicitAssignment: true,
             allAgents: input.AllAgents,
             sharedAgents: input.SharedAgents);
         return (answer.Problem(), write);

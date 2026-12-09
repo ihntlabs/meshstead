@@ -1,7 +1,7 @@
 namespace Meshstead.Skills;
 
 /// <summary>
-/// A read-only skill shipped in the image: reach <see cref="SkillReach.Agent"/>, no owner, no versions, not patchable
+/// A read-only skill shipped in the image: reach <see cref="SkillReach.Library"/>, no owner, no versions, not patchable
 /// (a patch forks a variant). Never stored as a document.
 /// </summary>
 public sealed record BundledSkill(string Name, string Description, string Body, IReadOnlyList<SkillFile> Files);
