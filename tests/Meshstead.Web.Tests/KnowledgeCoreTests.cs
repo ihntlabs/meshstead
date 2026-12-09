@@ -141,9 +141,11 @@ public class KnowledgeCoreTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             var store = new KnowledgeStore(s);
-            await EmbedKnowledgeDocumentHandler.HandleAsync(
-                new EmbedKnowledgeDocument(orgId, colId, doc1Id, hash1),
-                s, store, new FakeEmbedder(key, [1f, 0f, 0f, 0f]), CancellationToken.None);
+            var msg = new EmbedKnowledgeDocument(orgId, colId, doc1Id, hash1);
+            var plan = await EmbedKnowledgeDocumentHandler.LoadAsync(
+                msg, store, new FakeEmbedder(key, [1f, 0f, 0f, 0f]), CancellationToken.None);
+            await EmbedKnowledgeDocumentHandler.HandleAsync(msg, plan, s, store, CancellationToken.None);
+            await s.SaveChangesAsync();
         }
 
         await using var scope = f.Host.Services.CreateAsyncScope();

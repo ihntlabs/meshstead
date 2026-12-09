@@ -204,8 +204,8 @@ public static class StopPreviewEndpoint
             : (Refusals.NotFound(), null);
     }
 
-    [WolverinePost("/api/previews/stop")]
-    public static async Task<(IResult, OutgoingMessages)> Post(
+    [WolverinePost("/api/previews/stop"), EmptyResponse]
+    public static async Task<OutgoingMessages> Post(
         StopPreviewRequest request,
         [NotBody] Workspace workspace,
         [NotBody] Person caller,
@@ -247,7 +247,7 @@ public static class StopPreviewEndpoint
 
         await sandbox.StopAsync(workspace.Key, ct);
         sessions.RevokeForWorkspace(workspace.Key);
-        return (TypedResults.NoContent(), outgoing);
+        return outgoing;
     }
 }
 
@@ -277,8 +277,8 @@ public static class StopBackgroundProcessEndpoint
         return WolverineContinue.NoProblems;
     }
 
-    [WolverinePost("/api/threads/{threadId}/processes/{processId}/stop")]
-    public static async Task<(IResult, OutgoingMessages)> Post(
+    [WolverinePost("/api/threads/{threadId}/processes/{processId}/stop"), EmptyResponse]
+    public static async Task<OutgoingMessages> Post(
         Guid threadId,
         string processId,
         [NotBody] BackgroundProcessWatch watch,
@@ -305,6 +305,6 @@ public static class StopBackgroundProcessEndpoint
             outgoing.Add(new ThreadActivityChangedNotice(threadId, watch.RoomId));
         }
 
-        return (TypedResults.NoContent(), outgoing);
+        return outgoing;
     }
 }

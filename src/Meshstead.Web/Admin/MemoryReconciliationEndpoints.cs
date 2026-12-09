@@ -27,7 +27,10 @@ public sealed record MemoryReconciliationStatusView(
     string Cron,
     MemoryReconciliationRunView? LastRun);
 
-public static class MemoryReconciliationEndpoints
+public sealed record MemoryReconciliationQueued(bool Queued, DateTimeOffset ScheduledAt)
+    : AcceptResponse("/api/admin/memory/reconciliation");
+
+public static class GetMemoryReconciliationEndpoint
 {
     public const string CronSchedule = "15 3 * * *";
 
@@ -56,16 +59,19 @@ public static class MemoryReconciliationEndpoints
                     run.ExternalBanksConsolidated,
                     run.AgentsProcessed,
                     run.Error));
+}
 
+public static class RunMemoryReconciliationEndpoint
+{
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/memory/reconciliation/run")]
-    public static (IResult, OutgoingMessages) Run(
+    public static (MemoryReconciliationQueued, OutgoingMessages) Run(
         [NotBody] Person caller,
         TimeProvider clock)
     {
         var now = clock.GetUtcNow();
-        var outgoing = new OutgoingMessages();
-        outgoing.Add(new ReconcileMemories(now, caller.OrgId, Manual: true));
-        return (Results.Accepted("/api/admin/memory/reconciliation", new { queued = true, scheduledAt = now }), outgoing);
+        return (
+            new MemoryReconciliationQueued(true, now),
+            [new ReconcileMemories(now, caller.OrgId, Manual: true)]);
     }
 }

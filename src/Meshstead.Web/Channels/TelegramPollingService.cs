@@ -4,8 +4,18 @@ using Meshstead.Channels.Telegram;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Wolverine.Attributes;
 
 namespace Meshstead.Web.Channels;
+
+/// <summary>Published after a Telegram bot config is saved or deleted so the polling worker reloads post-commit.</summary>
+[MessageIdentity("meshstead.channels.telegram-polling-config-changed.v1")]
+public sealed record TelegramPollingConfigChanged;
+
+public static class TelegramPollingConfigChangedHandler
+{
+    public static void Handle(TelegramPollingConfigChanged _, TelegramPollingSignal signal) => signal.NotifyChanged();
+}
 
 /// <summary>Signals the Telegram polling worker immediately when an admin saves, enables, or deletes any Telegram bot config.</summary>
 public sealed class TelegramPollingSignal

@@ -1,24 +1,42 @@
-using System.Collections.Concurrent;
 using Marten;
 using Meshstead.Knowledge;
+using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Wolverine;
 
 namespace Meshstead.Web.Knowledge;
 
+public static class KnowledgeSyncSchedule
+{
+    public const string TickScheduleName = "knowledge-sync-tick";
+    public const string Queue = "knowledge-sync";
+
+    public static string CronForPollIntervalSeconds(int pollIntervalSeconds)
+    {
+        var clampedSeconds = Math.Max(5, pollIntervalSeconds);
+        var minutes = Math.Max(1, (int)Math.Ceiling(clampedSeconds / 60.0));
+        return minutes switch
+        {
+            1 => "* * * * *",
+            < 60 => $"*/{minutes} * * * *",
+            _ => "0 * * * *",
+        };
+    }
+}
+
 /// <summary>
-/// Coordinates Knowledge collection syncs with per-collection locking so manual triggers,
-/// webhooks, and the background <see cref="KnowledgeSyncWorker"/> never run concurrently on the same collection.
+/// Coordinates Knowledge collection syncs with bounded striped locking so manual triggers,
+/// webhooks, and scheduled <see cref="SyncKnowledgeCollection"/> runs never execute concurrently on the same collection.
 /// </summary>
 public sealed class KnowledgeSyncCoordinator(IServiceScopeFactory scopes, ILogger<KnowledgeSyncCoordinator> logger)
 {
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
+    private const int LockStripes = 64;
+    private readonly SemaphoreSlim[] _stripes = [.. Enumerable.Range(0, LockStripes).Select(_ => new SemaphoreSlim(1, 1))];
 
     public async Task<KnowledgeSyncResult?> SyncCollectionAsync(Guid collectionId, CancellationToken ct)
     {
-        var gate = _locks.GetOrAdd(collectionId, _ => new SemaphoreSlim(1, 1));
+        var gate = _stripes[(collectionId.GetHashCode() & 0x7FFF_FFFF) % LockStripes];
         await gate.WaitAsync(ct);
         try
         {
@@ -53,44 +71,41 @@ public sealed class KnowledgeSyncCoordinator(IServiceScopeFactory scopes, ILogge
     }
 }
 
-/// <summary>Polls due Directory and Git knowledge collections on <see cref="KnowledgeSyncOptions.PollIntervalSeconds"/>.</summary>
-public sealed class KnowledgeSyncWorker(
-    IServiceScopeFactory scopes,
-    KnowledgeSyncCoordinator coordinator,
-    IOptions<KnowledgeSyncOptions> options,
-    TimeProvider clock,
-    ILogger<KnowledgeSyncWorker> logger) : BackgroundService
+/// <summary>Loads due Directory and Git knowledge collections on each recurring tick and fans out per-collection sync messages.</summary>
+public static class KnowledgeSyncTickHandler
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    public static Task<IReadOnlyList<KnowledgeCollection>> LoadAsync(
+        KnowledgeSyncTick _,
+        KnowledgeStore store,
+        TimeProvider clock,
+        CancellationToken ct) =>
+        store.ListDueSyncCollectionsAsync(clock.GetUtcNow(), ct);
+
+    public static OutgoingMessages Handle(KnowledgeSyncTick _, IReadOnlyList<KnowledgeCollection> due)
     {
-        var interval = TimeSpan.FromSeconds(Math.Max(5, options.Value.PollIntervalSeconds));
-        using var timer = new PeriodicTimer(interval);
+        var outgoing = new OutgoingMessages();
+        foreach (var col in due)
+            outgoing.Add(new SyncKnowledgeCollection(col.Id));
+        return outgoing;
+    }
+}
 
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+/// <summary>Runs a scheduled <see cref="SyncKnowledgeCollection"/> partitioned by <see cref="SyncKnowledgeCollection.CollectionId"/>.</summary>
+public static class SyncKnowledgeCollectionHandler
+{
+    public static async Task HandleAsync(
+        SyncKnowledgeCollection msg,
+        KnowledgeSyncCoordinator coordinator,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        try
         {
-            try
-            {
-                await using var scope = scopes.CreateAsyncScope();
-                var store = scope.ServiceProvider.GetRequiredService<KnowledgeStore>();
-                var due = await store.ListDueSyncCollectionsAsync(clock.GetUtcNow(), stoppingToken);
-
-                foreach (var col in due)
-                {
-                    if (stoppingToken.IsCancellationRequested) break;
-                    try
-                    {
-                        await coordinator.SyncCollectionAsync(col.Id, stoppingToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        logger.LogWarning(ex, "Scheduled knowledge sync failed for collection {CollectionId}", col.Id);
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogWarning(ex, "KnowledgeSyncWorker poll iteration failed");
-            }
+            await coordinator.SyncCollectionAsync(msg.CollectionId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Scheduled knowledge sync failed for collection {CollectionId}", msg.CollectionId);
         }
     }
 }

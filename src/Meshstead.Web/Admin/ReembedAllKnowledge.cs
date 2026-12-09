@@ -4,6 +4,7 @@ using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
 
@@ -13,22 +14,27 @@ public sealed record ReembedAllResponse(int CollectionsQueued, int DocumentsQueu
 
 public static class ReembedAllKnowledgeEndpoint
 {
-    [Authorize(Policy = Policies.Admin)]
-    [WolverinePost("/api/admin/embeddings/reembed")]
-    public static async Task<IResult> Post(
+    public static async Task<ProblemDetails> ValidateAsync(
         [NotBody] Person caller,
         DynamicEmbedder embedder,
-        KnowledgeStore knowledge,
-        IMessageBus bus,
         CancellationToken ct)
     {
         var status = await embedder.ResolveStatusAsync(caller.OrgId, ct);
-        if (!status.Enabled)
-            return TypedResults.Problem(Refusals.BadRequest("Configure and enable an embedding model before re-embedding."));
+        return status.Enabled
+            ? WolverineContinue.NoProblems
+            : Refusals.BadRequest("Configure and enable an embedding model before re-embedding.");
+    }
 
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePost("/api/admin/embeddings/reembed")]
+    public static async Task<(ReembedAllResponse, OutgoingMessages)> Post(
+        [NotBody] Person caller,
+        KnowledgeStore knowledge,
+        CancellationToken ct)
+    {
         var collections = await knowledge.ListAllCollectionsInOrgAsync(caller.OrgId, ct);
         var collectionsQueued = 0;
-        var documentsQueued = 0;
+        var outgoing = new OutgoingMessages();
 
         foreach (var col in collections)
         {
@@ -37,12 +43,9 @@ public static class ReembedAllKnowledgeEndpoint
 
             collectionsQueued++;
             foreach (var (docId, _, contentHash) in manifest)
-            {
-                await bus.PublishAsync(new EmbedKnowledgeDocument(caller.OrgId, col.Id, docId, contentHash));
-                documentsQueued++;
-            }
+                outgoing.Add(new EmbedKnowledgeDocument(caller.OrgId, col.Id, docId, contentHash));
         }
 
-        return TypedResults.Ok(new ReembedAllResponse(collectionsQueued, documentsQueued));
+        return (new ReembedAllResponse(collectionsQueued, outgoing.Count), outgoing);
     }
 }

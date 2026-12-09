@@ -6,7 +6,9 @@ using Meshstead.Providers;
 using Meshstead.Secrets;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -67,18 +69,15 @@ internal static class TelegramBotConfigHelper
         return (WolverineContinue.NoProblems, bot);
     }
 
-    public static async Task SaveAsync(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) BuildStoreAction(
         PutTelegramChannel cmd,
         Guid targetConfigId,
         string? agentId,
         ChannelConfig? existing,
         TelegramBotInfo? bot,
         Person caller,
-        IDocumentSession session,
         ISecretProtector protector,
-        TelegramPollingSignal signal,
-        TimeProvider clock,
-        CancellationToken ct)
+        TimeProvider clock)
     {
         var cfg = existing ?? new ChannelConfig
         {
@@ -106,8 +105,6 @@ internal static class TelegramBotConfigHelper
         cfg.UpdatedAt = clock.GetUtcNow();
         cfg.UpdatedBy = caller.Id;
 
-        session.Store(cfg);
-        await session.SaveChangesAsync(ct);
-        signal.NotifyChanged();
+        return (Storage.Store(cfg), [new TelegramPollingConfigChanged()]);
     }
 }

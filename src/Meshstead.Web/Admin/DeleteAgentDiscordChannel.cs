@@ -7,7 +7,9 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -29,18 +31,10 @@ public static class DeleteAgentDiscordChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/channels/discord/agents/{agentId}"), EmptyResponse]
-    public static async Task Delete(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Delete(
         string agentId,
-        [NotBody] ChannelConfig? existing,
-        IDocumentSession session,
-        DiscordGatewaySignal signal,
-        CancellationToken ct)
-    {
-        if (existing is null)
-            return;
-
-        session.Delete(existing);
-        await session.SaveChangesAsync(ct);
-        signal.NotifyChanged();
-    }
+        [NotBody] ChannelConfig? existing) =>
+        existing is null
+            ? (Storage.Nothing<ChannelConfig>(), [])
+            : (Storage.Delete(existing), [new DiscordGatewayConfigChanged()]);
 }

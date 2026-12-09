@@ -81,8 +81,7 @@ public static class UpdateNetworkDestinationEndpoint
         UpdateNetworkDestinationRequest body,
         [NotBody] Plan plan,
         [NotBody] Person caller,
-        IDocumentStore store,
-        IQuerySession querySession,
+        IDocumentSession session,
         CancellationToken ct)
     {
         var entry = destination!;
@@ -92,11 +91,9 @@ public static class UpdateNetworkDestinationEndpoint
         entry.Notes = plan.Notes;
         entry.Addresses = plan.Addresses;
 
-        await using var session = store.LightweightSession();
         session.Update(entry);
-        await session.SaveChangesAsync(ct);
 
-        var names = await AuthorNames.LoadAsync(querySession, caller.OrgId, ct);
+        var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
         return NetworkEntryView.From(entry, names);
     }
 }

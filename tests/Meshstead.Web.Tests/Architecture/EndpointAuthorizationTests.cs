@@ -92,6 +92,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/admin/mcp/{slug}"] = Audience.AdminPolicy,
         ["GET /api/admin/network"] = Audience.AdminPolicy,
         ["POST /api/admin/network"] = Audience.AdminPolicy,
+        ["PUT /api/admin/network/{destinationId}"] = Audience.AdminPolicy,
         ["GET /api/admin/plugins"] = Audience.AdminPolicy,
         ["PUT /api/admin/plugins/{id}"] = Audience.AdminPolicy,
         ["GET /api/admin/org-audit"] = Audience.AdminPolicy,

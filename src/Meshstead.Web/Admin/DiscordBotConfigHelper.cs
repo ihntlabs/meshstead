@@ -6,7 +6,9 @@ using Meshstead.Providers;
 using Meshstead.Secrets;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -72,18 +74,15 @@ internal static class DiscordBotConfigHelper
         return (WolverineContinue.NoProblems, bot);
     }
 
-    public static async Task SaveAsync(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) BuildStoreAction(
         PutDiscordChannel cmd,
         Guid targetConfigId,
         string? agentId,
         ChannelConfig? existing,
         DiscordBotInfo? bot,
         Person caller,
-        IDocumentSession session,
         ISecretProtector protector,
-        DiscordGatewaySignal signal,
-        TimeProvider clock,
-        CancellationToken ct)
+        TimeProvider clock)
     {
         var cfg = existing ?? new ChannelConfig
         {
@@ -111,8 +110,6 @@ internal static class DiscordBotConfigHelper
         cfg.UpdatedAt = clock.GetUtcNow();
         cfg.UpdatedBy = caller.Id;
 
-        session.Store(cfg);
-        await session.SaveChangesAsync(ct);
-        signal.NotifyChanged();
+        return (Storage.Store(cfg), [new DiscordGatewayConfigChanged()]);
     }
 }

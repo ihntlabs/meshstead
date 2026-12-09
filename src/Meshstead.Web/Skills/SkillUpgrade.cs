@@ -1,6 +1,6 @@
 using Marten;
+using Marten.Schema;
 using Meshstead.Skills;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Skills;
@@ -18,10 +18,9 @@ public static class SkillUpgrade
     }
 }
 
-/// <summary>Runs <see cref="SkillUpgrade"/> once at startup, after Marten has made the schema.</summary>
-public sealed class SkillUpgradeStartup(IDocumentStore store, TimeProvider clock, ILogger<SkillUpgradeStartup> log) : IHostedService
+/// <summary>Runs <see cref="SkillUpgrade"/> during Marten initial data population, after Marten has made the schema.</summary>
+public sealed class SkillUpgradeInitialData(TimeProvider clock, ILogger<SkillUpgradeInitialData> log) : IInitialData
 {
-    public async Task StartAsync(CancellationToken ct) => await SkillUpgrade.RunAsync(store, clock, ct, log);
-
-    public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+    public async Task Populate(IDocumentStore store, CancellationToken cancellation) =>
+        await SkillUpgrade.RunAsync(store, clock, cancellation, log);
 }

@@ -14,21 +14,26 @@ public static class EmbedKnowledgeDocumentHandler
 {
     public const int BatchSize = 32;
 
-    public static async Task HandleAsync(
+    public sealed record EmbeddingPlan(string EmbeddingKey, Dictionary<Guid, float[]> Embeddings);
+
+    /// <summary>
+    /// Reads the document/chunks via <see cref="KnowledgeStore"/> (<see cref="IQuerySession"/>) and calls
+    /// <see cref="IEmbedder.EmbedAsync"/> outside any write transaction.
+    /// </summary>
+    public static async Task<EmbeddingPlan?> LoadAsync(
         EmbedKnowledgeDocument msg,
-        IDocumentSession session,
         KnowledgeStore knowledge,
         IEmbedder embedder,
         CancellationToken ct)
     {
-        if (embedder is NoEmbedder) return;
+        if (embedder is NoEmbedder) return null;
 
         var doc = await knowledge.GetDocumentAsync(msg.OrgId, msg.DocumentId, ct);
         if (doc is null || !string.Equals(doc.ContentHash, msg.ContentHash, StringComparison.Ordinal))
-            return;
+            return null;
 
         var chunks = await knowledge.GetChunksForDocumentAsync(msg.OrgId, msg.DocumentId, ct);
-        if (chunks.Count == 0) return;
+        if (chunks.Count == 0) return null;
 
         var embeddings = new Dictionary<Guid, float[]>(chunks.Count);
         string? embeddingKey = null;
@@ -43,11 +48,11 @@ public static class EmbedKnowledgeDocumentHandler
 
             var result = await embedder.EmbedAsync(texts, ct);
             if (result is null || result.Vectors.Length != batch.Count || string.IsNullOrWhiteSpace(result.Key))
-                return;
+                return null;
 
             embeddingKey ??= result.Key;
             if (!string.Equals(embeddingKey, result.Key, StringComparison.Ordinal))
-                return;
+                return null;
 
             for (var j = 0; j < batch.Count; j++)
             {
@@ -56,11 +61,22 @@ public static class EmbedKnowledgeDocumentHandler
             }
         }
 
-        if (embeddingKey is null || embeddings.Count == 0) return;
+        if (embeddingKey is null || embeddings.Count == 0) return null;
 
-        var updated = await knowledge.UpdateChunkEmbeddingsAsync(
-            session, msg.OrgId, msg.DocumentId, msg.ContentHash, embeddingKey, embeddings, ct);
-        if (updated)
-            await session.SaveChangesAsync(ct);
+        return new EmbeddingPlan(embeddingKey, embeddings);
+    }
+
+    public static async Task HandleAsync(
+        EmbedKnowledgeDocument msg,
+        EmbeddingPlan? plan,
+        IDocumentSession session,
+        KnowledgeStore knowledge,
+        CancellationToken ct)
+    {
+        if (plan is null) return;
+
+        // Recheck ContentHash inside the write transaction so stale embeddings never overwrite newer edits.
+        await knowledge.UpdateChunkEmbeddingsAsync(
+            session, msg.OrgId, msg.DocumentId, msg.ContentHash, plan.EmbeddingKey, plan.Embeddings, ct);
     }
 }

@@ -594,6 +594,8 @@ builder.Services.AddMarten(sp =>
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
+    .InitializeWith<RoomUpgradeInitialData>()
+    .InitializeWith<Meshstead.Web.Skills.SkillUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 
@@ -716,6 +718,20 @@ builder.Host.UseWolverine(opts =>
     // going takes the rest.
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
+    var knowledgePollSeconds = builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section)
+        .GetValue(nameof(Meshstead.Knowledge.KnowledgeSyncOptions.PollIntervalSeconds), 60);
+    opts.Schedules.ScheduleRecurring(
+            Meshstead.Web.Knowledge.KnowledgeSyncSchedule.TickScheduleName,
+            Meshstead.Web.Knowledge.KnowledgeSyncSchedule.CronForPollIntervalSeconds(knowledgePollSeconds),
+            occurrence => new KnowledgeSyncTick(occurrence))
+        .SkipWhileRunning();
+    opts.MessagePartitioning
+        .ByMessage<SyncKnowledgeCollection>(m => m.CollectionId.ToString())
+        .PublishToPartitionedLocalMessaging(Meshstead.Web.Knowledge.KnowledgeSyncSchedule.Queue, 2, topology =>
+        {
+            topology.Message<SyncKnowledgeCollection>();
+            topology.ConfigureQueues(q => q.UseDurableInbox());
+        });
     // The claims, runs and ends: durable, and off the turns partitions, so a busy chat holds up no job and a job holds up no chat. A
     // manual trigger of the schedule publishes its tick here too. A cascade with no route goes nowhere (skill
     // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"). The routing is checked on the live runtime by
@@ -791,10 +807,6 @@ builder.Services.CritterStackDefaults(x =>
 
 // After Marten's own startup work, so the schema exists before we look for an org.
 builder.Services.AddHostedService<SetupTokenStartup>();
-// Also after Marten: gives rooms from before ownership an owner. Idempotent.
-builder.Services.AddHostedService<RoomUpgradeStartup>();
-builder.Services.AddHostedService<Meshstead.Web.Skills.SkillUpgradeStartup>();
-builder.Services.AddHostedService<Meshstead.Web.Knowledge.KnowledgeSyncWorker>();
 
 var app = builder.Build();
 

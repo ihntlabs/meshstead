@@ -42,23 +42,7 @@ public class IdiomGuardTests
         "DeleteProviderEndpoint",
     };
 
-    private static readonly HashSet<string> TemporarySaveChangesAllowlist = new(StringComparer.Ordinal)
-    {
-        // M2: Knowledge & channel endpoints and EmbedKnowledgeDocumentHandler.
-        "CreateKnowledgeCollectionEndpoint",
-        "DeleteAgentDiscordChannelEndpoint",
-        "DeleteAgentTelegramChannelEndpoint",
-        "DeleteDiscordChannelEndpoint",
-        "DeleteKnowledgeCollectionEndpoint",
-        "DeleteKnowledgeDocumentEndpoint",
-        "DeleteTelegramChannelEndpoint",
-        "DeltaSyncApplyEndpoint",
-        "EmbedKnowledgeDocumentHandler",
-        "KnowledgeUploadEndpoint",
-        "PutKnowledgeSourceEndpoint",
-        "UpdateKnowledgeCollectionEndpoint",
-        "UpsertKnowledgeDocumentEndpoint",
-    };
+    private static readonly HashSet<string> TemporarySaveChangesAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void no_injected_document_session_save_changes()
@@ -272,11 +256,7 @@ public class IdiomGuardTests
 
     // ---- 5. Multi-endpoint classes must consume class-level LoadAsync/Validate/Before outputs ----
 
-    private static readonly HashSet<string> TemporaryMultiEndpointBeforeAllowlist = new(StringComparer.Ordinal)
-    {
-        // M2: Split MemoryReconciliationEndpoints into GetMemoryReconciliationEndpoint & RunMemoryReconciliationEndpoint.
-        "MemoryReconciliationEndpoints",
-    };
+    private static readonly HashSet<string> TemporaryMultiEndpointBeforeAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void multi_endpoint_classes_consume_class_level_before_outputs()
@@ -365,6 +345,8 @@ public class IdiomGuardTests
             .Where(t => t.IsPublic && (t.IsClass || t.IsValueType) && !t.IsEnum && !t.IsAbstract)
             .Where(t => !NonMessageWireDtos.Contains(t.Name))
             .Append(WebAssembly.GetType("Meshstead.Web.Channels.SlackSocketConfigChanged", throwOnError: true)!)
+            .Append(WebAssembly.GetType("Meshstead.Web.Channels.DiscordGatewayConfigChanged", throwOnError: true)!)
+            .Append(WebAssembly.GetType("Meshstead.Web.Channels.TelegramPollingConfigChanged", throwOnError: true)!)
             .ToList();
 
         var missing = messageTypes
@@ -391,15 +373,7 @@ public class IdiomGuardTests
         "DeleteRoomEndpoint",
     };
 
-    private static readonly HashSet<string> TemporaryMessageBusAllowlist = new(StringComparer.Ordinal)
-    {
-        // M2: Replace IMessageBus.PublishAsync with cascading OutgoingMessages.
-        "DeltaSyncApplyEndpoint",
-        "KnowledgeUploadEndpoint",
-        "ReembedAllKnowledgeEndpoint",
-        "ReembedKnowledgeCollectionEndpoint",
-        "UpsertKnowledgeDocumentEndpoint",
-    };
+    private static readonly HashSet<string> TemporaryMessageBusAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void http_endpoints_do_not_inject_message_bus()
@@ -429,11 +403,7 @@ public class IdiomGuardTests
 
     // ---- 8. No IQuerySession-only handler returns OutgoingMessages without IDocumentSession or [Transactional] ----
 
-    private static readonly HashSet<string> TemporaryQueryOnlyOutboxAllowlist = new(StringComparer.Ordinal)
-    {
-        // M2: Replace manual q.LoadAsync<Room> with [Entity("RoomId", Required = false)] Room? room.
-        "MemoryAddedHandler",
-    };
+    private static readonly HashSet<string> TemporaryQueryOnlyOutboxAllowlist = new(StringComparer.Ordinal);
 
     [Fact]
     public void query_session_handlers_do_not_claim_transactional_outbox()

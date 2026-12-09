@@ -29,6 +29,8 @@ public sealed record KnowledgeReembedResponse(int Queued);
 
 public static class SearchKnowledgeCollectionEndpoint
 {
+    public sealed record Plan(string Query, string? Tag);
+
     public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
@@ -40,26 +42,32 @@ public static class SearchKnowledgeCollectionEndpoint
         return (problem, col);
     }
 
+    public static (ProblemDetails, Plan?) Validate(KnowledgeSearchRequest req)
+    {
+        var query = req.Query?.Trim() ?? "";
+        var tag = req.Tag?.Trim().TrimStart('#');
+        if (string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(tag))
+            return (Refusals.BadRequest("Provide a search query or tag."), null);
+
+        return (WolverineContinue.NoProblems, new Plan(query, tag));
+    }
+
     [WolverinePost("/api/knowledge/collections/{id}/search")]
-    public static async Task<IResult> Post(
+    public static async Task<KnowledgeSearchResponse> Post(
         Guid id,
         KnowledgeSearchRequest req,
+        [NotBody] Plan plan,
         [NotBody] KnowledgeCollection col,
         [NotBody] Person caller,
         KnowledgeStore knowledge,
         IEmbedder embedder,
         CancellationToken ct)
     {
-        var query = req.Query?.Trim() ?? "";
-        var tag = req.Tag?.Trim().TrimStart('#');
-        if (string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(tag))
-            return TypedResults.Problem(Refusals.BadRequest("Provide a search query or tag."));
-
         float[]? vector = null;
         string? embeddingKey = null;
-        if (!string.IsNullOrWhiteSpace(query) && embedder is not NoEmbedder)
+        if (!string.IsNullOrWhiteSpace(plan.Query) && embedder is not NoEmbedder)
         {
-            var embedded = await embedder.EmbedAsync([query], ct);
+            var embedded = await embedder.EmbedAsync([plan.Query], ct);
             if (embedded is { Vectors.Length: > 0 } && embedded.Vectors[0] is { Length: > 0 } v)
             {
                 vector = v;
@@ -71,11 +79,11 @@ public static class SearchKnowledgeCollectionEndpoint
         var chunks = await knowledge.SearchAsync(
             new OrgId(caller.OrgId),
             [col.Id],
-            query,
+            plan.Query,
             vector,
             embeddingKey,
             ct,
-            tag,
+            plan.Tag,
             limit);
 
         var hits = chunks.Select(c => new KnowledgeSearchHitView(
@@ -88,7 +96,7 @@ public static class SearchKnowledgeCollectionEndpoint
             c.ChunkIndex,
             c.Text)).ToList();
 
-        return TypedResults.Ok(new KnowledgeSearchResponse(hits));
+        return new KnowledgeSearchResponse(hits);
     }
 }
 
@@ -106,18 +114,18 @@ public static class ReembedKnowledgeCollectionEndpoint
     }
 
     [WolverinePost("/api/knowledge/collections/{id}/reembed")]
-    public static async Task<KnowledgeReembedResponse> Post(
+    public static async Task<(KnowledgeReembedResponse, OutgoingMessages)> Post(
         Guid id,
         [NotBody] KnowledgeCollection col,
         [NotBody] Person caller,
         KnowledgeStore knowledge,
-        IMessageBus bus,
         CancellationToken ct)
     {
         var manifest = await knowledge.ListDocumentManifestAsync(caller.OrgId, col.Id, ct);
+        var outgoing = new OutgoingMessages();
         foreach (var (docId, _, contentHash) in manifest)
-            await bus.PublishAsync(new EmbedKnowledgeDocument(caller.OrgId, col.Id, docId, contentHash));
+            outgoing.Add(new EmbedKnowledgeDocument(caller.OrgId, col.Id, docId, contentHash));
 
-        return new KnowledgeReembedResponse(manifest.Count);
+        return (new KnowledgeReembedResponse(manifest.Count), outgoing);
     }
 }

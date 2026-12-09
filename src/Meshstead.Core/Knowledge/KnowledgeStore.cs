@@ -467,12 +467,33 @@ public sealed class KnowledgeStore(IQuerySession q)
         return true;
     }
 
-    private async Task RecomputeCollectionStatsAsync(
+    private Task RecomputeCollectionStatsAsync(
         IDocumentSession session,
         Guid orgId,
         Guid collectionId,
         KnowledgeDocument pendingDoc,
         bool deleted,
+        DateTimeOffset now,
+        CancellationToken ct) =>
+        RecalculateCollectionStatsAsync(
+            session,
+            orgId,
+            collectionId,
+            deleted ? [] : [pendingDoc],
+            deleted ? new HashSet<Guid> { pendingDoc.Id } : new HashSet<Guid>(),
+            now,
+            ct);
+
+    /// <summary>
+    /// Recomputes <see cref="KnowledgeCollection"/> counts from persisted documents merged with pending
+    /// in-session upserts and deletes so stats stay accurate in a single unit of work without intermediate saves.
+    /// </summary>
+    public async Task RecalculateCollectionStatsAsync(
+        IDocumentSession session,
+        Guid orgId,
+        Guid collectionId,
+        IReadOnlyList<KnowledgeDocument> pendingUpserts,
+        IReadOnlySet<Guid> pendingDeleteIds,
         DateTimeOffset now,
         CancellationToken ct)
     {
@@ -484,65 +505,37 @@ public sealed class KnowledgeStore(IQuerySession q)
             .Select(d => new { d.Id, d.ChunkCount, d.ByteCount })
             .ToListAsync(ct);
 
+        var upsertsById = new Dictionary<Guid, KnowledgeDocument>(pendingUpserts.Count);
+        foreach (var doc in pendingUpserts)
+            upsertsById[doc.Id] = doc;
+
         var docCount = 0;
         var chunkCount = 0;
         long totalBytes = 0;
-        var seenPending = false;
 
         foreach (var d in existingDocs)
         {
-            if (d.Id == pendingDoc.Id)
-            {
-                seenPending = true;
-                if (deleted) continue;
-                docCount++;
-                chunkCount += pendingDoc.ChunkCount;
-                totalBytes += pendingDoc.ByteCount;
-            }
-            else
-            {
-                docCount++;
-                chunkCount += d.ChunkCount;
-                totalBytes += d.ByteCount;
-            }
+            if (pendingDeleteIds.Contains(d.Id) || upsertsById.ContainsKey(d.Id))
+                continue;
+
+            docCount++;
+            chunkCount += d.ChunkCount;
+            totalBytes += d.ByteCount;
         }
 
-        if (!deleted && !seenPending)
+        foreach (var doc in upsertsById.Values)
         {
+            if (pendingDeleteIds.Contains(doc.Id))
+                continue;
+
             docCount++;
-            chunkCount += pendingDoc.ChunkCount;
-            totalBytes += pendingDoc.ByteCount;
+            chunkCount += doc.ChunkCount;
+            totalBytes += doc.ByteCount;
         }
 
         col.DocumentCount = docCount;
         col.ChunkCount = chunkCount;
         col.TotalBytes = totalBytes;
-        col.UpdatedAt = now;
-        session.Store(col);
-    }
-
-    /// <summary>
-    /// Recomputes <see cref="KnowledgeCollection"/> counts from committed documents in the store.
-    /// Call after <c>SaveChangesAsync</c> following bulk document upserts or deletes.
-    /// </summary>
-    public async Task RecalculateCollectionStatsAsync(
-        IDocumentSession session,
-        Guid orgId,
-        Guid collectionId,
-        DateTimeOffset now,
-        CancellationToken ct)
-    {
-        var col = await session.LoadAsync<KnowledgeCollection>(collectionId, ct);
-        if (col is null || col.OrgId != orgId) return;
-
-        var existingDocs = await q.Query<KnowledgeDocument>()
-            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
-            .Select(d => new { d.ChunkCount, d.ByteCount })
-            .ToListAsync(ct);
-
-        col.DocumentCount = existingDocs.Count;
-        col.ChunkCount = existingDocs.Sum(d => d.ChunkCount);
-        col.TotalBytes = existingDocs.Sum(d => (long)d.ByteCount);
         col.UpdatedAt = now;
         session.Store(col);
     }
