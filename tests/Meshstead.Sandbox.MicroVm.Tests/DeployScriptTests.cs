@@ -555,12 +555,12 @@ public sealed class DeployScriptTests : IDisposable
 
     /// <summary>
     /// No usable KVM (no device, or one of root's group, which is never given to the sandbox) is not an error: no microVM file or values,
-    /// no root image, and the summary says workspaces are off and why.
+    /// no root image, and the summary says workspaces use the sandbox container fallback and why.
     /// </summary>
     [Theory]
     [InlineData("/nonexistent/kvm", "is missing")]
     [InlineData("/dev/null", "belongs to group 0")]
-    public async Task no_kvm_is_not_an_error_and_says_workspaces_are_off(string device, string why)
+    public async Task no_kvm_is_not_an_error_and_says_workspaces_use_container_fallback(string device, string why)
     {
         var s = NewScratch(s => OwnEnv(s));
 
@@ -570,7 +570,7 @@ public sealed class DeployScriptTests : IDisposable
         Value(s, "COMPOSE_FILE").ShouldBe("compose.yaml");
         Value(s, "MESHSTEAD_KVM_GID").ShouldBeNull();
         run.Stdout.ShouldContain(device + " " + why);
-        run.Stdout.ShouldContain("workspace tools are off");
+        run.Stdout.ShouldContain("sandbox container");
         s.CallLines.ShouldContain("docker compose build core sandbox");
         s.CallLines.ShouldNotContain(l => l.Contains("fetch.sh", StringComparison.Ordinal) || l.Contains("root-builder", StringComparison.Ordinal), "the root image was built without KVM");
     }

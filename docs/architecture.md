@@ -23,8 +23,8 @@ This document covers Meshstead's runtime architecture, isolation boundaries, and
 
 2. **Execution Isolation Wall (`ISandboxRunner` in `Meshstead.Sandbox`):**
    - Agents never execute commands directly on the host or access Postgres, LLM API keys, or `core` internal state.
-   - **Container tier** *(default everywhere — Linux, Windows/WSL2, macOS, ARM64, non-KVM VPSes)*: isolated per-workspace directories inside the `sandbox` container with hardlink checkpoints and loopback port preview.
-   - **MicroVM tier** *(Linux `/dev/kvm`)*: Cloud Hypervisor per-workspace kernel isolation when `/dev/kvm` and the VM kit are configured (`deploy/compose.microvm.yaml`).
+   - **MicroVM tier** *(default on Linux `x86_64` when `/dev/kvm` is usable via `Sandbox:Backend=auto`)*: Cloud Hypervisor per-workspace kernel isolation (`deploy/compose.microvm.yaml`).
+   - **Container tier** *(explicit default in `compose.quickstart.yaml`, and automatic fallback anywhere `/dev/kvm` is unavailable)*: isolated per-workspace directories inside the `sandbox` container with hardlink checkpoints and loopback port preview.
 
 3. **Credential Custody Wall (`core`):**
    - Platform LLM provider keys, Git Smart-HTTP tokens, and per-user Vault secrets stay inside `core` and are never exposed into shared workspaces.
@@ -33,7 +33,7 @@ This document covers Meshstead's runtime architecture, isolation boundaries, and
 
 ## Channel Adapter Boundary
 
-Messaging channel adapters (`Meshstead.Channels.Telegram`, `Meshstead.Channels.Discord`) live in isolated `Meshstead.Channels.*` projects that reference **only** `Meshstead.Abstractions` (enforced by `ChannelBoundaryTests`). Only `Meshstead.Web` references and wires channel adapters into inbound processing and delivery routing.
+Messaging channel adapters (`Meshstead.Channels.Telegram`, `Meshstead.Channels.Discord`, `Meshstead.Channels.Slack`) live in isolated `Meshstead.Channels.*` projects that reference **only** `Meshstead.Abstractions` (enforced by `ChannelBoundaryTests`). Only `Meshstead.Web` references and wires channel adapters into inbound processing and delivery routing.
 
 ---
 

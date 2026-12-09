@@ -26,7 +26,7 @@ Meshstead is a showcase of idiomatic **Wolverine 6.64 / Marten 9.59 (.NET 10)** 
 
 - **Protect self-hoster ergonomics:** Never introduce extra DNS records, wildcard/DNS-01 certs, reverse-proxy rules, extra containers/services, host privileges, required env vars, or manual config-file edits without raising the trade-off and getting a deliberate product decision.
 - **Zero-config defaults:** Keep `http://localhost` working out of the box and existing installs working without new prerequisites; pair any advanced tier (e.g. isolated origin) with a low-friction default.
-- **Question backward-compatibility layers:** Meshstead is a greenfield, single-install app. Prefer a clean model change plus a small idempotent startup migration (e.g. `RoomUpgrade` / `SkillUpgrade`) over dual-path schemas, wire aliases, or compatibility shims.
+- **Question backward-compatibility layers:** Meshstead is an early-stage (pre-1.0) open-source app. Prefer a clean model change plus a small idempotent startup migration (e.g. `RoomUpgrade` / `SkillUpgrade`) over dual-path schemas, wire aliases, or compatibility shims.
 
 ## 4. Mobile & Touch-First UI Guardrails
 
