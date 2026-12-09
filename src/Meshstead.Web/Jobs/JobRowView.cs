@@ -20,11 +20,28 @@ public sealed record JobLastView(string Outcome, DateTimeOffset RanAt, int LateS
 /// </summary>
 public sealed record WaitingJobApproval(DateTimeOffset RequestedAt, Guid RoomId, Guid ThreadId);
 
+public sealed record JobArrivalView(
+    JobArrivalSource Source,
+    JobArrivalMode Mode,
+    Guid? AccountId,
+    string? Folder,
+    string? FromFilter,
+    string? SubjectFilter,
+    bool UnreadOnly,
+    int LookaheadHours,
+    int PollIntervalMinutes,
+    DateTimeOffset? LastCheckedAt)
+{
+    public static JobArrivalView Of(JobArrivalTrigger a) => new(
+        a.Source, a.Mode, a.AccountId, a.Folder, a.FromFilter, a.SubjectFilter,
+        a.UnreadOnly, a.LookaheadHours, a.PollIntervalMinutes, a.LastCheckedAt);
+}
+
 public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string TimeZone, string State, string? PausedWhy, bool Running,
     DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow,
     bool Notify, DateTimeOffset? WaitingForApprovalSince = null, Guid? WaitingRoomId = null, Guid? WaitingThreadId = null,
     bool Yolo = false, IReadOnlyList<string>? Secrets = null, Guid? TargetRoomId = null, string? TargetRoomName = null,
-    bool DenyAndCarryOn = false);
+    bool DenyAndCarryOn = false, JobArrivalView? Arrival = null);
 
 /// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
 public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
@@ -61,7 +78,8 @@ public static class JobRowView
         Secrets: job.Secrets is { Count: > 0 } ? [.. job.Secrets] : [],
         TargetRoomId: job.TargetRoomId,
         TargetRoomName: targetRoomName,
-        DenyAndCarryOn: job.DenyAndCarryOn);
+        DenyAndCarryOn: job.DenyAndCarryOn,
+        Arrival: job.Arrival is { } arrival ? JobArrivalView.Of(arrival) : null);
 
     private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 

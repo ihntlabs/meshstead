@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Connections;
 using Meshstead.Jobs;
@@ -342,7 +343,25 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
             }).ToUrl("/api/jobs/arrival");
             s.StatusCodeShouldBe(200);
         });
-        var jobRow = JsonSerializer.Deserialize<Meshstead.Web.Jobs.JobRow>(createRes.ReadAsText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            Converters = { new JsonStringEnumConverter() },
+        };
+        var createBody = createRes.ReadAsText();
+        createBody.ShouldContain("\"source\":\"Mail\"");
+        createBody.ShouldContain("\"mode\":\"OnArrival\"");
+        createBody.ShouldNotContain("lastCursor");
+        createBody.ShouldNotContain("seenKeys");
+
+        var jobRow = JsonSerializer.Deserialize<Meshstead.Web.Jobs.JobRow>(createBody, jsonOpts)!;
+        jobRow.Arrival.ShouldNotBeNull();
+        jobRow.Arrival!.Source.ShouldBe(JobArrivalSource.Mail);
+        jobRow.Arrival.Mode.ShouldBe(JobArrivalMode.OnArrival);
+        jobRow.Arrival.AccountId.ShouldBe(account.Id);
+        jobRow.Arrival.UnreadOnly.ShouldBeTrue();
+        jobRow.Arrival.PollIntervalMinutes.ShouldBe(5);
+        jobRow.Arrival.LookaheadHours.ShouldBe(24);
+        jobRow.Arrival.LastCheckedAt.ShouldBeNull();
 
         // Update arrival settings via PUT /api/jobs/{jobId}/arrival (Amanda gets 404; Jeff gets 204).
         await f.Host.Scenario(s =>
@@ -382,6 +401,30 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
         updatedJob.Arrival.SeenKeys!.ShouldContain(k => k.EndsWith(":E1", StringComparison.Ordinal));
         updatedJob.Last.ShouldNotBeNull();
         updatedJob.Last!.Outcome.ShouldBe(JobOutcomes.Posted);
+
+        // GET /api/jobs returns populated arrival with updated settings & lastCheckedAt, without internal lastCursor or seenKeys.
+        var listRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/jobs");
+            s.StatusCodeShouldBe(200);
+        });
+        var listBody = listRes.ReadAsText();
+        listBody.ShouldContain("\"source\":\"Mail\"");
+        listBody.ShouldContain("\"mode\":\"OnArrival\"");
+        listBody.ShouldNotContain("lastCursor");
+        listBody.ShouldNotContain("seenKeys");
+
+        var rows = JsonSerializer.Deserialize<Meshstead.Web.Jobs.JobRows>(listBody, jsonOpts)!;
+        var listed = rows.Jobs.ShouldHaveSingleItem();
+        listed.Id.ShouldBe(jobRow.Id);
+        listed.Arrival.ShouldNotBeNull();
+        listed.Arrival!.Source.ShouldBe(JobArrivalSource.Mail);
+        listed.Arrival.Mode.ShouldBe(JobArrivalMode.OnArrival);
+        listed.Arrival.AccountId.ShouldBe(account.Id);
+        listed.Arrival.UnreadOnly.ShouldBeFalse();
+        listed.Arrival.PollIntervalMinutes.ShouldBe(10);
+        listed.Arrival.LastCheckedAt.ShouldNotBeNull();
     }
 
     [Fact]
