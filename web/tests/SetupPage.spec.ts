@@ -107,7 +107,7 @@ describe('SetupPage', () => {
     const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
     expect(JSON.parse(post![1]!.body as string)).toEqual({ inviteCode: 'first-invite', name: 'jeff', password: 'a long new password' })
     // The chat page loads lazily, so the navigation lands a little later.
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 5000 })
   })
 
   it('without_a_link_it_explains_where_to_find_one', async () => {

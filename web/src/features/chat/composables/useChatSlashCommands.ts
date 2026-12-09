@@ -1,0 +1,178 @@
+import { ref, type Ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
+import { setThreadYolo } from '../api'
+import { useChat } from '../store'
+import type { ComposerAttachment } from '../types'
+
+export interface UseChatSlashCommandsOptions {
+  roomId: Ref<string | null>
+  threadId: Ref<string | null>
+  activeThreadId: Ref<string | null>
+  composingNew: Ref<boolean>
+  isDirectRoom: Ref<boolean>
+  isSharedRoom: Ref<boolean>
+}
+
+export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
+  const {
+    roomId,
+    threadId,
+    activeThreadId,
+    composingNew,
+    isDirectRoom,
+    isSharedRoom,
+  } = options
+
+  const router = useRouter()
+  const chat = useChat()
+  const session = useSession()
+
+  const confirmingYolo = ref(false)
+  const yoloBusy = ref(false)
+
+  async function applyComposerYolo(enabled: boolean, message: string) {
+    const pid = session.me?.personId
+    if (!pid) return
+    yoloBusy.value = true
+    try {
+      let tid = activeThreadId.value
+      if (!tid) {
+        if (!enabled || !roomId.value) return
+        if (!composingNew.value && (isSharedRoom.value || isDirectRoom.value)) {
+          tid = await chat.ensureMainThread(roomId.value)
+          await chat.openThread(tid)
+        } else {
+          tid = await chat.startThread('New thread')
+          await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
+        }
+      }
+      const res = await setThreadYolo(tid, enabled)
+      chat.setThreadYoloState(tid, pid, res.active, res.until)
+      confirmingYolo.value = false
+      toast.success(message)
+    } catch (e) {
+      toast.error(`Auto-approve could not be updated: ${e instanceof Error ? e.message : 'unknown error'}.`)
+    } finally {
+      yoloBusy.value = false
+    }
+  }
+
+  async function handleYoloCommand(trimmed: string) {
+    if (chat.currentRoom?.archivedAt) {
+      toast.error('This room is archived.')
+      return
+    }
+    if (trimmed === '/yolo off') {
+      if (!activeThreadId.value || !chat.myThreadYolo) {
+        toast.info('Auto-approve is already off.')
+        return
+      }
+      await applyComposerYolo(false, 'Auto-approve disabled.')
+      return
+    }
+    if (chat.myThreadYolo) {
+      await applyComposerYolo(true, 'Auto-approve extended for 8 hours.')
+      return
+    }
+    confirmingYolo.value = true
+  }
+
+  async function handleSteerCommand(restRaw: string) {
+    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item] : []))
+    if (!running.length) {
+      toast.info('No active response to steer.')
+      return
+    }
+    const rest = restRaw.trim()
+    if (!rest) {
+      toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
+      return
+    }
+    let target = running[running.length - 1]!
+    let instruction = rest
+    if (running.length > 1 && rest.startsWith('@')) {
+      for (const turn of running) {
+        for (const handle of [turn.agent, turn.agentName]) {
+          if (!handle) continue
+          const prefix = `@${handle}`
+          if (rest.toLowerCase().startsWith(prefix.toLowerCase())) {
+            const after = rest.slice(prefix.length)
+            if (after === '' || /^\s/.test(after)) {
+              target = turn
+              instruction = after.trim()
+              break
+            }
+          }
+        }
+        if (instruction !== rest) break
+      }
+      if (!instruction) {
+        toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
+        return
+      }
+    }
+    try {
+      await chat.steerTurn(target.turnId, instruction)
+      toast.success(`Steered ${target.agentName}.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not steer response. Try again.')
+    }
+  }
+
+  async function handleStopCommand() {
+    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.turnId] : []))
+    if (!running.length) {
+      toast.info('No active response.')
+      return
+    }
+    try {
+      await Promise.all(running.map((id) => chat.stopTurn(id)))
+      toast.success('Response stopped.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not stop response. Try again.')
+    }
+  }
+
+  async function send(text: string, attachments?: ComposerAttachment[]) {
+    const trimmed = text.trim().toLowerCase()
+    if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
+      await handleYoloCommand(trimmed)
+      return
+    }
+
+    if (trimmed === '/new') {
+      if (roomId.value) await router.push(`/rooms/${roomId.value}/new`)
+      return
+    }
+
+    const rawTrimmed = text.trim()
+    const steerMatch = /^\/steer(?:\s+([\s\S]*))?$/i.exec(rawTrimmed)
+    if (steerMatch) {
+      await handleSteerCommand(steerMatch[1] ?? '')
+      return
+    }
+
+    if (trimmed === '/stop') {
+      await handleStopCommand()
+      return
+    }
+
+    try {
+      const id = await chat.send(text, attachments, { asNewThread: composingNew.value })
+      if (composingNew.value || (chat.currentRoom?.kind === 'Private' && id !== threadId.value)) {
+        await router.replace(`/rooms/${roomId.value}/threads/${id}`)
+      }
+    } catch (e) {
+      toast.error(`Your message wasn't sent: ${e instanceof Error ? e.message : 'unknown error'}.`)
+    }
+  }
+
+  return {
+    confirmingYolo,
+    yoloBusy,
+    applyComposerYolo,
+    send,
+  }
+}

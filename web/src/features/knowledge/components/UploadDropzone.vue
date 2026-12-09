@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FolderUp, Upload } from '@lucide/vue'
-import { ref } from 'vue'
+import { ref, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { collectDroppedFolderEntries, entriesFromFileList, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import type { KnowledgeUploadResult } from '../types'
@@ -19,8 +19,8 @@ const emit = defineEmits<{
 
 const dragging = ref(false)
 const deleteMissing = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
-const folderInput = ref<HTMLInputElement | null>(null)
+const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
+const folderInput = useTemplateRef<HTMLInputElement>('folderInput')
 
 async function onDrop(e: DragEvent) {
   dragging.value = false

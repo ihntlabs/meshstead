@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderMarkdown } from '@/shared/lib/markdown'
+import { queryPlugin, testQueryClient } from '../../../../tests/helpers'
 import Composer from '../components/Composer.vue'
 import GifPicker from '../components/GifPicker.vue'
 import MessageView from '../components/MessageView.vue'
@@ -128,7 +129,9 @@ describe('Message editing & KLIPY GIFs', () => {
       return new Response(JSON.stringify({ page: 1, hasNext: false, items: [] }), { status: 200 })
     }))
 
-    const wrapper = mount(GifPicker)
+    const wrapper = mount(GifPicker, {
+      global: { plugins: [queryPlugin(testQueryClient())] },
+    })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Powered by KLIPY')
@@ -177,7 +180,7 @@ describe('Message editing & KLIPY GIFs', () => {
     const wrapper = mount(Composer, {
       props: { gifsEnabled: true, sttEnabled: true, voiceCallEnabled: true },
     })
-    const textarea = wrapper.find('textarea#composer')
+    const textarea = wrapper.find('textarea')
     const toolbar = wrapper.find('[data-composer-toolbar]')
     expect(textarea.exists()).toBe(true)
     expect(toolbar.exists()).toBe(true)

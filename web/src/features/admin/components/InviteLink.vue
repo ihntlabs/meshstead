@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { Check, Copy } from '@lucide/vue'
-import { ref } from 'vue'
+import { useClipboard } from '@vueuse/core'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 
 const props = defineProps<{ link: string; name: string }>()
-const copied = ref(false)
-
-async function copy() {
-  await navigator.clipboard.writeText(props.link)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
+const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
 </script>
 
 <template>
@@ -19,7 +13,7 @@ async function copy() {
     <p class="text-[0.9375rem] font-semibold">Invite link for {{ name }} (single-use, expires in 3 days).</p>
     <div class="flex gap-2">
       <Input :model-value="link" readonly :aria-label="`Invite link for ${name}`" class="font-mono text-sm" @focus="($event.target as HTMLInputElement).select()" />
-      <Button variant="outline" size="lg" class="shrink-0" @click="copy">
+      <Button variant="outline" size="lg" class="shrink-0" @click="copy(props.link)">
         <Check v-if="copied" data-icon="inline-start" />
         <Copy v-else data-icon="inline-start" />
         {{ copied ? 'Copied' : 'Copy' }}

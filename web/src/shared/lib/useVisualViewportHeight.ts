@@ -1,3 +1,4 @@
+import { useEventListener } from '@vueuse/core'
 import { onScopeDispose } from 'vue'
 
 /** The CSS variable the app shell sizes itself by. */
@@ -25,11 +26,8 @@ export function useVisualViewportHeight() {
   }
 
   update()
-  vv.addEventListener('resize', update)
-  vv.addEventListener('scroll', update)
+  useEventListener(vv, ['resize', 'scroll'], update)
   onScopeDispose(() => {
-    vv.removeEventListener('resize', update)
-    vv.removeEventListener('scroll', update)
     root.style.removeProperty(APP_HEIGHT_VAR)
   })
 }

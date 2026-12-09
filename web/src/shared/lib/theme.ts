@@ -1,4 +1,5 @@
-import { readonly, ref } from 'vue'
+import { useEventListener, useLocalStorage } from '@vueuse/core'
+import { readonly } from 'vue'
 
 /** Every theme is a block of token values in main.css, picked by `data-theme` on <html>. */
 export const THEMES = [
@@ -12,7 +13,16 @@ export const THEME_STORAGE_KEY = 'meshstead.theme'
 
 const isTheme = (value: unknown): value is ThemeId => THEMES.some((t) => t.id === value)
 
-/** The theme this browser chose before, or the default. Storage can be blocked: that is not an error. */
+const current = useLocalStorage<ThemeId>(THEME_STORAGE_KEY, DEFAULT_THEME, {
+  writeDefaults: false,
+  flush: 'sync',
+  serializer: {
+    read: (value) => (isTheme(value) ? value : DEFAULT_THEME),
+    write: (value) => value,
+  },
+})
+
+/** The theme this browser chose before, or the default. */
 export function storedTheme(): ThemeId {
   try {
     const value = localStorage.getItem(THEME_STORAGE_KEY)
@@ -34,7 +44,6 @@ function apply(id: ThemeId) {
   syncThemeColor()
 }
 
-const current = ref<ThemeId>(DEFAULT_THEME)
 let watchingScheme = false
 
 /** Call once before the app mounts: applies the stored theme and keeps theme-color right when the device flips light/dark. */
@@ -43,7 +52,7 @@ export function initTheme() {
   apply(current.value)
   if (!watchingScheme && typeof matchMedia === 'function') {
     watchingScheme = true
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor)
+    useEventListener(matchMedia('(prefers-color-scheme: dark)'), 'change', syncThemeColor)
   }
 }
 
@@ -51,11 +60,6 @@ export function setTheme(id: ThemeId) {
   if (!isTheme(id)) return
   current.value = id
   apply(id)
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, id)
-  } catch {
-    // Private mode or blocked storage: the theme still applies for this visit.
-  }
 }
 
 export function useTheme() {

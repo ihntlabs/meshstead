@@ -80,7 +80,7 @@ const voiceCall = useVoiceConversation({
   },
   onError: (msg) => toast.error(msg),
 })
-const scroller = ref<HTMLElement | null>(null)
+const scroller = useTemplateRef<HTMLElement>('scroller')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 const draft = ref('')
 

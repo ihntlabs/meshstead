@@ -1,15 +1,7 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
-import { toast } from 'vue-sonner'
-import type { AgentSummary } from '@/features/chat/types'
-import { useChat } from '@/features/chat/store'
-import { useSession } from '@/features/auth/store'
-import { ApiError } from '@/shared/api/client'
+import { nextTick, useTemplateRef } from 'vue'
 import { nouns } from '@/shared/nouns'
-import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -20,292 +12,66 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, deleteAgent, getSandbox, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, type SandboxView, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import AgentKnowledgePicker from '../components/AgentKnowledgePicker.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
 import ToolGroups from '../components/ToolGroups.vue'
+import { ALWAYS_ON_CONTAINERS_HINT, useAgents } from '../composables/useAgents'
 
-const queryClient = useQueryClient()
+const {
+  agents,
+  providers,
+  tools,
+  uninstalled,
+  loading,
+  editing,
+  form,
+  dirty,
+  isNew,
+  offered,
+  chooseProvider,
+  notOffered,
+  maxBackups,
+  backupModelMissing,
+  addBackup,
+  commandSecondsInvalid,
+  confirmArchive,
+  archiveAgent,
+  busy,
+  asking,
+  answer,
+  edit,
+  startNew,
+  discard,
+  refusal,
+  alwaysOn,
+  containersLocked,
+  showRefusal,
+  addSuggestedTools,
+  allToolsOn,
+  suggestRole,
+  saveError,
+  error,
+  save,
+} = useAgents()
 
-// The server's answer. When a refetch fails, the stale lists stay and the error line above them says why.
-const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
-const providerNamesQuery = useQuery({ queryKey: keys.providers.names(), queryFn: listProviders })
-const toolsQuery = useQuery({ queryKey: keys.tools.all(), queryFn: listTools })
-const agents = computed(() => agentsQuery.data.value ?? [])
-const providers = computed(() => providerNamesQuery.data.value ?? [])
-const installed = computed(() => toolsQuery.data.value ?? [])
-/** What an admin decides: a tool every agent may use, or one only a job's check hands out, is not shown (an agent that has it stored keeps it). */
-const tools = computed(() => installed.value.filter((t) => !t.automatic))
-/** Names the agent holds that no tool has any more: the server refuses a save that still lists one. */
-const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.filter((name) => !installed.value.some((t) => t.name === name)) : []))
-/** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
-const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
-const editing = ref<string | null>(null) // agent id, or null for a new agent
-let nextFallbackId = 0
-const newFallback = (provider = '', model = '') => ({ id: `fb-${++nextFallbackId}`, provider, model })
-const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { id: string; provider: string; model: string }[], groupIds: [] as string[], knowledgeCollectionIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true, memoryScope: 'Conversation' as 'Conversation' | 'Shared', excludePrivateChatsFromSharedMemory: false })
-type Draft = ReturnType<typeof blank>
-const form = ref<Draft>(blank())
-// The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
-// sent only when they differ, because an agent has no version to check, so a save that did not touch a box must not overwrite another
-// admin's change to it. Only opening an agent, a save that succeeded and Discard set it: a refetch of the list changes nothing here.
-const baseline = ref<Draft>(blank())
-// A number field gives a number once it is edited and text until then: the same value either way.
-// The backups are copied row by row: the form's rows are never the baseline's.
-const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => newFallback(f.provider, f.model)), groupIds: [...d.groupIds].sort(), knowledgeCollectionIds: [...d.knowledgeCollectionIds].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
-const comparable = (d: Draft) => ({ ...copy(d), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })) })
-const dirty = computed(() => JSON.stringify(comparable(form.value)) !== JSON.stringify(comparable(baseline.value)))
-const loadedContainers = computed(() => baseline.value.containers)
-const chat = useChat()
-const session = useSession()
+const allToolsButtons = useTemplateRef<HTMLElement>('allToolsButtons')
 
-const isNew = computed(() => editing.value === null)
-
-// What the chosen provider says it offers. Null models: type the id (echo, or the provider couldn't be asked).
-const offered = ref<ProviderModels>({ models: null })
-watch(
-  () => form.value.provider,
-  async (provider) => {
-    offered.value = { models: null }
-    if (!provider) return
-    try {
-      const result = await listProviderModels(provider)
-      if (form.value.provider === provider) offered.value = result
-    } catch {
-      if (form.value.provider === provider) offered.value = { models: null, error: `Couldn't ask ${provider} for its models.` }
-    }
-  },
-)
-// A person choosing another provider: a model is a provider's own, so the old one goes, and choosing the saved provider again brings
-// back the saved model. Opening an agent and the first load's default provider don't pass through here, so they keep the model.
-function chooseProvider(provider: string) {
-  if (provider === form.value.provider) return // choosing the same one again keeps the model typed for it
-  form.value.provider = provider
-  form.value.model = provider === baseline.value.provider ? baseline.value.model : ''
-}
-const notOffered = computed(() => {
-  const models = offered.value.models
-  return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
-})
-
-// An agent has at most this many backups (the server's AgentDefinition.MaxFallbacks).
-const maxBackups = 2
-const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
-function addBackup() {
-  if (form.value.fallbacks.length >= maxBackups) return
-  form.value.fallbacks.push(newFallback(providers.value[0] ?? '', ''))
-}
-
-// Non-empty and not a whole number of 30 to 600: an empty field sends null, which means the default 180.
-const commandSecondsInvalid = computed(() => {
-  const v = form.value.commandSeconds
-  return v !== '' && (!/^\d+$/.test(v) || Number(v) < 30 || Number(v) > 600)
-})
-
-const pristine = () => {
-  const { tools, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, ...text } = form.value
-  return tools.length === 0 && fallbacks.length === 0 && groupIds.length === 0 && knowledgeCollectionIds.length === 0 && !containers && skillReview && learns && memoryScope === 'Conversation' && !excludePrivateChatsFromSharedMemory && Object.values(text).every((v) => v === '')
-}
-
-// Saving changes what the list and the chat's directory of agents show, so both are refetched.
-const saveAgent = useMutation({
-  mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean; draft: Draft }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
-  onSuccess: (_result, { id, input, draft }) => {
-    // What was sent is what is saved; what was typed since stays unsaved. (Another agent can't be opened while a save is on its way.)
-    baseline.value = draft
-    editing.value = id
-    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
-    void chat.loadDirectory()
-    toast.success(`${input.displayName} saved.`)
-  },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
-})
-const busy = computed(() => saveAgent.isPending.value || archiveAgent.isPending.value)
-
-const confirmArchive = ref(false)
-const archiveAgent = useMutation({
-  mutationFn: (id: string) => deleteAgent(id),
-  onSuccess: (_res, id) => {
-    confirmArchive.value = false
-    const remaining = agents.value.filter((a) => a.id !== id)
-    if (remaining[0]) open(remaining[0])
-    else openNew()
-    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
-    void chat.loadDirectory()
-    toast.success('Agent archived.')
-  },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent could not be archived.'),
-})
-
-// When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
-// empty, so someone who started typing before they did is never reset.
-const initialized = ref(false)
-watch(
-  [() => agentsQuery.data.value, () => providerNamesQuery.data.value],
-  ([agentList, providerList]) => {
-    if (initialized.value || !agentList || !providerList) return
-    initialized.value = true
-    if (!pristine()) {
-      // The default provider is the form's own, not something the person changed.
-      baseline.value.provider ||= providerList[0] ?? ''
-      form.value.provider ||= providerList[0] ?? ''
-      return
-    }
-    if (agentList[0]) open(agentList[0])
-    else openNew()
-  },
-  { immediate: true },
-)
-
-function show(id: string | null, draft: Draft) {
-  editing.value = id
-  baseline.value = copy(draft)
-  form.value = copy(draft)
-  saveAgent.reset()
-}
-function openNew() {
-  show(null, { ...blank(), provider: providerNamesQuery.data.value?.[0] ?? '' })
-}
-function open(agent: AgentSummary) {
-  show(agent.id, {
-    id: agent.id,
-    displayName: agent.displayName,
-    role: agent.role ?? '',
-    ttsVoice: agent.ttsVoice ?? '',
-    provider: agent.provider ?? '',
-    model: agent.model ?? '',
-    soul: agent.soul ?? '',
-    tools: [...(agent.tools ?? [])],
-    fallbacks: (agent.fallbacks ?? []).map((f) => newFallback(f.provider, f.model)),
-    groupIds: [...(agent.groupIds ?? [])],
-    knowledgeCollectionIds: [...(agent.knowledgeCollectionIds ?? [])],
-    contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
-    commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
-    containers: agent.containers === true,
-    skillReview: agent.skillReview !== false,
-    learns: agent.learns !== false,
-    memoryScope: agent.memoryScope ?? 'Conversation',
-    excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
-  })
-}
-
-// Leaving a form with unsaved changes asks first: another agent, a new one, another page (the browser itself asks for a closed tab).
-const asking = ref<((leave: boolean) => void) | null>(null)
-async function mayLeave(): Promise<boolean> {
-  // Signed out: there is nothing to save with, and the page must go.
-  if (!session.me) return true
-  // A save on its way is let finish: only then is it known what is unsaved.
-  if (busy.value) await new Promise<void>((done) => { const stop = watch(busy, (now) => { if (!now) { stop(); done() } }) })
-  if (!dirty.value) return true
-  answer(false) // a later way out takes over the question of an earlier one
-  return new Promise((resolve) => (asking.value = resolve))
-}
-function answer(leave: boolean) {
-  asking.value?.(leave)
-  asking.value = null
-}
-async function edit(agent: AgentSummary) {
-  if (agent.id !== editing.value && (await mayLeave())) open(agent)
-}
-async function startNew() {
-  if (!isNew.value && (await mayLeave())) openNew()
-}
-function discard() {
-  form.value = copy(baseline.value)
-  saveAgent.reset()
-}
-onBeforeRouteLeave(() => mayLeave())
-function beforeUnload(e: BeforeUnloadEvent) {
-  if (dirty.value || busy.value) e.preventDefault()
-}
-onMounted(() => window.addEventListener('beforeunload', beforeUnload))
-onBeforeUnmount(() => {
-  window.removeEventListener('beforeunload', beforeUnload)
-  answer(true)
-})
-
-// Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
-// status can't be read), then too old to honour the flag, then a runtime image without the containers label. Null once it can, and while
-// the status is still loading (the box waits, with no sentence).
-const SANDBOX_UNREACHABLE = 'Sandbox is unreachable; containers cannot be enabled.'
-const SANDBOX_TOO_OLD = 'Update the sandbox to enable containers.'
-const IMAGE_WITHOUT_CONTAINERS = 'The sandbox runtime image does not support containers; rebuild it to enable them.'
-const sandboxQuery = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
-const containersRefusal = (view: SandboxView | undefined, failed: boolean): string | null => {
-  if (failed || (view && (!view.configured || !view.reachable))) return SANDBOX_UNREACHABLE
-  if (!view) return null
-  if (!view.machine || !view.machine.containersSupported) return SANDBOX_TOO_OLD
-  return view.machine.imageHasContainers ? null : IMAGE_WITHOUT_CONTAINERS
-}
-const refusal = computed(() => containersRefusal(sandboxQuery.data.value, sandboxQuery.isError.value))
-// Under microVMs whose guest runs compose, every machine with sudo runs containers whatever the flag: the box shows ticked and locked, and a
-// save leaves the stored flag alone (it still matters if the sandbox goes back to the container backend), so a stale page cannot untick it.
-const ALWAYS_ON = 'Always enabled when commands have sudo (microVM sandbox).'
-const alwaysOn = computed(() => {
-  const view = sandboxQuery.data.value
-  return view?.isolation === 'microvm' && view.machine?.guestCompose === true
-})
-// Only turning containers ON needs the sandbox (the server never asks it for an untick), so an agent that has them on keeps an enabled box
-// whatever the sandbox says, and one that has them off is locked while the sandbox can't take them (or hasn't answered yet).
-// A box that is ticked is never locked, so a status that turns bad after the tick (a refetch on focus) cannot trap an unsaved tick: unticking
-// goes back to the loaded value, which needs nothing from the sandbox.
-const containersLocked = computed(() => !loadedContainers.value && !form.value.containers && (sandboxQuery.isPending.value || refusal.value !== null))
-// The sentence shows whenever turning containers on would be refused, so a ticked box also says why its save will be.
-const showRefusal = computed(() => !loadedContainers.value && refusal.value !== null)
-
-// The soul picker's suggested tools: add the given names that can be chosen to the form, keeping it sorted and free of duplicates.
-function addSuggestedTools(names: string[]) {
-  form.value.tools = [...new Set([...form.value.tools, ...names.filter((n) => tools.value.some((t) => t.name === n))])].sort()
-}
-
-// Every installed tool is on, including those that ask first (each use of those still waits for a person).
-const allToolsOn = computed(() => tools.value.length > 0 && tools.value.every((t) => form.value.tools.includes(t.name)))
-const allToolsButtons = ref<HTMLElement | null>(null)
-// A button that has just disabled itself would drop the keyboard focus to the page, so the focus moves to the other one.
 async function focusAllToolsButton(selector: string) {
   await nextTick()
   allToolsButtons.value?.querySelector<HTMLButtonElement>(selector)?.focus()
 }
+
 function turnOnAllTools() {
   addSuggestedTools(tools.value.map((t) => t.name))
   void focusAllToolsButton('[data-tools-off-all]')
 }
-// Only what is shown: a tool that is not for an admin to tick is kept, and one no longer installed has a Remove of its own.
+
 function turnOffAllTools() {
   form.value.tools = form.value.tools.filter((name) => !tools.value.some((t) => t.name === name))
   void focusAllToolsButton('[data-tools-on-all]')
-}
-
-// The soul picker suggests its summary as the role; a role already written is never replaced.
-function suggestRole(summary: string) {
-  if (form.value.role.trim() === '') form.value.role = summary
-}
-
-
-const saveError = computed(() => {
-  const e = saveAgent.error.value
-  return e ? (e instanceof ApiError ? e.message : 'The agent was not saved.') : null
-})
-// What could not be loaded; a save that failed says so beside its button.
-const error = computed(() => {
-  const failed = [agentsQuery, providerNamesQuery, toolsQuery].find((q) => q.error.value)
-  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'Could not load agents.') : null
-})
-
-function save() {
-  // The disabled button stops a click; this stops an Enter-key submit too.
-  if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
-  const draft = copy(form.value)
-  const { id, ...rest } = draft
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), groupIds: rest.groupIds, knowledgeCollectionIds: rest.knowledgeCollectionIds, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds), memoryScope: rest.memoryScope, excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false }
-  // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
-  if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
-  if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
-  if (!isNew.value && rest.learns !== baseline.value.learns) input.learns = rest.learns
-  saveAgent.mutate({ id, input, create: isNew.value, draft: { ...draft, id: draft.id.trim() } })
 }
 </script>
 
@@ -444,14 +210,14 @@ function save() {
             </FieldSet>
             <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input type="checkbox" class="check mt-px" id="agent-skill-review" v-model="form.skillReview" aria-describedby="agent-skill-review-about" />
+                <input id="agent-skill-review" v-model="form.skillReview" type="checkbox" class="check mt-px" aria-describedby="agent-skill-review-about" />
                 <span class="font-semibold">Auto-improve skills</span>
               </label>
               <FieldDescription id="agent-skill-review-about">Reviews inactive threads (30 minutes after the last message, up to once per day) to refine skills. Changes can be reverted under Knowledge, Memory &amp; Skills → Skills.</FieldDescription>
             </Field>
             <Field v-if="!isNew && form.tools.includes('memory_search')" data-learns>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input type="checkbox" class="check mt-px" id="agent-learns" v-model="form.learns" aria-describedby="agent-learns-about" />
+                <input id="agent-learns" v-model="form.learns" type="checkbox" class="check mt-px" aria-describedby="agent-learns-about" />
                 <span class="font-semibold">Auto-learn memory</span>
               </label>
               <FieldDescription id="agent-learns-about">Extracts lasting facts from inactive threads (excluding off-the-record threads). Learned facts can be removed under Knowledge, Memory &amp; Skills → Memory.</FieldDescription>
@@ -475,7 +241,7 @@ function save() {
             </Field>
             <Field v-if="form.memoryScope === 'Shared'" data-exclude-private-shared>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input type="checkbox" class="check mt-px" id="agent-exclude-private-shared" v-model="form.excludePrivateChatsFromSharedMemory" aria-describedby="agent-exclude-private-shared-about" />
+                <input id="agent-exclude-private-shared" v-model="form.excludePrivateChatsFromSharedMemory" type="checkbox" class="check mt-px" aria-describedby="agent-exclude-private-shared-about" />
                 <span class="font-semibold">Keep private chats out of shared memory</span>
               </label>
               <FieldDescription id="agent-exclude-private-shared-about">Private 1:1 chats can still read shared memory, but facts saved or learned there stay private to that person.</FieldDescription>
@@ -484,25 +250,25 @@ function save() {
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
                 <input
                   v-if="alwaysOn"
+                  id="agent-containers"
                   type="checkbox"
                   class="check mt-px"
-                  id="agent-containers"
                   checked
                   disabled
                   aria-describedby="agent-containers-about"
                 />
                 <input
                   v-else
-                  type="checkbox"
-                  class="check mt-px"
                   id="agent-containers"
                   v-model="form.containers"
+                  type="checkbox"
+                  class="check mt-px"
                   :disabled="containersLocked"
                   :aria-describedby="showRefusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
                 />
                 <span class="font-semibold">Allow containers in sandbox</span>
               </label>
-              <FieldDescription v-if="alwaysOn" id="agent-containers-about" data-containers-about>{{ ALWAYS_ON }}</FieldDescription>
+              <FieldDescription v-if="alwaysOn" id="agent-containers-about" data-containers-about>{{ ALWAYS_ON_CONTAINERS_HINT }}</FieldDescription>
               <FieldDescription v-else id="agent-containers-about" data-containers-about>Allows this agent to run containers inside its sandbox, which reduces host isolation (keep the host kernel updated). Changing this recreates the agent's sandboxes (preserving /workspace) and stops running containers immediately.</FieldDescription>
               <FieldDescription v-if="showRefusal && !alwaysOn" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
             </Field>

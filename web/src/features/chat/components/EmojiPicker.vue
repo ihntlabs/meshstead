@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Search, X } from '@lucide/vue'
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -34,7 +34,7 @@ const query = ref('')
 const entries = shallowRef<EmojiEntry[]>([])
 const loading = ref(true)
 const activeCategory = ref<'recent' | number>(recentEmojis.value.length > 0 ? 'recent' : 0)
-const pickerEl = ref<HTMLElement | null>(null)
+const pickerEl = useTemplateRef<HTMLElement>('pickerEl')
 
 const entryByUnicode = computed(() => {
   const map = new Map<string, EmojiEntry>()

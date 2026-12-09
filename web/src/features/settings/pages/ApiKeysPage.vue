@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useClipboard } from '@vueuse/core'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
@@ -39,7 +40,7 @@ const name = ref('')
 const defaultAgentId = ref('')
 const allowAdmin = ref(false)
 const createdKey = ref<ApiKeyCreated | null>(null)
-const copied = ref(false)
+const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
 const formError = ref<string | null>(null)
 
 const create = useMutation({
@@ -52,7 +53,6 @@ const create = useMutation({
   onSuccess: async (created) => {
     formError.value = null
     createdKey.value = created
-    copied.value = false
     name.value = ''
     defaultAgentId.value = ''
     allowAdmin.value = false
@@ -88,8 +88,7 @@ function submit() {
 async function copyCreatedKey() {
   if (!createdKey.value) return
   try {
-    await navigator.clipboard.writeText(createdKey.value.key)
-    copied.value = true
+    await copy(createdKey.value.key)
     toast.success('Copied API key to clipboard.')
   } catch {
     toast.error('Could not copy to clipboard.')

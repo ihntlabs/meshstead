@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
+import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
 import ArchivedBanner from '@/features/chat/components/ArchivedBanner.vue'
 import Conversation from '@/features/chat/components/Conversation.vue'
@@ -850,17 +851,14 @@ describe('the room list', { timeout: 30_000 }, () => {
     expect(w.findAll('button').some((b) => b.text().startsWith('Archived'))).toBe(false)
   })
 
-  it('quick_jump_button_dispatches_open_quick_jump_event', async () => {
+  it('quick_jump_button_opens_quick_jump_dialog', async () => {
     stubFetch({})
-    const listener = vi.fn()
-    window.addEventListener('meshstead:open-quick-jump', listener)
-    try {
-      const w = mountList([kitchen])
-      await w.get('[data-quick-jump]').trigger('click')
-      expect(listener).toHaveBeenCalledTimes(1)
-    } finally {
-      window.removeEventListener('meshstead:open-quick-jump', listener)
-    }
+    const { open } = useQuickJump()
+    open.value = false
+    const w = mountList([kitchen])
+    await w.get('[data-quick-jump]').trigger('click')
+    expect(open.value).toBe(true)
+    open.value = false
   })
 
   it('collapsible_sections_persist_to_localStorage_and_show_unread_badge_when_collapsed', async () => {

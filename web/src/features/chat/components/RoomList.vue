@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { BellOff, ChevronDown, Plus, Search, Users } from '@lucide/vue'
+import { useLocalStorage } from '@vueuse/core'
 import { computed, ref, useId } from 'vue'
+import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
 import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
@@ -22,29 +24,13 @@ const session = useSession()
 type SidebarSection = 'agents' | 'people' | 'shared'
 const COLLAPSED_STORAGE_KEY = 'meshstead.sidebar.collapsed'
 
-function readCollapsedState(): Record<SidebarSection, boolean> {
-  try {
-    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY)
-    if (!raw) return { agents: false, people: false, shared: false }
-    const parsed = JSON.parse(raw) as Partial<Record<SidebarSection, unknown>>
-    return {
-      agents: parsed.agents === true,
-      people: parsed.people === true,
-      shared: parsed.shared === true,
-    }
-  } catch {
-    return { agents: false, people: false, shared: false }
-  }
-}
-
-const collapsed = ref<Record<SidebarSection, boolean>>(readCollapsedState())
+const collapsed = useLocalStorage<Record<SidebarSection, boolean>>(COLLAPSED_STORAGE_KEY, {
+  agents: false,
+  people: false,
+  shared: false,
+})
 function toggleSection(section: SidebarSection) {
   collapsed.value[section] = !collapsed.value[section]
-  try {
-    localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify(collapsed.value))
-  } catch {
-    // Ignore storage errors (e.g. private browsing)
-  }
 }
 
 const agentsSectionId = useId()
@@ -77,9 +63,7 @@ function startDirectMessage(personId: string) {
   emit('openPerson', personId)
 }
 
-function openQuickJump() {
-  window.dispatchEvent(new CustomEvent('meshstead:open-quick-jump'))
-}
+const { openQuickJump } = useQuickJump()
 
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
