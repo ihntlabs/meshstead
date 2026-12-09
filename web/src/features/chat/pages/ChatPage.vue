@@ -118,7 +118,7 @@ function handleMention(token: string) {
 
 async function handleSend(text: string, attachments?: ComposerAttachment[]) {
   const ok = await send(text, attachments)
-  conversationEl.value?.settleSend(ok)
+  conversationEl.value?.settleSend(ok, text, attachments)
 }
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */
 const depth = computed(() => {

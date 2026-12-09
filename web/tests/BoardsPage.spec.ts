@@ -691,4 +691,100 @@ describe('BoardsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(archiveBoardCalled).toBe(true)
   })
+
+  it('keeps remote label and criterion updates after local save and snaps back rejected column move', async () => {
+    let currentCard = sampleCard({
+      labels: ['alpha'],
+      acceptanceCriteria: [{ id: 'c1', text: 'Existing check', checked: false }],
+    })
+    const list: BoardListResponse = {
+      boards: [{
+        id: boardId,
+        name: 'Engineering',
+        description: 'Main sprint board',
+        scope: 'org:o1',
+        roomId: null,
+        columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+        totalCards: 1,
+        settings: defaultSettings,
+        createdAt: '2026-12-03T20:00:00Z',
+        updatedAt: '2026-12-03T20:05:00Z',
+      }],
+      assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+      sharedRooms: [],
+    }
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: list },
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: 'Main sprint board',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [currentCard],
+          assignees: list.assignees,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        } satisfies BoardDetail,
+      }),
+      [`PUT /api/boards/${boardId}/cards/${cardId}`]: () => {
+        currentCard = sampleCard({
+          labels: ['a', 'b'],
+          acceptanceCriteria: [
+            { id: 'c1', text: 'Existing check', checked: false },
+            { id: 'c2', text: 'New check', checked: false },
+          ],
+        })
+        return { status: 200, body: currentCard }
+      },
+      [`POST /api/boards/${boardId}/cards/${cardId}/move`]: {
+        status: 400,
+        body: { title: 'Cannot move card' },
+      },
+    })
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+
+    // Save unspaced labels `a,b` and add a new criterion without id
+    const labelsInput = document.body.querySelector('#detail-labels') as HTMLInputElement
+    labelsInput.value = 'a,b'
+    labelsInput.dispatchEvent(new Event('input'))
+
+    const criterionInput = document.body.querySelector('input[placeholder="Add acceptance criterion..."]') as HTMLInputElement
+    criterionInput.value = 'New check'
+    criterionInput.dispatchEvent(new Event('input'))
+    await flush()
+    const addCriterionBtn = criterionInput.closest('form')!.querySelector('button[type="submit"]') as HTMLButtonElement
+    addCriterionBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect((document.body.querySelector('#detail-labels') as HTMLInputElement).value).toBe('a, b')
+
+    // Remote agent updates labels and checks off `New check`
+    currentCard = sampleCard({
+      labels: ['a', 'b', 'remote-tag'],
+      acceptanceCriteria: [
+        { id: 'c1', text: 'Existing check', checked: false },
+        { id: 'c2', text: 'New check', checked: true },
+      ],
+    })
+    hubHandlers.current.boardChanged?.({ boardId })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect((document.body.querySelector('#detail-labels') as HTMLInputElement).value).toBe('a, b, remote-tag')
+    const checkboxes = Array.from(document.body.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+    expect(checkboxes[1]?.checked).toBe(true)
+
+    // Rejected column move snaps back to server's column ('InProgress')
+    const colSelect = document.body.querySelector('[data-detail-column]') as HTMLSelectElement
+    colSelect.value = 'Done'
+    colSelect.dispatchEvent(new Event('change'))
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(colSelect.value).toBe('InProgress')
+  })
 })

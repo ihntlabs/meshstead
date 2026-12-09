@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   AlertDialog,
   AlertDialogContent,
@@ -10,7 +11,6 @@ import {
 import { Button } from '@/shared/ui/button'
 
 interface Props {
-  open: boolean
   title: string
   description: string
   confirmLabel?: string
@@ -30,18 +30,22 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  'update:open': [value: boolean]
   confirm: []
 }>()
 
-function onUpdateOpen(value: boolean) {
-  if (!value && props.busy) return
-  emit('update:open', value)
-}
+const open = defineModel<boolean>('open', { default: false })
+
+const dialogOpen = computed({
+  get: () => open.value,
+  set: (value: boolean) => {
+    if (!value && props.busy) return
+    open.value = value
+  },
+})
 </script>
 
 <template>
-  <AlertDialog :open="open" @update:open="onUpdateOpen">
+  <AlertDialog v-model:open="dialogOpen">
     <AlertDialogContent class="sm:max-w-md">
       <AlertDialogHeader>
         <AlertDialogTitle>{{ title }}</AlertDialogTitle>
@@ -54,7 +58,7 @@ function onUpdateOpen(value: boolean) {
           class="min-h-11 sm:min-h-9"
           :disabled="busy"
           data-confirm-cancel
-          @click="emit('update:open', false)"
+          @click="dialogOpen = false"
         >
           {{ cancelLabel }}
         </Button>

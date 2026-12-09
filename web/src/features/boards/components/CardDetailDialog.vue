@@ -87,14 +87,16 @@ interface CardSyncedSnapshot {
   description: string
   priority: CardPriority
   labelsText: string
-  column: CardColumn
   blockedReason: string
-  selectedAssignee: string
-  criteriaJson: string
+  criteriaKey: string
   notifyAssignee: boolean
 }
 
 let lastSynced: CardSyncedSnapshot | null = null
+
+function serializeCriteriaContent(items: readonly AcceptanceCriterionInput[]): string {
+  return JSON.stringify(items.map((c) => ({ text: c.text, checked: c.checked })))
+}
 
 const pinnedWorkspaceAgent = computed(() => {
   const key = props.card?.workspaceKey
@@ -119,7 +121,7 @@ watch(
     const serverBlockedReason = card.blockedReason ?? ''
     const serverSelectedAssignee = card.assignee ? `${card.assignee.kind}:${card.assignee.id}` : ''
     const serverCriteria = card.acceptanceCriteria.map((c) => ({ id: c.id, text: c.text, checked: c.checked }))
-    const serverCriteriaJson = JSON.stringify(serverCriteria)
+    const serverCriteriaKey = serializeCriteriaContent(serverCriteria)
     const serverNotifyAssignee = card.column !== 'Done' && card.assignee?.kind === 'Agent'
     const nextLinkedThreadId = card.linkedThreadId ?? null
 
@@ -141,10 +143,8 @@ watch(
         description: card.description,
         priority: card.priority,
         labelsText: serverLabelsText,
-        column: card.column,
         blockedReason: serverBlockedReason,
-        selectedAssignee: serverSelectedAssignee,
-        criteriaJson: serverCriteriaJson,
+        criteriaKey: serverCriteriaKey,
         notifyAssignee: serverNotifyAssignee,
       }
       loadedLinkedThreadId.value = nextLinkedThreadId
@@ -157,26 +157,27 @@ watch(
     }
 
     // Same card refreshed via 15s poll or SignalR: preserve unsaved local edits and in-progress comment/criterion drafts.
+    // Column and assignee always follow the server so rejected moves/assignments snap back immediately.
+    column.value = card.column
+    selectedAssignee.value = serverSelectedAssignee
+
     const prev = lastSynced
-    if (!prev || title.value === prev.title) title.value = card.title
-    if (!prev || description.value === prev.description) description.value = card.description
-    if (!prev || priority.value === prev.priority) priority.value = card.priority
-    if (!prev || labelsText.value === prev.labelsText) labelsText.value = serverLabelsText
-    if (!prev || column.value === prev.column) column.value = card.column
-    if (!prev || blockedReason.value === prev.blockedReason) blockedReason.value = serverBlockedReason
-    if (!prev || selectedAssignee.value === prev.selectedAssignee) selectedAssignee.value = serverSelectedAssignee
-    if (!prev || notifyAssignee.value === prev.notifyAssignee) notifyAssignee.value = serverNotifyAssignee
-    if (!prev || JSON.stringify(criteria.value) === prev.criteriaJson) criteria.value = serverCriteria
+    if (!prev || title.value === prev.title || title.value === card.title) title.value = card.title
+    if (!prev || description.value === prev.description || description.value === card.description) description.value = card.description
+    if (!prev || priority.value === prev.priority || priority.value === card.priority) priority.value = card.priority
+    if (!prev || labelsText.value === prev.labelsText || labelsText.value === serverLabelsText) labelsText.value = serverLabelsText
+    if (!prev || blockedReason.value === prev.blockedReason || blockedReason.value === serverBlockedReason) blockedReason.value = serverBlockedReason
+    if (!prev || notifyAssignee.value === prev.notifyAssignee || notifyAssignee.value === serverNotifyAssignee) notifyAssignee.value = serverNotifyAssignee
+    const localCriteriaKey = serializeCriteriaContent(criteria.value)
+    if (!prev || localCriteriaKey === prev.criteriaKey || localCriteriaKey === serverCriteriaKey) criteria.value = serverCriteria
 
     lastSynced = {
       title: card.title,
       description: card.description,
       priority: card.priority,
       labelsText: serverLabelsText,
-      column: card.column,
       blockedReason: serverBlockedReason,
-      selectedAssignee: serverSelectedAssignee,
-      criteriaJson: serverCriteriaJson,
+      criteriaKey: serverCriteriaKey,
       notifyAssignee: serverNotifyAssignee,
     }
 
@@ -190,6 +191,16 @@ watch(
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.busy,
+  (now, prev) => {
+    if (prev && !now && props.card) {
+      column.value = props.card.column
+      selectedAssignee.value = props.card.assignee ? `${props.card.assignee.kind}:${props.card.assignee.id}` : ''
+    }
+  },
 )
 
 async function loadCardPreviews(threadId: string) {
@@ -233,13 +244,18 @@ async function launchPreview(preview: PreviewPartData) {
 
 function saveDetails() {
   if (!props.card || !title.value.trim()) return
+  const trimmedTitle = title.value.trim()
+  const trimmedDescription = description.value.trim()
   const labels = labelsText.value
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+  title.value = trimmedTitle
+  description.value = trimmedDescription
+  labelsText.value = labels.join(', ')
   emit('update', props.card.id, {
-    title: title.value.trim(),
-    description: description.value.trim(),
+    title: trimmedTitle,
+    description: trimmedDescription,
     priority: priority.value,
     labels,
     criteria: criteria.value,

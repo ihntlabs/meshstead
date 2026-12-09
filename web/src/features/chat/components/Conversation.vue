@@ -98,6 +98,7 @@ const {
 
 interface PendingSend {
   key: string | null
+  roomId: string | null
   threadId: string | null
   text: string
   attachments: ComposerAttachment[]
@@ -107,6 +108,7 @@ const pendingSends: PendingSend[] = []
 function handleComposerSend(text: string, attachments?: ComposerAttachment[]) {
   pendingSends.push({
     key: activeDraftKey.value,
+    roomId: chat.currentRoomId,
     threadId: chat.currentThreadId,
     text,
     attachments: attachments ?? [],
@@ -115,8 +117,19 @@ function handleComposerSend(text: string, attachments?: ComposerAttachment[]) {
   else emit('send', text)
 }
 
-function settleSend(ok: boolean) {
-  const pending = pendingSends.shift()
+function takePendingSend(text?: string, attachments?: ComposerAttachment[]): PendingSend | undefined {
+  if (pendingSends.length === 0) return undefined
+  if (text === undefined && attachments === undefined) return pendingSends.shift()
+  const idx = pendingSends.findIndex((p) => {
+    if (attachments?.length) return p.attachments === attachments && p.text === text
+    return p.text === text && p.attachments.length === 0
+  })
+  const matched = idx >= 0 ? idx : 0
+  return pendingSends.splice(matched, 1)[0]
+}
+
+function settleSend(ok: boolean, text?: string, attachments?: ComposerAttachment[]) {
+  const pending = takePendingSend(text, attachments)
   if (!pending) return
   if (ok) {
     if (pending.attachments.length) {
@@ -124,11 +137,14 @@ function settleSend(ok: boolean) {
     }
     return
   }
-  if (pending.key && pending.text && !getDraft(pending.key)) {
-    setDraft(pending.key, pending.text)
+  const createdThreadFromNew =
+    pending.threadId === null && chat.currentThreadId !== null && chat.currentRoomId === pending.roomId
+  const restoreKey = createdThreadFromNew ? activeDraftKey.value : pending.key
+  if (restoreKey && pending.text && !getDraft(restoreKey)) {
+    setDraft(restoreKey, pending.text)
   }
   if (pending.attachments.length) {
-    if (chat.currentThreadId === pending.threadId) {
+    if (chat.currentThreadId === pending.threadId || createdThreadFromNew) {
       composer.value?.restoreAttachments(pending.attachments)
     } else {
       composer.value?.commitSentAttachments(pending.attachments)

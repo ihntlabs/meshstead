@@ -48,7 +48,7 @@ export const useSession = defineStore('session', () => {
     (now, before) => {
       if (now !== before) {
         queryClient.clear()
-        if (before) clearStoredChatDrafts(before)
+        if (before && now) clearStoredChatDrafts(before)
       }
       if (now && now !== before) void syncPushOnBoot()
     },
