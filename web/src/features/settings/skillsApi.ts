@@ -1,13 +1,15 @@
 import { api, ApiError } from '@/shared/api/client'
 
-/** One skill as a list row. `reach` is `room` (one conversation) or `agent` (every chat of the agent). */
+/** One skill as a list row. `reach` is `room` (one conversation) or `library` (shared across assigned agents). */
 export type SkillRow = {
   id: string
   name: string
   description: string
-  reach: 'room' | 'agent'
+  reach: 'room' | 'library'
+  roomId?: string | null
   roomName: string | null
   private: boolean
+  imported?: boolean
   version: number
   lastChangeAt: string
   canShare: boolean
@@ -15,6 +17,11 @@ export type SkillRow = {
   canEdit: boolean
   /** The version last shared, while a shared copy of its name is there and the reader may see it. */
   sharedVersion: number | null
+  allAgents?: boolean
+  sharedAgents?: string[]
+  sharingRevision?: number
+  matchesWiderCopy?: boolean
+  canManageSharing?: boolean
 }
 
 export type SkillChange = {
@@ -54,25 +61,31 @@ export type SkillEdit = { version: number; description?: string; body?: string; 
 
 export type SkillImported = { skillId: string; name: string; version: number; dropped: string[] }
 
+export type ShareSkillRequest = {
+  version: number
+  expectedTargetVersion?: number | null
+  allAgents?: boolean | null
+  sharedAgents?: string[] | null
+}
+
+export type UpdateSkillSharingRequest = {
+  sharingRevision: number
+  allAgents: boolean
+  sharedAgents?: string[] | null
+}
+
+export type UpdateSkillSharingResponse = {
+  skillId: string
+  sharingRevision: number
+  allAgents: boolean
+  sharedAgents: string[]
+}
+
 const skill = (id: string) => `/api/skills/${encodeURIComponent(id)}`
 
 export const exportSkillUrl = (id: string, format: 'md' | 'zip' = 'md') => `${skill(id)}/export?format=${format}`
 
-export async function importSkill(
-  agent: string,
-  file: File,
-  options: { scope?: 'agent' | 'room'; roomId?: string } = {},
-): Promise<SkillImported> {
-  const form = new FormData()
-  form.append('file', file)
-  if (options.scope) form.append('scope', options.scope)
-  if (options.roomId) form.append('roomId', options.roomId)
-
-  const response = await fetch(`/api/agents/${encodeURIComponent(agent)}/skills/import`, {
-    method: 'POST',
-    credentials: 'include',
-    body: form,
-  })
+async function parseImportResponse(response: Response): Promise<SkillImported> {
   if (!response.ok) {
     let message = response.statusText || `Request failed (${response.status})`
     let title: string | undefined
@@ -88,7 +101,45 @@ export async function importSkill(
   return (await response.json()) as SkillImported
 }
 
+export async function importSkill(
+  agent: string,
+  file: File,
+  options: { scope?: 'library' | 'room'; roomId?: string } = {},
+): Promise<SkillImported> {
+  const form = new FormData()
+  form.append('file', file)
+  if (options.scope) form.append('scope', options.scope)
+  if (options.roomId) form.append('roomId', options.roomId)
+
+  const response = await fetch(`/api/agents/${encodeURIComponent(agent)}/skills/import`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return parseImportResponse(response)
+}
+
+export async function importSharedSkill(
+  file: File,
+  options: { allAgents: boolean; sharedAgents?: string[] },
+): Promise<SkillImported> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('allAgents', options.allAgents ? 'true' : 'false')
+  if (!options.allAgents && options.sharedAgents?.length) {
+    for (const id of options.sharedAgents) form.append('sharedAgents', id)
+  }
+
+  const response = await fetch('/api/skills/shared/import', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return parseImportResponse(response)
+}
+
 export const listSkills = (agent: string) => api<SkillList>(`/api/agents/${encodeURIComponent(agent)}/skills`)
+export const listSharedSkills = () => api<SkillList>('/api/skills/shared')
 /** Thirty days, which is what the unread count covers. */
 export const listSkillChanges = (agent: string) => api<SkillChanges>(`/api/agents/${encodeURIComponent(agent)}/skills/changes?days=30`)
 export const markSkillsSeen = (agent: string, through: string) => api(`/api/agents/${encodeURIComponent(agent)}/skills/seen`, { method: 'POST', body: { through } })
@@ -96,6 +147,12 @@ export const listSkillsUnread = () => api<{ agent: string; agentName: string; co
 export const getSkill = (id: string) => api<SkillDetail>(skill(id))
 export const getSkillVersion = (id: string, number: number) => api<SkillVersion>(`${skill(id)}/versions/${number}`)
 export const undoSkillChange = (change: string) => api(`/api/skill-changes/${encodeURIComponent(change)}/undo`, { method: 'POST' })
-export const shareSkill = (id: string, version: number) => api(`${skill(id)}/share`, { method: 'POST', body: { version } })
+export const shareSkill = (id: string, bodyOrVersion: number | ShareSkillRequest) =>
+  api<{ skillId: string }>(`${skill(id)}/share`, {
+    method: 'POST',
+    body: typeof bodyOrVersion === 'number' ? { version: bodyOrVersion } : bodyOrVersion,
+  })
+export const updateSkillSharing = (id: string, body: UpdateSkillSharingRequest) =>
+  api<UpdateSkillSharingResponse>(`${skill(id)}/sharing`, { method: 'PUT', body })
 export const editSkill = (id: string, edit: SkillEdit) => api(skill(id), { method: 'PUT', body: edit })
 export const deleteSkill = (id: string) => api(skill(id), { method: 'DELETE' })

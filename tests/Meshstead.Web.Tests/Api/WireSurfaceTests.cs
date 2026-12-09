@@ -224,7 +224,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var orgId = await f.OrgOfAsync(org.Admin);
         var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
-        var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
+        var agents = await f.SeedLibrarySkillAsync(orgId, "shared-steps", "1. Ship.", sharedAgents: ["jules"]);
         var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => throw new ArgumentOutOfRangeException(nameof(caller)) };
         var skill = route is ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteAgentsOwn or ActRoute.DeleteRemovedAgentsOwn
             ? agents

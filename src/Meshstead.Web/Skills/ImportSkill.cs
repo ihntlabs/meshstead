@@ -63,7 +63,7 @@ public static class ImportSkillEndpoint
             return (Refusals.BadRequest(packResult.Error!), null, SkillActTarget.None, SkillActReads.None);
 
         var pack = packResult.Value!;
-        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Agent;
+        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Library;
         var reads = await SkillStore.ImportReadsAsync(session, caller.OrgId, agentId, reach, pack.Name, ct);
         return (WolverineContinue.NoProblems, new SkillPackInput(agentId, pack, scope), target, reads);
     }
@@ -77,13 +77,13 @@ public static class ImportSkillEndpoint
         TimeProvider clock)
     {
         if (!string.IsNullOrEmpty(input.Scope)
-            && !string.Equals(input.Scope, "agent", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(input.Scope, "library", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(input.Scope, "room", StringComparison.OrdinalIgnoreCase))
         {
-            return (Refusals.BadRequest("scope must be 'agent' or 'room'."), null);
+            return (Refusals.BadRequest("scope must be 'library' or 'room'."), null);
         }
 
-        var (answer, write) = SkillStore.Import(input.AgentId, target, reads, input.Pack, caller, clock.GetUtcNow());
+        var (answer, write) = SkillStore.Import(input.AgentId, target, reads, input.Pack, caller, clock.GetUtcNow(), explicitAssignment: false);
         return (answer.Problem(), write);
     }
 
@@ -98,15 +98,8 @@ public static class ImportSkillEndpoint
     {
         if (request.HasFormContentType)
         {
-            IFormCollection form;
-            try
-            {
-                form = await request.ReadFormAsync(ct);
-            }
-            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException)
-            {
-                return (null, null, null, "Invalid multipart form data.");
-            }
+            var (form, formErr) = await SkillPackUpload.ReadFormAsync(request, ct);
+            if (form is null) return (null, null, null, formErr);
 
             var scope = form["scope"].FirstOrDefault();
             Guid? roomId = null;
@@ -118,56 +111,87 @@ public static class ImportSkillEndpoint
                 roomId = parsedRoom;
             }
 
-            var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
-            if (file is null || file.Length == 0)
-                return (scope, roomId, null, "A .md or .zip skill file is required.");
-
-            if (file.Length > MaxUploadBytes)
-                return (scope, roomId, null, SkillCopy.FilesTooLarge);
-
-            await using var stream = file.OpenReadStream();
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms, ct);
-            ms.Position = 0;
-
-            var isZip = IsZipUpload(file.FileName, ms);
-            ms.Position = 0;
-            var pack = isZip
-                ? SkillPackCodec.ParseZip(ms)
-                : SkillPackCodec.ParseMarkdown(ms.ToArray());
-
-            return (scope, roomId, pack, null);
+            var (pack, fileErr) = await SkillPackUpload.ReadFormPackAsync(form, ct);
+            return (scope, roomId, pack, fileErr);
         }
 
         if (!request.HasJsonContentType())
             return (null, null, null, "Content-Type must be application/json or multipart/form-data.");
 
-        ImportSkillRequest? json;
+        var (json, jsonErr) = await SkillPackUpload.ReadJsonAsync<ImportSkillRequest>(request, ct);
+        if (json is null) return (null, null, null, jsonErr);
+
+        var (packRes, packErr) = SkillPackUpload.BuildJsonPack(json.Markdown, json.Files);
+        return (json.Scope, json.RoomId, packRes, packErr);
+    }
+}
+
+internal static class SkillPackUpload
+{
+    public const int MaxUploadBytes = SkillPackCodec.MaxMarkdownBytes + SkillLimits.MaxFilesBytes + 64 * 1024;
+
+    public static async Task<(IFormCollection? Form, string? Error)> ReadFormAsync(HttpRequest request, CancellationToken ct)
+    {
         try
         {
-            json = await request.ReadFromJsonAsync<ImportSkillRequest>(ct);
+            return (await request.ReadFormAsync(ct), null);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException)
+        {
+            return (null, "Invalid multipart form data.");
+        }
+    }
+
+    public static async Task<(SkillPackResult<SkillPack>? Pack, string? Error)> ReadFormPackAsync(IFormCollection form, CancellationToken ct)
+    {
+        var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+        if (file is null || file.Length == 0)
+            return (null, "A .md or .zip skill file is required.");
+
+        if (file.Length > MaxUploadBytes)
+            return (null, SkillCopy.FilesTooLarge);
+
+        await using var stream = file.OpenReadStream();
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms, ct);
+        ms.Position = 0;
+
+        var isZip = IsZipUpload(file.FileName, ms);
+        ms.Position = 0;
+        var pack = isZip
+            ? SkillPackCodec.ParseZip(ms)
+            : SkillPackCodec.ParseMarkdown(ms.ToArray());
+
+        return (pack, null);
+    }
+
+    public static async Task<(T? Body, string? Error)> ReadJsonAsync<T>(HttpRequest request, CancellationToken ct) where T : class
+    {
+        try
+        {
+            var body = await request.ReadFromJsonAsync<T>(ct);
+            return body is null ? (null, "Request body is required.") : (body, null);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
         {
-            return (null, null, null, "Invalid JSON request body.");
+            return (null, "Invalid JSON request body.");
         }
+    }
 
-        if (json is null)
-            return (null, null, null, "Request body is required.");
+    public static (SkillPackResult<SkillPack>? Pack, string? Error) BuildJsonPack(string? markdown, IReadOnlyList<SkillFile>? files)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+            return (null, "markdown is required.");
 
-        if (string.IsNullOrWhiteSpace(json.Markdown))
-            return (json.Scope, json.RoomId, null, "markdown is required.");
-
-        var mdResult = SkillPackCodec.ParseMarkdown(json.Markdown);
+        var mdResult = SkillPackCodec.ParseMarkdown(markdown);
         if (!mdResult.Ok)
-            return (json.Scope, json.RoomId, mdResult, null);
+            return (mdResult, null);
 
-        var filesResult = SkillPackCodec.ValidateFiles(json.Files);
+        var filesResult = SkillPackCodec.ValidateFiles(files);
         if (!filesResult.Ok)
-            return (json.Scope, json.RoomId, SkillPackResult<SkillPack>.Fail(filesResult.Error!), null);
+            return (SkillPackResult<SkillPack>.Fail(filesResult.Error!), null);
 
-        var combined = mdResult.Value! with { Files = filesResult.Value! };
-        return (json.Scope, json.RoomId, SkillPackResult<SkillPack>.Success(combined), null);
+        return (SkillPackResult<SkillPack>.Success(mdResult.Value! with { Files = filesResult.Value! }), null);
     }
 
     private static bool IsZipUpload(string? fileName, Stream stream)

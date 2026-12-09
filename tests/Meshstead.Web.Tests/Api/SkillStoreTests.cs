@@ -22,7 +22,7 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         // Seeded out of order. By ordinal value '-' < '0' < 'b'; a culture or a database collation puts a0 first.
         foreach (var name in new[] { "ab", "a0", "a-b" })
-            await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", name, "body");
+            await f.SeedLibrarySkillAsync(w.Org, name, "body", sharedAgents: [SkillWorld.Agent]);
 
         Names(await f.SkillIndexAsync(Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA))).ShouldBe(["a-b", "a0", "ab"]);
     }
@@ -35,17 +35,17 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
         // above cannot tell them apart on Linux. These names are not legal ones (the write path refuses them); they are seeded
         // directly, only to pin the comparison: by value 'Z' comes before 'a', by culture it comes after.
         foreach (var name in new[] { "alpha", "Zeta" })
-            await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", name, "body");
+            await f.SeedLibrarySkillAsync(w.Org, name, "body", sharedAgents: [SkillWorld.Agent]);
 
         Names(await f.SkillIndexAsync(Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA))).ShouldBe(["Zeta", "alpha"]);
     }
 
     [Fact]
-    public async Task a_rooms_own_skill_shadows_the_agents_own_and_a_bundled_one_of_the_same_name()
+    public async Task a_rooms_own_skill_shadows_the_library_and_a_bundled_one_of_the_same_name()
     {
         var w = await f.SkillWorldAsync();
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "deploy-checks", "room body", description: "The room's");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "agent body", description: "The agent's");
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "library body", description: "The library's", sharedAgents: [SkillWorld.Agent]);
         var bundled = new TestBundledSkills(new BundledSkill("deploy-checks", "The bundled one", "bundled body", []));
 
         var inRoom = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
@@ -54,26 +54,26 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ViewSkillAsync(inRoom, "deploy-checks", bundled))!.Body.ShouldBe("room body");
         (await f.ResolveSkillAsync(inRoom, "deploy-checks", bundled))!.Stored!.Reach.ShouldBe(ReachOf(w.Shared));
 
-        // Control: in another room it is the agent's own.
+        // Control: in another room it is the library's.
         var elsewhere = Use(w.Org, SkillWorld.Agent, w.OtherShared, w.MemberA);
-        (await f.SkillIndexAsync(elsewhere, bundled)).ShouldBe([new SkillIndexLine("deploy-checks", "The agent's")]);
-        (await f.ViewSkillAsync(elsewhere, "deploy-checks", bundled))!.Body.ShouldBe("agent body");
+        (await f.SkillIndexAsync(elsewhere, bundled)).ShouldBe([new SkillIndexLine("deploy-checks", "The library's")]);
+        (await f.ViewSkillAsync(elsewhere, "deploy-checks", bundled))!.Body.ShouldBe("library body");
     }
 
     [Fact]
-    public async Task the_agents_own_skill_shadows_a_bundled_one_of_the_same_name()
+    public async Task a_library_skill_shadows_a_bundled_one_of_the_same_name()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "agent body", description: "The agent's");
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "library body", description: "The library's", sharedAgents: [SkillWorld.Agent]);
         var bundled = new TestBundledSkills(new BundledSkill("deploy-checks", "The bundled one", "bundled body", []));
         var use = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
 
-        (await f.SkillIndexAsync(use, bundled)).ShouldBe([new SkillIndexLine("deploy-checks", "The agent's")]);
+        (await f.SkillIndexAsync(use, bundled)).ShouldBe([new SkillIndexLine("deploy-checks", "The library's")]);
         var resolved = await f.ResolveSkillAsync(use, "deploy-checks", bundled);
         resolved!.Stored.ShouldNotBeNull();
         resolved.Bundled.ShouldBeNull();
 
-        // Control: with no skill of the agent's own, the bundled one is what the name is.
+        // Control: with no library skill assigned to OtherAgent, the bundled one is what the name is.
         var other = Use(w.Org, SkillWorld.OtherAgent, w.Shared, w.MemberA);
         (await f.SkillIndexAsync(other, bundled)).ShouldBe([new SkillIndexLine("deploy-checks", "The bundled one")]);
         var bundledOnly = await f.ResolveSkillAsync(other, "deploy-checks", bundled);
@@ -86,8 +86,8 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_deleted_skill_is_in_no_index()
     {
         var w = await f.SkillWorldAsync();
-        var gone = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "gone", "body");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "stays", "body");
+        var gone = await f.SeedLibrarySkillAsync(w.Org, "gone", "body", sharedAgents: [SkillWorld.Agent]);
+        await f.SeedLibrarySkillAsync(w.Org, "stays", "body", sharedAgents: [SkillWorld.Agent]);
         var use = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
 
         // Control: both are listed until one is deleted.
@@ -112,8 +112,8 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_skill_whose_current_version_is_gone_reads_as_not_found()
     {
         var w = await f.SkillWorldAsync();
-        var broken = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "broken", "body");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "fine", "body");
+        var broken = await f.SeedLibrarySkillAsync(w.Org, "broken", "body", sharedAgents: [SkillWorld.Agent]);
+        await f.SeedLibrarySkillAsync(w.Org, "fine", "body", sharedAgents: [SkillWorld.Agent]);
         var use = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
         (await f.ViewSkillAsync(use, "broken")).ShouldNotBeNull("control: it reads while its version is there");
 
@@ -131,8 +131,8 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_skill_whose_current_version_is_another_skills_reads_as_not_found()
     {
         var w = await f.SkillWorldAsync();
-        var mine = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "mine", "my body");
-        var theirs = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "theirs", "their body");
+        var mine = await f.SeedLibrarySkillAsync(w.Org, "mine", "my body", sharedAgents: [SkillWorld.Agent]);
+        var theirs = await f.SeedLibrarySkillAsync(w.Org, "theirs", "their body", sharedAgents: [SkillWorld.Agent]);
         var use = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
         (await f.ViewSkillAsync(use, "mine"))!.Body.ShouldBe("my body", "control: it reads its own version");
 
@@ -163,10 +163,10 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task live_skill_names_are_unique_within_a_reach_under_a_fixed_index_name()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "body");
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "body", sharedAgents: [SkillWorld.Agent]);
 
         // The conflict handler (a later task) tells this violation from any other by the index's name.
-        var duplicate = await Should.ThrowAsync<Exception>(() => f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "other body"));
+        var duplicate = await Should.ThrowAsync<Exception>(() => f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "other body", sharedAgents: [SkillWorld.Agent]));
         Exception inner = duplicate;
         while (inner is not PostgresException && inner.InnerException is { } next) inner = next;
         var violation = inner.ShouldBeOfType<PostgresException>($"a duplicate live name is a unique violation: {duplicate.Message}");
@@ -178,17 +178,17 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task one_name_can_be_live_in_another_org_agent_room_and_again_after_a_delete()
     {
         var w = await f.SkillWorldAsync();
-        var first = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "body");
+        var first = await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "body", sharedAgents: [SkillWorld.Agent]);
 
         // The unique index is on (org, agent, live key): none of these meets it. Each would, were a column left out.
-        await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, "agent", "deploy-checks", "another org's");
-        await f.SeedSkillAsync(w.Org, SkillWorld.OtherAgent, "agent", "deploy-checks", "another agent's own");
+        await f.SeedLibrarySkillAsync(Guid.NewGuid(), "deploy-checks", "another org's", sharedAgents: [SkillWorld.Agent]);
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "deploy-checks", "a room's");
+        await f.SeedSkillAsync(w.Org, SkillWorld.OtherAgent, ReachOf(w.Shared), "deploy-checks", "another agent's room");
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.OtherShared), "deploy-checks", "another room's");
 
         // And once the first is deleted, its reach can hold the name again.
         await f.DeleteSkillAsync(first);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "its replacement");
+        await f.SeedLibrarySkillAsync(w.Org, "deploy-checks", "its replacement", sharedAgents: [SkillWorld.Agent]);
     }
 
 }

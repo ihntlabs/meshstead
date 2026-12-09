@@ -1,12 +1,13 @@
 using Marten;
 using Marten.Patching;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Skills;
 
 /// <summary>The act a gate is asked about. (Undo has its own gate: <see cref="SkillStore.ChangeTargetAsync"/>.)</summary>
-public enum SkillAct { Share, Erase, Edit }
+public enum SkillAct { Share, ManageSharing, Erase, Edit }
 
 /// <summary>What a gate decided about a person acting on a skill: a 404 (they may not see it), a 403 (they may see it and not act), or on.</summary>
 public enum SkillGate { Allowed, Forbidden, NotFound }
@@ -15,7 +16,8 @@ public enum SkillGate { Allowed, Forbidden, NotFound }
 /// What a gate read, for the act to go on with: the caller's skill, the change when it is an Undo, the skill's room (null for the
 /// agent's own) and the org as it is now. On a refusal every value is null (<see cref="None"/>): nothing beyond the gate's own reads.
 /// </summary>
-public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Room, OrgSnapshot? Org)
+public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Room, OrgSnapshot? Org,
+    IReadOnlyList<AgentDefinition>? Agents = null)
 {
     public static SkillActTarget None { get; } = new(null, null, null, null);
 }
@@ -34,14 +36,15 @@ public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous
 /// <summary>What a person's Edit changes: null leaves a thing as it is. <see cref="Files"/> are the files it changes, each by a path the skill has.</summary>
 public sealed record SkillEdit(string? Description, string? Body, IReadOnlyList<SkillFile>? Files);
 
-/// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, is a conflict, or breaks a rule.</summary>
-public enum SkillActResult { Done, NotFound, Conflict, Invalid }
+/// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, is forbidden, is a conflict, or breaks a rule.</summary>
+public enum SkillActResult { Done, NotFound, Forbidden, Conflict, Invalid }
 
 /// <summary>An act's answer. <see cref="Title"/> is the conflict's or the rule's sentence (a <see cref="SkillCopy"/> constant).</summary>
 public sealed record SkillActAnswer(SkillActResult Result, string? Title = null)
 {
     public static SkillActAnswer Done { get; } = new(SkillActResult.Done);
     public static SkillActAnswer NotFound { get; } = new(SkillActResult.NotFound);
+    public static SkillActAnswer Forbidden { get; } = new(SkillActResult.Forbidden);
     public static SkillActAnswer Conflict(string title) => new(SkillActResult.Conflict, title);
     public static SkillActAnswer Invalid(string title) => new(SkillActResult.Invalid, title);
 }

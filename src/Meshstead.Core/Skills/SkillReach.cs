@@ -1,29 +1,34 @@
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Skills;
 
 /// <summary>The kinds of reach. Not stored as a number (the stored form is the text of <see cref="SkillReach"/>).</summary>
-public enum SkillReachKind { Room, Agent }
+public enum SkillReachKind { Room, Library }
 
 /// <summary>
-/// Where a skill belongs: one room, or the agent's own (every room of that agent). Stored as text, forever: <c>agent</c> or
-/// <c>room:&lt;guid, D format&gt;</c>. It is not a <see cref="Scope"/>.
+/// Where a skill belongs: one room, or the org's shared library assigned to specific agents or all agents.
+/// Stored as text, forever: <c>library</c> or <c>room:&lt;guid, D format&gt;</c>. It is not a <see cref="Scope"/>.
 /// </summary>
 public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 {
-    public static SkillReach Agent => new(SkillReachKind.Agent, Guid.Empty);
+    public static SkillReach Library => new(SkillReachKind.Library, Guid.Empty);
 
     public static SkillReach InRoom(RoomId room) => new(SkillReachKind.Room, room.Value);
 
-    public override string ToString() => Kind == SkillReachKind.Agent ? "agent" : $"room:{Room:D}";
+    public override string ToString() => Kind switch
+    {
+        SkillReachKind.Library => "library",
+        _ => $"room:{Room:D}",
+    };
 
-    /// <summary>Reads stored text. Anything but exactly <c>agent</c> or <c>room:&lt;guid&gt;</c> is false.</summary>
+    /// <summary>Reads stored text. Anything but exactly <c>library</c> or <c>room:&lt;guid&gt;</c> is false.</summary>
     public static bool TryParse(string? text, out SkillReach reach)
     {
         reach = default;
         if (text is null) return false;
-        if (text == "agent") { reach = Agent; return true; }
+        if (text == "library") { reach = Library; return true; }
         // The text is stored and compared as text (the LiveKey index, erasing a room's skills), so only the exact form
         // ToString writes is read: TryParseExact alone would also take surrounding spaces and upper-case hex.
         if (text.StartsWith("room:", StringComparison.Ordinal)
@@ -49,34 +54,52 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         if (!Basics(skill, use, org, evenIfRemoved)) return false;
         if (!TryParse(skill.Reach, out var reach)) return false;
 
-        if (reach.Kind == SkillReachKind.Agent) return true;
-
-        return InItsRoom(reach, use, org);
+        return reach.Kind switch
+        {
+            SkillReachKind.Library => skill.Agent == ""
+                && (skill.AllAgents || skill.SharedAgents.Contains(use.Agent.Value, StringComparer.Ordinal)),
+            SkillReachKind.Room => InItsRoom(reach, use, org),
+            _ => false,
+        };
     }
 
     /// <summary>
     /// Whether <paramref name="viewer"/> may see the skill listed: <see cref="Usable"/> for that one person, in the skill's own
-    /// room (any room, for the agent's own).
+    /// room, or for <c>library</c> skills, admin, <see cref="Skill.AllAgents"/>, or group access to at least one live agent in
+    /// <see cref="Skill.SharedAgents"/>.
     /// </summary>
-    public static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: false);
+    public static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org, IReadOnlyList<AgentDefinition>? agents = null) =>
+        Visible(skill, viewer, org, evenIfRemoved: false, agents);
 
     /// <summary>
     /// <see cref="Visible"/> judged as if the skill were live: a removed skill is seen by no one, but who may still act on it (erase
     /// it, undo its removal) is whoever would see it. The same as <see cref="Visible"/> for a live skill.
     /// </summary>
-    public static bool VisibleIfLive(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: true);
+    public static bool VisibleIfLive(Skill skill, PersonId viewer, OrgSnapshot org, IReadOnlyList<AgentDefinition>? agents = null) =>
+        Visible(skill, viewer, org, evenIfRemoved: true, agents);
 
-    private static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org, bool evenIfRemoved)
+    private static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org, bool evenIfRemoved, IReadOnlyList<AgentDefinition>? agents)
     {
+        if (!TryParse(skill.Reach, out var reach)) return false;
+        if (reach.Kind == SkillReachKind.Library)
+        {
+            if ((skill.DeletedAt is not null && !evenIfRemoved)
+                || skill.OrgId != org.Id.Value
+                || skill.Agent != ""
+                || !org.People.TryGetValue(viewer, out var role))
+                return false;
+            if (role == OrgRole.Admin || skill.AllAgents) return true;
+            if (agents is null || agents.Count == 0 || skill.SharedAgents.Count == 0) return false;
+            var assigned = skill.SharedAgents.ToHashSet(StringComparer.Ordinal);
+            return agents.Any(a => a.OrgId == org.Id.Value && a.ArchivedAt is null && assigned.Contains(a.Id) && GroupAccess.CanAccessAgent(a, viewer, org));
+        }
+
         if (!AgentId.TryParse(skill.Agent, out var agent)) return false;
-        RoomId? room = TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room
-            ? new RoomId(reach.Room)
-            : null;
-        return Usable(skill, new SkillUse(org.Id, agent, room, new HashSet<PersonId> { viewer }), org, evenIfRemoved);
+        return Usable(skill, new SkillUse(org.Id, agent, new RoomId(reach.Room), new HashSet<PersonId> { viewer }), org, evenIfRemoved);
     }
 
     /// <summary>
-    /// Whether a bundled skill (reach <see cref="Agent"/>, no owner) may be used: the use is of this org, the audience is not
+    /// Whether a bundled skill (shared library, no owner) may be used: the use is of this org, the audience is not
     /// empty and everyone in it is in the org. The one "may use" rule that has no stored skill to look at.
     /// </summary>
     public static bool BundledUsable(SkillUse use, OrgSnapshot org) =>
@@ -88,10 +111,13 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         // The empty-audience test is deliberately also made by VisibilityPolicy.UsableFor below (pinned in its own tests): an empty
         // set passes every "everyone" check vacuously, so this rule does not rest on a helper's detail. Dropping either one alone
         // changes no result; dropping both does.
+        var agentMatches = skill.Reach == "library"
+            ? skill.Agent == ""
+            : skill.Agent == use.Agent.Value;
         if ((skill.DeletedAt is not null && !evenIfRemoved)
             || use.Org != org.Id
             || skill.OrgId != org.Id.Value
-            || skill.Agent != use.Agent.Value
+            || !agentMatches
             || use.Audience.Count == 0)
             return false;
 

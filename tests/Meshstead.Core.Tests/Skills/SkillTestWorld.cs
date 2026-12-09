@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -29,7 +30,8 @@ internal static class SkillTestWorld
         IReadOnlySet<PersonId>? sharedMembers = null,
         OrgId? org = null,
         IEnumerable<RoomId>? without = null,
-        IEnumerable<RoomId>? extraRooms = null)
+        IEnumerable<RoomId>? extraRooms = null,
+        IReadOnlyDictionary<Guid, IReadOnlySet<PersonId>>? groupMembers = null)
     {
         var rooms = new Dictionary<RoomId, IReadOnlySet<PersonId>>
         {
@@ -50,7 +52,8 @@ internal static class SkillTestWorld
                 [OtherMember] = OrgRole.Member,
                 [Outsider] = OrgRole.Member,
             },
-            rooms);
+            rooms,
+            GroupMembers: groupMembers);
     }
 
     /// <summary>Another org's id, for the rows that mix two orgs up.</summary>
@@ -74,7 +77,25 @@ internal static class SkillTestWorld
 
     public static Skill InRoom(RoomId room, Guid? privateTo = null) => SkillAt(SkillReach.InRoom(room).ToString(), privateTo);
 
-    public static Skill Own() => SkillAt(SkillReach.Agent.ToString());
+    public static Skill LibrarySkill(bool allAgents = false, params string[] sharedAgents) => new()
+    {
+        Id = Guid.NewGuid(),
+        OrgId = Org.Value,
+        Agent = "",
+        Reach = SkillReach.Library.ToString(),
+        Name = "deploy-checks",
+        LiveKey = $"{SkillReach.Library}|deploy-checks",
+        AllAgents = allAgents,
+        SharedAgents = [.. sharedAgents],
+    };
+
+    public static AgentDefinition AgentDef(string id, params Guid[] groupIds) => new()
+    {
+        Id = id,
+        OrgId = Org.Value,
+        DisplayName = id,
+        GroupIds = [.. groupIds],
+    };
 
     public static Person PersonOf(PersonId id, OrgRole role, OrgId? org = null) =>
         new() { Id = id.Value, OrgId = (org ?? Org).Value, Role = role };

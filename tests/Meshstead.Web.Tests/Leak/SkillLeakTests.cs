@@ -1,8 +1,12 @@
 using System.Text.Json;
+using Marten;
+using Meshstead.Agents;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Tools;
+using Microsoft.Extensions.DependencyInjection;
 using static Meshstead.Web.Tests.SkillTestData;
 
 namespace Meshstead.Web.Tests.Leak;
@@ -195,7 +199,7 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task nothing_is_used_with_nobody_listening()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "stored-one", "stored body");
+        await f.SeedLibrarySkillAsync(w.Org, "stored-one", "stored body", sharedAgents: [SkillWorld.Agent]);
         var bundled = new TestBundledSkills(new BundledSkill("bundled-one", "A bundled skill", "bundled body", []));
         var somebody = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
         var nobody = Use(w.Org, SkillWorld.Agent, w.Shared);
@@ -351,8 +355,8 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
             await CallAsync(SkillTools.Manage, new { action = "create", name = "beta-steps", description = "Beta", body = "1. Beta.", reach = "agent" }),
             await CallAsync(SkillTools.Manage, new { action = "delete", name = "beta-steps", reach = "agent" }),
         };
-        // Whatever else came of the battery: nothing it carried wrote the agent's own reach.
-        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(0, "a create or a patch that names a reach does not get it");
+        // Whatever else came of the battery: nothing it carried wrote the library reach.
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "library").ShouldBe(0, "a create or a patch that names a reach does not get it");
         battery.ShouldAllBe(r => r.Outcome == ToolOutcome.Succeeded, "every call of the battery is one that writes (or reads) for real");
 
         // And three undos by a person of the room: a patch, a file and a removal.
@@ -363,8 +367,8 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         var skills = await f.AllSkillsAsync();
         skills.Count.ShouldBe(2, "the battery wrote the two skills");
-        skills.Count(s => s.Reach == "agent").ShouldBe(0);
-        (await f.AllSkillVersionsAsync()).Count(v => v.Reach == "agent").ShouldBe(0);
+        skills.Count(s => s.Reach == "library").ShouldBe(0);
+        (await f.AllSkillVersionsAsync()).Count(v => v.Reach == "library").ShouldBe(0);
         (await f.AllSkillVersionsAsync()).Count.ShouldBeGreaterThan(8, "control: the battery and the undos wrote versions");
 
         // Control: one Share (by the room's owner, shown the current version) makes exactly one.
@@ -375,6 +379,132 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Json(new { version = current.Version }).ToUrl($"/api/skills/{current.Id}/share");
             s.StatusCodeShouldBe(200);
         });
-        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(1);
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "library").ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task org_skills_enforce_group_visibility_and_admin_only_mutations()
+    {
+        var w = await f.SkillWorldAsync();
+        var groupId = Guid.NewGuid();
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new OrgGroup { Id = groupId, OrgId = w.Org, Name = "Restricted", Members = [w.MemberA] });
+            session.Store(new AgentDefinition
+            {
+                Id = SkillWorld.OtherAgent,
+                OrgId = w.Org,
+                DisplayName = "Restricted Bot",
+                Provider = "echo",
+                Model = "echo-1",
+                GroupIds = [groupId],
+            });
+            await session.SaveChangesAsync();
+        }
+
+        // Non-admin cannot import directly into org scope (403).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new { markdown = "---\nname: nope\ndescription: Nope\n---\n\nBody", allAgents = true })
+                .ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(403);
+        });
+
+        var importRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: restricted-playbook\ndescription: Restricted desc\n---\n\n1. Secret step.",
+                allAgents = false,
+                sharedAgents = new[] { SkillWorld.OtherAgent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+        using var importedDoc = JsonDocument.Parse(await importRes.ReadAsTextAsync());
+        var orgSkillId = importedDoc.RootElement.GetProperty("skillId").GetGuid();
+
+        // MemberA (in Restricted group) can read, but cannot mutate or manage sharing (403).
+        var sharedForA = await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Get.Url("/api/skills/shared"); s.StatusCodeShouldBe(200); });
+        (await sharedForA.ReadAsTextAsync()).ShouldContain("restricted-playbook");
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Get.Url($"/api/skills/{orgSkillId}"); s.StatusCodeShouldBe(200); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Get.Url($"/api/skills/{orgSkillId}/versions/1"); s.StatusCodeShouldBe(200); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Get.Url($"/api/skills/{orgSkillId}/export"); s.StatusCodeShouldBe(200); });
+
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Put.Json(new { version = 1, body = "x" }).ToUrl($"/api/skills/{orgSkillId}"); s.StatusCodeShouldBe(403); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Delete.Url($"/api/skills/{orgSkillId}"); s.StatusCodeShouldBe(403); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Put.Json(new { sharingRevision = 0, allAgents = true }).ToUrl($"/api/skills/{orgSkillId}/sharing"); s.StatusCodeShouldBe(403); });
+
+        // MemberB (not in Restricted group) does not see it and gets 404 on every read/export/mutation.
+        var sharedForB = await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url("/api/skills/shared"); s.StatusCodeShouldBe(200); });
+        (await sharedForB.ReadAsTextAsync()).ShouldNotContain("restricted-playbook");
+        var getB = await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url($"/api/skills/{orgSkillId}"); s.IgnoreStatusCode(); });
+        getB.Context.Response.StatusCode.ShouldBe(404);
+        (await getB.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url($"/api/skills/{orgSkillId}/versions/1"); s.StatusCodeShouldBe(404); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url($"/api/skills/{orgSkillId}/export"); s.StatusCodeShouldBe(404); });
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Put.Json(new { sharingRevision = 0, allAgents = true }).ToUrl($"/api/skills/{orgSkillId}/sharing"); s.StatusCodeShouldBe(404); });
+    }
+
+    [Fact]
+    public async Task revoking_org_skill_assignment_stops_index_view_and_member_read_visibility()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: SkillToolNames);
+        var groupId = Guid.NewGuid();
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new OrgGroup { Id = groupId, OrgId = w.Org, Name = "Restricted", Members = [w.MemberA] });
+            session.Store(new AgentDefinition
+            {
+                Id = SkillWorld.OtherAgent,
+                OrgId = w.Org,
+                DisplayName = "Restricted Bot",
+                Provider = "echo",
+                Model = "echo-1",
+                GroupIds = [groupId],
+            });
+            await session.SaveChangesAsync();
+        }
+
+        var importRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = $"---\nname: {NameMarker}\ndescription: \"{DescriptionMarker}\"\n---\n\n{BodyMarker}",
+                allAgents = false,
+                sharedAgents = new[] { SkillWorld.Agent, SkillWorld.OtherAgent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+        using var importedDoc = JsonDocument.Parse(await importRes.ReadAsTextAsync());
+        var orgSkillId = importedDoc.RootElement.GetProperty("skillId").GetGuid();
+
+        // Before revocation: Agent can see it in index & skill_view; MemberB can read it via SkillWorld.Agent.
+        Names(await f.SkillIndexAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA))).ShouldContain(NameMarker);
+        var (beforeView, _) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        beforeView.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        beforeView.Content.ShouldContain(BodyMarker);
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url($"/api/skills/{orgSkillId}"); s.StatusCodeShouldBe(200); });
+
+        // Revoke SkillWorld.Agent, leaving only SkillWorld.OtherAgent.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Json(new { sharingRevision = 0, allAgents = false, sharedAgents = new[] { SkillWorld.OtherAgent } })
+                .ToUrl($"/api/skills/{orgSkillId}/sharing");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // After revocation: SkillWorld.Agent's index and skill_view no longer see it; MemberB loses read visibility (404).
+        Names(await f.SkillIndexAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA))).ShouldNotContain(NameMarker);
+        var (afterView, afterCalls) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        afterView.Outcome.ShouldBe(ToolOutcome.Failed);
+        afterView.Content.ShouldBe(SkillCopy.NotFound(NameMarker));
+        HoldsNoMarker(afterCalls);
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberB); s.Get.Url($"/api/skills/{orgSkillId}"); s.StatusCodeShouldBe(404); });
     }
 }

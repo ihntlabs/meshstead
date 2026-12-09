@@ -99,7 +99,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var bRoom = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
         var own = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-private-steps", "1. A.", privateTo: w.MemberA);
         var room = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "shared-steps", "1. Shared.");
-        var agents = await f.SeedSkillAsync(w.Org, Agent, "agent", "agent-steps", "1. Everyone.");
+        var agents = await f.SeedLibrarySkillAsync(w.Org, "agent-steps", "1. Everyone.", sharedAgents: [Agent]);
         var bPrivate = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateB), "b-private-steps", "1. B.", privateTo: w.MemberB);
         var bOnly = await f.SeedSkillAsync(w.Org, Agent, ReachOf(bRoom), "b-room-steps", "1. B's room.");
 
@@ -120,8 +120,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         (s.GetProperty("reach").GetString(), s.GetProperty("roomName").GetString(), s.GetProperty("private").GetBoolean()).ShouldBe(("room", "Shared", false));
         (s.GetProperty("canShare").GetBoolean(), s.GetProperty("canDelete").GetBoolean()).ShouldBe((false, true), "a member of a room they do not own");
         var g = Row(rows, "agent-steps");
-        (g.GetProperty("reach").GetString(), g.GetProperty("roomId").ValueKind).ShouldBe(("agent", JsonValueKind.Null));
-        (g.GetProperty("canShare").GetBoolean(), g.GetProperty("canDelete").GetBoolean()).ShouldBe((false, false), "only an admin deletes the agent's own");
+        (g.GetProperty("reach").GetString(), g.GetProperty("roomId").ValueKind).ShouldBe(("library", JsonValueKind.Null));
+        (g.GetProperty("canShare").GetBoolean(), g.GetProperty("canDelete").GetBoolean()).ShouldBe((false, false), "only an admin deletes a library skill");
 
         foreach (var hidden in new[] { bPrivate, bOnly })
             await ShouldBeNotFoundAsync(GetAsync(w.MemberA, $"/api/skills/{hidden.Id}"), hidden.Name);
@@ -197,7 +197,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_agent_of_another_org_and_an_agent_that_does_not_exist_read_alike()
     {
         var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "agent-steps", "1. Everyone.");
+        await f.SeedLibrarySkillAsync(w.Org, "agent-steps", "1. Everyone.", sharedAgents: [Agent]);
         // A person of another org (a second org cannot be set up through the API), signed in as anyone is.
         var stranger = Guid.NewGuid();
         await using (var s = f.Host.DocumentStore().LightweightSession())
@@ -364,9 +364,9 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         await f.UpdateSkillAsync(skill.Id, s => s.ReviewedAt = DateTimeOffset.UtcNow);
         async Task<(Guid, int)[]> ReadyAsync() =>
             [.. (await ChangesAsync(w.MemberA)).GetProperty("ready").EnumerateArray().Select(r => (r.GetProperty("skillId").GetGuid(), r.GetProperty("version").GetInt32()))];
-        async Task<Guid> ShareAsync(int version)
+        async Task<Guid> ShareAsync(int version, int? expectedTargetVersion = null)
         {
-            var r = await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Json(new { version }).ToUrl($"/api/skills/{skill.Id}/share"); s.StatusCodeShouldBe(200); });
+            var r = await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Json(new { version, expectedTargetVersion }).ToUrl($"/api/skills/{skill.Id}/share"); s.StatusCodeShouldBe(200); });
             using var doc = JsonDocument.Parse(await r.ReadAsTextAsync());
             return doc.RootElement.GetProperty("skillId").GetGuid();
         }
@@ -379,12 +379,12 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadyAsync()).ShouldBeEmpty("no review has seen what it holds now");
         await f.UpdateSkillAsync(skill.Id, s => s.ReviewedAt = DateTimeOffset.UtcNow);
         (await ReadyAsync()).ShouldBe([(skill.Id, 2)], "changed since it was shared, and reviewed again");
-        await ShareAsync(2);
+        await ShareAsync(2, expectedTargetVersion: 1);
         (await ReadyAsync()).ShouldBeEmpty("shared again as it is");
 
-        // The share is undone: the agent's own skill holds the first version again, while the source still says it shared its second.
+        // The share is undone by admin: the library skill holds the first version again, while the source still says it shared its second.
         var lastShare = (await f.AllSkillVersionsAsync(shared)).Last();
-        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Url($"/api/skill-changes/{lastShare.Id}/undo"); s.StatusCodeShouldBe(204); });
+        await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Post.Url($"/api/skill-changes/{lastShare.Id}/undo"); s.StatusCodeShouldBe(204); });
         await using (var q = f.Query())
             (await q.LoadAsync<Skill>(skill.Id))!.SharedVersion.ShouldBe(2, "control: the source's mark is stale (Ruling 33)");
         (await ReadyAsync()).ShouldBe([(skill.Id, 2)], "what the others use is not this version, whatever the mark says");
@@ -502,9 +502,9 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var privateThread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
         var elsewhere = await f.SeedMessageAsync(privateThread, w.MemberA, "Private: the spare key is in the blue pot.");
         var citesElsewhere = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [elsewhere], thread: thread);
-        // A seeded agent's own skill with a cited line (no write path makes one): there is no room to be in, so nobody reads the line.
-        var agents = await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-steps", "1. Ship.");
-        var agentsCites = await f.SeedChangeAsync(agents.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [said], thread: thread);
+        // A seeded library skill with a cited line (no write path makes one): there is no room to be in, so nobody reads the line.
+        var libSkill = await f.SeedLibrarySkillAsync(w.Org, "shared-steps", "1. Ship.", sharedAgents: [Agent]);
+        var libCites = await f.SeedChangeAsync(libSkill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [said], thread: thread);
         await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Admin);
@@ -517,19 +517,23 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         Line(writer, cites.Id).ShouldBe("No: backups always go in backups/", "the first line of the cited message, for someone in the room");
         Line(writer, notCounted.Id).ShouldBeNull();
         Line(writer, citesElsewhere.Id).ShouldBeNull("a message of another chat");
-        Line(writer, agentsCites.Id).ShouldBeNull("an agent's own skill has no room, so its change shows no line");
         writer.GetRawText().ShouldNotContain("blue pot");
 
         // A member who joined after the review: in the room now.
         var joined = await ChangesAsync(w.MemberB);
         Line(joined, cites.Id).ShouldBe("No: backups always go in backups/", "control: a message of the room they are in now");
 
-        // An admin outside the room may see the agent's own skill, and reads no word of the message.
-        var admin = await ChangesAsync(w.Admin);
-        Line(admin, agentsCites.Id).ShouldBeNull();
-        admin.GetRawText().ShouldNotContain("backups");
+        // Neither member nor admin outside the room reads any cited line on the library skill's page.
+        foreach (var viewer in new[] { w.MemberA, w.Admin })
+        {
+            var libPage = await OkAsync(viewer, $"/api/skills/{libSkill.Id}");
+            var libHistory = libPage.GetProperty("history");
+            libHistory.EnumerateArray().Single(h => h.GetProperty("changeId").GetGuid() == libCites.Id)
+                .GetProperty("citedLine").ValueKind.ShouldBe(JsonValueKind.Null, "a library skill has no room, so its change shows no line");
+            libPage.GetRawText().ShouldNotContain("backups");
+        }
 
-        // The page's history follows the same rule.
+        // The room skill's page history follows the same rule.
         var history = (await OkAsync(w.MemberB, $"/api/skills/{skill.Id}")).GetProperty("history");
         history.EnumerateArray().Single(h => h.GetProperty("changeId").GetGuid() == cites.Id).GetProperty("citedLine").GetString()
             .ShouldBe("No: backups always go in backups/");
@@ -655,5 +659,85 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
             changes.GetRawText().ShouldNotContain(id.ToString(), Case.Insensitive, "the cited messages' ids stay in the store");
             changes.GetRawText().ShouldNotContain(id.ToString("N"), Case.Insensitive);
         }
+    }
+
+    // ---- Phase 1 & 2: MatchesWiderCopy, assigned org skills in List, and GET /api/skills/shared ----
+
+    [Fact]
+    public async Task matches_wider_copy_checks_actual_snapshot_even_when_shared_version_is_stale()
+    {
+        var w = await f.SkillWorldAsync();
+        var roomSkill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "sync-check", "1. Same.", "Same desc", privateTo: w.MemberA);
+        var libSkill = await f.SeedLibrarySkillAsync(w.Org, "sync-check", "1. Different.", "Same desc", sharedAgents: [Agent]);
+
+        // Initially different -> matchesWiderCopy is false.
+        var list1 = await ListAsync(w.MemberA);
+        var roomRow1 = list1.GetProperty("skills").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == roomSkill.Id);
+        roomRow1.GetProperty("matchesWiderCopy").GetBoolean().ShouldBeFalse();
+
+        // Edit room skill to match agent skill's body (SharedVersion is still null, i.e. stale) -> matchesWiderCopy becomes true.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { version = 1, body = "1. Different." }).ToUrl($"/api/skills/{roomSkill.Id}");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var list2 = await ListAsync(w.MemberA);
+        var roomRow2 = list2.GetProperty("skills").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == roomSkill.Id);
+        roomRow2.GetProperty("matchesWiderCopy").GetBoolean().ShouldBeTrue();
+
+        var page = await OkAsync(w.MemberA, $"/api/skills/{roomSkill.Id}");
+        page.GetProperty("row").GetProperty("matchesWiderCopy").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task agent_list_includes_assigned_org_skills_and_shared_list_returns_org_skills()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.CreateAgentAsync(w.Admin, SkillWorld.OtherAgent, provider: "echo", displayName: "Other");
+
+        var assignedImport = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: assigned-org\ndescription: Assigned\n---\n\n1. Do it.",
+                allAgents = false,
+                sharedAgents = new[] { Agent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+        using var assignedDoc = JsonDocument.Parse(await assignedImport.ReadAsTextAsync());
+        var assignedId = assignedDoc.RootElement.GetProperty("skillId").GetGuid();
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: other-only-org\ndescription: Other only\n---\n\n1. Other.",
+                allAgents = false,
+                sharedAgents = new[] { SkillWorld.OtherAgent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var agentList = await ListAsync(w.MemberA);
+        var agentRows = agentList.GetProperty("skills");
+        Names(agentRows).ShouldBe(["assigned-org"]);
+        var row = Row(agentRows, "assigned-org");
+        row.GetProperty("id").GetGuid().ShouldBe(assignedId);
+        row.GetProperty("reach").GetString().ShouldBe("library");
+        row.GetProperty("allAgents").GetBoolean().ShouldBeFalse();
+        row.GetProperty("sharedAgents").EnumerateArray().Select(e => e.GetString()).ShouldBe([Agent]);
+        row.GetProperty("sharingRevision").GetInt32().ShouldBe(0);
+        row.GetProperty("canManageSharing").GetBoolean().ShouldBeFalse();
+
+        // Admin sees both in GET /api/skills/shared with canManageSharing = true.
+        var sharedForAdmin = await OkAsync(w.Admin, "/api/skills/shared");
+        var sharedRows = sharedForAdmin.GetProperty("skills");
+        Names(sharedRows).ShouldBe(["assigned-org", "other-only-org"]);
+        Row(sharedRows, "assigned-org").GetProperty("canManageSharing").GetBoolean().ShouldBeTrue();
     }
 }

@@ -6,12 +6,30 @@ using Meshstead.Web.Chat;
 namespace Meshstead.Web.Skills;
 
 /// <summary>
-/// One skill as a list row: where it can be used (<see cref="Reach"/> is <c>room</c> or <c>agent</c>; a shared room's name, or
-/// <see cref="Private"/>), what the reader may do with it, and the version last shared while the agent's own skill of its name is live
+/// One skill as a list row: where it can be used (<see cref="Reach"/> is <c>room</c> or <c>library</c>; a shared room's name,
+/// or <see cref="Private"/>), what the reader may do with it, and the version last shared while the library skill of its name is live
 /// (else null).
 /// </summary>
-public sealed record SkillRow(Guid Id, string Name, string Description, string Reach, Guid? RoomId, string? RoomName, bool Private, bool Imported,
-    int Version, DateTimeOffset LastChangeAt, bool CanShare, bool CanDelete, bool CanEdit, int? SharedVersion);
+public sealed record SkillRow(
+    Guid Id,
+    string Name,
+    string Description,
+    string Reach,
+    Guid? RoomId,
+    string? RoomName,
+    bool Private,
+    bool Imported,
+    int Version,
+    DateTimeOffset LastChangeAt,
+    bool CanShare,
+    bool CanDelete,
+    bool CanEdit,
+    int? SharedVersion,
+    bool AllAgents,
+    IReadOnlyList<string> SharedAgents,
+    int SharingRevision,
+    bool MatchesWiderCopy,
+    bool CanManageSharing);
 
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
@@ -64,12 +82,30 @@ internal static class SkillViews
     public static SkillRow Row(ListedSkill listed, Person caller)
     {
         var (skill, room) = (listed.Skill, listed.Room);
-        var inRoom = SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room;
-        return new SkillRow(skill.Id, skill.Name, skill.Description, inRoom ? "room" : "agent", inRoom ? reach.Room : null,
-            room is { Kind: Meshstead.Rooms.RoomKind.Shared } ? room.Name : null, room is { Kind: Meshstead.Rooms.RoomKind.Private }, skill.Imported,
-            skill.Version, skill.UpdatedAt, SkillAuthority.MayShare(skill, room, caller), SkillAuthority.MayErase(skill, room, caller),
+        var reachKind = SkillReach.TryParse(skill.Reach, out var reach) ? reach.Kind : SkillReachKind.Library;
+        var isRoom = reachKind == SkillReachKind.Room;
+        var isLibrary = reachKind == SkillReachKind.Library;
+        var reachText = isRoom ? "room" : "library";
+        return new SkillRow(
+            skill.Id,
+            skill.Name,
+            skill.Description,
+            reachText,
+            isRoom ? reach.Room : null,
+            room is { Kind: Meshstead.Rooms.RoomKind.Shared } ? room.Name : null,
+            room is { Kind: Meshstead.Rooms.RoomKind.Private },
+            skill.Imported,
+            skill.Version,
+            skill.UpdatedAt,
+            SkillAuthority.MayShare(skill, room, caller),
+            SkillAuthority.MayErase(skill, room, caller),
             SkillAuthority.MayEdit(skill, room, caller),
-            listed.SharedVersion);
+            listed.SharedVersion,
+            isLibrary && skill.AllAgents,
+            listed.VisibleSharedAgents ?? (isLibrary && !skill.AllAgents ? skill.SharedAgents : []),
+            isLibrary ? skill.SharingRevision : 0,
+            listed.MatchesWiderCopy,
+            SkillAuthority.MayManageSharing(skill, caller));
     }
 
     public static SkillPage Page(ShownSkill shown, AuthorNames names, Person caller) => new(
@@ -85,9 +121,9 @@ internal static class SkillViews
         c.Change.Number, c.Change.UndoneAt is not null, MayUndo(c, caller), c.Change.Evidence, c.CitedLine,
         c.ReplacedCorrection);
 
-    // An agent's own skill that was removed is brought back by sharing again, never by Undo (SkillStore.Undo).
+    // A library skill that was removed is brought back by sharing again, never by Undo (SkillStore.Undo).
     private static bool MayUndo(SeenChange c, Person caller) =>
-        !(c.Change.Kind == SkillChangeKind.Deleted && c.Skill.Reach == SkillReach.Agent.ToString())
+        !(c.Change.Kind == SkillChangeKind.Deleted && c.Skill.Reach == SkillReach.Library.ToString())
         && SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller);
 
     /// <summary>The changes from <paramref name="since"/> on; the unread count is the whole digest's.</summary>

@@ -3,11 +3,12 @@ using Meshstead.Rooms;
 namespace Meshstead.Skills;
 
 /// <summary>
-/// One skill a person may see (<see cref="SkillReach.Visible"/>), with its room (null for the agent's own) and the version last shared
-/// with every conversation, while the agent's own skill of its name is live and the person may see it (else null: a share that was
+/// One skill a person may see (<see cref="SkillReach.Visible"/>), with its room (null for the shared library) and the version last shared
+/// with the library, while the library skill of its name is live and the person may see it (else null: a share that was
 /// undone leaves the source's mark behind, Ruling 33).
 /// </summary>
-public sealed record ListedSkill(Skill Skill, Room? Room, int? SharedVersion);
+public sealed record ListedSkill(Skill Skill, Room? Room, int? SharedVersion, bool MatchesWiderCopy = false,
+    IReadOnlyList<string>? VisibleSharedAgents = null);
 
 /// <summary>
 /// What a person may see of one agent's skills: the skills, by name; for an admin, how many live skills of the agent sit in rooms of the
