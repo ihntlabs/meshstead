@@ -217,9 +217,40 @@ watch(
   },
 )
 
+let longPressTimer: ReturnType<typeof setTimeout> | null = null
+let longPressStart: { x: number; y: number } | null = null
+
+function clearLongPress() {
+  if (longPressTimer !== null) {
+    clearTimeout(longPressTimer)
+    longPressTimer = null
+  }
+  longPressStart = null
+}
+
+function onBubblePointerDown(e: PointerEvent) {
+  if (e.pointerType !== 'touch' || !props.canReact || editing.value) return
+  clearLongPress()
+  longPressStart = { x: e.clientX, y: e.clientY }
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null
+    longPressStart = null
+    reactionPickerOpen.value = false
+    reactionMenuOpen.value = true
+  }, 450)
+}
+
+function onBubblePointerMove(e: PointerEvent) {
+  if (!longPressStart) return
+  if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10) {
+    clearLongPress()
+  }
+}
+
 onBeforeUnmount(() => {
   unmounted = true
   stopPlayback()
+  clearLongPress()
   if (typeof document !== 'undefined') {
     document.removeEventListener('pointerdown', onDocPointerDown)
     document.removeEventListener('keydown', onDocKeyDown)
@@ -320,6 +351,10 @@ onBeforeUnmount(() => {
         data-jumbo-emoji
         class="px-1 py-0.5 text-4xl leading-snug tracking-wide"
         :title="grouped ? when : undefined"
+        @pointerdown="onBubblePointerDown"
+        @pointermove="onBubblePointerMove"
+        @pointerup="clearLongPress"
+        @pointercancel="clearLongPress"
       >
         {{ message.text.trim() }}
       </div>
@@ -334,6 +369,10 @@ onBeforeUnmount(() => {
         )"
         :title="grouped ? when : undefined"
         @click="onProseClick"
+        @pointerdown="onBubblePointerDown"
+        @pointermove="onBubblePointerMove"
+        @pointerup="clearLongPress"
+        @pointercancel="clearLongPress"
         v-html="html"
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
@@ -343,13 +382,14 @@ onBeforeUnmount(() => {
         :reactions="message.reactions"
         :my-person-id="myPersonId"
         :can-react="canReact"
+        :mine="mine"
         @toggle="(emoji) => emit('toggleReaction', message.messageId, emoji)"
         @open-picker="openReactionPicker"
       />
       <div
         v-if="!editing && (canReact || canEdit || canDelete || canShare || canListen)"
         ref="reactionContainerEl"
-        :class="cn('relative flex items-center gap-1 px-1 transition-opacity', (confirmingDelete || ttsPlaying || ttsLoading || reactionMenuOpen || reactionPickerOpen) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')"
+        :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || reactionMenuOpen || reactionPickerOpen) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
       >
         <Button
           v-if="canReact && !confirmingDelete"
@@ -357,7 +397,7 @@ onBeforeUnmount(() => {
           variant="ghost"
           size="sm"
           data-react-button
-          class="h-6 px-2 text-xs text-muted-foreground"
+          class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground"
           aria-label="Add reaction"
           :aria-expanded="reactionMenuOpen || reactionPickerOpen"
           @click="toggleReactionMenu"
@@ -368,7 +408,7 @@ onBeforeUnmount(() => {
         <div
           v-if="reactionMenuOpen && canReact"
           data-quick-react-bar
-          class="absolute bottom-full left-0 z-20 mb-1 flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          :class="cn('absolute bottom-full z-20 mb-1 flex max-w-[calc(100vw-2rem)] items-center gap-0.5 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg', mine ? 'right-0' : 'left-0')"
           role="toolbar"
           aria-label="Quick reactions"
         >
@@ -376,7 +416,7 @@ onBeforeUnmount(() => {
             v-for="emoji in QUICK_REACT_EMOJIS"
             :key="emoji"
             type="button"
-            class="grid size-7 place-items-center rounded-lg text-base leading-none hover:bg-accent"
+            class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-base pointer-coarse:text-xl leading-none hover:bg-accent"
             :aria-label="`React with ${emoji}`"
             @click="selectReaction(emoji)"
           >
@@ -385,7 +425,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             data-open-reaction-picker
-            class="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
             aria-label="More emojis"
             title="More emojis"
             @click="openReactionPicker"
@@ -393,17 +433,23 @@ onBeforeUnmount(() => {
             <Plus class="size-3.5" />
           </button>
         </div>
+        <div
+          v-if="reactionPickerOpen && canReact"
+          class="fixed inset-0 z-40 bg-black/40 sm:hidden"
+          aria-hidden="true"
+          @click="reactionPickerOpen = false"
+        />
         <EmojiPicker
           v-if="reactionPickerOpen && canReact"
-          class="absolute bottom-full left-0 z-20 mb-1"
+          :class="cn('fixed inset-x-2 bottom-2 z-50 mx-auto max-w-md sm:absolute sm:inset-auto sm:bottom-full sm:mb-1 sm:w-80', mine ? 'sm:right-0' : 'sm:left-0')"
           @select="selectReaction"
           @close="reactionPickerOpen = false"
         />
-        <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground" @click="startEdit">
+        <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground" @click="startEdit">
           <Pencil class="size-3" />
           Edit
         </Button>
-        <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 px-2 text-xs text-muted-foreground hover:text-destructive" @click="confirmingDelete = true">
+        <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground hover:text-destructive" @click="confirmingDelete = true">
           <Trash2 class="size-3" />
           Delete
         </Button>

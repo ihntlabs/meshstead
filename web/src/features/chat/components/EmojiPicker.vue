@@ -83,7 +83,9 @@ onMounted(async () => {
       loading.value = false
     })
   await nextTick()
-  pickerEl.value?.querySelector('input')?.focus()
+  if (typeof window === 'undefined' || !window.matchMedia || window.matchMedia('(pointer: fine)').matches) {
+    pickerEl.value?.querySelector('input')?.focus()
+  }
 })
 </script>
 
@@ -91,7 +93,7 @@ onMounted(async () => {
   <div
     ref="pickerEl"
     data-emoji-picker
-    class="w-72 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg sm:w-80"
+    class="w-full rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-lg sm:w-80"
     role="dialog"
     aria-label="Emoji picker"
     @keydown.escape.stop="emit('close')"
@@ -149,7 +151,7 @@ onMounted(async () => {
           v-for="item in displayedEmojis"
           :key="item.unicode"
           type="button"
-          class="grid aspect-square place-items-center rounded-md text-xl leading-none hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="grid aspect-square place-items-center rounded-md text-xl pointer-coarse:text-2xl leading-none hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           :title="item.label"
           :aria-label="item.label"
           @click="selectEmoji(item.unicode)"

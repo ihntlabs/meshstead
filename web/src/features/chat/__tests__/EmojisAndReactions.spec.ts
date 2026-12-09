@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { useSession } from '@/features/auth/store'
 import { prepareSpokenText } from '@/features/voice/spokenText'
 import { renderMarkdown } from '@/shared/lib/markdown'
@@ -227,5 +228,60 @@ describe('Emojis and Message Reactions', () => {
     expect(chat.messages[0]?.reactions).toEqual([
       { emoji: '🔥', reactors: [{ kind: 'Agent', id: 'a1', name: 'Bob' }] },
     ])
+  })
+
+  it('MessageView keeps action row visible on touch, right-aligns mine quick-react bar, and opens on long-press', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MessageView, {
+        props: {
+          message: {
+            messageId: 'm-touch',
+            threadId: 't1',
+            authorKind: 'Person',
+            authorId: 'p1',
+            authorName: 'Jeff',
+            text: 'Mobile test message',
+            at: '2026-12-09T07:00:00Z',
+            turnId: null,
+          },
+          mine: true,
+          canReact: true,
+          myPersonId: 'p1',
+        },
+      })
+
+      const reactBtn = wrapper.find('[data-react-button]')
+      expect(reactBtn.exists()).toBe(true)
+      expect(reactBtn.element.parentElement?.className).toContain('pointer-coarse:opacity-100')
+
+      // Touch move >10px cancels long-press
+      const dispatchTouch = (el: Element, type: string, x: number, y: number) => {
+        const ev = new Event(type, { bubbles: true })
+        Object.defineProperties(ev, {
+          pointerType: { value: 'touch' },
+          clientX: { value: x },
+          clientY: { value: y },
+        })
+        el.dispatchEvent(ev)
+      }
+      const bubble = wrapper.find('.message-prose').element
+      dispatchTouch(bubble, 'pointerdown', 10, 10)
+      dispatchTouch(bubble, 'pointermove', 30, 10)
+      vi.advanceTimersByTime(500)
+      await nextTick()
+      expect(wrapper.find('[data-quick-react-bar]').exists()).toBe(false)
+
+      // Hold >=450ms opens quick-react bar anchored to right-0 for mine: true
+      dispatchTouch(bubble, 'pointerdown', 10, 10)
+      vi.advanceTimersByTime(460)
+      await nextTick()
+      const quickBar = wrapper.find('[data-quick-react-bar]')
+      expect(quickBar.exists()).toBe(true)
+      expect(quickBar.classes()).toContain('right-0')
+      expect(quickBar.classes()).not.toContain('left-0')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
