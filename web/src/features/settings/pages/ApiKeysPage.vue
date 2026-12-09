@@ -2,7 +2,7 @@
 import { Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useClipboard } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { api, ApiError } from '@/shared/api/client'
@@ -10,6 +10,7 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -64,9 +65,12 @@ const create = useMutation({
   },
 })
 
+const confirmingRevokeKey = shallowRef<{ id: string; name: string } | null>(null)
+
 const revoke = useMutation({
   mutationFn: (id: string) => revokeApiKey(id),
   onSuccess: async (_res, id) => {
+    confirmingRevokeKey.value = null
     if (createdKey.value?.id === id) createdKey.value = null
     toast.success('API key revoked.')
     await queryClient.invalidateQueries({ queryKey: keys.apiKeys.root() })
@@ -239,7 +243,8 @@ function formatDate(iso: string | null) {
               size="sm"
               class="text-destructive hover:text-destructive"
               :disabled="revoke.isPending.value"
-              @click="revoke.mutate(k.id)"
+              data-revoke-api-key
+              @click="confirmingRevokeKey = { id: k.id, name: k.name }"
             >
               <Trash2 class="mr-1.5 size-4" />
               Revoke
@@ -248,5 +253,17 @@ function formatDate(iso: string | null) {
         </ul>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      :open="confirmingRevokeKey !== null"
+      :title="`Revoke ${confirmingRevokeKey?.name ?? 'API key'}?`"
+      description="Any integrations or scripts using this key will immediately lose access."
+      confirm-label="Revoke key"
+      confirming-label="Revoking…"
+      confirm-test-id="confirm-revoke-api-key"
+      :busy="revoke.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRevokeKey = null }"
+      @confirm="confirmingRevokeKey && revoke.mutate(confirmingRevokeKey.id)"
+    />
   </div>
 </template>

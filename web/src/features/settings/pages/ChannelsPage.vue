@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { MessageSquare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listAgents } from '@/features/admin/api'
@@ -10,6 +10,7 @@ import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { createChannelLinkCode, listMyChannels, sendChannelTest, setChannelDefaultAgent, setChannelDelivery, unlinkChannel, type LinkCodeView } from '../channelsApi'
 import ChannelLinkCard from '../components/ChannelLinkCard.vue'
@@ -147,6 +148,8 @@ const channelTestMutation = useMutation({
   },
 })
 
+const confirmingUnlinkChannel = shallowRef<string | null>(null)
+
 const unlinkMutation = useMutation({
   mutationFn: async (channelId: string) => {
     channelError.value = null
@@ -154,9 +157,14 @@ const unlinkMutation = useMutation({
     linkCodes[channelId] = null
     toast.success(`${labelFor(channelId)} account unlinked.`)
   },
-  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
+  onSuccess: () => {
+    confirmingUnlinkChannel.value = null
+    return queryClient.invalidateQueries({ queryKey: keys.channels.root() })
+  },
   onError: (e) => {
-    channelError.value = e instanceof ApiError ? e.message : 'Could not unlink channel.'
+    const message = e instanceof ApiError ? e.message : 'Could not unlink channel.'
+    channelError.value = message
+    toast.error(message)
   },
 })
 
@@ -195,7 +203,7 @@ const channelBusy = computed(
         @toggle-delivery="(id, enabled) => deliveryToggleMutation.mutate({ channelId: id, enabled })"
         @change-default-agent="(id, agentId) => defaultAgentMutation.mutate({ channelId: id, agentId })"
         @send-test="(id) => channelTestMutation.mutate(id)"
-        @unlink="(id) => unlinkMutation.mutate(id)"
+        @unlink="(id) => { confirmingUnlinkChannel = id }"
       />
 
       <section v-else-if="selectedChannel" class="flex flex-col gap-3" :data-channel-panel="selectedChannel.channelId">
@@ -226,5 +234,17 @@ const channelBusy = computed(
         </Card>
       </section>
     </ChannelRailLayout>
+
+    <ConfirmDialog
+      :open="confirmingUnlinkChannel !== null"
+      :title="`Unlink ${confirmingUnlinkChannel ? labelFor(confirmingUnlinkChannel) : 'channel'}?`"
+      description="Agents will stop receiving or sending messages on this channel until you link an account again."
+      confirm-label="Unlink channel"
+      confirming-label="Unlinking…"
+      confirm-test-id="confirm-unlink-channel"
+      :busy="unlinkMutation.isPending.value"
+      @update:open="(open) => { if (!open) confirmingUnlinkChannel = null }"
+      @confirm="confirmingUnlinkChannel && unlinkMutation.mutate(confirmingUnlinkChannel)"
+    />
   </AdminPage>
 </template>

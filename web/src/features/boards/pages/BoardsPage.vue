@@ -2,9 +2,12 @@
 import { Kanban, Plus, Search, Settings, Trash2 } from '@lucide/vue'
 import { computed, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
+import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -59,6 +62,7 @@ const createCardOpen = shallowRef(false)
 const boardSettingsOpen = shallowRef(false)
 const createCardColumn = shallowRef<CardColumn>('Backlog')
 const selectedCardId = shallowRef<string | null>(null)
+const confirmingArchiveBoard = shallowRef<{ id: string; name: string } | null>(null)
 
 const selectedCard = computed<WorkCard | null>(() => {
   if (!selectedCardId.value) return null
@@ -76,21 +80,35 @@ function openCreateCard(column: CardColumn) {
 }
 
 async function handleCreateBoard(payload: CreateBoardInput) {
-  const { board } = await createBoardMutation.mutateAsync(payload)
-  createBoardOpen.value = false
-  await router.replace(`/boards/${board.id}`)
+  try {
+    const { board } = await createBoardMutation.mutateAsync(payload)
+    createBoardOpen.value = false
+    await router.replace(`/boards/${board.id}`)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not create board.')
+  }
 }
 
-async function handleArchiveBoard() {
-  if (!activeBoard.value) return
-  await archiveBoardMutation.mutateAsync(activeBoard.value.id)
-  await router.replace('/boards')
+async function confirmArchiveBoard() {
+  if (!confirmingArchiveBoard.value) return
+  try {
+    await archiveBoardMutation.mutateAsync(confirmingArchiveBoard.value.id)
+    confirmingArchiveBoard.value = null
+    toast.success('Board archived.')
+    await router.replace('/boards')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not archive board.')
+  }
 }
 
 async function handleCreateCard(payload: CreateCardInput) {
   if (!selectedBoardId.value) return
-  await createCardMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
-  createCardOpen.value = false
+  try {
+    await createCardMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
+    createCardOpen.value = false
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not create card.')
+  }
 }
 
 function handleDropCard(cardId: string, column: CardColumn) {
@@ -102,8 +120,23 @@ function handleDropCard(cardId: string, column: CardColumn) {
 
 async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
   if (!selectedBoardId.value) return
-  await updateBoardSettingsMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
-  boardSettingsOpen.value = false
+  try {
+    await updateBoardSettingsMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
+    boardSettingsOpen.value = false
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not update board settings.')
+  }
+}
+
+async function handleDeleteCard(cardId: string) {
+  if (!selectedBoardId.value) return
+  try {
+    await deleteCardMutation.mutateAsync({ boardId: selectedBoardId.value, cardId })
+    selectedCardId.value = null
+    toast.success('Card deleted.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not delete card.')
+  }
 }
 </script>
 
@@ -189,8 +222,9 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
               size="icon"
               class="size-9 text-muted-foreground hover:text-destructive"
               aria-label="Archive board"
+              data-archive-board
               :disabled="busy"
-              @click="handleArchiveBoard"
+              @click="activeBoard && (confirmingArchiveBoard = { id: activeBoard.id, name: activeBoard.name })"
             >
               <Trash2 class="size-4" />
             </Button>
@@ -263,7 +297,7 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
         @assign="(cardId, input) => selectedBoardId && assignCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
         @comment="(cardId, body, notifyAssignee) => selectedBoardId && commentCardMutation.mutate({ boardId: selectedBoardId, cardId, body, notifyAssignee })"
         @dispatch="(cardId) => selectedBoardId && dispatchCardMutation.mutate({ boardId: selectedBoardId, cardId })"
-        @delete="async (cardId) => { if (selectedBoardId) { await deleteCardMutation.mutateAsync({ boardId: selectedBoardId, cardId }); selectedCardId = null } }"
+        @delete="handleDeleteCard"
       />
 
       <BoardSettingsDialog
@@ -273,6 +307,18 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
         :shared-rooms="sharedRooms"
         :busy="busy"
         @submit="handleSaveSettings"
+      />
+
+      <ConfirmDialog
+        :open="confirmingArchiveBoard !== null"
+        :title="`Archive ${confirmingArchiveBoard?.name ?? 'board'}?`"
+        description="This archives the board and hides it from active work boards."
+        confirm-label="Archive board"
+        confirming-label="Archiving…"
+        confirm-test-id="confirm-archive-board"
+        :busy="archiveBoardMutation.isPending.value"
+        @update:open="(open) => { if (!open) confirmingArchiveBoard = null }"
+        @confirm="confirmArchiveBoard"
       />
     </div>
   </AppShell>

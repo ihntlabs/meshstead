@@ -117,6 +117,11 @@ describe('ChannelsPage', () => {
 
     await linkedPage.wrapper.get('[data-telegram-unlink]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).not.toContain('DELETE /api/me/channels/telegram')
+    const confirmTelegram = document.body.querySelector('[data-testid="confirm-unlink-channel"]') as HTMLButtonElement
+    expect(confirmTelegram).toBeTruthy()
+    confirmTelegram.click()
+    for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/telegram')
   })
 
@@ -240,6 +245,11 @@ describe('ChannelsPage', () => {
 
     await linkedPage.wrapper.get('[data-discord-unlink]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).not.toContain('DELETE /api/me/channels/discord')
+    const confirmDiscord = document.body.querySelector('[data-testid="confirm-unlink-channel"]') as HTMLButtonElement
+    expect(confirmDiscord).toBeTruthy()
+    confirmDiscord.click()
+    for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/discord')
   })
 
@@ -306,6 +316,11 @@ describe('ChannelsPage', () => {
     expect(linkedPage.calls).toContain('POST /api/me/channels/slack/test')
 
     await linkedPage.wrapper.get('[data-slack-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).not.toContain('DELETE /api/me/channels/slack')
+    const confirmSlack = document.body.querySelector('[data-testid="confirm-unlink-channel"]') as HTMLButtonElement
+    expect(confirmSlack).toBeTruthy()
+    confirmSlack.click()
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/slack')
   })

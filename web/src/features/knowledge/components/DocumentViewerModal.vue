@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
@@ -28,11 +29,15 @@ const editing = ref(false)
 const pathInput = ref('')
 const titleInput = ref('')
 const contentInput = ref('')
+const confirmingDeleteDoc = shallowRef(false)
 
 watch(
   () => [props.open, props.document, props.isNew] as const,
   ([open, doc, isNew]) => {
-    if (!open) return
+    if (!open) {
+      confirmingDeleteDoc.value = false
+      return
+    }
     if (isNew) {
       editing.value = true
       pathInput.value = ''
@@ -158,7 +163,7 @@ function submit() {
       </form>
 
       <DialogFooter v-if="!isNew && document && !editing && canManage" class="justify-between sm:justify-between">
-        <Button type="button" variant="destructive" size="sm" @click="emit('delete', document.path)">
+        <Button type="button" variant="destructive" size="sm" data-delete-document @click="confirmingDeleteDoc = true">
           Delete
         </Button>
         <div class="flex gap-2">
@@ -166,6 +171,19 @@ function submit() {
           <Button type="button" @click="editing = true">Edit</Button>
         </div>
       </DialogFooter>
+
+      <ConfirmDialog
+        v-if="document"
+        :open="confirmingDeleteDoc"
+        :title="`Delete ${document.title || document.path}?`"
+        description="This permanently deletes the document from the knowledge collection."
+        confirm-label="Delete document"
+        confirming-label="Deleting…"
+        confirm-test-id="confirm-delete-document"
+        :busy="saving"
+        @update:open="(open) => { if (!open) confirmingDeleteDoc = false }"
+        @confirm="emit('delete', document.path)"
+      />
     </DialogContent>
   </Dialog>
 </template>

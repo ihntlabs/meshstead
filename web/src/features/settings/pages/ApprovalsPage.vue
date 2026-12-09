@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ShieldCheck } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed } from 'vue'
+import { computed, shallowRef } from 'vue'
+import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { listStandingApprovals, revokeStandingApproval } from '../api'
 
@@ -15,10 +17,19 @@ const queryClient = useQueryClient()
 const rules = useQuery({ queryKey: keys.standingApprovals.mine(), queryFn: listStandingApprovals })
 const data = computed(() => rules.data.value)
 
+const confirmingRevokeRule = shallowRef<{ id: string; label: string } | null>(null)
+
 // Stopping a rule changes what both this page and the admin list show, so the whole group is refetched.
 const stop = useMutation({
   mutationFn: revokeStandingApproval,
-  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.standingApprovals.root() }),
+  onSuccess: () => {
+    confirmingRevokeRule.value = null
+    toast.success('Standing approval revoked.')
+    return queryClient.invalidateQueries({ queryKey: keys.standingApprovals.root() })
+  },
+  onError: (e) => {
+    toast.error(e instanceof ApiError ? e.message : 'Could not revoke approval.')
+  },
 })
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
@@ -58,7 +69,7 @@ const error = computed(() => {
                 <p class="text-[0.9375rem] font-semibold text-foreground">{{ rule.label }}</p>
                 <p class="text-sm text-muted-foreground">{{ rule.tool }} · {{ rule.where }} · since {{ date(rule.createdAt) }}</p>
               </div>
-              <Button variant="outline" size="sm" class="min-h-9 shrink-0 pointer-coarse:min-h-11" data-revoke @click="stop.mutate(rule.id)">Revoke</Button>
+              <Button variant="outline" size="sm" class="min-h-9 shrink-0 pointer-coarse:min-h-11" data-revoke :disabled="stop.isPending.value" @click="confirmingRevokeRule = { id: rule.id, label: rule.label }">Revoke</Button>
             </li>
           </ul>
 
@@ -72,5 +83,17 @@ const error = computed(() => {
             </ul>
           </section>
         </template>
+
+    <ConfirmDialog
+      :open="confirmingRevokeRule !== null"
+      :title="`Revoke ${confirmingRevokeRule?.label ?? 'standing approval'}?`"
+      description="Agents will ask for your approval again before running this action."
+      confirm-label="Revoke approval"
+      confirming-label="Revoking…"
+      confirm-test-id="confirm-revoke-approval"
+      :busy="stop.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRevokeRule = null }"
+      @confirm="confirmingRevokeRule && stop.mutate(confirmingRevokeRule.id)"
+    />
   </AdminPage>
 </template>

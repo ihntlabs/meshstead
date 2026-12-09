@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/shared/ui/select'
@@ -201,9 +202,12 @@ const save = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The provider was not saved.'),
 })
+const confirmingRemoveProvider = shallowRef<string | null>(null)
+
 const remove = useMutation({
   mutationFn: (name: string) => deleteProvider(name),
   onSuccess: async () => {
+    confirmingRemoveProvider.value = null
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
     selectNew()
   },
@@ -229,7 +233,7 @@ function submit() {
 }
 
 function drop() {
-  remove.mutate(form.value.name)
+  confirmingRemoveProvider.value = form.value.name
 }
 </script>
 
@@ -347,5 +351,17 @@ function drop() {
         </form>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      :open="confirmingRemoveProvider !== null"
+      :title="`Remove ${confirmingRemoveProvider ?? 'provider'}?`"
+      description="Agents using this provider will no longer be able to send requests through it."
+      confirm-label="Remove provider"
+      confirming-label="Removing…"
+      confirm-test-id="confirm-remove-provider"
+      :busy="remove.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRemoveProvider = null }"
+      @confirm="confirmingRemoveProvider && remove.mutate(confirmingRemoveProvider)"
+    />
   </AdminPage>
 </template>

@@ -83,6 +83,7 @@ describe('Personal API keys tab', () => {
         plugins: [pinia, router, queryPlugin(testQueryClient())],
         stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },
       },
+      attachTo: document.body,
     })
     await vi.dynamicImportSettled()
     await flush()
@@ -112,8 +113,14 @@ describe('Personal API keys tab', () => {
     expect(revokeBtn).toBeDefined()
     await revokeBtn!.trigger('click')
     await flush()
+
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-revoke-api-key"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    await flush()
     await flush()
 
     expect(calls).toContain('DELETE /api/me/api-keys/key-1')
+    wrapper.unmount()
   })
 })
