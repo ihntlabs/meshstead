@@ -1007,4 +1007,115 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
         (await HeadAsync(source.Id)).SharedVersion.ShouldBe(1);
     }
+
+    // ---- Phase 2: agent -> org share, sharing updates, and admin-only org undo ----
+
+    [Fact]
+    public async Task agent_to_org_share_enforces_expected_target_version_and_keeps_source_live()
+    {
+        var w = await f.SkillWorldAsync();
+        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "org-playbook", "1. Initial.");
+
+        // Non-admin is forbidden; invalid target is 400; non-null expectedTargetVersion on missing org skill is 409.
+        (await SendAsync(w.MemberA, s => s.Post.Json(new { version = 1, target = "org", allAgents = true }).ToUrl($"/api/skills/{source.Id}/share")))
+            .Status.ShouldBe(403);
+        (await SendAsync(w.Admin, s => s.Post.Json(new { version = 1, target = "invalid" }).ToUrl($"/api/skills/{source.Id}/share")))
+            .Status.ShouldBe(400);
+        (await SendAsync(w.Admin, s => s.Post.Json(new { version = 1, target = "org", expectedTargetVersion = 1, allAgents = true }).ToUrl($"/api/skills/{source.Id}/share")))
+            .Status.ShouldBe(409);
+
+        // First publish: expectedTargetVersion = null succeeds and keeps source agent skill intact.
+        var created = await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 1, target = "org", expectedTargetVersion = (int?)null, allAgents = false, sharedAgents = new[] { Agent } })
+                .ToUrl($"/api/skills/{source.Id}/share"));
+        created.Status.ShouldBe(200, created.Body);
+        var orgSkill = await HeadAsync(created.SkillId);
+        orgSkill.Reach.ShouldBe("org");
+        orgSkill.Agent.ShouldBe("");
+        orgSkill.Version.ShouldBe(1);
+        orgSkill.AllAgents.ShouldBeFalse();
+        orgSkill.SharedAgents.ShouldBe([Agent]);
+
+        var sourceNow = await HeadAsync(source.Id);
+        sourceNow.DeletedAt.ShouldBeNull("agent -> org share is non-destructive");
+        sourceNow.SharedVersion.ShouldBe(1);
+
+        // Edit source to v2, then test expectedTargetVersion conflict vs match.
+        (await EditAsync(w.Admin, source.Id, new { version = 1, body = "1. Updated." })).Status.ShouldBe(204);
+        (await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = (int?)null }).ToUrl($"/api/skills/{source.Id}/share")))
+            .Status.ShouldBe(409);
+        (await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = 2 }).ToUrl($"/api/skills/{source.Id}/share")))
+            .Status.ShouldBe(409);
+
+        var replaced = await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 2, target = "org", expectedTargetVersion = 1 }).ToUrl($"/api/skills/{source.Id}/share"));
+        replaced.Status.ShouldBe(200, replaced.Body);
+        replaced.SkillId.ShouldBe(orgSkill.Id);
+        (await HeadAsync(orgSkill.Id)).Version.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task update_skill_sharing_enforces_revision_concurrency_and_validates_org_agents()
+    {
+        var w = await f.SkillWorldAsync();
+        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "shared-ops", "1. Run.");
+        var share = await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 1, target = "org", allAgents = false, sharedAgents = new[] { Agent } })
+                .ToUrl($"/api/skills/{source.Id}/share"));
+        share.Status.ShouldBe(200);
+        var orgSkillId = share.SkillId;
+
+        var first = await SendAsync(w.Admin, s =>
+            s.Put.Json(new { sharingRevision = 0, allAgents = true, sharedAgents = Array.Empty<string>() })
+                .ToUrl($"/api/skills/{orgSkillId}/sharing"));
+        first.Status.ShouldBe(200, first.Body);
+        using (var doc = JsonDocument.Parse(first.Body))
+        {
+            doc.RootElement.GetProperty("sharingRevision").GetInt32().ShouldBe(1);
+            doc.RootElement.GetProperty("allAgents").GetBoolean().ShouldBeTrue();
+        }
+
+        // Stale revision -> 409
+        (await SendAsync(w.Admin, s =>
+            s.Put.Json(new { sharingRevision = 0, allAgents = false, sharedAgents = new[] { Agent } })
+                .ToUrl($"/api/skills/{orgSkillId}/sharing"))).Status.ShouldBe(409);
+
+        // Unknown agent -> 400
+        (await SendAsync(w.Admin, s =>
+            s.Put.Json(new { sharingRevision = 1, allAgents = false, sharedAgents = new[] { "unknown-agent" } })
+                .ToUrl($"/api/skills/{orgSkillId}/sharing"))).Status.ShouldBe(400);
+
+        // Valid revision -> 200 and increments revision again
+        var second = await SendAsync(w.Admin, s =>
+            s.Put.Json(new { sharingRevision = 1, allAgents = false, sharedAgents = new[] { Agent } })
+                .ToUrl($"/api/skills/{orgSkillId}/sharing"));
+        second.Status.ShouldBe(200, second.Body);
+        (await HeadAsync(orgSkillId)).SharingRevision.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task org_skill_undo_and_erase_are_admin_only()
+    {
+        var w = await f.SkillWorldAsync();
+        var source = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "org-undo", "1. V1.");
+        var share = await SendAsync(w.Admin, s =>
+            s.Post.Json(new { version = 1, target = "org", allAgents = true }).ToUrl($"/api/skills/{source.Id}/share"));
+        share.Status.ShouldBe(200);
+        var orgSkillId = share.SkillId;
+
+        (await EditAsync(w.Admin, orgSkillId, new { version = 1, body = "1. V2." })).Status.ShouldBe(204);
+        var v2 = (await VersionsAsync(orgSkillId)).Single(v => v.Number == 2);
+
+        // Non-admin can see the allAgents org skill, so they get 403 on Undo and Erase.
+        (await UndoAsync(w.MemberA, v2.Id)).Status.ShouldBe(403);
+        (await EraseAsync(w.MemberA, orgSkillId)).Status.ShouldBe(403);
+
+        (await UndoAsync(w.Admin, v2.Id)).Status.ShouldBe(204);
+        (await HeadAsync(orgSkillId)).Version.ShouldBe(3);
+
+        (await EraseAsync(w.Admin, orgSkillId)).Status.ShouldBe(204);
+        (await f.AllSkillsAsync()).Any(s => s.Id == orgSkillId).ShouldBeFalse();
+    }
 }

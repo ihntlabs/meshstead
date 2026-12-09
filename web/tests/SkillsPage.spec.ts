@@ -179,10 +179,11 @@ describe('the skills page', () => {
       'GET /api/skills/s1': { status: 200, body: detail({ sharedVersion: 3 }) },
       'GET /api/skills/s2': { status: 200, body: detail({ id: 's2', reach: 'agent', private: false }) },
     })
-    expect(document.querySelectorAll('[data-where]')[1]!.textContent).toContain('In all Jules threads')
+    expect(document.querySelectorAll('[data-where]')).toHaveLength(1)
+    expect(document.querySelector('[data-where]')!.textContent).toContain('In all Jules threads')
+    expect(document.querySelector('[data-extra-copies]')!.textContent).toContain('+ 1 thread copy')
     await click('[data-skill] button')
-    await click('[data-view-copy]')
-    expect(document.querySelector('[data-delete]')!.textContent).toContain('Delete the shared copy')
+    expect(document.querySelector('[data-delete]')!.textContent).toContain('Delete agent copy')
     await click('[data-delete]')
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Thread-specific copies are kept')
   })

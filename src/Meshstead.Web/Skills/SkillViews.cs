@@ -6,12 +6,31 @@ using Meshstead.Web.Chat;
 namespace Meshstead.Web.Skills;
 
 /// <summary>
-/// One skill as a list row: where it can be used (<see cref="Reach"/> is <c>room</c> or <c>agent</c>; a shared room's name, or
-/// <see cref="Private"/>), what the reader may do with it, and the version last shared while the agent's own skill of its name is live
+/// One skill as a list row: where it can be used (<see cref="Reach"/> is <c>room</c>, <c>agent</c>, or <c>org</c>; a shared room's name,
+/// or <see cref="Private"/>), what the reader may do with it, and the version last shared while the agent's own skill of its name is live
 /// (else null).
 /// </summary>
-public sealed record SkillRow(Guid Id, string Name, string Description, string Reach, Guid? RoomId, string? RoomName, bool Private, bool Imported,
-    int Version, DateTimeOffset LastChangeAt, bool CanShare, bool CanDelete, bool CanEdit, int? SharedVersion);
+public sealed record SkillRow(
+    Guid Id,
+    string Name,
+    string Description,
+    string Reach,
+    Guid? RoomId,
+    string? RoomName,
+    bool Private,
+    bool Imported,
+    int Version,
+    DateTimeOffset LastChangeAt,
+    bool CanShare,
+    bool CanDelete,
+    bool CanEdit,
+    int? SharedVersion,
+    bool AllAgents,
+    IReadOnlyList<string> SharedAgents,
+    int SharingRevision,
+    bool MatchesWiderCopy,
+    bool CanShareOrg,
+    bool CanManageSharing);
 
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
@@ -64,12 +83,36 @@ internal static class SkillViews
     public static SkillRow Row(ListedSkill listed, Person caller)
     {
         var (skill, room) = (listed.Skill, listed.Room);
-        var inRoom = SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room;
-        return new SkillRow(skill.Id, skill.Name, skill.Description, inRoom ? "room" : "agent", inRoom ? reach.Room : null,
-            room is { Kind: Meshstead.Rooms.RoomKind.Shared } ? room.Name : null, room is { Kind: Meshstead.Rooms.RoomKind.Private }, skill.Imported,
-            skill.Version, skill.UpdatedAt, SkillAuthority.MayShare(skill, room, caller), SkillAuthority.MayErase(skill, room, caller),
+        var reachKind = SkillReach.TryParse(skill.Reach, out var reach) ? reach.Kind : SkillReachKind.Agent;
+        var reachText = reachKind switch
+        {
+            SkillReachKind.Room => "room",
+            SkillReachKind.Org => "org",
+            _ => "agent",
+        };
+        var isRoom = reachKind == SkillReachKind.Room;
+        var isOrg = reachKind == SkillReachKind.Org;
+        return new SkillRow(
+            skill.Id,
+            skill.Name,
+            skill.Description,
+            reachText,
+            isRoom ? reach.Room : null,
+            room is { Kind: Meshstead.Rooms.RoomKind.Shared } ? room.Name : null,
+            room is { Kind: Meshstead.Rooms.RoomKind.Private },
+            skill.Imported,
+            skill.Version,
+            skill.UpdatedAt,
+            SkillAuthority.MayShare(skill, room, caller),
+            SkillAuthority.MayErase(skill, room, caller),
             SkillAuthority.MayEdit(skill, room, caller),
-            listed.SharedVersion);
+            listed.SharedVersion,
+            isOrg && skill.AllAgents,
+            isOrg && !skill.AllAgents ? skill.SharedAgents : [],
+            isOrg ? skill.SharingRevision : 0,
+            listed.MatchesWiderCopy,
+            SkillAuthority.MayShareToOrg(skill, caller),
+            SkillAuthority.MayManageSharing(skill, caller));
     }
 
     public static SkillPage Page(ShownSkill shown, AuthorNames names, Person caller) => new(

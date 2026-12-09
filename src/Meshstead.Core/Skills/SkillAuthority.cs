@@ -26,8 +26,24 @@ public static class SkillAuthority
     }
 
     /// <summary>
+    /// Sharing an agent's own skill to the shared org library: admin-only, and only from <c>agent</c> reach.
+    /// </summary>
+    public static bool MayShareToOrg(Skill skill, Person caller) =>
+        SameOrg(skill, caller)
+        && caller.Role == OrgRole.Admin
+        && KindOf(skill) == SkillReachKind.Agent;
+
+    /// <summary>
+    /// Managing agent assignments on a shared org skill: admin-only, and only on <c>org</c> reach.
+    /// </summary>
+    public static bool MayManageSharing(Skill skill, Person caller) =>
+        SameOrg(skill, caller)
+        && caller.Role == OrgRole.Admin
+        && KindOf(skill) == SkillReachKind.Org;
+
+    /// <summary>
     /// A room's skill: anyone in the room. The agent's own: an admin, or the person who caused <paramref name="change"/> (for a
-    /// Share, the person who shared it). <paramref name="change"/> must be a version of <paramref name="skill"/>.
+    /// Share, the person who shared it). Org-shared: strictly admin-only. <paramref name="change"/> must be a version of <paramref name="skill"/>.
     /// </summary>
     public static bool MayUndo(Skill skill, SkillVersion change, Room? room, Person caller)
     {
@@ -37,11 +53,12 @@ public static class SkillAuthority
         {
             SkillReachKind.Room => InItsRoom(skill, room, caller),
             SkillReachKind.Agent => caller.Role == OrgRole.Admin || change.Person == caller.Id,
+            SkillReachKind.Org => caller.Role == OrgRole.Admin,
             _ => false,
         };
     }
 
-    /// <summary>A room's skill: anyone in the room. The agent's own: an admin.</summary>
+    /// <summary>A room's skill: anyone in the room. The agent's own or org-shared: an admin.</summary>
     public static bool MayErase(Skill skill, Room? room, Person caller)
     {
         if (!SameOrg(skill, caller)) return false;
@@ -50,6 +67,7 @@ public static class SkillAuthority
         {
             SkillReachKind.Room => InItsRoom(skill, room, caller),
             SkillReachKind.Agent => caller.Role == OrgRole.Admin,
+            SkillReachKind.Org => caller.Role == OrgRole.Admin,
             _ => false,
         };
     }

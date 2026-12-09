@@ -239,4 +239,62 @@ public class SkillPackTests(MeshsteadFixture f) : IAsyncLifetime
         roomResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await roomResp.Content.ReadAsStringAsync()).ShouldContain("roomId must be a valid GUID.");
     }
+
+    [Fact]
+    public async Task shared_import_supports_json_and_multipart_for_admin_and_rejects_non_admin_and_bad_agents()
+    {
+        var org = await SetupAsync();
+
+        // Non-admin gets 403 even with invalid payload.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Member);
+            s.Post.Json(new { markdown = "", allAgents = true }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Unknown agent returns 400.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: org-pack\ndescription: Org pack\n---\n\n1. Step.",
+                allAgents = false,
+                sharedAgents = new[] { "missing-agent" },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Valid JSON org import -> 200.
+        var jsonImport = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: org-pack\ndescription: Org pack\n---\n\n1. Step.",
+                allAgents = false,
+                sharedAgents = new[] { org.Agent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+        using var doc = JsonDocument.Parse(await jsonImport.ReadAsTextAsync());
+        var skillId = doc.RootElement.GetProperty("skillId").GetGuid();
+        doc.RootElement.GetProperty("version").GetInt32().ShouldBe(1);
+
+        // Multipart .md re-import updates same org skill to v2 and toggles allAgents = true.
+        using var client = f.Host.Server.CreateClient();
+        using var form = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent("---\nname: org-pack\ndescription: Org pack v2\n---\n\n1. Step 2."u8.ToArray());
+        fileContent.Headers.ContentType = MediaTypeHeaderValue.Parse("text/markdown");
+        form.Add(fileContent, "file", "SKILL.md");
+        form.Add(new StringContent("true"), "allAgents");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/skills/shared/import") { Content = form };
+        req.Headers.Add(TestAuthHandler.HeaderName, org.Admin.ToString());
+        using var resp = await client.SendAsync(req);
+        resp.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var doc2 = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        doc2.RootElement.GetProperty("skillId").GetGuid().ShouldBe(skillId);
+        doc2.RootElement.GetProperty("version").GetInt32().ShouldBe(2);
+    }
 }

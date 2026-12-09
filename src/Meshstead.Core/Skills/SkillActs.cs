@@ -1,12 +1,13 @@
 using Marten;
 using Marten.Patching;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Skills;
 
 /// <summary>The act a gate is asked about. (Undo has its own gate: <see cref="SkillStore.ChangeTargetAsync"/>.)</summary>
-public enum SkillAct { Share, Erase, Edit }
+public enum SkillAct { Share, ShareToOrg, ManageSharing, Erase, Edit }
 
 /// <summary>What a gate decided about a person acting on a skill: a 404 (they may not see it), a 403 (they may see it and not act), or on.</summary>
 public enum SkillGate { Allowed, Forbidden, NotFound }
@@ -15,7 +16,8 @@ public enum SkillGate { Allowed, Forbidden, NotFound }
 /// What a gate read, for the act to go on with: the caller's skill, the change when it is an Undo, the skill's room (null for the
 /// agent's own) and the org as it is now. On a refusal every value is null (<see cref="None"/>): nothing beyond the gate's own reads.
 /// </summary>
-public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Room, OrgSnapshot? Org)
+public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Room, OrgSnapshot? Org,
+    IReadOnlyList<AgentDefinition>? Agents = null)
 {
     public static SkillActTarget None { get; } = new(null, null, null, null);
 }

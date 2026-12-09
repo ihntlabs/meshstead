@@ -794,8 +794,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     private const string SkillTable = "mt_doc_skill";
     private const string SkillVersionTable = "mt_doc_skillversion";
 
-    /// <summary>The org snapshot's commands: the org, its people, its rooms. Every skill gate that goes past the skill runs them.</summary>
-    private const int SnapshotCommands = 3;
+    /// <summary>The org snapshot's commands: the org, its people, its rooms, its groups. Every skill gate that goes past the skill runs them.</summary>
+    private const int SnapshotCommands = 4;
 
     private static SkillWrite SkillWrittenBy(SkillWorld w, Guid room, Guid person) =>
         new(SkillTestData.Use(w.Org, SkillWorld.Agent, room, person), SkillAuthor.Agent, new PersonId(person), new ThreadId(Guid.NewGuid()),
@@ -810,13 +810,13 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     // The loaders take the caller the caller middleware loaded (read here, outside the counted session, as the middleware reads it
     // before the loader runs), so what is counted is the loader's own reads alone.
 
-    private async Task<(ProblemDetails Result, SkillActTarget Target, SkillActReads Loaded, QueryCounter Reads)> ShareLoadAsync(Guid skill, Guid person)
+    private async Task<(ProblemDetails Result, SkillActTarget Target, SkillActReads Loaded, QueryCounter Reads)> ShareLoadAsync(Guid skill, Guid person, ShareSkill? cmd = null)
     {
         var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, target, loaded) = await ShareSkillEndpoint.LoadAsync(skill, caller, q, CancellationToken.None);
+        var (result, target, loaded) = await ShareSkillEndpoint.LoadAsync(skill, cmd ?? new ShareSkill(1), caller, q, CancellationToken.None);
         return (result, target, loaded, reads);
     }
 
@@ -887,6 +887,24 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the agent's own skill's are read");
         ownerReads.Commands.ShouldBe(1 + SnapshotCommands + 1 + 3,
             "the gate's reads, then the version, the agent's own skill and its version (no count: it exists)");
+    }
+
+    [Fact]
+    public async Task a_refused_share_to_org_is_read_nothing_beyond_the_skill_and_the_org()
+    {
+        var w = await f.SkillWorldAsync();
+        var agentSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "org-candidate", "1. Ship.");
+        const string orgKey = "org|org-candidate";
+
+        var (member, memberTarget, memberLoaded, memberReads) = await ShareLoadAsync(
+            agentSkill.Id, w.MemberA, new ShareSkill(1, Target: "org", AllAgents: true));
+
+        await ShouldRefuseAsync(member, 403, "a non-admin cannot share an agent skill to org");
+        memberTarget.ShouldBe(SkillActTarget.None);
+        memberLoaded.ShouldBe(SkillActReads.None);
+        memberReads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
+        memberReads.Touched(SkillVersionTable).ShouldBeFalse("a refused ShareToOrg must not read any version");
+        memberReads.Bound(orgKey).ShouldBeFalse("a refused ShareToOrg must not look up the org holder");
     }
 
     [Fact]

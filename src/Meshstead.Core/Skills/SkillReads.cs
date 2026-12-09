@@ -7,7 +7,7 @@ namespace Meshstead.Skills;
 /// with every conversation, while the agent's own skill of its name is live and the person may see it (else null: a share that was
 /// undone leaves the source's mark behind, Ruling 33).
 /// </summary>
-public sealed record ListedSkill(Skill Skill, Room? Room, int? SharedVersion);
+public sealed record ListedSkill(Skill Skill, Room? Room, int? SharedVersion, bool MatchesWiderCopy = false);
 
 /// <summary>
 /// What a person may see of one agent's skills: the skills, by name; for an admin, how many live skills of the agent sit in rooms of the

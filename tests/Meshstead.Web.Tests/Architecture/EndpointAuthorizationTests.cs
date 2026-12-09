@@ -269,6 +269,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/skills/{skillId}/share"] = Audience.Member,
         ["DELETE /api/skills/{skillId}"] = Audience.Member,
         ["PUT /api/skills/{skillId}"] = Audience.Member,
+        ["PUT /api/skills/{skillId}/sharing"] = Audience.Member,
         // What people read of skills: the fallback policy, and the loader answers only what the caller may see (SkillReach.Visible,
         // behind SkillStore's reads; an agent of another org, a hidden skill and a chat the caller is not in are a 404).
         ["GET /api/agents/{agentId}/skills"] = Audience.Member,
@@ -280,6 +281,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/skills/{skillId}/export"] = Audience.Member,
         ["GET /api/skills/{skillId}/versions/{number}"] = Audience.Member,
         ["POST /api/agents/{agentId}/skills/import"] = Audience.Member,
+        ["GET /api/skills/shared"] = Audience.Member,
+        ["POST /api/skills/shared/import"] = Audience.Member,
         ["GET /api/threads/{threadId}/skill-changes"] = Audience.Member,
 
         // CreateSharedRoomEndpoint: any person of the org; the people and agents named must be the caller's org's.

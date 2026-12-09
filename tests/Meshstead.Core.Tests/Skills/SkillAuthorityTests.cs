@@ -194,4 +194,41 @@ public class SkillAuthorityTests
         SkillAuthority.MayUndo(own, ChangeBy(own, Member), null, AdminPerson).ShouldBeTrue("the control: the agent's own skill, its own change");
         SkillAuthority.MayUndo(own, someOtherSkillsChange, null, AdminPerson).ShouldBeFalse("the agent's own skill");
     }
+
+    [Fact]
+    public void org_sharing_and_mutations_are_strictly_admin_only()
+    {
+        var roomSkill = InRoom(Shared);
+        var own = Own();
+        var orgSkill = OrgSkill(allAgents: true);
+        var memberChangeOnOrg = ChangeBy(orgSkill, Member);
+        var adminChangeOnOrg = ChangeBy(orgSkill, Admin);
+        var otherOrgAdmin = PersonOf(Admin, OrgRole.Admin, OtherOrg);
+
+        // MayShareToOrg: Admin + agent reach only (no direct room -> org).
+        SkillAuthority.MayShareToOrg(own, AdminPerson).ShouldBeTrue("admin shares agent skill to org");
+        SkillAuthority.MayShareToOrg(own, MemberPerson).ShouldBeFalse("member cannot share to org");
+        SkillAuthority.MayShareToOrg(roomSkill, AdminPerson).ShouldBeFalse("no direct room -> org promotion");
+        SkillAuthority.MayShareToOrg(orgSkill, AdminPerson).ShouldBeFalse("already org reach");
+        SkillAuthority.MayShareToOrg(own, otherOrgAdmin).ShouldBeFalse("other org admin");
+
+        // MayManageSharing: Admin + org reach only.
+        SkillAuthority.MayManageSharing(orgSkill, AdminPerson).ShouldBeTrue("admin manages org sharing");
+        SkillAuthority.MayManageSharing(orgSkill, MemberPerson).ShouldBeFalse("member cannot manage org sharing");
+        SkillAuthority.MayManageSharing(own, AdminPerson).ShouldBeFalse("not org reach");
+        SkillAuthority.MayManageSharing(roomSkill, AdminPerson).ShouldBeFalse("not org reach");
+        SkillAuthority.MayManageSharing(orgSkill, otherOrgAdmin).ShouldBeFalse("other org admin");
+
+        // Org Edit, Erase, Undo: strictly Admin-only (even if Member authored the change).
+        SkillAuthority.MayEdit(orgSkill, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayEdit(orgSkill, null, MemberPerson).ShouldBeFalse();
+        SkillAuthority.MayErase(orgSkill, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayErase(orgSkill, null, MemberPerson).ShouldBeFalse();
+        SkillAuthority.MayUndo(orgSkill, adminChangeOnOrg, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayUndo(orgSkill, memberChangeOnOrg, null, AdminPerson).ShouldBeTrue();
+        SkillAuthority.MayUndo(orgSkill, memberChangeOnOrg, null, MemberPerson).ShouldBeFalse("no demoted-author exception for org skills");
+        SkillAuthority.MayEdit(orgSkill, null, otherOrgAdmin).ShouldBeFalse();
+        SkillAuthority.MayErase(orgSkill, null, otherOrgAdmin).ShouldBeFalse();
+        SkillAuthority.MayUndo(orgSkill, adminChangeOnOrg, null, otherOrgAdmin).ShouldBeFalse();
+    }
 }

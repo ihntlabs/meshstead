@@ -656,4 +656,85 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
             changes.GetRawText().ShouldNotContain(id.ToString("N"), Case.Insensitive);
         }
     }
+
+    // ---- Phase 1 & 2: MatchesWiderCopy, assigned org skills in List, and GET /api/skills/shared ----
+
+    [Fact]
+    public async Task matches_wider_copy_checks_actual_snapshot_even_when_shared_version_is_stale()
+    {
+        var w = await f.SkillWorldAsync();
+        var roomSkill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "sync-check", "1. Same.", "Same desc", privateTo: w.MemberA);
+        var agentSkill = await f.SeedSkillAsync(w.Org, Agent, "agent", "sync-check", "1. Different.", "Same desc");
+
+        // Initially different -> matchesWiderCopy is false.
+        var list1 = await ListAsync(w.MemberA);
+        var roomRow1 = list1.GetProperty("skills").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == roomSkill.Id);
+        roomRow1.GetProperty("matchesWiderCopy").GetBoolean().ShouldBeFalse();
+
+        // Edit room skill to match agent skill's body (SharedVersion is still null, i.e. stale) -> matchesWiderCopy becomes true.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { version = 1, body = "1. Different." }).ToUrl($"/api/skills/{roomSkill.Id}");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var list2 = await ListAsync(w.MemberA);
+        var roomRow2 = list2.GetProperty("skills").EnumerateArray().Single(r => r.GetProperty("id").GetGuid() == roomSkill.Id);
+        roomRow2.GetProperty("matchesWiderCopy").GetBoolean().ShouldBeTrue();
+
+        var page = await OkAsync(w.MemberA, $"/api/skills/{roomSkill.Id}");
+        page.GetProperty("row").GetProperty("matchesWiderCopy").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task agent_list_includes_assigned_org_skills_and_shared_list_returns_org_skills()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.CreateAgentAsync(w.Admin, SkillWorld.OtherAgent, provider: "echo", displayName: "Other");
+
+        var assignedImport = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: assigned-org\ndescription: Assigned\n---\n\n1. Do it.",
+                allAgents = false,
+                sharedAgents = new[] { Agent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+        using var assignedDoc = JsonDocument.Parse(await assignedImport.ReadAsTextAsync());
+        var assignedId = assignedDoc.RootElement.GetProperty("skillId").GetGuid();
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new
+            {
+                markdown = "---\nname: other-only-org\ndescription: Other only\n---\n\n1. Other.",
+                allAgents = false,
+                sharedAgents = new[] { SkillWorld.OtherAgent },
+            }).ToUrl("/api/skills/shared/import");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var agentList = await ListAsync(w.MemberA);
+        var agentRows = agentList.GetProperty("skills");
+        Names(agentRows).ShouldBe(["assigned-org"]);
+        var row = Row(agentRows, "assigned-org");
+        row.GetProperty("id").GetGuid().ShouldBe(assignedId);
+        row.GetProperty("reach").GetString().ShouldBe("org");
+        row.GetProperty("allAgents").GetBoolean().ShouldBeFalse();
+        row.GetProperty("sharedAgents").EnumerateArray().Select(e => e.GetString()).ShouldBe([Agent]);
+        row.GetProperty("sharingRevision").GetInt32().ShouldBe(0);
+        row.GetProperty("canShareOrg").GetBoolean().ShouldBeFalse();
+        row.GetProperty("canManageSharing").GetBoolean().ShouldBeFalse();
+
+        // Admin sees both in GET /api/skills/shared with canManageSharing = true.
+        var sharedForAdmin = await OkAsync(w.Admin, "/api/skills/shared");
+        var sharedRows = sharedForAdmin.GetProperty("skills");
+        Names(sharedRows).ShouldBe(["assigned-org", "other-only-org"]);
+        Row(sharedRows, "assigned-org").GetProperty("canManageSharing").GetBoolean().ShouldBeTrue();
+    }
 }

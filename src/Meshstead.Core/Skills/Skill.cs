@@ -22,9 +22,9 @@ public sealed class Skill
 {
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
-    /// <summary>The <see cref="AgentId"/> of the agent that owns the skill.</summary>
+    /// <summary>The <see cref="AgentId"/> of the agent that owns the skill, or <c>""</c> when <see cref="Reach"/> is <c>org</c>.</summary>
     public string Agent { get; set; } = "";
-    /// <summary>The <see cref="SkillReach"/> as text: <c>agent</c> or <c>room:&lt;guid&gt;</c>. Never changes once written, except by Share (a new skill).</summary>
+    /// <summary>The <see cref="SkillReach"/> as text: <c>agent</c>, <c>org</c>, or <c>room:&lt;guid&gt;</c>. Never changes once written, except by Share (a new skill).</summary>
     public string Reach { get; set; } = "";
     /// <summary>
     /// <c>"{Reach}|{Name}"</c> while the skill is live and <c>"{Reach}|{Name}|{Id:N}"</c> once deleted, so a unique index on it keeps
@@ -44,8 +44,14 @@ public sealed class Skill
     /// <summary>What an import left out, for the person to read.</summary>
     public List<string> Dropped { get; set; } = [];
     public Guid? ForkedFrom { get; set; }
-    /// <summary>The version last shared with every conversation of the agent, or null.</summary>
+    /// <summary>The version last shared with every conversation of the agent (or org), or null.</summary>
     public int? SharedVersion { get; set; }
+    /// <summary>When <see cref="Reach"/> is <c>org</c>, whether every agent in the org may use this skill.</summary>
+    public bool AllAgents { get; set; }
+    /// <summary>When <see cref="Reach"/> is <c>org</c> and <see cref="AllAgents"/> is false, the agent ids assigned this skill.</summary>
+    public List<string> SharedAgents { get; set; } = [];
+    /// <summary>Monotonic revision incremented on every assignment change via sharing updates.</summary>
+    public int SharingRevision { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }

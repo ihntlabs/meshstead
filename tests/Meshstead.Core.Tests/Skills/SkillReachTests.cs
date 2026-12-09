@@ -138,6 +138,11 @@ public class SkillReachTests
         agent.ShouldBe(SkillReach.Agent);
         agent.Kind.ShouldBe(SkillReachKind.Agent);
 
+        SkillReach.Org.ToString().ShouldBe("org");
+        SkillReach.TryParse("org", out var orgReach).ShouldBeTrue();
+        orgReach.ShouldBe(SkillReach.Org);
+        orgReach.Kind.ShouldBe(SkillReachKind.Org);
+
         var id = Guid.Parse("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
         var room = SkillReach.InRoom(new RoomId(id));
         room.ToString().ShouldBe("room:0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
@@ -181,5 +186,67 @@ public class SkillReachTests
         SkillReach.BundledUsable(Use(Shared), org).ShouldBeFalse("nobody listening");
         SkillReach.BundledUsable(Use(Shared, Member, Stranger), org).ShouldBeFalse("someone who is not in the org");
         SkillReach.BundledUsable(Use(Shared, Member, OtherMember), Snapshot(org: OtherOrg)).ShouldBeFalse("an org that is not the use's");
+    }
+
+    [Fact]
+    public void an_org_skill_is_usable_only_when_all_agents_or_the_turning_agent_is_assigned()
+    {
+        var all = OrgSkill(allAgents: true);
+        Usable(all, Use(Shared, Member)).ShouldBeTrue("allAgents: helper");
+        Usable(all, new SkillUse(Org, OtherAgent, Shared, Set(Member))).ShouldBeTrue("allAgents: other agent");
+
+        var assigned = OrgSkill(allAgents: false, Helper.Value);
+        Usable(assigned, Use(Shared, Member)).ShouldBeTrue("assigned to helper");
+        Usable(assigned, new SkillUse(Org, OtherAgent, Shared, Set(Member))).ShouldBeFalse("not assigned to other-helper");
+
+        var none = OrgSkill(allAgents: false);
+        Usable(none, Use(Shared, Member)).ShouldBeFalse("fail closed when no agents are assigned");
+
+        var badAgent = OrgSkill(allAgents: true);
+        badAgent.Agent = Helper.Value;
+        Usable(badAgent, Use(Shared, Member)).ShouldBeFalse("org skill must have empty Agent sentinel");
+    }
+
+    [Fact]
+    public void an_org_skill_visibility_respects_admin_all_agents_and_group_access()
+    {
+        var groupA = Guid.NewGuid();
+        var groupB = Guid.NewGuid();
+        var org = Snapshot(groupMembers: new Dictionary<Guid, IReadOnlySet<PersonId>>
+        {
+            [groupA] = Set(Member),
+            [groupB] = Set(OtherMember),
+        });
+        var agents = new[]
+        {
+            AgentDef(Helper.Value, groupA),
+            AgentDef(OtherAgent.Value, groupB),
+        };
+
+        // Admin sees all org skills even with no assigned agents.
+        var emptyOrgSkill = OrgSkill(allAgents: false);
+        SkillReach.Visible(emptyOrgSkill, Admin, org, agents).ShouldBeTrue("admin sees unassigned org skill");
+        SkillReach.Visible(emptyOrgSkill, Member, org, agents).ShouldBeFalse("member does not see unassigned org skill");
+
+        // AllAgents is visible to every org member, never to strangers.
+        var allSkill = OrgSkill(allAgents: true);
+        SkillReach.Visible(allSkill, Member, org, agents).ShouldBeTrue("member sees allAgents org skill");
+        SkillReach.Visible(allSkill, Outsider, org, agents).ShouldBeTrue("outsider in org sees allAgents org skill");
+        SkillReach.Visible(allSkill, Stranger, org, agents).ShouldBeFalse("stranger outside org never sees org skill");
+
+        // Assigned to Helper (groupA): Member sees it, OtherMember & Outsider do not.
+        var helperSkill = OrgSkill(allAgents: false, Helper.Value);
+        SkillReach.Visible(helperSkill, Member, org, agents).ShouldBeTrue("member has group access to helper");
+        SkillReach.Visible(helperSkill, OtherMember, org, agents).ShouldBeFalse("otherMember lacks group access to helper");
+        SkillReach.Visible(helperSkill, Outsider, org, agents).ShouldBeFalse("outsider lacks group access");
+        SkillReach.Visible(helperSkill, Member, org, agents: null).ShouldBeFalse("fail closed without agent definitions");
+
+        // Deleted org skill is hidden from Visible, but VisibleIfLive still applies group/admin rules.
+        helperSkill.DeletedAt = DateTimeOffset.UtcNow;
+        SkillReach.Visible(helperSkill, Admin, org, agents).ShouldBeFalse("deleted org skill is hidden");
+        SkillReach.Visible(helperSkill, Member, org, agents).ShouldBeFalse("deleted org skill is hidden");
+        SkillReach.VisibleIfLive(helperSkill, Admin, org, agents).ShouldBeTrue("admin VisibleIfLive");
+        SkillReach.VisibleIfLive(helperSkill, Member, org, agents).ShouldBeTrue("member VisibleIfLive");
+        SkillReach.VisibleIfLive(helperSkill, OtherMember, org, agents).ShouldBeFalse("otherMember VisibleIfLive");
     }
 }
