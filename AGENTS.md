@@ -10,10 +10,10 @@ Meshstead is a showcase of idiomatic **Wolverine 6.64 / Marten 9.59 (.NET 10)** 
 - **Read-only paths use `IQuerySession`:** Inject `IQuerySession` (not `IDocumentSession` or write-session stores) on `[WolverineGet]` endpoints and read-only handlers. If `[Entity]`/`[Aggregate]` is used on a GET, mark the endpoint `[NonTransactional]`.
 - **Manual sessions & outbox:** When opening a manual `LightweightSession`/`DirtyTrackedSession` outside Wolverine's transaction middleware (e.g. background services, AI tools), enroll `IMartenOutbox` on the session before publishing messages.
 - **Thread stream locking:** All `ConversationThread` writes must use `session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct)` (checking `stream.Aggregate is { Closed: false }`), never raw `session.Events.Append(...)`.
-- **Optimistic concurrency & durable messages:** Enable `.UseOptimisticConcurrency(true)` on every Marten `Saga` and mutable document. Annotate every durable/queued message with `[MessageIdentity("meshstead.<area>.<name>.v1")]`.
+- **Optimistic concurrency & durable messages:** Enable `.UseOptimisticConcurrency(true)` on mutable documents (`Wolverine.Saga` subclasses inherit `int Version` for numeric-revision optimistic concurrency automatically — do not call `.UseOptimisticConcurrency(true)` on a `Saga`). Annotate every durable/queued message with `[MessageIdentity("meshstead.<area>.<name>.v1")]`.
 - **No `IMessageBus` in HTTP endpoints:** Return `OutgoingMessages` (or cascaded tuple elements) instead of injecting `IMessageBus`.
 - **Intentional exceptions:** Any deliberate departure from these rules requires an inline `// Idiom deviation: <why>` comment and an explicit justification in the PR.
-- **Skills:** Consult `critterstack-router` (or `.agents/skills/` when linked via `sync-critterstack.py --preset marten-wolverine`) before writing new Wolverine/Marten shapes.
+- **Skills:** Consult the repo-owned `.agents/skills/meshstead-*` skills (and `critterstack-router` / linked Critter Stack skills when installed) before writing new Wolverine/Marten or Vue shapes.
 
 ## 2. Vue 3.5, Vite 8 & Frontend Non-Negotiables
 
@@ -35,12 +35,12 @@ Meshstead is a showcase of idiomatic **Wolverine 6.64 / Marten 9.59 (.NET 10)** 
 - **Mobile keyboard discipline:** Only auto-focus inputs inside popovers/pickers when `(pointer: fine)` matches.
 - **Verify beyond jsdom:** Vitest + jsdom cannot catch hover invisibility, CSS overflow, or touch targets. Verify interactive UI changes in Playwright/browser at both mobile touch (`~390x844`, `hasTouch: true`) and desktop (`1280x800`).
 
-## 5. WSL Toolchain Quick Reference (`meshstead-wsl-dev`)
+## 5. Verification Quick Reference
 
-- **.NET SDK:** Always use `/home/jeff/.dotnet/dotnet` (`10.0.300`), not `/usr/bin/dotnet`.
-- **Offline NuGet restore:** `HOME=/tmp NUGET_PACKAGES=/home/jeff/.nuget/packages /home/jeff/.dotnet/dotnet restore Meshstead.slnx --source /home/jeff/.nuget/packages`
 - **Backend tests:**
-  - Core: `timeout 180 /home/jeff/.dotnet/dotnet test --project tests/Meshstead.Core.Tests --no-restore`
-  - DB-less architecture guards: `timeout 180 /home/jeff/.dotnet/dotnet test --project tests/Meshstead.Web.Tests --no-restore -- --filter-class "*IdiomGuardTests|*ReadPathTests|*AdminAnswerTests|*LayoutTests|*ChannelBoundaryTests|*NotBodyTests"`
-  - Full Web suite (Podman): `DOCKER_HOST=unix:///run/user/1000/podman/podman.sock timeout 300 /home/jeff/.dotnet/dotnet test --project tests/Meshstead.Web.Tests --no-restore`
-- **Frontend (`web/`):** Use `/home/jeff/.nvm/versions/node/v24.15.0/bin/pnpm --dir web <lint|typecheck|test|build>` (offline install: `pnpm --dir web install --offline`).
+  - Core: `dotnet test --project tests/Meshstead.Core.Tests`
+  - Sandbox: `dotnet test --project tests/Meshstead.Sandbox.Tests`
+  - DB-less architecture & idiom guards: `dotnet test --project tests/Meshstead.Web.Tests -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests"`
+  - Full Web suite (requires container runtime / Testcontainers): `dotnet test --project tests/Meshstead.Web.Tests`
+  - Wolverine codegen: `dotnet run --project src/Meshstead.Web -- codegen test`
+- **Frontend (`web/`):** `pnpm --dir web lint && pnpm --dir web typecheck && pnpm --dir web test && pnpm --dir web build`

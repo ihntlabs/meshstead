@@ -24,3 +24,8 @@ src/Meshstead.Web/wwwroot/
 # Wolverine pre-generated code (written during the Docker build)
 src/Meshstead.Web/Internal/Generated/
 deploy/.env
+
+# Local agent rules and externally linked skill packs (repo-owned meshstead-* skills are tracked)
+.agents/rules/local.md
+.agents/skills/*
+!.agents/skills/meshstead-*/
