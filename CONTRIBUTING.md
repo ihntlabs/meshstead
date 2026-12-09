@@ -26,6 +26,12 @@ Thank you for contributing to Meshstead!
    pnpm -C web dev
    ```
 
+4. **Link local Critter Stack skills (optional, for AI coding assistants):**
+   ```bash
+   python3 ~/.agents/skills/critterstack-router/scripts/sync-critterstack.py --link-project . --preset marten-wolverine
+   ```
+   This links the `marten-wolverine` skill preset into `.agents/skills/` (kept untracked via `.git/info/exclude`). See [`AGENTS.md`](AGENTS.md) for the project's Wolverine, Marten, and Vue 3.5 non-negotiables.
+
 ## Running Tests & Checks
 
 ### Backend (.NET)
