@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { KeyRound } from '@lucide/vue'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
@@ -15,9 +15,10 @@ import { INVITE_INVALID, passkeyErrorMessage, problemMessage } from '../messages
  * the person already has a name, and one to suggest), and emits `done` once they are signed in.
  */
 const props = defineProps<{ inviteCode: string }>()
-const emit = defineEmits<{ done: [] }>()
+const emit = defineEmits<{ done: []; loaded: [info: InviteInfo] }>()
 
 const invite = ref<InviteInfo | null>(null)
+const isReset = computed(() => Boolean(invite.value?.isRecovery || invite.value?.hasName))
 const name = ref('')
 const password = ref('')
 const busy = ref<'passkey' | 'password' | null>(null)
@@ -36,6 +37,7 @@ async function askInvite() {
   try {
     invite.value = await getInvite(props.inviteCode)
     name.value = invite.value.suggested
+    emit('loaded', invite.value)
   } catch (e) {
     const unusable = e instanceof ApiError && e.status === 403
     error.value = unusable ? INVITE_INVALID : problemMessage(e)
@@ -81,7 +83,9 @@ const withPassword = () =>
 
 <template>
   <div class="flex flex-col gap-6">
-    <p class="font-serif text-lg text-muted-foreground">Choose a sign-in method.</p>
+    <p class="font-serif text-lg text-muted-foreground">
+      {{ isReset ? 'Set up a new passkey or password to sign back in.' : 'Choose a sign-in method.' }}
+    </p>
     <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
     <Button v-if="!invite && canRetry" type="button" size="lg" variant="outline" :disabled="asking" @click="askInvite">
       <Spinner v-if="asking" data-icon="inline-start" />
@@ -98,7 +102,7 @@ const withPassword = () =>
       <template v-else>
         <Alert v-if="invite.isRecovery" data-recovery-invite>
           <AlertDescription>
-            Recovery invite: set up a passkey or password to regain access to your account.
+            Your existing account and data stay intact. Add a new passkey or password to regain access and sign out older sessions.
           </AlertDescription>
         </Alert>
 
@@ -106,12 +110,14 @@ const withPassword = () =>
           <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">
             <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
             <KeyRound v-else data-icon="inline-start" />
-            Create passkey
+            {{ isReset ? 'Add a new passkey' : 'Create passkey' }}
           </Button>
           <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
         </div>
         <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
-          <h2 class="font-serif text-lg font-semibold">Or username and password</h2>
+          <h2 class="font-serif text-lg font-semibold">
+            {{ isReset ? 'Or set a new password' : 'Or username and password' }}
+          </h2>
           <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
             Username: <span class="font-mono">{{ invite.name }}</span>
           </p>
@@ -121,14 +127,14 @@ const withPassword = () =>
               <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
             </Field>
             <Field>
-              <FieldLabel for="invite-password">Password</FieldLabel>
+              <FieldLabel for="invite-password">{{ isReset ? 'New password' : 'Password' }}</FieldLabel>
               <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
               <FieldDescription>At least 10 characters.</FieldDescription>
             </Field>
           </FieldGroup>
           <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
             <Spinner v-if="busy === 'password'" data-icon="inline-start" />
-            Create account
+            {{ isReset ? 'Reset password & sign in' : 'Create account' }}
           </Button>
         </form>
       </template>

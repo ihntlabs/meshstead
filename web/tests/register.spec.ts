@@ -93,4 +93,20 @@ describe('RegisterPage', () => {
     // The chat page loads lazily, so the navigation lands a little later.
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 5000 })
   })
+
+  it('recovery_invite_distinguishes_account_recovery_from_fresh_registration', async () => {
+    const { wrapper } = await mountPage({
+      'POST /api/auth/invite': {
+        status: 200,
+        body: { displayName: 'Jeff', hasName: true, suggested: '', name: 'jeff', isRecovery: true },
+      },
+    })
+
+    expect(wrapper.get('h1').text()).toBe('Recover your account')
+    expect(wrapper.get('[data-recovery-invite]').text()).toContain('Your existing account and data stay intact')
+    expect(buttonNamed(wrapper, 'Add a new passkey')).toBeDefined()
+    expect(wrapper.get('form[data-way="password"] h2').text()).toBe('Or set a new password')
+    expect(buttonNamed(wrapper, 'Reset password & sign in')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create account')).toBeUndefined()
+  })
 })

@@ -73,10 +73,14 @@ const saveMutation = useMutation({
   onMutate: () => {
     saveError.value = null
   },
-  onSuccess: (updated) => {
+  onSuccess: async (updated) => {
     applyView(updated)
     toast.success('System email settings saved.')
-    void queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() }),
+      queryClient.invalidateQueries({ queryKey: keys.profile.email() }),
+      queryClient.invalidateQueries({ queryKey: keys.profile.emailDigest() }),
+    ])
   },
   onError: (e) => {
     const message = e instanceof ApiError ? e.message : 'Could not save system email settings.'
