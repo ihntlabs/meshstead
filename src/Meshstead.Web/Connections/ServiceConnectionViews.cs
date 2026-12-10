@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meshstead.Connections;
 using Meshstead.Tools;
 
@@ -28,10 +29,11 @@ public sealed record ServiceConnectionView(
     string? AddressHelp,
     string? Address,
     string? Account,
-    DateTimeOffset? ConnectedAt)
+    DateTimeOffset? ConnectedAt,
+    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null)
 {
     /// <summary>Builds the card view for <paramref name="kind"/> and optional <paramref name="connection"/>.</summary>
-    public static ServiceConnectionView Of(IConnectionKind kind, Connection? connection) => new(
+    public static ServiceConnectionView Of(IConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
         connection?.Id,
         kind.Id,
         kind.DisplayName,
@@ -42,7 +44,8 @@ public sealed record ServiceConnectionView(
         kind.AddressHelp,
         kind.Hosts.Count == 0 ? connection?.Origins.FirstOrDefault() : null,
         connection?.Account,
-        connection?.ConnectedAt);
+        connection?.ConnectedAt,
+        oauth);
 }
 
 /// <summary>

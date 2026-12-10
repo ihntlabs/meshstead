@@ -31,20 +31,44 @@ public sealed record CreateArrivalJobInput(
 
 public static class CreateArrivalJobEndpoint
 {
-    public static async Task<(ProblemDetails, Organization?, AgentDefinition?)> LoadAsync(
+    public static async Task<(ProblemDetails, Organization?, AgentDefinition?, Room?)> LoadAsync(
         CreateArrivalJobInput? input,
         [NotBody] Person caller,
         IQuerySession session,
         CancellationToken ct)
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
-        if (org is null) return (Refusals.NotFound(), null, null);
+        if (org is null) return (Refusals.NotFound(), null, null, null);
         if (input is null || string.IsNullOrWhiteSpace(input.Agent))
-            return (Refusals.BadRequest("An agent id is required."), null, null);
+            return (Refusals.BadRequest("An agent id is required."), null, null, null);
         var agent = await session.LoadAsync<AgentDefinition>(input.Agent.Trim(), ct);
-        if (agent is null || agent.OrgId != caller.OrgId)
-            return (Refusals.BadRequest("That agent was not found in your organization."), null, null);
-        return (WolverineContinue.NoProblems, org, agent);
+        if (agent is null || agent.OrgId != caller.OrgId || agent.ArchivedAt is not null)
+            return (Refusals.BadRequest("That agent was not found in your organization."), null, null, null);
+        var groups = await session.Query<OrgGroup>()
+            .Where(g => g.OrgId == caller.OrgId && g.Members.Contains(caller.Id))
+            .ToListAsync(ct);
+        if (!GroupAccess.CanAccessAgent(agent, caller.Role, groups.Select(g => g.Id).ToHashSet()))
+            return (Refusals.BadRequest("You don't have access to that agent."), null, null, null);
+        if (!AgentId.TryParse(agent.Id, out var agentId))
+            return (Refusals.BadRequest("That agent id is invalid."), null, null, null);
+        var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
+        var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
+        Room? newPrivateRoom = null;
+        if (existingPrivate is null)
+        {
+            newPrivateRoom = new Room
+            {
+                Id = privateId,
+                OrgId = caller.OrgId,
+                Kind = RoomKind.Private,
+                Name = agent.DisplayName,
+                People = [caller.Id],
+                Agents = [agentId.Value],
+            };
+        }
+        else if (existingPrivate.Gone || existingPrivate.Archived)
+            return (Refusals.Conflict("Your private chat with this agent is archived or deleted."), null, null, null);
+        return (WolverineContinue.NoProblems, org, agent, newPrivateRoom);
     }
 
     public static async Task<ProblemDetails> ValidateAsync(
@@ -74,11 +98,12 @@ public static class CreateArrivalJobEndpoint
     }
 
     [WolverinePost("/api/jobs/arrival")]
-    public static (JobRow, Insert<Job>) Post(
+    public static (JobRow, Insert<Job>, IStorageAction<Room>) Post(
         CreateArrivalJobInput input,
         [NotBody] Organization org,
         [NotBody] Person owner,
         [NotBody] AgentDefinition agent,
+        [NotBody] Room? newPrivateRoom,
         TimeProvider clock)
     {
         var now = clock.GetUtcNow();
@@ -110,7 +135,10 @@ public static class CreateArrivalJobEndpoint
             State = JobState.On,
         };
         job.NextRunAt = JobTimes.Next(job, now);
-        return (JobRowView.Of(job, org.JobsPaused, now), Storage.Insert(job));
+        var roomOp = newPrivateRoom is { } room
+            ? (IStorageAction<Room>)Storage.Store(room)
+            : Storage.Nothing<Room>();
+        return (JobRowView.Of(job, org.JobsPaused, now), Storage.Insert(job), roomOp);
     }
 }
 

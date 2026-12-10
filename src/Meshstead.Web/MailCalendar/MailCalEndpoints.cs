@@ -32,6 +32,7 @@ public sealed record MailCalAccountView(
     string? DefaultCalendarId,
     bool SupportsMail,
     bool SupportsCalendar,
+    string MailAccessMode,
     DateTimeOffset ConnectedAt,
     DateTimeOffset UpdatedAt)
 {
@@ -50,6 +51,7 @@ public sealed record MailCalAccountView(
         a.DefaultCalendarId,
         a.SupportsMail,
         a.SupportsCalendar,
+        MailCalRules.FormatAccessMode(a.SupportsMail ? a.MailAccessMode : Meshstead.MailCalendar.MailAccessMode.Full),
         a.ConnectedAt,
         a.UpdatedAt);
 }
@@ -68,12 +70,15 @@ public sealed record MailCalAccountInput(
     string? SmtpEndpoint = null,
     bool SmtpUseTls = true,
     string? DefaultCalendarId = null,
-    bool AllowInSharedRoomsWithApproval = false)
+    bool AllowInSharedRoomsWithApproval = false,
+    string? MailAccessMode = null)
 {
     public override string ToString() => nameof(MailCalAccountInput);
 }
 
 public sealed record SetSharedRoomApprovalInput(bool AllowInSharedRoomsWithApproval);
+
+public sealed record SetMailAccessModeInput(string MailAccessMode);
 
 public sealed record MailCalCheckView(bool Ok, string? AccountDisplay, string? Error);
 
@@ -129,6 +134,37 @@ public static class SetMailCalSharedRoomsEndpoint
         TimeProvider clock)
     {
         account.AllowInSharedRoomsWithApproval = input.AllowInSharedRoomsWithApproval;
+        account.UpdatedAt = clock.GetUtcNow();
+        return (MailCalAccountView.Of(account), Storage.Update(account));
+    }
+}
+
+public static class SetMailCalAccessModeEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        SetMailAccessModeInput? input,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
+        if (account is null) return (Refusals.NotFound(), null);
+        if (!account.SupportsMail)
+            return (Refusals.BadRequest("Calendar-only accounts do not have a mail access mode."), null);
+        if (input is null || !MailCalRules.TryParseAccessMode(input.MailAccessMode, out _))
+            return (Refusals.BadRequest("Mail access mode must be 'full', 'draft_only', or 'read_only'."), null);
+        return (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverinePut("/api/me/mail-calendar/{id}/access-mode")]
+    public static (MailCalAccountView, Update<MailCalAccount>) Put(
+        SetMailAccessModeInput input,
+        [NotBody] MailCalAccount account,
+        TimeProvider clock)
+    {
+        MailCalRules.TryParseAccessMode(input.MailAccessMode, out var mode);
+        account.MailAccessMode = mode;
         account.UpdatedAt = clock.GetUtcNow();
         return (MailCalAccountView.Of(account), Storage.Update(account));
     }
@@ -260,6 +296,10 @@ internal static class MailCalPutHelper
             if (reachProblem is not null) return (reachProblem, null);
         }
 
+        var mailAccessMode = MailAccessMode.Full;
+        if (!string.IsNullOrWhiteSpace(input.MailAccessMode) && !MailCalRules.TryParseAccessMode(input.MailAccessMode, out mailAccessMode))
+            return (Refusals.BadRequest("Mail access mode must be 'full', 'draft_only', or 'read_only'."), null);
+
         var earlier = await store.FindByScopeAndLabelAsync(
             org,
             scope,
@@ -283,7 +323,8 @@ internal static class MailCalPutHelper
             now,
             scope,
             agentId,
-            allowInSharedRoomsWithApproval);
+            allowInSharedRoomsWithApproval,
+            mailAccessMode);
 
         using (var session = factory.CreateSession(candidate.Account, payload, approved))
         {

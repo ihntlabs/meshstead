@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
+import { Bell, BellOff, ExternalLink, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -31,6 +31,8 @@ const emit = defineEmits<{
   toggleDenyAndCarryOn: []
   configureSecrets: []
   configureArrival: []
+  inspect: []
+  editJob: []
   edit: []
   delete: []
 }>()
@@ -98,7 +100,17 @@ const arrivalPillLabel = computed(() => {
         <p v-if="next" data-next class="break-words">{{ next }}</p>
         <p data-last class="text-muted-foreground">
           <template v-if="last">
-            {{ last.line }}<template v-if="last.reason"> <span data-reason class="block break-words">{{ last.reason }}</span></template>
+            {{ last.line }}
+            <RouterLink
+              v-if="job.last?.roomId && job.last?.threadId"
+              data-view-output
+              :to="job.last.messageId ? `/rooms/${job.last.roomId}/threads/${job.last.threadId}?messageId=${encodeURIComponent(job.last.messageId)}` : `/rooms/${job.last.roomId}/threads/${job.last.threadId}`"
+              class="ml-1.5 inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2"
+            >
+              <span>View output</span>
+              <ExternalLink class="size-3" />
+            </RouterLink>
+            <template v-if="last.reason"> <span data-reason class="block break-words">{{ last.reason }}</span></template>
           </template>
           <template v-else>Never run.</template>
         </p>
@@ -169,6 +181,8 @@ const arrivalPillLabel = computed(() => {
           <Mail class="size-3.5" />
           <span>{{ job.arrival ? 'Arrival trigger: On' : 'Arrival trigger' }}</span>
         </Button>
+        <Button data-job-details variant="outline" size="sm" :disabled="busy" :aria-label="`Details ${job.name}`" @click="emit('inspect')">Details</Button>
+        <Button data-job-edit variant="outline" size="sm" :disabled="busy" :aria-label="`Edit ${job.name}`" @click="emit('editJob')">Edit</Button>
         <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
         <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>
       </div>

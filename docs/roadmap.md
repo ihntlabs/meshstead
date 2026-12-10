@@ -27,19 +27,16 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 - **Multi-Agent Orchestration & Automation:** Subagent delegation (`delegate_task`), Kanban work boards with `CardWorkflowSaga` dispatchers, scheduled & event-triggered jobs, and standards-first **Mail & Calendar** (JMAP, IMAP, CalDAV, Google).
 - **Knowledge, Memory & Extensibility:** Knowledge base with hybrid full-text + semantic search, `agentskills.io` skill packs, background `MemoryLearner` + People Cards, pluggable external memory (`Hindsight` / MCP external memory providers), MCP servers (Streamable HTTP & persistent `stdio` + registry catalog), Home Assistant, and an encrypted Vault.
 - **Models, Voice & APIs:** Anthropic (with 4-breakpoint prompt caching), OpenAI / ChatGPT account sign-in, OpenRouter, Google Gemini, DeepSeek, Groq, Mistral, xAI, local models (Ollama, LM Studio), provider fallback chains, Voice TTS/STT (`/v1/audio/*` + channel voice notes), and an OpenAI-compatible `/v1/*` API with personal API keys.
+- **Optional System / Transactional Email *(Wave 2C — implemented, opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, email verification (`PendingEmail`, single-use verification links, auto-verify on emailed invites & OIDC `email_verified`), verified-email password sign-in, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
+- **Day-0 Admin Onboarding *(Wave 2C — implemented)*:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
 
 ---
 
 ## Planned / Up Next
 
-### Wave 2 — Remaining Usability & Onboarding
-
-- **Optional System / Transactional Email *(Wave 2C — implemented, opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, email verification (`PendingEmail`, single-use verification links, auto-verify on emailed invites & OIDC `email_verified`), verified-email password sign-in, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
-- **Day-0 Admin Onboarding *(Wave 2C — implemented)*:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
-
 ### Wave 3 — Complete Built-In Power Features & Cost Governance
 
-- **Shared Lists, Jobs & OAuth Mail/Git:** Shared Lists UI (human view/check-off over existing `SharedList`), full Jobs UI (create/edit cron jobs, inspect prompt, run history & link to last output), and per-person OAuth connect flows for Google Mail/Calendar & GitHub (plus read-only/draft-only mail modes, email body displayed on approval cards, and JMAP/CalDAV iTIP attendee invites).
+- **Shared Lists, Jobs & OAuth Mail/Git *(Wave 3A — implemented)*:** Shared Lists UI (`/lists` human view/check-off/create/edit/delete over `SharedList` with live SignalR sync), full Jobs UI (create/edit cron & one-shot jobs with live schedule preview, inspect prompt, bounded run history & direct links to last output), per-person & admin OAuth connect flows for Google Mail/Calendar & GitHub, read-only/draft-only mail modes, email body displayed on approval cards, and JMAP/CalDAV iTIP attendee invites.
 - **Memory, Knowledge & Skills Polish:** Surface People Cards in UI, learned-memory export toggle, Skill create form + version diff viewer, Knowledge chunk/embedding-status viewer & URL clipper.
 - **Channel Media, Touch Boards, Storage & Cost Governance:** Channel media (inbound photos/PDFs, outbound agent images/files on Telegram/Discord/Slack), optional S3-compatible `IArtifactFileStore` (MinIO, Cloudflare R2, Backblaze B2, Garage, AWS S3 — opt-in via config, keeping local `/data/artifacts` as the zero-config default and server-proxied authorized reads), touch-friendly Boards drag/reorder + human assignee/comment notifications, and Admin Cost Governance (dollar cost estimates, per-user attribution, spend caps/alerts, Audit log UI).
 

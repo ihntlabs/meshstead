@@ -12,7 +12,8 @@ public sealed record MailCalAccountSummary(
     string? DisplayAddress,
     bool SupportsMail,
     bool SupportsCalendar,
-    bool RequiresSharedRoomApproval);
+    bool RequiresSharedRoomApproval,
+    MailAccessMode MailAccessMode = MailAccessMode.Full);
 
 /// <summary>Mail and calendar capabilities eligible for the current turn.</summary>
 public sealed record MailCalAvailability(
@@ -21,6 +22,9 @@ public sealed record MailCalAvailability(
     IReadOnlyList<MailCalAccountSummary> Accounts)
 {
     public static readonly MailCalAvailability None = new(false, false, []);
+
+    public bool CanDraftMail => Accounts.Any(a => a.SupportsMail && a.MailAccessMode != MailAccessMode.ReadOnly);
+    public bool CanSendMail => Accounts.Any(a => a.SupportsMail && a.MailAccessMode == MailAccessMode.Full);
 }
 
 /// <summary>

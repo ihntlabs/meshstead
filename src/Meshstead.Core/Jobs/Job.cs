@@ -26,10 +26,25 @@ public static class JobOutcomes
 /// age is then counted from <paramref name="DueAt"/>.
 /// </summary>
 public sealed record JobRun(Guid RunId, DateTimeOffset DueAt, DateTimeOffset ClaimedAt, Guid? TurnId, string? SeenDigest,
-    DateTimeOffset? ClaimedFirstAt = null);
+    DateTimeOffset? ClaimedFirstAt = null, Guid? ThreadId = null);
+
+/// <summary>One completed or failed run of a job, kept in <see cref="Job.RecentRuns"/> (bounded to <see cref="JobLimits.MaxRecentRuns"/>).</summary>
+public sealed record JobRunRecord(
+    Guid RunId,
+    DateTimeOffset DueAt,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    string Outcome,
+    Guid? RoomId,
+    Guid? ThreadId,
+    Guid? TurnId,
+    Guid? MessageId,
+    long TokensUsed,
+    string? Error);
 
 /// <summary>The last run's result. <paramref name="Error"/> is a fixed sentence from code, never text from a page or a model.</summary>
-public sealed record JobLast(DateTimeOffset DueAt, DateTimeOffset RanAt, string Outcome, Guid? MessageId, string? Error);
+public sealed record JobLast(DateTimeOffset DueAt, DateTimeOffset RanAt, string Outcome, Guid? MessageId, string? Error,
+    Guid? RoomId = null, Guid? ThreadId = null, Guid? TurnId = null, long TokensUsed = 0, DateTimeOffset? EndedAt = null);
 
 /// <summary>
 /// A scheduled job: one person's standing instruction to one agent, run on time in the person's zone. The chat is the history, so
@@ -71,6 +86,8 @@ public sealed class Job
 
     public JobRun? Run { get; set; }
     public JobLast? Last { get; set; }
+    /// <summary>Most recent runs, newest first, bounded to <see cref="JobLimits.MaxRecentRuns"/>.</summary>
+    public List<JobRunRecord> RecentRuns { get; set; } = [];
     /// <summary>
     /// Whether this job's posts and approval cards notify the owner (defaults to <c>true</c>, including for jobs stored before
     /// this field existed). Changed only by the owner on the Jobs page; never set by a tool or model-proposed card.

@@ -197,6 +197,8 @@ public static class DecideNextHandler
             baseTools = baseTools
                 .Where(t => t.Name == "mail_list_accounts"
                     ? mailCal.HasMail || mailCal.HasCalendar
+                    : t.Name == "mail_draft" ? mailCal.CanDraftMail
+                    : t.Name == "mail_send" ? mailCal.CanSendMail
                     : t.Group == ToolGroups.Mail ? mailCal.HasMail
                     : t.Group == ToolGroups.Calendar ? mailCal.HasCalendar
                     : true)

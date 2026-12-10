@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
+import { ArrowLeft, FolderOpen, ListChecks, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -369,6 +369,17 @@ const subtitle = computed(() => {
             :thread="chat.currentThread"
             @hidden="router.replace(`/rooms/${roomId}`)"
           />
+          <Button
+            v-if="chat.currentRoom"
+            variant="ghost"
+            size="icon"
+            class="rounded-pill"
+            aria-label="Lists"
+            data-open-lists
+            @click="router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
+          >
+            <ListChecks />
+          </Button>
           <Button
             v-if="isSharedRoom && chat.currentRoom"
             :variant="membersVisible ? 'secondary' : 'ghost'"

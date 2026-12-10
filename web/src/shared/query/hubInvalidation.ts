@@ -11,6 +11,8 @@ export const invalidatedBy: Record<string, () => QueryKey> = {
   standingApprovalTakenBack: () => keys.standingApprovals.mine(),
   /** A Kanban board or card changed in the signed-in person's org. */
   boardChanged: () => keys.boards.root(),
+  /** A shared list changed in the signed-in person's org. */
+  listChanged: () => keys.lists.root(),
 }
 
 /**

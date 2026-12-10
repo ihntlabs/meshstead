@@ -173,6 +173,8 @@ public static class ToolsServices
         // The Git broker's provider catalog: every registered kind that is a Git provider, validated once when it is made (canonical
         // host, exact https://{host}/ prefix, unique kind id and host). Provider-neutral, so it asks a kind for no name.
         services.AddSingleton<Meshstead.Tools.Git.GitProviderCatalog>();
+        services.AddSingleton(Meshstead.MailCalendar.Providers.GoogleMailCalOAuth.Descriptor);
+        services.AddSingleton<IOAuthAppCatalog, Meshstead.Tools.Connections.OAuthAppCatalog>();
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
         // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.

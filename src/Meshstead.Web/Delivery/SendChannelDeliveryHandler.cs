@@ -141,7 +141,10 @@ public static class SendChannelDeliveryHandler
             session.Insert(action);
 
             var reason = string.IsNullOrWhiteSpace(pending.Reason) ? delivery.Body : pending.Reason.Trim();
-            body = string.IsNullOrWhiteSpace(pending.Tool) ? reason : $"{reason}\nTool: {pending.Tool}";
+            var mailExcerpt = FormatMailApprovalExcerpt(pending);
+            body = string.IsNullOrWhiteSpace(pending.Tool)
+                ? $"{reason}{mailExcerpt}"
+                : $"{reason}{mailExcerpt}\nTool: {pending.Tool}";
             buttons =
             [
                 new("Approve", ChannelApprovalAction.GrantData(token)),
@@ -266,6 +269,33 @@ public static class SendChannelDeliveryHandler
 
             default:
                 return null;
+        }
+    }
+
+    internal static string FormatMailApprovalExcerpt(PendingApproval pending)
+    {
+        if (pending.Tool is not ("mail_send" or "mail_draft") || string.IsNullOrWhiteSpace(pending.ArgumentsJson))
+            return "";
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(pending.ArgumentsJson);
+            if (!doc.RootElement.TryGetProperty("body", out var bodyEl) || bodyEl.ValueKind != System.Text.Json.JsonValueKind.String)
+                return "";
+            var raw = bodyEl.GetString();
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+
+            var cleaned = new string([.. raw.Trim().Where(c => c == '\n' || c == '\t' || !char.IsControl(c))]);
+            if (string.IsNullOrWhiteSpace(cleaned)) return "";
+
+            const int maxChars = 500;
+            var excerpt = cleaned.Length <= maxChars
+                ? cleaned
+                : $"{cleaned[..maxChars].TrimEnd()}\n… (truncated — open web UI for full email)";
+            return $"\n\nBody:\n{excerpt}";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return "";
         }
     }
 }

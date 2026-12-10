@@ -8,7 +8,8 @@ namespace Meshstead.Web.Jobs;
 /// how long after its due time it ran (0 when it was not late), and <paramref name="Reason"/> the plain sentence the engine stored for
 /// a run that did not do its work (never text from a page or a model).
 /// </summary>
-public sealed record JobLastView(string Outcome, DateTimeOffset RanAt, int LateSeconds, string? Reason);
+public sealed record JobLastView(string Outcome, DateTimeOffset RanAt, int LateSeconds, string? Reason,
+    Guid? RoomId = null, Guid? ThreadId = null, Guid? MessageId = null, long TokensUsed = 0, DateTimeOffset? EndedAt = null);
 
 /// <summary>
 /// One job as a person's page shows it. Only what the page shows: never the instruction, the check or its script. <paramref name="State"/>
@@ -62,7 +63,9 @@ public static class JobRowView
         job.Id, job.Name, job.Agent, JobTimes.Describe(job), job.TimeZone,
         job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
         Running: job.Run is not null, job.NextRunAt,
-        job.Last is { } last ? new JobLastView(last.Outcome, last.RanAt, Late(last), last.Error) : null,
+        job.Last is { } last ? new JobLastView(
+            last.Outcome, last.RanAt, Late(last), last.Error,
+            last.RoomId, last.ThreadId, last.MessageId, last.TokensUsed, last.EndedAt) : null,
         // Only today's, in the job's own zone: yesterday's count is not today's.
         TokensToday: job.TokensDay == JobRuns.Today(job, now) ? job.TokensToday : 0,
         // What JobChanges would accept (the endpoint tests hold each flag to its route).

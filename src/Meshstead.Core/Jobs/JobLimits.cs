@@ -23,6 +23,9 @@ public static class JobLimits
 
     /// <summary>The most of a check's output that is kept, hashed and read, in characters (spec §5).</summary>
     public const int MaxCheckOutputChars = 16_000;
+
+    /// <summary>How many recent run records are kept on <see cref="Job.RecentRuns"/>.</summary>
+    public const int MaxRecentRuns = 25;
 }
 
 /// <summary>The one setting jobs have (<c>Meshstead:Jobs:DailyTokens</c>). No startup check: any number is a valid cap.</summary>

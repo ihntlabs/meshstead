@@ -1,4 +1,5 @@
 using Meshstead.Connections;
+using Meshstead.MailCalendar.Providers;
 using Meshstead.Tools;
 
 namespace Meshstead.MailCalendar;
@@ -12,7 +13,8 @@ public sealed class MailCalProviderFactory(
     IMailCalTransport transport,
     InternalDestinations destinations,
     MailCalAccountStore store,
-    TimeProvider clock)
+    TimeProvider clock,
+    IOAuthClientResolver? oauthClients = null)
 {
     public sealed record ProviderSession(IMailProvider? Mail, ICalendarProvider? Calendar, IDisposable? Lease) : IDisposable
     {
@@ -23,7 +25,28 @@ public sealed class MailCalProviderFactory(
     {
         var org = new OrgId(account.OrgId);
         var approved = await ApprovedForAccountAsync(org, account, ct);
-        return CreateSession(account, secret, approved, (updated, tokenCt) => store.UpdateSecretAsync(account, updated, clock.GetUtcNow(), tokenCt));
+        var effectiveSecret = secret;
+        var usedOrgClient = false;
+        if (account.Kind == MailCalAccountKind.Google
+            && oauthClients is not null
+            && (string.IsNullOrWhiteSpace(secret.ClientId) || string.IsNullOrWhiteSpace(secret.ClientSecret)))
+        {
+            var resolved = await oauthClients.ResolveAsync(account.OrgId, GoogleMailCalOAuth.ProviderId, ct);
+            if (resolved is not null)
+            {
+                usedOrgClient = true;
+                effectiveSecret = secret with
+                {
+                    ClientId = string.IsNullOrWhiteSpace(secret.ClientId) ? resolved.ClientId : secret.ClientId,
+                    ClientSecret = string.IsNullOrWhiteSpace(secret.ClientSecret) ? resolved.ClientSecret : secret.ClientSecret,
+                };
+            }
+        }
+        return CreateSession(account, effectiveSecret, approved, (updated, tokenCt) =>
+        {
+            var toPersist = usedOrgClient ? updated with { ClientId = null, ClientSecret = null } : updated;
+            return store.UpdateSecretAsync(account, toPersist, clock.GetUtcNow(), tokenCt);
+        });
     }
 
     /// <summary>Builds a provider session directly (used during account verification before persistence).</summary>
@@ -65,7 +88,7 @@ public sealed class MailCalProviderFactory(
                 var http = transport.CreateHttpClient(approved);
                 var useBearer = !string.IsNullOrEmpty(secret.BearerToken) && string.IsNullOrEmpty(secret.Username);
                 var cred = useBearer ? secret.BearerToken! : secret.Password ?? secret.BearerToken ?? "";
-                var cal = new CalDavProvider(http, baseUri, secret.Username ?? account.AccountAddress, cred, useBearer, account.DefaultCalendarId);
+                var cal = new CalDavProvider(http, baseUri, secret.Username ?? account.AccountAddress, cred, useBearer, account.DefaultCalendarId, account.AccountAddress);
                 return new ProviderSession(null, cal, http);
             }
             case MailCalAccountKind.Google:

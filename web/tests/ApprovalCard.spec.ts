@@ -414,4 +414,49 @@ describe('ApprovalCard', () => {
     expect(textSize('a\r\nb\rc\nd')).toBe('8 characters, 4 lines')
     expect(textSize('x'.repeat(4812))).toBe('4,812 characters, 1 line')
   })
+
+  it('mail_send_and_mail_draft_render_visible_email_body_above_details_with_escaped_invisible_chars', () => {
+    const sendCard = mount(ApprovalCard, {
+      props: {
+        approval: {
+          ...a,
+          tool: 'mail_send',
+          reason: 'Send email from \'work\' to bob@example.com — Subject: "Quarterly update"',
+          arguments: JSON.stringify({
+            account: 'work',
+            to: ['bob@example.com'],
+            cc: ['carol@example.com'],
+            subject: 'Quarterly\u202E update',
+            body: 'Hi Bob,\nHere is the\u200B report.',
+          }),
+        },
+        agentName: 'Helper',
+      },
+    })
+
+    const preview = sendCard.get('[data-mail-preview]')
+    expect(preview.text()).toContain('bob@example.com')
+    expect(preview.text()).toContain('carol@example.com')
+    expect(preview.text()).toContain('Quarterly\\u202E update')
+    expect(sendCard.get('[data-mail-body]').text()).toBe('Hi Bob,\nHere is the\\u200B report.')
+    expect(sendCard.get('[data-details]').attributes('open')).toBeUndefined()
+
+    const draftCard = mount(ApprovalCard, {
+      props: {
+        approval: {
+          ...a,
+          tool: 'mail_draft',
+          reason: 'Save draft',
+          arguments: JSON.stringify({
+            to: ['alice@example.com'],
+            subject: 'Draft',
+            body: '<b>not html</b>',
+          }),
+        },
+        agentName: 'Helper',
+      },
+    })
+    expect(draftCard.get('[data-mail-body]').text()).toBe('<b>not html</b>')
+    expect(draftCard.get('[data-mail-body]').find('b').exists()).toBe(false)
+  })
 })

@@ -30,7 +30,8 @@ public sealed record AdminMailCalAccountInput(
     string? ClientSecret = null,
     string? SmtpEndpoint = null,
     bool SmtpUseTls = true,
-    string? DefaultCalendarId = null)
+    string? DefaultCalendarId = null,
+    string? MailAccessMode = null)
 {
     public override string ToString() => nameof(AdminMailCalAccountInput);
 }
@@ -99,7 +100,9 @@ public static class PutAdminMailCalAccountEndpoint
             input.ClientSecret,
             input.SmtpEndpoint,
             input.SmtpUseTls,
-            input.DefaultCalendarId);
+            input.DefaultCalendarId,
+            AllowInSharedRoomsWithApproval: false,
+            MailAccessMode: input.MailAccessMode);
 
         return await MailCalPutHelper.PrepareAsync(
             label,
@@ -199,4 +202,36 @@ public static class NotifyAdminMailCalAccountEndpoint
             new AdminMailCalNotifyAccepted(account.Id),
             [new MailCalAccountActivity(account.OrgId, account.Owner, account.Id, clock.GetUtcNow(), SharedAccount: true)]
         );
+}
+
+[Authorize(Policy = Policies.Admin)]
+public static class SetAdminMailCalAccessModeEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        SetMailAccessModeInput? input,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
+        if (account is null) return (Refusals.NotFound(), null);
+        if (!account.SupportsMail)
+            return (Refusals.BadRequest("Calendar-only accounts do not have a mail access mode."), null);
+        if (input is null || !MailCalRules.TryParseAccessMode(input.MailAccessMode, out _))
+            return (Refusals.BadRequest("Mail access mode must be 'full', 'draft_only', or 'read_only'."), null);
+        return (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverinePut("/api/admin/mail-calendar/{id}/access-mode")]
+    public static (MailCalAccountView, Update<MailCalAccount>) Put(
+        SetMailAccessModeInput input,
+        [NotBody] MailCalAccount account,
+        TimeProvider clock)
+    {
+        MailCalRules.TryParseAccessMode(input.MailAccessMode, out var mode);
+        account.MailAccessMode = mode;
+        account.UpdatedAt = clock.GetUtcNow();
+        return (MailCalAccountView.Of(account), Storage.Update(account));
+    }
 }

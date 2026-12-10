@@ -2,7 +2,7 @@
 import { ChevronRight, Clock, ShieldCheck } from '@lucide/vue'
 import { computed, useId } from 'vue'
 import type { Approval } from '../types'
-import { prettyArguments, reasonParts, skillArguments } from '../lib/approvalArguments'
+import { mailArguments, prettyArguments, reasonParts, skillArguments } from '../lib/approvalArguments'
 import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
@@ -22,6 +22,11 @@ const pretty = computed(() => prettyArguments(props.approval.arguments))
  * person must read before they approve, so each is shown as text with its size, its lines kept, instead of one JSON string.
  */
 const skill = computed(() => (props.approval.tool === 'skill_manage' ? skillArguments(props.approval.arguments) : null))
+
+/** Email preview for `mail_send` and `mail_draft` cards: recipients, subject, and body stay visible without expanding Details. */
+const mail = computed(() =>
+  props.approval.tool === 'mail_send' || props.approval.tool === 'mail_draft' ? mailArguments(props.approval.arguments) : null,
+)
 
 /** The warning, and apart from it the whole of what will run or be written. */
 const reason = computed(() => reasonParts(props.approval.tool, props.approval.reason))
@@ -71,6 +76,19 @@ const argumentsBlock =
       data-shown
       class="min-w-0 rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-card-foreground"
     ><template v-for="(part, i) in reason.shown" :key="i"><template v-if="i % 2">{{ part }}</template><span v-else-if="part" class="inline-block max-w-full [overflow-wrap:anywhere]">{{ part }}</span></template></pre>
+    <!-- Email body preview: always visible above Details so recipients, subject, and body are inspected before approving. -->
+    <div v-if="mail" data-mail-preview class="flex min-w-0 flex-col gap-2 rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 text-card-foreground">
+      <div class="flex flex-col gap-0.5 text-xs">
+        <p v-if="mail.account" class="break-words"><span class="font-semibold">Account:</span> {{ mail.account }}</p>
+        <p class="break-words"><span class="font-semibold">To:</span> {{ mail.to }}</p>
+        <p v-if="mail.cc" class="break-words"><span class="font-semibold">Cc:</span> {{ mail.cc }}</p>
+        <p class="break-words"><span class="font-semibold">Subject:</span> {{ mail.subject }}</p>
+      </div>
+      <div class="flex flex-col gap-1 border-t border-notice-border/50 pt-2">
+        <p class="text-xs font-medium text-muted-foreground">Body · {{ mail.bodySize }}</p>
+        <pre data-mail-body class="max-h-80 overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">{{ mail.body }}</pre>
+      </div>
+    </div>
     <!-- Closed, except that a skill save's text is what a person must read before approving it: that stays in view. -->
     <details data-details :open="!!skill" class="group min-w-0">
       <summary

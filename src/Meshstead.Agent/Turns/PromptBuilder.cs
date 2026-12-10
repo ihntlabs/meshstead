@@ -362,6 +362,10 @@ public static partial class PromptBuilder
                 (false, true) => "calendar",
                 _ => "none",
             };
+            if (a.SupportsMail && a.MailAccessMode == MailAccessMode.ReadOnly)
+                caps += " (read-only)";
+            else if (a.SupportsMail && a.MailAccessMode == MailAccessMode.DraftOnly)
+                caps += " (draft-only)";
             var scope = a.Scope switch
             {
                 MailCalAccountScope.Personal => "personal",

@@ -4,6 +4,9 @@ export type MailCalAccountKind = 'jmap' | 'imap' | 'caldav' | 'google'
 /** Who owns and may use a mail/calendar account, matching `MailCalAccountScope` on the server. */
 export type MailCalAccountScope = 'personal' | 'org' | 'agent'
 
+/** What mail operations an account permits (`MailAccessMode` on the server). */
+export type MailAccessMode = 'full' | 'draft_only' | 'read_only'
+
 /**
  * One connected mail and/or calendar account as returned by `/api/me/mail-calendar`, `/api/mail-calendar/shared`,
  * and `/api/admin/mail-calendar`. Never carries credentials or secret material.
@@ -23,6 +26,7 @@ export type MailCalAccountView = {
   defaultCalendarId: string | null
   supportsMail: boolean
   supportsCalendar: boolean
+  mailAccessMode?: MailAccessMode
   connectedAt: string
   updatedAt: string
 }
@@ -43,6 +47,7 @@ export type MailCalAccountInput = {
   smtpUseTls?: boolean
   defaultCalendarId?: string | null
   allowInSharedRoomsWithApproval?: boolean
+  mailAccessMode?: MailAccessMode
 }
 
 /** Write-only payload for `PUT /api/admin/mail-calendar/{label}`. */

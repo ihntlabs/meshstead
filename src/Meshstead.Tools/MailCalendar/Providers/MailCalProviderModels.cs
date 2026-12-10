@@ -40,13 +40,19 @@ public sealed record MailSearchQuery(
     DateTimeOffset? Before = null,
     int Limit = 20);
 
+public sealed record MailCalendarInvite(
+    string IcsContent,
+    string Method = "REQUEST",
+    string Filename = "invite.ics");
+
 public sealed record MailDraftRequest(
     IReadOnlyList<string> To,
     string Subject,
     string BodyText,
     IReadOnlyList<string>? Cc = null,
     string? InReplyTo = null,
-    string? ThreadId = null);
+    string? ThreadId = null,
+    MailCalendarInvite? CalendarInvite = null);
 
 public sealed record MailSendResult(string MessageId, string? ThreadId, bool IsDraft);
 
@@ -66,7 +72,9 @@ public sealed record CalendarEventItem(
     string? Status,
     IReadOnlyList<string> Attendees,
     string? Etag = null,
-    DateTimeOffset? LastModified = null);
+    DateTimeOffset? LastModified = null,
+    string? Organizer = null,
+    bool ServerHandledInvites = false);
 
 public sealed record CalendarEventCreate(
     string? CalendarId,
@@ -76,7 +84,8 @@ public sealed record CalendarEventCreate(
     bool AllDay = false,
     string? Location = null,
     string? Description = null,
-    IReadOnlyList<string>? Attendees = null);
+    IReadOnlyList<string>? Attendees = null,
+    string? OrganizerEmail = null);
 
 public sealed record CalendarEventUpdate(
     string Uid,

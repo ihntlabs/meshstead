@@ -3,6 +3,7 @@ import { useSession } from '@/features/auth/store'
 // One component for every chat route, so moving between rooms and threads never remounts it.
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
 const BoardsPage = () => import('@/features/boards/pages/BoardsPage.vue')
+const ListsPage = () => import('@/features/lists/pages/ListsPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -26,6 +27,8 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/share', name: 'share-target', component: () => import('@/features/chat/pages/ShareTargetPage.vue'), meta: { title: 'Share to chat' } },
       { path: '/boards', name: 'boards', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
+      { path: '/lists', name: 'lists', component: ListsPage, meta: { title: 'Lists' } },
+      { path: '/lists/:listId', name: 'list-detail', component: ListsPage, meta: { title: 'Lists' } },
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
       { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue'), meta: { title: 'Account & Channels' } },
       { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue'), meta: { title: 'Jobs' } },

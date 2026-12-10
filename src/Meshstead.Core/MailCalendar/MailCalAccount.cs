@@ -23,6 +23,14 @@ public enum MailCalAccountScope
     Agent = 2,
 }
 
+/// <summary>What mail operations an account permits.</summary>
+public enum MailAccessMode
+{
+    Full = 0,
+    DraftOnly = 1,
+    ReadOnly = 2,
+}
+
 /// <summary>
 /// A connected mail and/or calendar account in an org (personal, org-wide/family, or agent-owned). Holds no secret:
 /// credentials are sealed in the linked <see cref="SecretBlobId"/> (<c>SecretBlob</c>) and bound to this record's
@@ -77,6 +85,9 @@ public sealed class MailCalAccount
 
     public bool SupportsMail { get; set; }
     public bool SupportsCalendar { get; set; }
+
+    /// <summary>Whether agents may send, only draft, or only read mail on this account.</summary>
+    public MailAccessMode MailAccessMode { get; set; } = MailAccessMode.Full;
 
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset ConnectedAt { get; set; }
@@ -282,6 +293,38 @@ public static partial class MailCalRules
         {
             target = value;
             return true;
+        }
+    }
+
+    public static string FormatAccessMode(MailAccessMode mode) => mode switch
+    {
+        MailAccessMode.Full => "full",
+        MailAccessMode.DraftOnly => "draft_only",
+        MailAccessMode.ReadOnly => "read_only",
+        _ => "full",
+    };
+
+    public static bool TryParseAccessMode(string? raw, out MailAccessMode mode)
+    {
+        mode = MailAccessMode.Full;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "full":
+                mode = MailAccessMode.Full;
+                return true;
+            case "draft_only":
+            case "draft-only":
+            case "draftonly":
+                mode = MailAccessMode.DraftOnly;
+                return true;
+            case "read_only":
+            case "read-only":
+            case "readonly":
+                mode = MailAccessMode.ReadOnly;
+                return true;
+            default:
+                return false;
         }
     }
 }

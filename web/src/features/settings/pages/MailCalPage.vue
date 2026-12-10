@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Mail } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listAgents } from '@/features/admin/api'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
@@ -24,10 +25,15 @@ import {
   listSharedMailCalAccounts,
   putAdminMailCalAccount,
   putMailCalAccount,
+  setAdminMailCalAccessMode,
+  setMailCalAccessMode,
   setMailCalSharedRoomApproval,
 } from '../mailCalApi'
-import type { AdminMailCalAccountInput, MailCalAccountInput, MailCalAccountView, MailCalCheckView } from '../mailCalTypes'
+import type { AdminMailCalAccountInput, MailAccessMode, MailCalAccountInput, MailCalAccountView, MailCalCheckView } from '../mailCalTypes'
+import { getMyOAuthAvailability, startAdminGoogleMailCalOAuth, startGoogleMailCalOAuth } from '../oauthApi'
 
+const route = useRoute()
+const router = useRouter()
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')
 const queryClient = useQueryClient()
@@ -39,6 +45,8 @@ const sharedQuery = useQuery({
   retry: false,
 })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents, retry: false })
+const oauthQuery = useQuery({ queryKey: keys.oauthClients.availability(), queryFn: getMyOAuthAvailability, retry: false })
+const googleOAuthEnabled = computed(() => oauthQuery.data.value?.google ?? false)
 
 const accounts = computed(() => query.data.value ?? [])
 const sharedAccounts = computed(() => sharedQuery.data.value ?? [])
@@ -50,6 +58,8 @@ const deleting = ref<MailCalAccountView | null>(null)
 const formResetSeq = shallowRef(0)
 const checkingId = shallowRef<string | null>(null)
 const togglingSharedId = shallowRef<string | null>(null)
+const togglingAccessId = shallowRef<string | null>(null)
+const startingGoogleOAuth = shallowRef(false)
 const checkResults = reactive<Record<string, MailCalCheckView | null>>({})
 const checkErrors = reactive<Record<string, string | null>>({})
 
@@ -97,6 +107,71 @@ const toggleShared = useMutation({
   onSettled: () => {
     togglingSharedId.value = null
   },
+})
+
+const changeAccessMode = useMutation({
+  mutationFn: ({ id, mode, isShared }: { id: string; mode: MailAccessMode; isShared: boolean }) =>
+    isShared ? setAdminMailCalAccessMode(id, mode) : setMailCalAccessMode(id, mode),
+  onMutate: ({ id }) => {
+    togglingAccessId.value = id
+  },
+  onSuccess: async (updated) => {
+    toast.success(`Updated '${updated.label}' mail access mode.`)
+    await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
+  },
+  onSettled: () => {
+    togglingAccessId.value = null
+  },
+})
+
+async function handleStartGoogleOAuth(payload: {
+  scope: 'personal' | 'org' | 'agent'
+  agentId?: string | null
+  label?: string | null
+  mailAccessMode: MailAccessMode
+  includeMail: boolean
+  includeCalendar: boolean
+  allowInSharedRoomsWithApproval: boolean
+  defaultCalendarId?: string | null
+}) {
+  startingGoogleOAuth.value = true
+  try {
+    const returnUrl = '/settings/integrations?tab=mail-cal'
+    const res =
+      payload.scope === 'personal'
+        ? await startGoogleMailCalOAuth({ ...payload, returnUrl })
+        : await startAdminGoogleMailCalOAuth({
+            scope: payload.scope,
+            agentId: payload.agentId,
+            label: payload.label,
+            mailAccessMode: payload.mailAccessMode,
+            includeMail: payload.includeMail,
+            includeCalendar: payload.includeCalendar,
+            defaultCalendarId: payload.defaultCalendarId,
+            returnUrl,
+          })
+    window.location.assign(res.authorizeUrl)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : 'Could not start Google OAuth flow.')
+    startingGoogleOAuth.value = false
+  }
+}
+
+onMounted(async () => {
+  const connected = typeof route.query.oauth_connected === 'string' ? route.query.oauth_connected : null
+  const oauthErr = typeof route.query.oauth_error === 'string' ? route.query.oauth_error : null
+  if (!connected && !oauthErr) return
+  if (connected === 'google') {
+    toast.success('Connected Google Mail & Calendar account.')
+    await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
+  } else if (oauthErr) {
+    toast.error(`Google OAuth failed (${oauthErr}).`)
+  }
+  const nextQuery = { ...route.query }
+  delete nextQuery.oauth_connected
+  delete nextQuery.oauth_error
+  delete nextQuery.label
+  await router.replace({ query: nextQuery })
 })
 
 const check = useMutation({
@@ -259,10 +334,13 @@ function handleCancelAdminEdit() {
 
     <MailCalAccountForm
       :editing="editing"
-      :busy="busy"
+      :busy="busy || startingGoogleOAuth"
       :error="formError"
       :reset-seq="formResetSeq"
+      :google-o-auth-enabled="googleOAuthEnabled"
+      :is-admin="isAdmin"
       @save="handleSave"
+      @start-google-o-auth="handleStartGoogleOAuth"
       @cancel="handleCancelEdit"
     />
 
@@ -293,12 +371,14 @@ function handleCancelAdminEdit() {
         :busy="busy"
         :checking="checkingId === acct.id"
         :toggling-shared="togglingSharedId === acct.id"
+        :toggling-access-mode="togglingAccessId === acct.id"
         :check-result="checkResults[acct.id] ?? null"
         :check-error="checkErrors[acct.id] ?? null"
         @edit="startEdit(acct)"
         @check="check.mutate({ id: acct.id, isShared: false })"
         @remove="startDelete(acct)"
         @toggle-shared-rooms="(allow) => toggleShared.mutate({ id: acct.id, allow })"
+        @change-access-mode="(mode) => changeAccessMode.mutate({ id: acct.id, mode, isShared: false })"
       />
     </ul>
 
@@ -320,10 +400,13 @@ function handleCancelAdminEdit() {
         mode="admin"
         :agents="agents"
         :editing="adminEditing"
-        :busy="adminBusy"
+        :busy="adminBusy || startingGoogleOAuth"
         :error="adminFormError"
         :reset-seq="adminFormResetSeq"
+        :google-o-auth-enabled="googleOAuthEnabled"
+        :is-admin="isAdmin"
         @save-admin="handleAdminSave"
+        @start-google-o-auth="handleStartGoogleOAuth"
         @cancel="handleCancelAdminEdit"
       />
 
@@ -336,11 +419,13 @@ function handleCancelAdminEdit() {
           :readonly="!isAdmin"
           :busy="adminBusy"
           :checking="checkingId === acct.id"
+          :toggling-access-mode="togglingAccessId === acct.id"
           :check-result="checkResults[acct.id] ?? null"
           :check-error="checkErrors[acct.id] ?? null"
           @edit="startAdminEdit(acct)"
           @check="check.mutate({ id: acct.id, isShared: true })"
           @remove="startAdminDelete(acct)"
+          @change-access-mode="(mode) => changeAccessMode.mutate({ id: acct.id, mode, isShared: true })"
         />
       </ul>
     </section>

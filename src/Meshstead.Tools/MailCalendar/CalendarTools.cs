@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Connections;
 using Meshstead.Tools;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -175,14 +176,14 @@ public sealed class CalendarCreateEventTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Create a new calendar event on an eligible CalDAV or Google Calendar account.",
-        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label (e.g. 'family' or 'personal:work') or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"summary":{"type":"string","maxLength":500,"description":"Event title/summary."},"start":{"type":"string","description":"ISO-8601 start date/time."},"end":{"type":"string","description":"ISO-8601 end date/time (defaults to +1h, or +1d for all-day)."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"Optional location."},"description":{"type":"string","description":"Optional description."},"attendees":{"type":"array","items":{"type":"string"},"description":"Optional attendee email addresses."}},"required":["summary","start"],"additionalProperties":false}""",
+        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label (e.g. 'family' or 'personal:work') or id."},"mail_account":{"type":"string","description":"Optional paired mail account label or id used to email iTIP attendee invites for CalDAV calendars."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"summary":{"type":"string","maxLength":500,"description":"Event title/summary."},"start":{"type":"string","description":"ISO-8601 start date/time."},"end":{"type":"string","description":"ISO-8601 end date/time (defaults to +1h, or +1d for all-day)."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"Optional location."},"description":{"type":"string","description":"Optional description."},"attendees":{"type":"array","items":{"type":"string"},"description":"Optional attendee email addresses."}},"required":["summary","start"],"additionalProperties":false}""",
         ToolEffect.Write,
         TimeSpan.FromSeconds(45),
         Group: ToolGroups.Calendar);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        if (!TryParseCreate(call.ArgumentsJson, out var create, out var accountSel, out var err))
+        if (!TryParseCreate(call.ArgumentsJson, out var create, out var accountSel, out var mailAccountSel, out var err))
             return ApprovalNeed.Fails(err!);
 
         var access = services.GetRequiredService<MailCalAccess>();
@@ -190,9 +191,23 @@ public sealed class CalendarCreateEventTool : ITool
         if (account is null) return ApprovalNeed.Fails(refusal!);
 
         var hasAttendees = create.Attendees is { Count: > 0 };
-        var reason = $"Create calendar event \"{create.Summary}\" on {MailCalToolSupport.AccountDescriptor(ctx, account)} at {create.Start:yyyy-MM-dd HH:mm}"
-            + (hasAttendees ? $" (inviting {string.Join(", ", create.Attendees!)})" : "");
-        var target = MailCalToolSupport.WriteApprovalScope(ctx, account);
+        MailCalAccount? inviteMail = null;
+        if (hasAttendees && account.Kind == MailCalAccountKind.CalDav)
+        {
+            var (resolvedMail, mailRefusal) = await ResolveInviteMailAccountAsync(access, ctx, account, mailAccountSel, ct);
+            if (mailRefusal is not null) return ApprovalNeed.Fails(mailRefusal);
+            inviteMail = resolvedMail;
+        }
+
+        var inviteNote = hasAttendees
+            ? inviteMail is not null
+                ? $" (inviting {string.Join(", ", create.Attendees!)}; may email iTIP invites via {MailCalToolSupport.AccountDescriptor(ctx, inviteMail)})"
+                : $" (inviting {string.Join(", ", create.Attendees!)})"
+            : "";
+        var reason = $"Create calendar event \"{create.Summary}\" on {MailCalToolSupport.AccountDescriptor(ctx, account)} at {create.Start:yyyy-MM-dd HH:mm}{inviteNote}";
+        var target = inviteMail is not null && MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, inviteMail)
+            ? Scope.Person(ctx.Speaker)
+            : MailCalToolSupport.WriteApprovalScope(ctx, account);
 
         // External attendee invitations send email invites; keep those explicitly approved per call.
         if (hasAttendees || !MailCalToolSupport.AllowsWidening(ctx, account))
@@ -210,7 +225,7 @@ public sealed class CalendarCreateEventTool : ITool
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var vis = MailCalToolSupport.VisibilityFor(ctx);
-        if (!TryParseCreate(call.ArgumentsJson, out var create, out var accountSel, out var err))
+        if (!TryParseCreate(call.ArgumentsJson, out var create, out var accountSel, out var mailAccountSel, out var err))
             return ToolResult.Fail(err!, vis);
 
         var access = services.GetRequiredService<MailCalAccess>();
@@ -222,18 +237,119 @@ public sealed class CalendarCreateEventTool : ITool
             if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
                 return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
 
+            var hasAttendees = create.Attendees is { Count: > 0 };
+            MailCalAccount? inviteMail = null;
+            if (hasAttendees && opened.Account.Kind == MailCalAccountKind.CalDav)
+            {
+                var (resolvedMail, mailRefusal) = await ResolveInviteMailAccountAsync(access, ctx, opened.Account, mailAccountSel, ct);
+                if (mailRefusal is not null) return ToolResult.Fail(mailRefusal, vis);
+                inviteMail = resolvedMail;
+                if (inviteMail is not null && MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, inviteMail) && !access.IsApproved)
+                    return ToolResult.Fail("Sending invites via your personal mail account in a shared room requires your explicit approval.", vis);
+            }
+
             return await MailCalToolSupport.RunSafeAsync(async () =>
             {
-                var created = await opened.Session.Calendar!.CreateEventAsync(create, ct);
-                return $"Created event [{created.Uid}] \"{created.Summary}\" on '{opened.Account.Label}' ({created.Start:yyyy-MM-dd HH:mm} - {created.End:yyyy-MM-dd HH:mm} UTC).";
+                var effectiveCreate = create;
+                if (hasAttendees && string.IsNullOrWhiteSpace(effectiveCreate.OrganizerEmail))
+                {
+                    var orgAddr = inviteMail?.AccountAddress ?? (opened.Account.AccountAddress.Contains('@', StringComparison.Ordinal) ? opened.Account.AccountAddress : null);
+                    if (!string.IsNullOrWhiteSpace(orgAddr))
+                        effectiveCreate = create with { OrganizerEmail = orgAddr };
+                }
+
+                var created = await opened.Session.Calendar!.CreateEventAsync(effectiveCreate, ct);
+                var baseMsg = $"Created event [{created.Uid}] \"{created.Summary}\" on '{opened.Account.Label}' ({created.Start:yyyy-MM-dd HH:mm} - {created.End:yyyy-MM-dd HH:mm} UTC).";
+                if (!hasAttendees || opened.Account.Kind != MailCalAccountKind.CalDav)
+                    return baseMsg;
+
+                if (created.ServerHandledInvites)
+                    return $"{baseMsg} Invites were scheduled by the CalDAV server.";
+
+                if (inviteMail is null)
+                    return $"{baseMsg} Attendees were recorded on the event, but no writable mail account was available to email iTIP invites.";
+
+                var (openedMail, mailOpenRefusal) = await access.OpenForSpeakerAsync(MailCalRules.QualifiedLabel(inviteMail), needMail: true, needCalendar: false, ct);
+                if (openedMail is null)
+                    return $"{baseMsg} Event saved, but iTIP invites could not be emailed: {mailOpenRefusal}";
+
+                using (openedMail)
+                {
+                    try
+                    {
+                        var organizer = !string.IsNullOrWhiteSpace(created.Organizer)
+                            ? created.Organizer
+                            : (effectiveCreate.OrganizerEmail ?? openedMail.Account.AccountAddress);
+                        var icsCreate = effectiveCreate with { OrganizerEmail = organizer };
+                        var ics = ICalendarCodec.BuildItipRequest(icsCreate, created.Uid, DateTimeOffset.UtcNow);
+                        var bodyText = $"Invitation: {created.Summary}\nWhen: {created.Start:yyyy-MM-dd HH:mm} - {created.End:yyyy-MM-dd HH:mm} UTC"
+                            + (!string.IsNullOrWhiteSpace(created.Location) ? $"\nWhere: {created.Location}" : "")
+                            + (!string.IsNullOrWhiteSpace(created.Description) ? $"\n\n{created.Description}" : "");
+                        var attendees = effectiveCreate.Attendees!.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()).ToList();
+                        await openedMail.Session.Mail!.SendMessageAsync(
+                            new MailDraftRequest(
+                                attendees,
+                                $"Invitation: {created.Summary}",
+                                bodyText,
+                                CalendarInvite: new MailCalendarInvite(ics)),
+                            ct);
+                        return $"{baseMsg} Emailed iTIP invites via '{openedMail.Account.Label}'.";
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested && ex is MailCalProviderException or FetchRefusedException or ConnectionNotAllowedException or ConnectionFailedException or HttpRequestException or System.IO.IOException)
+                    {
+                        return $"{baseMsg} Event saved, but emailing iTIP invites failed: {ex.Message}";
+                    }
+                }
             }, access, vis, ct);
         }
     }
 
-    private static bool TryParseCreate(string json, out CalendarEventCreate create, out string? accountSel, out string? error)
+    private static async Task<(MailCalAccount? Account, string? Refusal)> ResolveInviteMailAccountAsync(
+        MailCalAccess access,
+        TurnContext ctx,
+        MailCalAccount calendarAccount,
+        string? mailAccountSel,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(mailAccountSel))
+        {
+            var (explicitMail, refusal) = await access.ResolveAccountForSpeakerAsync(mailAccountSel, needMail: true, needCalendar: false, ct);
+            if (explicitMail is null) return (null, refusal);
+            if (explicitMail.MailAccessMode != MailAccessMode.Full)
+                return (null, $"Mail account '{explicitMail.Label}' is set to {MailCalRules.FormatAccessMode(explicitMail.MailAccessMode)} mode and cannot send iTIP invites.");
+            if (explicitMail.Kind == MailCalAccountKind.Imap && string.IsNullOrWhiteSpace(explicitMail.SmtpEndpoint))
+                return (null, $"Mail account '{explicitMail.Label}' has no SMTP server configured to send iTIP invites.");
+            return (explicitMail, null);
+        }
+
+        var (eligible, _) = await access.ListForSpeakerAsync(ct);
+        if (eligible is null || eligible.Count == 0) return (null, null);
+
+        var isPrivate = MailCalAccess.IsOwnPrivateTurn(ctx);
+        var writable = eligible
+            .Where(a => a.SupportsMail
+                && a.MailAccessMode == MailAccessMode.Full
+                && (a.Kind != MailCalAccountKind.Imap || !string.IsNullOrWhiteSpace(a.SmtpEndpoint))
+                && (isPrivate || a.Scope != MailCalAccountScope.Personal))
+            .ToList();
+        if (writable.Count == 0) return (null, null);
+
+        var sameScopeAndAddress = writable.FirstOrDefault(a =>
+            a.Scope == calendarAccount.Scope
+            && string.Equals(a.AccountAddress, calendarAccount.AccountAddress, StringComparison.OrdinalIgnoreCase));
+        if (sameScopeAndAddress is not null) return (sameScopeAndAddress, null);
+
+        var sameScope = writable.Where(a => a.Scope == calendarAccount.Scope && a.Owner == calendarAccount.Owner).ToList();
+        if (sameScope.Count == 1) return (sameScope[0], null);
+
+        return writable.Count == 1 ? (writable[0], null) : (null, null);
+    }
+
+    private static bool TryParseCreate(string json, out CalendarEventCreate create, out string? accountSel, out string? mailAccountSel, out string? error)
     {
         create = null!;
         accountSel = null;
+        mailAccountSel = null;
         error = null;
         if (!MailCalToolSupport.TryParseObject(json, out var root))
         {
@@ -241,6 +357,7 @@ public sealed class CalendarCreateEventTool : ITool
             return false;
         }
         accountSel = MailCalToolSupport.OptionalString(root, "account", out var badAcc);
+        mailAccountSel = MailCalToolSupport.OptionalString(root, "mail_account", out var badMailAcc);
         var calId = MailCalToolSupport.OptionalString(root, "calendar_id", out var badCal);
         var summary = MailCalToolSupport.OptionalString(root, "summary", out var badSum);
         var startRaw = MailCalToolSupport.OptionalString(root, "start", out var badStart);
@@ -248,7 +365,7 @@ public sealed class CalendarCreateEventTool : ITool
         var location = MailCalToolSupport.OptionalString(root, "location", out var badLoc);
         var description = MailCalToolSupport.OptionalString(root, "description", out var badDesc);
         var attendees = MailCalToolSupport.OptionalStringArray(root, "attendees", out var badAtt);
-        if (badAcc || badCal || badSum || badStart || badEnd || badLoc || badDesc || badAtt)
+        if (badAcc || badMailAcc || badCal || badSum || badStart || badEnd || badLoc || badDesc || badAtt)
         {
             error = "Invalid field types in calendar arguments.";
             return false;

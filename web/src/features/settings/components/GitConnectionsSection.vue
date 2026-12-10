@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, reactive } from 'vue'
+import { computed, onMounted, reactive, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -8,12 +10,17 @@ import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { connectGit, listGitConnections, removeGitConnection, type GitConnectionView } from '../connectionsApi'
+import { startConnectionOAuth } from '../oauthApi'
+import OAuthConnectBanner from './OAuthConnectBanner.vue'
 
+const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 
 // The server's answer: one card per registered Git provider, with the connected state where the caller has one. The card text is the
 // server's own, so the page carries no provider-specific copy. When a refetch fails, the stale cards stay and the error line says why.
 const connections = useQuery({ queryKey: keys.connections.mine(), queryFn: listGitConnections })
+const startingOAuthKind = shallowRef<string | null>(null)
 const cards = computed(() => connections.data.value)
 
 // The typed token lives only in this page-local record, keyed by the card it belongs to: it is never a query key, never cached as
@@ -66,6 +73,36 @@ function cardError(card: GitConnectionView): string | null {
     return remove.error.value instanceof ApiError ? remove.error.value.message : 'Could not remove Git connection.'
   return null
 }
+
+async function handleOAuthConnect(card: GitConnectionView, scopePreset: string | null) {
+  startingOAuthKind.value = card.kind
+  try {
+    const res = await startConnectionOAuth(card.kind, {
+      scopePreset,
+      returnUrl: '/settings/integrations?tab=connections',
+    })
+    window.location.assign(res.authorizeUrl)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : `Could not start ${card.displayName} OAuth flow.`)
+    startingOAuthKind.value = null
+  }
+}
+
+onMounted(async () => {
+  const connected = typeof route.query.oauth_connected === 'string' ? route.query.oauth_connected : null
+  const oauthErr = typeof route.query.oauth_error === 'string' ? route.query.oauth_error : null
+  if (!connected && !oauthErr) return
+  if (connected) {
+    toast.success('Connected account via OAuth.')
+    await queryClient.invalidateQueries({ queryKey: keys.connections.root() })
+  } else if (oauthErr) {
+    toast.error(`OAuth connection failed (${oauthErr}).`)
+  }
+  const nextQuery = { ...route.query }
+  delete nextQuery.oauth_connected
+  delete nextQuery.oauth_error
+  await router.replace({ query: nextQuery })
+})
 </script>
 
 <template>
@@ -106,6 +143,16 @@ function cardError(card: GitConnectionView): string | null {
         </p>
 
         <p v-if="cardError(card)" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ cardError(card) }}</p>
+
+        <OAuthConnectBanner
+          v-if="card.oauth?.available"
+          :kind="card.kind"
+          :display-name="card.displayName"
+          :connected="Boolean(card.account)"
+          :scope-options="card.oauth.scopeOptions"
+          :busy="busy || startingOAuthKind !== null"
+          @connect="handleOAuthConnect(card, $event)"
+        />
 
         <form class="flex flex-col gap-3 sm:flex-row" @submit.prevent="save(card)">
           <Field class="min-w-0 flex-1">
