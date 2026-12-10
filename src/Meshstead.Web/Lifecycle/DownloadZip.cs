@@ -26,8 +26,11 @@ internal static class DownloadZip
 
     private const int MaxNameChars = ArtifactTitles.MaxLength;
 
-    /// <summary>A chat and the files in it the requester may see, in the chat's order.</summary>
-    public sealed record Chat(string Title, IReadOnlyList<ChatArtifact> Files);
+    /// <summary>A user-uploaded chat attachment exported alongside a chat transcript.</summary>
+    public sealed record ExportedAttachment(ChatAttachment Attachment, string EntryName);
+
+    /// <summary>A chat and the files, transcript, and posted attachments in it the requester may see, in the chat's order.</summary>
+    public sealed record Chat(string Title, IReadOnlyList<ChatArtifact> Files, string? Transcript = null, IReadOnlyList<ExportedAttachment>? Attachments = null);
 
     /// <summary>
     /// What the zip holds, decided before the response begins. <see cref="Workspaces"/> are the workspaces the requester may read and asked
@@ -83,12 +86,85 @@ internal static class DownloadZip
     /// not read is not asked of the sandbox and not mentioned).
     /// </summary>
     public static async Task<Plan> PlanAsync(IReadOnlyList<ConversationThread> chats, RoomId? listsOf, IReadOnlyList<Workspace>? workspaces, PersonId viewer,
-        OrgSnapshot org, IQuerySession query, ChatArtifactStore artifacts, ILogger logger, CancellationToken ct)
+        OrgSnapshot org, IQuerySession query, ChatArtifactStore artifacts, IConversationReader reader, Room room, ILogger logger, CancellationToken ct)
     {
+        var authors = await AuthorNames.LoadAsync(query, org.Id.Value, ct);
+        var viewerSet = new HashSet<PersonId> { viewer };
         var folders = new List<Chat>(chats.Count);
         foreach (var chat in chats)
-            folders.Add(new Chat(chat.Title, await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct)));
-        var lists = listsOf is { } room ? await ListStore.InRoomForViewerAsync(query, room, viewer, org, ct) : [];
+        {
+            var chatFiles = await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct);
+            var messages = new List<MessageRecord>();
+            long afterVersion = 0;
+            while (true)
+            {
+                var batch = await reader.ReadSinceAsync(new ThreadId(chat.Id), viewerSet, org, afterVersion, MartenConversationReader.MaxLast, ct);
+                if (batch.Count == 0) break;
+                foreach (var msg in batch)
+                {
+                    if (!msg.OffRecord)
+                        messages.Add(msg);
+                }
+                if (batch.Count < MartenConversationReader.MaxLast) break;
+                afterVersion = batch[^1].Version;
+            }
+
+            var exportedAttachments = new List<ExportedAttachment>();
+            var attachmentsByMessage = new Dictionary<Guid, List<ExportedAttachment>>();
+            if (messages.Count > 0)
+            {
+                var exportedMessageIds = messages.Select(m => m.Id).ToHashSet();
+                var postedAttachments = await query.Query<ChatAttachment>()
+                    .Where(a => a.ThreadId == chat.Id && a.MessageId != null)
+                    .OrderBy(a => a.CreatedAt)
+                    .ToListAsync(ct);
+
+                var attachmentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var att in postedAttachments)
+                {
+                    if (att.MessageId is not { } msgId || !exportedMessageIds.Contains(msgId))
+                        continue;
+                    if (!AttachmentAuthority.CanRead(viewer, att, chat, room, org))
+                        continue;
+
+                    var entryName = EntryName("attachments", att.FileName, attachmentNames, att.FileExtension);
+                    var exported = new ExportedAttachment(att, entryName);
+                    exportedAttachments.Add(exported);
+                    if (!attachmentsByMessage.TryGetValue(msgId, out var list))
+                    {
+                        list = [];
+                        attachmentsByMessage[msgId] = list;
+                    }
+                    list.Add(exported);
+                }
+            }
+
+            string? transcript = null;
+            if (messages.Count > 0)
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.Append("# ").AppendLine(chat.Title);
+                foreach (var msg in messages)
+                {
+                    sb.AppendLine();
+                    var author = authors.For(msg);
+                    var timestamp = msg.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+                    var edited = msg.EditedAt is not null ? " (edited)" : "";
+                    sb.Append("## ").Append(author).Append(" — ").Append(timestamp).AppendLine(edited);
+                    if (!string.IsNullOrEmpty(msg.Text))
+                        sb.AppendLine(msg.Text);
+                    if (attachmentsByMessage.TryGetValue(msg.Id, out var msgAtts))
+                    {
+                        foreach (var exported in msgAtts)
+                            sb.Append("- [").Append(exported.Attachment.FileName).Append("](attachments/").Append(exported.EntryName).AppendLine(")");
+                    }
+                }
+                transcript = sb.ToString();
+            }
+
+            folders.Add(new Chat(chat.Title, chatFiles, transcript, exportedAttachments));
+        }
+        var lists = listsOf is { } listRoom ? await ListStore.InRoomForViewerAsync(query, listRoom, viewer, org, ct) : [];
 
         var readable = workspaces?.Where(w => Workspaces.ViewerMayRead(w, viewer, org)).ToList() ?? [];
         return new Plan(folders, lists, readable);
@@ -158,6 +234,11 @@ internal static class DownloadZip
         foreach (var chat in plan.Chats)
         {
             var folder = "chats/" + EntryName("chats", $"{++number:00} {chat.Title}", folders);
+            if (chat.Transcript is { Length: > 0 } transcript)
+            {
+                var transcriptName = EntryName(folder, "transcript", names, "md");
+                await WriteTextAsync(archive, $"{folder}/{transcriptName}", transcript, ct);
+            }
             foreach (var artifact in chat.Files)
             {
                 await using var bytes = await files.OpenReadAsync(artifact.ThreadId, artifact.Id, ct);
@@ -167,6 +248,19 @@ internal static class DownloadZip
                     continue;
                 }
                 var entry = archive.CreateEntry($"{folder}/{EntryName(folder, artifact.Title, names, artifact.FileExtension)}", CompressionLevel.Optimal);
+                var stream = await entry.OpenAsync(ct);
+                await bytes.CopyToAsync(stream, ct);
+                await stream.DisposeAsync();
+            }
+            foreach (var exported in chat.Attachments ?? [])
+            {
+                await using var bytes = await files.OpenReadAsync(exported.Attachment.ThreadId, exported.Attachment.Id, ct);
+                if (bytes is null)
+                {
+                    missing.Add(exported.Attachment.Id);
+                    continue;
+                }
+                var entry = archive.CreateEntry($"{folder}/attachments/{exported.EntryName}", CompressionLevel.Optimal);
                 var stream = await entry.OpenAsync(ct);
                 await bytes.CopyToAsync(stream, ct);
                 await stream.DisposeAsync();
