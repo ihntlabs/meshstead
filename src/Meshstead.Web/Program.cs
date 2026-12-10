@@ -427,7 +427,8 @@ builder.Services.AddMarten(sp =>
             .Index(v => v.OrgId)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
-            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug);
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex, a => a.OrgId, a => a.Owner, a => a.NormalizedLabel);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();

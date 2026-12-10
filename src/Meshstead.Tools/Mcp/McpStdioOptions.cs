@@ -26,6 +26,12 @@ public sealed class McpStdioOptions
     /// <summary>Sliding window over which consecutive startup/crash failures count toward opening the circuit.</summary>
     public TimeSpan CircuitBreakerFailureWindow { get; set; } = TimeSpan.FromMinutes(2);
 
-    /// <summary>How long the circuit remains open before allowing a single half-open probe attempt.</summary>
-    public TimeSpan CircuitBreakerOpenDuration { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>Base duration the circuit remains open before allowing a single half-open probe attempt (doubles on consecutive trips).</summary>
+    public TimeSpan CircuitBreakerOpenDuration { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Maximum backoff cap when the circuit breaker trips repeatedly.</summary>
+    public TimeSpan CircuitBreakerMaxOpenDuration { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Maximum automatic retries for transient HTTP transport or 429/5xx errors on read-only/idempotent requests.</summary>
+    public int HttpTransientRetries { get; set; } = 2;
 }

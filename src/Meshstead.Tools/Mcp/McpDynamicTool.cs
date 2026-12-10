@@ -17,12 +17,22 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
         if (!server.Enabled)
             return Task.FromResult<ApprovalNeed?>(ApprovalNeed.Fails($"MCP server \"{server.Name}\" is currently disabled."));
 
+        if (!server.IsToolEnabled(spec.RemoteName))
+            return Task.FromResult<ApprovalNeed?>(ApprovalNeed.Fails($"MCP tool \"{spec.RemoteName}\" on \"{server.Name}\" is currently disabled."));
+
+        var scope = Workspaces.For(ctx).Scope;
+        var preview = call.ArgumentsJson.Length <= 800 ? call.ArgumentsJson : call.ArgumentsJson[..800] + "…";
+
+        if (server.Trust == McpTrustLevel.Untrusted)
+        {
+            var untrustedReason = $"Untrusted MCP server {server.Name} — {spec.RemoteName}\n\n{preview}";
+            return Task.FromResult<ApprovalNeed?>(new ApprovalNeed(untrustedReason, scope));
+        }
+
         if (spec.Effect == ToolEffect.Read)
             return Task.FromResult<ApprovalNeed?>(null);
 
-        var scope = Workspaces.For(ctx).Scope;
         var own = scope.Kind == ScopeKind.Person;
-        var preview = call.ArgumentsJson.Length <= 800 ? call.ArgumentsJson : call.ArgumentsJson[..800] + "…";
         var reason = $"MCP server {server.Name} — {spec.RemoteName}\n\n{preview}";
 
         if (spec.Effect == ToolEffect.Destructive)
@@ -43,6 +53,8 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
         var visibility = Visibility.Of(Workspaces.For(ctx).Scope);
         if (!server.Enabled)
             return ToolResult.Fail($"MCP server \"{server.Name}\" is currently disabled.", visibility);
+        if (!server.IsToolEnabled(spec.RemoteName))
+            return ToolResult.Fail($"MCP tool \"{spec.RemoteName}\" on \"{server.Name}\" is currently disabled.", visibility);
 
         var store = services.GetRequiredService<McpServerStore>();
         if (server.Transport == McpTransportKind.Stdio)

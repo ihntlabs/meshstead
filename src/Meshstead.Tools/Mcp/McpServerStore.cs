@@ -92,13 +92,14 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
     {
         public void Execute(IDocumentSession session)
         {
-            if (Existing is not null)
-                session.Delete(Existing);
             if (DeleteOldBlobId is { } oldBlobId)
                 session.Delete<SecretBlob>(oldBlobId);
             if (NewBlob is not null)
                 session.Insert(NewBlob);
-            session.Insert(Server);
+            if (Existing is not null)
+                session.Store(Server);
+            else
+                session.Insert(Server);
         }
     }
 
@@ -113,7 +114,8 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         bool enabled,
         IReadOnlyList<McpToolSpec> tools,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        McpTrustLevel? trust = null)
     {
         await using var q = store.QuerySession();
         var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
@@ -153,9 +155,12 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             AuthHeaderName = authKind == McpAuthKind.Header ? authHeaderName : null,
             SecretBlobId = plainSecret is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
             LastSyncedAt = now,
             LastSyncError = null,
             UpdatedAt = now,
+            Version = existing?.Version ?? Guid.Empty,
         };
 
         var newBlob = SealIfNeeded(next, plainSecret, now);
@@ -173,7 +178,8 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         IReadOnlyList<McpToolSpec> tools,
         DateTimeOffset now,
         CancellationToken ct,
-        IReadOnlyDictionary<string, string>? plainEnv = null)
+        IReadOnlyDictionary<string, string>? plainEnv = null,
+        McpTrustLevel? trust = null)
     {
         await using var q = store.QuerySession();
         var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
@@ -206,9 +212,12 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             PlainEnv = cleanPlain,
             SecretBlobId = envJson is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
             LastSyncedAt = now,
             LastSyncError = null,
             UpdatedAt = now,
+            Version = existing?.Version ?? Guid.Empty,
         };
 
         var newBlob = SealIfNeeded(next, envJson, now);

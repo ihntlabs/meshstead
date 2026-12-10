@@ -14,6 +14,16 @@ export type McpToolView = {
   toolName: string
   description: string
   effect: 'Read' | 'Write' | 'Destructive'
+  enabled: boolean
+}
+
+export type McpServerHealthView = {
+  status: 'healthy' | 'degraded' | 'open' | 'half_open'
+  consecutiveTrips: number
+  recentFailures: number
+  nextRetryAt: string | null
+  lastError: string | null
+  lastSuccessAt: string | null
 }
 
 export type McpEnvEntryView = {
@@ -28,6 +38,7 @@ export type McpServerView = {
   transport: 'http' | 'stdio'
   url: string
   enabled: boolean
+  trust: 'trusted' | 'untrusted'
   authKind: 'none' | 'bearer' | 'header'
   authHeaderName: string | null
   hasSecret: boolean
@@ -38,6 +49,7 @@ export type McpServerView = {
   lastSyncedAt: string | null
   lastSyncError: string | null
   tools: McpToolView[]
+  health?: McpServerHealthView
 }
 
 export type McpServerInput = {
@@ -52,6 +64,7 @@ export type McpServerInput = {
   env?: Record<string, string | null>
   plainEnv?: Record<string, string>
   enabled?: boolean
+  trust?: 'trusted' | 'untrusted'
 }
 
 export type McpRegistryEnvVar = {
@@ -111,6 +124,17 @@ export const setMcpServerEnabled = (slug: string, enabled: boolean) =>
   api<McpServerView>(`/api/admin/mcp/${encodeURIComponent(slug)}/enabled`, {
     method: 'PUT',
     body: { enabled },
+  })
+
+export const setMcpToolEnabled = (slug: string, body: { remoteName?: string; enabled: boolean; all?: boolean }) =>
+  api<McpServerView>(`/api/admin/mcp/${encodeURIComponent(slug)}/tools/enabled`, {
+    method: 'PUT',
+    body,
+  })
+
+export const reconnectMcpServer = (slug: string) =>
+  api<McpServerView>(`/api/admin/mcp/${encodeURIComponent(slug)}/reconnect`, {
+    method: 'POST',
   })
 
 export const deleteMcpServer = (slug: string) =>

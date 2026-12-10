@@ -283,6 +283,11 @@ public sealed class McpRegisterServerTool : ITool
               "enum": ["http", "stdio"],
               "description": "Transport type: http (remote MCP URL) or stdio (command run inside an isolated sandbox). Defaults to http."
             },
+            "trust": {
+              "type": "string",
+              "enum": ["trusted", "untrusted"],
+              "description": "Trust policy: trusted (follow tool read/write hints) or untrusted (require per-call human approval for every tool, including reads). Defaults to trusted."
+            },
             "url": {
               "type": "string",
               "description": "HTTP/HTTPS endpoint URL (required when transport is http)."
@@ -340,6 +345,7 @@ public sealed class McpRegisterServerTool : ITool
         string Slug,
         McpTransportKind Transport,
         bool Enabled,
+        McpTrustLevel? Trust,
         Uri? Url,
         McpAuthKind AuthKind,
         string? AuthHeaderName,
@@ -455,7 +461,7 @@ public sealed class McpRegisterServerTool : ITool
         {
             prepared = await store.PrepareUpsertAsync(
                 ctx.Org, plan.Slug, plan.Name, uri.ToString(), plan.AuthKind, plan.AuthHeaderName,
-                plan.HttpSecretValue, plan.Enabled, syncResult.Tools, now, ct);
+                plan.HttpSecretValue, plan.Enabled, syncResult.Tools, now, ct, plan.Trust);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -506,7 +512,7 @@ public sealed class McpRegisterServerTool : ITool
         try
         {
             prepared = await store.PrepareStdioUpsertAsync(
-                ctx.Org, plan.Slug, plan.Name, plan.Command!, plan.Args, plan.EnvUpdates, plan.Enabled, syncResult.Tools, now, ct, plan.PlainEnv);
+                ctx.Org, plan.Slug, plan.Name, plan.Command!, plan.Args, plan.EnvUpdates, plan.Enabled, syncResult.Tools, now, ct, plan.PlainEnv, plan.Trust);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -569,6 +575,14 @@ public sealed class McpRegisterServerTool : ITool
         if (!McpManagementHelpers.TryGetOptionalBool(root, "enabled", true, out var enabled, out var enErr))
             return (null, enErr);
 
+        McpTrustLevel? trust = null;
+        if (root.TryGetProperty("trust", out var trustProp) && trustProp.ValueKind != JsonValueKind.Null)
+        {
+            if (trustProp.ValueKind != JsonValueKind.String || !McpRules.TryParseTrustLevel(trustProp.GetString(), out var parsedTrust))
+                return (null, "Trust must be \"trusted\" or \"untrusted\".");
+            trust = parsedTrust;
+        }
+
         var mcpStore = services.GetRequiredService<McpServerStore>();
         var secretStore = services.GetRequiredService<UserSecretStore>();
         var existing = await mcpStore.FindBySlugAsync(ctx.Org, slug, ct);
@@ -620,7 +634,7 @@ public sealed class McpRegisterServerTool : ITool
             }
 
             return (new ValidatedRegistration(
-                rawName, slug, McpTransportKind.Http, enabled, uri, authKind, headerName, secretName, secretValue,
+                rawName, slug, McpTransportKind.Http, enabled, trust, uri, authKind, headerName, secretName, secretValue,
                 null, [], [], [], [], existing), null);
         }
 
@@ -671,7 +685,7 @@ public sealed class McpRegisterServerTool : ITool
             return (null, $"At most {McpRules.MaxEnvVars} environment variables are allowed.");
 
         return (new ValidatedRegistration(
-            rawName, slug, McpTransportKind.Stdio, enabled, null, McpAuthKind.None, null, null, null,
+            rawName, slug, McpTransportKind.Stdio, enabled, trust, null, McpAuthKind.None, null, null, null,
             command, args, plainEnv, cleanSecretNames, envUpdates, existing), null);
     }
 
@@ -812,7 +826,9 @@ public sealed class McpEnableToolsTool : ITool
         List<string> resolved;
         if (requestedNames.Count == 0)
         {
-            resolved = [.. server.Tools.Select(t => t.ToolName).Distinct(StringComparer.Ordinal)];
+            resolved = [.. server.EnabledTools().Select(t => t.ToolName).Distinct(StringComparer.Ordinal)];
+            if (resolved.Count == 0)
+                return (null, $"All tools on MCP server \"{server.Name}\" ({slug}) are currently disabled. Enable at least one in Admin → Integrations first.");
         }
         else
         {
@@ -826,6 +842,8 @@ public sealed class McpEnableToolsTool : ITool
                     || string.Equals(t.RemoteName, trimmed, StringComparison.Ordinal));
                 if (spec is null)
                     return (null, $"Tool \"{trimmed}\" is not offered by MCP server \"{server.Slug}\".");
+                if (!server.IsToolEnabled(spec.RemoteName))
+                    return (null, $"MCP tool \"{spec.RemoteName}\" is currently disabled on server \"{server.Slug}\". Enable it in Admin → Integrations first.");
                 if (seen.Add(spec.ToolName))
                     resolvedSet.Add(spec.ToolName);
             }

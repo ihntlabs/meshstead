@@ -6,6 +6,7 @@ using Meshstead.Mcp;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests.Mcp;
 
@@ -280,5 +281,111 @@ public class McpHttpClientTests
             Stored.Clear();
             return Task.CompletedTask;
         }
+    }
+
+    [Fact]
+    public async Task transient_503_on_initialize_retries_and_succeeds()
+    {
+        var initAttempts = 0;
+        var transport = new StubTransport(async req =>
+        {
+            var body = await req.Content!.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var method = doc.RootElement.GetProperty("method").GetString();
+            var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetInt32() : 0;
+
+            if (method == "initialize")
+            {
+                initAttempts++;
+                if (initAttempts == 1)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                return JsonResponse(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = new { protocolVersion = "2025-03-26" } }));
+            }
+            if (method == "notifications/initialized")
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
+            if (method == "tools/list")
+            {
+                return JsonResponse(JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0",
+                    id,
+                    result = new { tools = new[] { new { name = "ping", description = "Ping" } } },
+                }));
+            }
+            throw new InvalidOperationException($"Unexpected method {method}");
+        });
+
+        var options = Options.Create(new McpStdioOptions { HttpTransientRetries = 2 });
+        var client = new McpHttpClient(transport, options: options);
+        var sync = await client.DiscoverToolsAsync("demo", "Demo", new Uri("https://mcp.example.com/mcp"), McpAuthKind.None, null, null, [], CancellationToken.None);
+
+        initAttempts.ShouldBe(2);
+        sync.Tools.ShouldHaveSingleItem().RemoteName.ShouldBe("ping");
+    }
+
+    [Fact]
+    public async Task http_call_does_not_retry_tools_call_and_trips_circuit_breaker_on_503()
+    {
+        var toolCallAttempts = 0;
+        var return503 = true;
+        var transport = new StubTransport(async req =>
+        {
+            var body = await req.Content!.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var method = doc.RootElement.GetProperty("method").GetString();
+            var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetInt32() : 0;
+
+            if (method == "initialize")
+                return JsonResponse(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = new { protocolVersion = "2025-03-26" } }));
+            if (method == "notifications/initialized")
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
+            if (method == "tools/call")
+            {
+                toolCallAttempts++;
+                if (return503)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                return JsonResponse(JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0",
+                    id,
+                    result = new { isError = false, content = new[] { new { type = "text", text = "ok\u200B!" } } },
+                }));
+            }
+            throw new InvalidOperationException($"Unexpected method {method}");
+        });
+
+        var options = new McpStdioOptions
+        {
+            HttpTransientRetries = 2,
+            CircuitBreakerFailureThreshold = 2,
+            CircuitBreakerOpenDuration = TimeSpan.FromSeconds(10),
+        };
+        var health = new McpHealthTracker(options, TimeProvider.System);
+        var client = new McpHttpClient(transport, health, Options.Create(options));
+        var server = new McpServer
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Guid.NewGuid(),
+            Slug = "http_flaky",
+            Name = "HTTP Flaky",
+            Url = "https://mcp.example.com/mcp",
+            Enabled = true,
+        };
+
+        // Two failed tools/call attempts -> each calls tools/call exactly ONCE (no auto-retry on tools/call!) and trips breaker
+        await Should.ThrowAsync<McpClientException>(() => client.CallToolAsync(server, null, [], "ping", "{}", CancellationToken.None));
+        await Should.ThrowAsync<McpClientException>(() => client.CallToolAsync(server, null, [], "ping", "{}", CancellationToken.None));
+        toolCallAttempts.ShouldBe(2);
+
+        // 3rd call is short-circuited by breaker
+        var openEx = await Should.ThrowAsync<McpClientException>(() => client.CallToolAsync(server, null, [], "ping", "{}", CancellationToken.None));
+        openEx.Message.ShouldContain("temporarily paused");
+        toolCallAttempts.ShouldBe(2);
+
+        // Reset server health and recover; verify invisible Unicode is stripped
+        return503 = false;
+        health.ResetServer(new OrgId(server.OrgId), server.Slug);
+        var res = await client.CallToolAsync(server, null, [], "ping", "{}", CancellationToken.None);
+        res.Content.ShouldBe("ok!");
     }
 }

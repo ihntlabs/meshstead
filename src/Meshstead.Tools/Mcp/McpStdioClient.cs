@@ -56,7 +56,7 @@ public sealed class McpStdioClient : IMcpStdioClient, IAsyncDisposable
     private readonly McpStdioOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<McpStdioClient> _log;
-    private readonly McpCircuitBreaker _breaker;
+    private readonly IMcpHealthTracker _breaker;
     private readonly ConcurrentDictionary<SessionKey, SessionSlot> _sessions = new();
     private int _disposed;
 
@@ -65,14 +65,15 @@ public sealed class McpStdioClient : IMcpStdioClient, IAsyncDisposable
         EgressWindows egress,
         IOptions<McpStdioOptions>? options = null,
         TimeProvider? time = null,
-        ILogger<McpStdioClient>? logger = null)
+        ILogger<McpStdioClient>? logger = null,
+        IMcpHealthTracker? health = null)
     {
         _sandbox = sandbox;
         _egress = egress;
         _options = options?.Value ?? new McpStdioOptions();
         _time = time ?? TimeProvider.System;
         _log = logger ?? NullLogger<McpStdioClient>.Instance;
-        _breaker = new McpCircuitBreaker(_options, _time);
+        _breaker = health ?? new McpHealthTracker(_options, _time);
     }
 
     internal int ActiveSessionCount => _sessions.Count;
@@ -895,18 +896,18 @@ if __name__ == "__main__":
                 {
                     case LiveCallOutcome.Success:
                         live.LastUsedAt = _time.GetUtcNow();
-                        _breaker.RecordSuccess(breakerKey);
+                        _breaker.RecordSuccess(breakerKey, org, server.Slug);
                         return result!;
 
                     case LiveCallOutcome.ServerErrorAlive:
                         live.LastUsedAt = _time.GetUtcNow();
-                        _breaker.RecordSuccess(breakerKey);
+                        _breaker.RecordSuccess(breakerKey, org, server.Slug);
                         throw new McpClientException(deadError!);
 
                     case LiveCallOutcome.ServerDiedDuringCall:
                         slot.Live = null;
                         await ShutdownSessionAsync(live, liveScrubber, CancellationToken.None);
-                        _breaker.RecordFailure(breakerKey, deadError!);
+                        _breaker.RecordFailure(breakerKey, org, server.Slug, deadError!);
                         _log.LogWarning("MCP stdio server {Slug} in org {OrgId} died during tool call: {Reason}",
                             server.Slug, org.Value, deadError);
                         throw new McpClientException(deadError!);
@@ -914,14 +915,14 @@ if __name__ == "__main__":
                     case LiveCallOutcome.TransportLostBeforeCall:
                         slot.Live = null;
                         await ShutdownSessionAsync(live, liveScrubber, CancellationToken.None);
-                        _breaker.RecordFailure(breakerKey, deadError ?? "MCP stdio session disconnected unexpectedly.");
+                        _breaker.RecordFailure(breakerKey, org, server.Slug, deadError ?? "MCP stdio session disconnected unexpectedly.");
                         _log.LogWarning("MCP stdio session {Slug} in org {OrgId} disconnected before call; attempting reconnect.",
                             server.Slug, org.Value);
                         break;
                 }
             }
 
-            if (!_breaker.TryEnter(breakerKey, server.Slug, out var breakerError))
+            if (!_breaker.TryEnter(breakerKey, org, server.Slug, out var breakerError))
             {
                 _log.LogWarning("MCP stdio circuit breaker open for {Slug} in org {OrgId}", server.Slug, org.Value);
                 throw new McpClientException(breakerError!);
@@ -965,7 +966,7 @@ if __name__ == "__main__":
             }
             catch (McpClientException ex)
             {
-                _breaker.RecordFailure(breakerKey, ex.Message);
+                _breaker.RecordFailure(breakerKey, org, server.Slug, ex.Message);
                 enteredBreaker = false;
                 _log.LogWarning("MCP stdio server {Slug} in org {OrgId} failed on startup/call: {Error}",
                     server.Slug, org.Value, ex.Message);
@@ -997,12 +998,12 @@ if __name__ == "__main__":
                 if (!root.TryGetProperty("result", out var resEl) || resEl.ValueKind != JsonValueKind.Object)
                 {
                     const string invalidMsg = "The MCP server returned an invalid tools/call response.";
-                    _breaker.RecordFailure(breakerKey, invalidMsg);
+                    _breaker.RecordFailure(breakerKey, org, server.Slug, invalidMsg);
                     enteredBreaker = false;
                     throw new McpClientException(invalidMsg);
                 }
 
-                _breaker.RecordSuccess(breakerKey);
+                _breaker.RecordSuccess(breakerKey, org, server.Slug);
                 enteredBreaker = false;
                 return ParseCallResult(resEl);
             }
@@ -1045,9 +1046,7 @@ if __name__ == "__main__":
             }
         }
 
-        var prefix = $"{org.Value:N}:";
-        var suffix = $":{slug}";
-        _breaker.ResetMatching(k => k.StartsWith(prefix, StringComparison.Ordinal) && k.EndsWith(suffix, StringComparison.Ordinal));
+        _breaker.ResetServer(org, slug);
     }
 
     internal async Task<int> ReapIdleAsync(CancellationToken ct = default)
@@ -1246,7 +1245,7 @@ if __name__ == "__main__":
             }
 
             var err = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
-                ? scrubber.Scrub(errProp.GetString())
+                ? McpTextSanitizer.Sanitize(scrubber.Scrub(errProp.GetString()))
                 : "The MCP stdio server failed.";
             var isDead = root.TryGetProperty("dead", out var deadProp) && deadProp.ValueKind == JsonValueKind.True;
             return (isDead ? LiveCallOutcome.ServerDiedDuringCall : LiveCallOutcome.ServerErrorAlive,
@@ -1439,7 +1438,7 @@ if __name__ == "__main__":
                     ? errProp.GetString()
                     : null;
                 doc.Dispose();
-                var scrubbedErr = scrubber is not null ? scrubber.Scrub(err) : err;
+                var scrubbedErr = McpTextSanitizer.Sanitize(scrubber is not null ? scrubber.Scrub(err) : err);
                 throw new McpClientException(string.IsNullOrWhiteSpace(scrubbedErr) ? "The MCP stdio server failed." : scrubbedErr);
             }
         }
