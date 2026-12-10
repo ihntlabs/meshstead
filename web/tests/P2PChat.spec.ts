@@ -444,8 +444,8 @@ describe('P2P Chat & Notifications', () => {
       'GET /api/rooms/sh1/notices': { status: 200, body: [] },
       'POST /api/rooms/dm1/main-thread': { status: 200, body: { threadId: 't-dm-main' } },
       'POST /api/rooms/sh1/main-thread': { status: 200, body: { threadId: 't-sh-main' } },
-      'GET /api/threads/t-dm-main/messages?last=100': { status: 200, body: [] },
-      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/messages?last=101': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=101': { status: 200, body: [] },
       'GET /api/threads/t-dm-main/approvals': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
       'GET /api/threads/t-dm-main/vault-requests': { status: 200, body: [] },
@@ -564,7 +564,7 @@ describe('P2P Chat & Notifications', () => {
       'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
       'GET /api/rooms/sh1/threads': { status: 200, body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, startedAt: '2026-01-01T00:00:00Z', lastMessageAt: '2026-01-01T00:00:01Z', unreadCount: 0 }] },
       'GET /api/rooms/sh1/notices': { status: 200, body: [] },
-      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=101': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
@@ -660,7 +660,7 @@ describe('P2P Chat & Notifications', () => {
         body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Main', isMain: true, startedAt: '2026-01-01T00:00:00Z', lastMessageAt: '2026-01-01T00:00:01Z', unreadCount: 0 }],
       },
       'GET /api/rooms/sh1/notices': { status: 200, body: [] },
-      'GET /api/threads/t-sh-main/messages?last=100': {
+      'GET /api/threads/t-sh-main/messages?last=101': {
         status: 200,
         body: [
           {
@@ -756,7 +756,7 @@ describe('P2P Chat & Notifications', () => {
         body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Engineering', startedAt: now, lastMessageAt: now, isMain: true }],
       },
       'GET /api/rooms/sh1/notices': { status: 200, body: [] },
-      'GET /api/threads/t-sh-main/messages?last=100': {
+      'GET /api/threads/t-sh-main/messages?last=101': {
         status: 200,
         body: [{ messageId: 'm1', threadId: 't-sh-main', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'Main stream message', at: now, turnId: null }],
       },
@@ -837,7 +837,7 @@ describe('P2P Chat & Notifications', () => {
         status: 200,
         body: [{ id: 't-sh-main', roomId: 'sh1', title: 'Engineering', startedAt: now, lastMessageAt: now, isMain: true }],
       },
-      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=101': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
@@ -846,7 +846,7 @@ describe('P2P Chat & Notifications', () => {
       'GET /api/threads/t-sh-main/citations': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
       'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
-      'GET /api/threads/t-brand-new/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-brand-new/messages?last=101': { status: 200, body: [] },
       'GET /api/threads/t-brand-new/approvals': { status: 200, body: [] },
       'GET /api/threads/t-brand-new/vault-requests': { status: 200, body: [] },
       'GET /api/threads/t-brand-new/turns/running': { status: 200, body: [] },

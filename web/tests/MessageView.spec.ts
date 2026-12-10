@@ -1,7 +1,8 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import MessageView from '@/features/chat/components/MessageView.vue'
 import type { ChatMessage } from '@/features/chat/types'
+import { flush } from './helpers'
 
 const msg = (text: string, authorKind: 'Person' | 'Agent' = 'Person'): ChatMessage => ({
   messageId: 'm1',
@@ -15,6 +16,10 @@ const msg = (text: string, authorKind: 'Person' | 'Agent' = 'Person'): ChatMessa
 })
 
 describe('MessageView', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
   it('message_html_is_not_executed', () => {
     const w = mount(MessageView, { props: { message: msg('<img src=x onerror=alert(1)><script>alert(2)</script>') } })
     expect(w.find('img').exists()).toBe(false)
@@ -105,5 +110,34 @@ describe('MessageView', () => {
     const btnClasses = w.get('[data-message-attachments] button').classes()
     expect(btnClasses).toContain('pointer-coarse:h-auto')
     expect(btnClasses).not.toContain('pointer-coarse:h-11')
+  })
+
+  it('sets data-message-id and copies message text from action bar', async () => {
+    const execCommand = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+
+    const w = mount(MessageView, { props: { message: msg('Hello world') } })
+    expect(w.get('article').attributes('data-message-id')).toBe('m1')
+
+    await w.get('[data-copy-message]').trigger('click')
+    await flush()
+    expect(w.get('[data-copy-message]').text()).toContain('Copied')
+  })
+
+  it('wraps code blocks with copy button and copies code on click', async () => {
+    vi.useFakeTimers()
+    const execCommand = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+
+    const w = mount(MessageView, { props: { message: msg('```ts\nconst x = 1\n```', 'Agent') } })
+    expect(w.find('.md-code-wrap .md-code-lang').text()).toBe('ts')
+    const copyBtn = w.get('[data-copy-code]')
+    expect(copyBtn.text()).toBe('Copy')
+
+    await copyBtn.trigger('click')
+    expect(copyBtn.text()).toBe('Copied')
+
+    vi.advanceTimersByTime(1500)
+    expect(copyBtn.text()).toBe('Copy')
   })
 })

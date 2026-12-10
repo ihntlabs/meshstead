@@ -272,12 +272,37 @@ function highlightMentions(root: DocumentFragment, mentionNames: readonly string
   }
 }
 
+function wrapCodeBlocks(root: DocumentFragment) {
+  for (const pre of [...root.querySelectorAll('pre')]) {
+    const code = pre.querySelector('code')
+    const langClass = [...(code?.classList ?? [])].find((c) => c.startsWith('language-'))
+    const lang = langClass ? langClass.slice('language-'.length) : ''
+    const wrap = document.createElement('div')
+    wrap.className = 'md-code-wrap'
+    const bar = document.createElement('div')
+    bar.className = 'md-code-bar'
+    const langEl = document.createElement('span')
+    langEl.className = 'md-code-lang'
+    langEl.textContent = lang
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'md-code-copy'
+    btn.setAttribute('data-copy-code', '')
+    btn.setAttribute('aria-label', 'Copy code')
+    btn.textContent = 'Copy'
+    bar.append(langEl, btn)
+    pre.replaceWith(wrap)
+    wrap.append(bar, pre)
+  }
+}
+
 /** `loadedImages`: remote image addresses the reader tapped to load; every other remote image stays a card. */
 export function renderMarkdown(
   text: string,
   loadedImages: ReadonlySet<string> = new Set(),
   mentionNames: readonly string[] = [],
   allowKlipyGifs = false,
+  options?: { codeCopy?: boolean },
 ): string {
   const env: RenderEnv = { loadedImages, allowKlipyGifs }
   allowedImages = loadedImages
@@ -286,6 +311,7 @@ export function renderMarkdown(
     const fragment = DOMPurify.sanitize(md.render(text, env), { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true })
     exposeInvisible(fragment)
     highlightMentions(fragment, mentionNames)
+    if (options?.codeCopy) wrapCodeBlocks(fragment)
     const out = document.createElement('div')
     out.append(fragment)
     return out.innerHTML
