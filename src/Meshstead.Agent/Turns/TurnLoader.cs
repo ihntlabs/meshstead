@@ -161,7 +161,7 @@ public static class TurnLoader
         TurnContext ctx;
         try
         {
-            ctx = TurnContextBuilder.Build(trigger, room, org, agentId, record.Audience, record.InitiatedBy, agent);
+            ctx = TurnContextBuilder.Build(trigger, room, org, agentId, record.Audience, record.InitiatedBy, agent, turnId: new TurnId(record.Id));
         }
         catch (InvalidOperationException e)
         {

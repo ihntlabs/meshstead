@@ -19,7 +19,9 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 
 ## Shipped Today
 
-- **Multi-user Auth & Spaces:** Passkeys/WebAuthn, passwords with rate limiting, OIDC/SSO (Entra ID, Okta, Google, Authentik/Pocket ID), private 1-on-1 chats, shared rooms, and strict privacy boundaries.
+- **Multi-user Auth & Spaces:** Passkeys/WebAuthn (list, enroll, rename, and revoke multiple passkeys while signed in; remove password; active sessions & sign out elsewhere; CLI `recovery-invite` break-glass), passwords with rate limiting, OIDC/SSO (Entra ID, Okta, Google, Authentik/Pocket ID, SSO-only mode, error banner redirect), private 1-on-1 chats, shared rooms, and strict privacy boundaries.
+- **Everyday Chat, Search & Theme Polish:** Full-text message & thread search (`Cmd/Ctrl+K` quick jump + Work boards navigation), `"Load older messages"` pagination past 100, Copy message & Copy code block, Retry failed turn, recent-activity room/thread sorting, full chat transcripts & posted user attachments in ZIP export, hourly orphaned draft attachment sweeper, manual Light/Dark/System theme override, offline PWA shell, and Web Share Target (`/share`).
+- **Trust, Safety & Daily Reliability:** Full deactivation enforcement across external channels, notifications, jobs, and active SignalR sessions; strict personal API key scoping (`/v1/*` + role checks); persistent per-thread composer drafts with failed-send restoration; streaming scroll-snap stability; Board card poll edit protection; Google Calendar attendee invites (`sendUpdates=all`); and alert-dialog confirmations on destructive actions.
 - **Messaging Channels:** Installable Web PWA with Web Push notifications, plus native **Telegram**, **Discord**, and **Slack** adapters (including per-agent bots, slash commands, approval cards, and active-channel routing).
 - **Isolated Workspaces & Built-in Browser:** Container and KVM MicroVM sandbox runners, automatic per-turn checkpoints with undo/redo, live isolated-origin workspace previews, persistent background `process` execution, `edit_file` / `search_files`, built-in Playwright Chromium browser with live screen streaming, Git Smart-HTTP/SSH credential brokers, and SSRF egress controls.
 - **Multi-Agent Orchestration & Automation:** Subagent delegation (`delegate_task`), Kanban work boards with `CardWorkflowSaga` dispatchers, scheduled & event-triggered jobs, and standards-first **Mail & Calendar** (JMAP, IMAP, CalDAV, Google).
@@ -30,17 +32,9 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 
 ## Planned / Up Next
 
-### Wave 1 — Trust, Safety & Active Bug Sweep *(In Progress)*
+### Wave 2 — Remaining Usability & Onboarding
 
-- **Deactivation Enforcement:** Block deactivated members across external channels (Telegram, Discord, Slack), notification delivery, scheduled/arrival jobs, unused channel link codes, and active SignalR sessions.
-- **Strict Personal API Key Scoping:** Restrict `chat`-only keys strictly to `/v1/*` (`Policies.ApiChat`), and `admin`-scoped keys to `/v1/*` + `[Authorize(Policy = Policies.Admin)]`.
-- **Daily Reliability Fixes:** Fix streaming scroll-snap in chat (`Conversation.vue`), per-thread persistent composer drafts with failed-send text/attachment preservation, Board card 15s poll edit-wipe fix, Jobs arrival-trigger wire hydration (`JobArrivalView`), Google Calendar attendee invites (`sendUpdates=all`), and alert-dialog confirmations on unconfirmed destructive actions (Boards, Knowledge, Channels, Providers, API keys, Standing approvals).
-
-### Wave 2 — Table-Stakes Daily Usability & Account Recovery
-
-- **Complete Sign-in & Passkey Lifecycle:** List, enroll, rename, and revoke multiple passkeys while signed in; remove password; active sessions & sign out elsewhere; CLI `recovery-invite` break-glass; OIDC error UI redirect + SSO-only switch.
 - **Optional System / Transactional Email *(opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
-- **Everyday Chat & Search:** User-facing message/thread search (exposing `MartenConversationReader.SearchAsync`), extending `QuickJumpDialog.vue` (`Cmd/Ctrl+K`) to search threads and navigate to Work boards, `"Load older messages"` pagination past 100, Copy message / Copy code block, Retry failed turn, recent-activity room/thread sorting, full chat transcripts & user attachments in ZIP export, orphaned draft attachment sweeper (recurring Wolverine job reaping unclaimed `MessageId == null` draft uploads older than 24h), manual Light/Dark theme override (in addition to following system `prefers-color-scheme`), and offline PWA shell / Web Share Target.
 - **Day-0 Admin Onboarding:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
 
 ### Wave 3 — Complete Built-In Power Features & Cost Governance

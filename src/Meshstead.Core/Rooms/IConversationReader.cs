@@ -8,7 +8,8 @@ namespace Meshstead.Rooms;
 /// </summary>
 public interface IConversationReader
 {
-    Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct);
+    Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct,
+        long? beforeVersion = null);
 
     /// <summary>
     /// What a turn may put in its prompt. First the newest summary the whole audience may use: every person in the

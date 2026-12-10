@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, GifPage, GifStatus, Loss, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -11,7 +11,17 @@ export const openMainThread = (roomId: string) => api<{ threadId: string }>(`/ap
 export const startThread = (roomId: string, title: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/threads`, { method: 'POST', body: { title } })
 export const renameThread = (threadId: string, title: string) =>
   api(`/api/threads/${threadId}/title`, { method: 'PUT', body: { title } })
-export const readMessages = (threadId: string, last = 100) => api<ChatMessage[]>(`/api/threads/${threadId}/messages?last=${last}`)
+export const readMessages = (threadId: string, last = 100, beforeVersion?: number | null) =>
+  api<ChatMessage[]>(
+    `/api/threads/${threadId}/messages?last=${last}${beforeVersion != null ? `&beforeVersion=${beforeVersion}` : ''}`,
+  )
+export const searchChat = (q: string, opts?: { roomId?: string | null; threadId?: string | null; limit?: number }) => {
+  const params = new URLSearchParams({ q })
+  if (opts?.roomId) params.set('roomId', opts.roomId)
+  if (opts?.threadId) params.set('threadId', opts.threadId)
+  if (opts?.limit != null) params.set('limit', String(opts.limit))
+  return api<ChatSearchResponse>(`/api/chat/search?${params.toString()}`)
+}
 export const markThreadRead = (threadId: string, body: { lastReadAt?: string | null; lastReadMessageId?: string | null } = {}) =>
   api(`/api/threads/${encodeURIComponent(threadId)}/read`, { method: 'PUT', body })
 export const setThreadMute = (threadId: string, body: { level: NotificationLevel; durationMinutes?: number | null }) =>
@@ -24,6 +34,10 @@ export const setThreadYolo = (threadId: string, yolo: boolean) =>
   api<{ active: boolean; until: string | null }>(`/api/threads/${threadId}/yolo`, { method: 'PUT', body: { yolo } })
 export const stopTurn = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/turns/${turnId}/stop`, { method: 'POST' })
+export const retryTurn = (threadId: string, turnId: string) =>
+  api<{ turnId: string }>(`/api/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/retry`, {
+    method: 'POST',
+  })
 export const steerTurn = (threadId: string, turnId: string, text: string) =>
   api<{ turnId: string; by: string; byName: string; text: string; at: string }>(`/api/threads/${threadId}/turns/${turnId}/steer`, {
     method: 'POST',

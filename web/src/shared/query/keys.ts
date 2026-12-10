@@ -290,6 +290,8 @@ export const keys = {
     previewConfig: () => ['chat', 'preview-config'] as const,
     /** Currently running workspace preview servers. */
     activePreviews: () => ['chat', 'active-previews'] as const,
+    /** Cross-thread message & thread search results. */
+    search: (q: string, roomId?: string | null) => ['chat', 'search', q, roomId ?? null] as const,
   },
   shareExcerpt: {
     /** Every share-excerpt query. */

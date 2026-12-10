@@ -51,7 +51,7 @@ public sealed record MessageReactionGroupView(string Emoji, IReadOnlyList<Messag
 public sealed record MessageView(Guid MessageId, Guid ThreadId, AuthorKind AuthorKind, string AuthorId, string AuthorName, string Text, DateTimeOffset At, Guid? TurnId,
     MessageJob? Job = null, string? Fallback = null, IReadOnlyList<MessageAttachmentView>? Attachments = null,
     Guid? InReplyTo = null, int AgentHop = 0, DateTimeOffset? EditedAt = null,
-    IReadOnlyList<MessageReactionGroupView>? Reactions = null);
+    IReadOnlyList<MessageReactionGroupView>? Reactions = null, long? Version = null);
 
 /// <summary>What a job's message carries to the chat: its part and the job's name. Never whom the job acts for.</summary>
 public sealed record MessageJob(JobPart Part, string Name)

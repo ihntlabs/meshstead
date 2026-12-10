@@ -53,6 +53,7 @@ export type ChatMessage = {
   agentHop?: number
   editedAt?: string | null
   reactions?: MessageReactionGroup[] | null
+  version?: number | null
 }
 
 export type MessageReactor = { kind: AuthorKind; id: string; name: string }
@@ -69,6 +70,34 @@ export type MessageEditedEvent = {
 export type MessageDeletedEvent = {
   messageId: string
   threadId: string
+}
+
+export type ThreadSearchHit = {
+  threadId: string
+  roomId: string
+  roomName: string
+  roomKind: RoomKind
+  title: string
+  lastActivityAt: string
+}
+
+export type MessageSearchHit = {
+  messageId: string
+  threadId: string
+  roomId: string
+  roomName: string
+  roomKind: RoomKind
+  threadTitle: string
+  authorKind: AuthorKind
+  authorId: string
+  authorName: string
+  snippet: string
+  at: string
+}
+
+export type ChatSearchResponse = {
+  threads: ThreadSearchHit[]
+  messages: MessageSearchHit[]
 }
 
 export type GifItem = {
@@ -109,6 +138,7 @@ export type Room = {
   notificationLevel?: NotificationLevel
   mutedUntil?: string | null
   mainThreadId?: string | null
+  lastActivityAt?: string | null
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }

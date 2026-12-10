@@ -31,7 +31,7 @@ public static class TurnContextBuilder
     /// starting, or one from before it was stored) means the trigger's author: the person, or the job.
     /// </summary>
     public static TurnContext Build(MessageRecord trigger, Room room, OrgSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null,
-        IReadOnlyList<Initiator>? initiatedBy = null, AgentDefinition? agentDefinition = null)
+        IReadOnlyList<Initiator>? initiatedBy = null, AgentDefinition? agentDefinition = null, TurnId? turnId = null)
     {
         Guid speakerId;
         IReadOnlyList<Initiator> defaultInitiators;
@@ -100,6 +100,6 @@ public static class TurnContextBuilder
             agent,
             ActingAgent: null,
             InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : defaultInitiators,
-            TurnIds.ForTrigger(trigger.Id, agent.Value));
+            turnId ?? TurnIds.ForTrigger(trigger.Id, agent.Value));
     }
 }

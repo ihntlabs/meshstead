@@ -62,8 +62,9 @@ public sealed class DatabaseBlips
 /// </summary>
 public sealed class BlippingConversationReader(MartenConversationReader inner, DatabaseBlips blips) : IConversationReader
 {
-    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
-        inner.ReadAsync(thread, audience, org, last, ct);
+    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct,
+        long? beforeVersion = null) =>
+        inner.ReadAsync(thread, audience, org, last, ct, beforeVersion);
 
     public Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct,
         TurnId? liveTurn = null)
