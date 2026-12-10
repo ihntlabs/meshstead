@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { Bot, Hash, Search, Settings, User } from '@lucide/vue'
-import { useEventListener } from '@vueuse/core'
+import { Bot, Hash, Kanban, MessageSquare, Search, Settings, User } from '@lucide/vue'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { refDebounced, useEventListener } from '@vueuse/core'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
+import { listBoards } from '@/features/boards/api'
+import { searchChat } from '@/features/chat/api'
 import { useChat } from '@/features/chat/store'
 import { cn } from '@/shared/lib/utils'
+import { queryClient as defaultQueryClient } from '@/shared/query/client'
+import { keys } from '@/shared/query/keys'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Spinner } from '@/shared/ui/spinner'
 import { useQuickJump } from './useQuickJump'
 
-type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Settings'
+type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Work boards' | 'Threads' | 'Messages' | 'Settings'
 
 interface JumpItem {
   id: string
@@ -26,11 +32,42 @@ const router = useRouter()
 const chat = useChat()
 const session = useSession()
 
-const { open } = useQuickJump()
+const { open, scopedRoomId, toggleQuickJump } = useQuickJump()
 const query = ref('')
+const debouncedQuery = refDebounced(query, 200)
 const activeIndex = ref(0)
 const navigating = ref(false)
 const inputWrapper = useTemplateRef<HTMLElement>('inputWrapper')
+
+function resolveQueryClient() {
+  try {
+    return useQueryClient()
+  } catch {
+    return defaultQueryClient
+  }
+}
+
+const qc = resolveQueryClient()
+
+const boardsQuery = useQuery(
+  {
+    queryKey: keys.boards.list(),
+    queryFn: listBoards,
+    enabled: open,
+  },
+  qc,
+)
+
+const trimmedDebouncedQuery = computed(() => debouncedQuery.value.trim())
+const searchEnabled = computed(() => open.value && trimmedDebouncedQuery.value.length >= 2)
+const searchQuery = useQuery(
+  {
+    queryKey: computed(() => keys.chat.search(trimmedDebouncedQuery.value, scopedRoomId.value)),
+    queryFn: () => searchChat(trimmedDebouncedQuery.value, { roomId: scopedRoomId.value }),
+    enabled: searchEnabled,
+  },
+  qc,
+)
 
 const isAdmin = computed(() => session.me?.role === 'Admin')
 
@@ -131,18 +168,85 @@ const allItems = computed<JumpItem[]>(() => {
       },
     }))
 
+  const boards: JumpItem[] = [
+    {
+      id: 'boards:index',
+      group: 'Work boards',
+      label: 'Boards',
+      subtitle: 'Kanban boards',
+      keywords: 'work boards kanban tasks',
+      run: () => goTo('/boards'),
+    },
+    ...(boardsQuery.data.value?.boards ?? []).map((b) => ({
+      id: `board:${b.id}`,
+      group: 'Work boards' as const,
+      label: b.name,
+      subtitle: `${b.totalCards} ${b.totalCards === 1 ? 'card' : 'cards'}`,
+      keywords: `board kanban ${b.description ?? ''}`,
+      run: () => goTo(`/boards/${encodeURIComponent(b.id)}`),
+    })),
+  ]
+
   const settings = settingsDestinations.filter((item) => !item.adminOnly || isAdmin.value)
 
-  return [...rooms, ...agents, ...people, ...settings]
+  return [...rooms, ...agents, ...people, ...boards, ...settings]
 })
 
 const filteredItems = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return allItems.value
-  return allItems.value.filter((item) => {
-    const haystack = `${item.label} ${item.subtitle ?? ''} ${item.group} ${item.keywords ?? ''}`.toLowerCase()
-    return haystack.includes(q)
-  })
+  const staticMatches = !q
+    ? allItems.value
+    : allItems.value.filter((item) => {
+        const haystack = `${item.label} ${item.subtitle ?? ''} ${item.group} ${item.keywords ?? ''}`.toLowerCase()
+        return haystack.includes(q)
+      })
+
+  if (!q) return staticMatches
+
+  const seenThreadIds = new Set<string>()
+  const threadItems: JumpItem[] = []
+
+  if (chat.currentRoomId && (!scopedRoomId.value || scopedRoomId.value === chat.currentRoomId)) {
+    const roomId = chat.currentRoomId
+    const roomName = chat.currentRoom?.name || 'Room'
+    for (const t of chat.threads) {
+      if (!t.title.toLowerCase().includes(q)) continue
+      seenThreadIds.add(t.id)
+      threadItems.push({
+        id: `thread:${t.id}`,
+        group: 'Threads',
+        label: t.title,
+        subtitle: roomName,
+        run: () => goTo(`/rooms/${encodeURIComponent(roomId)}/threads/${encodeURIComponent(t.id)}`),
+      })
+    }
+  }
+
+  const serverSearch = searchEnabled.value ? searchQuery.data.value : undefined
+  for (const hit of serverSearch?.threads ?? []) {
+    if (seenThreadIds.has(hit.threadId)) continue
+    seenThreadIds.add(hit.threadId)
+    threadItems.push({
+      id: `thread:${hit.threadId}`,
+      group: 'Threads',
+      label: hit.title,
+      subtitle: hit.roomName,
+      run: () => goTo(`/rooms/${encodeURIComponent(hit.roomId)}/threads/${encodeURIComponent(hit.threadId)}`),
+    })
+  }
+
+  const messageItems: JumpItem[] = (serverSearch?.messages ?? []).map((m) => ({
+    id: `message:${m.messageId}`,
+    group: 'Messages',
+    label: m.snippet,
+    subtitle: `${m.roomName} · ${m.threadTitle} · ${m.authorName}`,
+    run: () =>
+      goTo(
+        `/rooms/${encodeURIComponent(m.roomId)}/threads/${encodeURIComponent(m.threadId)}?messageId=${encodeURIComponent(m.messageId)}`,
+      ),
+  }))
+
+  return [...staticMatches, ...threadItems, ...messageItems]
 })
 
 const groupedItems = computed(() => {
@@ -153,7 +257,7 @@ const groupedItems = computed(() => {
     list.push({ item, index })
     byGroup.set(item.group, list)
   })
-  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Settings'] as JumpGroup[]) {
+  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Work boards', 'Threads', 'Messages', 'Settings'] as JumpGroup[]) {
     const items = byGroup.get(group)
     if (items?.length) groups.push({ group, items })
   }
@@ -165,12 +269,17 @@ watch(filteredItems, () => {
 })
 
 watch(open, async (isOpen) => {
-  if (!isOpen) return
+  if (!isOpen) {
+    scopedRoomId.value = null
+    return
+  }
   query.value = ''
   activeIndex.value = 0
   await nextTick()
-  const input = inputWrapper.value?.querySelector('input')
-  input?.focus()
+  if (typeof window.matchMedia !== 'function' || window.matchMedia('(pointer: fine)').matches) {
+    const input = inputWrapper.value?.querySelector('input')
+    input?.focus()
+  }
 })
 
 async function selectItem(item: JumpItem) {
@@ -203,9 +312,14 @@ function onInputKeydown(e: KeyboardEvent) {
 useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    open.value = !open.value
+    toggleQuickJump()
   }
 })
+
+function toggleRoomScope() {
+  if (!chat.currentRoomId) return
+  scopedRoomId.value = scopedRoomId.value === chat.currentRoomId ? null : chat.currentRoomId
+}
 </script>
 
 <template>
@@ -220,11 +334,34 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
         <Search class="size-4 shrink-0 text-muted-foreground" />
         <Input
           v-model="query"
-          placeholder="Jump to room, agent, member, or setting..."
+          placeholder="Jump to room, agent, board, thread, or message..."
           aria-label="Quick jump search"
           class="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
           @keydown="onInputKeydown"
         />
+        <button
+          v-if="chat.currentRoomId"
+          type="button"
+          data-scope-room
+          :aria-pressed="Boolean(scopedRoomId)"
+          :class="cn(
+            'shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+            scopedRoomId
+              ? 'border-primary bg-primary/10 text-primary'
+              : 'border-border bg-muted/50 text-muted-foreground hover:text-foreground',
+          )"
+          @click="toggleRoomScope"
+        >
+          This room
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between border-b bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <span>Message search matches whole words</span>
+        <span v-if="searchEnabled && searchQuery.isFetching.value" class="inline-flex items-center gap-1" data-search-loading>
+          <Spinner class="size-3" />
+          Searching…
+        </span>
       </div>
 
       <div class="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Quick jump results">
@@ -253,9 +390,12 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
             <Hash v-if="item.group === 'Rooms'" class="size-4 shrink-0 text-muted-foreground" />
             <Bot v-else-if="item.group === 'Agents'" class="size-4 shrink-0 text-muted-foreground" />
             <User v-else-if="item.group === 'Direct messages'" class="size-4 shrink-0 text-muted-foreground" />
+            <Kanban v-else-if="item.group === 'Work boards'" class="size-4 shrink-0 text-muted-foreground" />
+            <MessageSquare v-else-if="item.group === 'Threads'" class="size-4 shrink-0 text-muted-foreground" />
+            <Search v-else-if="item.group === 'Messages'" class="size-4 shrink-0 text-muted-foreground" />
             <Settings v-else class="size-4 shrink-0 text-muted-foreground" />
             <span class="min-w-0 flex-1 truncate font-medium">{{ item.label }}</span>
-            <span v-if="item.subtitle" class="shrink-0 text-xs text-muted-foreground">{{ item.subtitle }}</span>
+            <span v-if="item.subtitle" class="max-w-[50%] shrink-0 truncate text-xs text-muted-foreground">{{ item.subtitle }}</span>
           </button>
         </div>
       </div>

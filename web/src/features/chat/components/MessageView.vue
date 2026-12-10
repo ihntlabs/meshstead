@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileText, Music } from '@lucide/vue'
-import { onLongPress } from '@vueuse/core'
-import { computed, ref, shallowRef, useTemplateRef } from 'vue'
+import { onLongPress, useClipboard } from '@vueuse/core'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
@@ -32,7 +32,7 @@ const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
 const isJumboEmoji = computed(() => !attachments.value.length && isJumboEmojiOnly(props.message.text))
 const html = computed(() =>
-  renderMarkdown(props.message.text, loadedImages.value, props.mentionNames, props.message.authorKind === 'Person'),
+  renderMarkdown(props.message.text, loadedImages.value, props.mentionNames, props.message.authorKind === 'Person', { codeCopy: true }),
 )
 
 const editing = ref(false)
@@ -68,9 +68,33 @@ function openAttachmentImage(att: MessageAttachment) {
   viewerOpen.value = true
 }
 
-/** The rendered markdown is plain HTML, so its image buttons are handled here by delegation. */
+const { copy: copyCode } = useClipboard({ legacy: true })
+const codeCopyTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
+
+onBeforeUnmount(() => {
+  for (const timer of codeCopyTimers.values()) clearTimeout(timer)
+  codeCopyTimers.clear()
+})
+
+/** The rendered markdown is plain HTML, so its image and code-copy buttons are handled here by delegation. */
 function onProseClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
+  const copyBtn = target?.closest<HTMLButtonElement>('[data-copy-code]')
+  if (copyBtn) {
+    const codeText = copyBtn.closest('.md-code-wrap')?.querySelector('pre code')?.textContent ?? ''
+    void copyCode(codeText)
+    const existing = codeCopyTimers.get(copyBtn)
+    if (existing) clearTimeout(existing)
+    copyBtn.textContent = 'Copied'
+    codeCopyTimers.set(
+      copyBtn,
+      setTimeout(() => {
+        copyBtn.textContent = 'Copy'
+        codeCopyTimers.delete(copyBtn)
+      }, 1500),
+    )
+    return
+  }
   const load = target?.closest<HTMLElement>('[data-load-image]')
   if (load?.dataset.src) {
     loadedImages.value = new Set(loadedImages.value).add(load.dataset.src)
@@ -117,7 +141,7 @@ onLongPress(
 </script>
 
 <template>
-  <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
+  <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined" :data-message-id="message.messageId">
     <template v-if="!mine">
       <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" :presence="!isAgent ? authorPresence : undefined" class="mt-0.5 max-sm:hidden" />
       <!-- A run keeps its column: later messages line up under the first one's bubble. -->
@@ -224,7 +248,7 @@ onLongPress(
         @open-picker="openReactionPicker"
       />
       <MessageReactionBar
-        v-if="!editing && (canReact || canEdit || canDelete || canShare || canListen)"
+        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen)"
         v-model:menu-open="reactionMenuOpen"
         v-model:picker-open="reactionPickerOpen"
         :mine="mine"
@@ -235,6 +259,7 @@ onLongPress(
         :can-listen="canListen"
         :tts-loading="ttsLoading"
         :tts-playing="ttsPlaying"
+        :copy-text="message.text"
         @toggle-reaction="(emoji) => emit('toggleReaction', message.messageId, emoji)"
         @start-edit="startEdit"
         @delete="emit('delete', message.messageId)"

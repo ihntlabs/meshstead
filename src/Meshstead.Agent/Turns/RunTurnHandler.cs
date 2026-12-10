@@ -60,7 +60,7 @@ public static class RunTurnHandler
             var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
             try
             {
-                ctx = TurnContextBuilder.Build(trigger, room, org, agentId, agentDefinition: agent);
+                ctx = TurnContextBuilder.Build(trigger, room, org, agentId, agentDefinition: agent, turnId: cmd.TurnId is { } tid ? new TurnId(tid) : null);
             }
             catch (InvalidOperationException e)
             {
@@ -113,7 +113,7 @@ public static class RunTurnHandler
     /// </summary>
     private static async Task LeaveTheLineAsync(RunTurn cmd, TurnWriter writer, CancellationToken ct)
     {
-        var turn = TurnIds.ForTrigger(cmd.TriggerMessageId, cmd.Agent).Value;
+        var turn = cmd.TurnId ?? TurnIds.ForTrigger(cmd.TriggerMessageId, cmd.Agent).Value;
         await writer.WriteAsync(cmd.ThreadId, turn, r => r is null || r.Status == TurnStatus.Queued, w =>
         {
             if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true)

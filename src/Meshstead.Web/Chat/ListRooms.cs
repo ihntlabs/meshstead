@@ -48,9 +48,13 @@ public static class ListRoomsEndpoint
         var agents = (await agentsRead).ToDictionary(a => a.Id, a => a.DisplayName, StringComparer.Ordinal);
 
         var unreadByRoom = new Dictionary<Guid, int>();
+        var lastActivityByRoom = new Dictionary<Guid, DateTimeOffset>();
         foreach (var thread in threads)
         {
             if (hidden.Contains(thread.Id)) continue;
+            var activityAt = thread.LastMessageAt ?? thread.StartedAt;
+            if (!lastActivityByRoom.TryGetValue(thread.RoomId, out var existing) || activityAt > existing)
+                lastActivityByRoom[thread.RoomId] = activityAt;
             cursors.TryGetValue(thread.Id, out var cursor);
             if (ThreadReadCursor.IsUnread(thread, cursor))
                 unreadByRoom[thread.RoomId] = unreadByRoom.GetValueOrDefault(thread.RoomId) + 1;
@@ -75,7 +79,12 @@ public static class ListRoomsEndpoint
             var (level, mutedUntil) = prefs.TryGetValue(r.Id, out var pref)
                 ? pref.EffectiveAt(now)
                 : (NotificationLevel.All, (DateTimeOffset?)null);
-            return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil);
-        }).OrderBy(v => v.Name, StringComparer.Ordinal).ToList();
+            DateTimeOffset? lastActivityAt = lastActivityByRoom.TryGetValue(r.Id, out var ts) ? ts : null;
+            return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil, lastActivityAt);
+        })
+        .OrderByDescending(v => v.LastActivityAt.HasValue)
+        .ThenByDescending(v => v.LastActivityAt)
+        .ThenBy(v => v.Name, StringComparer.Ordinal)
+        .ToList();
     }
 }

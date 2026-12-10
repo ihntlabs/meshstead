@@ -298,7 +298,7 @@ public static class Approvals
         var agentDefinition = await session.LoadAsync<AgentDefinition>(record.Agent, ct);
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy, agentDefinition);
+            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy, agentDefinition, turnId: new TurnId(record.Id));
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)

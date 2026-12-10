@@ -440,8 +440,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ToolRun>();
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
-        // User-uploaded multimodal chat attachments: indexed by thread and message, version-checked so claims cannot race.
-        opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).UseOptimisticConcurrency(true);
+        // User-uploaded multimodal chat attachments: indexed by thread, message, and creation time (for draft sweeping), version-checked so claims cannot race.
+        opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).Index(a => a.CreatedAt).UseOptimisticConcurrency(true);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
         opts.Schema.For<Artifact>();
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
@@ -716,6 +716,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     var knowledgePollSeconds = builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section)
         .GetValue(nameof(Meshstead.Knowledge.KnowledgeSyncOptions.PollIntervalSeconds), 60);
     opts.Schedules.ScheduleRecurring(
@@ -854,6 +855,7 @@ app.UseStaticFiles(new StaticFileOptions
         if (string.Equals(path, "/", StringComparison.Ordinal)
             || string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/sw.js", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/offline.html", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/manifest.webmanifest", StringComparison.OrdinalIgnoreCase))
         {
             ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";

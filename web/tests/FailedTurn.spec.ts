@@ -13,4 +13,23 @@ describe('FailedTurn', () => {
     const wrapper = mount(FailedTurn, { props: { message: "Carlos couldn't answer just now — try again." } })
     expect(wrapper.text()).toBe("Carlos couldn't answer just now — try again.")
   })
+
+  it('renders retry button when canRetry is true and emits retry', async () => {
+    const wrapper = mount(FailedTurn, {
+      props: { message: 'Turn failed', canRetry: true },
+    })
+    const btn = wrapper.get('[data-retry-turn]')
+    expect(btn.text()).toContain('Retry')
+    await btn.trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+
+  it('disables retry button while retrying', () => {
+    const wrapper = mount(FailedTurn, {
+      props: { message: 'Turn failed', canRetry: true, retrying: true },
+    })
+    const btn = wrapper.get('[data-retry-turn]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    expect(btn.text()).toContain('Retrying')
+  })
 })

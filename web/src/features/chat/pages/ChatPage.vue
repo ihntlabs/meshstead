@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
+import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Search, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, defineAsyncComponent, onWatcherCleanup, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
+import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import BrandMark from '@/shared/ui/BrandMark.vue'
@@ -35,6 +36,7 @@ const route = useRoute()
 const router = useRouter()
 const chat = useChat()
 const session = useSession()
+const { openQuickJump } = useQuickJump()
 const wide = useMediaQuery('(min-width: 1024px)')
 
 const roomId = computed(() => (route.params.roomId as string | undefined) ?? null)
@@ -349,6 +351,16 @@ const subtitle = computed(() => {
             :key="`header-${chat.currentRoom.id}`"
             :room="chat.currentRoom"
           />
+          <Button
+            variant="ghost"
+            size="icon"
+            class="rounded-pill"
+            aria-label="Search messages"
+            data-open-search
+            @click="openQuickJump({ roomId: chat.currentRoomId })"
+          >
+            <Search />
+          </Button>
           <ChatMenu
             v-if="chat.currentThread && !isMainStream && !composingNew"
             :key="`header-thread-${chat.currentThread.id}`"

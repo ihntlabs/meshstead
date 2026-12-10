@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ArrowDown, Zap } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, type VNode, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Spinner } from '@/shared/ui/spinner'
 import { useSession } from '@/features/auth/store'
 import { useVoiceConversation } from '@/features/voice/useVoiceConversation'
 import { groupTimeline, interleaveRemembered } from '../lib/grouping'
@@ -36,6 +38,8 @@ import VoiceCallBar from './VoiceCallBar.vue'
 import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
+const route = useRoute()
+const router = useRouter()
 const chat = useChat()
 const session = useSession()
 const voiceStatusQuery = useVoiceStatusQuery()
@@ -303,16 +307,105 @@ function useStarter(text: string) {
 }
 
 /**
- * Words another page left for this room (the Jobs page's "Edit in chat"): typed in as soon as the room is the one open, once,
- * and the caret waits at the end of them.
+ * Words another page left for this room (Jobs "Edit in chat" or Web Share Target): typed into the active composer draft as
+ * soon as the room's landing thread has settled, once, and the caret waits at the end of them.
  */
 watch(
-  () => chat.currentRoomId,
-  (room) => {
+  [() => chat.currentRoomId, () => chat.currentThreadId, () => chat.loadingThread, () => chat.currentRoom?.mainThreadId],
+  ([room, threadId, loadingThread, mainThreadId]) => {
+    if (!room || !activeDraftKey.value || loadingThread) return
+    const current = chat.currentRoom
+    if (
+      current?.id === room &&
+      (current.kind === 'Direct' || current.kind === 'Shared') &&
+      !threadId &&
+      (mainThreadId || chat.threads.some((t) => t.isMain))
+    ) {
+      return
+    }
     const waiting = takePendingDraft(room)
-    if (waiting === null || !room) return
-    setPendingDraftOverride(room, waiting)
+    if (waiting === null) return
+    const existing = getDraft(activeDraftKey.value)
+    setPendingDraftOverride(room, existing ? `${existing}\n\n${waiting}` : waiting)
     void nextTick(() => composer.value?.focus())
+  },
+  { immediate: true },
+)
+
+async function onLoadOlder() {
+  const el = scroller.value
+  const prevHeight = el?.scrollHeight ?? 0
+  const prevTop = el?.scrollTop ?? 0
+  await chat.loadOlderMessages()
+  await nextTick()
+  if (el) {
+    el.scrollTop = prevTop + (el.scrollHeight - prevHeight)
+  }
+}
+
+const HIGHLIGHT_CLASSES = ['ring-2', 'ring-primary/50', 'rounded-2xl', 'transition-shadow']
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+let highlightedEl: HTMLElement | null = null
+let handledTargetKey: string | null = null
+
+function clearHighlight() {
+  if (highlightTimer) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+  if (highlightedEl) {
+    highlightedEl.classList.remove(...HIGHLIGHT_CLASSES)
+    highlightedEl = null
+  }
+}
+
+onBeforeUnmount(() => {
+  clearHighlight()
+})
+
+const targetMessageId = computed(() => {
+  const raw = route?.query?.messageId
+  return typeof raw === 'string' && raw ? raw : null
+})
+
+function hasPendingTarget() {
+  const messageId = targetMessageId.value
+  if (!messageId) return false
+  return handledTargetKey !== `${chat.currentThreadId ?? ''}:${messageId}`
+}
+
+watch(
+  [targetMessageId, () => chat.currentThreadId, () => chat.messages],
+  async ([messageId, threadId]) => {
+    if (!messageId) {
+      handledTargetKey = null
+      return
+    }
+    const key = `${threadId ?? ''}:${messageId}`
+    if (handledTargetKey === key) return
+    await nextTick()
+    if (targetMessageId.value !== messageId || chat.currentThreadId !== threadId || handledTargetKey === key) return
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(messageId)
+        : messageId.replace(/"/g, '\\"')
+    const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
+    if (!el) return
+    handledTargetKey = key
+    clearHighlight()
+    el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    el.classList.add(...HIGHLIGHT_CLASSES)
+    highlightedEl = el
+    highlightTimer = setTimeout(() => {
+      el.classList.remove(...HIGHLIGHT_CLASSES)
+      if (highlightedEl === el) highlightedEl = null
+      highlightTimer = null
+    }, 2000)
+    if (router && route?.query && 'messageId' in route.query) {
+      const rest = { ...route.query }
+      delete rest.messageId
+      void router.replace({ query: rest })
+    }
   },
   { immediate: true },
 )
@@ -405,7 +498,7 @@ watch(
     const threadChanged = old !== undefined && old[3] !== nextThread
     const follow = threadChanged || nearBottom()
     await nextTick()
-    if (follow && scroller.value) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
+    if (follow && scroller.value && !hasPendingTarget()) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
     onScroll()
   },
 )
@@ -441,6 +534,20 @@ watch(
           </div>
         </div>
         <template v-else>
+          <div v-if="chat.hasOlderMessages" class="mb-4 flex justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-load-older
+              class="rounded-pill px-4 text-xs"
+              :disabled="chat.loadingOlder"
+              @click="onLoadOlder"
+            >
+              <Spinner v-if="chat.loadingOlder" class="size-3" />
+              {{ chat.loadingOlder ? 'Loading older messages…' : 'Load older messages' }}
+            </Button>
+          </div>
           <EmptyConversation
             v-if="!chat.historicalTimeline.length && !chat.liveTimeline.length && chat.currentRoom"
             :room-name="chat.currentRoom.name"
@@ -515,7 +622,14 @@ watch(
                 @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :steering="row.item.steering" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" @steer="steerTurn(row.item.agent)" />
-              <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
+              <FailedTurn
+                v-else-if="row.item.kind === 'failed'"
+                :message="row.item.message"
+                :detail="row.item.detail"
+                :can-retry="!chat.currentRoom?.archivedAt"
+                :retrying="chat.retryingTurnIds.has(row.item.turnId)"
+                @retry="chat.retryTurn(row.item.turnId)"
+              />
               <TurnFiles
                 v-else-if="row.item.kind === 'files'"
                 :thread-id="chat.currentThreadId ?? ''"

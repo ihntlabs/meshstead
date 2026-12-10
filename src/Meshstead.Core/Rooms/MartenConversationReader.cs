@@ -16,21 +16,23 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     private const int SearchPageSize = 50;
     private const int MaxSearchPages = 10;
 
-    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
-        ReadAfterAsync(thread, audience, org, last, after: null, ct);
+    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct,
+        long? beforeVersion = null) =>
+        ReadAfterAsync(thread, audience, org, last, after: null, ct, beforeVersion);
 
-    /// <summary>As <see cref="ReadAsync"/>, keeping only messages after stream version <paramref name="after"/> when it is set.</summary>
-    private async Task<IReadOnlyList<MessageRecord>> ReadAfterAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, long? after, CancellationToken ct)
+    /// <summary>As <see cref="ReadAsync"/>, keeping only messages after stream version <paramref name="after"/> and before <paramref name="beforeVersion"/> when set.</summary>
+    private async Task<IReadOnlyList<MessageRecord>> ReadAfterAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, long? after, CancellationToken ct,
+        long? beforeVersion = null)
     {
-        if (last <= 0 || audience.Count == 0) return [];
+        if (last <= 0 || audience.Count == 0 || beforeVersion is <= 0) return [];
         last = Math.Min(last, MaxLast);
 
         var scopes = CandidateScopes(audience, org);
 
-        // Walk back from the newest candidate, keeping only what the whole audience may see, until
-        // we have `last` of them or run out.
+        // Walk back from the newest candidate (or from beforeVersion when paging older history), keeping only what the whole
+        // audience may see, until we have `last` of them or run out.
         var visible = new List<MessageRecord>(last);
-        long? before = null;
+        var before = beforeVersion;
         while (visible.Count < last)
         {
             var query = session.Query<MessageRecord>()

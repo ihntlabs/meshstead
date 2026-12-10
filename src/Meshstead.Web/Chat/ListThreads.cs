@@ -31,7 +31,6 @@ public static class ListThreadsEndpoint
         // A closed chat is being deleted: it is gone to everyone.
         var threadsRead = batch.Query<ConversationThread>()
             .Where(t => t.RoomId == roomId && t.ClosedAt == null)
-            .OrderByDescending(t => t.StartedAt)
             .ToList();
         // Hiding is per person: only the caller's own preferences keep a chat out of the list.
         var hiddenRead = batch.Query<HiddenThread>()
@@ -45,7 +44,9 @@ public static class ListThreadsEndpoint
             .Where(p => p.PersonId == caller.Id && p.RoomId == roomId)
             .ToList();
         await batch.Execute(ct);
-        var threads = await threadsRead;
+        var threads = (await threadsRead)
+            .OrderByDescending(t => t.LastMessageAt ?? t.StartedAt)
+            .ToList();
         var hiddenSet = (await hiddenRead).ToHashSet();
         var cursors = (await cursorsRead).ToDictionary(c => c.ThreadId);
         var prefs = (await prefsRead).ToDictionary(p => p.ThreadId);
