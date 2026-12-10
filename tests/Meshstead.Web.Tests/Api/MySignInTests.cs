@@ -104,12 +104,131 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
         await PasskeyLoginAsync(amanda.PersonId);
         await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
 
-        (await InfoAsync(amanda.PersonId)).ShouldBe(new MySignInInfo(null, true, false, "amanda.jones"));
+        (await InfoAsync(amanda.PersonId)).ShouldBe(new MySignInInfo(null, true, false, "amanda.jones", PasskeyCount: 1));
         (await InfoAsync(jeff.PersonId)).ShouldBe(new MySignInInfo("jeff.j", false, true, ""));
 
         var now = f.Clock.GetUtcNow();
         (await InfoAsync(amanda.PersonId, now.AddMinutes(-2))).RecentSignIn.ShouldBeTrue();
         (await InfoAsync(amanda.PersonId, now.AddMinutes(-11))).RecentSignIn.ShouldBeFalse();
+        (await InfoAsync(jeff.PersonId)).CanRemovePassword.ShouldBeFalse();
+
+        // Giving Jeff a passkey allows removing the password unless SsoOnly is enabled without OIDC.
+        await WithUsersAsync(async users =>
+        {
+            var login = (await users.FindByIdAsync(jeff.PersonId.ToString()))!;
+            var pk = new UserPasskeyInfo([99, 2, 3], [4, 5, 6], DateTimeOffset.UnixEpoch, 0, [], isUserVerified: true, isBackupEligible: false, isBackedUp: false, [7], [8]);
+            (await users.AddOrUpdatePasskeyAsync(login, pk)).Succeeded.ShouldBeTrue();
+            return true;
+        });
+        var withPasskey = await InfoAsync(jeff.PersonId);
+        withPasskey.PasskeyCount.ShouldBe(1);
+        withPasskey.CanRemovePassword.ShouldBeTrue();
+        withPasskey.SsoOnly.ShouldBeFalse();
+
+        var orgId = await OrgIdAsync(setup.PersonId);
+        await SetOidcAsync(orgId, enabled: true, ssoOnly: true);
+        var ssoOnlyInfo = await InfoAsync(jeff.PersonId);
+        ssoOnlyInfo.SsoOnly.ShouldBeTrue();
+        ssoOnlyInfo.CanRemovePassword.ShouldBeFalse();
+    }
+
+    private async Task<Guid> OrgIdAsync(Guid personId)
+    {
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        return (await session.LoadAsync<Meshstead.Orgs.Person>(personId))!.OrgId;
+    }
+
+    private async Task SetOidcAsync(Guid orgId, bool enabled, bool ssoOnly, string issuer = "https://idp.example.test")
+    {
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        session.Store(new Meshstead.Auth.OidcProviderConfig
+        {
+            OrgId = orgId,
+            Enabled = enabled,
+            SsoOnly = ssoOnly,
+            IssuerUrl = issuer,
+            ClientId = "client-id",
+        });
+        await session.SaveChangesAsync();
+    }
+
+    private async Task LinkOidcAsync(Guid orgId, Guid personId, string issuer = "https://idp.example.test")
+    {
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        session.Store(new Meshstead.Auth.ExternalLoginLink
+        {
+            Id = Guid.NewGuid(),
+            OrgId = orgId,
+            PersonId = personId,
+            Issuer = issuer,
+            Subject = personId.ToString("N"),
+            LinkedAt = f.Clock.GetUtcNow(),
+        });
+        await session.SaveChangesAsync();
+    }
+
+    private Task<IScenarioResult> DeletePasswordAsync(Guid person, DateTimeOffset? signedInAt = null) =>
+        f.Host.Scenario(s =>
+        {
+            var from = TestAddresses.Next();
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = from);
+            s.AsPerson(person);
+            if (signedInAt is { } at)
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, at.ToString("O", CultureInfo.InvariantCulture));
+            s.Delete.Url("/api/me/password");
+            s.IgnoreStatusCode();
+        });
+
+    [Fact]
+    public async Task deleting_password_requires_another_method_and_recent_signin_and_resets_username()
+    {
+        var setup = await f.SetupOrgAsync();
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff J");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
+        var now = f.Clock.GetUtcNow();
+
+        // Password-only cannot remove password (409).
+        var lastMethod = await DeletePasswordAsync(jeff.PersonId, now.AddMinutes(-1));
+        Status(lastMethod).ShouldBe(409);
+        (await TitleAsync(lastMethod)).ShouldBe(SignInRules.LastSignInMethodTitle);
+
+        // Add a passkey; stale sign-in is 403.
+        await WithUsersAsync(async users =>
+        {
+            var login = (await users.FindByIdAsync(jeff.PersonId.ToString()))!;
+            return (await users.AddOrUpdatePasskeyAsync(login, AuthCallerTests.FakePasskey())).Succeeded;
+        });
+        var stale = await DeletePasswordAsync(jeff.PersonId, now.AddMinutes(-11));
+        Status(stale).ShouldBe(403);
+        (await TitleAsync(stale)).ShouldBe(SignInRules.NotRecentReverifyTitle);
+
+        // Recent sign-in with passkey removes password and resets UserName to PersonId.ToString("N").
+        var ok = await DeletePasswordAsync(jeff.PersonId, now.AddMinutes(-2));
+        Status(ok).ShouldBe(204);
+        var updated = await LoginAsync(jeff.PersonId);
+        updated.PasswordHash.ShouldBeNull();
+        updated.UserName.ShouldBe(jeff.PersonId.ToString("N"));
+        Status(await SignInAsync("jeff.j", PasswordA)).ShouldBe(401);
+
+        // Deleting again when no password is set returns 404.
+        Status(await DeletePasswordAsync(jeff.PersonId, now)).ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task deleting_password_is_allowed_under_sso_only_when_oidc_is_linked()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await PasswordLogins.CreateAsync(f, amanda.PersonId, "amanda", PasswordA);
+        var orgId = await OrgIdAsync(setup.PersonId);
+        await SetOidcAsync(orgId, enabled: true, ssoOnly: true);
+        await LinkOidcAsync(orgId, amanda.PersonId);
+
+        var r = await DeletePasswordAsync(amanda.PersonId, f.Clock.GetUtcNow());
+        Status(r).ShouldBe(204);
+        var updated = await LoginAsync(amanda.PersonId);
+        updated.PasswordHash.ShouldBeNull();
+        updated.UserName.ShouldBe(amanda.PersonId.ToString("N"));
     }
 
     /// <summary>A wrong current password is refused and counted toward the lockout; a login with no password has nothing to match.</summary>

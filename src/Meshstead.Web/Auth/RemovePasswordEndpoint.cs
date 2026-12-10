@@ -1,0 +1,94 @@
+using Marten;
+using Meshstead.Auth;
+using Meshstead.Identity;
+using Meshstead.Orgs;
+using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Wolverine.Http;
+
+namespace Meshstead.Web.Auth;
+
+public static class RemovePasswordEndpoint
+{
+    public static async Task<(ProblemDetails, MeshsteadUser?)> LoadAsync(
+        [NotBody] Person caller,
+        UserManager<MeshsteadUser> users)
+    {
+        var login = await users.FindByIdAsync(caller.Id.ToString());
+        if (login is null || login.PasswordHash is null)
+            return (SignIns.Problem(StatusCodes.Status404NotFound, "No password is set on this account."), null);
+
+        return (WolverineContinue.NoProblems, login);
+    }
+
+    public static async Task<ProblemDetails> ValidateAsync(
+        [NotBody] Person caller,
+        [NotBody] MeshsteadUser login,
+        UserManager<MeshsteadUser> users,
+        IQuerySession session,
+        HttpContext context,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (!SignIns.SignedInRecently(context, clock))
+            return SignIns.Problem(StatusCodes.Status403Forbidden, SignInRules.NotRecentReverifyTitle);
+
+        var passkeyCount = (await users.GetPasskeysAsync(login)).Count;
+        var config = await session.LoadAsync<OidcProviderConfig>(caller.OrgId, ct);
+        var link = await Marten.QueryableExtensions.FirstOrDefaultAsync(
+            session.Query<ExternalLoginLink>(), l => l.OrgId == caller.OrgId && l.PersonId == caller.Id, ct);
+
+        if (!SignInMethods.CanRemovePassword(login, passkeyCount, link, config))
+            return SignIns.Problem(StatusCodes.Status409Conflict, SignInRules.LastSignInMethodTitle);
+
+        return WolverineContinue.NoProblems;
+    }
+
+    /// <summary>
+    /// Removes the caller's password and clears their chosen sign-in name back to the placeholder.
+    /// Intentionally allowed even under <c>SsoOnly</c> so users can shed local password credentials.
+    /// </summary>
+    // Idiom deviation: 409/500 is decided by Identity's UpdateAsync write.
+    [EnableRateLimiting(PasswordRateLimit.Policy)]
+    [WolverineDelete("/api/me/password")]
+    public static async Task<IResult> Delete(
+        [NotBody] Person caller,
+        [NotBody] MeshsteadUser login,
+        UserManager<MeshsteadUser> users,
+        IDocumentStore store,
+        SignInManager<MeshsteadUser> signIn,
+        ConnectionRegistry connections,
+        HttpContext context,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        login.PasswordHash = null;
+        login.UserName = login.PersonId.ToString("N");
+        login.AccessFailedCount = 0;
+        login.LockoutEnd = null;
+        login.SecurityStamp = Guid.NewGuid().ToString("N");
+
+        IdentityResult result;
+        try
+        {
+            result = await users.UpdateAsync(login);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle);
+        }
+
+        if (!result.Succeeded)
+        {
+            return SignIns.IsConcurrencyFailure(result)
+                ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle)
+                : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "Could not remove the password.");
+        }
+
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock, keepTime: true, ct: ct);
+        return Results.NoContent();
+    }
+}
