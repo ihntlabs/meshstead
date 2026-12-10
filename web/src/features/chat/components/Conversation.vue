@@ -306,15 +306,25 @@ function useStarter(text: string) {
 }
 
 /**
- * Words another page left for this room (the Jobs page's "Edit in chat"): typed in as soon as the room is the one open, once,
- * and the caret waits at the end of them.
+ * Words another page left for this room (Jobs "Edit in chat" or Web Share Target): typed into the active composer draft as
+ * soon as the room's landing thread has settled, once, and the caret waits at the end of them.
  */
 watch(
-  () => chat.currentRoomId,
-  (room) => {
+  [() => chat.currentRoomId, () => chat.currentThreadId, () => chat.loadingThread, () => chat.currentRoom?.mainThreadId],
+  ([room, threadId, loadingThread, mainThreadId]) => {
+    if (!room || !activeDraftKey.value || loadingThread) return
+    const current = chat.currentRoom
+    if (
+      current?.id === room &&
+      (current.kind === 'Direct' || current.kind === 'Shared') &&
+      !threadId &&
+      (mainThreadId || chat.threads.some((t) => t.isMain))
+    ) {
+      return
+    }
     const waiting = takePendingDraft(room)
-    if (waiting === null || !room) return
-    const existing = activeDraftKey.value ? getDraft(activeDraftKey.value) : ''
+    if (waiting === null) return
+    const existing = getDraft(activeDraftKey.value)
     setPendingDraftOverride(room, existing ? `${existing}\n\n${waiting}` : waiting)
     void nextTick(() => composer.value?.focus())
   },
