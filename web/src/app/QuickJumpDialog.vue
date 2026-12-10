@@ -113,6 +113,8 @@ const settingsDestinations: JumpItem[] = [
   { id: 'admin:people:groups', group: 'Settings', label: 'Groups', subtitle: 'Members & Rooms', keywords: 'teams permissions', adminOnly: true, to: '/admin/people?tab=groups' },
   { id: 'admin:people:rooms', group: 'Settings', label: 'Rooms', subtitle: 'Members & Rooms', keywords: 'rooms shared channels admin', adminOnly: true, to: '/admin/people?tab=rooms' },
   { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'Members & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
+  { id: 'admin:people:org', group: 'Settings', label: 'Organization settings', subtitle: 'Members & Rooms', keywords: 'org organization name rename settings', adminOnly: true, to: '/admin/people?tab=org' },
+  { id: 'admin:people:system-email', group: 'Settings', label: 'System email', subtitle: 'Members & Rooms', keywords: 'smtp email invites recovery', adminOnly: true, to: '/admin/people?tab=system-email' },
 
   // Agents, Models & Usage (Admin)
   { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents, Models & Usage', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },

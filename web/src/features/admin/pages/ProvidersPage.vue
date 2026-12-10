@@ -20,7 +20,9 @@ import {
   pollChatGptSignIn,
   saveProvider,
   startChatGptSignIn,
+  testAdminProvider,
   type ProviderSetting,
+  type TestProviderResult,
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
@@ -32,6 +34,7 @@ const list = useQuery({ queryKey: keys.providers.all(), queryFn: listProviderSet
 const providers = computed(() => list.data.value ?? [])
 const selected = ref<string | null>(null) // provider name, or null for a new provider
 const form = ref({ name: '', baseUrl: '', key: '' })
+const testResult = shallowRef<TestProviderResult | null>(null)
 
 const selectedProvider = computed(() => providers.value.find((p) => p.name === selected.value) ?? null)
 const isNew = computed(() => selected.value === null)
@@ -59,6 +62,7 @@ function choosePreset(id: string) {
   if (form.value.name === suggestedName(chosen.value)) form.value.name = suggestedName(next)
   form.value.baseUrl = next.baseUrl ?? ''
   form.value.key = ''
+  testResult.value = null
   preset.value = next.id
 }
 
@@ -99,6 +103,7 @@ function select(p: ProviderSetting) {
   if (pending.value) void cancelSignIn()
   selected.value = p.name
   form.value = { name: p.name, baseUrl: p.baseUrl ?? '', key: '' }
+  testResult.value = null
 }
 
 function selectNew() {
@@ -106,6 +111,7 @@ function selectNew() {
   selected.value = null
   preset.value = 'other'
   form.value = { name: '', baseUrl: '', key: '' }
+  testResult.value = null
 }
 
 // A sign-in in progress. The server holds it and asks OpenAI; the page asks the server every 5 seconds.
@@ -190,9 +196,33 @@ watch(
 
 // Saving or removing changes the list and what the agent form's provider choice offers, so the whole group
 // is refetched, and the form follows the fresh list to the saved provider.
+const testMutation = useMutation({
+  mutationFn: () => {
+    const kind = isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible')
+    return testAdminProvider({
+      name: isNew.value ? null : form.value.name.trim(),
+      kind,
+      baseUrl: form.value.baseUrl.trim() || null,
+      apiKey: form.value.key || null,
+    })
+  },
+  onMutate: () => {
+    testResult.value = null
+  },
+  onSuccess: (res) => {
+    testResult.value = res
+  },
+  onError: (e) => {
+    testResult.value = { ok: false, modelCount: 0, error: e instanceof ApiError ? e.message : 'Connection test failed.' }
+  },
+})
+
 const save = useMutation({
   mutationFn: (input: { name: string; kind: string; baseUrl: string | null; key: string; create: boolean }) =>
     saveProvider(input.name, { kind: input.kind, baseUrl: input.baseUrl, apiKey: input.key || null, ...(input.create ? { create: true } : {}) }),
+  onMutate: () => {
+    testResult.value = null
+  },
   onSuccess: async (_result, input) => {
     toast.success(`${input.name} saved.`)
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
@@ -345,8 +375,27 @@ function drop() {
             </Field>
             <div v-if="!isChatGpt" class="flex flex-wrap items-center gap-2">
               <Button type="submit" size="lg" :disabled="busy || locked || (isNew && (nameTaken || !listed))">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                :disabled="busy || locked || testMutation.isPending.value || !form.baseUrl.trim()"
+                @click="testMutation.mutate()"
+              >
+                {{ testMutation.isPending.value ? 'Testing…' : 'Test connection' }}
+              </Button>
               <Button v-if="!isNew && !locked" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
             </div>
+            <p
+              v-if="!isChatGpt && testResult"
+              data-provider-test-result
+              :role="testResult.ok ? 'status' : 'alert'"
+              :class="testResult.ok
+                ? 'rounded-2xl border border-status-success/40 bg-status-success/10 px-4 py-3 text-sm font-semibold text-status-success'
+                : 'rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive'"
+            >
+              {{ testResult.ok ? `Ok · ${testResult.modelCount} ${testResult.modelCount === 1 ? 'model' : 'models'}` : `Error: ${testResult.error || 'Connection test failed.'}` }}
+            </p>
           </FieldGroup>
         </form>
       </CardContent>

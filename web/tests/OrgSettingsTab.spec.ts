@@ -1,0 +1,62 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import OrgSettingsTab from '@/features/admin/components/OrgSettingsTab.vue'
+import { useSession } from '@/features/auth/store'
+import { keys } from '@/shared/query/keys'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+
+async function mountTab(routes: Record<string, { status: number; body?: unknown }> = {}) {
+  const client = testQueryClient()
+  const stub = stubApi({
+    'GET /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Riverside' } },
+    'PUT /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Northwind' } },
+    ...routes,
+  })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const session = useSession(pinia)
+  session.me = { personId: 'p1', displayName: 'Alex', role: 'Admin', orgName: 'Riverside' }
+
+  const wrapper = mount(OrgSettingsTab, {
+    global: { plugins: [pinia, queryPlugin(client)] },
+    attachTo: document.body,
+  })
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, client, session, ...stub }
+}
+
+describe('OrgSettingsTab', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('loads_org_name_and_saves_rename_updating_session_and_queries', async () => {
+    const { wrapper, fetchMock, client, session } = await mountTab()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    expect((wrapper.get('input#org-name').element as HTMLInputElement).value).toBe('Riverside')
+
+    await wrapper.get('input#org-name').setValue('Northwind')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ name: 'Northwind' })
+    expect(session.me?.orgName).toBe('Northwind')
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
+  })
+
+  it('shows_error_when_rename_fails', async () => {
+    const { wrapper } = await mountTab({
+      'PUT /api/admin/org': { status: 400, body: { title: 'Organization name is required.' } },
+    })
+
+    await wrapper.get('input#org-name').setValue('Bad Name')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-save-error]').text()).toContain('Organization name is required.')
+  })
+})
