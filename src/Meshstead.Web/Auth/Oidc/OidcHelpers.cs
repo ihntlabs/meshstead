@@ -200,11 +200,22 @@ internal static class OidcHelpers
         DateTimeOffset now,
         CancellationToken ct)
     {
+        string? verifiedEmail = null;
+        if (claims.EmailVerified != false && Person.IsValidEmail(claims.Email))
+        {
+            var candidate = claims.Email!.Trim();
+            var taken = await querySession.Query<Person>()
+                .AnyAsync(p => p.OrgId == orgId && p.Email != null && p.Email.Equals(candidate, StringComparison.OrdinalIgnoreCase), ct);
+            if (!taken)
+                verifiedEmail = candidate;
+        }
+
         var person = new Person
         {
             Id = Guid.NewGuid(),
             OrgId = orgId,
             DisplayName = DeriveDisplayName(claims),
+            Email = verifiedEmail,
             Role = OrgRole.Member,
             HasLogin = true,
             CreatedAt = now,

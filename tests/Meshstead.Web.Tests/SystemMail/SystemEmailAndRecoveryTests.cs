@@ -473,4 +473,109 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
         chain.ShouldNotBeNull();
         chain.Failures.ShouldNotBeNull();
     }
+
+    [Fact]
+    public async Task setup_invite_registration_and_oidc_provision_capture_optional_email()
+    {
+        // Setup with invalid email -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { token = MeshsteadFixture.SetupToken, orgName = "Johnsons", adminDisplayName = "Jeff", email = "not-an-email" })
+                .ToUrl("/api/setup");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Setup with valid email -> persisted on admin Person
+        var setupRes = await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { token = MeshsteadFixture.SetupToken, orgName = "Johnsons", adminDisplayName = "Jeff", email = "jeff@example.test" })
+                .ToUrl("/api/setup");
+            s.StatusCodeShouldBe(201);
+        });
+        var setup = (await setupRes.ReadAsJsonAsync<Meshstead.Web.Setup.SetupCompleted>())!;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var admin = (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull();
+            admin.Email.ShouldBe("jeff@example.test");
+        }
+
+        // Admin invite info reports HasEmail without exposing raw address
+        var adminInviteRes = await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new AskInvite(setup.InviteCode)).ToUrl("/api/auth/invite");
+            s.StatusCodeShouldBe(200);
+        });
+        (await adminInviteRes.ReadAsJsonAsync<InviteInfo>())!.HasEmail.ShouldBeTrue();
+
+        // New member without pre-set email -> HasEmail false, invalid/duplicate email refused without burning invite, valid email saved
+        var alice = await f.AddPersonAsync(setup.PersonId, "Alice");
+        var aliceInviteRes = await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new AskInvite(alice.InviteCode)).ToUrl("/api/auth/invite");
+            s.StatusCodeShouldBe(200);
+        });
+        (await aliceInviteRes.ReadAsJsonAsync<InviteInfo>())!.HasEmail.ShouldBeFalse();
+
+        var ip = TestAddresses.Next();
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new CompletePasswordRegistration(alice.InviteCode, "alice", "correct horse battery", Email: "bad-email"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new CompletePasswordRegistration(alice.InviteCode, "alice", "correct horse battery", Email: "JEFF@EXAMPLE.TEST"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(409);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new CompletePasswordRegistration(alice.InviteCode, "alice", "correct horse battery", Email: "alice@example.test"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var aliceDoc = (await q.LoadAsync<Person>(alice.PersonId)).ShouldNotBeNull();
+            aliceDoc.Email.ShouldBe("alice@example.test");
+        }
+
+        // OIDC auto-provision populates verified unused email, and skips if already taken
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull().OrgId;
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var userMgr = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<Meshstead.Identity.MeshsteadUser>>();
+        await using var qSession = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
+
+        static Person ExtractPerson(IEnumerable<Wolverine.Marten.IMartenOp> ops) =>
+            ops.Select(o => o.GetType().GetProperty("Document")?.GetValue(o) ?? o.GetType().GetProperty("Entity")?.GetValue(o))
+                .OfType<Person>()
+                .Single();
+
+        var (_, ops1, _) = await OidcHelpers.PrepareProvisionUserAsync(
+            qSession,
+            userMgr,
+            orgId,
+            "https://idp.example.test",
+            new Meshstead.Auth.OidcIdTokenClaims("sub-new", "https://idp.example.test", "bob@example.test", true, "Bob", null, null),
+            f.Clock.GetUtcNow(),
+            CancellationToken.None);
+        ExtractPerson(ops1).Email.ShouldBe("bob@example.test");
+
+        var (_, ops2, _) = await OidcHelpers.PrepareProvisionUserAsync(
+            qSession,
+            userMgr,
+            orgId,
+            "https://idp.example.test",
+            new Meshstead.Auth.OidcIdTokenClaims("sub-dup", "https://idp.example.test", "JEFF@EXAMPLE.TEST", true, "Jeff2", null, null),
+            f.Clock.GetUtcNow(),
+            CancellationToken.None);
+        ExtractPerson(ops2).Email.ShouldBeNull();
+    }
 }

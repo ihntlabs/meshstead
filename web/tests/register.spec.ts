@@ -69,6 +69,30 @@ describe('RegisterPage', () => {
     expect(buttonNamed(wrapper, 'Create account')).toBeDefined()
     expect((wrapper.get('#invite-name').element as HTMLInputElement).value).toBe('jeff')
     expect(wrapper.get('#invite-password').attributes('autocomplete')).toBe('new-password')
+    expect(wrapper.find('#invite-email').exists()).toBe(true)
+  })
+
+  it('captures_optional_email_on_fresh_invite_and_hides_when_already_set', async () => {
+    const { wrapper, table, fetchMock } = await mountPage({
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Alice', hasName: false, suggested: 'alice', hasEmail: false } },
+      'POST /api/auth/password/register': { status: 204 },
+    })
+
+    table['GET /api/me'] = { status: 200, body: me }
+    await wrapper.get('#invite-email').setValue('alice@example.com')
+    await wrapper.get('#invite-password').setValue('a long new password')
+    await wrapper.get('form[data-way="password"]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
+    expect(JSON.parse(post![1]!.body as string)).toEqual(
+      expect.objectContaining({ inviteCode: 'abc', name: 'alice', email: 'alice@example.com' }),
+    )
+
+    const withEmail = await mountPage({
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Bob', hasName: false, suggested: 'bob', hasEmail: true } },
+    })
+    expect(withEmail.wrapper.find('#invite-email').exists()).toBe(false)
   })
 
   it('with_a_chosen_name_asks_only_for_a_password_and_sends_no_name', async () => {

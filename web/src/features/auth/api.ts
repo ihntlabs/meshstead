@@ -7,13 +7,13 @@ export type Me = { personId: string; displayName: string; role: Role; orgName: s
 export const getMe = () => api<Me>('/api/me')
 
 /** Creates a passkey for the person an invite belongs to, and signs them in. */
-export async function registerPasskey(inviteCode: string, timeZone?: string): Promise<void> {
+export async function registerPasskey(inviteCode: string, timeZone?: string, email?: string | null): Promise<void> {
   const optionsJSON = await api<Parameters<typeof startRegistration>[0]['optionsJSON']>('/api/auth/passkey/register/options', {
     method: 'POST',
     body: { inviteCode },
   })
   const credential = await startRegistration({ optionsJSON })
-  await api('/api/auth/passkey/register', { method: 'POST', body: { inviteCode, credential, timeZone: timeZone ?? null } })
+  await api('/api/auth/passkey/register', { method: 'POST', body: { inviteCode, credential, timeZone: timeZone ?? null, email: email ?? null } })
 }
 
 export async function signInWithPasskey(): Promise<void> {
@@ -35,14 +35,15 @@ export type InviteInfo = {
   name?: string | null
   ssoOnly?: boolean
   isRecovery?: boolean
+  hasEmail?: boolean
 }
 
 /** What the register page needs to know about an invite; a 403 when it can no longer be used. */
 export const getInvite = (inviteCode: string) => api<InviteInfo>('/api/auth/invite', { method: 'POST', body: { inviteCode } })
 
 /** Sets a name (null when the person already has one) and password from an invite, and signs them in. */
-export const registerPassword = (inviteCode: string, name: string | null, password: string, timeZone?: string) =>
-  api('/api/auth/password/register', { method: 'POST', body: { inviteCode, name, password, timeZone: timeZone ?? null } })
+export const registerPassword = (inviteCode: string, name: string | null, password: string, timeZone?: string, email?: string | null) =>
+  api('/api/auth/password/register', { method: 'POST', body: { inviteCode, name, password, timeZone: timeZone ?? null, email: email ?? null } })
 
 export const requestRecoveryEmail = (emailOrName: string) =>
   api('/api/auth/recovery/request', { method: 'POST', body: { emailOrName } })

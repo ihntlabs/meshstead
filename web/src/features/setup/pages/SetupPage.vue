@@ -2,7 +2,7 @@
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
-import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -19,6 +19,7 @@ const session = useSession()
 const token = ref(new URLSearchParams(location.hash.slice(1)).get('token') ?? '')
 const orgName = ref('')
 const yourName = ref('')
+const email = ref('')
 const busy = ref(false)
 const error = ref('')
 /** Set once the org exists; the page then offers the ways to sign in, and a failed one can be retried without re-running setup. */
@@ -49,7 +50,7 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value, detectTimeZone())).inviteCode
+    inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value, detectTimeZone(), email.value.trim() || null)).inviteCode
   } catch (e) {
     error.value = setupError(e)
   } finally {
@@ -88,6 +89,11 @@ async function signedIn() {
         <Field>
           <FieldLabel for="name">Your name</FieldLabel>
           <Input id="name" v-model="yourName" autocomplete="given-name" maxlength="100" required />
+        </Field>
+        <Field>
+          <FieldLabel for="setup-email">Email (optional)</FieldLabel>
+          <Input id="setup-email" v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" />
+          <FieldDescription>Optional. Used for account recovery and security alerts when system email is enabled.</FieldDescription>
         </Field>
       </FieldGroup>
       <Button type="submit" size="lg" :disabled="busy">
