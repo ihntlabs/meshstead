@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Offline · Meshstead</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f5f6f0;
+        --fg: #23291f;
+        --muted: #596254;
+        --card: #fdfdfa;
+        --border: #dde1d5;
+        --primary: #2e6b4e;
+        --primary-fg: #f6fbf7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #181c17;
+          --fg: #e8ebe2;
+          --muted: #a3ab9b;
+          --card: #20251f;
+          --border: #313830;
+          --primary: #84c9a0;
+          --primary-fg: #0f2419;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        line-height: 1.5;
+      }
+      main {
+        width: 100%;
+        max-width: 24rem;
+        padding: 1.75rem;
+        border-radius: 0.875rem;
+        border: 1px solid var(--border);
+        background: var(--card);
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.25rem;
+        font-weight: 700;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        color: var(--muted);
+        font-size: 0.9375rem;
+      }
+      button {
+        appearance: none;
+        min-height: 2.75rem;
+        padding: 0.625rem 1.25rem;
+        border: 0;
+        border-radius: 9999px;
+        background: var(--primary);
+        color: var(--primary-fg);
+        font: inherit;
+        font-size: 0.9375rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You're offline</h1>
+      <p>Meshstead can't reach your server right now. Check your connection and try again.</p>
+      <button type="button" onclick="window.location.reload()">Try again</button>
+    </main>
+  </body>
+</html>

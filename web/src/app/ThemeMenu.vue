@@ -1,12 +1,35 @@
 <script setup lang="ts">
-import { type ThemeId, useTheme } from '@/shared/lib/theme'
-import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/shared/ui/dropdown-menu'
+import { Monitor, Moon, Sun } from '@lucide/vue'
+import { type ColorMode, type ThemeId, useTheme } from '@/shared/lib/theme'
+import {
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from '@/shared/ui/dropdown-menu'
 
-/** The theme choice, as a radio group inside the account menu. The choice stays open so it can be compared. */
-const { theme, themes, setTheme } = useTheme()
+/** The appearance and theme choices, as radio groups inside the account menu. The menu stays open so choices can be compared. */
+const { colorMode, colorModes, setColorMode, theme, themes, setTheme } = useTheme()
+
+const modeIcons = {
+  system: Monitor,
+  light: Sun,
+  dark: Moon,
+} as const
 </script>
 
 <template>
+  <DropdownMenuGroup>
+    <DropdownMenuLabel id="appearance-menu-label">Appearance</DropdownMenuLabel>
+    <DropdownMenuRadioGroup :model-value="colorMode" aria-labelledby="appearance-menu-label" @update:model-value="(mode) => setColorMode(mode as ColorMode)">
+      <DropdownMenuRadioItem v-for="m in colorModes" :key="m.id" :value="m.id" class="min-h-9 gap-2.5 pointer-coarse:min-h-11" @select.prevent>
+        <component :is="modeIcons[m.id]" class="size-4 text-muted-foreground" aria-hidden="true" />
+        <span class="font-medium">{{ m.label }}</span>
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
+  </DropdownMenuGroup>
+  <DropdownMenuSeparator />
   <DropdownMenuGroup>
     <DropdownMenuLabel id="theme-menu-label">Theme</DropdownMenuLabel>
     <DropdownMenuRadioGroup :model-value="theme" aria-labelledby="theme-menu-label" @update:model-value="(id) => setTheme(id as ThemeId)">
