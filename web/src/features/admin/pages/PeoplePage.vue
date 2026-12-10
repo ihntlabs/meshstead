@@ -16,7 +16,7 @@ import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { addPerson, deactivatePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonRole } from '../api'
+import { addPerson, deactivatePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonEmail, updatePersonRole } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
 
@@ -31,19 +31,33 @@ const rows = computed(() => {
   const byPerson = new Map((signIns.data.value ?? []).map((s) => [s.personId, s]))
   return people.value.map((person) => {
     const signIn = byPerson.get(person.id)
-    return { person, ways: signIn ? signInWays(signIn.passkey, signIn.password) : null, signInName: signIn?.name ?? null }
+    return {
+      person,
+      ways: signIn ? signInWays(signIn.passkey, signIn.password) : null,
+      signInName: signIn?.name ?? null,
+      email: signIn?.email ?? null,
+    }
   })
 })
 const name = ref('')
 const role = ref<Role>('Member')
-const invite = ref<{ personId: string; name: string; link: string } | null>(null)
+const email = ref('')
+const invite = ref<{ personId: string; name: string; link: string; emailSent: boolean } | null>(null)
 
 // Adding a person changes the list, so it is refetched; the invite link is the answer that only the form has.
 const addPersonMutation = useMutation({
-  mutationFn: (input: { displayName: string; role: Role }) => addPerson(input.displayName, input.role),
+  mutationFn: (input: { displayName: string; role: Role; email: string | null }) =>
+    addPerson(input.displayName, input.role, input.email),
   onSuccess: (result, input) => {
-    invite.value = { personId: result.personId, name: input.displayName, link: inviteLink(result.inviteCode) }
+    invite.value = {
+      personId: result.personId,
+      name: input.displayName,
+      link: inviteLink(result.inviteCode),
+      emailSent: Boolean(result.emailSent),
+    }
     name.value = ''
+    email.value = ''
+    if (result.emailSent) toast.success(`Invite email sent to ${input.email}.`)
     void queryClient.invalidateQueries({ queryKey: keys.people.root() })
   },
   onError: (e) => toast.error(`${name.value} wasn't added: ${e instanceof Error ? e.message : 'unknown error'}.`),
@@ -60,12 +74,48 @@ const error = computed(() =>
 )
 
 function add() {
-  addPersonMutation.mutate({ displayName: name.value.trim(), role: role.value })
+  addPersonMutation.mutate({ displayName: name.value.trim(), role: role.value, email: email.value.trim() || null })
 }
 
-async function newLink(person: PersonSummary) {
-  const result = await reissueInvite(person.id)
-  invite.value = { personId: person.id, name: person.displayName, link: inviteLink(result.inviteCode) }
+async function newLink(person: PersonSummary, sendEmail = false) {
+  try {
+    const result = await reissueInvite(person.id, sendEmail)
+    invite.value = {
+      personId: person.id,
+      name: person.displayName,
+      link: inviteLink(result.inviteCode),
+      emailSent: Boolean(result.emailSent),
+    }
+    if (sendEmail) {
+      if (result.emailSent) toast.success(`Invite email sent to ${person.displayName}.`)
+      else toast.info('Invite link generated (system email is not configured or failed).')
+    }
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not reissue invite.')
+  }
+}
+
+const editingEmailFor = ref<string | null>(null)
+const emailDraft = ref('')
+
+function startEditEmail(personId: string, currentEmail: string | null) {
+  editingEmailFor.value = personId
+  emailDraft.value = currentEmail ?? ''
+}
+
+const emailMutation = useMutation({
+  mutationFn: ({ personId, nextEmail }: { personId: string; nextEmail: string | null }) =>
+    updatePersonEmail(personId, nextEmail),
+  onSuccess: () => {
+    editingEmailFor.value = null
+    toast.success('Email updated.')
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update email.'),
+})
+
+function saveEmail(personId: string) {
+  emailMutation.mutate({ personId, nextEmail: emailDraft.value.trim() || null })
 }
 
 const confirmDeactivate = ref<PersonSummary | null>(null)
@@ -127,6 +177,10 @@ const reactivateMutation = useMutation({
                 </Select>
               </Field>
             </div>
+            <Field>
+              <FieldLabel for="person-email">Email (optional)</FieldLabel>
+              <Input id="person-email" v-model="email" type="email" placeholder="member@example.com" />
+            </Field>
             <p class="text-sm text-muted-foreground">{{ roleHelp[role] }}</p>
             <Button type="submit" size="lg" class="self-start" :disabled="busy || !name.trim()">Add and get invite link</Button>
           </FieldGroup>
@@ -134,7 +188,12 @@ const reactivateMutation = useMutation({
       </CardContent>
     </Card>
 
-    <InviteLink v-if="invite" :link="invite.link" :name="invite.name" />
+    <div v-if="invite" class="flex flex-col gap-2">
+      <InviteLink :link="invite.link" :name="invite.name" />
+      <p v-if="invite.emailSent" data-invite-email-sent role="status" class="text-sm font-medium text-status-success">
+        Invite email sent.
+      </p>
+    </div>
 
     <!-- Outside the chain below, so a message can never hide the list next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
@@ -148,7 +207,7 @@ const reactivateMutation = useMutation({
         </li>
       </ul>
       <ul v-else class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft">
-        <li v-for="{ person, ways, signInName } in rows" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+        <li v-for="{ person, ways, signInName, email: personEmail } in rows" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
           <SpeakerAvatar :name="person.displayName" />
           <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate font-semibold">{{ person.displayName }}</span>
@@ -158,6 +217,18 @@ const reactivateMutation = useMutation({
                 · <span data-sign-in-name class="font-mono">{{ signInName }}</span>
               </template>
             </span>
+            <form v-if="editingEmailFor === person.id" class="mt-1 flex flex-wrap items-center gap-1.5" @submit.prevent="saveEmail(person.id)">
+              <Input
+                v-model="emailDraft"
+                type="email"
+                placeholder="member@example.com"
+                aria-label="Member email"
+                class="h-8 w-52 text-sm"
+              />
+              <Button type="submit" size="sm" :disabled="emailMutation.isPending.value">Save</Button>
+              <Button type="button" variant="ghost" size="sm" @click="editingEmailFor = null">Cancel</Button>
+            </form>
+            <span v-else-if="personEmail" data-person-email class="text-sm text-muted-foreground">{{ personEmail }}</span>
           </span>
           <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
           <Badge v-if="person.disabledAt" variant="destructive">Disabled</Badge>
@@ -171,7 +242,16 @@ const reactivateMutation = useMutation({
             >
               {{ person.role === 'Admin' ? 'Make Member' : 'Make Admin' }}
             </Button>
-            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person)">New invite link</Button>
+            <Button
+              v-if="!person.disabledAt && editingEmailFor !== person.id"
+              variant="ghost"
+              size="sm"
+              @click="startEditEmail(person.id, personEmail)"
+            >
+              {{ personEmail ? 'Edit email' : 'Add email' }}
+            </Button>
+            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person, false)">New invite link</Button>
+            <Button v-if="!person.disabledAt && personEmail" variant="ghost" size="sm" @click="newLink(person, true)">Send invite email</Button>
             <Button
               v-if="!person.disabledAt"
               variant="ghost"
