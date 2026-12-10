@@ -1,3 +1,4 @@
+using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Chat;
@@ -140,6 +141,18 @@ public sealed class ConnectionRegistry
         List<HubCallerContext> contexts;
         lock (_lock)
             contexts = _connections.Values.Where(c => c.Person.Value == person).Select(c => c.Context).ToList();
+        foreach (var c in contexts) c.Abort();
+    }
+
+    /// <summary>Closes live connections belonging to a specific revoked browser session.</summary>
+    public void AbortSession(Guid person, Guid sessionId)
+    {
+        List<HubCallerContext> contexts;
+        lock (_lock)
+            contexts = _connections.Values
+                .Where(c => c.Person.Value == person && c.Context.User?.GetSessionId() == sessionId)
+                .Select(c => c.Context)
+                .ToList();
         foreach (var c in contexts) c.Abort();
     }
 

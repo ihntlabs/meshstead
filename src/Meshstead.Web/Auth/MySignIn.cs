@@ -144,19 +144,27 @@ public static class SignIns
         login.LockoutEnd = null;
         login.LockoutEnabled = true;
 
-        bool duplicate;
+        bool duplicate = false;
+        bool concurrency = false;
         try
         {
             var result = await users.UpdateAsync(login);
             if (result.Succeeded)
                 return null;
             duplicate = result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
+            concurrency = !duplicate && IsConcurrencyFailure(result);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            concurrency = true;
         }
         catch (DbUpdateException e) when (StoreRaces.IsLostRace(e))
         {
             duplicate = true;
         }
 
+        if (concurrency)
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle);
         return duplicate
             ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.NameTakenTitle)
             : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: PasswordRegisterEndpoint.WriteFailedTitle);
@@ -360,8 +368,9 @@ public static class ChangePasswordEndpoint
     // the 409/500 by Identity's write, so it is an IResult (skill wolverine-http-return-types, decision table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password")]
-    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users, IdentityDb db,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.CurrentPassword))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -373,7 +382,8 @@ public static class ChangePasswordEndpoint
         if (await SignIns.WriteAsync(users, login, name, cmd.NewPassword) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: false, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }
@@ -394,8 +404,9 @@ public static class RenameSignInEndpoint
     // Idiom deviation: as ChangePasswordEndpoint.Post (the check writes the failed-attempt count, the write decides the 409/500).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/sign-in-name")]
-    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users, IdentityDb db,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.Password))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -411,7 +422,8 @@ public static class RenameSignInEndpoint
         if (await SignIns.WriteAsync(users, login, name, newPassword: null) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: false, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }
@@ -456,13 +468,15 @@ public static class AddPasswordEndpoint
     // table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password/new")]
-    public static async Task<IResult> Post(AddPassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(AddPassword cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (await SignIns.WriteAsync(users, login, SignInRules.Normalize(cmd.Name), cmd.Password) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: true));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: true, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }

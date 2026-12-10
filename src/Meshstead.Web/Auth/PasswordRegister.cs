@@ -129,7 +129,8 @@ public static class PasswordRegisterEndpoint
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 
