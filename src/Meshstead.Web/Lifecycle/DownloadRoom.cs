@@ -30,13 +30,13 @@ public static class DownloadRoomEndpoint
     // redirect, file/stream/zip"). Its refusal is no longer here: the gate is LoadAsync's, a ProblemDetails.
     [WolverineGet("/api/rooms/{roomId}/download")]
     public static async Task<IResult> Get([NotBody] Room room, [NotBody] Person caller, IQuerySession session, ChatArtifactStore artifacts,
-        IOrgSnapshotSource snapshots, ISandboxClient sandbox, IArtifactFileStore files, TimeProvider clock, ILogger logger, CancellationToken ct,
+        IConversationReader reader, IOrgSnapshotSource snapshots, ISandboxClient sandbox, IArtifactFileStore files, TimeProvider clock, ILogger logger, CancellationToken ct,
         bool workspace = true)
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var chats = await LossCounts.ChatsOfAsync(session, room.Id, ct);
         var plan = await DownloadZip.PlanAsync(chats, new RoomId(room.Id), workspace ? LossCounts.WorkspacesOf(room) : null,
-            new PersonId(caller.Id), org, session, artifacts, logger, ct);
+            new PersonId(caller.Id), org, session, artifacts, reader, room, logger, ct);
         return new DownloadZip.Result(plan, "room.zip", sandbox, files, clock, logger);
     }
 }

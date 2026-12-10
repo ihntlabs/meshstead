@@ -600,7 +600,8 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The endpoint has answered, and the response it returned has not been written (the request ended first, say).
         var result = await DownloadRoomEndpoint.Get(room.ShouldNotBeNull(), caller, session,
-            services.GetRequiredService<Meshstead.Artifacts.ChatArtifactStore>(), services.GetRequiredService<IOrgSnapshotSource>(), f.Sandbox,
+            services.GetRequiredService<Meshstead.Artifacts.ChatArtifactStore>(), services.GetRequiredService<IConversationReader>(),
+            services.GetRequiredService<IOrgSnapshotSource>(), f.Sandbox,
             services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
 
@@ -614,5 +615,100 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await result.ExecuteAsync(http);
         f.Sandbox.ZipsAsked.ShouldBe([org.Key]);
         Entries(body.ToArray())["workspace.zip"].ShouldBe(WorkspaceZip);
+    }
+
+    [Fact]
+    public async Task zip_export_includes_transcript_posted_attachments_and_filters_visibility_off_record_and_drafts()
+    {
+        var org = await OrgAsync();
+
+        // Upload a posted attachment and an unposted draft attachment in First chat.
+        string postedId;
+        string draftId;
+        using (var client = f.Host.Server.CreateClient())
+        {
+            using var form1 = new MultipartFormDataContent();
+            var c1 = new ByteArrayContent("hello-bytes"u8.ToArray());
+            c1.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("text/plain");
+            form1.Add(c1, "file", "notes.txt");
+            using var req1 = new HttpRequestMessage(HttpMethod.Post, $"/api/threads/{org.First}/attachments") { Content = form1 };
+            req1.Headers.Add(TestAuthHandler.HeaderName, org.Admin.ToString());
+            var resp1 = await client.SendAsync(req1);
+            resp1.StatusCode.ShouldBe(System.Net.HttpStatusCode.Created);
+            postedId = JsonDocument.Parse(await resp1.Content.ReadAsStringAsync()).RootElement.GetProperty("attachmentId").GetString()!;
+
+            using var form2 = new MultipartFormDataContent();
+            var c2 = new ByteArrayContent("draft-bytes"u8.ToArray());
+            c2.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse("text/plain");
+            form2.Add(c2, "file", "secret-draft.txt");
+            using var req2 = new HttpRequestMessage(HttpMethod.Post, $"/api/threads/{org.First}/attachments") { Content = form2 };
+            req2.Headers.Add(TestAuthHandler.HeaderName, org.Admin.ToString());
+            var resp2 = await client.SendAsync(req2);
+            resp2.StatusCode.ShouldBe(System.Net.HttpStatusCode.Created);
+            draftId = JsonDocument.Parse(await resp2.Content.ReadAsStringAsync()).RootElement.GetProperty("attachmentId").GetString()!;
+        }
+
+        // Post a normal message with the posted attachment.
+        var msgResp = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new { text = "Visible message", attachmentIds = new[] { postedId } }).ToUrl($"/api/threads/{org.First}/messages");
+            s.StatusCodeShouldBe(202);
+        });
+        var visibleMsgId = JsonDocument.Parse(await msgResp.ReadAsTextAsync()).RootElement.GetProperty("messageId").GetGuid();
+
+        // Edit the visible message so EditedAt is populated.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Put.Json(new { text = "Visible message edited" }).ToUrl($"/api/threads/{org.First}/messages/{visibleMsgId}");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // Post an off-record message.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new { offRecord = true }).ToUrl($"/api/threads/{org.First}/record");
+            s.StatusCodeShouldBe(204);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new { text = "Off-record secret" }).ToUrl($"/api/threads/{org.First}/messages");
+            s.StatusCodeShouldBe(202);
+        });
+
+        // Seed a private-visibility message (only visible to Admin, not Member).
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var onlyAdmin = Scope.Person(new PersonId(org.Admin)).ToString();
+            session.Events.Append(org.First, new MessagePosted(
+                Guid.NewGuid(), org.First, org.Room, org.Id, AuthorKind.Person, org.Admin.ToString(),
+                "Admin-only secret", onlyAdmin, DateTimeOffset.UtcNow, null));
+            await session.SaveChangesAsync();
+        }
+
+        // Member downloads the thread zip: sees transcript.md + posted attachment, NOT off-record, NOT admin-only, NOT unposted draft.
+        var memberEntries = await ZipOfAsync(org.Member, $"/api/threads/{org.First}/download");
+        memberEntries.Keys.ShouldContain("chats/01 First chat/transcript.md");
+        memberEntries.Keys.ShouldContain("chats/01 First chat/attachments/notes.txt");
+        memberEntries.Keys.ShouldNotContain("chats/01 First chat/attachments/secret-draft.txt");
+        Text(memberEntries["chats/01 First chat/attachments/notes.txt"]).ShouldBe("hello-bytes");
+
+        var memberTranscript = Text(memberEntries["chats/01 First chat/transcript.md"]);
+        memberTranscript.ShouldContain("# First chat");
+        memberTranscript.ShouldContain("Visible message edited");
+        memberTranscript.ShouldContain("(edited)");
+        memberTranscript.ShouldContain("[notes.txt](attachments/notes.txt)");
+        memberTranscript.ShouldNotContain("Off-record secret");
+        memberTranscript.ShouldNotContain("Admin-only secret");
+
+        // Admin downloads the thread zip: sees admin-only message, still NOT off-record and still NOT unposted draft.
+        var adminEntries = await ZipOfAsync(org.Admin, $"/api/threads/{org.First}/download");
+        var adminTranscript = Text(adminEntries["chats/01 First chat/transcript.md"]);
+        adminTranscript.ShouldContain("Admin-only secret");
+        adminTranscript.ShouldNotContain("Off-record secret");
+        adminEntries.Keys.ShouldNotContain("chats/01 First chat/attachments/secret-draft.txt");
     }
 }
