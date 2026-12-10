@@ -77,7 +77,8 @@ public static class CreatePersonEndpoint
             Email = email,
             CreatedAt = now,
         };
-        var invite = Invite.Issue(person.Id, now);
+        var emailSent = email is not null && openRooms.SystemEmail is { Enabled: true };
+        var invite = Invite.Issue(person.Id, now, sentToEmail: emailSent ? email : null);
 
         List<IMartenOp> ops = [];
         var cascade = new OutgoingMessages();
@@ -99,18 +100,16 @@ public static class CreatePersonEndpoint
             cascade.Add(LifecycleNotice.RoomChanged(room, before));
         }
 
-        var emailSent = false;
-        if (email is not null && openRooms.SystemEmail is { Enabled: true })
+        if (emailSent)
         {
             var orgName = openRooms.Org?.Name ?? "Meshstead";
             var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
             cascade.Add(new SendSystemEmail(
                 caller.OrgId,
-                email,
+                email!,
                 $"You're invited to {orgName} on Meshstead",
                 $"{caller.DisplayName} invited you to join {orgName} on Meshstead.\n\nAccept your invite here:\n{link}\n\nThis link expires in 72 hours.",
                 "invite"));
-            emailSent = true;
         }
 
         return (new PersonCreated(person.Id, invite.Id, emailSent), Storage.Insert(person), Storage.Insert(invite), ops, cascade);

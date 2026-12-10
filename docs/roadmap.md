@@ -34,7 +34,7 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 
 ### Wave 2 — Remaining Usability & Onboarding
 
-- **Optional System / Transactional Email *(Wave 2C — implemented, opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
+- **Optional System / Transactional Email *(Wave 2C — implemented, opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, email verification (`PendingEmail`, single-use verification links, auto-verify on emailed invites & OIDC `email_verified`), verified-email password sign-in, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
 - **Day-0 Admin Onboarding *(Wave 2C — implemented)*:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
 
 ### Wave 3 — Complete Built-In Power Features & Cost Governance
@@ -49,3 +49,4 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 - **Enterprise & SaaS Integrations:** MCP OAuth 2.1 and per-person SaaS connections (Notion, Linear, Atlassian, Figma).
 - **Pluggable Remote Sandbox Backends:** Support for remote cloud sandboxes (Daytona, Modal, E2B) for Kubernetes and non-KVM cloud deployments.
 - **Multi-Node Scaling:** External message broker and SignalR backplane support beyond single-instance `DurabilityMode.Solo` (paired with Wave 3's optional S3-compatible artifact storage).
+- **SaaS Identity & Managed System Email:** Optional env-configured platform SMTP fallback (`Meshstead:SystemEmail:*`) for hosted workspaces without custom SMTP, paired with an opt-in `Meshstead:Identity:RequireVerifiedEmail` policy toggle (preserving zero-config defaults for self-hosters).

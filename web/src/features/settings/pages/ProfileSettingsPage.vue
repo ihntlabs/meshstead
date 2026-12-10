@@ -8,6 +8,7 @@ import { passkeyErrorMessage, problemMessage } from '@/features/auth/messages'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -17,7 +18,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
-import { getMyEmail, getMyProfile, updateMyEmail, updateMyProfile, type UnitPreference } from '../profileApi'
+import { cancelPendingMyEmail, getMyEmail, getMyProfile, resendMyEmailVerification, updateMyEmail, updateMyProfile, type UnitPreference } from '../profileApi'
 import { getMySignIn, reverifyPasskey, reverifyPassword } from '../signInApi'
 
 const FALLBACK_TIME_ZONES = [
@@ -260,7 +261,13 @@ const saveEmail = useMutation({
   onSuccess: async (saved) => {
     emailInput.value = saved.email ?? ''
     queryClient.setQueryData(keys.profile.email(), saved)
-    toast.success('Email saved.')
+    if (saved.pendingEmail) {
+      toast.success(`Verification email sent to ${saved.pendingEmail}.`)
+    } else if (saved.email && !saved.emailVerified && saved.systemEmailConfigured) {
+      toast.success(`Verification email sent to ${saved.email}.`)
+    } else {
+      toast.success('Email saved.')
+    }
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: keys.profile.emailDigest() }),
       queryClient.invalidateQueries({ queryKey: keys.people.root() }),
@@ -283,6 +290,28 @@ function submitEmail() {
   if (saveEmail.isPending.value) return
   saveEmail.mutate()
 }
+
+const resendVerification = useMutation({
+  mutationFn: resendMyEmailVerification,
+  onSuccess: () => {
+    toast.success('Verification email sent.')
+  },
+  onError: (e) => {
+    toast.error(e instanceof Error ? e.message : 'Could not send verification email.')
+  },
+})
+
+const cancelPendingEmail = useMutation({
+  mutationFn: cancelPendingMyEmail,
+  onSuccess: (saved) => {
+    queryClient.setQueryData(keys.profile.email(), saved)
+    emailInput.value = saved.email ?? ''
+    toast.success('Pending email change cancelled.')
+  },
+  onError: (e) => {
+    toast.error(e instanceof Error ? e.message : 'Could not cancel pending email.')
+  },
+})
 </script>
 
 <template>
@@ -413,9 +442,27 @@ function submitEmail() {
 
     <Card data-email-card>
       <CardHeader>
-        <CardTitle>Email</CardTitle>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>Email</CardTitle>
+          <Badge
+            v-if="emailQuery.data.value?.email && emailQuery.data.value.emailVerified"
+            variant="outline"
+            data-email-verified-badge
+            class="border-status-success/40 bg-status-success/10 text-status-success"
+          >
+            Verified
+          </Badge>
+          <Badge
+            v-else-if="emailQuery.data.value?.email && !emailQuery.data.value.emailVerified"
+            variant="outline"
+            data-email-unverified-badge
+            class="border-status-warning/40 bg-status-warning/10 text-status-warning"
+          >
+            Unverified
+          </Badge>
+        </div>
         <CardDescription>
-          Used for account recovery, security alerts, and optional offline digests.
+          Used for sign-in (once verified), account recovery, security alerts, and optional offline digests.
         </CardDescription>
       </CardHeader>
       <CardContent class="flex flex-col gap-4">
@@ -426,6 +473,60 @@ function submitEmail() {
         >
           System email (SMTP) is not configured by an administrator yet. You can still save your email address for when it is enabled.
         </p>
+
+        <div
+          v-if="emailQuery.data.value?.pendingEmail"
+          data-pending-email-banner
+          class="flex flex-col gap-3 rounded-xl border border-status-warning/30 bg-status-warning/10 px-3.5 py-3 text-sm"
+        >
+          <p class="text-foreground">
+            Verification sent to <span class="font-mono font-medium">{{ emailQuery.data.value.pendingEmail }}</span>. Click the link in that email to confirm.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="min-h-10 sm:min-h-8"
+              data-resend-verification
+              :disabled="resendVerification.isPending.value"
+              @click="resendVerification.mutate()"
+            >
+              <Spinner v-if="resendVerification.isPending.value" data-icon="inline-start" />
+              Resend verification
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="min-h-10 sm:min-h-8"
+              data-cancel-pending-email
+              :disabled="cancelPendingEmail.isPending.value"
+              @click="cancelPendingEmail.mutate()"
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+
+        <div
+          v-else-if="emailQuery.data.value?.email && !emailQuery.data.value.emailVerified && emailQuery.data.value.systemEmailConfigured"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-warning/30 bg-status-warning/10 px-3.5 py-3 text-sm"
+        >
+          <p class="text-foreground">Verify this email address to enable signing in with it.</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="min-h-10 sm:min-h-8"
+            data-send-verification-email
+            :disabled="resendVerification.isPending.value"
+            @click="resendVerification.mutate()"
+          >
+            <Spinner v-if="resendVerification.isPending.value" data-icon="inline-start" />
+            Send verification email
+          </Button>
+        </div>
         <form data-email-form novalidate @submit.prevent="submitEmail">
           <FieldGroup>
             <Field>

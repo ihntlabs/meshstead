@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
+using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Meshstead.Identity;
+using Meshstead.Orgs;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -13,8 +15,8 @@ public sealed record PasswordSignIn(string? Name, string? Password);
 
 public static class PasswordSignInEndpoint
 {
-    /// <summary>A name longer than this is refused without a lookup; no sign-in name is near it.</summary>
-    private const int MaxTypedName = 64;
+    /// <summary>An identifier longer than this is refused without a lookup; no sign-in name or email is near it.</summary>
+    private const int MaxTypedName = Person.MaxEmailLength;
 
     /// <summary>A password longer than this is refused without hashing; none can be stored.</summary>
     private const int MaxTypedPassword = 128;
@@ -46,7 +48,25 @@ public static class PasswordSignInEndpoint
         if (cmd.Name is not { Length: <= MaxTypedName } name || cmd.Password is not { Length: <= MaxTypedPassword } password)
             return Failed();
 
-        var user = await users.FindByNameAsync(SignInRules.Normalize(name));
+        MeshsteadUser? user = null;
+        var trimmed = name.Trim();
+        if (!trimmed.Contains('@', StringComparison.Ordinal))
+        {
+            user = await users.FindByNameAsync(SignInRules.Normalize(trimmed));
+        }
+        else if (Person.IsValidEmail(trimmed))
+        {
+            var matches = await session.Query<Person>()
+                .Where(p => p.Email != null
+                    && p.EmailVerifiedAt != null
+                    && p.DisabledAt == null
+                    && p.Email.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+                .Take(2)
+                .ToListAsync(ct);
+            if (matches.Count == 1)
+                user = await users.FindByIdAsync(matches[0].Id.ToString());
+        }
+
         if (user is null || user.PasswordHash is null || await users.IsLockedOutAsync(user))
         {
             users.PasswordHasher.VerifyHashedPassword(new MeshsteadUser(), DummyHash(users.PasswordHasher), password);

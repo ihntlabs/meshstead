@@ -16,17 +16,19 @@ public sealed class Invite
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
     public bool IsRecovery { get; set; }
+    public string? SentToEmail { get; set; }
 
     /// <summary>Marten's version (a Guid). A claim is checked against the version the gate read, so of two claims racing on one invite one loses.</summary>
     [Version]
     public Guid Version { get; set; }
 
-    public static Invite Issue(Guid personId, DateTimeOffset now, bool isRecovery = false) => new()
+    public static Invite Issue(Guid personId, DateTimeOffset now, bool isRecovery = false, string? sentToEmail = null) => new()
     {
         Id = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
         PersonId = personId,
         ExpiresAt = now + (isRecovery ? RecoveryLifetime : Lifetime),
         IsRecovery = isRecovery,
+        SentToEmail = string.IsNullOrWhiteSpace(sentToEmail) ? null : sentToEmail.Trim(),
     };
 
     public bool IsUsableAt(DateTimeOffset now) => UsedAt is null && now < ExpiresAt;

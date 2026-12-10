@@ -243,7 +243,18 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(409);
         });
 
-        // Set initial email -> change it -> OldEmail receives EmailChanged alert
+        static string ExtractVerifyToken(string body)
+        {
+            var marker = "/verify-email?token=";
+            var idx = body.IndexOf(marker, StringComparison.Ordinal);
+            idx.ShouldBeGreaterThanOrEqualTo(0);
+            var start = idx + marker.Length;
+            var end = body.IndexOfAny(['\r', '\n', ' '], start);
+            return Uri.UnescapeDataString(end < 0 ? body[start..] : body[start..end]);
+        }
+
+        // Set initial email with SMTP enabled -> sets PendingEmail and sends verification link
+        f.SystemEmail.Reset();
         await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
             .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
             {
@@ -252,14 +263,33 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
                 s.Put.Json(new UpdateMyEmail("alice-old@example.test")).ToUrl("/api/me/email");
                 s.StatusCodeShouldBe(200);
             })));
+        var firstVerifyToken = ExtractVerifyToken(f.SystemEmail.Sent.Single().Message.Body);
         f.SystemEmail.Reset();
 
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new VerifyEmailRequest(firstVerifyToken)).ToUrl("/api/auth/email/verify");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // Change email -> OldEmail stays until verified; once verified, OldEmail receives EmailChanged alert
         await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
             .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
             {
                 s.AsPerson(alice.PersonId);
                 s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, recentAt);
                 s.Put.Json(new UpdateMyEmail("alice-new@example.test")).ToUrl("/api/me/email");
+                s.StatusCodeShouldBe(200);
+            })));
+        var secondVerifyToken = ExtractVerifyToken(f.SystemEmail.Sent.Single().Message.Body);
+        f.SystemEmail.Reset();
+
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+                s.Post.Json(new VerifyEmailRequest(secondVerifyToken)).ToUrl("/api/auth/email/verify");
                 s.StatusCodeShouldBe(200);
             })));
 
@@ -392,13 +422,25 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(200);
         });
 
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, f.Clock.GetUtcNow().ToString("O"));
+                s.Put.Json(new UpdateMyEmail("admin@example.test")).ToUrl("/api/me/email");
+                s.StatusCodeShouldBe(200);
+            })));
+        var adminVerifyBody = f.SystemEmail.Sent.Last().Message.Body;
+        var tokenIdx = adminVerifyBody.IndexOf("/verify-email?token=", StringComparison.Ordinal) + "/verify-email?token=".Length;
+        var tokenEnd = adminVerifyBody.IndexOfAny(['\r', '\n', ' '], tokenIdx);
+        var adminToken = Uri.UnescapeDataString(tokenEnd < 0 ? adminVerifyBody[tokenIdx..] : adminVerifyBody[tokenIdx..tokenEnd]);
         await f.Host.TrackActivity().ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
         {
-            s.AsPerson(setup.PersonId);
-            s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, f.Clock.GetUtcNow().ToString("O"));
-            s.Put.Json(new UpdateMyEmail("admin@example.test")).ToUrl("/api/me/email");
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.Post.Json(new VerifyEmailRequest(adminToken)).ToUrl("/api/auth/email/verify");
             s.StatusCodeShouldBe(200);
         })));
+        f.SystemEmail.Reset();
 
         IScenarioResult erinRes = null!;
         await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
@@ -577,5 +619,137 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             f.Clock.GetUtcNow(),
             CancellationToken.None);
         ExtractPerson(ops2).Email.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task email_verification_flow_prevents_squatting_enforces_cooldown_and_auto_verifies_emailed_invites()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "smtp.example.test", 587, false, true, null, null, "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var clientIp = TestAddresses.Next();
+
+        // Admin adds Alice with email while SMTP is on -> emailed invite auto-verifies on registration
+        IScenarioResult aliceCreateRes = null!;
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                aliceCreateRes = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(setup.PersonId);
+                    s.Post.Json(new { displayName = "Alice", role = "Member", email = "alice@example.test" }).ToUrl("/api/people");
+                    s.StatusCodeShouldBe(201);
+                });
+            }));
+        var alice = (await aliceCreateRes.ReadAsJsonAsync<Meshstead.Web.Admin.PersonCreated>())!;
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new CompletePasswordRegistration(alice.InviteCode, "alice", "correct horse battery"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var aliceDoc = (await q.LoadAsync<Person>(alice.PersonId)).ShouldNotBeNull();
+            aliceDoc.Email.ShouldBe("alice@example.test");
+            aliceDoc.EmailVerifiedAt.ShouldNotBeNull();
+        }
+
+        // Bob registers with self-entered email while SMTP is on -> stored as PendingEmail + verification email sent
+        var bob = await f.AddPersonAsync(setup.PersonId, "Bob");
+        f.SystemEmail.Reset();
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+                s.Post.Json(new CompletePasswordRegistration(bob.InviteCode, "bob", "correct horse battery", Email: "bob@example.test"))
+                    .ToUrl("/api/auth/password/register");
+                s.StatusCodeShouldBe(204);
+            })));
+        var bobBody = f.SystemEmail.Sent.Single().Message.Body;
+        var bobTokenStart = bobBody.IndexOf("/verify-email?token=", StringComparison.Ordinal) + "/verify-email?token=".Length;
+        var bobTokenEnd = bobBody.IndexOfAny(['\r', '\n', ' '], bobTokenStart);
+        var bobToken = Uri.UnescapeDataString(bobTokenEnd < 0 ? bobBody[bobTokenStart..] : bobBody[bobTokenStart..bobTokenEnd]);
+
+        // Squatting check: Carol can still claim bob@example.test while Bob's PendingEmail is unverified,
+        // and Bob's verification attempt is then refused with 409!
+        var carol = await f.AddPersonAsync(setup.PersonId, "Carol");
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new CompletePasswordRegistration(carol.InviteCode, "carol", "correct horse battery"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(carol.PersonId);
+            s.Put.Json(new { email = "bob@example.test" }).ToUrl($"/api/admin/people/{carol.PersonId}/email");
+            s.StatusCodeShouldBe(403); // non-admin check sanity
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { email = "bob@example.test" }).ToUrl($"/api/admin/people/{carol.PersonId}/email");
+            s.StatusCodeShouldBe(204);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new VerifyEmailRequest(bobToken)).ToUrl("/api/auth/email/verify");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Bob cancels pending email -> deletes token, clears PendingEmail
+        var cancelRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(bob.PersonId);
+            s.Delete.Url("/api/me/email/pending");
+            s.StatusCodeShouldBe(200);
+        });
+        (await cancelRes.ReadAsJsonAsync<MyEmailView>())!.PendingEmail.ShouldBeNull();
+
+        // Bob sets a fresh email -> resend within 5 min returns 429 -> verify succeeds and blocks replay
+        var recentAt = f.Clock.GetUtcNow().ToString("O");
+        f.SystemEmail.Reset();
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(bob.PersonId);
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, recentAt);
+                s.Put.Json(new UpdateMyEmail("bob-real@example.test")).ToUrl("/api/me/email");
+                s.StatusCodeShouldBe(200);
+            })));
+        var bobRealBody = f.SystemEmail.Sent.Single().Message.Body;
+        var tStart = bobRealBody.IndexOf("/verify-email?token=", StringComparison.Ordinal) + "/verify-email?token=".Length;
+        var tEnd = bobRealBody.IndexOfAny(['\r', '\n', ' '], tStart);
+        var bobRealToken = Uri.UnescapeDataString(tEnd < 0 ? bobRealBody[tStart..] : bobRealBody[tStart..tEnd]);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(bob.PersonId);
+            s.Post.Url("/api/me/email/resend-verification");
+            s.StatusCodeShouldBe(429);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new VerifyEmailRequest(bobRealToken)).ToUrl("/api/auth/email/verify");
+            s.StatusCodeShouldBe(200);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new VerifyEmailRequest(bobRealToken)).ToUrl("/api/auth/email/verify");
+            s.StatusCodeShouldBe(400); // single-use token replay refused
+        });
     }
 }

@@ -29,6 +29,8 @@ public sealed class Person
     public UnitPreference Units { get; set; } = UnitPreference.Auto;
     public string? About { get; set; }
     public string? Email { get; set; }
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public string? PendingEmail { get; set; }
     public bool EmailDigestEnabled { get; set; }
     public DateTimeOffset? LastOfflineDigestSentAt { get; set; }
     public bool HasLogin { get; set; }

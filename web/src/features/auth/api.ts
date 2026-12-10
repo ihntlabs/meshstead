@@ -48,4 +48,9 @@ export const registerPassword = (inviteCode: string, name: string | null, passwo
 export const requestRecoveryEmail = (emailOrName: string) =>
   api('/api/auth/recovery/request', { method: 'POST', body: { emailOrName } })
 
+export type VerifyEmailResult = { email: string }
+
+export const verifyEmailToken = (token: string) =>
+  api<VerifyEmailResult>('/api/auth/email/verify', { method: 'POST', body: { token } })
+
 export const signOut = () => api('/api/auth/signout', { method: 'POST' })

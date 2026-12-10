@@ -110,7 +110,7 @@ const withPassword = () =>
         <Field v-if="!isReset && !invite.hasEmail">
           <FieldLabel for="invite-email">Email (optional)</FieldLabel>
           <Input id="invite-email" v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" />
-          <FieldDescription>Optional. Used for account recovery and security alerts.</FieldDescription>
+          <FieldDescription>Optional. Used for account recovery, security alerts, and sign-in once verified.</FieldDescription>
         </Field>
 
         <div class="flex flex-col gap-2">

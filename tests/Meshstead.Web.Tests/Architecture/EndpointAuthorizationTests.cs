@@ -426,8 +426,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/admin/providers/test"] = Audience.AdminPolicy,
         ["GET /api/me/email"] = Audience.Member,
         ["PUT /api/me/email"] = Audience.Member,
+        ["POST /api/me/email/resend-verification"] = Audience.Member,
+        ["DELETE /api/me/email/pending"] = Audience.Member,
         ["GET /api/me/email-digest"] = Audience.Member,
         ["PUT /api/me/email-digest"] = Audience.Member,
+        ["POST /api/auth/email/verify"] = Audience.Anonymous,
         ["POST /api/auth/recovery/request"] = Audience.Anonymous,
     };
 

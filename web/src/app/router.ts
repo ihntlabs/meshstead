@@ -56,6 +56,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/approvals', redirect: '/settings/safety?tab=everyone', meta: { admin: true } },
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true, title: 'Sign in' } },
       { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true, title: 'Register' } },
+      { path: '/verify-email', name: 'verify-email', component: () => import('@/features/auth/pages/VerifyEmailPage.vue'), meta: { public: true, title: 'Verify email' } },
       { path: '/setup', name: 'setup', component: () => import('@/features/setup/pages/SetupPage.vue'), meta: { public: true, title: 'Setup' } },
       { path: '/:rest(.*)*', redirect: '/' },
     ],

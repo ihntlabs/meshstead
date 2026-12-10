@@ -101,7 +101,7 @@ public static class RequestRecoveryEmailEndpoint
         }
 
         var now = clock.GetUtcNow();
-        var invite = Invite.Issue(person.Id, now, isRecovery: true);
+        var invite = Invite.Issue(person.Id, now, isRecovery: true, sentToEmail: person.Email!.Trim());
         var baseUrl = publicUrl.Value.ToString().TrimEnd('/');
         var link = $"{baseUrl}/register?code={Uri.EscapeDataString(invite.Id)}";
         var orgName = target.Org?.Name ?? "Meshstead";

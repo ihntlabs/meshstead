@@ -7,6 +7,7 @@ import { createAppRouter } from '@/app/router'
 import OnboardingChecklist from '@/features/admin/components/OnboardingChecklist.vue'
 import SignInChooser from '@/features/auth/components/SignInChooser.vue'
 import SignInPage from '@/features/auth/pages/SignInPage.vue'
+import VerifyEmailPage from '@/features/auth/pages/VerifyEmailPage.vue'
 import { useSession } from '@/features/auth/store'
 import NotificationsPage from '@/features/settings/pages/NotificationsPage.vue'
 import ProfileSettingsPage from '@/features/settings/pages/ProfileSettingsPage.vue'
@@ -146,11 +147,11 @@ describe('Wave 2C User & Onboarding UI', () => {
         },
         'GET /api/me/email': {
           status: 200,
-          body: { email: 'old@example.com', systemEmailConfigured: false },
+          body: { email: 'old@example.com', systemEmailConfigured: false, emailVerified: false, pendingEmail: null },
         },
         'PUT /api/me/email': {
           status: 200,
-          body: { email: 'new@example.com', systemEmailConfigured: false },
+          body: { email: 'new@example.com', systemEmailConfigured: false, emailVerified: false, pendingEmail: null },
         },
       })
 
@@ -185,7 +186,7 @@ describe('Wave 2C User & Onboarding UI', () => {
         },
         'GET /api/me/email': {
           status: 200,
-          body: { email: 'old@example.com', systemEmailConfigured: true },
+          body: { email: 'old@example.com', systemEmailConfigured: true, emailVerified: true, pendingEmail: null },
         },
         'GET /api/me/sign-in': {
           status: 200,
@@ -214,7 +215,7 @@ describe('Wave 2C User & Onboarding UI', () => {
       const dialog = document.body.querySelector('[data-email-reverify-dialog]')
       expect(dialog).not.toBeNull()
 
-      table['PUT /api/me/email'] = { status: 200, body: { email: 'new@example.com', systemEmailConfigured: true } }
+      table['PUT /api/me/email'] = { status: 200, body: { email: 'old@example.com', systemEmailConfigured: true, emailVerified: true, pendingEmail: 'new@example.com' } }
       const pwInput = document.body.querySelector('#email-reverify-password') as HTMLInputElement
       pwInput.value = 'my-current-password'
       pwInput.dispatchEvent(new Event('input'))
@@ -226,6 +227,92 @@ describe('Wave 2C User & Onboarding UI', () => {
       expect(emailPuts.length).toBe(2)
       expect(document.body.querySelector('[data-email-reverify-dialog]')).toBeNull()
       wrapper.unmount()
+    })
+
+    it('shows verified/unverified badges and pending email resend/cancel actions', async () => {
+      setActivePinia(createPinia())
+      const session = useSession()
+      session.me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Home' }
+
+      const { fetchMock } = stubApi({
+        'GET /api/me/profile': {
+          status: 200,
+          body: { displayName: 'Jeff', timeZone: 'UTC', location: null, units: 'Auto', about: null },
+        },
+        'GET /api/me/email': {
+          status: 200,
+          body: { email: 'old@example.com', systemEmailConfigured: true, emailVerified: true, pendingEmail: 'pending@example.com' },
+        },
+        'POST /api/me/email/resend-verification': { status: 204 },
+        'DELETE /api/me/email/pending': {
+          status: 200,
+          body: { email: 'old@example.com', systemEmailConfigured: true, emailVerified: true, pendingEmail: null },
+        },
+      })
+
+      const wrapper = mount(ProfileSettingsPage, {
+        global: { plugins: [queryPlugin(testQueryClient())] },
+      })
+      await flush()
+      await flush()
+
+      expect(wrapper.find('[data-email-verified-badge]').exists()).toBe(true)
+      expect(wrapper.find('[data-pending-email-banner]').text()).toContain('pending@example.com')
+
+      await wrapper.get('[data-resend-verification]').trigger('click')
+      await flush()
+      expect(fetchMock.mock.calls.some(([u, init]) => String(u).includes('/api/me/email/resend-verification') && init?.method === 'POST')).toBe(true)
+
+      await wrapper.get('[data-cancel-pending-email]').trigger('click')
+      await flush()
+      await flush()
+      expect(wrapper.find('[data-pending-email-banner]').exists()).toBe(false)
+    })
+  })
+
+  describe('VerifyEmailPage & SignInPage label', () => {
+    it('does not auto-POST on mount and verifies email on button click', async () => {
+      const { fetchMock } = stubApi({
+        'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+        'GET /api/me': { status: 401 },
+        'POST /api/auth/email/verify': { status: 200, body: { email: 'jeff@example.com' } },
+      })
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const router = createAppRouter(createMemoryHistory())
+      await router.push('/verify-email?token=tok-123')
+
+      const wrapper = mount(VerifyEmailPage, {
+        global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
+      })
+      await flush()
+
+      // Must NOT auto-POST on mount (protects against email link scanners)
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/auth/email/verify'))).toBe(false)
+
+      await wrapper.get('[data-confirm-verify-email]').trigger('click')
+      await flush()
+      await flush()
+
+      const post = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/auth/email/verify'))
+      expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'tok-123' })
+      expect(wrapper.get('[data-verify-email-success]').text()).toContain('jeff@example.com')
+    })
+
+    it('renders Username or email label on SignInPage', async () => {
+      stubApi({
+        'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+        'GET /api/me': { status: 401 },
+        'GET /api/auth/oidc/status': { status: 200, body: { enabled: false, displayName: null, ssoOnly: false } },
+      })
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const router = createAppRouter(createMemoryHistory())
+      await router.push('/signin')
+      const wrapper = mount(SignInPage, { global: { plugins: [pinia, router] } })
+      await flush()
+
+      expect(wrapper.get('label[for="signin-name"]').text()).toBe('Username or email')
     })
   })
 

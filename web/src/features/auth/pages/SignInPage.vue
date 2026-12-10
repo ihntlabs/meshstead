@@ -115,7 +115,7 @@ async function submitRecovery() {
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Sign in</h1>
         <p class="font-serif text-lg text-muted-foreground">
-          {{ isSsoOnly ? 'Sign in with your organization’s single sign-on provider.' : 'Sign in with a passkey or your username and password.' }}
+          {{ isSsoOnly ? 'Sign in with your organization’s single sign-on provider.' : 'Sign in with a passkey or your username/email and password.' }}
         </p>
       </div>
       <Alert v-if="error" variant="destructive" data-signin-error><AlertDescription>{{ error }}</AlertDescription></Alert>
@@ -143,8 +143,8 @@ async function submitRecovery() {
             <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
               <FieldGroup>
                 <Field>
-                  <FieldLabel for="signin-name">Username</FieldLabel>
-                  <Input id="signin-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+                  <FieldLabel for="signin-name">Username or email</FieldLabel>
+                  <Input id="signin-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required />
                 </Field>
                 <Field>
                   <FieldLabel for="signin-password">Password</FieldLabel>

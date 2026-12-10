@@ -46,7 +46,7 @@ public static class UpdatePersonEmailEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/people/{id}/email"), EmptyResponse]
-    public static (IStorageAction<Person>, OutgoingMessages) Put(
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Put(
         Guid id,
         UpdatePersonEmail? cmd,
         [NotBody] Person caller,
@@ -55,12 +55,21 @@ public static class UpdatePersonEmailEndpoint
         var person = target.Person!;
         var previousEmail = person.Email;
         var nextEmail = string.IsNullOrWhiteSpace(cmd?.Email) ? null : cmd.Email.Trim();
+
+        if (string.Equals(previousEmail, nextEmail, StringComparison.OrdinalIgnoreCase))
+            return ([], []);
+
         person.Email = nextEmail;
+        person.EmailVerifiedAt = null;
+        person.PendingEmail = null;
 
-        var outgoing = new OutgoingMessages();
-        if (!string.Equals(previousEmail, nextEmail, StringComparison.OrdinalIgnoreCase))
-            outgoing.Add(new NotifySecurityEvent(caller.OrgId, person.Id, SecurityAlertKind.EmailChanged, previousEmail));
+        IMartenOp[] ops =
+        [
+            MartenOps.Store(person),
+            MartenOps.DeleteWhere<EmailVerificationToken>(t => t.PersonId == person.Id && t.UsedAt == null),
+        ];
 
-        return (Storage.Store(person), outgoing);
+        OutgoingMessages outgoing = [new NotifySecurityEvent(caller.OrgId, person.Id, SecurityAlertKind.EmailChanged, previousEmail)];
+        return (ops, outgoing);
     }
 }
