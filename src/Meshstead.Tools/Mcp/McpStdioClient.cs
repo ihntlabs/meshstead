@@ -33,7 +33,8 @@ public interface IMcpStdioClient
         string argumentsJson,
         CancellationToken ct,
         IReadOnlyDictionary<string, string>? plainEnv = null,
-        string? workspaceKeyOverride = null);
+        string? workspaceKeyOverride = null,
+        IMcpElicitationHandler? elicitationHandler = null);
 
     /// <summary>Evicts and cleanly shuts down any pooled persistent sessions for the given org and server slug.</summary>
     Task EvictAsync(OrgId org, string slug, CancellationToken ct = default) => Task.CompletedTask;
@@ -270,7 +271,36 @@ def main():
         proc.stdin.write(line)
         proc.stdin.flush()
 
-    def recv_id(expected_id, timeout_s):
+    stop_flag = False
+
+    def read_conn_line(conn, timeout_s):
+        buf = bytearray()
+        deadline = time.monotonic() + timeout_s
+        conn.settimeout(0.5)
+        while not stop_flag:
+            nl = buf.find(b"\\n")
+            if nl != -1:
+                line = bytes(buf[:nl]).decode("utf-8", errors="replace").strip()
+                del buf[:nl + 1]
+                return line
+            if proc.poll() is not None:
+                return None
+            if time.monotonic() >= deadline:
+                return None
+            try:
+                chunk = conn.recv(65536)
+            except TimeoutError:
+                continue
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buf.extend(chunk)
+            if len(buf) > 4_194_304:
+                return None
+        return None
+
+    def recv_id(expected_id, timeout_s, conn=None, allow_elicitation=False):
         deadline = time.monotonic() + timeout_s
         while True:
             rem = deadline - time.monotonic()
@@ -298,7 +328,27 @@ def main():
                 msg = json.loads(s)
             except Exception:
                 continue
-            if not isinstance(msg, dict) or msg.get("id") != expected_id:
+            if not isinstance(msg, dict):
+                continue
+            if "method" in msg and "id" in msg and msg["id"] is not None:
+                if msg.get("method") == "elicitation/create" and conn is not None and allow_elicitation:
+                    saved_rem = max(deadline - time.monotonic(), 1.0)
+                    send_conn(conn, {"event": "elicitation", "id": msg["id"], "params": msg.get("params")})
+                    reply_line = read_conn_line(conn, 135.0)
+                    if not reply_line:
+                        send_rpc({"jsonrpc": "2.0", "id": msg["id"], "result": {"action": "cancel"}})
+                        raise ValueError("MCP client disconnected during elicitation.")
+                    reply = json.loads(reply_line)
+                    rop_reply = reply.get("op")
+                    if rop_reply == "elicitation_response":
+                        send_rpc({"jsonrpc": "2.0", "id": msg["id"], "result": reply.get("result") or {"action": "cancel"}})
+                    else:
+                        send_rpc({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": int(reply.get("code") or -32602), "message": str(reply.get("message") or "Invalid params")}})
+                    deadline = time.monotonic() + saved_rem
+                    continue
+                send_rpc({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32601, "message": "Method not found"}})
+                continue
+            if msg.get("id") != expected_id:
                 continue
             if "error" in msg and msg["error"] is not None:
                 err = msg["error"]
@@ -310,17 +360,19 @@ def main():
 
     server_sock = None
     next_id = 1
+    allow_elicitation = bool(spec.get("allowElicitation"))
     try:
         server_sock, port = bind_loopback()
         init_id = next_id
         next_id += 1
+        caps = {"elicitation": {}} if allow_elicitation else {}
         send_rpc({
             "jsonrpc": "2.0",
             "id": init_id,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
+                "protocolVersion": "2025-06-18",
+                "capabilities": caps,
                 "clientInfo": {"name": "Meshstead", "version": "1.0"},
             },
         })
@@ -355,7 +407,6 @@ def main():
         fail_ready(str(exc))
         return 0
 
-    stop_flag = False
     def handle_sig(_signum, _frame):
         nonlocal stop_flag
         stop_flag = True
@@ -466,7 +517,7 @@ def main():
                                     "arguments": req.get("arguments") or {},
                                 },
                             })
-                            res = recv_id(cid, t_out)
+                            res = recv_id(cid, t_out, conn=conn, allow_elicitation=allow_elicitation)
                             last_activity = time.monotonic()
                             send_conn(conn, {"ok": True, "result": res})
                         except ValueError as exc:
@@ -844,7 +895,8 @@ if __name__ == "__main__":
         string argumentsJson,
         CancellationToken ct,
         IReadOnlyDictionary<string, string>? plainEnv = null,
-        string? workspaceKeyOverride = null)
+        string? workspaceKeyOverride = null,
+        IMcpElicitationHandler? elicitationHandler = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (string.IsNullOrWhiteSpace(server.Command))
@@ -856,7 +908,8 @@ if __name__ == "__main__":
 
         var effectivePlain = plainEnv ?? server.PlainEnv;
         var args = server.Args ?? [];
-        var configFingerprint = ComputeConfigFingerprint(server.Command, args, effectivePlain, env);
+        var allowElicitation = elicitationHandler is not null;
+        var configFingerprint = ComputeConfigFingerprint(server.Command, args, effectivePlain, env, allowElicitation);
 
         var hasWsOverride = !string.IsNullOrWhiteSpace(workspaceKeyOverride);
         var sessionSlug = hasWsOverride ? $"{server.Slug}@{workspaceKeyOverride}" : server.Slug;
@@ -890,7 +943,7 @@ if __name__ == "__main__":
                 var liveScrubber = new McpSecretScrubber(env, live.AuthToken);
                 using var window = await OpenWindowAsync(wsKey, org, room, ct);
                 var (outcome, result, deadError) = await TryCallOverLiveSessionAsync(
-                    live, remoteToolName, argsDoc.RootElement, liveScrubber, ct);
+                    live, remoteToolName, argsDoc.RootElement, liveScrubber, ct, elicitationHandler);
 
                 switch (outcome)
                 {
@@ -943,13 +996,14 @@ if __name__ == "__main__":
 
             var payload = JsonSerializer.Serialize(new
             {
-                op = "call",
+                op = allowElicitation ? "start" : "call",
                 bridge = true,
+                allowElicitation,
                 command = server.Command,
                 args,
                 env = effectivePlain is { Count: > 0 } ? effectivePlain : null,
-                tool = remoteToolName,
-                arguments = argsDoc.RootElement,
+                tool = allowElicitation ? null : remoteToolName,
+                arguments = allowElicitation ? (object?)null : argsDoc.RootElement,
                 authToken,
                 idleTimeoutSeconds = idleSeconds,
                 initTimeoutSeconds,
@@ -993,6 +1047,32 @@ if __name__ == "__main__":
                     slot.Live = new LiveSession(wsKey, port, authToken, pid, configFingerprint, _time.GetUtcNow());
                     _log.LogInformation("Started persistent MCP stdio session for {Slug} in org {OrgId} on loopback port {Port} (pid {Pid}).",
                         server.Slug, org.Value, port, pid);
+                }
+
+                if (allowElicitation && slot.Live is { } startedLive)
+                {
+                    using var window = await OpenWindowAsync(wsKey, org, room, ct);
+                    var (outcome, result, err) = await TryCallOverLiveSessionAsync(
+                        startedLive, remoteToolName, argsDoc.RootElement, scrubber, ct, elicitationHandler);
+                    switch (outcome)
+                    {
+                        case LiveCallOutcome.Success:
+                            startedLive.LastUsedAt = _time.GetUtcNow();
+                            _breaker.RecordSuccess(breakerKey, org, server.Slug);
+                            enteredBreaker = false;
+                            return result!;
+                        case LiveCallOutcome.ServerErrorAlive:
+                            startedLive.LastUsedAt = _time.GetUtcNow();
+                            _breaker.RecordSuccess(breakerKey, org, server.Slug);
+                            enteredBreaker = false;
+                            throw new McpClientException(err!);
+                        default:
+                            slot.Live = null;
+                            await ShutdownSessionAsync(startedLive, scrubber, CancellationToken.None);
+                            _breaker.RecordFailure(breakerKey, org, server.Slug, err ?? "MCP stdio session failed.");
+                            enteredBreaker = false;
+                            throw new McpClientException(err ?? "MCP stdio session failed.");
+                    }
                 }
 
                 if (!root.TryGetProperty("result", out var resEl) || resEl.ValueKind != JsonValueKind.Object)
@@ -1155,7 +1235,8 @@ if __name__ == "__main__":
         string remoteToolName,
         JsonElement arguments,
         McpSecretScrubber scrubber,
-        CancellationToken ct)
+        CancellationToken ct,
+        IMcpElicitationHandler? elicitationHandler = null)
     {
         var reqTimeoutSeconds = Math.Clamp((int)Math.Ceiling(_options.CallTimeout.TotalSeconds) - 10, 5, SandboxLimits.MaxTimeoutSeconds);
         var reqJson = JsonSerializer.Serialize(new
@@ -1177,12 +1258,13 @@ if __name__ == "__main__":
         string? responseLine;
         try
         {
-            responseLine = await SendAndReceiveLineAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), ct);
+            responseLine = await SendAndReceiveInteractiveAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), elicitationHandler, ct);
             if (responseLine is null && hadExistingStream)
                 throw new IOException("Cached MCP stdio stream reached EOF.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await session.CloseTransportAsync();
             throw;
         }
         catch (OperationCanceledException)
@@ -1199,10 +1281,11 @@ if __name__ == "__main__":
 
             try
             {
-                responseLine = await SendAndReceiveLineAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), ct);
+                responseLine = await SendAndReceiveInteractiveAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), elicitationHandler, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                await session.CloseTransportAsync();
                 throw;
             }
             catch (OperationCanceledException)
@@ -1309,17 +1392,94 @@ if __name__ == "__main__":
         }
     }
 
-    private async Task<string?> SendAndReceiveLineAsync(
+    private async Task<string?> SendAndReceiveInteractiveAsync(
         LiveSession session,
         string requestJson,
         TimeSpan timeout,
+        IMcpElicitationHandler? elicitationHandler,
         CancellationToken ct)
     {
-        using var deadline = new CancellationTokenSource(timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        using (var writeDeadline = new CancellationTokenSource(timeout, _time))
+        using (var writeLinked = CancellationTokenSource.CreateLinkedTokenSource(ct, writeDeadline.Token))
+        {
+            await session.Writer!.WriteLineAsync(requestJson.AsMemory(), writeLinked.Token);
+        }
 
-        await session.Writer!.WriteLineAsync(requestJson.AsMemory(), linked.Token);
-        return await session.Reader!.ReadLineAsync(linked.Token);
+        var remaining = timeout;
+        while (true)
+        {
+            var readStarted = _time.GetUtcNow();
+            string? line;
+            using (var readDeadline = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1), _time))
+            using (var readLinked = CancellationTokenSource.CreateLinkedTokenSource(ct, readDeadline.Token))
+            {
+                line = await session.Reader!.ReadLineAsync(readLinked.Token);
+            }
+
+            if (line is null)
+                return null;
+
+            var elapsed = _time.GetUtcNow() - readStarted;
+            if (elapsed > TimeSpan.Zero)
+                remaining = remaining > elapsed ? remaining - elapsed : TimeSpan.FromSeconds(1);
+
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("event", out var evProp)
+                && evProp.ValueKind == JsonValueKind.String
+                && string.Equals(evProp.GetString(), "elicitation", StringComparison.Ordinal)
+                && root.TryGetProperty("id", out var idProp))
+            {
+                string replyJson;
+                var hasParams = root.TryGetProperty("params", out var paramsEl);
+                string? err = null;
+                if (elicitationHandler is null)
+                {
+                    replyJson = JsonSerializer.Serialize(new
+                    {
+                        op = "elicitation_error",
+                        id = idProp,
+                        code = -32601,
+                        message = "Method not found",
+                    });
+                }
+                else if (!hasParams || !McpElicitationSchemaValidator.TryParseRequest(paramsEl, out var message, out var schema, out err))
+                {
+                    replyJson = JsonSerializer.Serialize(new
+                    {
+                        op = "elicitation_error",
+                        id = idProp,
+                        code = -32602,
+                        message = err ?? "Invalid elicitation params.",
+                    });
+                }
+                else
+                {
+                    var resolution = await elicitationHandler.RequestAsync(message, schema!, ct);
+                    var actionStr = resolution.Action switch
+                    {
+                        McpElicitationAction.Accept => "accept",
+                        McpElicitationAction.Decline => "decline",
+                        _ => "cancel",
+                    };
+                    object resultObj = resolution.Action == McpElicitationAction.Accept && resolution.Content is not null
+                        ? new { action = actionStr, content = resolution.Content }
+                        : new { action = actionStr };
+                    replyJson = JsonSerializer.Serialize(new
+                    {
+                        op = "elicitation_response",
+                        id = idProp,
+                        result = resultObj,
+                    });
+                }
+
+                await session.Writer!.WriteLineAsync(replyJson.AsMemory(), ct);
+                continue;
+            }
+
+            return line;
+        }
     }
 
     private async Task ShutdownSessionAsync(LiveSession session, McpSecretScrubber scrubber, CancellationToken ct)
@@ -1471,7 +1631,8 @@ if __name__ == "__main__":
         string command,
         IReadOnlyList<string> args,
         IReadOnlyDictionary<string, string>? plainEnv,
-        IReadOnlyDictionary<string, string>? secretEnv)
+        IReadOnlyDictionary<string, string>? secretEnv,
+        bool allowElicitation)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
@@ -1499,6 +1660,8 @@ if __name__ == "__main__":
             }
         }
 
+        AppendString(DriverScript);
+        AppendString(allowElicitation ? "elicit:1" : "elicit:0");
         AppendString(command);
         AppendString($"args:{args.Count}");
         foreach (var a in args) AppendString(a);

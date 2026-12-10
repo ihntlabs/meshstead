@@ -159,6 +159,7 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddSingleton<ProviderSkips>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
+builder.Services.AddSingleton<Meshstead.Tools.Mcp.IMcpElicitationNotifier, Meshstead.Web.Mcp.HubMcpElicitationNotifier>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.Web.ImageGen.ChatGptAccountImageGenAccess>();
 // The plugins in the box, each named here once and nowhere else in the core.

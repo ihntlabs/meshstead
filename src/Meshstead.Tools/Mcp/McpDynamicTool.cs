@@ -70,6 +70,15 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             return ToolResult.Fail($"MCP tool \"{spec.RemoteName}\" on \"{server.Name}\" is currently disabled.", visibility);
 
         var store = services.GetRequiredService<McpServerStore>();
+        var callScope = services.GetService<ToolCallScope>();
+        var allowElicitation = server.Trust != McpTrustLevel.Untrusted
+            && callScope?.ParentSubagentRunId is null
+            && McpRules.IsInteractiveTurn(ctx);
+        IMcpElicitationHandler? elicitationHandler = allowElicitation
+            && services.GetService<IMcpElicitationCoordinator>() is { } coordinator
+            ? new CoordinatorElicitationAdapter(coordinator, server, spec, ctx, callScope)
+            : null;
+
         if (server.Transport == McpTransportKind.Stdio)
         {
             IReadOnlyDictionary<string, string> env;
@@ -85,7 +94,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             var stdioClient = services.GetRequiredService<IMcpStdioClient>();
             try
             {
-                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct, server.PlainEnv);
+                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct, server.PlainEnv, elicitationHandler: elicitationHandler);
                 return await ToToolResultAsync(result, ctx, services, visibility, ct);
             }
             catch (McpClientException ex)
@@ -116,7 +125,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 
             try
             {
-                var result = await client.CallToolAsync(server, resolved.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct);
+                var result = await client.CallToolAsync(server, resolved.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
                 return await ToToolResultAsync(result, ctx, services, visibility, ct);
             }
             catch (McpClientException ex) when (ex.StatusCode == 401)
@@ -126,7 +135,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
                     return ToolResult.Fail(refreshed.Failure ?? ex.Message, visibility);
                 try
                 {
-                    var retried = await client.CallToolAsync(server, refreshed.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct);
+                    var retried = await client.CallToolAsync(server, refreshed.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
                     return await ToToolResultAsync(retried, ctx, services, visibility, ct);
                 }
                 catch (McpClientException retryEx)
@@ -146,13 +155,24 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 
         try
         {
-            var result = await client.CallToolAsync(server, secret, destinations, spec.RemoteName, call.ArgumentsJson, ct);
+            var result = await client.CallToolAsync(server, secret, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
             return await ToToolResultAsync(result, ctx, services, visibility, ct);
         }
         catch (McpClientException ex)
         {
             return ToolResult.Fail(ex.Message, visibility);
         }
+    }
+
+    private sealed class CoordinatorElicitationAdapter(
+        IMcpElicitationCoordinator coordinator,
+        McpServer server,
+        McpToolSpec spec,
+        TurnContext ctx,
+        ToolCallScope? scope) : IMcpElicitationHandler
+    {
+        public Task<McpElicitationResolution> RequestAsync(string message, McpElicitationSchema schema, CancellationToken ct) =>
+            coordinator.RequestAsync(server, spec, ctx, scope, message, schema, ct);
     }
 
     internal Task<ToolResult> ToToolResultAsync(

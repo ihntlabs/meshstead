@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Vault;
 
@@ -136,6 +137,38 @@ public static class ApprovalAuthority
         if (!CanSeeVaultRequest(viewer, request, threadRoom, org)) return (false, false);
         var target = Scope.Person(new PersonId(request.TargetPersonId));
         var isTarget = target == Scope.Person(viewer);
+        var isAdmin = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
+        return (isTarget, isTarget || isAdmin);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may see an inline MCP elicitation card: they are currently in
+    /// <paramref name="threadRoom"/> of the request's org and were in the request's audience (or are its target person).
+    /// </summary>
+    public static bool CanSeeElicitation(PersonId viewer, McpElicitationRequestInfo request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.OrgId != org.Id.Value || request.RoomId != threadRoom.Value) return false;
+        if (!org.RoomMembers.TryGetValue(threadRoom, out var members) || !members.Contains(viewer)) return false;
+        return request.Audience.Count == 0
+            ? viewer.Value == request.TargetPersonId
+            : request.Audience.Contains(viewer.Value);
+    }
+
+    /// <summary>
+    /// What <paramref name="viewer"/> may do with an inline MCP elicitation card: only the target person may accept/submit;
+    /// the target person or an org admin in the room may decline/cancel. Resolved requests always return <c>(false, false)</c>.
+    /// </summary>
+    public static (bool Accept, bool Decline) ForElicitation(PersonId viewer, McpElicitationRequestInfo request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.Status != McpElicitationStatus.Pending) return (false, false);
+        return ForElicitationRole(viewer, request, threadRoom, org);
+    }
+
+    /// <summary>Role-based accept/decline authority ignoring current status, so action endpoints distinguish 403 from 409.</summary>
+    public static (bool Accept, bool Decline) ForElicitationRole(PersonId viewer, McpElicitationRequestInfo request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (!CanSeeElicitation(viewer, request, threadRoom, org)) return (false, false);
+        var isTarget = viewer.Value == request.TargetPersonId;
         var isAdmin = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
         return (isTarget, isTarget || isAdmin);
     }

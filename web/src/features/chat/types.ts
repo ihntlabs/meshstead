@@ -276,10 +276,55 @@ export type VaultRequest = {
   cancelledAt: string | null
 }
 
+export type McpElicitationStatus = 'pending' | 'accepted' | 'declined' | 'cancelled' | 'timedOut'
+
+export type McpElicitationField = {
+  name: string
+  type: 'string' | 'number' | 'integer' | 'boolean'
+  title: string | null
+  description: string | null
+  required: boolean
+  minLength: number | null
+  maxLength: number | null
+  format: 'email' | 'uri' | 'date' | 'date-time' | null
+  enumValues: string[] | null
+  enumNames: string[] | null
+  minimum: number | null
+  maximum: number | null
+  defaultValue: string | number | boolean | null
+}
+
+export type McpElicitation = {
+  id: string
+  threadId: string
+  turnId: string
+  callId: string
+  agent: string
+  serverSlug: string
+  serverName: string
+  toolName: string
+  message: string
+  fields: McpElicitationField[]
+  status: McpElicitationStatus
+  targetPersonId: string
+  targetPersonName: string
+  canAccept: boolean
+  canDecline: boolean
+  createdAt: string
+  expiresAt: string
+  resolvedAt: string | null
+}
+
+export type McpElicitationRespondPayload = {
+  action: 'accept' | 'decline' | 'cancel'
+  content?: Record<string, string | number | boolean>
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
+  | { kind: 'mcpElicitation'; key: string; elicitation: McpElicitation }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' | 'queued'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }

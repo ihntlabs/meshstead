@@ -309,7 +309,7 @@ public sealed class AdminEmbeddingsTests(MeshsteadFixture f) : IAsyncLifetime
 
         public Task<McpCallResult> CallToolAsync(
             McpServer server, string? secret, IReadOnlyList<ApprovedDestination> destinations,
-            string remoteToolName, string argumentsJson, CancellationToken ct)
+            string remoteToolName, string argumentsJson, CancellationToken ct, IMcpElicitationHandler? elicitationHandler = null)
         {
             Calls.Add((remoteToolName, argumentsJson));
             return Task.FromResult(OnCall?.Invoke(remoteToolName, argumentsJson)
@@ -328,7 +328,7 @@ public sealed class AdminEmbeddingsTests(MeshsteadFixture f) : IAsyncLifetime
         public Task<McpCallResult> CallToolAsync(
             OrgId org, RoomId? room, McpServer server, IReadOnlyDictionary<string, string> env,
             string remoteToolName, string argumentsJson, CancellationToken ct,
-            IReadOnlyDictionary<string, string>? plainEnv = null, string? workspaceKeyOverride = null) =>
+            IReadOnlyDictionary<string, string>? plainEnv = null, string? workspaceKeyOverride = null, IMcpElicitationHandler? elicitationHandler = null) =>
             Task.FromResult(new McpCallResult(false, ""));
     }
 

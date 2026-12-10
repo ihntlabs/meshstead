@@ -61,6 +61,9 @@ public static class ToolsServices
             sp.GetServices<IConnectionKind>()));
         services.Configure<McpStdioOptions>(config.GetSection(McpStdioOptions.Section));
         services.TryAddSingleton<IMcpHealthTracker, McpHealthTracker>();
+        services.TryAddSingleton<IMcpElicitationNotifier, NullMcpElicitationNotifier>();
+        services.TryAddSingleton<ITurnLeaseExtender, McpTurnLeaseExtender>();
+        services.TryAddSingleton<IMcpElicitationCoordinator, McpElicitationCoordinator>();
         services.TryAddSingleton<IMcpClient, McpHttpClient>();
         services.TryAddSingleton<IMcpStdioClient, McpStdioClient>();
         services.AddHostedService<McpStdioIdleReaper>();

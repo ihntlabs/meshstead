@@ -173,6 +173,11 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.LastActivityAt = c.At;
                 ClearCallsEndWhenNoneRun(snapshot);
                 break;
+            case ToolCallLeaseExtended ext:
+                if (snapshot.OpenCalls.Any(o => o.CallId == ext.CallId && !o.AwaitingApproval))
+                    snapshot.CallsEndBy = Later(snapshot.CallsEndBy, ext.CallsEndBy);
+                snapshot.LastActivityAt = ext.At;
+                break;
             case ApprovalRequested a:
                 if (snapshot.OpenCalls.Find(o => o.CallId == a.CallId) is { } asked)
                 {

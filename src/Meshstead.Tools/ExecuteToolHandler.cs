@@ -221,6 +221,7 @@ public static class ExecuteToolHandler
         var def = tool.Definition;
         using var timeout = new CancellationTokenSource(budget, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        services.GetService<ToolCallScope>()?.AttachBudget(new PauseableBudget(timeout, budget, clock));
 
         Task<ToolResult>? running = null;
         ToolResult? result;

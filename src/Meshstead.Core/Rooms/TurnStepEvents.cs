@@ -233,3 +233,6 @@ public static class TurnPartKinds
     /// <summary>The version of <see cref="KnowledgeCitation"/>'s data.</summary>
     public const int KnowledgeCitationVersion = 1;
 }
+
+/// <summary>Extends an active tool call's turn lease while it is paused on interactive MCP elicitation.</summary>
+public sealed record ToolCallLeaseExtended(Guid TurnId, string CallId, DateTimeOffset CallsEndBy, DateTimeOffset At) : ITurnEvent;

@@ -22,6 +22,8 @@ import type {
   Checkpoint,
   CheckpointsChangedEvent,
   ComposerAttachment,
+  McpElicitation,
+  McpElicitationRespondPayload,
   MessageAlertEvent,
   MessageAttachment,
   MessageDeletedEvent,
@@ -110,6 +112,9 @@ export const useChat = defineStore('chat', () => {
   const vaultRequests = shallowRef<VaultRequest[]>([])
   const pendingVaultRequests = ref(new Set<string>())
   const vaultErrors = ref<Record<string, string>>({})
+  const mcpElicitations = shallowRef<McpElicitation[]>([])
+  const pendingMcpElicitations = ref(new Set<string>())
+  const mcpElicitationErrors = ref<Record<string, string>>({})
   const checkpoints = shallowRef<Checkpoint[]>([])
   const subagentRuns = shallowRef<SubagentRunActivity[]>([])
   const backgroundProcesses = shallowRef<BackgroundProcessActivity[]>([])
@@ -192,6 +197,12 @@ export const useChat = defineStore('chat', () => {
       const created = Date.parse(vr.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'vault', key: `vault:${vr.id}`, vaultRequest: vr })
+    }
+
+    for (const el of [...mcpElicitations.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+      const created = Date.parse(el.createdAt)
+      const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
+      items.splice(at >= 0 ? at : items.length, 0, { kind: 'mcpElicitation', key: `mcp-elicitation:${el.id}`, elicitation: el })
     }
 
     return items
@@ -510,7 +521,21 @@ export const useChat = defineStore('chat', () => {
 
   const isVaultPending = (id: string) => pendingVaultRequests.value.has(id)
   const vaultError = (id: string) => vaultErrors.value[id] ?? null
+  const isMcpElicitationPending = (id: string) => pendingMcpElicitations.value.has(id)
+  const mcpElicitationError = (id: string) => mcpElicitationErrors.value[id] ?? null
   const isPending = (a: Approval) => pendingApprovals.value.has(`${a.turnId}:${a.callId}`)
+
+  function onMcpElicitation(el: McpElicitation) {
+    if (el.threadId !== currentThreadId.value) return
+    const idx = mcpElicitations.value.findIndex((x) => x.id === el.id)
+    if (idx >= 0) {
+      const next = [...mcpElicitations.value]
+      next[idx] = el
+      mcpElicitations.value = next
+    } else {
+      mcpElicitations.value = [...mcpElicitations.value, el]
+    }
+  }
 
   async function reloadApprovals(threadId: string) {
     const fresh = await chatApi.listApprovals(threadId).catch(() => null)
@@ -657,6 +682,24 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  async function respondMcpElicitation(id: string, payload: McpElicitationRespondPayload) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    pendingMcpElicitations.value.add(id)
+    const { [id]: _, ...restErrors } = mcpElicitationErrors.value
+    mcpElicitationErrors.value = restErrors
+    try {
+      const updated = await chatApi.respondMcpElicitation(id, payload)
+      onMcpElicitation(updated)
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Response could not be sent.'
+      mcpElicitationErrors.value = { ...mcpElicitationErrors.value, [id]: message }
+      toast.error(message)
+    } finally {
+      pendingMcpElicitations.value.delete(id)
+    }
+  }
+
   function onCheckpointsChanged(e: CheckpointsChangedEvent) {
     if (e.threadId === currentThreadId.value) void reloadCheckpoints(e.threadId)
   }
@@ -781,6 +824,8 @@ export const useChat = defineStore('chat', () => {
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
         vaultRequested: onVaultRequest as (p: never) => void,
         vaultRequestUpdated: onVaultRequest as (p: never) => void,
+        mcpElicitationRequested: onMcpElicitation as (p: never) => void,
+        mcpElicitationUpdated: onMcpElicitation as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
         threadDeleted: onThreadDeleted as (p: never) => void,
@@ -832,6 +877,9 @@ export const useChat = defineStore('chat', () => {
       vaultRequests.value = []
       pendingVaultRequests.value.clear()
       vaultErrors.value = {}
+      mcpElicitations.value = []
+      pendingMcpElicitations.value.clear()
+      mcpElicitationErrors.value = {}
       checkpoints.value = []
       subagentRuns.value = []
       backgroundProcesses.value = []
@@ -871,6 +919,8 @@ export const useChat = defineStore('chat', () => {
       if (pending && currentThreadId.value === threadId) approvals.value = pending
       const vaults = await chatApi.listVaultRequests(threadId).catch(() => null)
       if (vaults && currentThreadId.value === threadId) vaultRequests.value = vaults
+      const elicitations = await chatApi.listMcpElicitations(threadId).catch(() => null)
+      if (Array.isArray(elicitations) && currentThreadId.value === threadId) mcpElicitations.value = elicitations
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
@@ -1006,6 +1056,9 @@ export const useChat = defineStore('chat', () => {
     vaultRequests.value = []
     pendingVaultRequests.value.clear()
     vaultErrors.value = {}
+    mcpElicitations.value = []
+    pendingMcpElicitations.value.clear()
+    mcpElicitationErrors.value = {}
     checkpoints.value = []
     subagentRuns.value = []
     backgroundProcesses.value = []
@@ -1131,6 +1184,11 @@ export const useChat = defineStore('chat', () => {
     onVaultRequest,
     submitVaultRequest,
     cancelVaultRequest,
+    mcpElicitations,
+    isMcpElicitationPending,
+    mcpElicitationError,
+    onMcpElicitation,
+    respondMcpElicitation,
     checkpoints,
     undoError,
     undoBusy,
