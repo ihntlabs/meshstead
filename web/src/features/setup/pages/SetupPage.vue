@@ -37,11 +37,19 @@ onMounted(() => {
   if (location.hash) history.replaceState(null, '', '/setup')
 })
 
+function detectTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function submit() {
   busy.value = true
   error.value = ''
   try {
-    inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value)).inviteCode
+    inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value, detectTimeZone())).inviteCode
   } catch (e) {
     error.value = setupError(e)
   } finally {

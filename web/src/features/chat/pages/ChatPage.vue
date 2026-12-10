@@ -7,6 +7,7 @@ import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
 import { useQuickJump } from '@/app/useQuickJump'
+import OnboardingChecklist from '@/features/admin/components/OnboardingChecklist.vue'
 import { useSession } from '@/features/auth/store'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import BrandMark from '@/shared/ui/BrandMark.vue'
@@ -263,7 +264,7 @@ const subtitle = computed(() => {
 
 <template>
   <AppShell :sidebar-only="depth === 0 && !wide" :answering="chat.answering">
-    <div v-if="!roomId" class="hidden flex-1 items-center justify-center p-8 lg:flex">
+    <div v-if="!roomId" class="hidden flex-1 flex-col items-center justify-center gap-6 overflow-y-auto p-8 lg:flex">
       <Empty class="border-0">
         <EmptyHeader class="gap-2">
           <EmptyMedia><BrandMark :size="72" /></EmptyMedia>
@@ -271,6 +272,7 @@ const subtitle = computed(() => {
           <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">Choose an agent, direct message, or room from the sidebar.</EmptyDescription>
         </EmptyHeader>
       </Empty>
+      <OnboardingChecklist />
     </div>
 
     <div v-else class="flex min-h-0 flex-1">

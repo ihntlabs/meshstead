@@ -60,13 +60,21 @@ async function run(way: 'passkey' | 'password', step: () => Promise<void>, messa
   }
 }
 
-const withPasskey = () => run('passkey', () => registerPasskey(props.inviteCode), (e) => passkeyErrorMessage(e, 'create'))
+function detectTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+  } catch {
+    return undefined
+  }
+}
+
+const withPasskey = () => run('passkey', () => registerPasskey(props.inviteCode, detectTimeZone()), (e) => passkeyErrorMessage(e, 'create'))
 
 const withPassword = () =>
   run(
     'password',
     // A person who already has a name sends none; the server keeps theirs.
-    () => registerPassword(props.inviteCode, invite.value?.hasName ? null : name.value.trim(), password.value),
+    () => registerPassword(props.inviteCode, invite.value?.hasName ? null : name.value.trim(), password.value, detectTimeZone()),
     (e) => (e instanceof ApiError && e.status === 403 ? INVITE_INVALID : problemMessage(e)),
   )
 </script>
