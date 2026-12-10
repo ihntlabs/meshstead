@@ -80,35 +80,50 @@ const withPassword = () =>
       Try again
     </Button>
     <template v-if="invite">
-      <div class="flex flex-col gap-2">
-        <Button type="button" size="lg" :disabled="busy !== null" @click="withPasskey">
-          <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
-          <KeyRound v-else data-icon="inline-start" />
-          Create passkey
-        </Button>
-        <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
-      </div>
-      <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
-        <h2 class="font-serif text-lg font-semibold">Or username and password</h2>
-        <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
-          Username: <span class="font-mono">{{ invite.name }}</span>
-        </p>
-        <FieldGroup>
-          <Field v-if="!invite.hasName">
-            <FieldLabel for="invite-name">Username</FieldLabel>
-            <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
-          </Field>
-          <Field>
-            <FieldLabel for="invite-password">Password</FieldLabel>
-            <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
-            <FieldDescription>At least 10 characters.</FieldDescription>
-          </Field>
-        </FieldGroup>
-        <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
-          <Spinner v-if="busy === 'password'" data-icon="inline-start" />
-          Create account
-        </Button>
-      </form>
+      <Alert v-if="invite.ssoOnly && !invite.isRecovery" data-sso-only-invite>
+        <AlertDescription class="flex flex-col gap-2">
+          <span>This organization requires single sign-on. Local passkey and password registration is disabled.</span>
+          <RouterLink to="/signin" class="font-medium underline underline-offset-4">Go to sign in</RouterLink>
+        </AlertDescription>
+      </Alert>
+
+      <template v-else>
+        <Alert v-if="invite.isRecovery" data-recovery-invite>
+          <AlertDescription>
+            Recovery invite: set up a passkey or password to regain access to your account.
+          </AlertDescription>
+        </Alert>
+
+        <div class="flex flex-col gap-2">
+          <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">
+            <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
+            <KeyRound v-else data-icon="inline-start" />
+            Create passkey
+          </Button>
+          <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
+        </div>
+        <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
+          <h2 class="font-serif text-lg font-semibold">Or username and password</h2>
+          <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
+            Username: <span class="font-mono">{{ invite.name }}</span>
+          </p>
+          <FieldGroup>
+            <Field v-if="!invite.hasName">
+              <FieldLabel for="invite-name">Username</FieldLabel>
+              <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+            </Field>
+            <Field>
+              <FieldLabel for="invite-password">Password</FieldLabel>
+              <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
+              <FieldDescription>At least 10 characters.</FieldDescription>
+            </Field>
+          </FieldGroup>
+          <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
+            <Spinner v-if="busy === 'password'" data-icon="inline-start" />
+            Create account
+          </Button>
+        </form>
+      </template>
     </template>
   </div>
 </template>

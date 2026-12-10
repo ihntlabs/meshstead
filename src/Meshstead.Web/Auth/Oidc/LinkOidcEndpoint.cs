@@ -21,14 +21,14 @@ public static class LinkOidcEndpoint
         if (!string.IsNullOrEmpty(cmd?.ReturnUrl) && !OidcHelpers.IsSafeLocalReturnUrl(cmd.ReturnUrl))
             return Refusals.BadRequest(OidcStartEndpoint.InvalidReturnUrlTitle);
 
-        if (config is null || !config.Enabled || string.IsNullOrWhiteSpace(config.IssuerUrl) || string.IsNullOrWhiteSpace(config.ClientId))
+        if (config is null || !config.IsEffectiveEnabled)
             return new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = OidcStartEndpoint.NotConfiguredTitle };
 
         return WolverineContinue.NoProblems;
     }
 
     [WolverinePost("/api/me/oidc/link")]
-    public static async Task<(LinkOidcResponse, Insert<OidcFlowState>)> Post(
+    public static async Task<(IResult, IStorageAction<OidcFlowState>)> Post(
         LinkOidcRequest? cmd,
         [NotBody] Person caller,
         [NotBody] OidcProviderConfig? config,
@@ -38,14 +38,23 @@ public static class LinkOidcEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
-        var safeReturn = string.IsNullOrEmpty(cmd?.ReturnUrl) ? "/settings/sign-in" : cmd.ReturnUrl;
+        OidcDiscoveryDocument discovery;
+        try
+        {
+            discovery = await oidcClient.DiscoverAsync(config!.IssuerUrl, forceRefresh: false, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return (Results.Problem(statusCode: StatusCodes.Status502BadGateway, title: "Could not reach the identity provider."), Storage.Nothing<OidcFlowState>());
+        }
+
+        var safeReturn = string.IsNullOrEmpty(cmd?.ReturnUrl) ? "/settings/account?tab=sign-in" : cmd.ReturnUrl;
         var state = PkceHelper.GenerateToken();
         var nonce = PkceHelper.GenerateToken();
         var codeVerifier = PkceHelper.GenerateCodeVerifier();
         var correlationToken = PkceHelper.GenerateToken();
         var expiresAt = clock.GetUtcNow() + OidcHelpers.FlowStateTtl;
 
-        var discovery = await oidcClient.DiscoverAsync(config!.IssuerUrl, forceRefresh: false, ct);
         var authorizeUrl = OidcClient.BuildAuthorizationUrl(
             discovery,
             config.ClientId,
@@ -69,6 +78,6 @@ public static class LinkOidcEndpoint
             ExpiresAt = expiresAt,
         };
 
-        return (new LinkOidcResponse(authorizeUrl), Storage.Insert(flow));
+        return (Results.Ok(new LinkOidcResponse(authorizeUrl)), Storage.Insert(flow));
     }
 }

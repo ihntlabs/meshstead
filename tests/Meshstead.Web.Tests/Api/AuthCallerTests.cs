@@ -110,22 +110,23 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var invite = new UsableInvite(new Invite { Id = "fake-invite", PersonId = person.Id, ExpiresAt = DateTimeOffset.MaxValue }, person);
         var cmd = new CompletePasskeyRegistration("fake-invite", JsonDocument.Parse("""{"id":"fake"}""").RootElement);
 
+        var querySession = scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>();
         var failing = new FakeCeremony(scope.ServiceProvider, PasskeyAttestationResult.Fail(new PasskeyException("fake reason")));
-        var (unverified, unverifiedKey) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, failing);
+        var (unverified, unverifiedKey) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, failing, querySession, CancellationToken.None);
         failing.Credential.ShouldBe("""{"id":"fake"}""", "the request's credential is what the ceremony is asked about");
         unverified.Status.ShouldBe(400);
         (await BodyAsync(unverified)).ShouldBe(await OldBodyAsync(Results.Problem(statusCode: 400, title: "The passkey could not be verified.", detail: "fake reason")));
         unverifiedKey.ShouldBeNull("a refusal hands on no passkey");
 
         var other = new FakeCeremony(scope.ServiceProvider, PasskeyAttestationResult.Success(FakePasskey(), EntityFor(Guid.NewGuid())));
-        var (forSomeoneElse, otherKey) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, other);
+        var (forSomeoneElse, otherKey) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, other, querySession, CancellationToken.None);
         forSomeoneElse.Status.ShouldBe(403);
         (await BodyAsync(forSomeoneElse)).ShouldBe(await OldBodyAsync(Results.Problem(statusCode: 403, title: "This invite link isn't valid any more.")));
         otherKey.ShouldBeNull("a refusal hands on no passkey");
 
         var passkey = FakePasskey();
         var ours = new FakeCeremony(scope.ServiceProvider, PasskeyAttestationResult.Success(passkey, EntityFor(person.Id)));
-        var (verified, handed) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, ours);
+        var (verified, handed) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, ours, querySession, CancellationToken.None);
         verified.ShouldBeSameAs(WolverineContinue.NoProblems, "control: the invited person's own ceremony goes on");
         handed.ShouldBeSameAs(passkey, "the verified passkey is what the method stores");
     }
@@ -146,12 +147,14 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var none = PasskeyAttestationResult.Fail(new PasskeyException("unused"));
 
         var session = scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>();
+        var store = scope.ServiceProvider.GetRequiredService<Marten.IDocumentStore>();
+        var httpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var refused = new FakeCeremony(scope.ServiceProvider, none);
-        (await PasskeySignInEndpoint.Post(cmd, refused, session, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "an assertion Identity does not verify");
+        (await PasskeySignInEndpoint.Post(cmd, refused, session, store, httpContext, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "an assertion Identity does not verify");
         refused.Credential.ShouldBe("""{"id":"fake"}""", "the request's credential is what the ceremony is asked about");
 
         var throwing = new FakeCeremony(scope.ServiceProvider, none) { Assertion = () => throw new PasskeyException("fake reason") };
-        (await PasskeySignInEndpoint.Post(cmd, throwing, session, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "a credential Identity throws on");
+        (await PasskeySignInEndpoint.Post(cmd, throwing, session, store, httpContext, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "a credential Identity throws on");
         f.Logs.Entries.ShouldContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal));
     }
 
@@ -190,7 +193,7 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
             };
             var cmd = new CompletePasskeySignIn(JsonDocument.Parse("""{"id":"fake"}""").RootElement);
 
-            (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock, CancellationToken.None)).ShouldBe(401);
+            (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<Marten.IDocumentStore>(), context, scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock, CancellationToken.None)).ShouldBe(401);
             context.Response.Headers.SetCookie.ShouldNotContain(c => c != null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal));
         }
         finally
@@ -229,7 +232,9 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
             var cmd = new CompletePasskeyRegistration(amanda.InviteCode, JsonDocument.Parse("""{"id":"fake"}""").RootElement);
             await using var session = store.LightweightSession();
             var r = await PasskeyRegisterEndpoint.Post(cmd, new UsableInvite(stale, person), FakePasskey(), store, session,
-                scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), users, f.Clock, CancellationToken.None);
+                scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), users,
+                scope.ServiceProvider.GetRequiredService<Meshstead.Web.Chat.ConnectionRegistry>(), accessor.HttpContext,
+                f.Clock, CancellationToken.None);
 
             r.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(403);
             (await users.FindByIdAsync(amanda.PersonId.ToString())).ShouldBeNull("no login, so no passkey");

@@ -20,11 +20,20 @@ public static class SignInRules
     public const string NotRecentTitle = "Sign in again first, then add a password.";
     public const string AlreadyHasPasswordTitle = "You already have a password; change it instead.";
     public const string TooManyTitle = "Too many tries; wait a minute.";
+    public const string SsoOnlyTitle = "Local sign-in is disabled; use single sign-on.";
+    public const string NotRecentReverifyTitle = "Verify your identity again before making this change.";
+    public const string PasskeyNameRuleTitle = "A passkey name is 1 to 64 characters with no control characters.";
+    public const string LastSignInMethodTitle = "Keep at least one sign-in method on your account.";
+    public const string CannotRevokeCurrentSessionTitle = "Use sign out to end your current session.";
+    public const string PasskeyWrongAccountTitle = "That passkey belongs to another account.";
+    public const string NoPasskeysTitle = "No passkeys are registered on this account.";
+    public const string ConcurrencyConflictTitle = "Your sign-in methods changed; refresh and try again.";
 
     private const int MinName = 3;
     private const int MaxName = 32;
     private const int MinPassword = 10;
     private const int MaxPassword = 128;
+    private const int MaxPasskeyName = 64;
 
     private static readonly Lazy<FrozenSet<string>> Common = new(LoadCommon);
 
@@ -79,6 +88,16 @@ public static class SignInRules
 
     /// <summary><see cref="HasChosenName(MeshsteadUser)"/> for a login's name and person alone (a listing that reads no more of the login).</summary>
     public static bool HasChosenName(string? userName, Guid personId) => userName != personId.ToString("N");
+
+    /// <summary>Null when the passkey label trims to 1..64 characters with no control characters.</summary>
+    public static string? PasskeyNameProblem(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return PasskeyNameRuleTitle;
+        var trimmed = name.Trim();
+        if (trimmed.Length is < 1 or > MaxPasskeyName) return PasskeyNameRuleTitle;
+        if (trimmed.Any(char.IsControl)) return PasskeyNameRuleTitle;
+        return null;
+    }
 
     private static bool IsLetterOrDigit(char c) => c is >= 'a' and <= 'z' or >= '0' and <= '9';
 

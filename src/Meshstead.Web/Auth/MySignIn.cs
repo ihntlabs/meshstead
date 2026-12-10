@@ -1,23 +1,18 @@
 using System.Globalization;
 using System.Security.Claims;
+using Marten;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Meshstead.Auth;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Web.Chat;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
-
-/// <summary>
-/// How the caller signs in, for Settings → Sign-in: their chosen sign-in name (null while they have none), whether their login has a
-/// passkey and a password, a name to offer from their display name ("" when nothing valid is left), and whether the current sign-in
-/// is within <see cref="SignIns.RecentWindow"/> (so adding a password can happen without re-verifying).
-/// </summary>
-public sealed record MySignInInfo(string? Name, bool Passkey, bool Password, string Suggested, bool RecentSignIn = false);
 
 public sealed record ChangePassword(string CurrentPassword, string NewPassword);
 
@@ -36,6 +31,12 @@ public static class SignIns
 
     /// <summary>How recent a sign-in adding a password needs.</summary>
     public static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>Cookie / session sliding expiration window.</summary>
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(30);
+
+    /// <summary>Minimum interval between throttled <see cref="UserSession.LastSeenAt"/> bumps.</summary>
+    public static readonly TimeSpan SessionTouchInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>A password longer than this is refused without hashing; none can be stored (as the password sign-in does).</summary>
     private const int MaxTypedPassword = 128;
@@ -76,9 +77,9 @@ public static class SignIns
         return login is null ? (new ProblemDetails { Status = StatusCodes.Status404NotFound }, null) : (WolverineContinue.NoProblems, login);
     }
 
-    /// <summary>A 404 while passwords are switched off (<see cref="PasswordsAllowed"/>), before anything else.</summary>
-    public static ProblemDetails PasswordsOn(HttpContext context) =>
-        PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
+    /// <summary>A 403 while SSO-only mode is switched on, before anything else.</summary>
+    public static Task<ProblemDetails> LocalAuthOnAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
+        LocalAuthGate.CheckAsync(session, orgId, ct);
 
     /// <summary>
     /// True when <paramref name="password"/> is the login's current password, and then the failed-attempt count is cleared at once, so a
@@ -143,19 +144,27 @@ public static class SignIns
         login.LockoutEnd = null;
         login.LockoutEnabled = true;
 
-        bool duplicate;
+        bool duplicate = false;
+        bool concurrency = false;
         try
         {
             var result = await users.UpdateAsync(login);
             if (result.Succeeded)
                 return null;
             duplicate = result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
+            concurrency = !duplicate && IsConcurrencyFailure(result);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            concurrency = true;
         }
         catch (DbUpdateException e) when (StoreRaces.IsLostRace(e))
         {
             duplicate = true;
         }
 
+        if (concurrency)
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle);
         return duplicate
             ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.NameTakenTitle)
             : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: PasswordRegisterEndpoint.WriteFailedTitle);
@@ -172,6 +181,144 @@ public static class SignIns
         await signIn.SignInWithClaimsAsync(login, properties, [new Claim("amr", "pwd")]);
         CloseChatsOnceSent(context, connections, login.PersonId);
     }
+
+    /// <summary>
+    /// Creates a new <see cref="UserSession"/> in Marten before issuing the sign-in cookie carrying <c>meshstead:sid</c> and <c>amr</c>.
+    /// </summary>
+    public static async Task<Guid> SignInNewSessionAsync(
+        HttpContext context,
+        IDocumentStore store,
+        SignInManager<MeshsteadUser> signIn,
+        MeshsteadUser login,
+        Guid orgId,
+        string amr,
+        TimeProvider clock,
+        bool persistent = true,
+        CancellationToken ct = default)
+    {
+        var now = clock.GetUtcNow();
+        var sid = Guid.NewGuid();
+        var doc = new UserSession
+        {
+            Id = sid,
+            OrgId = orgId,
+            PersonId = login.PersonId,
+            SignInMethod = amr,
+            DeviceLabel = DeviceLabelParser.Parse(context.Request.Headers.UserAgent.ToString()),
+            IsPersistent = persistent,
+            CreatedAt = now,
+            LastSeenAt = now,
+            ExpiresAt = now + SessionLifetime,
+        };
+
+        await using (var s = store.LightweightSession())
+        {
+            s.Insert(doc);
+            await s.SaveChangesAsync(ct);
+        }
+
+        await signIn.SignInWithClaimsAsync(
+            login,
+            PropertiesNow(clock, persistent),
+            [new Claim("amr", amr), new Claim(ClaimsPrincipalExtensions.SessionIdClaim, sid.ToString("D"))]);
+        return sid;
+    }
+
+    /// <summary>
+    /// Refreshes ONLY <c>meshstead.signed-in-at</c> for step-up re-verification, keeping the current <c>meshstead:sid</c>, <c>amr</c>,
+    /// and cookie persistence intact without rotating the security stamp or revoking other sessions.
+    /// </summary>
+    public static Task RefreshRecentSignInAsync(
+        HttpContext context,
+        SignInManager<MeshsteadUser> signIn,
+        MeshsteadUser login,
+        TimeProvider clock,
+        string fallbackAmr = "pwd")
+    {
+        var amr = context.User.FindFirstValue("amr") ?? fallbackAmr;
+        List<Claim> claims = [new Claim("amr", amr)];
+        if (context.User.GetSessionId() is { } sid)
+            claims.Add(new Claim(ClaimsPrincipalExtensions.SessionIdClaim, sid.ToString("D")));
+
+        return signIn.SignInWithClaimsAsync(login, PropertiesNow(clock, IsPersistent(context)), claims);
+    }
+
+    /// <summary>
+    /// After a credential change or sign-out-others: revokes all other <see cref="UserSession"/>s for the person (or revokes all and
+    /// mints a fresh session if the caller holds a pre-upgrade/test cookie without <c>meshstead:sid</c>), re-signs in this session
+    /// preserving <c>sid</c>, <c>amr</c>, persistence, and optionally <c>SignedInAt</c>, and closes open chats once the response sends.
+    /// </summary>
+    public static async Task<int> SignInAgainAfterCredentialChangeAsync(
+        HttpContext context,
+        IDocumentStore store,
+        SignInManager<MeshsteadUser> signIn,
+        ConnectionRegistry connections,
+        MeshsteadUser login,
+        Guid orgId,
+        TimeProvider clock,
+        bool keepTime,
+        string? overrideAmr = null,
+        CancellationToken ct = default)
+    {
+        var currentSid = context.User.GetSessionId();
+        var amr = overrideAmr ?? context.User.FindFirstValue("amr") ?? "pwd";
+        var now = clock.GetUtcNow();
+        var persistent = IsPersistent(context);
+        int revokedCount;
+
+        await using (var s = store.LightweightSession())
+        {
+            if (currentSid is { } sid)
+            {
+                revokedCount = await Marten.QueryableExtensions.CountAsync(
+                    s.Query<UserSession>(), x => x.PersonId == login.PersonId && x.Id != sid, ct);
+                s.DeleteWhere<UserSession>(x => x.PersonId == login.PersonId && x.Id != sid);
+            }
+            else
+            {
+                revokedCount = await Marten.QueryableExtensions.CountAsync(
+                    s.Query<UserSession>(), x => x.PersonId == login.PersonId, ct);
+                s.DeleteWhere<UserSession>(x => x.PersonId == login.PersonId);
+                var freshSid = Guid.NewGuid();
+                s.Insert(new UserSession
+                {
+                    Id = freshSid,
+                    OrgId = orgId,
+                    PersonId = login.PersonId,
+                    SignInMethod = amr,
+                    DeviceLabel = DeviceLabelParser.Parse(context.Request.Headers.UserAgent.ToString()),
+                    IsPersistent = persistent,
+                    CreatedAt = now,
+                    LastSeenAt = now,
+                    ExpiresAt = now + SessionLifetime,
+                });
+                currentSid = freshSid;
+            }
+            await s.SaveChangesAsync(ct);
+        }
+
+        List<Claim> claims = [new Claim("amr", amr), new Claim(ClaimsPrincipalExtensions.SessionIdClaim, currentSid.Value.ToString("D"))];
+        await signIn.SignInWithClaimsAsync(login, PropertiesAgain(context, clock, keepTime), claims);
+        CloseChatsOnceSent(context, connections, login.PersonId);
+        return revokedCount;
+    }
+
+    public static async Task DeleteAllUserSessionsAsync(IDocumentStore store, Guid personId, CancellationToken ct = default)
+    {
+        await using var s = store.LightweightSession();
+        s.DeleteWhere<UserSession>(x => x.PersonId == personId);
+        await s.SaveChangesAsync(ct);
+    }
+
+    public static async Task DeleteUserSessionAsync(IDocumentStore store, Guid sessionId, CancellationToken ct = default)
+    {
+        await using var s = store.LightweightSession();
+        s.Delete<UserSession>(sessionId);
+        await s.SaveChangesAsync(ct);
+    }
+
+    public static bool IsConcurrencyFailure(IdentityResult result) =>
+        result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure));
 
     /// <summary>
     /// Closes the person's open chats after this response has been sent, not before: closed earlier, this tab's hub reconnects at once
@@ -204,27 +351,10 @@ public static class SignIns
     public static IResult Refused(int status, string title) => Results.Problem(statusCode: status, title: title);
 }
 
-public static class MySignInEndpoint
-{
-    /// <summary>How the caller signs in (<see cref="MySignInInfo"/>). Only the caller's own login, from the principal.</summary>
-    [WolverineGet("/api/me/sign-in")]
-    public static async Task<MySignInInfo> Get([NotBody] Person caller, UserManager<MeshsteadUser> users, HttpContext context, TimeProvider clock)
-    {
-        var login = await users.FindByIdAsync(caller.Id.ToString());
-        var passkey = login is not null && (await users.GetPasskeysAsync(login)).Count > 0;
-        var password = login?.PasswordHash is not null;
-        var recent = SignIns.SignedInRecently(context, clock);
-        if (login is not null && SignInRules.HasChosenName(login))
-            return new MySignInInfo(login.UserName, passkey, password, "", recent);
-
-        var suggested = SignInRules.Suggest(caller.DisplayName);
-        return new MySignInInfo(null, passkey, password, SignInRules.NameProblem(suggested) is null ? suggested : "", recent);
-    }
-}
-
 public static class ChangePasswordEndpoint
 {
-    public static ProblemDetails Before(HttpContext context) => SignIns.PasswordsOn(context);
+    public static Task<ProblemDetails> BeforeAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        SignIns.LocalAuthOnAsync(session, caller.OrgId, ct);
 
     public static Task<(ProblemDetails, MeshsteadUser?)> LoadAsync([NotBody] Person caller, UserManager<MeshsteadUser> users) =>
         SignIns.LoadLoginAsync(caller, users);
@@ -238,8 +368,9 @@ public static class ChangePasswordEndpoint
     // the 409/500 by Identity's write, so it is an IResult (skill wolverine-http-return-types, decision table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password")]
-    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users, IdentityDb db,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.CurrentPassword))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -251,14 +382,16 @@ public static class ChangePasswordEndpoint
         if (await SignIns.WriteAsync(users, login, name, cmd.NewPassword) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: false, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }
 
 public static class RenameSignInEndpoint
 {
-    public static ProblemDetails Before(HttpContext context) => SignIns.PasswordsOn(context);
+    public static Task<ProblemDetails> BeforeAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        SignIns.LocalAuthOnAsync(session, caller.OrgId, ct);
 
     public static Task<(ProblemDetails, MeshsteadUser?)> LoadAsync([NotBody] Person caller, UserManager<MeshsteadUser> users) =>
         SignIns.LoadLoginAsync(caller, users);
@@ -271,8 +404,9 @@ public static class RenameSignInEndpoint
     // Idiom deviation: as ChangePasswordEndpoint.Post (the check writes the failed-attempt count, the write decides the 409/500).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/sign-in-name")]
-    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users, IdentityDb db,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.Password))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -288,14 +422,16 @@ public static class RenameSignInEndpoint
         if (await SignIns.WriteAsync(users, login, name, newPassword: null) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: false, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }
 
 public static class AddPasswordEndpoint
 {
-    public static ProblemDetails Before(HttpContext context) => SignIns.PasswordsOn(context);
+    public static Task<ProblemDetails> BeforeAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        SignIns.LocalAuthOnAsync(session, caller.OrgId, ct);
 
     public static Task<(ProblemDetails, MeshsteadUser?)> LoadAsync([NotBody] Person caller, UserManager<MeshsteadUser> users) =>
         SignIns.LoadLoginAsync(caller, users);
@@ -332,13 +468,15 @@ public static class AddPasswordEndpoint
     // table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password/new")]
-    public static async Task<IResult> Post(AddPassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
+    public static async Task<IResult> Post(AddPassword cmd, [NotBody] Person caller, [NotBody] MeshsteadUser login,
+        IDocumentStore store, UserManager<MeshsteadUser> users,
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         if (await SignIns.WriteAsync(users, login, SignInRules.Normalize(cmd.Name), cmd.Password) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: true));
+        await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock,
+            keepTime: true, overrideAmr: "pwd", ct: ct);
         return Results.NoContent();
     }
 }

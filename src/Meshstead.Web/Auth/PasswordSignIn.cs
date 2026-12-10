@@ -22,9 +22,9 @@ public static class PasswordSignInEndpoint
     /// <summary>A hash of a random password nobody knows, made once: what a sign-in verifies against when there is no real hash to.</summary>
     private static string? _dummyHash;
 
-    /// <summary>A 404 while passwords are switched off (<see cref="PasswordsAllowed"/>), before anything else.</summary>
-    public static ProblemDetails Validate(HttpContext context) =>
-        PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
+    /// <summary>A 403 while SSO-only mode is switched on, before anything else.</summary>
+    public static Task<ProblemDetails> ValidateAsync(Marten.IQuerySession session, CancellationToken ct) =>
+        LocalAuthGate.CheckAsync(session, orgId: null, ct);
 
     /// <summary>
     /// Signs in with a sign-in name and password: 204 with a persistent cookie, or the one titled 401 for every failure (a name
@@ -40,7 +40,7 @@ public static class PasswordSignInEndpoint
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/auth/password/signin")]
     public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, IdentityDb db, SignInManager<MeshsteadUser> signIn,
-        Marten.IQuerySession session, TimeProvider clock, CancellationToken ct)
+        Marten.IQuerySession session, Marten.IDocumentStore store, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         // Length says nothing about an account, so these are refused without the hash.
         if (cmd.Name is not { Length: <= MaxTypedName } name || cmd.Password is not { Length: <= MaxTypedPassword } password)
@@ -68,8 +68,7 @@ public static class PasswordSignInEndpoint
         if (person?.DisabledAt is not null)
             return Failed();
 
-        // As Identity's own password sign-in does: the cookie carries amr "pwd". And when this sign-in happened (SignIns).
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person?.OrgId ?? Guid.Empty, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 

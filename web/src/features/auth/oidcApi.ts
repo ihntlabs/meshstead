@@ -3,6 +3,7 @@ import { api } from '@/shared/api/client'
 export type OidcPublicStatus = {
   enabled: boolean
   displayName: string | null
+  ssoOnly?: boolean
 }
 
 export type MyOidcStatus = {
@@ -18,6 +19,9 @@ export type MyOidcStatus = {
 export type OidcAdminView = {
   configured: boolean
   enabled: boolean
+  ssoOnly?: boolean
+  unlinkedActiveMemberCount?: number
+  oidcOnlyMemberCount?: number
   providerDisplay: string
   issuerUrl: string
   clientId: string
@@ -32,6 +36,7 @@ export type OidcAdminView = {
 
 export type PutAdminOidc = {
   enabled: boolean
+  ssoOnly: boolean
   displayName: string
   issuerUrl: string
   clientId: string
@@ -40,6 +45,8 @@ export type PutAdminOidc = {
   allowedEmailDomains: string[]
   autoProvisionUsers: boolean
 }
+
+export type PutAdminOidcPayload = PutAdminOidc
 
 export type OidcDiscoveryTestView = {
   configured: boolean
@@ -101,8 +108,11 @@ export const getOidcStatus = () => api<OidcPublicStatus>('/api/auth/oidc/status'
 
 export const getMyOidcStatus = () => api<MyOidcStatus>('/api/me/oidc')
 
-export const startLinkOidc = (returnUrl = '/settings/sign-in') =>
+export const startLinkOidc = (returnUrl = '/settings/account?tab=sign-in') =>
   api<{ authorizeUrl: string }>('/api/me/oidc/link', { method: 'POST', body: { returnUrl } })
+
+export const startOidcReverify = (returnUrl = '/settings/account?tab=sign-in') =>
+  api<{ authorizeUrl: string }>('/api/me/reverify/oidc', { method: 'POST', body: { returnUrl } })
 
 export const unlinkOidc = () => api('/api/me/oidc/link', { method: 'DELETE' })
 

@@ -26,7 +26,7 @@ public static class MyOidcStatusEndpoint
         CancellationToken ct)
     {
         var config = await session.LoadAsync<OidcProviderConfig>(caller.OrgId, ct);
-        var enabled = config is not null && config.Enabled && !string.IsNullOrWhiteSpace(config.IssuerUrl) && !string.IsNullOrWhiteSpace(config.ClientId);
+        var enabled = config is not null && config.IsEffectiveEnabled;
         var providerName = enabled
             ? (string.IsNullOrWhiteSpace(config!.DisplayName) ? "Single sign-on" : config.DisplayName)
             : null;
@@ -37,7 +37,9 @@ public static class MyOidcStatusEndpoint
         if (link is null)
             return new MyOidcStatus(enabled, providerName, false, null, null, null, false);
 
-        var canUnlink = await OidcHelpers.HasOtherLoginMethodAsync(users, caller.Id);
+        var login = await users.FindByIdAsync(caller.Id.ToString());
+        var passkeyCount = login is null ? 0 : (await users.GetPasskeysAsync(login)).Count;
+        var canUnlink = SignInMethods.CanUnlinkOidc(login, passkeyCount, link, config);
         return new MyOidcStatus(enabled, providerName, true, link.Email, link.DisplayName, link.LinkedAt, canUnlink);
     }
 }

@@ -183,21 +183,31 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
         IEnumerable<string> scopes,
         string state,
         string nonce,
-        string codeVerifier)
+        string codeVerifier,
+        string? prompt = null,
+        int? maxAge = null)
     {
         var challenge = PkceHelper.ComputeS256Challenge(codeVerifier);
         var scopeStr = string.Join(' ', scopes.Where(s => !string.IsNullOrWhiteSpace(s)).DefaultIfEmpty("openid"));
 
         var separator = discovery.AuthorizationEndpoint.Contains('?') ? '&' : '?';
-        var query = string.Join('&',
-            $"response_type=code",
+        List<string> queryParams =
+        [
+            "response_type=code",
             $"client_id={Uri.EscapeDataString(clientId)}",
             $"redirect_uri={Uri.EscapeDataString(redirectUri)}",
             $"scope={Uri.EscapeDataString(scopeStr)}",
             $"state={Uri.EscapeDataString(state)}",
             $"nonce={Uri.EscapeDataString(nonce)}",
             $"code_challenge={Uri.EscapeDataString(challenge)}",
-            $"code_challenge_method=S256");
+            "code_challenge_method=S256",
+        ];
+        if (!string.IsNullOrWhiteSpace(prompt))
+            queryParams.Add($"prompt={Uri.EscapeDataString(prompt)}");
+        if (maxAge is { } age)
+            queryParams.Add($"max_age={age}");
+
+        var query = string.Join('&', queryParams);
 
         return $"{discovery.AuthorizationEndpoint}{separator}{query}";
     }

@@ -21,10 +21,6 @@ public static class PasswordRegisterEndpoint
     /// <summary>The title of the 500 when Identity cannot write the login; the invite is then left usable.</summary>
     public const string WriteFailedTitle = "Could not save the password.";
 
-    /// <summary>A 404 while passwords are switched off (<see cref="PasswordsAllowed"/>), before anything else.</summary>
-    public static ProblemDetails Before(HttpContext context) =>
-        PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
-
     /// <summary>
     /// The invite the code names, if it can still be used; otherwise the 403 <see cref="Invites.InvalidInvite"/>, before any rule.
     /// The route is anonymous: the invite code, not a caller, says who is registering.
@@ -38,8 +34,14 @@ public static class PasswordRegisterEndpoint
     /// that name: its rule's 400. Nothing typed is logged or echoed.
     /// </summary>
     public static async Task<(ProblemDetails, PasswordTarget?)> ValidateAsync(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite,
-        UserManager<MeshsteadUser> users)
+        UserManager<MeshsteadUser> users, IQuerySession session, CancellationToken ct)
     {
+        if (!invite.Invite.IsRecovery)
+        {
+            var gate = await LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
+            if (!ReferenceEquals(gate, WolverineContinue.NoProblems))
+                return (gate, null);
+        }
         var login = await users.FindByIdAsync(invite.Person.Id.ToString());
         string name;
         if (login is not null && SignInRules.HasChosenName(login))
@@ -127,7 +129,8 @@ public static class PasswordRegisterEndpoint
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 
