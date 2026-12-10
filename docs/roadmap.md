@@ -34,8 +34,8 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 
 ### Wave 2 — Remaining Usability & Onboarding
 
-- **Optional System / Transactional Email *(opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
-- **Day-0 Admin Onboarding:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
+- **Optional System / Transactional Email *(Wave 2C — implemented, opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
+- **Day-0 Admin Onboarding *(Wave 2C — implemented)*:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
 
 ### Wave 3 — Complete Built-In Power Features & Cost Governance
 

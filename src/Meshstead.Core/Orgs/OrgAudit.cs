@@ -16,6 +16,8 @@ public enum OrgAuditKind
     // 5 and 6 were retired; never reuse.
     WorkspaceNetworkAllowlist = 7,
     RecoveryInviteIssued = 8,
+    OrgRenamed = 9,
+    SystemEmailUpdated = 10,
 }
 
 /// <summary>

@@ -126,6 +126,13 @@ public sealed class ConnectionRegistry
             return _connections.Values.Any(c => c.Person == person && c.Visible && c.Threads.Contains(threadId));
     }
 
+    /// <summary>True when <paramref name="person"/> has at least one live visible connection (PresenceStatus.Online; Away counts as offline for digests).</summary>
+    public bool IsOnline(PersonId person)
+    {
+        lock (_lock)
+            return _connections.Values.Any(c => c.Person == person && c.Visible);
+    }
+
     public IReadOnlyList<(string ConnectionId, PersonId Person)> InThread(Guid thread)
     {
         lock (_lock)

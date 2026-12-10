@@ -7,12 +7,21 @@ export type AgentInput = { displayName: string; role: string; soul: string; prov
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null; group?: string; automatic?: boolean }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
-export const addPerson = (displayName: string, role: Role) =>
-  api<{ personId: string; inviteCode: string }>('/api/people', { method: 'POST', body: { displayName, role } })
+export const addPerson = (displayName: string, role: Role, email?: string | null) =>
+  api<{ personId: string; inviteCode: string; emailSent?: boolean }>('/api/people', {
+    method: 'POST',
+    body: { displayName, role, email: email ?? null },
+  })
 /** How one person signs in, as an admin sees it: their chosen sign-in name (null while they have none) and which ways they have. */
-export type PersonSignIn = { personId: string; name: string | null; passkey: boolean; password: boolean }
+export type PersonSignIn = { personId: string; name: string | null; passkey: boolean; password: boolean; email: string | null }
 export const listSignIns = () => api<PersonSignIn[]>('/api/admin/people/sign-in')
-export const reissueInvite = (personId: string) => api<{ personId: string; inviteCode: string }>(`/api/people/${personId}/invite`, { method: 'POST' })
+export const reissueInvite = (personId: string, sendEmail = false) =>
+  api<{ personId: string; inviteCode: string; emailSent?: boolean }>(`/api/people/${personId}/invite`, {
+    method: 'POST',
+    body: { sendEmail },
+  })
+export const updatePersonEmail = (personId: string, email: string | null) =>
+  api(`/api/admin/people/${encodeURIComponent(personId)}/email`, { method: 'PUT', body: { email } })
 export const updatePersonRole = (personId: string, role: Role) =>
   api(`/api/admin/people/${encodeURIComponent(personId)}/role`, { method: 'PUT', body: { role } })
 export const deactivatePerson = (personId: string) =>
@@ -468,3 +477,64 @@ export const saveAdminAgentSlackChannel = (
 ) => api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
 export const deleteAdminAgentSlackChannel = (agentId: string) =>
   api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })
+
+export type SystemEmailView = {
+  enabled: boolean
+  host: string
+  port: number
+  useImplicitTls: boolean
+  requireStartTls: boolean
+  username: string | null
+  passwordSet: boolean
+  fromAddress: string
+  fromName: string | null
+  updatedAt: string | null
+}
+
+export type SaveSystemEmailInput = {
+  enabled: boolean
+  host: string
+  port: number
+  useImplicitTls: boolean
+  requireStartTls: boolean
+  username: string | null
+  password: string | null
+  fromAddress: string
+  fromName: string | null
+}
+
+export const getSystemEmail = () => api<SystemEmailView>('/api/admin/system-email')
+export const saveSystemEmail = (input: SaveSystemEmailInput) =>
+  api<SystemEmailView>('/api/admin/system-email', { method: 'PUT', body: input })
+export const testSystemEmail = (toEmail?: string | null) =>
+  api<{ ok: boolean; error?: string | null }>('/api/admin/system-email/test', {
+    method: 'POST',
+    body: { toEmail: toEmail ?? null },
+  })
+
+export type OrgSettingsView = { id: string; name: string }
+export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
+export const renameAdminOrg = (name: string) =>
+  api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
+
+export type OnboardingChecklistView = {
+  dismissed: boolean
+  hasProvider: boolean
+  hasAgent: boolean
+  hasNonDefaultOrgName: boolean
+  hasInvitedSomeone: boolean
+  hasSystemEmail: boolean
+}
+
+export const getAdminOnboarding = () => api<OnboardingChecklistView>('/api/admin/onboarding')
+export const dismissAdminOnboarding = () => api('/api/admin/onboarding/dismiss', { method: 'POST' })
+
+export type TestProviderInput = {
+  name?: string | null
+  kind: string
+  baseUrl?: string | null
+  apiKey?: string | null
+}
+export type TestProviderResult = { ok: boolean; modelCount: number; error?: string | null }
+export const testAdminProvider = (input: TestProviderInput) =>
+  api<TestProviderResult>('/api/admin/providers/test', { method: 'POST', body: input })

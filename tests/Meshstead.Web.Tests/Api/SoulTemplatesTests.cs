@@ -62,7 +62,7 @@ public class SoulTemplatesTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         var templates = await TemplatesAsync(fam.Jeff);
 
-        templates.Select(t => t.Id).ShouldBe(new[] { "coder", "home-assistant", "qa", "researcher" });
+        templates.Select(t => t.Id).ShouldBe(new[] { "coder", "generalist", "home-assistant", "qa", "researcher" });
 
         var coder = templates.Single(t => t.Id == "coder");
         coder.Soul.ShouldStartWith("You write and change software with care.");

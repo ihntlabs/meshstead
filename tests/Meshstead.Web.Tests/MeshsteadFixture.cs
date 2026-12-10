@@ -38,6 +38,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestSecrets Secrets { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
     public Delivery.TestWebPushTransport WebPush { get; } = new();
+    public Fakes.FakeSystemEmailSender SystemEmail { get; } = new();
     public Channels.TestTelegramBotApi Telegram { get; } = new();
     public Channels.TestDiscordBotApi Discord { get; } = new();
     public Channels.TestSlackApi Slack { get; } = new();
@@ -158,6 +159,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider),
                         accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()),
                     Model, Blips));
+                services.AddSingleton<IProviderConnectionTester>(sp => new OpenAiCompatibleClientFactory(
+                    sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider),
+                    accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
+                services.AddSingleton<Meshstead.Tools.SystemMail.ISystemEmailSender>(SystemEmail);
                 services.AddSingleton(Blips);
                 services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(ChatGptAuth),
                     sp.GetRequiredService<ILogger<Meshstead.Providers.ChatGpt.ChatGptAuth>>()));
@@ -276,6 +281,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Transient = false;
         WebFetch.Reset();
         WebPush.Reset();
+        SystemEmail.Reset();
         Telegram.Reset();
         Discord.Reset();
         Slack.Reset();
