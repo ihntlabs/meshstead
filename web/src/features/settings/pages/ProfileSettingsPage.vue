@@ -12,7 +12,7 @@ import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
-import { getMyProfile, updateMyProfile, type UnitPreference } from '../profileApi'
+import { getMyEmail, getMyProfile, updateMyEmail, updateMyProfile, type UnitPreference } from '../profileApi'
 
 const FALLBACK_TIME_ZONES = [
   'UTC',
@@ -155,10 +155,62 @@ function submit() {
   if (save.isPending.value) return
   save.mutate()
 }
+
+const emailQuery = useQuery({
+  queryKey: keys.profile.email(),
+  queryFn: getMyEmail,
+})
+
+const emailInput = ref('')
+const emailRefusal = ref<string | null>(null)
+
+let emailInitialized = false
+watch(
+  () => emailQuery.data.value,
+  (e) => {
+    if (!e || emailInitialized) return
+    emailInitialized = true
+    emailInput.value = e.email ?? ''
+  },
+  { immediate: true },
+)
+
+const saveEmail = useMutation({
+  mutationFn: () => updateMyEmail(emailInput.value.trim() || null),
+  onMutate: () => {
+    emailRefusal.value = null
+  },
+  onSuccess: async (saved) => {
+    emailInput.value = saved.email ?? ''
+    queryClient.setQueryData(keys.profile.email(), saved)
+    toast.success('Email saved.')
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: keys.profile.emailDigest() }),
+      queryClient.invalidateQueries({ queryKey: keys.people.root() }),
+    ])
+  },
+  onError: (e) => {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      emailRefusal.value = e.message
+        ? `${e.message} Changing your email requires a recent sign-in.`
+        : 'Changing your email requires a recent sign-in. Sign out and sign back in, then try again.'
+    } else if (e instanceof ApiError && (e.status === 400 || e.status === 409)) {
+      emailRefusal.value = e.message
+    } else {
+      toast.error(e instanceof Error ? e.message : 'Could not save email.')
+    }
+  },
+})
+
+function submitEmail() {
+  if (saveEmail.isPending.value) return
+  saveEmail.mutate()
+}
 </script>
 
 <template>
-  <Card>
+  <div class="flex flex-col gap-6">
+    <Card>
     <CardHeader>
       <CardTitle>Profile</CardTitle>
       <CardDescription>
@@ -281,4 +333,50 @@ function submit() {
       </form>
     </CardContent>
   </Card>
+
+    <Card data-email-card>
+      <CardHeader>
+        <CardTitle>Email</CardTitle>
+        <CardDescription>
+          Used for account recovery, security alerts, and optional offline digests.
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-4">
+        <p
+          v-if="emailQuery.data.value && !emailQuery.data.value.systemEmailConfigured"
+          data-smtp-unconfigured-note
+          class="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          System email (SMTP) is not configured by an administrator yet. You can still save your email address for when it is enabled.
+        </p>
+        <form data-email-form novalidate @submit.prevent="submitEmail">
+          <FieldGroup>
+            <Field>
+              <FieldLabel for="profile-email">Email address</FieldLabel>
+              <Input
+                id="profile-email"
+                v-model="emailInput"
+                type="email"
+                autocomplete="email"
+                maxlength="254"
+                placeholder="you@example.com"
+                @input="emailRefusal = null"
+              />
+              <FieldDescription>
+                Leave blank and save to remove your email address.
+              </FieldDescription>
+            </Field>
+
+            <FieldError v-if="emailRefusal" data-email-error role="alert">{{ emailRefusal }}</FieldError>
+
+            <div class="pt-2">
+              <Button type="submit" data-save-email :disabled="saveEmail.isPending.value">
+                {{ saveEmail.isPending.value ? 'Saving…' : 'Save email' }}
+              </Button>
+            </div>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
+  </div>
 </template>

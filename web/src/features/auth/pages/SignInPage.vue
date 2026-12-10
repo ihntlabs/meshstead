@@ -8,7 +8,7 @@ import { Button } from '@/shared/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Spinner } from '@/shared/ui/spinner'
-import { signInWithPasskey, signInWithPassword } from '../api'
+import { requestRecoveryEmail, signInWithPasskey, signInWithPassword } from '../api'
 import { oidcErrorMessage, passkeyErrorMessage, problemMessage } from '../messages'
 import { getOidcStatus, type OidcPublicStatus } from '../oidcApi'
 import { useSession } from '../store'
@@ -21,6 +21,11 @@ const error = ref('')
 const name = ref('')
 const password = ref('')
 const oidcStatus = ref<OidcPublicStatus | null>(null)
+const recoveryOpen = ref(false)
+const recoveryIdentifier = ref('')
+const recoveryBusy = ref(false)
+const recoverySent = ref(false)
+const recoveryError = ref('')
 
 const isSsoOnly = computed(() => Boolean(oidcStatus.value?.enabled && oidcStatus.value?.ssoOnly))
 
@@ -80,6 +85,28 @@ async function withPassword() {
   // A refused password is typed again, not edited.
   if (error.value) password.value = ''
 }
+
+function toggleRecovery() {
+  recoveryOpen.value = !recoveryOpen.value
+  recoveryError.value = ''
+  recoverySent.value = false
+}
+
+async function submitRecovery() {
+  const target = recoveryIdentifier.value.trim()
+  if (!target || recoveryBusy.value) return
+  recoveryBusy.value = true
+  recoveryError.value = ''
+  recoverySent.value = false
+  try {
+    await requestRecoveryEmail(target)
+    recoverySent.value = true
+  } catch (e) {
+    recoveryError.value = problemMessage(e)
+  } finally {
+    recoveryBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -132,7 +159,46 @@ async function withPassword() {
           </li>
         </template>
       </ul>
-      <p v-if="!isSsoOnly" class="text-sm text-muted-foreground">Have an invite link? Open it to create your account.</p>
+      <template v-if="!isSsoOnly">
+        <div class="flex flex-col gap-3">
+          <Button
+            type="button"
+            variant="link"
+            class="h-auto min-h-9 justify-start px-0 text-sm text-muted-foreground"
+            data-recovery-toggle
+            :aria-expanded="recoveryOpen"
+            @click="toggleRecovery"
+          >
+            Forgot password or lost passkey?
+          </Button>
+          <form v-if="recoveryOpen" data-way="recovery" class="flex flex-col gap-3 rounded-2xl border bg-card p-4" @submit.prevent="submitRecovery">
+            <FieldGroup>
+              <Field>
+                <FieldLabel for="recovery-identifier">Email or username</FieldLabel>
+                <Input
+                  id="recovery-identifier"
+                  v-model="recoveryIdentifier"
+                  autocomplete="username"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  required
+                />
+              </Field>
+            </FieldGroup>
+            <Alert v-if="recoveryError" variant="destructive" data-recovery-error><AlertDescription>{{ recoveryError }}</AlertDescription></Alert>
+            <Alert v-if="recoverySent" data-recovery-sent>
+              <AlertDescription>
+                If an account matches that email or username and has an email address on file, a recovery link has been sent.
+              </AlertDescription>
+            </Alert>
+            <Button type="submit" variant="outline" :disabled="recoveryBusy || !recoveryIdentifier.trim()">
+              <Spinner v-if="recoveryBusy" data-icon="inline-start" />
+              Send recovery link
+            </Button>
+          </form>
+        </div>
+        <p class="text-sm text-muted-foreground">Have an invite link? Open it to create your account.</p>
+      </template>
     </div>
   </AuthLayout>
 </template>

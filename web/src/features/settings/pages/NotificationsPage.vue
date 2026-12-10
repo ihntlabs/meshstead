@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, Smartphone, Trash2 } from '@lucide/vue'
+import { Bell, BellOff, Mail, Smartphone, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -14,10 +14,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { deletePushDevice, getPushStatus, sendTestPush, syncPushDevice } from '../pushApi'
+import { getMyEmailDigest, updateMyEmailDigest } from '../profileApi'
 
 const queryClient = useQueryClient()
 const statusQuery = useQuery({ queryKey: keys.notifications.status(), queryFn: getPushStatus })
 const status = computed(() => statusQuery.data.value)
+const digestQuery = useQuery({ queryKey: keys.profile.emailDigest(), queryFn: getMyEmailDigest })
+const digest = computed(() => digestQuery.data.value)
 
 const support = ref<PushSupport>(detectPushSupport())
 const currentEndpoint = ref<string | null>(null)
@@ -126,7 +129,18 @@ const removeMutation = useMutation({
   },
 })
 
-const busy = computed(() => toggleMutation.isPending.value || testMutation.isPending.value || removeMutation.isPending.value)
+const digestMutation = useMutation({
+  mutationFn: (enabled: boolean) => updateMyEmailDigest(enabled),
+  onSuccess: (saved) => {
+    queryClient.setQueryData(keys.profile.emailDigest(), saved)
+    toast.success(saved.enabled ? 'Offline email digest turned on.' : 'Offline email digest turned off.')
+  },
+  onError: (e) => {
+    error.value = e instanceof ApiError ? e.message : 'Could not update offline email digest.'
+  },
+})
+
+const busy = computed(() => toggleMutation.isPending.value || testMutation.isPending.value || removeMutation.isPending.value || digestMutation.isPending.value)
 
 const loadError = computed(() => {
   const e = statusQuery.error.value
@@ -246,6 +260,39 @@ function formatDate(iso: string | null) {
           </li>
         </ul>
       </section>
+
+      <Card v-if="digest" data-email-digest>
+        <CardHeader>
+          <CardTitle class="flex items-center gap-2">
+            <Mail class="size-4" />
+            <span>Offline email digest</span>
+          </CardTitle>
+          <CardDescription>
+            Receive a summary email of unread messages and mentions when you are away.
+          </CardDescription>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-3">
+          <p v-if="!digest.systemEmailConfigured" data-digest-smtp-hint class="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
+            System email (SMTP) is not configured by an administrator yet.
+          </p>
+          <p v-else-if="!digest.emailSet" data-digest-email-hint class="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
+            Add an email address in
+            <RouterLink to="/settings/profile" class="underline underline-offset-4 hover:text-foreground">Profile settings</RouterLink>
+            to receive offline email digests.
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              data-toggle-digest
+              :variant="digest.enabled ? 'outline' : 'default'"
+              :disabled="busy || !digest.systemEmailConfigured || !digest.emailSet"
+              @click="digestMutation.mutate(!digest.enabled)"
+            >
+              {{ digest.enabled ? 'Turn off email digest' : 'Turn on email digest' }}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <p class="text-xs text-muted-foreground">
         Telegram, Discord, and other messaging app updates are managed under <RouterLink to="/settings/channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Account & Channels → Channels</RouterLink>.
