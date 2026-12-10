@@ -414,6 +414,21 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
         ["* /hubs/chat"] = Audience.Member,
         ["* /hubs/chat/negotiate"] = Audience.Member,
+
+        ["GET /api/admin/onboarding"] = Audience.AdminPolicy,
+        ["POST /api/admin/onboarding/dismiss"] = Audience.AdminPolicy,
+        ["GET /api/admin/org"] = Audience.AdminPolicy,
+        ["PUT /api/admin/org"] = Audience.AdminPolicy,
+        ["GET /api/admin/system-email"] = Audience.AdminPolicy,
+        ["PUT /api/admin/system-email"] = Audience.AdminPolicy,
+        ["POST /api/admin/system-email/test"] = Audience.AdminPolicy,
+        ["PUT /api/admin/people/{id}/email"] = Audience.AdminPolicy,
+        ["POST /api/admin/providers/test"] = Audience.AdminPolicy,
+        ["GET /api/me/email"] = Audience.Member,
+        ["PUT /api/me/email"] = Audience.Member,
+        ["GET /api/me/email-digest"] = Audience.Member,
+        ["PUT /api/me/email-digest"] = Audience.Member,
+        ["POST /api/auth/recovery/request"] = Audience.Anonymous,
     };
 
     /// <summary>One route as the app maps it, and the audience its metadata gives it (null for an authorization this test does not know).</summary>

@@ -1,5 +1,6 @@
 using System.Text;
 using Marten;
+using Marten.Patching;
 using Meshstead.Core.SystemMail;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -99,7 +100,7 @@ public static class NotifySecurityEventHandler
         var orgName = (await orgTask)?.Name ?? "Meshstead";
         var baseUrl = publicUrl.Value.ToString().TrimEnd('/');
         var (subject, detail) = DescribeEvent(msg.Kind, orgName);
-        var body = $"{detail}\n\nIf you did not make this change, contact your {orgName} administrator immediately.\n\n{baseUrl}/settings/security";
+        var body = $"{detail}\n\nIf you did not make this change, contact your {orgName} administrator immediately.\n\n{baseUrl}/settings/account?tab=sign-in";
 
         var outgoing = new OutgoingMessages();
         if (msg.Kind == SecurityAlertKind.EmailChanged)
@@ -279,10 +280,9 @@ public static class SendPersonOfflineDigestHandler
                 sb.AppendLine($"  {baseUrl}{item.Url}");
             sb.AppendLine();
         }
-        sb.AppendLine($"Manage digest settings: {baseUrl}/settings/notifications");
+        sb.AppendLine($"Manage digest settings: {baseUrl}/settings/account?tab=notifications");
 
-        person.LastOfflineDigestSentAt = cmd.AsOf;
-        session.Store(person);
+        session.Patch<Person>(cmd.PersonId).Set(p => p.LastOfflineDigestSentAt, cmd.AsOf);
 
         var subject = deliveries.Count == 1
             ? $"[{orgName}] 1 unread update while you were away"

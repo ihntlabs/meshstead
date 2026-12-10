@@ -157,7 +157,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/people': { status: 200, body: [] },
       'GET /api/admin/rooms': { status: 200, body: [] },
     })
-    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on'])
+    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on', 'Org', 'System email'])
     expect(people.wrapper.text()).toContain('New room')
 
     const agents = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=usage', 'Admin', {

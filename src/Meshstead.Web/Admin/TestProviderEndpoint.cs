@@ -29,6 +29,13 @@ public static class TestProviderEndpoint
             return Refusals.BadRequest("Provider kind is required.");
 
         var kind = cmd.Kind.Trim();
+        if (!string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
+        {
+            return Refusals.BadRequest($"Unsupported provider kind '{kind}'.");
+        }
+
         var hasName = !string.IsNullOrWhiteSpace(cmd.Name);
 
         if (hasName && existing is { Source: ProviderDirectory.FromConfig })

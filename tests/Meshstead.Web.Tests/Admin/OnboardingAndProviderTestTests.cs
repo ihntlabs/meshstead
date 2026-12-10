@@ -275,6 +275,7 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         var invited = await f.AddPersonAsync(setup.PersonId, "Bob");
         await f.Host.Scenario(s =>
         {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
             s.Post.Json(new CompletePasswordRegistration(invited.InviteCode, "bob", "correct horse battery", "America/Los_Angeles"))
                 .ToUrl("/api/auth/password/register");
             s.StatusCodeShouldBe(204);
@@ -298,6 +299,7 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             .Timeout(TurnTestData.TrackingTimeout)
             .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
             {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
                 s.Post.Json(new CompletePasswordRegistration(recoveryInvite.Id, null, "new correct horse battery", "Invalid/Zone"))
                     .ToUrl("/api/auth/password/register");
                 s.StatusCodeShouldBe(204);

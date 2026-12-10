@@ -13,17 +13,19 @@ namespace Meshstead.Web.Admin;
 
 public sealed record UpdatePersonEmail(string? Email);
 
+public sealed record PersonEmailTarget(Person? Person);
+
 public static class UpdatePersonEmailEndpoint
 {
-    public static async Task<Person?> LoadAsync(Guid id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<PersonEmailTarget> LoadAsync(Guid id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(id, ct);
-        return target is not null && target.OrgId == caller.OrgId ? target : null;
+        return new PersonEmailTarget(target is not null && target.OrgId == caller.OrgId ? target : null);
     }
 
-    public static ProblemDetails Validate(UpdatePersonEmail? cmd, [NotBody] Person? target)
+    public static ProblemDetails Validate(UpdatePersonEmail? cmd, [NotBody] PersonEmailTarget target)
     {
-        if (target is null)
+        if (target.Person is null)
             return Refusals.NotFound();
 
         if (!string.IsNullOrWhiteSpace(cmd?.Email) && !Person.IsValidEmail(cmd.Email))
@@ -38,16 +40,17 @@ public static class UpdatePersonEmailEndpoint
         Guid id,
         UpdatePersonEmail? cmd,
         [NotBody] Person caller,
-        [NotBody] Person target)
+        [NotBody] PersonEmailTarget target)
     {
-        var previousEmail = target.Email;
+        var person = target.Person!;
+        var previousEmail = person.Email;
         var nextEmail = string.IsNullOrWhiteSpace(cmd?.Email) ? null : cmd.Email.Trim();
-        target.Email = nextEmail;
+        person.Email = nextEmail;
 
         var outgoing = new OutgoingMessages();
         if (!string.Equals(previousEmail, nextEmail, StringComparison.OrdinalIgnoreCase))
-            outgoing.Add(new NotifySecurityEvent(caller.OrgId, target.Id, SecurityAlertKind.EmailChanged, previousEmail));
+            outgoing.Add(new NotifySecurityEvent(caller.OrgId, person.Id, SecurityAlertKind.EmailChanged, previousEmail));
 
-        return (Storage.Store(target), outgoing);
+        return (Storage.Store(person), outgoing);
     }
 }

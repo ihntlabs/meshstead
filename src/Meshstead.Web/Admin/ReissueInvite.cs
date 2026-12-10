@@ -47,18 +47,32 @@ public static class ReissueInviteEndpoint
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/people/{id}/invite")]
-    public static (InviteIssued, IMartenOp, Insert<Invite>, OutgoingMessages) Post(
+    public static async Task<(InviteIssued, IMartenOp, Insert<Invite>, OutgoingMessages)> Post(
         Guid id,
-        ReissueInviteRequest? cmd,
+        HttpContext http,
         [NotBody] Person caller,
         [NotBody] ReissueInviteTarget target,
         PublicUrl publicUrl,
-        TimeProvider clock)
+        TimeProvider clock,
+        bool sendEmail = false)
     {
+        if (!sendEmail && http.Request.HasJsonContentType() && http.Request.ContentLength is > 0 or null)
+        {
+            try
+            {
+                var body = await http.Request.ReadFromJsonAsync<ReissueInviteRequest>(http.RequestAborted);
+                sendEmail = body?.SendEmail == true;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Empty or non-JSON body falls back to sendEmail = false for backwards compatibility.
+            }
+        }
+
         var invite = Invite.Issue(id, clock.GetUtcNow());
         var outgoing = new OutgoingMessages();
         var emailSent = false;
-        if (cmd?.SendEmail == true
+        if (sendEmail
             && target.Person is { } person
             && Person.IsValidEmail(person.Email)
             && target.SystemEmail is { Enabled: true })

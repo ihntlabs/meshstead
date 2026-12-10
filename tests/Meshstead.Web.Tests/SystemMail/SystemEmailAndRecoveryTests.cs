@@ -104,19 +104,31 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(200);
         });
 
+        var clientIp = TestAddresses.Next();
         var alice = await f.AddPersonAsync(setup.PersonId, "Alice");
-        await PasswordLogins.CreateAsync(f, alice.PersonId, "alice", "correct horse battery");
         await f.Host.Scenario(s =>
         {
-            s.AsPerson(setup.PersonId);
-            s.Put.Json(new { email = "alice@example.test" }).ToUrl($"/api/admin/people/{alice.PersonId}/email");
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new { inviteCode = alice.InviteCode, name = "alice", password = "correct horse battery" })
+                .ToUrl("/api/auth/password/register");
             s.StatusCodeShouldBe(204);
         });
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<Meshstead.Messages.SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            {
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(setup.PersonId);
+                    s.Put.Json(new { email = "alice@example.test" }).ToUrl($"/api/admin/people/{alice.PersonId}/email");
+                    s.StatusCodeShouldBe(204);
+                });
+            }));
         f.SystemEmail.Reset();
 
         // Unknown email still returns 200 generic response without sending anything.
         await f.Host.Scenario(s =>
         {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
             s.Post.Json(new RequestRecoveryEmail("nobody@example.test")).ToUrl("/api/auth/recovery/request");
             s.StatusCodeShouldBe(200);
         });
@@ -128,6 +140,7 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 await f.Host.Scenario(s =>
                 {
+                    s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
                     s.Post.Json(new RequestRecoveryEmail("alice@example.test")).ToUrl("/api/auth/recovery/request");
                     s.StatusCodeShouldBe(200);
                 });
@@ -140,6 +153,7 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
         // Second request within 5 minutes is suppressed by cooldown.
         await f.Host.Scenario(s =>
         {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
             s.Post.Json(new RequestRecoveryEmail("alice@example.test")).ToUrl("/api/auth/recovery/request");
             s.StatusCodeShouldBe(200);
         });

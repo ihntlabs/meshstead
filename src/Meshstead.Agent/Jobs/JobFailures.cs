@@ -211,9 +211,30 @@ public static class JobFailures
         var site = check?.Source;
         var cause = site is null ? JobOutageCauses.Model : JobOutageCauses.Source(site);
         var outage = site is null ? scene.Outage : scene.Sources?.FirstOrDefault(o => o.Cause == cause);
-        if (fault == JobFault.Outage && Open(job, outage, cause, now, ops))
+        var openedOutage = fault == JobFault.Outage && Open(job, outage, cause, now, ops);
+        if (openedOutage)
             notices.Insert(0, (JobIds.NoticeId(runId, "outage"), site is null ? Opened(job.Name) : SiteDown(site, job, now)));
-        return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now, asSetReminderId: asSetReminderId);
+        var (resultOps, outgoing) = Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now, asSetReminderId: asSetReminderId);
+        if (job.OrgId != Guid.Empty)
+        {
+            if (openedOutage)
+            {
+                outgoing.Add(new SendAdminOperationalAlert(
+                    job.OrgId,
+                    $"job-outage:{cause}",
+                    $"Scheduled job outage: {job.Name}",
+                    $"A scheduled job ({job.Name}) encountered an outage ({cause}): {error}"));
+            }
+            else if (fault == JobFault.Own && job.State == JobState.Paused)
+            {
+                outgoing.Add(new SendAdminOperationalAlert(
+                    job.OrgId,
+                    $"job-paused:{job.Id:N}",
+                    $"Scheduled job paused: {job.Name}",
+                    $"Scheduled job '{job.Name}' was automatically paused after repeated failures: {error}"));
+            }
+        }
+        return (resultOps, outgoing);
     }
 
     /// <summary>

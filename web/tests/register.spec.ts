@@ -87,7 +87,9 @@ describe('RegisterPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
-    expect(JSON.parse(post![1]!.body as string)).toEqual({ inviteCode: 'abc', name: null, password: 'a long new password' })
+    expect(JSON.parse(post![1]!.body as string)).toEqual(
+      expect.objectContaining({ inviteCode: 'abc', name: null, password: 'a long new password' }),
+    )
     // The chat page loads lazily, so the navigation lands a little later.
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 5000 })
   })

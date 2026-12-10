@@ -212,6 +212,14 @@ public class AdminAnswerTests
             "Org-level aggregate summary of the most recent memory reconciliation pass (counts and status only; no run ID or chat/memory content)."),
         new("MemoryReconciliationRunView", "Error", ["GET /api/admin/memory/reconciliation"],
             "The operational exception message (truncated) when an org-level memory reconciliation pass failed, never carrying user chat or job content."),
+        new("OrgSettingsView", "Name", ["GET /api/admin/org", "PUT /api/admin/org"],
+            "The organization's own display name configured by an admin on the Org Settings page, never user chat or job content."),
+        new("SystemEmailView", "FromName", ["GET /api/admin/system-email", "PUT /api/admin/system-email"],
+            "The sender display name configured by an admin for system SMTP emails, configuration metadata only."),
+        new("ProviderTestResult", "Error", ["POST /api/admin/providers/test"],
+            "The operational connection or authentication error returned when an admin tests an LLM provider, scrubbed of API keys and never carrying user chat or job content."),
+        new("TestSystemEmailResult", "Error", ["POST /api/admin/system-email/test"],
+            "The operational SMTP connection or delivery error returned when an admin sends a test email, scrubbed of passwords and never carrying user chat or job content."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);
