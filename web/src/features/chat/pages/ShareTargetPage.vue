@@ -38,6 +38,7 @@ interface Destination {
   group: DestinationGroup
   label: string
   subtitle: string
+  newThread?: boolean
   openRoom: () => Promise<string>
 }
 
@@ -66,6 +67,7 @@ const destinations = computed<Destination[]>(() => {
     group: 'Rooms',
     label: r.name || 'Room',
     subtitle: r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message',
+    newThread: r.kind === 'Private',
     openRoom: async () => r.id,
   }))
 
@@ -74,6 +76,7 @@ const destinations = computed<Destination[]>(() => {
     group: 'Agents',
     label: a.displayName,
     subtitle: a.role || 'Agent',
+    newThread: true,
     openRoom: () => chat.openPrivateRoom(a.id),
   }))
 
@@ -117,7 +120,7 @@ async function selectDestination(dest: Destination) {
   try {
     const roomId = await dest.openRoom()
     setPendingDraft(roomId, draftText.value)
-    await router.push(`/rooms/${encodeURIComponent(roomId)}`)
+    await router.push(dest.newThread ? `/rooms/${encodeURIComponent(roomId)}/new` : `/rooms/${encodeURIComponent(roomId)}`)
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Could not open that conversation.'
   } finally {

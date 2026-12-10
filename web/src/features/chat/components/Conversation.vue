@@ -2,7 +2,7 @@
 import { ArrowDown, Zap } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, type VNode, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
@@ -39,6 +39,7 @@ import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, VaultS
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const route = useRoute()
+const router = useRouter()
 const chat = useChat()
 const session = useSession()
 const voiceStatusQuery = useVoiceStatusQuery()
@@ -345,6 +346,7 @@ async function onLoadOlder() {
 const HIGHLIGHT_CLASSES = ['ring-2', 'ring-primary/50', 'rounded-2xl', 'transition-shadow']
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 let highlightedEl: HTMLElement | null = null
+let handledTargetKey: string | null = null
 
 function clearHighlight() {
   if (highlightTimer) {
@@ -366,17 +368,30 @@ const targetMessageId = computed(() => {
   return typeof raw === 'string' && raw ? raw : null
 })
 
+function hasPendingTarget() {
+  const messageId = targetMessageId.value
+  if (!messageId) return false
+  return handledTargetKey !== `${chat.currentThreadId ?? ''}:${messageId}`
+}
+
 watch(
-  [targetMessageId, () => chat.messages],
-  async ([messageId]) => {
-    if (!messageId) return
+  [targetMessageId, () => chat.currentThreadId, () => chat.messages],
+  async ([messageId, threadId]) => {
+    if (!messageId) {
+      handledTargetKey = null
+      return
+    }
+    const key = `${threadId ?? ''}:${messageId}`
+    if (handledTargetKey === key) return
     await nextTick()
+    if (targetMessageId.value !== messageId || chat.currentThreadId !== threadId || handledTargetKey === key) return
     const escaped =
       typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
         ? CSS.escape(messageId)
         : messageId.replace(/"/g, '\\"')
     const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
     if (!el) return
+    handledTargetKey = key
     clearHighlight()
     el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
     el.classList.add(...HIGHLIGHT_CLASSES)
@@ -386,6 +401,11 @@ watch(
       if (highlightedEl === el) highlightedEl = null
       highlightTimer = null
     }, 2000)
+    if (router && route?.query && 'messageId' in route.query) {
+      const rest = { ...route.query }
+      delete rest.messageId
+      void router.replace({ query: rest })
+    }
   },
   { immediate: true },
 )
@@ -478,7 +498,7 @@ watch(
     const threadChanged = old !== undefined && old[3] !== nextThread
     const follow = threadChanged || nearBottom()
     await nextTick()
-    if (follow && scroller.value && !targetMessageId.value) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
+    if (follow && scroller.value && !hasPendingTarget()) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
     onScroll()
   },
 )

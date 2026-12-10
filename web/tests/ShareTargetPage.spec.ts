@@ -115,13 +115,13 @@ describe('ShareTargetPage', () => {
     }
   })
 
-  it('opens a private room for an agent and a direct room for a person', async () => {
+  it('opens a new thread for a private room or agent and the main room for a direct message', async () => {
     const agentMount = await mountShareTarget('/share?text=Hello%20agent')
     try {
       const agentButton = agentMount.wrapper.findAll('button').find((b) => b.text().includes('Researcher'))
       await agentButton!.trigger('click')
       await flush()
-      expect(agentMount.router.currentRoute.value.fullPath).toBe('/rooms/priv-1')
+      expect(agentMount.router.currentRoute.value.fullPath).toBe('/rooms/priv-1/new')
       expect(takePendingDraft('priv-1')).toBe('Hello agent')
     } finally {
       agentMount.wrapper.unmount()

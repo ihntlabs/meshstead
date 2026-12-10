@@ -252,4 +252,61 @@ describe('Wave 2B chat UX', () => {
     qj.open.value = false
     wrapper.unmount()
   })
+
+  it('highlights ?messageId= once and does not re-scroll to it when subsequent messages arrive', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const session = useSession(pinia)
+    session.me = { personId: 'p1', displayName: 'Alex', role: 'Member', orgName: 'Riverside' }
+    const chat = useChat(pinia)
+    chat.rooms = [
+      { id: 'r1', kind: 'Shared', name: 'General', agents: [], people: ['p1'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null },
+    ]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [{ id: 't1', title: 'General', startedAt: '2026-12-01T10:00:00Z', listening: [], canDelete: true, isMain: true }]
+    chat.messages = [
+      {
+        messageId: 'm-target',
+        threadId: 't1',
+        authorKind: 'Person',
+        authorId: 'p1',
+        authorName: 'Alex',
+        text: 'Target message',
+        at: '2026-12-01T10:00:00Z',
+        turnId: null,
+        version: 1,
+      },
+    ]
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    })
+    await router.push('/rooms/r1/threads/t1?messageId=m-target')
+
+    const scrollSpy = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    const wrapper = mount(Conversation, {
+      global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
+    })
+    await flush()
+    expect(scrollSpy).toHaveBeenCalledTimes(1)
+
+    chat.onMessagePosted({
+      messageId: 'm-later',
+      threadId: 't1',
+      authorKind: 'Person',
+      authorId: 'p1',
+      authorName: 'Alex',
+      text: 'Later message',
+      at: '2026-12-01T10:01:00Z',
+      turnId: null,
+      version: 2,
+    })
+    await flush()
+    expect(scrollSpy).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
 })
