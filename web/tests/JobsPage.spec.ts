@@ -91,11 +91,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -113,7 +113,7 @@ describe('JobsPage', () => {
       rows(
         [
           job({ id: 'never', name: 'A never' }),
-          job({ id: 'posted', name: 'B posted', last: { outcome: 'posted', ranAt: '2030-11-25T13:06:00Z', lateSeconds: 360, reason: null }, tokensToday: 1234 }),
+          job({ id: 'posted', name: 'B posted', last: { outcome: 'posted', ranAt: '2030-11-25T13:06:00Z', lateSeconds: 360, reason: null, roomId: 'room-1', threadId: 'thread-1', messageId: 'msg-1' }, tokensToday: 1234 }),
           job({ id: 'quiet', name: 'C quiet', last: { outcome: 'nothing-new', ranAt: '2030-11-27T11:30:00Z', lateSeconds: 0, reason: null } }),
           job({ id: 'failed', name: 'D failed', last: { outcome: 'failed', ranAt: '2030-11-27T11:30:00Z', lateSeconds: 60, reason: "The run didn't finish. The job runs again at its next time." } }),
           job({ id: 'budget', name: 'E budget', last: { outcome: 'over-budget', ranAt: '2030-11-27T11:30:00Z', lateSeconds: 0, reason: "It's over today's budget of 100,000 tokens, so this run was skipped." } }),
@@ -186,6 +186,8 @@ describe('JobsPage', () => {
       'Notify Weekly summary',
       'Auto-approve Weekly summary',
       'On approval needed Weekly summary',
+      'Details Weekly summary',
+      'Edit Weekly summary',
       'Edit in chat Weekly summary',
       'Delete Weekly summary',
     ])
@@ -206,7 +208,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 

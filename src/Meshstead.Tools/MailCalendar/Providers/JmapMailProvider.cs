@@ -497,12 +497,52 @@ public sealed class JmapMailProvider : IMailProvider
             ["from"] = new[] { new { email = fromEmail } },
             ["to"] = toList,
             ["subject"] = req.Subject,
-            ["textBody"] = new[] { new { partId = "p1", type = "text/plain" } },
-            ["bodyValues"] = new Dictionary<string, object>
+        };
+        if (req.CalendarInvite is { } invite)
+        {
+            var method = string.IsNullOrWhiteSpace(invite.Method) ? "REQUEST" : invite.Method.Trim().ToUpperInvariant();
+            var filename = string.IsNullOrWhiteSpace(invite.Filename) ? "invite.ics" : invite.Filename.Trim();
+            dict["bodyStructure"] = new Dictionary<string, object>
+            {
+                ["type"] = "multipart/mixed",
+                ["subParts"] = new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        ["partId"] = "p1",
+                        ["type"] = "text/plain",
+                    },
+                    new Dictionary<string, object>
+                    {
+                        ["partId"] = "p2",
+                        ["type"] = "text/calendar",
+                        ["name"] = filename,
+                        ["disposition"] = "attachment",
+                        ["headers"] = new[]
+                        {
+                            new Dictionary<string, string>
+                            {
+                                ["name"] = "Content-Type",
+                                ["value"] = $"text/calendar; charset=utf-8; method={method}; name=\"{filename}\"",
+                            },
+                        },
+                    },
+                },
+            };
+            dict["bodyValues"] = new Dictionary<string, object>
             {
                 ["p1"] = new { value = req.BodyText },
-            },
-        };
+                ["p2"] = new { value = invite.IcsContent },
+            };
+        }
+        else
+        {
+            dict["textBody"] = new[] { new { partId = "p1", type = "text/plain" } };
+            dict["bodyValues"] = new Dictionary<string, object>
+            {
+                ["p1"] = new { value = req.BodyText },
+            };
+        }
         if (ccList.Length > 0) dict["cc"] = ccList;
         if (!string.IsNullOrWhiteSpace(req.InReplyTo)) dict["inReplyTo"] = new[] { req.InReplyTo.Trim() };
         return dict;

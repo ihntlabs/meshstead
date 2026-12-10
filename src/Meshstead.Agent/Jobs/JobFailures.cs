@@ -137,7 +137,7 @@ public static class JobFailures
     /// site's outage (<see cref="JobOutageCauses.Source"/>), with that site's notice; a check that could not run, the owner's outage.</para>
     /// </summary>
     public static (List<IMartenOp>, OutgoingMessages) Failed(Job job, string lead, DateTimeOffset ranAt, JobScene scene, DateTimeOffset now,
-        CheckFailure? check = null)
+        CheckFailure? check = null, long tokensUsed = 0)
     {
         var runId = job.Run!.RunId;
         var (fault, problem) = FaultOf(job, scene);
@@ -205,8 +205,6 @@ public static class JobFailures
                 _ => $"{lead} {next}",
             };
         }
-        JobRuns.Close(job, JobOutcomes.Failed, ranAt, messageId, error, now);
-
         List<IMartenOp> ops = [];
         var site = check?.Source;
         var cause = site is null ? JobOutageCauses.Model : JobOutageCauses.Source(site);
@@ -214,6 +212,17 @@ public static class JobFailures
         var openedOutage = fault == JobFault.Outage && Open(job, outage, cause, now, ops);
         if (openedOutage)
             notices.Insert(0, (JobIds.NoticeId(runId, "outage"), site is null ? Opened(job.Name) : SiteDown(site, job, now)));
+
+        var roomId = scene.Room?.Id ?? (AgentId.TryParse(job.Agent, out var agentId) ? job.EffectiveRoomId(agentId) : (Guid?)null);
+        var openBriefsId = scene.Briefs is { Aggregate: { Closed: false } } b ? b.Id : (Guid?)null;
+        var threadId = job.Run?.ThreadId
+            ?? openBriefsId
+            ?? (notices.Count > 0 && JobRuns.WhyPause(job, scene.Owner, scene.Agent, scene.Room) is null
+                ? JobIds.BriefsThreadId(notices[0].Id)
+                : scene.Room?.BriefsThreadId);
+        JobRuns.Close(job, JobOutcomes.Failed, ranAt, messageId, error, now,
+            roomId: roomId, threadId: threadId, turnId: job.Run?.TurnId, tokensUsed: tokensUsed, endedAt: now);
+
         var (resultOps, outgoing) = Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now, asSetReminderId: asSetReminderId);
         if (job.OrgId != Guid.Empty)
         {

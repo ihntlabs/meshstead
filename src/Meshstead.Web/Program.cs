@@ -191,6 +191,7 @@ builder.Services.AddSingleton<ChannelTurnNotifier>();
 builder.Services.AddSingleton<Meshstead.Web.OpenAiApi.OpenAiTurnTap>();
 builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Web.Boards.HubBoardChangeNotifier>();
+builder.Services.AddSingleton<Meshstead.Tools.IListChangeNotifier, Meshstead.Web.Lists.HubListChangeNotifier>();
 builder.Services.AddSingleton<IThreadActivityNotifier, HubThreadActivityNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<Meshstead.Web.OpenAiApi.OpenAiTurnTap>());
 builder.Services.AddHttpClient("voice")
@@ -326,6 +327,18 @@ builder.Services.AddSingleton(sp => new Meshstead.Auth.OidcClient(
     () => sp.GetRequiredService<IHttpClientFactory>().CreateClient(Meshstead.Auth.OidcClient.HttpClientName),
     sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Auth.OidcKnownSecrets>();
+builder.Services.Configure<Meshstead.Connections.OAuthClientFallbackOptions>(opts =>
+    builder.Configuration.GetSection(Meshstead.Connections.OAuthClientFallbackOptions.Section).Bind(opts.Providers));
+builder.Services.AddSingleton<Meshstead.Connections.IOAuthClientResolver, Meshstead.Connections.OAuthClientResolver>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Connections.OAuthClientsKnownSecrets>();
+builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
 builder.Services.Configure<Meshstead.Knowledge.KnowledgeSyncOptions>(
     builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Knowledge.KnowledgeSourceKnownSecrets>();
@@ -376,6 +389,8 @@ builder.Services.AddMarten(sp =>
             .Index(l => l.PersonId)
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Auth.ExternalLoginLink.UniqueIndex, l => l.OrgId, l => l.Issuer, l => l.Subject);
         opts.Schema.For<Meshstead.Auth.OidcFlowState>().Index(s => s.ExpiresAt);
+        opts.Schema.For<Meshstead.Connections.OAuthClientsConfig>().Identity(c => c.OrgId);
+        opts.Schema.For<Meshstead.Connections.OAuthConnectFlowState>().Index(s => s.ExpiresAt);
         opts.Schema.For<Meshstead.Auth.UserSession>().Index(s => s.PersonId).Index(s => s.ExpiresAt);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
@@ -496,7 +511,7 @@ builder.Services.AddMarten(sp =>
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
         opts.Schema.For<SharedList>()
             .Index(l => l.Scope)
-            .UniqueIndex(l => l.OrgId, l => l.Scope, l => l.NameKey)
+            .UniqueIndex(UniqueIndexType.Computed, ListStore.UniqueListIndex, l => l.OrgId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
         // What agents remember: found by whose it is. Version-checked, so an edit never brings back one forgotten meanwhile.
         opts.Schema.For<Meshstead.Memories.Memory>().Index(m => new { m.OrgId, m.Scope }).UseOptimisticConcurrency(true);
@@ -593,6 +608,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex] = ("An account with this label was saved at the same moment.", "a mail/calendar account label"),
             [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
+            [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -602,6 +618,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<RoomUpgradeInitialData>()
     .InitializeWith<Meshstead.Web.Skills.SkillUpgradeInitialData>()
     .InitializeWith<Meshstead.Web.Admin.ProviderCallRecordInitialData>()
+    .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

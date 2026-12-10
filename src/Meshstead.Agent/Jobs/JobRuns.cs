@@ -199,7 +199,12 @@ public static class JobRuns
         if (job.TokensDay == Today(job, now) && job.TokensToday >= dailyTokens)
         {
             var before = job.Last;
-            Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: OverBudget(job, dailyTokens), now);
+            var willPost = !(before is { Outcome: JobOutcomes.OverBudget } last && Today(job, last.RanAt) == Today(job, now));
+            var overBudgetThreadId = chat is { Aggregate: { Closed: false } } c ? c.Id
+                : willPost ? JobIds.BriefsThreadId(JobIds.NoticeId(run.RunId, "over-budget"))
+                : room?.BriefsThreadId;
+            Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: OverBudget(job, dailyTokens), now,
+                roomId: room?.Id, threadId: overBudgetThreadId, turnId: null, tokensUsed: 0, endedAt: now);
             // One notice a day, in the open Briefs chat or a new one (Task 6): the room was checked just above.
             return JobFailures.OverBudget(job, before, run.RunId, dailyTokens, owner, agent, room, chat, [MartenOps.Update(job)], now);
         }
@@ -234,7 +239,7 @@ public static class JobRuns
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];
 
-        job.Run = run with { TurnId = turn };
+        job.Run = run with { TurnId = turn, ThreadId = threadId };
         List<IMartenOp> ops = [MartenOps.Update(job)];
         if (open is not null)
         {
@@ -308,26 +313,33 @@ public static class JobRuns
     public static (List<IMartenOp>, OutgoingMessages) End(Job job, string ending, TurnRecord? turn, Guid? messageId, JobScene scene,
         DateTimeOffset now, (Guid Id, string Text)? output = null)
     {
-        var runId = job.Run!.RunId;
+        var run = job.Run!;
+        var runId = run.RunId;
         var today = Today(job, now);
         if (job.TokensDay != today)
         {
             job.TokensDay = today;
             job.TokensToday = 0;
         }
-        job.TokensToday += (turn?.InputTokens ?? 0) + (turn?.OutputTokens ?? 0);
+        var tokensUsed = (turn?.InputTokens ?? 0) + (turn?.OutputTokens ?? 0);
+        job.TokensToday += tokensUsed;
         var ranAt = turn?.StartedAt ?? now;
-        if (ending is not (JobEndings.Completed or JobEndings.Silent)) return JobFailures.Failed(job, JobFailures.NotFinished, ranAt, scene, now);
+        if (ending is not (JobEndings.Completed or JobEndings.Silent))
+            return JobFailures.Failed(job, JobFailures.NotFinished, ranAt, scene, now, tokensUsed: tokensUsed);
 
         // A one-shot on its ladder whose run did its work (a run now, which is the only way to jump a rung) is finished: the waiting rung
         // is cancelled, so it is not posted twice.
         if (IsOnce(job) && job.Attempt > 0) job.NextRunAt = null;
-        if (job.Run.SeenDigest is { } seen && seen != job.Digest)
+        if (run.SeenDigest is { } seen && seen != job.Digest)
         {
             job.Digest = seen;
             job.DigestAt = now;
         }
-        Close(job, ending == JobEndings.Completed ? JobOutcomes.Posted : JobOutcomes.NothingNew, ranAt, messageId, error: null, now);
+        var roomId = scene.Room?.Id ?? (AgentId.TryParse(job.Agent, out var agentId) ? job.EffectiveRoomId(agentId) : (Guid?)null);
+        var openBriefsId = scene.Briefs is { Aggregate: { Closed: false } } b ? b.Id : (Guid?)null;
+        var threadId = turn?.ThreadId ?? run.ThreadId ?? openBriefsId ?? (output is { } o ? JobIds.BriefsThreadId(o.Id) : scene.Room?.BriefsThreadId);
+        Close(job, ending == JobEndings.Completed ? JobOutcomes.Posted : JobOutcomes.NothingNew, ranAt, messageId, error: null, now,
+            roomId: roomId, threadId: threadId, turnId: turn?.Id ?? run.TurnId, tokensUsed: tokensUsed, endedAt: now);
         return JobFailures.Worked(job, runId, scene, now, output);
     }
 
@@ -441,12 +453,26 @@ public static class JobRuns
 
     /// <summary>
     /// Ends the run: the last run is <paramref name="outcome"/>, due when the run was due and run at <paramref name="ranAt"/>; the run
-    /// lets go of the job; a one-shot with no time left is done.
+    /// lets go of the job; a one-shot with no time left is done. Also prepends a bounded <see cref="JobRunRecord"/> to
+    /// <see cref="Job.RecentRuns"/>.
     /// </summary>
-    internal static void Close(Job job, string outcome, DateTimeOffset ranAt, Guid? messageId, string? error, DateTimeOffset now)
+    internal static void Close(Job job, string outcome, DateTimeOffset ranAt, Guid? messageId, string? error, DateTimeOffset now,
+        Guid? roomId = null, Guid? threadId = null, Guid? turnId = null, long tokensUsed = 0, DateTimeOffset? endedAt = null)
     {
-        var dueAt = job.Run?.DueAt ?? now;
-        job.Last = new JobLast(dueAt, ranAt, outcome, messageId, error);
+        var run = job.Run;
+        var runId = run?.RunId ?? Guid.NewGuid();
+        var dueAt = run?.DueAt ?? now;
+        var finishedAt = endedAt ?? now;
+        var resolvedTurnId = turnId ?? run?.TurnId;
+        var resolvedThreadId = threadId ?? run?.ThreadId;
+
+        job.Last = new JobLast(dueAt, ranAt, outcome, messageId, error, roomId, resolvedThreadId, resolvedTurnId, tokensUsed, finishedAt);
+        job.RecentRuns ??= [];
+        job.RecentRuns.Insert(0, new JobRunRecord(
+            runId, dueAt, ranAt, finishedAt, outcome, roomId, resolvedThreadId, resolvedTurnId, messageId, tokensUsed, error));
+        if (job.RecentRuns.Count > JobLimits.MaxRecentRuns)
+            job.RecentRuns.RemoveRange(JobLimits.MaxRecentRuns, job.RecentRuns.Count - JobLimits.MaxRecentRuns);
+
         job.Run = null;
         if (job.Schedule.Once is not null && job.NextRunAt is null && job.State == JobState.On)
         {

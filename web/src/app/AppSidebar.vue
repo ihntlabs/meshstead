@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronsUpDown, Kanban, LogOut, Settings } from '@lucide/vue'
+import { ChevronsUpDown, Kanban, ListChecks, LogOut, Settings } from '@lucide/vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -72,7 +72,7 @@ async function signOut() {
         <div v-if="home" class="mb-3 px-1 lg:hidden">
           <OnboardingChecklist />
         </div>
-        <div class="mb-3 px-1">
+        <div class="mb-3 flex flex-col gap-0.5 px-1">
           <button
             type="button"
             class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
@@ -81,6 +81,15 @@ async function signOut() {
           >
             <Kanban class="size-4 shrink-0" aria-hidden="true" />
             <span class="truncate">Work boards</span>
+          </button>
+          <button
+            type="button"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            :class="route?.path?.startsWith('/lists') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
+            @click="router.push('/lists')"
+          >
+            <ListChecks class="size-4 shrink-0" aria-hidden="true" />
+            <span class="truncate">Lists</span>
           </button>
         </div>
         <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" @open-person="openPerson" />

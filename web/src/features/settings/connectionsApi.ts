@@ -5,6 +5,16 @@ import { api } from '@/shared/api/client'
  * setup help and help link, plus - where the caller has connected it - the account the provider named and when it connected.
  * No token, no token suffix, no fingerprint: an unconnected card's id, account and time are null.
  */
+export type OAuthScopeOptionView = {
+  id: string
+  label: string
+}
+
+export type ConnectionOAuthView = {
+  available: boolean
+  scopeOptions: OAuthScopeOptionView[]
+}
+
 export type GitConnectionView = {
   id: string | null
   kind: string
@@ -14,6 +24,7 @@ export type GitConnectionView = {
   helpUrl: string | null
   account: string | null
   connectedAt: string | null
+  oauth?: ConnectionOAuthView | null
 }
 
 /**
@@ -31,6 +42,7 @@ export type ServiceConnectionView = {
   address: string | null
   account: string | null
   connectedAt: string | null
+  oauth?: ConnectionOAuthView | null
 }
 
 /** The caller's Git provider cards, one per registered kind. */

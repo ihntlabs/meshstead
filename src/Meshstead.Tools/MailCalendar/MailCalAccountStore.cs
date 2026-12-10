@@ -261,7 +261,10 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
         DateTimeOffset now,
         MailCalAccountScope scope = MailCalAccountScope.Personal,
         string? agentId = null,
-        bool allowInSharedRoomsWithApproval = false)
+        bool allowInSharedRoomsWithApproval = false,
+        MailAccessMode mailAccessMode = MailAccessMode.Full,
+        bool? supportsMailOverride = null,
+        bool? supportsCalendarOverride = null)
     {
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no mail/calendar account can be stored.");
         if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out var labelErr))
@@ -277,7 +280,9 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
             : null;
         var resolvedOwner = MailCalRules.OwnerFor(scope, org, scope == MailCalAccountScope.Personal ? owner : null, normalizedAgent);
 
-        var (supportsMail, supportsCal) = MailCalRules.CapabilitiesFor(kind);
+        var (capMail, capCal) = MailCalRules.CapabilitiesFor(kind);
+        var supportsMail = capMail && (supportsMailOverride ?? true);
+        var supportsCal = capCal && (supportsCalendarOverride ?? true);
         var account = new MailCalAccount
         {
             Id = existing?.Id ?? Guid.NewGuid(),
@@ -297,6 +302,7 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
             DefaultCalendarId = string.IsNullOrWhiteSpace(defaultCalendarId) ? null : defaultCalendarId.Trim(),
             SupportsMail = supportsMail,
             SupportsCalendar = supportsCal,
+            MailAccessMode = supportsMail ? mailAccessMode : MailAccessMode.Full,
             SecretBlobId = Guid.NewGuid(),
             ConnectedAt = existing?.ConnectedAt ?? now,
             UpdatedAt = now,
@@ -456,7 +462,8 @@ public sealed class MailCalCapabilityProbe(MailCalAccountStore store) : IMailCal
                     needsApproval ? null : a.AccountAddress,
                     a.SupportsMail,
                     a.SupportsCalendar,
-                    needsApproval);
+                    needsApproval,
+                    a.MailAccessMode);
             })
             .ToList();
 

@@ -1,6 +1,7 @@
 import { api } from '@/shared/api/client'
 import type {
   AdminMailCalAccountInput,
+  MailAccessMode,
   MailCalAccountInput,
   MailCalAccountView,
   MailCalCheckView,
@@ -28,6 +29,13 @@ export const setMailCalSharedRoomApproval = (id: string, allowInSharedRoomsWithA
   api<MailCalAccountView>(`/api/me/mail-calendar/${encodeURIComponent(id)}/shared-rooms`, {
     method: 'PUT',
     body: { allowInSharedRoomsWithApproval },
+  })
+
+/** Updates the mail access mode (full / draft_only / read_only) on a personal account without re-entering credentials. */
+export const setMailCalAccessMode = (id: string, mailAccessMode: MailAccessMode) =>
+  api<MailCalAccountView>(`/api/me/mail-calendar/${encodeURIComponent(id)}/access-mode`, {
+    method: 'PUT',
+    body: { mailAccessMode },
   })
 
 /** Removes a connected personal mail/calendar account and its sealed secret blob by id. */
@@ -59,3 +67,10 @@ export const deleteAdminMailCalAccount = (id: string) =>
 /** Tests an existing org-wide or agent-owned mail/calendar account on demand (admin). */
 export const checkAdminMailCalAccount = (id: string) =>
   api<MailCalCheckView>(`/api/admin/mail-calendar/${encodeURIComponent(id)}/check`, { method: 'POST' })
+
+/** Updates the mail access mode on an org-wide or agent-owned account without re-entering credentials (admin). */
+export const setAdminMailCalAccessMode = (id: string, mailAccessMode: MailAccessMode) =>
+  api<MailCalAccountView>(`/api/admin/mail-calendar/${encodeURIComponent(id)}/access-mode`, {
+    method: 'PUT',
+    body: { mailAccessMode },
+  })

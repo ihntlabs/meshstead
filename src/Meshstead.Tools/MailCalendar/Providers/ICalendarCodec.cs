@@ -23,6 +23,7 @@ internal static class ICalendarCodec
         string? location = null;
         string? description = null;
         string? status = null;
+        string? organizer = null;
         DateTimeOffset? lastModified = null;
         var attendees = new List<string>();
 
@@ -40,6 +41,7 @@ internal static class ICalendarCodec
                 location = null;
                 description = null;
                 status = null;
+                organizer = null;
                 lastModified = null;
                 attendees.Clear();
                 continue;
@@ -62,7 +64,8 @@ internal static class ICalendarCodec
                         status,
                         [.. attendees],
                         etag,
-                        lastModified));
+                        lastModified,
+                        organizer));
                 }
                 inEvent = false;
                 continue;
@@ -95,6 +98,11 @@ internal static class ICalendarCodec
                 case "STATUS":
                     status = value.Trim();
                     break;
+                case "ORGANIZER":
+                    var orgAddr = value.Trim();
+                    if (orgAddr.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) orgAddr = orgAddr[7..];
+                    if (orgAddr.Length > 0) organizer = orgAddr;
+                    break;
                 case "ATTENDEE":
                     var addr = value.Trim();
                     if (addr.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) addr = addr[7..];
@@ -125,16 +133,20 @@ internal static class ICalendarCodec
         return events;
     }
 
-    public static string BuildVCalendar(CalendarEventCreate create, string uid, DateTimeOffset nowUtc)
+    public static string BuildVCalendar(CalendarEventCreate create, string uid, DateTimeOffset nowUtc, string? method = null)
     {
         var sb = new StringBuilder();
         sb.Append("BEGIN:VCALENDAR\r\n");
         sb.Append("VERSION:2.0\r\n");
         sb.Append("PRODID:-//Meshstead//MailCalendar//EN\r\n");
+        if (!string.IsNullOrWhiteSpace(method))
+            AppendFolded(sb, $"METHOD:{RejectControlChars(method.Trim().ToUpperInvariant(), "METHOD")}");
         sb.Append("BEGIN:VEVENT\r\n");
         AppendFolded(sb, $"UID:{RejectControlChars(uid, "UID")}");
         AppendFolded(sb, $"DTSTAMP:{nowUtc.ToUniversalTime():yyyyMMdd'T'HHmmss'Z'}");
         AppendFolded(sb, $"LAST-MODIFIED:{nowUtc.ToUniversalTime():yyyyMMdd'T'HHmmss'Z'}");
+        AppendFolded(sb, "SEQUENCE:0");
+        AppendFolded(sb, "STATUS:CONFIRMED");
         if (create.AllDay)
         {
             AppendFolded(sb, $"DTSTART;VALUE=DATE:{create.Start.UtcDateTime:yyyyMMdd}");
@@ -152,15 +164,20 @@ internal static class ICalendarCodec
             AppendFolded(sb, $"LOCATION:{EscapeText(create.Location)}");
         if (!string.IsNullOrWhiteSpace(create.Description))
             AppendFolded(sb, $"DESCRIPTION:{EscapeText(create.Description)}");
+        if (!string.IsNullOrWhiteSpace(create.OrganizerEmail))
+            AppendFolded(sb, $"ORGANIZER:mailto:{RejectControlChars(create.OrganizerEmail.Trim(), "organizer")}");
         if (create.Attendees is { Count: > 0 })
         {
             foreach (var attendee in create.Attendees.Where(a => !string.IsNullOrWhiteSpace(a)))
-                AppendFolded(sb, $"ATTENDEE:mailto:{RejectControlChars(attendee.Trim(), "attendee")}");
+                AppendFolded(sb, $"ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{RejectControlChars(attendee.Trim(), "attendee")}");
         }
         sb.Append("END:VEVENT\r\n");
         sb.Append("END:VCALENDAR\r\n");
         return sb.ToString();
     }
+
+    public static string BuildItipRequest(CalendarEventCreate create, string uid, DateTimeOffset nowUtc) =>
+        BuildVCalendar(create, uid, nowUtc, method: "REQUEST");
 
     public static string ApplyUpdate(string existingIcs, CalendarEventItem current, CalendarEventUpdate update, DateTimeOffset nowUtc)
     {

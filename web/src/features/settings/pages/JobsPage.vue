@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CalendarClock, Mail } from '@lucide/vue'
+import { CalendarClock, Mail, Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
@@ -15,8 +15,12 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobArrivalDialog from '../components/JobArrivalDialog.vue'
 import JobCard from '../components/JobCard.vue'
+import JobDetailDialog from '../components/JobDetailDialog.vue'
+import JobEditorDialog from '../components/JobEditorDialog.vue'
 import {
   createArrivalJob,
+  createJob,
+  type CreateJobInput,
   deleteJob,
   type Job,
   listJobs,
@@ -28,6 +32,8 @@ import {
   setJobNotify,
   setJobSecrets,
   setJobYolo,
+  updateJob,
+  type UpdateJobInput,
 } from '../jobsApi'
 import { listMailCalAccounts, listSharedMailCalAccounts } from '../mailCalApi'
 import type { CreateArrivalJobInput, JobArrivalInput } from '../mailCalTypes'
@@ -150,6 +156,51 @@ const arrivalError = computed(() =>
   saveArrival.error.value ? message(saveArrival.error.value, 'Could not save the arrival trigger.') : null,
 )
 
+const editorOpen = shallowRef(false)
+const editorMode = shallowRef<'create' | 'edit'>('create')
+const editingJob = ref<Job | null>(null)
+const inspectingJob = ref<Job | null>(null)
+
+const saveJob = useMutation({
+  mutationFn: (run: () => Promise<unknown>) => run(),
+  onSuccess: async () => {
+    const focusId = editorMode.value === 'edit' ? (editingJob.value?.id ?? null) : null
+    editorOpen.value = false
+    editingJob.value = null
+    await queryClient.invalidateQueries({ queryKey: keys.jobs.root() })
+    await nextTick()
+    const card = focusId ? cards.get(focusId) : undefined
+    if (card) card.focus()
+    else region.value?.focus()
+  },
+})
+
+function openCreateJob() {
+  saveJob.reset()
+  editorMode.value = 'create'
+  editingJob.value = null
+  editorOpen.value = true
+}
+
+function openEditJob(job: Job) {
+  saveJob.reset()
+  editorMode.value = 'edit'
+  editingJob.value = job
+  editorOpen.value = true
+}
+
+function handleCreateJob(input: CreateJobInput) {
+  saveJob.mutate(() => createJob(input))
+}
+
+function handleUpdateJob(payload: { jobId: string; input: UpdateJobInput }) {
+  saveJob.mutate(() => updateJob(payload.jobId, payload.input))
+}
+
+const editorError = computed(() =>
+  saveJob.error.value ? message(saveJob.error.value, 'Could not save job.') : null,
+)
+
 /** Opens a new chat in the person's private room with the agent, with the start of the sentence already typed. */
 const edit = useMutation({
   mutationFn: async (job: Job) => {
@@ -159,7 +210,7 @@ const edit = useMutation({
   },
 })
 
-const busy = computed(() => act.isPending.value || edit.isPending.value || saveArrival.isPending.value)
+const busy = computed(() => act.isPending.value || edit.isPending.value || saveArrival.isPending.value || saveJob.isPending.value)
 
 /**
  * What a failure says. The server's refusals for a person ("It's already running.") are shown as they are. A lost version check (the
@@ -189,6 +240,10 @@ const error = computed(() => {
     </p>
 
     <div class="flex flex-wrap items-center justify-end gap-2">
+      <Button type="button" size="sm" data-new-job :disabled="busy" @click="openCreateJob">
+        <Plus class="size-3.5" />
+        <span>New job</span>
+      </Button>
       <Button type="button" variant="outline" size="sm" data-new-arrival-job :disabled="busy" @click="openCreateArrival">
         <Mail class="size-3.5" />
         <span>New arrival job</span>
@@ -225,6 +280,8 @@ const error = computed(() => {
           @toggle-deny-and-carry-on="doing(job.id, () => setJobDenyAndCarryOn(job.id, !job.denyAndCarryOn))"
           @configure-secrets="openSecretsDialog(job)"
           @configure-arrival="openEditArrival(job)"
+          @inspect="inspectingJob = job"
+          @edit-job="openEditJob(job)"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />
@@ -307,6 +364,24 @@ const error = computed(() => {
       @update:open="(val) => { arrivalDialogOpen = val; if (!val) arrivalEditingJob = null }"
       @create="handleCreateArrival"
       @update="handleUpdateArrival"
+    />
+
+    <JobEditorDialog
+      v-model:open="editorOpen"
+      :mode="editorMode"
+      :job="editingJob"
+      :agents="agents"
+      :busy="saveJob.isPending.value"
+      :error="editorError"
+      @create="handleCreateJob"
+      @update="handleUpdateJob"
+    />
+
+    <JobDetailDialog
+      :open="inspectingJob !== null"
+      :job-id="inspectingJob?.id ?? null"
+      :agent-name="inspectingJob ? agentName(inspectingJob.agent) : ''"
+      @update:open="(val) => { if (!val) inspectingJob = null }"
     />
   </AdminPage>
 </template>

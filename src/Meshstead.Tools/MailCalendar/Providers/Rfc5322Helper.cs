@@ -28,6 +28,37 @@ internal static partial class Rfc5322Helper
             sb.Append("References: ").Append(replyTo).Append("\r\n");
         }
         sb.Append("MIME-Version: 1.0\r\n");
+        if (req.CalendarInvite is { } invite)
+        {
+            var boundary = $"meshstead-{Guid.NewGuid():N}";
+            var method = SanitizeHeader(string.IsNullOrWhiteSpace(invite.Method) ? "REQUEST" : invite.Method);
+            var filename = SanitizeHeader(string.IsNullOrWhiteSpace(invite.Filename) ? "invite.ics" : invite.Filename);
+            sb.Append($"Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n");
+            sb.Append("\r\n");
+
+            sb.Append($"--{boundary}\r\n");
+            sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
+            sb.Append("Content-Transfer-Encoding: base64\r\n");
+            sb.Append("\r\n");
+            var textB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(req.BodyText ?? ""), Base64FormattingOptions.InsertLineBreaks);
+            sb.Append(textB64);
+            if (!textB64.EndsWith("\r\n", StringComparison.Ordinal))
+                sb.Append("\r\n");
+
+            sb.Append($"--{boundary}\r\n");
+            sb.Append($"Content-Type: text/calendar; charset=utf-8; method={method}; name=\"{filename}\"\r\n");
+            sb.Append($"Content-Disposition: attachment; filename=\"{filename}\"\r\n");
+            sb.Append("Content-Transfer-Encoding: base64\r\n");
+            sb.Append("\r\n");
+            var icsB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(invite.IcsContent ?? ""), Base64FormattingOptions.InsertLineBreaks);
+            sb.Append(icsB64);
+            if (!icsB64.EndsWith("\r\n", StringComparison.Ordinal))
+                sb.Append("\r\n");
+
+            sb.Append($"--{boundary}--\r\n");
+            return sb.ToString();
+        }
+
         sb.Append("Content-Type: text/plain; charset=utf-8\r\n");
         sb.Append("Content-Transfer-Encoding: base64\r\n");
         sb.Append("\r\n");

@@ -52,6 +52,12 @@ public static class ListTools
 
     internal static ListStore Store(IServiceProvider services) => services.GetRequiredService<ListStore>();
 
+    internal static async Task NotifyChangedAsync(IServiceProvider services, Guid orgId, Guid listId, string kind, CancellationToken ct)
+    {
+        if (services.GetService<IListChangeNotifier>() is { } notifier)
+            await notifier.ListChangedAsync(orgId, listId, kind, ct);
+    }
+
     internal static Visibility Home(TurnContext ctx) => Visibility.Of(ListStore.HomeScope(ctx));
     internal static Visibility Of(SharedList list) => ListStore.VisibilityOf(list);
 
@@ -269,6 +275,7 @@ public sealed class ListAddTool(TimeProvider clock) : ITool
         {
             case ListChangeKind.Done:
                 var list = change.List!;
+                await ListTools.NotifyChangedAsync(services, list.OrgId, list.Id, change.Created ? ListChangeKinds.Created : ListChangeKinds.Updated, ct);
                 var text = change.Created
                     ? $"Made the list “{list.Name}” and added {ListTools.Count(args.Items.Count, "item")}."
                     : $"Added {ListTools.Count(args.Items.Count, "item")} to “{list.Name}”, which now has {ListTools.Count(list.Items.Count, "item")}.";
@@ -319,6 +326,8 @@ public sealed class ListDoneTool(TimeProvider clock) : ITool
         if (change.Kind != ListChangeKind.Done) return ListTools.Failed(change, name, ctx);
 
         var list = change.List!;
+        if (change.Marked.Count > 0)
+            await ListTools.NotifyChangedAsync(services, list.OrgId, list.Id, ListChangeKinds.Updated, ct);
         var parts = new List<string>();
         parts.Add(change.Marked.Count > 0
             ? $"Marked done on “{list.Name}”: {string.Join(", ", change.Marked)}."
@@ -367,6 +376,7 @@ public sealed class ListClearTool : ITool
         if (change.Kind != ListChangeKind.Done) return ListTools.Failed(change, name, ctx);
 
         var list = change.List!;
+        await ListTools.NotifyChangedAsync(services, list.OrgId, list.Id, ListChangeKinds.Deleted, ct);
         return ToolResult.Ok($"Deleted “{list.Name}” and its {ListTools.Count(list.Items.Count, "item")}.", ListTools.Of(list));
     }
 }

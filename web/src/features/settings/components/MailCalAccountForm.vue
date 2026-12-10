@@ -4,7 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
-import type { AdminMailCalAccountInput, MailCalAccountInput, MailCalAccountKind, MailCalAccountView } from '../mailCalTypes'
+import type { AdminMailCalAccountInput, MailAccessMode, MailCalAccountInput, MailCalAccountKind, MailCalAccountView } from '../mailCalTypes'
 
 const props = withDefaults(
   defineProps<{
@@ -14,16 +14,30 @@ const props = withDefaults(
     resetSeq: number
     mode?: 'personal' | 'admin'
     agents?: { id: string; displayName: string }[]
+    googleOAuthEnabled?: boolean
+    isAdmin?: boolean
   }>(),
   {
     mode: 'personal',
     agents: () => [],
+    googleOAuthEnabled: false,
+    isAdmin: false,
   },
 )
 
 const emit = defineEmits<{
   save: [payload: { label: string; input: MailCalAccountInput }]
   saveAdmin: [payload: { label: string; input: AdminMailCalAccountInput }]
+  startGoogleOAuth: [payload: {
+    scope: 'personal' | 'org' | 'agent'
+    agentId?: string | null
+    label?: string | null
+    mailAccessMode: MailAccessMode
+    includeMail: boolean
+    includeCalendar: boolean
+    allowInSharedRoomsWithApproval: boolean
+    defaultCalendarId?: string | null
+  }]
   cancel: []
 }>()
 
@@ -53,6 +67,9 @@ const clientId = shallowRef('')
 const clientSecret = shallowRef('')
 const refreshToken = shallowRef('')
 const defaultCalendarId = shallowRef('')
+const mailAccessMode = shallowRef<MailAccessMode>('full')
+const includeMail = shallowRef(true)
+const includeCalendar = shallowRef(true)
 const validationError = shallowRef<string | null>(null)
 
 function clearSecrets() {
@@ -76,6 +93,9 @@ function resetAll() {
   username.value = ''
   clientId.value = ''
   defaultCalendarId.value = ''
+  mailAccessMode.value = 'full'
+  includeMail.value = true
+  includeCalendar.value = true
   validationError.value = null
   clearSecrets()
 }
@@ -102,6 +122,9 @@ watch(
     username.value = ''
     clientId.value = ''
     defaultCalendarId.value = acct.defaultCalendarId ?? ''
+    mailAccessMode.value = acct.mailAccessMode ?? 'full'
+    includeMail.value = acct.supportsMail
+    includeCalendar.value = acct.supportsCalendar
   },
   { immediate: true },
 )
@@ -200,6 +223,7 @@ function onSubmit() {
     smtpEndpoint: activeKind === 'imap' ? smtpEndpoint.value.trim() || null : null,
     smtpUseTls: smtpUseTls.value,
     defaultCalendarId: activeKind === 'caldav' || activeKind === 'google' ? defaultCalendarId.value.trim() || null : null,
+    ...(activeKind !== 'caldav' ? { mailAccessMode: mailAccessMode.value } : {}),
     ...(props.mode === 'personal' ? { allowInSharedRoomsWithApproval: allowInSharedRoomsWithApproval.value } : {}),
   }
 
@@ -216,6 +240,33 @@ function onSubmit() {
   }
 
   emit('save', { label: normalizedLabel, input })
+}
+
+function handleGoogleOAuth() {
+  validationError.value = null
+  const rawLabel = label.value.trim()
+  if (rawLabel && !labelPattern.test(rawLabel.toLowerCase())) {
+    validationError.value = 'Account label must be 1–64 lowercase letters, digits, hyphens, or underscores.'
+    return
+  }
+  if (!includeMail.value && !includeCalendar.value) {
+    validationError.value = 'Select at least Mail or Calendar access.'
+    return
+  }
+  if (props.mode === 'admin' && scope.value === 'agent' && !agentId.value.trim()) {
+    validationError.value = 'Select an agent for this mailbox.'
+    return
+  }
+  emit('startGoogleOAuth', {
+    scope: props.mode === 'admin' ? scope.value : 'personal',
+    agentId: props.mode === 'admin' && scope.value === 'agent' ? agentId.value.trim() : null,
+    label: rawLabel ? rawLabel.toLowerCase() : null,
+    mailAccessMode: mailAccessMode.value,
+    includeMail: includeMail.value,
+    includeCalendar: includeCalendar.value,
+    allowInSharedRoomsWithApproval: props.mode === 'personal' ? allowInSharedRoomsWithApproval.value : false,
+    defaultCalendarId: defaultCalendarId.value.trim() || null,
+  })
 }
 </script>
 
@@ -479,69 +530,118 @@ function onSubmit() {
         </template>
 
         <template v-else-if="isGoogle">
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-client-id">OAuth Client ID</Label>
-              <Input
-                id="mail-cal-client-id"
-                v-model="clientId"
-                data-mail-cal-client-id
-                placeholder="123456.apps.googleusercontent.com"
-                autocomplete="off"
-                :disabled="busy"
-              />
+          <div v-if="googleOAuthEnabled" class="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-sm font-medium">One-click Google sign-in</span>
+                <span class="text-xs text-muted-foreground">Connect Gmail and Google Calendar via Google OAuth.</span>
+              </div>
+              <Button type="button" data-google-oauth-connect :disabled="busy" @click="handleGoogleOAuth">
+                Connect with Google
+              </Button>
             </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-client-secret">OAuth Client Secret</Label>
-              <Input
-                id="mail-cal-client-secret"
-                v-model="clientSecret"
-                data-mail-cal-client-secret
-                type="password"
-                autocomplete="off"
-                placeholder="••••••••"
-                :disabled="busy"
-              />
+            <div class="flex flex-wrap gap-4 text-xs">
+              <label class="flex items-center gap-1.5">
+                <input v-model="includeMail" type="checkbox" class="size-3.5 rounded border-input accent-primary" />
+                <span>Gmail</span>
+              </label>
+              <label class="flex items-center gap-1.5">
+                <input v-model="includeCalendar" type="checkbox" class="size-3.5 rounded border-input accent-primary" />
+                <span>Google Calendar</span>
+              </label>
             </div>
           </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-refresh-token">OAuth Refresh Token</Label>
-              <Input
-                id="mail-cal-refresh-token"
-                v-model="refreshToken"
-                data-mail-cal-refresh-token
-                type="password"
-                autocomplete="off"
-                placeholder="••••••••"
-                :disabled="busy"
-              />
+          <p v-else-if="isAdmin" class="text-xs text-muted-foreground">
+            Tip: configure Google OAuth in
+            <RouterLink to="/settings/integrations?tab=oauth" class="text-primary underline underline-offset-2">Integrations → OAuth apps</RouterLink>
+            to enable one-click Google sign-in for everyone.
+          </p>
+
+          <details :open="!googleOAuthEnabled" class="rounded-xl border border-border p-3">
+            <summary class="cursor-pointer text-xs font-medium text-muted-foreground select-none">
+              {{ googleOAuthEnabled ? 'Manual OAuth credentials (advanced)' : 'OAuth credentials' }}
+            </summary>
+            <div class="mt-3 flex flex-col gap-3">
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div class="flex flex-col gap-1.5">
+                  <Label for="mail-cal-client-id">OAuth Client ID</Label>
+                  <Input
+                    id="mail-cal-client-id"
+                    v-model="clientId"
+                    data-mail-cal-client-id
+                    placeholder="123456.apps.googleusercontent.com"
+                    autocomplete="off"
+                    :disabled="busy"
+                  />
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <Label for="mail-cal-client-secret">OAuth Client Secret</Label>
+                  <Input
+                    id="mail-cal-client-secret"
+                    v-model="clientSecret"
+                    data-mail-cal-client-secret
+                    type="password"
+                    autocomplete="off"
+                    placeholder="••••••••"
+                    :disabled="busy"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div class="flex flex-col gap-1.5">
+                  <Label for="mail-cal-refresh-token">OAuth Refresh Token</Label>
+                  <Input
+                    id="mail-cal-refresh-token"
+                    v-model="refreshToken"
+                    data-mail-cal-refresh-token
+                    type="password"
+                    autocomplete="off"
+                    placeholder="••••••••"
+                    :disabled="busy"
+                  />
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <Label for="mail-cal-bearer">Access / Bearer Token (optional)</Label>
+                  <Input
+                    id="mail-cal-bearer"
+                    v-model="bearerToken"
+                    data-mail-cal-bearer-token
+                    type="password"
+                    autocomplete="off"
+                    placeholder="••••••••"
+                    :disabled="busy"
+                  />
+                </div>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <Label for="mail-cal-calendar-id">Default calendar ID (optional)</Label>
+                <Input
+                  id="mail-cal-calendar-id"
+                  v-model="defaultCalendarId"
+                  data-mail-cal-default-calendar
+                  placeholder="primary"
+                  autocomplete="off"
+                  :disabled="busy"
+                />
+              </div>
             </div>
-            <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-bearer">Access / Bearer Token (optional)</Label>
-              <Input
-                id="mail-cal-bearer"
-                v-model="bearerToken"
-                data-mail-cal-bearer-token
-                type="password"
-                autocomplete="off"
-                placeholder="••••••••"
-                :disabled="busy"
-              />
-            </div>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-calendar-id">Default calendar ID (optional)</Label>
-            <Input
-              id="mail-cal-calendar-id"
-              v-model="defaultCalendarId"
-              data-mail-cal-default-calendar
-              placeholder="primary"
-              autocomplete="off"
-              :disabled="busy"
-            />
-          </div>
+          </details>
         </template>
+
+        <div v-if="kind !== 'caldav'" class="flex flex-col gap-1.5">
+          <Label for="mail-cal-access-mode">Mail access mode</Label>
+          <select
+            id="mail-cal-access-mode"
+            v-model="mailAccessMode"
+            data-mail-cal-access-mode-select
+            :disabled="busy"
+            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+          >
+            <option value="full">Full (read, draft, and send with approval)</option>
+            <option value="draft_only">Draft-only (read and create drafts; sending disabled)</option>
+            <option value="read_only">Read-only (search and read only; drafts &amp; sending disabled)</option>
+          </select>
+        </div>
 
         <label v-if="mode === 'personal'" class="flex cursor-pointer items-start gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
           <input

@@ -15,19 +15,44 @@ public static class ListGitConnectionsEndpoint
     /// <see cref="ConnectionStore"/>: no session is injected to read <see cref="Connection"/> or <see cref="SecretBlob"/>.
     /// </summary>
     public static async Task<IReadOnlyList<GitConnectionView>> LoadAsync([NotBody] Person caller, ConnectionStore connections,
-        IQuerySession session, GitProviderCatalog git, IPluginCatalog plugins, CancellationToken ct)
+        IQuerySession session, GitProviderCatalog git, IPluginCatalog plugins, IOAuthClientResolver oauthClients, CancellationToken ct)
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
         var mine = await connections.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
-        return
-        [
-            .. git.All
-                .Where(kind => org is null || org.IsPluginEnabled(plugins.PluginOfConnectionKind(kind.Id)))
-                .Select(kind => GitConnectionView.Of(kind, mine.FirstOrDefault(c => c.Kind == kind.Id))),
-        ];
+        var views = new List<GitConnectionView>();
+        foreach (var kind in git.All)
+        {
+            if (org is not null && !org.IsPluginEnabled(plugins.PluginOfConnectionKind(kind.Id)))
+                continue;
+            var oauth = await ConnectionOAuthViewBuilder.BuildAsync(kind, caller.OrgId, oauthClients, ct);
+            views.Add(GitConnectionView.Of(kind, mine.FirstOrDefault(c => c.Kind == kind.Id), oauth));
+        }
+        return views;
     }
 
     /// <summary>The caller's Git connections page: every registered Git provider's card, connected state where present. Never a secret.</summary>
     [WolverineGet("/api/me/git/connections")]
     public static IReadOnlyList<GitConnectionView> Get([NotBody] IReadOnlyList<GitConnectionView> views) => views;
+}
+
+internal static class ConnectionOAuthViewBuilder
+{
+    public static async Task<ConnectionOAuthView?> BuildAsync(
+        IConnectionKind kind,
+        Guid orgId,
+        IOAuthClientResolver resolver,
+        CancellationToken ct)
+    {
+        if (kind is not IOAuthConnectionKind oauthKind)
+            return null;
+
+        var available = await resolver.ResolveAsync(orgId, oauthKind.OAuth.Id, ct) is not null;
+        if (!available)
+            return null;
+
+        var scopes = oauthKind.OAuth.ScopeOptions?
+            .Select(s => new OAuthScopeOptionView(s.Id, s.Label))
+            .ToList() ?? [];
+        return new ConnectionOAuthView(true, scopes);
+    }
 }

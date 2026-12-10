@@ -846,4 +846,100 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         }
         checks.ShouldBeGreaterThan(15, "control: the flags were compared with the routes");
     }
+
+    [Fact]
+    public async Task create_update_detail_and_schedule_preview_endpoints_work_and_keep_list_script_free()
+    {
+        var w = await f.SkillWorldAsync();
+
+        // Schedule preview
+        var previewRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new { cron = "0 9 * * 1-5", timeZone = "America/New_York" }).ToUrl("/api/jobs/preview-schedule");
+            s.StatusCodeShouldBe(200);
+        });
+        using var previewDoc = JsonDocument.Parse(previewRes.ReadAsText());
+        previewDoc.RootElement.GetProperty("valid").GetBoolean().ShouldBeTrue();
+        previewDoc.RootElement.GetProperty("nextRuns").GetArrayLength().ShouldBe(3);
+
+        // Invalid <5 min schedule returns valid: false
+        var badPreview = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new { cron = "* * * * *", timeZone = "UTC" }).ToUrl("/api/jobs/preview-schedule");
+            s.StatusCodeShouldBe(200);
+        });
+        using var badDoc = JsonDocument.Parse(badPreview.ReadAsText());
+        badDoc.RootElement.GetProperty("valid").GetBoolean().ShouldBeFalse();
+
+        // Create job via POST /api/jobs
+        var createRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new
+            {
+                name = "Weekday Digest",
+                agent = SkillWorld.Agent,
+                cron = "0 9 * * 1-5",
+                timeZone = "America/New_York",
+                instruction = "SECRET-JOB-PROMPT-TEXT",
+                notify = true,
+                denyAndCarryOn = true,
+            }).ToUrl("/api/jobs");
+            s.StatusCodeShouldBe(200);
+        });
+        using var createDoc = JsonDocument.Parse(createRes.ReadAsText());
+        var jobId = createDoc.RootElement.GetProperty("id").GetGuid();
+
+        // List still never leaks instruction
+        var listReply = await ListAsync(w.MemberA);
+        listReply.Status.ShouldBe(200);
+        listReply.Body.ShouldContain("Weekday Digest");
+        listReply.Body.ShouldNotContain("SECRET-JOB-PROMPT-TEXT");
+
+        // Owner GET /api/jobs/{id} returns instruction + nextRuns + recentRuns
+        var detailRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Get.Url($"/api/jobs/{jobId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using var detailDoc = JsonDocument.Parse(detailRes.ReadAsText());
+        detailDoc.RootElement.GetProperty("instruction").GetString().ShouldBe("SECRET-JOB-PROMPT-TEXT");
+        detailDoc.RootElement.GetProperty("nextRuns").GetArrayLength().ShouldBe(3);
+
+        // Stranger gets 404 on detail and update
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberB);
+            s.Get.Url($"/api/jobs/{jobId}");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // Enable yolo, then edit instruction -> resets yolo
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { yolo = true }).ToUrl($"/api/jobs/{jobId}/yolo");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var updateRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new
+            {
+                name = "Updated Digest",
+                cron = "30 9 * * 1-5",
+                timeZone = "America/New_York",
+                instruction = "UPDATED-PROMPT",
+                targetRoomId = w.Shared,
+            }).ToUrl($"/api/jobs/{jobId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using var updateDoc = JsonDocument.Parse(updateRes.ReadAsText());
+        updateDoc.RootElement.GetProperty("name").GetString().ShouldBe("Updated Digest");
+        updateDoc.RootElement.GetProperty("yolo").GetBoolean().ShouldBeFalse();
+    }
 }

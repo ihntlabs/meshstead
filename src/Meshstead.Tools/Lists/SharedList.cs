@@ -29,6 +29,7 @@ public sealed class SharedList
 /// <summary>One line on a list.</summary>
 public sealed class ListItem
 {
+    public Guid Id { get; set; }
     public string Text { get; set; } = "";
     public bool Done { get; set; }
     public DateTimeOffset AddedAt { get; set; }

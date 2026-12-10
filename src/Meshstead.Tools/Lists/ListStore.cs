@@ -12,6 +12,7 @@ namespace Meshstead.Tools;
 /// </summary>
 public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snapshots)
 {
+    public const string UniqueListIndex = "shared_list_org_scope_name";
     public const int MaxNameChars = 100;
     public const int MaxItemChars = 500;
     public const int MaxItemsPerCall = 50;
@@ -78,6 +79,84 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             .OrderBy(l => l.NameKey, StringComparer.Ordinal)];
     }
 
+    /// <summary>
+    /// All lists in <paramref name="orgId"/> that <paramref name="viewer"/> may see against <paramref name="org"/> as it is now.
+    /// </summary>
+    public static async Task<IReadOnlyList<SharedList>> VisibleForViewerAsync(
+        IQuerySession query,
+        Guid orgId,
+        PersonId viewer,
+        OrgSnapshot org,
+        CancellationToken ct)
+    {
+        var all = await query.Query<SharedList>().Where(l => l.OrgId == orgId).ToListAsync(ct);
+        return [.. all
+            .Where(l => Scope.TryParse(l.Scope, out _) && VisibilityPolicy.CanSee(viewer, VisibilityOf(l), org))
+            .OrderBy(l => l.NameKey, StringComparer.Ordinal)
+            .ThenBy(l => l.Scope, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Loads a single list by <paramref name="listId"/> when it belongs to <paramref name="orgId"/> and
+    /// <paramref name="viewer"/> may see it; otherwise returns null.
+    /// </summary>
+    public static async Task<SharedList?> LoadForViewerAsync(
+        IQuerySession query,
+        Guid listId,
+        Guid orgId,
+        PersonId viewer,
+        OrgSnapshot org,
+        CancellationToken ct)
+    {
+        var list = await query.LoadAsync<SharedList>(listId, ct);
+        if (list is null || list.OrgId != orgId) return null;
+        if (!Scope.TryParse(list.Scope, out _)) return null;
+        return VisibilityPolicy.CanSee(viewer, VisibilityOf(list), org) ? list : null;
+    }
+
+    /// <summary>Returns true if another list in the same org and scope already uses <paramref name="nameKey"/>.</summary>
+    public static async Task<bool> NameExistsInScopeAsync(
+        IQuerySession query,
+        Guid orgId,
+        string scope,
+        string nameKey,
+        Guid? excludeListId,
+        CancellationToken ct)
+    {
+        return excludeListId is { } excluded
+            ? await query.Query<SharedList>().AnyAsync(l => l.OrgId == orgId && l.Scope == scope && l.NameKey == nameKey && l.Id != excluded, ct)
+            : await query.Query<SharedList>().AnyAsync(l => l.OrgId == orgId && l.Scope == scope && l.NameKey == nameKey, ct);
+    }
+
+    /// <summary>
+    /// Idempotent startup backfill ensuring every <see cref="ListItem"/> has a non-empty <see cref="ListItem.Id"/>.
+    /// </summary>
+    public static async Task BackfillItemIdsAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var lists = await session.Query<SharedList>().ToListAsync(ct);
+        var changed = false;
+        foreach (var list in lists)
+        {
+            var touched = false;
+            foreach (var item in list.Items)
+            {
+                if (item.Id == Guid.Empty)
+                {
+                    item.Id = Guid.NewGuid();
+                    touched = true;
+                }
+            }
+            if (touched)
+            {
+                session.Update(list);
+                changed = true;
+            }
+        }
+        if (changed)
+            await session.SaveChangesAsync(ct);
+    }
+
     /// <summary>Who may see what is read from <paramref name="list"/>: its scope.</summary>
     public static Visibility VisibilityOf(SharedList list) =>
         Visibility.Of(ScopeOf(list));
@@ -125,7 +204,11 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
 
             if (list.Items.Count + items.Count > MaxItemsPerList) return ListChange.Of(ListChangeKind.Full, list);
 
-            list.Items.AddRange(items.Select(t => new ListItem { Text = t, AddedAt = now, AddedBy = ctx.Speaker.Value }));
+            foreach (var existing in list.Items)
+            {
+                if (existing.Id == Guid.Empty) existing.Id = Guid.NewGuid();
+            }
+            list.Items.AddRange(items.Select(t => new ListItem { Id = Guid.NewGuid(), Text = t, AddedAt = now, AddedBy = ctx.Speaker.Value }));
             list.UpdatedAt = now;
             if (created) session.Insert(list);
             else session.Update(list);

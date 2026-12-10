@@ -177,6 +177,8 @@ export const keys = {
     root: () => ['jobs'] as const,
     /** The signed-in person's own jobs, with the org's switch and the day's token budget. */
     mine: () => ['jobs', 'mine'] as const,
+    /** Full detail for one owned job (instruction, schedule, recent runs). */
+    detail: (jobId: string) => ['jobs', 'detail', jobId] as const,
     /** Every job in the org, for an admin's table. Under `root`, so the org's switch and a pause refresh it. */
     admin: () => ['jobs', 'admin'] as const,
   },
@@ -310,5 +312,21 @@ export const keys = {
     preview: (threadId: string, messageIds: string[] = []) => ['share-excerpt', 'preview', threadId, ...messageIds] as const,
     /** Candidate threads in a target shared room when sharing an excerpt. */
     targetThreads: (roomId: string) => ['share-excerpt', 'target-threads', roomId] as const,
+  },
+  lists: {
+    /** Every shared list query. */
+    root: () => ['lists'] as const,
+    /** All lists visible to the signed-in person. */
+    all: (roomId?: string | null) => ['lists', 'all', roomId ?? null] as const,
+    /** Full detail and items for one list. */
+    detail: (listId: string) => ['lists', 'detail', listId] as const,
+  },
+  oauthClients: {
+    /** Every OAuth app configuration & availability query. */
+    root: () => ['oauth-clients'] as const,
+    /** Admin OAuth app configuration for Google & GitHub. */
+    admin: () => ['oauth-clients', 'admin'] as const,
+    /** Member availability flags for one-click Google/GitHub OAuth connect buttons. */
+    availability: () => ['oauth-clients', 'availability'] as const,
   },
 }

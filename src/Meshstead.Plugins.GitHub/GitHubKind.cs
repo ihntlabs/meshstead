@@ -10,7 +10,7 @@ namespace Meshstead.Plugins.GitHub;
 /// Git broker as the Basic password with the account's login. The kind never holds the token; the core signs the check and the broker
 /// signs the Git transport.
 /// </summary>
-public sealed class GitHubKind : IGitConnectionKind
+public sealed class GitHubKind : IGitConnectionKind, IOAuthConnectionKind
 {
     /// <summary>The account name GitHub's shape allows: 1-39 ASCII letters, digits and hyphens. The broker's Basic username must be
     /// able to carry it unchanged, so the check accepts nothing else.</summary>
@@ -48,6 +48,22 @@ public sealed class GitHubKind : IGitConnectionKind
     public GitConnectionAuth GitAuthentication => GitConnectionAuth.BasicAccountPassword;
 
     public IReadOnlyList<string> ApiHosts => ["api.github.com", "uploads.github.com"];
+
+    public OAuthAppDescriptor OAuth { get; } = new(
+        Id: "github",
+        DisplayName: "GitHub OAuth App",
+        SetupHelp: "Register an OAuth App in GitHub Settings → Developer settings → OAuth Apps using the callback URL below as the Authorization callback URL.",
+        AuthorizeEndpoint: "https://github.com/login/oauth/authorize",
+        TokenEndpoint: "https://github.com/login/oauth/access_token",
+        CallbackPath: "/api/oauth/connections/github/callback",
+        UsePkce: false,
+        ScopeOptions:
+        [
+            new("repo", "All repositories (public & private)", "repo"),
+            new("public_repo", "Public repositories only", "public_repo"),
+        ],
+        DefaultReturnUrl: "/settings/integrations?tab=connections",
+        PluginId: "github");
 
     /// <summary>The candidate check's one request. Absolute, because the core gives a catalog kind's checking client no
     /// <c>BaseAddress</c>: the guarded transport reads the origin from the URI itself.</summary>

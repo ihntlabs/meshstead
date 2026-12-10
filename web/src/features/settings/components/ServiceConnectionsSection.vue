@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, shallowRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { connectService, listServiceConnections, removeServiceConnection, type ServiceConnectionView } from '../connectionsApi'
+import { startConnectionOAuth } from '../oauthApi'
 import ServiceConnectionCard from './ServiceConnectionCard.vue'
 
 const queryClient = useQueryClient()
@@ -53,7 +55,22 @@ const remove = useMutation({
   onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
 })
 
-const busy = computed(() => connect.isPending.value || remove.isPending.value)
+const busy = computed(() => connect.isPending.value || remove.isPending.value || startingOAuthKind.value !== null)
+const startingOAuthKind = shallowRef<string | null>(null)
+
+async function handleOAuthConnect(card: ServiceConnectionView, scopePreset: string | null) {
+  startingOAuthKind.value = card.kind
+  try {
+    const res = await startConnectionOAuth(card.kind, {
+      scopePreset,
+      returnUrl: '/settings/integrations?tab=connections',
+    })
+    window.location.assign(res.authorizeUrl)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : `Could not start ${card.displayName} OAuth flow.`)
+    startingOAuthKind.value = null
+  }
+}
 
 function save(card: ServiceConnectionView) {
   if (busy.value) return
@@ -100,6 +117,7 @@ function cardError(card: ServiceConnectionView): string | null {
         @update:secret="secrets[card.kind] = $event"
         @save="save(card)"
         @remove="card.id && remove.mutate(card.id)"
+        @oauth-connect="handleOAuthConnect(card, $event)"
       />
     </ul>
   </section>

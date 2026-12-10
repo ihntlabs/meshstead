@@ -91,3 +91,43 @@ export function skillArguments(args: string): { rest: string | null; texts: Show
   if (texts.length === 0) return null
   return { rest: Object.keys(rest).length > 0 ? visible(JSON.stringify(rest, null, 2)) : null, texts }
 }
+
+export type MailPreview = {
+  account: string | null
+  to: string
+  cc: string | null
+  subject: string
+  body: string
+  bodySize: string
+}
+
+/**
+ * Structured plain-text email preview for `mail_send` and `mail_draft` approval cards. Every field is passed
+ * through `visible()` so invisible/reordering Unicode characters are exposed rather than hidden.
+ */
+export function mailArguments(args: string): MailPreview | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(args)
+  } catch {
+    return null
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+  const obj = parsed as Record<string, unknown>
+
+  const toArr = Array.isArray(obj.to) ? obj.to.filter((x): x is string => typeof x === 'string') : []
+  const subject = typeof obj.subject === 'string' ? obj.subject : null
+  const body = typeof obj.body === 'string' ? obj.body : null
+  if (toArr.length === 0 || subject === null || body === null) return null
+
+  const ccArr = Array.isArray(obj.cc) ? obj.cc.filter((x): x is string => typeof x === 'string') : []
+  const account = typeof obj.account === 'string' && obj.account.trim() ? visible(obj.account.trim()) : null
+  return {
+    account,
+    to: visible(toArr.join(', ')),
+    cc: ccArr.length > 0 ? visible(ccArr.join(', ')) : null,
+    subject: visible(subject),
+    body: visible(body),
+    bodySize: textSize(body),
+  }
+}

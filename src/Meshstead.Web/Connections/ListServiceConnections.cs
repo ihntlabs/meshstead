@@ -18,16 +18,20 @@ public static class ListServiceConnectionsEndpoint
         IQuerySession session,
         IEnumerable<IConnectionKind> kinds,
         IPluginCatalog plugins,
+        IOAuthClientResolver oauthClients,
         CancellationToken ct)
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
         var mine = await connections.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
-        return
-        [
-            .. kinds
-                .Where(k => k is not IGitConnectionKind && (org is null || org.IsPluginEnabled(plugins.PluginOfConnectionKind(k.Id))))
-                .Select(kind => ServiceConnectionView.Of(kind, mine.FirstOrDefault(c => c.Kind == kind.Id))),
-        ];
+        var views = new List<ServiceConnectionView>();
+        foreach (var kind in kinds)
+        {
+            if (kind is IGitConnectionKind) continue;
+            if (org is not null && !org.IsPluginEnabled(plugins.PluginOfConnectionKind(kind.Id))) continue;
+            var oauth = await ConnectionOAuthViewBuilder.BuildAsync(kind, caller.OrgId, oauthClients, ct);
+            views.Add(ServiceConnectionView.Of(kind, mine.FirstOrDefault(c => c.Kind == kind.Id), oauth));
+        }
+        return views;
     }
 
     /// <summary>The caller's non-Git service connections page: one card per registered service kind, connected state where present.</summary>

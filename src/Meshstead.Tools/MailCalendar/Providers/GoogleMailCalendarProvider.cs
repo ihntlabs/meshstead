@@ -59,10 +59,14 @@ public sealed class GoogleOAuthTokenSource(
         if (string.IsNullOrWhiteSpace(accessToken))
             throw new MailCalProviderException("Google OAuth token refresh returned no access_token.");
 
+        var rotatedRefresh = root.TryGetProperty("refresh_token", out var rt) && rt.ValueKind == JsonValueKind.String
+            ? rt.GetString()
+            : null;
         var expiresIn = root.TryGetProperty("expires_in", out var ex) && ex.TryGetInt32(out var secs) ? secs : 3600;
         _current = _current with
         {
             BearerToken = accessToken,
+            RefreshToken = string.IsNullOrWhiteSpace(rotatedRefresh) ? _current.RefreshToken : rotatedRefresh,
             TokenExpiresAt = now.AddSeconds(expiresIn),
         };
         if (onRefreshed is not null)

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meshstead.Connections;
 
 namespace Meshstead.Web.Connections;
@@ -17,14 +18,19 @@ public sealed record GitConnectionInput(string Secret)
 /// connected state (the connection's id, the account the provider named, when it connected). No token, no token suffix, no
 /// fingerprint: an unconnected provider's card holds no id, no account and no time.
 /// </summary>
+public sealed record OAuthScopeOptionView(string Id, string Label);
+
+public sealed record ConnectionOAuthView(bool Available, IReadOnlyList<OAuthScopeOptionView> ScopeOptions);
+
 public sealed record GitConnectionView(
     Guid? Id, string Kind, string DisplayName, string SecretLabel, string SecretHelp,
-    string? HelpUrl, string? Account, DateTimeOffset? ConnectedAt)
+    string? HelpUrl, string? Account, DateTimeOffset? ConnectedAt,
+    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null)
 {
     /// <summary>The card for <paramref name="kind"/>: <paramref name="connection"/>'s state where the caller has connected one.</summary>
-    public static GitConnectionView Of(IGitConnectionKind kind, Connection? connection) => new(
+    public static GitConnectionView Of(IGitConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
         connection?.Id, kind.Id, kind.DisplayName, kind.SecretLabel, kind.SecretHelp, kind.HelpUrl,
-        connection?.Account, connection?.ConnectedAt);
+        connection?.Account, connection?.ConnectedAt, oauth);
 }
 
 /// <summary>

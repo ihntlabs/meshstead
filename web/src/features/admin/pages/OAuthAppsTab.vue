@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { Check, Copy, KeyRound, Trash2 } from '@lucide/vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useClipboard } from '@vueuse/core'
+import { computed, reactive, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import {
+  deleteAdminOAuthClient,
+  getAdminOAuthClients,
+  type OAuthClientAdminView,
+  putAdminOAuthClient,
+} from '@/features/settings/oauthApi'
+import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
+import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Skeleton } from '@/shared/ui/skeleton'
+
+const queryClient = useQueryClient()
+const query = useQuery({ queryKey: keys.oauthClients.admin(), queryFn: getAdminOAuthClients })
+
+const form = reactive<Record<string, { enabled: boolean; clientId: string; clientSecret: string }>>({})
+const removing = ref<OAuthClientAdminView | null>(null)
+const copiedProvider = ref<string | null>(null)
+const { copy } = useClipboard()
+
+watch(
+  () => query.data.value,
+  (apps) => {
+    if (!apps) return
+    for (const entry of apps) {
+      form[entry.provider] = {
+        enabled: entry.enabled,
+        clientId: entry.clientId,
+        clientSecret: '',
+      }
+    }
+  },
+  { immediate: true },
+)
+
+const apps = computed(() => query.data.value ?? [])
+
+function ensureForm(provider: string) {
+  if (!form[provider])
+    form[provider] = { enabled: false, clientId: '', clientSecret: '' }
+  return form[provider]
+}
+
+const saveMutation = useMutation({
+  mutationFn: ({ provider }: { provider: string }) => {
+    const state = ensureForm(provider)
+    return putAdminOAuthClient(provider, {
+      enabled: state.enabled,
+      clientId: state.clientId.trim(),
+      clientSecret: state.clientSecret.trim() || null,
+    })
+  },
+  onSuccess: async (saved) => {
+    ensureForm(saved.provider).clientSecret = ''
+    toast.success(`Saved ${saved.displayName} settings.`)
+    await queryClient.invalidateQueries({ queryKey: keys.oauthClients.root() })
+  },
+})
+
+const removeMutation = useMutation({
+  mutationFn: (provider: string) => deleteAdminOAuthClient(provider),
+  onSuccess: async (cleared) => {
+    removing.value = null
+    ensureForm(cleared.provider).clientSecret = ''
+    toast.success(`Removed ${cleared.displayName} configuration.`)
+    await queryClient.invalidateQueries({ queryKey: keys.oauthClients.root() })
+  },
+})
+
+async function copyCallback(provider: string, url: string) {
+  await copy(url)
+  copiedProvider.value = provider
+  setTimeout(() => {
+    if (copiedProvider.value === provider) copiedProvider.value = null
+  }, 1800)
+}
+
+function errorFor(provider: string): string | null {
+  if (saveMutation.error.value && saveMutation.variables.value?.provider === provider)
+    return saveMutation.error.value instanceof ApiError ? saveMutation.error.value.message : 'Could not save OAuth client.'
+  return null
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-4">
+    <p class="text-sm text-muted-foreground">
+      Configure organization-wide OAuth apps so members can connect supported integrations with one click.
+      Manual credentials and Personal Access Tokens continue to work even when OAuth is off.
+    </p>
+
+    <Skeleton v-if="query.isPending.value" class="h-64 rounded-2xl" />
+
+    <div v-else class="grid gap-4 lg:grid-cols-2">
+      <Card v-for="app in apps" :key="app.provider" :data-oauth-admin-card="app.provider">
+        <CardHeader>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle class="flex items-center gap-2 text-base">
+              <KeyRound class="size-4 text-muted-foreground" />
+              <span>{{ app.displayName }}</span>
+            </CardTitle>
+            <Badge v-if="app.configured" variant="default">
+              {{ app.source === 'env' ? 'Env fallback active' : 'Configured' }}
+            </Badge>
+            <Badge v-else variant="outline">Not configured</Badge>
+          </div>
+          <CardDescription>{{ app.setupHelp }}</CardDescription>
+        </CardHeader>
+
+        <CardContent class="flex flex-col gap-4">
+          <div class="flex flex-col gap-1">
+            <Label class="text-xs text-muted-foreground">Authorized redirect / callback URL</Label>
+            <div class="flex items-center gap-2">
+              <Input :model-value="app.callbackUrl" readonly class="font-mono text-xs" />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                class="shrink-0"
+                :aria-label="`Copy ${app.provider} callback URL`"
+                @click="copyCallback(app.provider, app.callbackUrl)"
+              >
+                <Check v-if="copiedProvider === app.provider" class="size-4" />
+                <Copy v-else class="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          <form class="flex flex-col gap-3" @submit.prevent="saveMutation.mutate({ provider: app.provider })">
+            <label class="flex cursor-pointer items-center gap-2 text-sm">
+              <input v-model="ensureForm(app.provider).enabled" type="checkbox" class="size-4 rounded border-input accent-primary" />
+              <span>Enable {{ app.displayName }} for members</span>
+            </label>
+
+            <div class="flex flex-col gap-1.5">
+              <Label :for="`oauth-client-id-${app.provider}`">Client ID</Label>
+              <Input :id="`oauth-client-id-${app.provider}`" v-model="ensureForm(app.provider).clientId" autocomplete="off" />
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <Label :for="`oauth-client-secret-${app.provider}`">Client Secret</Label>
+              <Input
+                :id="`oauth-client-secret-${app.provider}`"
+                v-model="ensureForm(app.provider).clientSecret"
+                type="password"
+                autocomplete="off"
+                :placeholder="
+                  app.clientSecretSet
+                    ? app.clientSecretLast4
+                      ? `Saved (••••${app.clientSecretLast4}) — leave blank to keep`
+                      : 'Saved via environment — enter to override'
+                    : 'Enter client secret'
+                "
+              />
+            </div>
+
+            <p v-if="errorFor(app.provider)" class="text-sm text-destructive" role="alert">{{ errorFor(app.provider) }}</p>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <Button type="submit" :disabled="saveMutation.isPending.value || removeMutation.isPending.value">
+                {{ saveMutation.isPending.value && saveMutation.variables.value?.provider === app.provider ? 'Saving…' : 'Save' }}
+              </Button>
+              <Button
+                v-if="app.source === 'org'"
+                type="button"
+                variant="outline"
+                size="sm"
+                class="text-destructive hover:text-destructive"
+                :disabled="saveMutation.isPending.value || removeMutation.isPending.value"
+                @click="removing = app"
+              >
+                <Trash2 class="mr-1.5 size-3.5" />
+                Remove
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+
+    <ConfirmDialog
+      :open="removing !== null"
+      :title="`Remove ${removing?.displayName ?? 'OAuth'} config?`"
+      description="Members will no longer see the one-click OAuth connect button unless environment fallback variables are configured. Existing connected accounts stay active."
+      confirm-label="Remove"
+      confirming-label="Removing…"
+      variant="destructive"
+      :busy="removeMutation.isPending.value"
+      @update:open="(val) => { if (!val) removing = null }"
+      @confirm="removing && removeMutation.mutate(removing.provider)"
+    />
+  </div>
+</template>

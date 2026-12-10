@@ -18,6 +18,7 @@ public enum OrgAuditKind
     RecoveryInviteIssued = 8,
     OrgRenamed = 9,
     SystemEmailUpdated = 10,
+    OAuthClientsUpdated = 11,
 }
 
 /// <summary>

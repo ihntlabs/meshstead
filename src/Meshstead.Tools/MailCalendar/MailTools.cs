@@ -41,6 +41,10 @@ public sealed class MailListAccountsTool : ITool
                 (false, true) => "calendar",
                 _ => "none",
             };
+            if (a.SupportsMail && a.MailAccessMode == MailAccessMode.ReadOnly)
+                caps += " (read-only)";
+            else if (a.SupportsMail && a.MailAccessMode == MailAccessMode.DraftOnly)
+                caps += " (draft-only)";
             var scopeTag = MailCalRules.ScopeTag(a);
             if (!isPrivate && a.Scope == MailCalAccountScope.Personal)
             {
@@ -316,9 +320,12 @@ public sealed class MailDraftTool : ITool
         var access = services.GetRequiredService<MailCalAccess>();
         var (account, refusal) = await access.ResolveAccountForSpeakerAsync(accountSel, needMail: true, needCalendar: false, ct);
         if (account is null) return ApprovalNeed.Fails(refusal!);
+        if (account.MailAccessMode == MailAccessMode.ReadOnly)
+            return ApprovalNeed.Fails($"'{account.Label}' is set to read-only mail mode, so drafts cannot be created.");
 
+        var ccNote = req.Cc is { Count: > 0 } ? $" (cc: {string.Join(", ", req.Cc)})" : "";
         var target = MailCalToolSupport.WriteApprovalScope(ctx, account);
-        var reason = $"Save draft in {MailCalToolSupport.AccountDescriptor(ctx, account)} to {string.Join(", ", req.To)}: \"{req.Subject}\"";
+        var reason = $"Save draft in {MailCalToolSupport.AccountDescriptor(ctx, account)} to {string.Join(", ", req.To)}{ccNote}: \"{req.Subject}\"";
         if (!MailCalToolSupport.AllowsWidening(ctx, account))
             return new ApprovalNeed(reason, target);
 
@@ -343,6 +350,8 @@ public sealed class MailDraftTool : ITool
 
         using (opened)
         {
+            if (opened.Account.MailAccessMode == MailAccessMode.ReadOnly)
+                return ToolResult.Fail($"'{opened.Account.Label}' is set to read-only mail mode, so drafts cannot be created.", vis);
             if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
                 return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
 
@@ -417,6 +426,10 @@ public sealed class MailSendTool : ITool
         var access = services.GetRequiredService<MailCalAccess>();
         var (account, refusal) = await access.ResolveAccountForSpeakerAsync(accountSel, needMail: true, needCalendar: false, ct);
         if (account is null) return ApprovalNeed.Fails(refusal!);
+        if (account.MailAccessMode == MailAccessMode.ReadOnly)
+            return ApprovalNeed.Fails($"'{account.Label}' is set to read-only mail mode, so emails cannot be sent.");
+        if (account.MailAccessMode == MailAccessMode.DraftOnly)
+            return ApprovalNeed.Fails($"'{account.Label}' is set to draft-only mail mode. Use mail_draft instead.");
 
         var ccNote = req.Cc is { Count: > 0 } ? $" (cc: {string.Join(", ", req.Cc)})" : "";
         // No TurnKey or StandingKey: every outbound email requires explicit human approval.
@@ -437,6 +450,10 @@ public sealed class MailSendTool : ITool
 
         using (opened)
         {
+            if (opened.Account.MailAccessMode == MailAccessMode.ReadOnly)
+                return ToolResult.Fail($"'{opened.Account.Label}' is set to read-only mail mode, so emails cannot be sent.", vis);
+            if (opened.Account.MailAccessMode == MailAccessMode.DraftOnly)
+                return ToolResult.Fail($"'{opened.Account.Label}' is set to draft-only mail mode. Use mail_draft instead.", vis);
             if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
                 return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bot, Hash, Kanban, MessageSquare, Search, Settings, User } from '@lucide/vue'
+import { Bot, Hash, Kanban, ListChecks, MessageSquare, Search, Settings, User } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced, useEventListener } from '@vueuse/core'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
@@ -8,6 +8,7 @@ import { useSession } from '@/features/auth/store'
 import { listBoards } from '@/features/boards/api'
 import { searchChat } from '@/features/chat/api'
 import { useChat } from '@/features/chat/store'
+import { listSharedLists } from '@/features/lists/api'
 import { cn } from '@/shared/lib/utils'
 import { queryClient as defaultQueryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
@@ -16,7 +17,7 @@ import { Input } from '@/shared/ui/input'
 import { Spinner } from '@/shared/ui/spinner'
 import { useQuickJump } from './useQuickJump'
 
-type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Work boards' | 'Threads' | 'Messages' | 'Settings'
+type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Work boards' | 'Shared lists' | 'Threads' | 'Messages' | 'Settings'
 
 interface JumpItem {
   id: string
@@ -53,6 +54,15 @@ const boardsQuery = useQuery(
   {
     queryKey: keys.boards.list(),
     queryFn: listBoards,
+    enabled: open,
+  },
+  qc,
+)
+
+const listsQuery = useQuery(
+  {
+    queryKey: keys.lists.all(),
+    queryFn: () => listSharedLists(),
     enabled: open,
   },
   qc,
@@ -189,9 +199,28 @@ const allItems = computed<JumpItem[]>(() => {
     })),
   ]
 
+  const lists: JumpItem[] = [
+    {
+      id: 'lists:index',
+      group: 'Shared lists',
+      label: 'Lists',
+      subtitle: 'Personal & room checklists',
+      keywords: 'shared lists checklist shopping tasks',
+      run: () => goTo('/lists'),
+    },
+    ...(listsQuery.data.value ?? []).map((l) => ({
+      id: `list:${l.id}`,
+      group: 'Shared lists' as const,
+      label: l.name,
+      subtitle: `${l.scopeKind === 'room' ? (l.roomName ?? 'Room') : 'Personal'} · ${l.doneCount}/${l.totalCount}`,
+      keywords: `list checklist ${l.roomName ?? 'personal'}`,
+      run: () => goTo(`/lists/${encodeURIComponent(l.id)}`),
+    })),
+  ]
+
   const settings = settingsDestinations.filter((item) => !item.adminOnly || isAdmin.value)
 
-  return [...rooms, ...agents, ...people, ...boards, ...settings]
+  return [...rooms, ...agents, ...people, ...boards, ...lists, ...settings]
 })
 
 const filteredItems = computed(() => {
@@ -259,7 +288,7 @@ const groupedItems = computed(() => {
     list.push({ item, index })
     byGroup.set(item.group, list)
   })
-  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Work boards', 'Threads', 'Messages', 'Settings'] as JumpGroup[]) {
+  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Work boards', 'Shared lists', 'Threads', 'Messages', 'Settings'] as JumpGroup[]) {
     const items = byGroup.get(group)
     if (items?.length) groups.push({ group, items })
   }
@@ -393,6 +422,7 @@ function toggleRoomScope() {
             <Bot v-else-if="item.group === 'Agents'" class="size-4 shrink-0 text-muted-foreground" />
             <User v-else-if="item.group === 'Direct messages'" class="size-4 shrink-0 text-muted-foreground" />
             <Kanban v-else-if="item.group === 'Work boards'" class="size-4 shrink-0 text-muted-foreground" />
+            <ListChecks v-else-if="item.group === 'Shared lists'" class="size-4 shrink-0 text-muted-foreground" />
             <MessageSquare v-else-if="item.group === 'Threads'" class="size-4 shrink-0 text-muted-foreground" />
             <Search v-else-if="item.group === 'Messages'" class="size-4 shrink-0 text-muted-foreground" />
             <Settings v-else class="size-4 shrink-0 text-muted-foreground" />

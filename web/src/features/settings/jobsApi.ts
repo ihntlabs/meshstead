@@ -11,6 +11,71 @@ export type JobLast = {
   /** How long after its due time it ran, in seconds (0 when it was not late). */
   lateSeconds: number
   reason: string | null
+  roomId?: string | null
+  threadId?: string | null
+  messageId?: string | null
+  tokensUsed?: number
+  endedAt?: string | null
+}
+
+export type JobRunRecord = {
+  runId: string
+  dueAt: string
+  startedAt: string
+  endedAt: string
+  outcome: JobOutcome
+  roomId: string | null
+  threadId: string | null
+  turnId: string | null
+  messageId: string | null
+  tokensUsed: number
+  error: string | null
+}
+
+export type JobCheckView = {
+  fetch: string[]
+  hasScript: boolean
+  script: string | null
+}
+
+export type JobDetail = {
+  summary: Job
+  instruction: string | null
+  cron: string | null
+  once: string | null
+  check: JobCheckView | null
+  nextRuns: string[]
+  recentRuns: JobRunRecord[]
+}
+
+export type CreateJobInput = {
+  name: string
+  agent: string
+  cron?: string | null
+  once?: string | null
+  timeZone?: string | null
+  instruction: string
+  targetRoomId?: string | null
+  notify?: boolean
+  denyAndCarryOn?: boolean
+}
+
+export type UpdateJobInput = {
+  name: string
+  cron?: string | null
+  once?: string | null
+  timeZone?: string | null
+  instruction?: string | null
+  targetRoomId?: string | null
+  notify?: boolean
+  denyAndCarryOn?: boolean
+}
+
+export type SchedulePreview = {
+  valid: boolean
+  description: string | null
+  nextRuns: string[]
+  error: string | null
 }
 
 /**
@@ -56,6 +121,11 @@ export type JobRows = { jobsPaused: boolean; dailyTokens: number; jobs: Job[] }
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
 
 export const listJobs = () => api<JobRows>('/api/jobs')
+export const getJob = (id: string) => api<JobDetail>(job(id))
+export const createJob = (input: CreateJobInput) => api<Job>('/api/jobs', { method: 'POST', body: input })
+export const updateJob = (id: string, input: UpdateJobInput) => api<Job>(job(id), { method: 'PUT', body: input })
+export const previewJobSchedule = (input: { cron?: string | null; once?: string | null; timeZone?: string | null }) =>
+  api<SchedulePreview>('/api/jobs/preview-schedule', { method: 'POST', body: input })
 export const pauseJob = (id: string) => api(`${job(id)}/pause`, { method: 'POST' })
 export const resumeJob = (id: string) => api(`${job(id)}/resume`, { method: 'POST' })
 export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' })

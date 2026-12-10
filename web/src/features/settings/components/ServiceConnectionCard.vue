@@ -4,6 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import type { ServiceConnectionView } from '../connectionsApi'
+import OAuthConnectBanner from './OAuthConnectBanner.vue'
 
 const props = defineProps<{
   card: ServiceConnectionView
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   'update:secret': [value: string]
   save: []
   remove: []
+  oauthConnect: [scopePreset: string | null]
 }>()
 
 const addressModel = computed({
@@ -61,6 +63,16 @@ const submitLabel = computed(() =>
     </p>
 
     <p v-if="error" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ error }}</p>
+
+    <OAuthConnectBanner
+      v-if="card.oauth?.available"
+      :kind="card.kind"
+      :display-name="card.displayName"
+      :connected="Boolean(card.account)"
+      :scope-options="card.oauth.scopeOptions"
+      :busy="busy"
+      @connect="emit('oauthConnect', $event)"
+    />
 
     <form class="flex flex-col gap-3" @submit.prevent="emit('save')">
       <Field v-if="card.addressLabel" class="min-w-0">

@@ -21,12 +21,25 @@ public sealed class CalDavProvider : ICalendarProvider
     private readonly Uri _baseUri;
     private readonly AuthenticationHeaderValue _auth;
     private readonly string? _defaultCalendarId;
+    private readonly string? _username;
+    private readonly string? _accountAddress;
+    private bool _discoveredAutoSchedule;
+    private string? _discoveredOrganizerAddress;
 
-    public CalDavProvider(HttpClient http, Uri baseUri, string? username, string secret, bool useBearer = false, string? defaultCalendarId = null)
+    public CalDavProvider(
+        HttpClient http,
+        Uri baseUri,
+        string? username,
+        string secret,
+        bool useBearer = false,
+        string? defaultCalendarId = null,
+        string? accountAddress = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _baseUri = baseUri ?? throw new ArgumentNullException(nameof(baseUri));
         _defaultCalendarId = defaultCalendarId;
+        _username = string.IsNullOrWhiteSpace(username) ? null : username.Trim();
+        _accountAddress = string.IsNullOrWhiteSpace(accountAddress) ? null : accountAddress.Trim();
         if (useBearer || string.IsNullOrWhiteSpace(username))
         {
             _auth = new AuthenticationHeaderValue("Bearer", secret);
@@ -156,7 +169,14 @@ public sealed class CalDavProvider : ICalendarProvider
     {
         var calUri = await ResolveCalendarUriAsync(create.CalendarId, ct);
         var uid = $"{Guid.NewGuid():N}@meshstead.local";
-        var ics = ICalendarCodec.BuildVCalendar(create, uid, DateTimeOffset.UtcNow);
+        var effectiveCreate = create;
+        if (create.Attendees is { Count: > 0 } && string.IsNullOrWhiteSpace(create.OrganizerEmail))
+        {
+            var organizer = ResolveOrganizerEmail();
+            if (!string.IsNullOrWhiteSpace(organizer))
+                effectiveCreate = create with { OrganizerEmail = organizer };
+        }
+        var ics = ICalendarCodec.BuildVCalendar(effectiveCreate, uid, DateTimeOffset.UtcNow);
         var itemUri = SafeEventUri(calUri, uid);
 
         using var req = new HttpRequestMessage(HttpMethod.Put, itemUri)
@@ -168,8 +188,12 @@ public sealed class CalDavProvider : ICalendarProvider
         using var resp = await _http.SendAsync(req, ct);
         CheckAuthAndStatus(resp, "create calendar event");
 
+        var hasScheduleTag = resp.Headers.Contains("Schedule-Tag");
+        var serverHandledInvites = effectiveCreate.Attendees is { Count: > 0 }
+            && (_discoveredAutoSchedule || hasScheduleTag || HasAutoScheduleDavHeader(resp));
         var etag = resp.Headers.ETag?.Tag;
-        return ICalendarCodec.ParseEvents(ics, calUri.AbsolutePath, etag).First();
+        var parsed = ICalendarCodec.ParseEvents(ics, calUri.AbsolutePath, etag).First();
+        return parsed with { ServerHandledInvites = serverHandledInvites };
     }
 
     public async Task<CalendarEventItem> UpdateEventAsync(CalendarEventUpdate update, CancellationToken ct)
@@ -221,6 +245,7 @@ public sealed class CalDavProvider : ICalendarProvider
             try
             {
                 using var resp = await SendDavFollowingSameOriginAsync(PropfindMethod, probe, principalPropfind, "0", ct);
+                if (HasAutoScheduleDavHeader(resp)) _discoveredAutoSchedule = true;
                 if (!resp.IsSuccessStatusCode && (int)resp.StatusCode != 207) continue;
                 var xml = await ReadXmlAsync(resp, ct);
                 var href = xml.Descendants(DavNs + "current-user-principal")
@@ -250,11 +275,27 @@ public sealed class CalDavProvider : ICalendarProvider
             <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
               <d:prop>
                 <c:calendar-home-set />
+                <c:calendar-user-address-set />
+                <c:schedule-outbox-URL />
               </d:prop>
             </d:propfind>
             """;
         using var homeResp = await SendDavFollowingSameOriginAsync(PropfindMethod, principalUri, homePropfind, "0", ct);
+        if (HasAutoScheduleDavHeader(homeResp)) _discoveredAutoSchedule = true;
         var homeXml = await ReadXmlAsync(homeResp, ct);
+        var userAddr = homeXml.Descendants(CalDavNs + "calendar-user-address-set")
+            .Descendants(DavNs + "href")
+            .Select(x => x.Value?.Trim())
+            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v) && v.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(userAddr))
+            _discoveredOrganizerAddress = userAddr[7..].Trim();
+        var outboxHref = homeXml.Descendants(CalDavNs + "schedule-outbox-URL")
+            .Descendants(DavNs + "href")
+            .FirstOrDefault()?.Value?.Trim();
+        if (!string.IsNullOrWhiteSpace(outboxHref) && !_discoveredAutoSchedule)
+        {
+            // Keep explicit auto-schedule signal based on DAV header / Schedule-Tag, while surfacing principal user address.
+        }
         var homeHref = homeXml.Descendants(CalDavNs + "calendar-home-set")
             .Descendants(DavNs + "href")
             .FirstOrDefault()?.Value?.Trim();
@@ -263,6 +304,28 @@ public sealed class CalDavProvider : ICalendarProvider
             return homeUri;
 
         return principalUri;
+    }
+
+    private string? ResolveOrganizerEmail()
+    {
+        if (!string.IsNullOrWhiteSpace(_accountAddress) && _accountAddress.Contains('@', StringComparison.Ordinal))
+            return _accountAddress;
+        if (!string.IsNullOrWhiteSpace(_discoveredOrganizerAddress) && _discoveredOrganizerAddress.Contains('@', StringComparison.Ordinal))
+            return _discoveredOrganizerAddress;
+        if (!string.IsNullOrWhiteSpace(_username) && _username.Contains('@', StringComparison.Ordinal))
+            return _username;
+        return null;
+    }
+
+    private static bool HasAutoScheduleDavHeader(HttpResponseMessage resp)
+    {
+        if (!resp.Headers.TryGetValues("DAV", out var values)) return false;
+        foreach (var raw in values)
+        {
+            if (raw.Contains("calendar-auto-schedule", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private async Task<Uri> ResolveCalendarUriAsync(string? calendarId, CancellationToken ct)

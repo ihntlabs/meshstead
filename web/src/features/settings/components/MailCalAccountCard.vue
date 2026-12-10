@@ -3,7 +3,7 @@ import { CheckCircle2, Mail, Pencil, RefreshCw, Trash2, XCircle } from '@lucide/
 import { computed } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
-import type { MailCalAccountKind, MailCalAccountView, MailCalCheckView } from '../mailCalTypes'
+import type { MailAccessMode, MailCalAccountKind, MailCalAccountView, MailCalCheckView } from '../mailCalTypes'
 
 const props = defineProps<{
   account: MailCalAccountView
@@ -14,6 +14,7 @@ const props = defineProps<{
   agentName?: string | null
   readonly?: boolean
   togglingShared?: boolean
+  togglingAccessMode?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -21,7 +22,14 @@ const emit = defineEmits<{
   check: []
   remove: []
   toggleSharedRooms: [allow: boolean]
+  changeAccessMode: [mode: MailAccessMode]
 }>()
+
+const accessModeLabels: Record<MailAccessMode, string> = {
+  full: 'Full mail',
+  draft_only: 'Draft-only',
+  read_only: 'Read-only',
+}
 
 const kindLabels: Record<MailCalAccountKind, string> = {
   jmap: 'JMAP',
@@ -55,6 +63,9 @@ const scopeLabel = computed(() => {
             {{ scopeLabel }}
           </Badge>
           <Badge v-if="account.supportsMail" variant="secondary">Mail</Badge>
+          <Badge v-if="account.supportsMail && account.mailAccessMode && account.mailAccessMode !== 'full'" data-mail-access-badge variant="outline">
+            {{ accessModeLabels[account.mailAccessMode] }}
+          </Badge>
           <Badge v-if="account.supportsCalendar" variant="secondary">Calendar</Badge>
         </div>
 
@@ -87,6 +98,22 @@ const scopeLabel = computed(() => {
           />
           <span>Allow in shared rooms (with my approval)</span>
         </label>
+
+        <div v-if="account.supportsMail && !readonly" class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>Mail access:</span>
+          <select
+            :value="account.mailAccessMode ?? 'full'"
+            :data-mail-cal-access-mode="account.id"
+            :disabled="busy || togglingAccessMode"
+            aria-label="Mail access mode"
+            class="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+            @change="emit('changeAccessMode', ($event.target as HTMLSelectElement).value as MailAccessMode)"
+          >
+            <option value="full">Full (read, draft, send)</option>
+            <option value="draft_only">Draft-only (read, draft)</option>
+            <option value="read_only">Read-only (read only)</option>
+          </select>
+        </div>
       </div>
 
       <div v-if="!readonly" class="flex shrink-0 flex-wrap gap-2">
