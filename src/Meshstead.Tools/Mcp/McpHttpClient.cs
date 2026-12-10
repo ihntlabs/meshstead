@@ -39,7 +39,8 @@ public interface IMcpClient
         IReadOnlyList<ApprovedDestination> destinations,
         string remoteToolName,
         string argumentsJson,
-        CancellationToken ct);
+        CancellationToken ct,
+        IMcpElicitationHandler? elicitationHandler = null);
 }
 
 public sealed class McpHttpClient(
@@ -48,7 +49,8 @@ public sealed class McpHttpClient(
     IOptions<McpStdioOptions>? options = null,
     TimeProvider? time = null) : IMcpClient
 {
-    private const string ProtocolVersion = "2025-03-26";
+    private const string ProtocolVersion = "2025-06-18";
+    private static readonly TimeSpan HttpPhaseTimeout = TimeSpan.FromSeconds(50);
     private const int MaxPages = 5;
 
     private readonly McpStdioOptions _options = options?.Value ?? new McpStdioOptions();
@@ -76,7 +78,8 @@ public sealed class McpHttpClient(
             {
                 using var http = CreateClient(destinations);
                 var nextId = 1;
-                var sessionId = await InitializeAsync(http, endpoint, authKind, authHeaderName, secret, nextId++, innerCt);
+                var (sessionId, protocolVersion) = await InitializeAsync(
+                    http, endpoint, authKind, authHeaderName, secret, nextId++, advertiseElicitation: false, innerCt);
 
                 var specs = new List<McpToolSpec>();
                 var usedNames = new HashSet<string>(StringComparer.Ordinal);
@@ -86,8 +89,8 @@ public sealed class McpHttpClient(
                 {
                     var reqId = nextId++;
                     var p = cursor is null ? "{}" : JsonSerializer.Serialize(new { cursor });
-                    var rpc = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, sessionId,
-                        BuildRpcJson(reqId, "tools/list", p), expectResult: true, reqId, innerCt);
+                    var rpc = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, sessionId, protocolVersion,
+                        BuildRpcJson(reqId, "tools/list", p), expectResult: true, reqId, elicitationHandler: null, innerCt);
 
                     if (!rpc.Result.TryGetProperty("tools", out var toolsEl) || toolsEl.ValueKind != JsonValueKind.Array)
                         throw new McpClientException("The MCP server returned an invalid tools/list response.");
@@ -121,7 +124,8 @@ public sealed class McpHttpClient(
         IReadOnlyList<ApprovedDestination> destinations,
         string remoteToolName,
         string argumentsJson,
-        CancellationToken ct)
+        CancellationToken ct,
+        IMcpElicitationHandler? elicitationHandler = null)
     {
         if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
             throw new McpClientException(urlError!);
@@ -145,12 +149,14 @@ public sealed class McpHttpClient(
         try
         {
             using var http = CreateClient(destinations);
-            var sessionId = await RunWithTransientRetryAsync(
-                innerCt => InitializeAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, 1, innerCt),
+            var (sessionId, protocolVersion) = await RunWithTransientRetryAsync(
+                innerCt => InitializeAsync(
+                    http, endpoint, server.AuthKind, server.AuthHeaderName, secret, 1,
+                    advertiseElicitation: elicitationHandler is not null, innerCt),
                 ct);
 
-            var rpc = await PostJsonRpcAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, sessionId,
-                BuildRpcJson(2, "tools/call", paramsJson), expectResult: true, expectedId: 2, ct);
+            var rpc = await PostJsonRpcAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, sessionId, protocolVersion,
+                BuildRpcJson(2, "tools/call", paramsJson), expectResult: true, expectedId: 2, elicitationHandler, ct);
 
             _health.RecordSuccess(breakerKey, org, server.Slug);
             enteredBreaker = false;
@@ -203,46 +209,57 @@ public sealed class McpHttpClient(
     private HttpClient CreateClient(IReadOnlyList<ApprovedDestination> destinations) =>
         new(transport.Create(destinations), disposeHandler: true)
         {
-            Timeout = TimeSpan.FromSeconds(50),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
 
-    private static async Task<string?> InitializeAsync(
+    private async Task<(string? SessionId, string ProtocolVersion)> InitializeAsync(
         HttpClient http,
         Uri endpoint,
         McpAuthKind authKind,
         string? authHeaderName,
         string? secret,
         int id,
+        bool advertiseElicitation,
         CancellationToken ct)
     {
+        object capabilities = advertiseElicitation ? new { elicitation = new { } } : new { };
         var initParams = JsonSerializer.Serialize(new
         {
             protocolVersion = ProtocolVersion,
-            capabilities = new { },
+            capabilities,
             clientInfo = new { name = "meshstead", version = "1.0" },
         });
 
-        var init = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, null,
-            BuildRpcJson(id, "initialize", initParams), expectResult: true, expectedId: id, ct);
+        var init = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, null, ProtocolVersion,
+            BuildRpcJson(id, "initialize", initParams), expectResult: true, expectedId: id, elicitationHandler: null, ct);
 
-        await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, init.SessionId,
-            BuildNotificationJson("notifications/initialized"), expectResult: false, expectedId: null, ct);
+        var negotiatedProtocol = init.Result.ValueKind == JsonValueKind.Object
+            && init.Result.TryGetProperty("protocolVersion", out var pvEl)
+            && pvEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(pvEl.GetString())
+            ? pvEl.GetString()!
+            : ProtocolVersion;
 
-        return init.SessionId;
+        await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, init.SessionId, negotiatedProtocol,
+            BuildNotificationJson("notifications/initialized"), expectResult: false, expectedId: null, elicitationHandler: null, ct);
+
+        return (init.SessionId, negotiatedProtocol);
     }
 
     private sealed record RpcResponse(JsonElement Result, string? SessionId);
 
-    private static async Task<RpcResponse> PostJsonRpcAsync(
+    private async Task<RpcResponse> PostJsonRpcAsync(
         HttpClient http,
         Uri endpoint,
         McpAuthKind authKind,
         string? authHeaderName,
         string? secret,
         string? sessionId,
+        string protocolVersion,
         string jsonBody,
         bool expectResult,
         int? expectedId,
+        IMcpElicitationHandler? elicitationHandler,
         CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -251,7 +268,7 @@ public sealed class McpHttpClient(
         };
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        req.Headers.TryAddWithoutValidation("MCP-Protocol-Version", ProtocolVersion);
+        req.Headers.TryAddWithoutValidation("MCP-Protocol-Version", protocolVersion);
         if (!string.IsNullOrEmpty(sessionId))
             req.Headers.TryAddWithoutValidation("MCP-Session-Id", sessionId);
 
@@ -263,7 +280,9 @@ public sealed class McpHttpClient(
         HttpResponseMessage res;
         try
         {
-            res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var phaseCts = new CancellationTokenSource(HttpPhaseTimeout, _time);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, phaseCts.Token);
+            res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -304,11 +323,33 @@ public sealed class McpHttpClient(
             if (!expectResult)
                 return new RpcResponse(default, nextSessionId);
 
-            var payload = await ReadCappedStringAsync(res.Content, McpRules.MaxResponseBytes, ct);
             var mediaType = res.Content.Headers.ContentType?.MediaType ?? "";
-            var rpcDoc = string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase)
-                ? ParseSseJsonRpc(payload, expectedId)
-                : ParseDirectJsonRpc(payload);
+            JsonDocument rpcDoc;
+            if (string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+            {
+                rpcDoc = await ReadSseJsonRpcAsync(
+                    res.Content,
+                    expectedId,
+                    async serverRequest => await HandleServerRequestAsync(
+                        http, endpoint, authKind, authHeaderName, secret, nextSessionId, protocolVersion,
+                        serverRequest, elicitationHandler, ct),
+                    ct);
+            }
+            else
+            {
+                using var readCts = new CancellationTokenSource(HttpPhaseTimeout, _time);
+                using var linkedRead = CancellationTokenSource.CreateLinkedTokenSource(ct, readCts.Token);
+                string payload;
+                try
+                {
+                    payload = await ReadCappedStringAsync(res.Content, McpRules.MaxResponseBytes, linkedRead.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new McpTransientHttpException("The MCP server timed out.");
+                }
+                rpcDoc = ParseDirectJsonRpc(payload);
+            }
 
             using (rpcDoc)
             {
@@ -359,67 +400,195 @@ public sealed class McpHttpClient(
         }
     }
 
-    private static JsonDocument ParseSseJsonRpc(string sseText, int? expectedId)
+    private async Task HandleServerRequestAsync(
+        HttpClient http,
+        Uri endpoint,
+        McpAuthKind authKind,
+        string? authHeaderName,
+        string? secret,
+        string? sessionId,
+        string protocolVersion,
+        JsonElement requestRoot,
+        IMcpElicitationHandler? elicitationHandler,
+        CancellationToken ct)
     {
-        JsonDocument? fallback = null;
-        var dataLines = new List<string>();
+        if (!requestRoot.TryGetProperty("id", out var idEl) || idEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+            return;
+        var rawId = idEl.GetRawText();
+        var method = requestRoot.TryGetProperty("method", out var mEl) && mEl.ValueKind == JsonValueKind.String
+            ? mEl.GetString()
+            : null;
 
-        void FlushEvent(ref JsonDocument? matched)
+        string replyJson;
+        if (string.Equals(method, "elicitation/create", StringComparison.Ordinal) && elicitationHandler is not null)
         {
-            if (matched is not null || dataLines.Count == 0)
+            var hasParams = requestRoot.TryGetProperty("params", out var paramsEl);
+            string? err = null;
+            if (!hasParams || !McpElicitationSchemaValidator.TryParseRequest(paramsEl, out var message, out var schema, out err))
             {
-                dataLines.Clear();
-                return;
+                replyJson = BuildRpcErrorJson(rawId, -32602, err ?? "Invalid elicitation params.");
             }
+            else
+            {
+                var resolution = await elicitationHandler.RequestAsync(message, schema!, ct);
+                replyJson = BuildElicitationResultJson(rawId, resolution);
+            }
+        }
+        else
+        {
+            replyJson = BuildRpcErrorJson(rawId, -32601, "Method not found");
+        }
+
+        await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, sessionId, protocolVersion,
+            replyJson, expectResult: false, expectedId: null, elicitationHandler: null, ct);
+    }
+
+    private async Task<JsonDocument> ReadSseJsonRpcAsync(
+        HttpContent content,
+        int? expectedId,
+        Func<JsonElement, Task> onServerRequest,
+        CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = new byte[8192];
+        var decoder = Encoding.UTF8.GetDecoder();
+        var charBuf = new char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
+        var lineSb = new StringBuilder();
+        var dataLines = new List<string>();
+        JsonDocument? fallback = null;
+        var totalBytes = 0;
+
+        async Task<JsonDocument?> ProcessEventBlockAsync()
+        {
+            if (dataLines.Count == 0) return null;
             var raw = string.Join("\n", dataLines).Trim();
             dataLines.Clear();
-            if (string.IsNullOrEmpty(raw) || raw == "[DONE]") return;
+            if (string.IsNullOrEmpty(raw) || raw == "[DONE]") return null;
+
+            JsonDocument doc;
             try
             {
-                var doc = JsonDocument.Parse(raw);
-                var root = doc.RootElement;
-                if (expectedId is { } id && root.TryGetProperty("id", out var idProp)
-                    && idProp.ValueKind == JsonValueKind.Number && idProp.TryGetInt32(out var got) && got == id)
-                {
-                    matched = doc;
-                    return;
-                }
-                if (root.TryGetProperty("result", out _) || root.TryGetProperty("error", out _))
-                {
-                    fallback?.Dispose();
-                    fallback = doc;
-                    return;
-                }
-                doc.Dispose();
+                doc = JsonDocument.Parse(raw);
             }
-            catch (JsonException) { }
+            catch (JsonException)
+            {
+                return null;
+            }
+
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("method", out _) && root.TryGetProperty("id", out _))
+            {
+                using (doc)
+                {
+                    await onServerRequest(root);
+                }
+                return null;
+            }
+
+            if (expectedId is { } id && root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("id", out var idProp)
+                && idProp.ValueKind == JsonValueKind.Number
+                && idProp.TryGetInt32(out var got) && got == id)
+            {
+                return doc;
+            }
+
+            if (root.ValueKind == JsonValueKind.Object
+                && (root.TryGetProperty("result", out _) || root.TryGetProperty("error", out _)))
+            {
+                fallback?.Dispose();
+                fallback = doc;
+                return null;
+            }
+
+            doc.Dispose();
+            return null;
         }
 
-        JsonDocument? matched = null;
-        foreach (var line in sseText.Split('\n'))
+        while (true)
         {
-            var clean = line.TrimEnd('\r');
-            if (clean.Length == 0)
+            int read;
+            try
             {
-                FlushEvent(ref matched);
-                if (matched is not null)
-                {
-                    fallback?.Dispose();
-                    return matched;
-                }
-                continue;
+                using var readCts = new CancellationTokenSource(HttpPhaseTimeout, _time);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, readCts.Token);
+                read = await stream.ReadAsync(buffer, linked.Token);
             }
-            if (clean.StartsWith("data:", StringComparison.Ordinal))
-                dataLines.Add(clean[5..].TrimStart());
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                fallback?.Dispose();
+                throw new McpTransientHttpException("The MCP server SSE stream timed out.");
+            }
+
+            if (read == 0)
+                break;
+
+            totalBytes += read;
+            if (totalBytes > McpRules.MaxResponseBytes)
+            {
+                fallback?.Dispose();
+                throw new McpClientException($"The MCP server response exceeded {McpRules.MaxResponseBytes:N0} bytes.");
+            }
+
+            var chars = decoder.GetChars(buffer, 0, read, charBuf, 0, flush: false);
+            for (var i = 0; i < chars; i++)
+            {
+                var ch = charBuf[i];
+                if (ch == '\n')
+                {
+                    var line = lineSb.ToString().TrimEnd('\r');
+                    lineSb.Clear();
+                    if (line.Length == 0)
+                    {
+                        if (await ProcessEventBlockAsync() is { } matched)
+                        {
+                            fallback?.Dispose();
+                            return matched;
+                        }
+                    }
+                    else if (line.StartsWith("data:", StringComparison.Ordinal))
+                    {
+                        dataLines.Add(line[5..].TrimStart());
+                    }
+                }
+                else
+                {
+                    lineSb.Append(ch);
+                }
+            }
         }
-        FlushEvent(ref matched);
-        if (matched is not null)
+
+        if (lineSb.Length > 0)
+        {
+            var tail = lineSb.ToString().TrimEnd('\r');
+            if (tail.StartsWith("data:", StringComparison.Ordinal))
+                dataLines.Add(tail[5..].TrimStart());
+        }
+        if (await ProcessEventBlockAsync() is { } finalMatch)
         {
             fallback?.Dispose();
-            return matched;
+            return finalMatch;
         }
         if (fallback is not null) return fallback;
         throw new McpClientException("The MCP server SSE stream contained no JSON-RPC response.");
+    }
+
+    private static string BuildRpcErrorJson(string rawId, int code, string message) =>
+        $$"""{"jsonrpc":"2.0","id":{{rawId}},"error":{"code":{{code}},"message":{{JsonSerializer.Serialize(message)}} } }""";
+
+    private static string BuildElicitationResultJson(string rawId, McpElicitationResolution resolution)
+    {
+        var actionStr = resolution.Action switch
+        {
+            McpElicitationAction.Accept => "accept",
+            McpElicitationAction.Decline => "decline",
+            _ => "cancel",
+        };
+        if (resolution.Action == McpElicitationAction.Accept && resolution.Content is not null)
+        {
+            return $$"""{"jsonrpc":"2.0","id":{{rawId}},"result":{"action":"accept","content":{{JsonSerializer.Serialize(resolution.Content)}} } }""";
+        }
+        return $$"""{"jsonrpc":"2.0","id":{{rawId}},"result":{"action":{{JsonSerializer.Serialize(actionStr)}} } }""";
     }
 
     private static string BuildRpcJson(int id, string method, string paramsRawJson) =>

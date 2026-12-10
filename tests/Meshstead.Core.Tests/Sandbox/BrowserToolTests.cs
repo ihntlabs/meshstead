@@ -161,7 +161,7 @@ public class BrowserToolTests
 
         public Task<McpCallResult> CallToolAsync(OrgId org, RoomId? room, McpServer server, IReadOnlyDictionary<string, string> env,
             string remoteToolName, string argumentsJson, CancellationToken ct, IReadOnlyDictionary<string, string>? plainEnv = null,
-            string? workspaceKeyOverride = null)
+            string? workspaceKeyOverride = null, IMcpElicitationHandler? elicitationHandler = null)
         {
             LastServer = server;
             LastRemoteTool = remoteToolName;

@@ -25,6 +25,7 @@ import Composer from './Composer.vue'
 import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
+import McpElicitationCard from './McpElicitationCard.vue'
 import MessageView from './MessageView.vue'
 import RememberedLines from './RememberedLines.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
@@ -598,6 +599,13 @@ watch(
                 :error="chat.vaultError(row.item.vaultRequest.id)"
                 @submit="onVaultSubmit(row.item.vaultRequest.id, $event)"
                 @cancel="chat.cancelVaultRequest(row.item.vaultRequest.id)"
+              />
+              <McpElicitationCard
+                v-else-if="row.item.kind === 'mcpElicitation'"
+                :elicitation="row.item.elicitation"
+                :busy="chat.isMcpElicitationPending(row.item.elicitation.id)"
+                :error="chat.mcpElicitationError(row.item.elicitation.id)"
+                @respond="chat.respondMcpElicitation(row.item.elicitation.id, $event)"
               />
               <TurnFiles
                 v-else-if="row.item.kind === 'files'"

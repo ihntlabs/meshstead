@@ -400,6 +400,11 @@ public static partial class McpRules
         ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker)
         && ctx.InitiatedBy is [var only] && (only == Initiators.Person(ctx.Speaker) || only.Kind == InitiatorKind.Job);
 
+    public static bool IsInteractiveTurn(TurnContext ctx) =>
+        ctx.Speaker != default
+        && ctx.Thread != default
+        && !ctx.InitiatedBy.Any(i => i.Kind is InitiatorKind.Job or InitiatorKind.BoardCard or InitiatorKind.Subagent);
+
     /// <summary>
     /// Formats a deterministic Meshstead tool name (<c>mcp_{slug}_{sanitized}</c>, matching <c>^[a-z][a-z0-9_]{1,63}\z</c>)
     /// while resolving collisions in <paramref name="used"/>.

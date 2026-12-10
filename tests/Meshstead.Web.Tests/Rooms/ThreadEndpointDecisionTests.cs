@@ -211,7 +211,7 @@ public class ThreadEndpointDecisionTests
             _ => SharedRoom(owner, asker.Id),
         };
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, room), caller, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, room), caller, null!, null!, new FixedClock(), CancellationToken.None);
 
         if (status == 202)
         {
@@ -259,7 +259,7 @@ public class ThreadEndpointDecisionTests
         var asker = MemberOf(Owner());
         var asked = Deletion(asker, null, requestedAt, resentAt);
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), asker, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), asker, null!, null!, new FixedClock(), CancellationToken.None);
 
         answer.ShouldBeOfType<Accepted<ThreadDeletionView>>().Value.ShouldBe(new ThreadDeletionView(asked.Id, requestedAt, null), when);
         if (sendsTheEraseAgain)
