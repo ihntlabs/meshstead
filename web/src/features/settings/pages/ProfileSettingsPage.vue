@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { KeyRound, ShieldCheck } from '@lucide/vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { getMyOidcStatus, startOidcReverify } from '@/features/auth/oidcApi'
+import { passkeyErrorMessage, problemMessage } from '@/features/auth/messages'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
 import { getMyEmail, getMyProfile, updateMyEmail, updateMyProfile, type UnitPreference } from '../profileApi'
+import { getMySignIn, reverifyPasskey, reverifyPassword } from '../signInApi'
 
 const FALLBACK_TIME_ZONES = [
   'UTC',
@@ -175,6 +181,77 @@ watch(
   { immediate: true },
 )
 
+const reverifyOpen = shallowRef(false)
+const reverifyBusy = shallowRef<'passkey' | 'password' | 'oidc' | null>(null)
+const reverifyError = shallowRef('')
+const reverifyPasswordText = shallowRef('')
+
+const signInQuery = useQuery({
+  queryKey: keys.signIn.mine(),
+  queryFn: getMySignIn,
+  enabled: reverifyOpen,
+})
+
+const oidcQuery = useQuery({
+  queryKey: keys.signIn.oidc(),
+  queryFn: getMyOidcStatus,
+  enabled: reverifyOpen,
+})
+
+const canReverifyPasskey = computed(() => Boolean(signInQuery.data.value?.passkey && !signInQuery.data.value?.ssoOnly))
+const canReverifyPassword = computed(() => Boolean(signInQuery.data.value?.password && !signInQuery.data.value?.ssoOnly))
+const canReverifyOidc = computed(() => Boolean(oidcQuery.data.value?.linked && oidcQuery.data.value?.providerEnabled))
+
+async function completeReverify() {
+  reverifyOpen.value = false
+  reverifyPasswordText.value = ''
+  reverifyError.value = ''
+  await queryClient.invalidateQueries({ queryKey: keys.signIn.mine() })
+  saveEmail.mutate()
+}
+
+async function doReverifyPasskey() {
+  if (reverifyBusy.value) return
+  reverifyBusy.value = 'passkey'
+  reverifyError.value = ''
+  try {
+    await reverifyPasskey()
+    await completeReverify()
+  } catch (e) {
+    reverifyError.value = passkeyErrorMessage(e, 'use')
+  } finally {
+    reverifyBusy.value = null
+  }
+}
+
+async function doReverifyPassword() {
+  if (reverifyBusy.value) return
+  reverifyBusy.value = 'password'
+  reverifyError.value = ''
+  try {
+    await reverifyPassword(reverifyPasswordText.value)
+    await completeReverify()
+  } catch (e) {
+    reverifyError.value = problemMessage(e)
+  } finally {
+    reverifyPasswordText.value = ''
+    reverifyBusy.value = null
+  }
+}
+
+async function doReverifyOidc() {
+  if (reverifyBusy.value) return
+  reverifyBusy.value = 'oidc'
+  reverifyError.value = ''
+  try {
+    const { authorizeUrl } = await startOidcReverify('/settings/account?tab=profile')
+    window.location.assign(authorizeUrl)
+  } catch (e) {
+    reverifyError.value = problemMessage(e)
+    reverifyBusy.value = null
+  }
+}
+
 const saveEmail = useMutation({
   mutationFn: () => updateMyEmail(emailInput.value.trim() || null),
   onMutate: () => {
@@ -191,9 +268,9 @@ const saveEmail = useMutation({
   },
   onError: (e) => {
     if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
-      emailRefusal.value = e.message
-        ? `${e.message} Changing your email requires a recent sign-in.`
-        : 'Changing your email requires a recent sign-in. Sign out and sign back in, then try again.'
+      reverifyError.value = ''
+      reverifyPasswordText.value = ''
+      reverifyOpen.value = true
     } else if (e instanceof ApiError && (e.status === 400 || e.status === 409)) {
       emailRefusal.value = e.message
     } else {
@@ -378,5 +455,92 @@ function submitEmail() {
         </form>
       </CardContent>
     </Card>
+
+    <Dialog v-model:open="reverifyOpen">
+      <DialogContent data-email-reverify-dialog class="max-w-[calc(100vw-2rem)] sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="flex items-center gap-2">
+            <ShieldCheck class="size-5 text-primary" aria-hidden="true" />
+            Verify your identity
+          </DialogTitle>
+          <DialogDescription>
+            Confirm your identity to save your email address.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div v-if="signInQuery.isPending.value" class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+          <Spinner />
+          Loading sign-in methods…
+        </div>
+
+        <div v-else class="flex flex-col gap-4">
+          <div v-if="canReverifyPasskey || canReverifyOidc" class="flex flex-wrap gap-2">
+            <Button
+              v-if="canReverifyPasskey"
+              type="button"
+              variant="outline"
+              class="min-h-11 sm:min-h-9"
+              data-email-reverify-passkey
+              :disabled="reverifyBusy !== null"
+              @click="doReverifyPasskey"
+            >
+              <Spinner v-if="reverifyBusy === 'passkey'" data-icon="inline-start" />
+              <KeyRound v-else data-icon="inline-start" aria-hidden="true" />
+              Verify with passkey
+            </Button>
+            <Button
+              v-if="canReverifyOidc"
+              type="button"
+              variant="outline"
+              class="min-h-11 sm:min-h-9"
+              data-email-reverify-oidc
+              :disabled="reverifyBusy !== null"
+              @click="doReverifyOidc"
+            >
+              <Spinner v-if="reverifyBusy === 'oidc'" data-icon="inline-start" />
+              Verify with {{ oidcQuery.data.value?.providerDisplayName ?? 'single sign-on' }}
+            </Button>
+          </div>
+
+          <form
+            v-if="canReverifyPassword"
+            data-email-reverify-password-form
+            class="flex flex-col gap-3"
+            @submit.prevent="doReverifyPassword"
+          >
+            <Field>
+              <FieldLabel for="email-reverify-password">Current password</FieldLabel>
+              <Input
+                id="email-reverify-password"
+                v-model="reverifyPasswordText"
+                type="password"
+                autocomplete="current-password"
+                required
+              />
+            </Field>
+            <div class="flex flex-wrap gap-2">
+              <Button type="submit" class="min-h-11 sm:min-h-9" :disabled="reverifyBusy !== null">
+                <Spinner v-if="reverifyBusy === 'password'" data-icon="inline-start" />
+                Verify and save email
+              </Button>
+              <Button type="button" variant="ghost" class="min-h-11 sm:min-h-9" :disabled="reverifyBusy !== null" @click="reverifyOpen = false">
+                Cancel
+              </Button>
+            </div>
+          </form>
+
+          <p
+            v-if="!canReverifyPasskey && !canReverifyPassword && !canReverifyOidc"
+            class="text-sm text-muted-foreground"
+          >
+            No interactive verification method is available here. Sign out and sign back in, then try saving your email again.
+          </p>
+
+          <p v-if="reverifyError" data-email-reverify-error role="alert" class="text-sm font-semibold text-destructive">
+            {{ reverifyError }}
+          </p>
+        </div>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>

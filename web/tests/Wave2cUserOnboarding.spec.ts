@@ -173,12 +173,12 @@ describe('Wave 2C User & Onboarding UI', () => {
       expect(toast.success).toHaveBeenCalledWith('Email saved.')
     })
 
-    it('notes recent sign-in requirement when PUT /api/me/email returns 401', async () => {
+    it('prompts for re-verification when PUT /api/me/email returns 401 and retries automatically', async () => {
       setActivePinia(createPinia())
       const session = useSession()
       session.me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Home' }
 
-      stubApi({
+      const table: Record<string, { status: number; body?: unknown }> = {
         'GET /api/me/profile': {
           status: 200,
           body: { displayName: 'Jeff', timeZone: 'UTC', location: null, units: 'Auto', about: null },
@@ -187,13 +187,21 @@ describe('Wave 2C User & Onboarding UI', () => {
           status: 200,
           body: { email: 'old@example.com', systemEmailConfigured: true },
         },
-        'PUT /api/me/email': {
-          status: 401,
-          body: { detail: 'Recent sign-in required.' },
+        'GET /api/me/sign-in': {
+          status: 200,
+          body: { name: 'jeff', passkey: true, password: true, ssoOnly: false, recentSignIn: false },
         },
-      })
+        'GET /api/me/oidc': {
+          status: 200,
+          body: { linked: false, providerEnabled: false, providerDisplayName: null },
+        },
+        'POST /api/me/reverify/password': { status: 204 },
+        'PUT /api/me/email': { status: 403, body: { title: 'Verify your identity again before making this change.' } },
+      }
+      const { fetchMock } = stubApi(table)
 
       const wrapper = mount(ProfileSettingsPage, {
+        attachTo: document.body,
         global: { plugins: [queryPlugin(testQueryClient())] },
       })
       await flush()
@@ -201,10 +209,23 @@ describe('Wave 2C User & Onboarding UI', () => {
 
       await wrapper.get('#profile-email').setValue('new@example.com')
       await wrapper.get('[data-email-form]').trigger('submit')
-      await flush()
-      await flush()
+      for (let i = 0; i < 4; i++) await flush()
 
-      expect(wrapper.get('[data-email-error]').text()).toContain('recent sign-in')
+      const dialog = document.body.querySelector('[data-email-reverify-dialog]')
+      expect(dialog).not.toBeNull()
+
+      table['PUT /api/me/email'] = { status: 200, body: { email: 'new@example.com', systemEmailConfigured: true } }
+      const pwInput = document.body.querySelector('#email-reverify-password') as HTMLInputElement
+      pwInput.value = 'my-current-password'
+      pwInput.dispatchEvent(new Event('input'))
+      const pwForm = document.body.querySelector('[data-email-reverify-password-form]') as HTMLFormElement
+      pwForm.dispatchEvent(new Event('submit', { cancelable: true }))
+      for (let i = 0; i < 5; i++) await flush()
+
+      const emailPuts = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/api/me/email') && init?.method === 'PUT')
+      expect(emailPuts.length).toBe(2)
+      expect(document.body.querySelector('[data-email-reverify-dialog]')).toBeNull()
+      wrapper.unmount()
     })
   })
 

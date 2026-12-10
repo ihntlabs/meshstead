@@ -76,6 +76,8 @@ describe('SystemEmailTab', () => {
       fromName: 'Meshstead',
     })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.profile.email() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.profile.emailDigest() })
   })
 
   it('sends_test_email_and_displays_success_and_error_feedback', async () => {
