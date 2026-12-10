@@ -1,38 +1,82 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Meshstead.Core.SystemMail;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record InviteIssued(Guid PersonId, string InviteCode);
+public sealed record ReissueInviteRequest(bool SendEmail = false);
+
+public sealed record InviteIssued(Guid PersonId, string InviteCode, bool EmailSent = false);
+
+public sealed record ReissueInviteTarget(Person? Person, SystemEmailSetting? SystemEmail, Organization? Org);
 
 public static class ReissueInviteEndpoint
 {
+    public static async Task<ReissueInviteTarget> LoadAsync(Guid id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    {
+        var batch = session.CreateBatchQuery();
+        var personTask = batch.Load<Person>(id);
+        var emailTask = batch.Load<SystemEmailSetting>(caller.OrgId);
+        var orgTask = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+
+        var person = await personTask;
+        if (person is null || person.OrgId != caller.OrgId)
+            return new ReissueInviteTarget(null, null, null);
+
+        return new ReissueInviteTarget(person, await emailTask, await orgTask);
+    }
+
     /// <summary>
     /// Refuses with the fixed 404 (<see cref="Refusals.NotFound"/>) for a person who does not exist or belongs to another org (not
     /// told apart).
     /// </summary>
-    public static async Task<ProblemDetails> ValidateAsync(Guid id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
-    {
-        var person = await session.LoadAsync<Person>(id, ct);
-        return person is not null && person.OrgId == caller.OrgId ? WolverineContinue.NoProblems : Refusals.NotFound();
-    }
+    public static ProblemDetails Validate([NotBody] ReissueInviteTarget target) =>
+        target.Person is not null ? WolverineContinue.NoProblems : Refusals.NotFound();
 
     /// <summary>
     /// Issues a fresh invite and withdraws any unused ones in the endpoint's one commit, so a lost link stops working.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/people/{id}/invite")]
-    public static (InviteIssued, IMartenOp, Insert<Invite>) Post(Guid id, TimeProvider clock)
+    public static (InviteIssued, IMartenOp, Insert<Invite>, OutgoingMessages) Post(
+        Guid id,
+        ReissueInviteRequest? cmd,
+        [NotBody] Person caller,
+        [NotBody] ReissueInviteTarget target,
+        PublicUrl publicUrl,
+        TimeProvider clock)
     {
         var invite = Invite.Issue(id, clock.GetUtcNow());
-        return (new InviteIssued(id, invite.Id),
+        var outgoing = new OutgoingMessages();
+        var emailSent = false;
+        if (cmd?.SendEmail == true
+            && target.Person is { } person
+            && Person.IsValidEmail(person.Email)
+            && target.SystemEmail is { Enabled: true })
+        {
+            var orgName = target.Org?.Name ?? "Meshstead";
+            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
+            outgoing.Add(new SendSystemEmail(
+                caller.OrgId,
+                person.Email!.Trim(),
+                $"Your {orgName} invite link",
+                $"{caller.DisplayName} sent you a new invite to {orgName} on Meshstead.\n\nAccept your invite here:\n{link}\n\nThis link expires in 72 hours.",
+                "invite"));
+            emailSent = true;
+        }
+
+        return (new InviteIssued(id, invite.Id, emailSent),
             MartenOps.DeleteWhere<Invite>(i => i.PersonId == id && i.UsedAt == null),
-            Storage.Insert(invite));
+            Storage.Insert(invite),
+            outgoing);
     }
 }

@@ -1,12 +1,14 @@
 using Marten;
 using Meshstead.Auth;
 using Meshstead.Identity;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -54,7 +56,7 @@ public static class RemovePasswordEndpoint
     // Idiom deviation: 409/500 is decided by Identity's UpdateAsync write.
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverineDelete("/api/me/password")]
-    public static async Task<IResult> Delete(
+    public static async Task<(IResult, OutgoingMessages)> Delete(
         [NotBody] Person caller,
         [NotBody] MeshsteadUser login,
         UserManager<MeshsteadUser> users,
@@ -78,17 +80,18 @@ public static class RemovePasswordEndpoint
         }
         catch (DbUpdateConcurrencyException)
         {
-            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle);
+            return (Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle), []);
         }
 
         if (!result.Succeeded)
         {
-            return SignIns.IsConcurrencyFailure(result)
+            var err = SignIns.IsConcurrencyFailure(result)
                 ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.ConcurrencyConflictTitle)
                 : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: "Could not remove the password.");
+            return (err, []);
         }
 
         await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock, keepTime: true, ct: ct);
-        return Results.NoContent();
+        return (Results.NoContent(), [new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.PasswordRemoved)]);
     }
 }

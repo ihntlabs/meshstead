@@ -1,6 +1,8 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Meshstead.Core.SystemMail;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
@@ -15,18 +17,25 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 /// <summary>The body of <c>POST /api/people</c>. <see cref="Role"/> is nullable so a body without one binds as none, not as the enum's zero (Admin).</summary>
-public sealed record CreatePerson(string DisplayName, OrgRole? Role);
+public sealed record CreatePerson(string DisplayName, OrgRole? Role, string? Email = null);
 
-public sealed record PersonCreated(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
+public sealed record PersonCreated(Guid PersonId, string InviteCode, bool EmailSent = false) : CreationResponse("/api/people/" + PersonId);
 
-public sealed record OpenOrgRooms(IReadOnlyList<Room> Rooms);
+public sealed record OpenOrgRooms(IReadOnlyList<Room> Rooms, SystemEmailSetting? SystemEmail, Organization? Org);
 
 public static class CreatePersonEndpoint
 {
-    public static async Task<OpenOrgRooms> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        new(await session.Query<Room>()
+    public static async Task<OpenOrgRooms> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    {
+        var batch = session.CreateBatchQuery();
+        var roomsTask = batch.Query<Room>()
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.OpenToOrg && r.DeletingAt == null)
-            .ToListAsync(ct));
+            .ToList();
+        var emailTask = batch.Load<SystemEmailSetting>(caller.OrgId);
+        var orgTask = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+        return new(await roomsTask, await emailTask, await orgTask);
+    }
 
     public static ProblemDetails Validate(CreatePerson cmd)
     {
@@ -36,6 +45,8 @@ public static class CreatePersonEndpoint
         // the reserved 2) is unknown. A name that is not a role does not bind: Wolverine answers its 400 for an unreadable body.
         if (cmd.Role is not (OrgRole.Admin or OrgRole.Member))
             return new ProblemDetails { Status = 400, Title = "Unknown role." };
+        if (!string.IsNullOrWhiteSpace(cmd.Email) && !Person.IsValidEmail(cmd.Email))
+            return Refusals.BadRequest("Please enter a valid email address.");
         return WolverineContinue.NoProblems;
     }
 
@@ -47,15 +58,17 @@ public static class CreatePersonEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/people")]
     public static (PersonCreated, Insert<Person>, Insert<Invite>, IEnumerable<IMartenOp>, OutgoingMessages) Post(
-        CreatePerson cmd, [NotBody] Person caller, [NotBody] OpenOrgRooms openRooms, TimeProvider clock)
+        CreatePerson cmd, [NotBody] Person caller, [NotBody] OpenOrgRooms openRooms, PublicUrl publicUrl, TimeProvider clock)
     {
         var now = clock.GetUtcNow();
+        var email = string.IsNullOrWhiteSpace(cmd.Email) ? null : cmd.Email.Trim();
         var person = new Person
         {
             Id = Guid.NewGuid(),
             OrgId = caller.OrgId,
             DisplayName = cmd.DisplayName.Trim(),
             Role = cmd.Role!.Value, // Validate refused a missing role; .Value throws rather than default to Admin.
+            Email = email,
             CreatedAt = now,
         };
         var invite = Invite.Issue(person.Id, now);
@@ -80,6 +93,20 @@ public static class CreatePersonEndpoint
             cascade.Add(LifecycleNotice.RoomChanged(room, before));
         }
 
-        return (new PersonCreated(person.Id, invite.Id), Storage.Insert(person), Storage.Insert(invite), ops, cascade);
+        var emailSent = false;
+        if (email is not null && openRooms.SystemEmail is { Enabled: true })
+        {
+            var orgName = openRooms.Org?.Name ?? "Meshstead";
+            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
+            cascade.Add(new SendSystemEmail(
+                caller.OrgId,
+                email,
+                $"You're invited to {orgName} on Meshstead",
+                $"{caller.DisplayName} invited you to join {orgName} on Meshstead.\n\nAccept your invite here:\n{link}\n\nThis link expires in 72 hours.",
+                "invite"));
+            emailSent = true;
+        }
+
+        return (new PersonCreated(person.Id, invite.Id, emailSent), Storage.Insert(person), Storage.Insert(invite), ops, cascade);
     }
 }

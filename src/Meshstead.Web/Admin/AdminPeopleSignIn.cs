@@ -12,7 +12,7 @@ namespace Meshstead.Web.Admin;
 /// How one person signs in, as an admin sees it: the sign-in name they chose (null while they have none, or no login at all) and whether
 /// they have a passkey and a password. Never the hash, never a passkey's bytes.
 /// </summary>
-public sealed record PersonSignIn(Guid PersonId, string? Name, bool Passkey, bool Password);
+public sealed record PersonSignIn(Guid PersonId, string? Name, bool Passkey, bool Password, string? Email = null);
 
 public static class AdminPeopleSignInEndpoint
 {
@@ -45,9 +45,9 @@ public static class AdminPeopleSignInEndpoint
         return people.Select(p =>
         {
             if (!logins.TryGetValue(p.Id, out var login))
-                return new PersonSignIn(p.Id, null, false, false);
+                return new PersonSignIn(p.Id, null, false, false, p.Email);
             var name = SignInRules.HasChosenName(login.UserName, login.PersonId) ? login.UserName : null;
-            return new PersonSignIn(p.Id, name, withPasskey.Contains(p.Id), login.HasPassword);
+            return new PersonSignIn(p.Id, name, withPasskey.Contains(p.Id), login.HasPassword, p.Email);
         }).ToList();
     }
 }

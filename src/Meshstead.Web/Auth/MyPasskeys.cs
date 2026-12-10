@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Auth;
 using Meshstead.Identity;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -208,6 +210,11 @@ public static class AddMyPasskeyEndpoint
         var summary = PasskeyMapping.ToSummary(passkey);
         return Results.Created($"/api/me/passkeys/{summary.Id}", summary);
     }
+
+    public static OutgoingMessages After(IResult result, [NotBody] Person caller) =>
+        result is Created<PasskeySummary>
+            ? [new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.PasskeyAdded)]
+            : [];
 }
 
 public static class RenameMyPasskeyEndpoint
@@ -334,4 +341,9 @@ public static class DeleteMyPasskeyEndpoint
         await SignIns.SignInAgainAfterCredentialChangeAsync(context, store, signIn, connections, login, caller.OrgId, clock, keepTime: true, ct: ct);
         return Results.NoContent();
     }
+
+    public static OutgoingMessages After(IResult result, [NotBody] Person caller) =>
+        result is NoContent
+            ? [new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.PasskeyRemoved)]
+            : [];
 }
