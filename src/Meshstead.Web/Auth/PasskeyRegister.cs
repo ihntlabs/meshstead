@@ -12,7 +12,7 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
 
-public sealed record CompletePasskeyRegistration(string InviteCode, JsonElement Credential, string? TimeZone = null);
+public sealed record CompletePasskeyRegistration(string InviteCode, JsonElement Credential, string? TimeZone = null, string? Email = null);
 
 public static class PasskeyRegisterEndpoint
 {
@@ -39,6 +39,17 @@ public static class PasskeyRegisterEndpoint
             var gate = await LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
             if (!ReferenceEquals(gate, WolverineContinue.NoProblems))
                 return (gate, null);
+
+            if (string.IsNullOrWhiteSpace(invite.Person.Email) && !string.IsNullOrWhiteSpace(cmd.Email))
+            {
+                if (!Person.IsValidEmail(cmd.Email))
+                    return (Refusals.BadRequest("Please enter a valid email address."), null);
+                var trimmedEmail = cmd.Email.Trim();
+                var taken = await session.Query<Person>()
+                    .AnyAsync(p => p.OrgId == invite.Person.OrgId && p.Id != invite.Person.Id && p.Email != null && p.Email.Equals(trimmedEmail, StringComparison.OrdinalIgnoreCase), ct);
+                if (taken)
+                    return (Refusals.Conflict("That email address is already in use by another member."), null);
+            }
         }
 
         var attestation = await signIn.PerformPasskeyAttestationAsync(cmd.Credential.GetRawText());
@@ -110,6 +121,8 @@ public static class PasskeyRegisterEndpoint
 
         if (Person.IsValidTimeZone(cmd.TimeZone))
             person.TimeZone = cmd.TimeZone!;
+        if (!invite.Invite.IsRecovery && string.IsNullOrWhiteSpace(person.Email) && !string.IsNullOrWhiteSpace(cmd.Email))
+            person.Email = cmd.Email.Trim();
         person.HasLogin = true;
         session.Store(person);
         await session.SaveChangesAsync(ct);

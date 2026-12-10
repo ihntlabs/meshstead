@@ -7,7 +7,7 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Setup;
 
-public sealed record SetupOrg(string Token, string OrgName, string AdminDisplayName, string? TimeZone = null);
+public sealed record SetupOrg(string Token, string OrgName, string AdminDisplayName, string? TimeZone = null, string? Email = null);
 
 public sealed record SetupCompleted(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
@@ -30,6 +30,8 @@ public static class SetupEndpoint
             return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = BadTokenTitle };
         if (Names.Invalid(cmd.OrgName) || Names.Invalid(cmd.AdminDisplayName))
             return Refusals.BadRequest(NamesTitle);
+        if (!string.IsNullOrWhiteSpace(cmd.Email) && !Person.IsValidEmail(cmd.Email))
+            return Refusals.BadRequest("Please enter a valid email address.");
         return WolverineContinue.NoProblems;
     }
 
@@ -53,6 +55,8 @@ public static class SetupEndpoint
         };
         if (Person.IsValidTimeZone(cmd.TimeZone))
             admin.TimeZone = cmd.TimeZone!;
+        if (!string.IsNullOrWhiteSpace(cmd.Email))
+            admin.Email = cmd.Email.Trim();
         var invite = Invite.Issue(admin.Id, clock.GetUtcNow());
         token.Consume();
 

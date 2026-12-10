@@ -23,7 +23,8 @@ public sealed record InviteInfo(
     string Suggested,
     string? Name = null,
     bool SsoOnly = false,
-    bool IsRecovery = false);
+    bool IsRecovery = false,
+    bool HasEmail = false);
 
 public static class InviteInfoEndpoint
 {
@@ -41,12 +42,13 @@ public static class InviteInfoEndpoint
         var config = await session.LoadAsync<OidcProviderConfig>(person.OrgId, ct);
         var ssoOnly = config?.IsEffectiveSsoOnly == true;
         var isRecovery = invite.Invite.IsRecovery;
+        var hasEmail = !string.IsNullOrWhiteSpace(person.Email);
 
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null && SignInRules.HasChosenName(login))
-            return new InviteInfo(person.DisplayName, true, "", login.UserName, ssoOnly, isRecovery);
+            return new InviteInfo(person.DisplayName, true, "", login.UserName, ssoOnly, isRecovery, hasEmail);
 
         var suggested = SignInRules.Suggest(person.DisplayName);
-        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "", SsoOnly: ssoOnly, IsRecovery: isRecovery);
+        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "", SsoOnly: ssoOnly, IsRecovery: isRecovery, HasEmail: hasEmail);
     }
 }

@@ -20,6 +20,7 @@ const emit = defineEmits<{ done: []; loaded: [info: InviteInfo] }>()
 const invite = ref<InviteInfo | null>(null)
 const isReset = computed(() => Boolean(invite.value?.isRecovery || invite.value?.hasName))
 const name = ref('')
+const email = ref('')
 const password = ref('')
 const busy = ref<'passkey' | 'password' | null>(null)
 const error = ref('')
@@ -70,13 +71,13 @@ function detectTimeZone(): string | undefined {
   }
 }
 
-const withPasskey = () => run('passkey', () => registerPasskey(props.inviteCode, detectTimeZone()), (e) => passkeyErrorMessage(e, 'create'))
+const withPasskey = () => run('passkey', () => registerPasskey(props.inviteCode, detectTimeZone(), !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null), (e) => passkeyErrorMessage(e, 'create'))
 
 const withPassword = () =>
   run(
     'password',
     // A person who already has a name sends none; the server keeps theirs.
-    () => registerPassword(props.inviteCode, invite.value?.hasName ? null : name.value.trim(), password.value, detectTimeZone()),
+    () => registerPassword(props.inviteCode, invite.value?.hasName ? null : name.value.trim(), password.value, detectTimeZone(), !isReset.value && !invite.value?.hasEmail ? email.value.trim() || null : null),
     (e) => (e instanceof ApiError && e.status === 403 ? INVITE_INVALID : problemMessage(e)),
   )
 </script>
@@ -105,6 +106,12 @@ const withPassword = () =>
             Your existing account and data stay intact. Add a new passkey or password to regain access and sign out older sessions.
           </AlertDescription>
         </Alert>
+
+        <Field v-if="!isReset && !invite.hasEmail">
+          <FieldLabel for="invite-email">Email (optional)</FieldLabel>
+          <Input id="invite-email" v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" />
+          <FieldDescription>Optional. Used for account recovery and security alerts.</FieldDescription>
+        </Field>
 
         <div class="flex flex-col gap-2">
           <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">

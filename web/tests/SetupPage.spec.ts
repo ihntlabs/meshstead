@@ -94,8 +94,14 @@ describe('SetupPage', () => {
 
     await wrapper.get('#org').setValue('The Johnsons')
     await wrapper.get('#name').setValue('Jeff')
+    await wrapper.get('#setup-email').setValue('jeff@example.com')
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 3; i++) await flush()
+
+    const setupPost = fetchMock.mock.calls.find(([input]) => String(input).includes('/api/setup') && !String(input).includes('/status'))
+    expect(JSON.parse(setupPost![1]!.body as string)).toEqual(
+      expect.objectContaining({ orgName: 'The Johnsons', adminDisplayName: 'Jeff', email: 'jeff@example.com' }),
+    )
 
     // The chooser, for the invite setup issued: a passkey or a name and password.
     expect(wrapper.find('#org').exists()).toBe(false)
