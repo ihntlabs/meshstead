@@ -28,8 +28,8 @@
   tests/themeContrast.spec.ts checks every theme's text pairs against WCAG AA in both modes.
 */
 
-/* Dark-mode utilities (dark:...) follow the device setting, like the theme blocks. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark-mode utilities (dark:...) follow the resolved data-color-mode attribute on <html>. */
+@custom-variant dark (&:where([data-color-mode="dark"], [data-color-mode="dark"] *));
 
 /* ---- Theme: garden, light ---- */
 :root,
@@ -130,82 +130,80 @@
 }
 
 /* ---- Theme: garden, dark ---- */
-@media (prefers-color-scheme: dark) {
-  :root,
-  [data-theme="garden"] {
-    --background: #181c17;
-    --foreground: #e8ebe2;
-    --card: #20251f;
-    --card-foreground: #e8ebe2;
-    --popover: #232922;
-    --popover-foreground: #e8ebe2;
-    --primary: #84c9a0;
-    --primary-foreground: #0f2419;
-    --secondary: #283026;
-    --secondary-foreground: #e8ebe2;
-    --muted: #252b23;
-    --muted-foreground: #a3ab9b;
-    --accent: #3a3019;
-    --accent-foreground: #f6e2b4;
-    --destructive: #f0968a;
-    --border: #313830;
-    --input: #3e473b;
-    --ring: #84c9a0;
+:root[data-color-mode="dark"],
+[data-color-mode="dark"] [data-theme="garden"] {
+  --background: #181c17;
+  --foreground: #e8ebe2;
+  --card: #20251f;
+  --card-foreground: #e8ebe2;
+  --popover: #232922;
+  --popover-foreground: #e8ebe2;
+  --primary: #84c9a0;
+  --primary-foreground: #0f2419;
+  --secondary: #283026;
+  --secondary-foreground: #e8ebe2;
+  --muted: #252b23;
+  --muted-foreground: #a3ab9b;
+  --accent: #3a3019;
+  --accent-foreground: #f6e2b4;
+  --destructive: #f0968a;
+  --border: #313830;
+  --input: #3e473b;
+  --ring: #84c9a0;
 
-    --bubble-mine: #23392b;
-    --bubble-mine-foreground: #dcefe2;
-    --bubble-person: #20251f;
-    --bubble-person-foreground: #e8ebe2;
-    --bubble-agent: #2d2717;
-    --bubble-agent-foreground: #f4e6c4;
-    --avatar-person: #2c4a37;
-    --avatar-person-foreground: #cdebd7;
-    --avatar-agent: #6b5420;
-    --avatar-agent-foreground: #fbe7b5;
-    --hearth: #f2bd4c;
-    --presence-online: #45c97e;
-    --presence-away: #eab346;
-    --status-success: #45c97e;
-    --status-warning: #eab346;
-    --status-info: #8cc8ee;
-    --screen: #000000;
-    --screen-foreground: #f5f6f0;
-    --canvas: #ffffff;
+  --bubble-mine: #23392b;
+  --bubble-mine-foreground: #dcefe2;
+  --bubble-person: #20251f;
+  --bubble-person-foreground: #e8ebe2;
+  --bubble-agent: #2d2717;
+  --bubble-agent-foreground: #f4e6c4;
+  --avatar-person: #2c4a37;
+  --avatar-person-foreground: #cdebd7;
+  --avatar-agent: #6b5420;
+  --avatar-agent-foreground: #fbe7b5;
+  --hearth: #f2bd4c;
+  --presence-online: #45c97e;
+  --presence-away: #eab346;
+  --status-success: #45c97e;
+  --status-warning: #eab346;
+  --status-info: #8cc8ee;
+  --screen: #000000;
+  --screen-foreground: #f5f6f0;
+  --canvas: #ffffff;
 
-    --notice: #25223a;
-    --notice-border: #463f70;
-    --notice-foreground: #e6e1fb;
-    --notice-strong: #b9aaf2;
+  --notice: #25223a;
+  --notice-border: #463f70;
+  --notice-foreground: #e6e1fb;
+  --notice-strong: #b9aaf2;
 
-    --code-bg: #141813;
-    --code-inline: color-mix(in oklab, var(--foreground) 10%, transparent);
-    --code-comment: #8f9887;
-    --code-keyword: #c9a8f5;
-    --code-string: #a6d6a2;
-    --code-number: #f2bd4c;
-    --code-title: #8cc8ee;
-    --code-type: #f0ab8a;
-    --code-meta: #aeb6a6;
+  --code-bg: #141813;
+  --code-inline: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --code-comment: #8f9887;
+  --code-keyword: #c9a8f5;
+  --code-string: #a6d6a2;
+  --code-number: #f2bd4c;
+  --code-title: #8cc8ee;
+  --code-type: #f0ab8a;
+  --code-meta: #aeb6a6;
 
-    --overlay: #000000;
-    --elevation-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.4);
-    --elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.55);
+  --overlay: #000000;
+  --elevation-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.4);
+  --elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.55);
 
-    --chart-1: #84c9a0;
-    --chart-2: #f2bd4c;
-    --chart-3: #b9aaf2;
-    --chart-4: #4f7a5f;
-    --chart-5: #f0968a;
-    --sidebar: #141813;
-    --sidebar-foreground: #e8ebe2;
-    --sidebar-primary: #84c9a0;
-    --sidebar-primary-foreground: #0f2419;
-    --sidebar-accent: #232922;
-    --sidebar-accent-foreground: #e8ebe2;
-    --sidebar-border: #2a3029;
-    --sidebar-ring: #84c9a0;
-    color-scheme: dark;
-  }
+  --chart-1: #84c9a0;
+  --chart-2: #f2bd4c;
+  --chart-3: #b9aaf2;
+  --chart-4: #4f7a5f;
+  --chart-5: #f0968a;
+  --sidebar: #141813;
+  --sidebar-foreground: #e8ebe2;
+  --sidebar-primary: #84c9a0;
+  --sidebar-primary-foreground: #0f2419;
+  --sidebar-accent: #232922;
+  --sidebar-accent-foreground: #e8ebe2;
+  --sidebar-border: #2a3029;
+  --sidebar-ring: #84c9a0;
+  color-scheme: dark;
 }
 
 /* ---- Theme: dusk, light ---- */
@@ -307,82 +305,80 @@
 }
 
 /* ---- Theme: dusk, dark ---- */
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="dusk"],
-  [data-theme="dusk"] {
-    --background: #17141f;
-    --foreground: #ebe7f2;
-    --card: #1f1b2a;
-    --card-foreground: #ebe7f2;
-    --popover: #231f30;
-    --popover-foreground: #ebe7f2;
-    --primary: #b7a6f0;
-    --primary-foreground: #1a1238;
-    --secondary: #2a2538;
-    --secondary-foreground: #ebe7f2;
-    --muted: #252132;
-    --muted-foreground: #a69fb5;
-    --accent: #3b2619;
-    --accent-foreground: #fbd9c3;
-    --destructive: #f39a8f;
-    --border: #322d42;
-    --input: #403a54;
-    --ring: #b7a6f0;
+:root[data-theme="dusk"][data-color-mode="dark"],
+[data-color-mode="dark"] [data-theme="dusk"] {
+  --background: #17141f;
+  --foreground: #ebe7f2;
+  --card: #1f1b2a;
+  --card-foreground: #ebe7f2;
+  --popover: #231f30;
+  --popover-foreground: #ebe7f2;
+  --primary: #b7a6f0;
+  --primary-foreground: #1a1238;
+  --secondary: #2a2538;
+  --secondary-foreground: #ebe7f2;
+  --muted: #252132;
+  --muted-foreground: #a69fb5;
+  --accent: #3b2619;
+  --accent-foreground: #fbd9c3;
+  --destructive: #f39a8f;
+  --border: #322d42;
+  --input: #403a54;
+  --ring: #b7a6f0;
 
-    --bubble-mine: #2c2550;
-    --bubble-mine-foreground: #e6defb;
-    --bubble-person: #1f1b2a;
-    --bubble-person-foreground: #ebe7f2;
-    --bubble-agent: #33231a;
-    --bubble-agent-foreground: #fbdcc6;
-    --avatar-person: #3a2f6b;
-    --avatar-person-foreground: #ded5fb;
-    --avatar-agent: #7a4526;
-    --avatar-agent-foreground: #fde0cb;
-    --hearth: #f58a5c;
-    --presence-online: #3dd19c;
-    --presence-away: #f2a057;
-    --status-success: #3dd19c;
-    --status-warning: #f2a057;
-    --status-info: #8cc8ee;
-    --screen: #000000;
-    --screen-foreground: #ebe7f2;
-    --canvas: #ffffff;
+  --bubble-mine: #2c2550;
+  --bubble-mine-foreground: #e6defb;
+  --bubble-person: #1f1b2a;
+  --bubble-person-foreground: #ebe7f2;
+  --bubble-agent: #33231a;
+  --bubble-agent-foreground: #fbdcc6;
+  --avatar-person: #3a2f6b;
+  --avatar-person-foreground: #ded5fb;
+  --avatar-agent: #7a4526;
+  --avatar-agent-foreground: #fde0cb;
+  --hearth: #f58a5c;
+  --presence-online: #3dd19c;
+  --presence-away: #f2a057;
+  --status-success: #3dd19c;
+  --status-warning: #f2a057;
+  --status-info: #8cc8ee;
+  --screen: #000000;
+  --screen-foreground: #ebe7f2;
+  --canvas: #ffffff;
 
-    --notice: #15302d;
-    --notice-border: #2c5c56;
-    --notice-foreground: #d9f1ed;
-    --notice-strong: #7fd0c4;
+  --notice: #15302d;
+  --notice-border: #2c5c56;
+  --notice-foreground: #d9f1ed;
+  --notice-strong: #7fd0c4;
 
-    --code-bg: #121019;
-    --code-inline: color-mix(in oklab, var(--foreground) 10%, transparent);
-    --code-comment: #9a93aa;
-    --code-keyword: #c9a8f5;
-    --code-string: #a6d6a2;
-    --code-number: #f5b27a;
-    --code-title: #8cc8ee;
-    --code-type: #f0ab8a;
-    --code-meta: #b3acc2;
+  --code-bg: #121019;
+  --code-inline: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --code-comment: #9a93aa;
+  --code-keyword: #c9a8f5;
+  --code-string: #a6d6a2;
+  --code-number: #f5b27a;
+  --code-title: #8cc8ee;
+  --code-type: #f0ab8a;
+  --code-meta: #b3acc2;
 
-    --overlay: #000000;
-    --elevation-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.4);
-    --elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.55);
+  --overlay: #000000;
+  --elevation-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.4);
+  --elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.55);
 
-    --chart-1: #b7a6f0;
-    --chart-2: #f58a5c;
-    --chart-3: #7fd0c4;
-    --chart-4: #5a4d8f;
-    --chart-5: #f39a8f;
-    --sidebar: #121019;
-    --sidebar-foreground: #ebe7f2;
-    --sidebar-primary: #b7a6f0;
-    --sidebar-primary-foreground: #1a1238;
-    --sidebar-accent: #231f30;
-    --sidebar-accent-foreground: #ebe7f2;
-    --sidebar-border: #2a2538;
-    --sidebar-ring: #b7a6f0;
-    color-scheme: dark;
-  }
+  --chart-1: #b7a6f0;
+  --chart-2: #f58a5c;
+  --chart-3: #7fd0c4;
+  --chart-4: #5a4d8f;
+  --chart-5: #f39a8f;
+  --sidebar: #121019;
+  --sidebar-foreground: #ebe7f2;
+  --sidebar-primary: #b7a6f0;
+  --sidebar-primary-foreground: #1a1238;
+  --sidebar-accent: #231f30;
+  --sidebar-accent-foreground: #ebe7f2;
+  --sidebar-border: #2a2538;
+  --sidebar-ring: #b7a6f0;
+  color-scheme: dark;
 }
 
 /* Tailwind's own palette, shadows, radii and fonts are cleared: utilities exist only for tokens. */
@@ -718,6 +714,56 @@
     overflow-x: auto;
     tab-size: 2;
     -webkit-overflow-scrolling: touch;
+  }
+  .message-prose .md-code-wrap {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--code-bg);
+    overflow: hidden;
+    max-width: 100%;
+  }
+  .message-prose .md-code-wrap pre {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .message-prose .md-code-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--code-bg);
+    color: var(--muted-foreground);
+    font-family: var(--font-code);
+    font-size: 0.75rem;
+  }
+  .message-prose .md-code-lang {
+    text-transform: lowercase;
+    color: var(--muted-foreground);
+    user-select: none;
+  }
+  .message-prose .md-code-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--foreground);
+    font-family: var(--font-body);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .message-prose .md-code-copy:hover,
+  .message-prose .md-code-copy:focus-visible {
+    background: var(--accent);
+    border-color: var(--primary);
+    outline: none;
   }
 
   /* A link whose text names one host but goes to another: the real host, set apart. */

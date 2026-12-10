@@ -23,6 +23,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/rooms/:roomId', name: 'room', component: ChatPage, meta: { title: 'Chat' } },
       { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage, meta: { title: 'New thread' } },
       { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage, meta: { title: 'Chat' } },
+      { path: '/share', name: 'share-target', component: () => import('@/features/chat/pages/ShareTargetPage.vue'), meta: { title: 'Share to chat' } },
       { path: '/boards', name: 'boards', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },

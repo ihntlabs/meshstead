@@ -1,4 +1,50 @@
-// Meshstead Web Push worker: handles incoming push payloads and notification clicks only (no fetch cache).
+// Meshstead service worker: offline shell fallback + Web Push notifications.
+
+const SHELL_CACHE = 'meshstead-shell-v1'
+const SHELL_ASSETS = ['/offline.html', '/meshstead.svg', '/icon-192.png']
+const SHELL_ICONS = new Set(SHELL_ASSETS.filter((asset) => asset !== '/offline.html'))
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => Promise.allSettled(SHELL_ASSETS.map((url) => cache.add(url).catch(() => undefined))))
+      .then(() => self.skipWaiting()),
+  )
+})
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('meshstead-shell-') && key !== SHELL_CACHE).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim()),
+  )
+})
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return
+
+  const url = new URL(event.request.url)
+  if (url.origin !== self.location.origin) return
+
+  // Never cache API, SignalR hub, OpenAI-compatible, or health endpoints.
+  if (/^\/(api|hubs|v1|health)(\/|$)/.test(url.pathname)) return
+
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(async () => {
+        const offline = await caches.match('/offline.html')
+        return offline || Response.error()
+      }),
+    )
+    return
+  }
+
+  if (SHELL_ICONS.has(url.pathname)) {
+    event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)))
+  }
+})
 
 self.addEventListener('push', (event) => {
   let payload = {}
