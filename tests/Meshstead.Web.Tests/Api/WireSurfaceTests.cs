@@ -54,7 +54,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public enum Route
     {
         PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PostArchive, PostRestore, DeleteRoom,
-        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PutHidden, DeleteHidden, DeleteThread,
+        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
     }
 
@@ -64,7 +64,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PutOpenToOrg, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -116,6 +116,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostMessagesToAnArchivedRoom: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PostStopTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/stop"); break;
+            case Route.PostRetryTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/retry"); break;
             case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
             case Route.GetThreadActivity: s.Get.Url($"/api/threads/{thread}/activity"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
