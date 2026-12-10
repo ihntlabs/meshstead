@@ -297,8 +297,11 @@ builder.Services.AddHostedService<SlackSocketService>();
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
-builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
+builder.Services.AddSingleton<OpenAiCompatibleClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
     accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
+builder.Services.AddSingleton<IAgentChatClientFactory>(sp => sp.GetRequiredService<OpenAiCompatibleClientFactory>());
+builder.Services.AddSingleton<IProviderConnectionTester>(sp => sp.GetRequiredService<OpenAiCompatibleClientFactory>());
+builder.Services.AddSingleton<Meshstead.Tools.SystemMail.ISystemEmailSender, Meshstead.Tools.SystemMail.SmtpSystemEmailSender>();
 builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
     new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(
         sp.GetRequiredService<IAgentChatClientFactory>(),
@@ -364,7 +367,9 @@ builder.Services.AddMarten(sp =>
         opts.Events.AppendMode = EventAppendMode.Rich;
         opts.DisableNpgsqlLogging = true;
 
-        opts.Schema.For<Person>().Index(p => p.OrgId);
+        opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
+        opts.Schema.For<Meshstead.Core.SystemMail.SystemEmailSetting>().Identity(s => s.OrgId);
+        opts.Schema.For<Meshstead.Core.SystemMail.AdminAlertCooldown>().Identity(c => c.Id);
         opts.Schema.For<OrgGroup>().Index(g => g.OrgId);
         opts.Schema.For<Meshstead.Auth.OidcProviderConfig>().Identity(c => c.OrgId);
         opts.Schema.For<Meshstead.Auth.ExternalLoginLink>()
@@ -717,6 +722,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
     var knowledgePollSeconds = builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section)
         .GetValue(nameof(Meshstead.Knowledge.KnowledgeSyncOptions.PollIntervalSeconds), 60);
     opts.Schedules.ScheduleRecurring(
@@ -765,6 +771,11 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SendWebPush>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SendChannelDelivery>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SendSystemEmail>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<NotifySecurityEvent>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SendAdminOperationalAlert>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SweepOfflineEmailDigests>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SendPersonOfflineDigest>().ToLocalQueue(DeliveryQueues.Queue);
     opts.LocalQueue(DeliveryQueues.Queue).UseDurableInbox().MaximumParallelMessages(4);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets

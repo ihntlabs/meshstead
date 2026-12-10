@@ -37,6 +37,16 @@ export const keys = {
     root: () => ['profile'] as const,
     /** The signed-in person's editable profile (display name, time zone, location, units, about). */
     mine: () => ['profile', 'mine'] as const,
+    /** The signed-in person's email address & SMTP availability. */
+    email: () => ['profile', 'email'] as const,
+    /** The signed-in person's offline email digest preference. */
+    emailDigest: () => ['profile', 'email-digest'] as const,
+  },
+  adminOrg: {
+    root: () => ['admin', 'org'] as const,
+    detail: () => ['admin', 'org', 'detail'] as const,
+    onboarding: () => ['admin', 'org', 'onboarding'] as const,
+    systemEmail: () => ['admin', 'org', 'system-email'] as const,
   },
   oidcAdmin: {
     root: () => ['oidc-admin'] as const,

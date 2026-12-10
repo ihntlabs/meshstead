@@ -231,12 +231,13 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var cmd = new CompletePasskeyRegistration(amanda.InviteCode, JsonDocument.Parse("""{"id":"fake"}""").RootElement);
             await using var session = store.LightweightSession();
-            var r = await PasskeyRegisterEndpoint.Post(cmd, new UsableInvite(stale, person), FakePasskey(), store, session,
+            var (r, outgoing) = await PasskeyRegisterEndpoint.Post(cmd, new UsableInvite(stale, person), FakePasskey(), store, session,
                 scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), users,
                 scope.ServiceProvider.GetRequiredService<Meshstead.Web.Chat.ConnectionRegistry>(), accessor.HttpContext,
                 f.Clock, CancellationToken.None);
 
             r.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(403);
+            outgoing.ShouldBeEmpty();
             (await users.FindByIdAsync(amanda.PersonId.ToString())).ShouldBeNull("no login, so no passkey");
         }
         finally

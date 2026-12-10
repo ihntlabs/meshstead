@@ -18,6 +18,7 @@ public sealed class Person
 {
     public const int MaxLocationLength = 120;
     public const int MaxAboutLength = 500;
+    public const int MaxEmailLength = 254;
 
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
@@ -27,6 +28,9 @@ public sealed class Person
     public string? Location { get; set; }
     public UnitPreference Units { get; set; } = UnitPreference.Auto;
     public string? About { get; set; }
+    public string? Email { get; set; }
+    public bool EmailDigestEnabled { get; set; }
+    public DateTimeOffset? LastOfflineDigestSentAt { get; set; }
     public bool HasLogin { get; set; }
     /// <summary>When the person was added. Null for people from before it was kept, who sort first.</summary>
     public DateTimeOffset? CreatedAt { get; set; }
@@ -43,4 +47,16 @@ public sealed class Person
         && char.IsAsciiLetter(zone[0])
         && zone.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-')
         && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _);
+
+    /// <summary>True when <paramref name="email"/> is a valid single email address within <see cref="MaxEmailLength"/>.</summary>
+    public static bool IsValidEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        var trimmed = email.Trim();
+        if (trimmed.Length > MaxEmailLength || trimmed.IndexOfAny(['\r', '\n', '\0']) >= 0) return false;
+        if (!System.Net.Mail.MailAddress.TryCreate(trimmed, out var parsed)) return false;
+        if (!string.Equals(parsed.Address, trimmed, StringComparison.Ordinal)) return false;
+        var at = trimmed.LastIndexOf('@');
+        return at > 0 && trimmed[(at + 1)..].Contains('.', StringComparison.Ordinal);
+    }
 }

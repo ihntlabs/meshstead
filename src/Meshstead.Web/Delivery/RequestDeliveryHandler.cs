@@ -97,10 +97,11 @@ public static class RequestDeliveryHandler
                 : configuredAccounts.Where(a => a.DeliveryEnabled).ToList();
         }
 
-        if (!webPushEligible && eligibleAccounts.Count == 0)
+        var person = await personTask;
+        var digestEligible = person is { EmailDigestEnabled: true } && !viewingInWeb;
+        if (!webPushEligible && eligibleAccounts.Count == 0 && !digestEligible)
             return [];
 
-        var person = await personTask;
         var room = await roomTask;
         var thread = await threadTask;
         if (person is null || person.DisabledAt is not null || person.OrgId != cmd.OrgId || !Enum.IsDefined(person.Role)) return [];

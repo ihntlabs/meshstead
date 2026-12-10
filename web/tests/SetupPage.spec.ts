@@ -50,7 +50,9 @@ describe('SetupPage', () => {
     await flush()
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
-    expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'abc123', orgName: 'The Johnsons', adminDisplayName: 'Jeff' })
+    expect(JSON.parse(post![1]!.body as string)).toEqual(
+      expect.objectContaining({ token: 'abc123', orgName: 'The Johnsons', adminDisplayName: 'Jeff' }),
+    )
     expect(wrapper.text()).toContain('This setup link has expired or is invalid. Generate a new one with setup-link.')
     expect(wrapper.find('#token').exists()).toBe(false)
   })
@@ -105,7 +107,9 @@ describe('SetupPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
-    expect(JSON.parse(post![1]!.body as string)).toEqual({ inviteCode: 'first-invite', name: 'jeff', password: 'a long new password' })
+    expect(JSON.parse(post![1]!.body as string)).toEqual(
+      expect.objectContaining({ inviteCode: 'first-invite', name: 'jeff', password: 'a long new password' }),
+    )
     // The chat page loads lazily, so the navigation lands a little later.
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 5000 })
   })

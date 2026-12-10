@@ -72,7 +72,7 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Post.Url($"/api/people/{person}/invite");
+            s.Post.Json(new { }).ToUrl($"/api/people/{person}/invite");
             s.StatusCodeShouldBe(200);
         });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());

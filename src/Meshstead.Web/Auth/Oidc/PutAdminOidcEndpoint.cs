@@ -6,6 +6,7 @@ using Meshstead.Secrets;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
+using Wolverine.Marten;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.Auth.Oidc;
@@ -35,7 +36,8 @@ public static class PutAdminOidcEndpoint
     public const string SsoOnlyRequiresEnabled = "Single sign-on must be enabled before enabling SSO-only mode.";
     public const string SsoOnlySelfLockout = "Link your own account to this SSO provider before enabling SSO-only mode.";
 
-    public static async Task<(OidcProviderConfig? Existing, ExternalLoginLink? CallerLink)> LoadAsync(
+    public static async Task<(OidcProviderConfig? Existing, ExternalLoginLink? CallerLink, IReadOnlyList<Guid> OrgPersonIds)> LoadAsync(
+        PutAdminOidc? cmd,
         [NotBody] Person caller,
         IQuerySession session,
         CancellationToken ct)
@@ -44,8 +46,15 @@ public static class PutAdminOidcEndpoint
         var configTask = batch.Load<OidcProviderConfig>(caller.OrgId);
         var linkTask = batch.Query<ExternalLoginLink>()
             .FirstOrDefault(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id);
+        var personIdsTask = cmd?.SsoOnly == true
+            ? batch.Query<Person>()
+                .Where(p => p.OrgId == caller.OrgId)
+                .Select(p => p.Id)
+                .ToList()
+            : null;
         await batch.Execute(ct);
-        return (await configTask, await linkTask);
+        IReadOnlyList<Guid> personIds = personIdsTask is not null ? await personIdsTask : [];
+        return (await configTask, await linkTask, personIds);
     }
 
     public static ProblemDetails Validate(PutAdminOidc cmd, [NotBody] ExternalLoginLink? callerLink)
@@ -89,9 +98,10 @@ public static class PutAdminOidcEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/oidc"), EmptyResponse]
-    public static IStorageAction<OidcProviderConfig> Put(
+    public static (IStorageAction<OidcProviderConfig>, IEnumerable<IMartenOp>) Put(
         PutAdminOidc cmd,
         [NotBody] OidcProviderConfig? existing,
+        [NotBody] IReadOnlyList<Guid> orgPersonIds,
         [NotBody] Person caller,
         ISecretProtector protector,
         TimeProvider clock)
@@ -144,6 +154,12 @@ public static class PutAdminOidcEndpoint
         }
 
         config.UpdatedAt = clock.GetUtcNow();
-        return Storage.Store(config);
+        var ops = new List<IMartenOp>();
+        if (config.SsoOnly && orgPersonIds.Count > 0)
+        {
+            var ids = orgPersonIds.ToArray();
+            ops.Add(MartenOps.DeleteWhere<Invite>(i => i.IsRecovery && i.UsedAt == null && ids.Contains(i.PersonId)));
+        }
+        return (Storage.Store(config), ops);
     }
 }

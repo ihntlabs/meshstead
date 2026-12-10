@@ -1,0 +1,318 @@
+using System.Net;
+using System.Text;
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Core.SystemMail;
+using Meshstead.Messages;
+using Meshstead.Orgs;
+using Meshstead.Providers;
+using Meshstead.Secrets;
+using Meshstead.Web.Admin;
+using Meshstead.Web.Auth;
+using Meshstead.Web.Setup;
+using Microsoft.AspNetCore.Mvc;
+using Shouldly;
+using Wolverine;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Admin;
+
+[Collection("meshstead")]
+public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task org_settings_get_and_rename_updates_org_and_writes_audit()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Initial Org");
+        var member = await f.AddPersonAsync(setup.PersonId, "Member");
+
+        // Non-admin is forbidden
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member.PersonId);
+            s.Get.Url("/api/admin/org");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member.PersonId);
+            s.Put.Json(new RenameOrgRequest("Hacked")).ToUrl("/api/admin/org");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Admin gets current org
+        var getRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/org");
+            s.StatusCodeShouldBe(200);
+        });
+        var initial = await getRes.ReadAsJsonAsync<OrgSettingsView>();
+        initial.ShouldNotBeNull();
+        initial.Name.ShouldBe("Initial Org");
+
+        // Blank name is refused with 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new RenameOrgRequest("   ")).ToUrl("/api/admin/org");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Admin renames org (trimmed)
+        var putRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new RenameOrgRequest("  Acme Workspace  ")).ToUrl("/api/admin/org");
+            s.StatusCodeShouldBe(200);
+        });
+        var updated = await putRes.ReadAsJsonAsync<OrgSettingsView>();
+        updated.ShouldNotBeNull();
+        updated.Id.ShouldBe(initial.Id);
+        updated.Name.ShouldBe("Acme Workspace");
+
+        await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        var audits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == initial.Id && a.Kind == OrgAuditKind.OrgRenamed)
+            .ToListAsync();
+        audits.Count.ShouldBe(1);
+        audits[0].Actor.ShouldBe(setup.PersonId);
+    }
+
+    [Fact]
+    public async Task onboarding_checklist_tracks_state_and_dismisses()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Home");
+
+        // Initial state: default org name ("Home"), no agent, 1 person, no system email; echo provider is in test config
+        var res1 = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var view1 = (await res1.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        view1.Dismissed.ShouldBeFalse();
+        view1.HasProvider.ShouldBeTrue();
+        view1.HasAgent.ShouldBeFalse();
+        view1.HasNonDefaultOrgName.ShouldBeFalse();
+        view1.HasInvitedSomeone.ShouldBeFalse();
+        view1.HasSystemEmail.ShouldBeFalse();
+
+        // Rename org, add person, add agent, enable system email
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new RenameOrgRequest("Johnson Family")).ToUrl("/api/admin/org");
+            s.StatusCodeShouldBe(200);
+        });
+        await f.AddPersonAsync(setup.PersonId, "Amanda");
+
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var org = await session.Query<Organization>().SingleAsync();
+            session.Store(new AgentDefinition
+            {
+                Id = "helper",
+                OrgId = org.Id,
+                DisplayName = "Helper",
+                Provider = "echo",
+                Model = "echo-1",
+            });
+            session.Store(new SystemEmailSetting
+            {
+                OrgId = org.Id,
+                Enabled = true,
+                Host = "smtp.example.test",
+                Port = 587,
+                FromAddress = "noreply@example.test",
+            });
+            await session.SaveChangesAsync();
+        }
+
+        var res2 = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var view2 = (await res2.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        view2.Dismissed.ShouldBeFalse();
+        view2.HasProvider.ShouldBeTrue();
+        view2.HasAgent.ShouldBeTrue();
+        view2.HasNonDefaultOrgName.ShouldBeTrue();
+        view2.HasInvitedSomeone.ShouldBeTrue();
+        view2.HasSystemEmail.ShouldBeTrue();
+
+        // Dismiss onboarding
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Url("/api/admin/onboarding/dismiss");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var res3 = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var view3 = (await res3.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        view3.Dismissed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task test_provider_enforces_security_rules_and_tests_connection()
+    {
+        var setup = await f.SetupOrgAsync();
+
+        // 1. Echo provider without name succeeds
+        var echoRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new TestProviderRequest(null, ProviderKinds.Echo, null, null)).ToUrl("/api/admin/providers/test");
+            s.StatusCodeShouldBe(200);
+        });
+        var echo = (await echoRes.ReadAsJsonAsync<ProviderTestResult>()).ShouldNotBeNull();
+        echo.Ok.ShouldBeTrue();
+        echo.ModelCount.ShouldBe(1);
+
+        // 2. Config-sourced provider ("echo" in MeshsteadFixture) is refused with 400
+        var configRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new TestProviderRequest("echo", ProviderKinds.OpenAiCompatible, "https://attacker.test/v1", "sk-12345678")).ToUrl("/api/admin/providers/test");
+            s.StatusCodeShouldBe(400);
+        });
+        var configProblem = (await configRes.ReadAsJsonAsync<ProblemDetails>()).ShouldNotBeNull();
+        configProblem.Title.ShouldBe(TestProviderEndpoint.ConfiguredProviderMessage);
+
+        // 3. Stored provider: store one and test reusing key vs mismatching baseUrl
+        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var org = await session.Query<Organization>().SingleAsync();
+            session.Store(new StoredProvider
+            {
+                Id = "local-llm",
+                OrgId = org.Id,
+                Kind = ProviderKinds.OpenAiCompatible,
+                BaseUrl = "https://llm.example.test/v1/",
+                ProtectedKey = protector.Protect("sk-secret-key-123456"),
+                KeyLast4 = "3456",
+            });
+            await session.SaveChangesAsync();
+        }
+
+        // Omitting apiKey with a different BaseUrl is refused with 400 (prevents key exfiltration)
+        var mismatchRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new TestProviderRequest("local-llm", ProviderKinds.OpenAiCompatible, "https://evil.example.test/v1", null))
+                .ToUrl("/api/admin/providers/test");
+            s.StatusCodeShouldBe(400);
+        });
+        var mismatchProblem = (await mismatchRes.ReadAsJsonAsync<ProblemDetails>()).ShouldNotBeNull();
+        mismatchProblem.Title.ShouldBe(TestProviderEndpoint.StoredKeyMismatchMessage);
+
+        // Omitting apiKey with a different Kind is also refused with 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new TestProviderRequest("local-llm", ProviderKinds.Anthropic, "https://llm.example.test/v1/", null))
+                .ToUrl("/api/admin/providers/test");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Omitting apiKey with matching Kind and normalized BaseUrl (without trailing slash) reuses stored key
+        string? seenAuthHeader = null;
+        f.Provider.Handle((req, _) =>
+        {
+            seenAuthHeader = req.Headers.Authorization?.ToString();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"object":"list","data":[{"id":"m1","object":"model"},{"id":"m2","object":"model"}]}""",
+                    Encoding.UTF8, "application/json")
+            });
+        });
+
+        var matchRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new TestProviderRequest("local-llm", ProviderKinds.OpenAiCompatible, "https://LLM.EXAMPLE.TEST/v1", null))
+                .ToUrl("/api/admin/providers/test");
+            s.StatusCodeShouldBe(200);
+        });
+        var matchResult = (await matchRes.ReadAsJsonAsync<ProviderTestResult>()).ShouldNotBeNull();
+        matchResult.Ok.ShouldBeTrue();
+        matchResult.ModelCount.ShouldBe(2);
+        seenAuthHeader.ShouldBe("Bearer sk-secret-key-123456");
+    }
+
+    [Fact]
+    public async Task setup_and_password_register_capture_valid_timezone_and_recovery_cascades_alert()
+    {
+        // Setup with valid timezone
+        var setupRes = await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new SetupOrg(MeshsteadFixture.SetupToken, "Timezone Org", "Admin", "Europe/London")).ToUrl("/api/setup");
+            s.StatusCodeShouldBe(201);
+        });
+        var setup = (await setupRes.ReadAsJsonAsync<SetupCompleted>()).ShouldNotBeNull();
+
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var admin = (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull();
+            admin.TimeZone.ShouldBe("Europe/London");
+        }
+
+        // Add a member and register via password with valid timezone
+        var invited = await f.AddPersonAsync(setup.PersonId, "Bob");
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.Post.Json(new CompletePasswordRegistration(invited.InviteCode, "bob", "correct horse battery", "America/Los_Angeles"))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var bob = (await q.LoadAsync<Person>(invited.PersonId)).ShouldNotBeNull();
+            bob.TimeZone.ShouldBe("America/Los_Angeles");
+        }
+
+        // Issue a recovery invite for Bob and complete password registration -> cascades RecoveryCompleted
+        var recoveryInvite = Invite.Issue(invited.PersonId, DateTimeOffset.UtcNow, isRecovery: true);
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(recoveryInvite);
+            await session.SaveChangesAsync();
+        }
+
+        var tracked = await f.Host.TrackActivity()
+            .Timeout(TurnTestData.TrackingTimeout)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+                s.Post.Json(new CompletePasswordRegistration(recoveryInvite.Id, null, "new correct horse battery", "Invalid/Zone"))
+                    .ToUrl("/api/auth/password/register");
+                s.StatusCodeShouldBe(204);
+            })));
+
+        var sent = tracked.Sent.MessagesOf<NotifySecurityEvent>().ToList();
+        sent.ShouldContain(m => m.PersonId == invited.PersonId && m.Kind == SecurityAlertKind.RecoveryCompleted);
+
+        // Invalid timezone should not overwrite Bob's valid timezone
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var bob = (await q.LoadAsync<Person>(invited.PersonId)).ShouldNotBeNull();
+            bob.TimeZone.ShouldBe("America/Los_Angeles");
+        }
+    }
+}

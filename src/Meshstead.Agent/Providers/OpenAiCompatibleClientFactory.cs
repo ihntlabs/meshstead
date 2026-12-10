@@ -17,7 +17,7 @@ namespace Meshstead.Providers;
 /// </summary>
 /// A <c>chatgpt-account</c> provider (stored only) runs on the org's linked ChatGPT account through <paramref name="accounts"/>.
 public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, HttpClient? http = null, TimeProvider? clock = null,
-    ChatGptAccounts? accounts = null) : IAgentChatClientFactory
+    ChatGptAccounts? accounts = null) : IAgentChatClientFactory, IProviderConnectionTester
 {
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(10);
 
@@ -298,6 +298,47 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         {
             // A malformed address or an empty key in configuration: the SDK's own error, scrubbed like any other.
             throw Unusable(ProviderErrors.Scrub(ProviderErrors.Describe(e), p.ApiKey));
+        }
+    }
+
+    public async Task<ProviderTestResult> TestAsync(string kind, string? baseUrl, string? apiKey, CancellationToken ct)
+    {
+        if (string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
+            return new ProviderTestResult(true, 1, null);
+
+        if (string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase))
+        {
+            var probe = new ResolvedProvider("test", ProviderKinds.Anthropic, baseUrl, apiKey, "stored", !string.IsNullOrEmpty(apiKey), null, KeyUnreadable: false);
+            var res = await AnthropicModelsAsync(probe, ct);
+            return res.Error is null
+                ? new ProviderTestResult(true, res.Models?.Count ?? 0, null)
+                : new ProviderTestResult(false, 0, res.Error);
+        }
+
+        if (!string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase))
+            return new ProviderTestResult(false, 0, $"Unsupported provider kind '{kind}'.");
+
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return new ProviderTestResult(false, 0, "Base URL is required.");
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new ProviderTestResult(false, 0, "API key is required.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            var probe = new ResolvedProvider("test", ProviderKinds.OpenAiCompatible, baseUrl, apiKey, "stored", true, null, KeyUnreadable: false);
+            var (credential, options) = Connection(probe);
+            var models = await new OpenAI.Models.OpenAIModelClient(credential, options).GetModelsAsync(timeout.Token);
+            return new ProviderTestResult(true, models.Value.Count, null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ProviderTestResult(false, 0, $"The provider didn't answer within {ListTimeout.TotalSeconds:0} seconds.");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new ProviderTestResult(false, 0, ProviderErrors.Scrub(ProviderErrors.Describe(e), apiKey));
         }
     }
 
