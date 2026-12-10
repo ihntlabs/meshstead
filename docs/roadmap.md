@@ -40,18 +40,18 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 
 - **Complete Sign-in & Passkey Lifecycle:** List, enroll, rename, and revoke multiple passkeys while signed in; remove password; active sessions & sign out elsewhere; CLI `recovery-invite` break-glass; OIDC error UI redirect + SSO-only switch.
 - **Optional System / Transactional Email *(opt-in, zero-config off by default; cleanly separate from user `MailCalendar`)*:** Optional `Person.Email`, one-click email invites, self-service password/passkey recovery, security alerts, admin operational alerts, and optional offline email digest.
-- **Everyday Chat & Search:** User-facing message/thread search (exposing `MartenConversationReader.SearchAsync`), extending `QuickJumpDialog.vue` (`Cmd/Ctrl+K`) to search threads and navigate to Work boards, `"Load older messages"` pagination past 100, Copy message / Copy code block, Retry failed turn, recent-activity room/thread sorting, full chat transcripts & user attachments in ZIP export, manual Light/Dark theme override (in addition to following system `prefers-color-scheme`), and offline PWA shell / Web Share Target.
+- **Everyday Chat & Search:** User-facing message/thread search (exposing `MartenConversationReader.SearchAsync`), extending `QuickJumpDialog.vue` (`Cmd/Ctrl+K`) to search threads and navigate to Work boards, `"Load older messages"` pagination past 100, Copy message / Copy code block, Retry failed turn, recent-activity room/thread sorting, full chat transcripts & user attachments in ZIP export, orphaned draft attachment sweeper (recurring Wolverine job reaping unclaimed `MessageId == null` draft uploads older than 24h), manual Light/Dark theme override (in addition to following system `prefers-color-scheme`), and offline PWA shell / Web Share Target.
 - **Day-0 Admin Onboarding:** Post-setup welcome checklist, LLM provider Test connection, automatic browser timezone capture at setup/registration, Org Settings (rename org), and starter Household/Generalist soul template.
 
 ### Wave 3 — Complete Built-In Power Features & Cost Governance
 
 - **Shared Lists, Jobs & OAuth Mail/Git:** Shared Lists UI (human view/check-off over existing `SharedList`), full Jobs UI (create/edit cron jobs, inspect prompt, run history & link to last output), and per-person OAuth connect flows for Google Mail/Calendar & GitHub (plus read-only/draft-only mail modes, email body displayed on approval cards, and JMAP/CalDAV iTIP attendee invites).
 - **Memory, Knowledge & Skills Polish:** Surface People Cards in UI, learned-memory export toggle, Skill create form + version diff viewer, Knowledge chunk/embedding-status viewer & URL clipper.
-- **Channel Media, Touch Boards & Cost Governance:** Channel media (inbound photos/PDFs, outbound agent images/files on Telegram/Discord/Slack), touch-friendly Boards drag/reorder + human assignee/comment notifications, and Admin Cost Governance (dollar cost estimates, per-user attribution, spend caps/alerts, Audit log UI).
+- **Channel Media, Touch Boards, Storage & Cost Governance:** Channel media (inbound photos/PDFs, outbound agent images/files on Telegram/Discord/Slack), optional S3-compatible `IArtifactFileStore` (MinIO, Cloudflare R2, Backblaze B2, Garage, AWS S3 — opt-in via config, keeping local `/data/artifacts` as the zero-config default and server-proxied authorized reads), touch-friendly Boards drag/reorder + human assignee/comment notifications, and Admin Cost Governance (dollar cost estimates, per-user attribution, spend caps/alerts, Audit log UI).
 
 ### Wave 4 — Enterprise Scale & Ecosystem Expansion
 
 - **Microsoft Teams Channel Adapter:** Native Teams integration with per-channel tool scoping.
 - **Enterprise & SaaS Integrations:** MCP OAuth 2.1 and per-person SaaS connections (Notion, Linear, Atlassian, Figma).
 - **Pluggable Remote Sandbox Backends:** Support for remote cloud sandboxes (Daytona, Modal, E2B) for Kubernetes and non-KVM cloud deployments.
-- **Multi-Node Scaling:** External message broker and SignalR backplane support beyond single-instance `DurabilityMode.Solo`.
+- **Multi-Node Scaling:** External message broker and SignalR backplane support beyond single-instance `DurabilityMode.Solo` (paired with Wave 3's optional S3-compatible artifact storage).
