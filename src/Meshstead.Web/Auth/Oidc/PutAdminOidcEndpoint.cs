@@ -37,6 +37,7 @@ public static class PutAdminOidcEndpoint
     public const string SsoOnlySelfLockout = "Link your own account to this SSO provider before enabling SSO-only mode.";
 
     public static async Task<(OidcProviderConfig? Existing, ExternalLoginLink? CallerLink, IReadOnlyList<Guid> OrgPersonIds)> LoadAsync(
+        PutAdminOidc? cmd,
         [NotBody] Person caller,
         IQuerySession session,
         CancellationToken ct)
@@ -45,12 +46,15 @@ public static class PutAdminOidcEndpoint
         var configTask = batch.Load<OidcProviderConfig>(caller.OrgId);
         var linkTask = batch.Query<ExternalLoginLink>()
             .FirstOrDefault(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id);
-        var personIdsTask = batch.Query<Person>()
-            .Where(p => p.OrgId == caller.OrgId)
-            .Select(p => p.Id)
-            .ToList();
+        var personIdsTask = cmd?.SsoOnly == true
+            ? batch.Query<Person>()
+                .Where(p => p.OrgId == caller.OrgId)
+                .Select(p => p.Id)
+                .ToList()
+            : null;
         await batch.Execute(ct);
-        return (await configTask, await linkTask, await personIdsTask);
+        IReadOnlyList<Guid> personIds = personIdsTask is not null ? await personIdsTask : [];
+        return (await configTask, await linkTask, personIds);
     }
 
     public static ProblemDetails Validate(PutAdminOidc cmd, [NotBody] ExternalLoginLink? callerLink)

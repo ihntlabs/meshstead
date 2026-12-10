@@ -21,23 +21,27 @@ public sealed record CreatePerson(string DisplayName, OrgRole? Role, string? Ema
 
 public sealed record PersonCreated(Guid PersonId, string InviteCode, bool EmailSent = false) : CreationResponse("/api/people/" + PersonId);
 
-public sealed record OpenOrgRooms(IReadOnlyList<Room> Rooms, SystemEmailSetting? SystemEmail, Organization? Org);
+public sealed record OpenOrgRooms(IReadOnlyList<Room> Rooms, SystemEmailSetting? SystemEmail, Organization? Org, bool EmailTaken);
 
 public static class CreatePersonEndpoint
 {
-    public static async Task<OpenOrgRooms> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<OpenOrgRooms> LoadAsync(CreatePerson? cmd, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
+        var email = string.IsNullOrWhiteSpace(cmd?.Email) ? null : cmd.Email.Trim();
         var batch = session.CreateBatchQuery();
         var roomsTask = batch.Query<Room>()
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.OpenToOrg && r.DeletingAt == null)
             .ToList();
         var emailTask = batch.Load<SystemEmailSetting>(caller.OrgId);
         var orgTask = batch.Load<Organization>(caller.OrgId);
+        var takenTask = email is not null
+            ? batch.Query<Person>().Any(p => p.OrgId == caller.OrgId && p.Email != null && p.Email.Equals(email, StringComparison.OrdinalIgnoreCase))
+            : null;
         await batch.Execute(ct);
-        return new(await roomsTask, await emailTask, await orgTask);
+        return new(await roomsTask, await emailTask, await orgTask, takenTask is not null && await takenTask);
     }
 
-    public static ProblemDetails Validate(CreatePerson cmd)
+    public static ProblemDetails Validate(CreatePerson cmd, [NotBody] OpenOrgRooms openRooms)
     {
         if (Names.Invalid(cmd.DisplayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
@@ -47,6 +51,8 @@ public static class CreatePersonEndpoint
             return new ProblemDetails { Status = 400, Title = "Unknown role." };
         if (!string.IsNullOrWhiteSpace(cmd.Email) && !Person.IsValidEmail(cmd.Email))
             return Refusals.BadRequest("Please enter a valid email address.");
+        if (openRooms.EmailTaken)
+            return Refusals.Conflict("That email address is already in use by another member.");
         return WolverineContinue.NoProblems;
     }
 

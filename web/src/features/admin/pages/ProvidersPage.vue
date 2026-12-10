@@ -379,7 +379,7 @@ function drop() {
                 type="button"
                 variant="outline"
                 size="lg"
-                :disabled="busy || locked || testMutation.isPending.value || !form.baseUrl.trim()"
+                :disabled="busy || locked || testMutation.isPending.value || (chosen.kind !== 'anthropic' && !form.baseUrl.trim())"
                 @click="testMutation.mutate()"
               >
                 {{ testMutation.isPending.value ? 'Testing…' : 'Test connection' }}

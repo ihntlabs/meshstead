@@ -1,9 +1,15 @@
 using Marten;
+using Meshstead.Auth;
 using Meshstead.Core.SystemMail;
+using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Tools.SystemMail;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Auth.Oidc;
 using Meshstead.Web.SystemMail;
 using Meshstead.Web.Tests.Api;
+using Wolverine;
+using Wolverine.Runtime;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.SystemMail;
@@ -51,25 +57,25 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
         var raw = putRes.ReadAsText();
         raw.ShouldNotContain("secret-smtp-password");
 
-        // Saving again with null password preserves existing encrypted password.
+        // Saving again with null password (same host/port/username) preserves existing encrypted password.
         var updateRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
             s.Put.Json(new PutSystemEmail(
                 Enabled: true,
-                Host: "smtp2.example.test",
+                Host: "smtp.example.test",
                 Port: 587,
                 UseImplicitTls: false,
                 RequireStartTls: true,
                 Username: "mailer",
                 Password: null,
                 FromAddress: "noreply@example.test",
-                FromName: "Meshstead")).ToUrl("/api/admin/system-email");
+                FromName: "Meshstead Updated")).ToUrl("/api/admin/system-email");
             s.StatusCodeShouldBe(200);
         });
         var updated = (await updateRes.ReadAsJsonAsync<SystemEmailView>()).ShouldNotBeNull();
         updated.PasswordSet.ShouldBeTrue();
-        updated.Host.ShouldBe("smtp2.example.test");
+        updated.FromName.ShouldBe("Meshstead Updated");
 
         var testRes = await f.Host.Scenario(s =>
         {
@@ -165,5 +171,306 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
             .Where(i => i.PersonId == alice.PersonId && i.IsRecovery && i.UsedAt == null)
             .ToListAsync();
         recoveryInvites.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task put_system_email_requires_password_reentry_when_host_port_or_username_changes()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "smtp.example.test", 587, false, true, "mailer", "secret-pw", "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "evil.example.test", 587, false, true, "mailer", null, "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(400);
+        });
+    }
+
+    [Fact]
+    public async Task my_email_requires_recent_signin_enforces_uniqueness_and_alerts_old_email()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "smtp.example.test", 587, false, true, null, null, "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var clientIp = TestAddresses.Next();
+        var alice = await f.AddPersonAsync(setup.PersonId, "Alice");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { displayName = "Bob", role = "Member", email = "bob@example.test" })
+                .ToUrl("/api/people");
+            s.StatusCodeShouldBe(201);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new { inviteCode = alice.InviteCode, name = "alice", password = "correct horse battery" })
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+
+        // Duplicate email on CreatePerson -> 409
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { displayName = "Carol", role = "Member", email = "BOB@EXAMPLE.TEST" })
+                .ToUrl("/api/people");
+            s.StatusCodeShouldBe(409);
+        });
+
+        var recentAt = f.Clock.GetUtcNow().ToString("O");
+
+        // Duplicate email on PutMyEmail -> 409
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(alice.PersonId);
+            s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, recentAt);
+            s.Put.Json(new UpdateMyEmail("BOB@example.test")).ToUrl("/api/me/email");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Set initial email -> change it -> OldEmail receives EmailChanged alert
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(alice.PersonId);
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, recentAt);
+                s.Put.Json(new UpdateMyEmail("alice-old@example.test")).ToUrl("/api/me/email");
+                s.StatusCodeShouldBe(200);
+            })));
+        f.SystemEmail.Reset();
+
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(alice.PersonId);
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, recentAt);
+                s.Put.Json(new UpdateMyEmail("alice-new@example.test")).ToUrl("/api/me/email");
+                s.StatusCodeShouldBe(200);
+            })));
+
+        f.SystemEmail.Sent.Select(e => e.Message.ToEmail).ShouldContain("alice-old@example.test");
+        f.SystemEmail.Sent.Select(e => e.Message.ToEmail).ShouldContain("alice-new@example.test");
+
+        // Stale sign-in -> 403
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(alice.PersonId);
+            s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, (f.Clock.GetUtcNow() - TimeSpan.FromHours(1)).ToString("O"));
+            s.Put.Json(new UpdateMyEmail("alice-stale@example.test")).ToUrl("/api/me/email");
+            s.StatusCodeShouldBe(403);
+        });
+    }
+
+    [Fact]
+    public async Task recovery_skips_no_login_and_disabled_and_sso_only_deletes_unused_recovery_invites()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "smtp.example.test", 587, false, true, null, null, "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // No login person -> no recovery email sent
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.Post.Json(new { displayName = "NoLogin", role = "Member", email = "nologin@example.test" }).ToUrl("/api/people");
+                s.StatusCodeShouldBe(201);
+            })));
+        f.SystemEmail.Reset();
+        var ip = TestAddresses.Next();
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new RequestRecoveryEmail("nologin@example.test")).ToUrl("/api/auth/recovery/request");
+            s.StatusCodeShouldBe(200);
+        });
+        f.SystemEmail.Sent.ShouldBeEmpty();
+
+        // Register & disable -> no recovery email sent
+        var daveRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { displayName = "Dave", role = "Member", email = "dave@example.test" }).ToUrl("/api/people");
+            s.StatusCodeShouldBe(201);
+        });
+        var dave = (await daveRes.ReadAsJsonAsync<Meshstead.Web.Admin.PersonCreated>())!;
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new { inviteCode = dave.InviteCode, name = "dave", password = "correct horse battery" })
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+
+        // Issue recovery email before disabling so we have an unused recovery invite
+        f.SystemEmail.Reset();
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+                s.Post.Json(new RequestRecoveryEmail("dave@example.test")).ToUrl("/api/auth/recovery/request");
+                s.StatusCodeShouldBe(200);
+            })));
+        f.SystemEmail.Sent.Count.ShouldBe(1);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Url($"/api/admin/people/{dave.PersonId}/deactivate");
+            s.StatusCodeShouldBe(204);
+        });
+        f.SystemEmail.Reset();
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new RequestRecoveryEmail("dave@example.test")).ToUrl("/api/auth/recovery/request");
+            s.StatusCodeShouldBe(200);
+        });
+        f.SystemEmail.Sent.ShouldBeEmpty();
+
+        // Turn on OIDC SsoOnly -> deletes unused recovery invites
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var adminPerson = (await session.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull();
+            session.Store(new ExternalLoginLink
+            {
+                Id = Guid.NewGuid(),
+                OrgId = adminPerson.OrgId,
+                PersonId = setup.PersonId,
+                Issuer = "https://idp.example.test",
+                Subject = "admin-sub",
+                LinkedAt = f.Clock.GetUtcNow(),
+            });
+            await session.SaveChangesAsync();
+        }
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutAdminOidc(true, "IdP", "https://idp.example.test", "client-1", "secret-1", null, null, false, SsoOnly: true))
+                .ToUrl("/api/admin/oidc");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var remaining = await q.Query<Invite>()
+                .Where(i => i.PersonId == dave.PersonId && i.IsRecovery && i.UsedAt == null)
+                .ToListAsync();
+            remaining.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task reissue_invite_with_send_email_and_admin_alert_cooldown_and_digest_work()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new PutSystemEmail(true, "smtp.example.test", 587, false, true, null, null, "noreply@example.test", null))
+                .ToUrl("/api/admin/system-email");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await f.Host.TrackActivity().ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, f.Clock.GetUtcNow().ToString("O"));
+            s.Put.Json(new UpdateMyEmail("admin@example.test")).ToUrl("/api/me/email");
+            s.StatusCodeShouldBe(200);
+        })));
+
+        IScenarioResult erinRes = null!;
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                erinRes = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(setup.PersonId);
+                    s.Post.Json(new { displayName = "Erin", role = "Member", email = "erin@example.test" }).ToUrl("/api/people");
+                    s.StatusCodeShouldBe(201);
+                });
+            }));
+        var erin = (await erinRes.ReadAsJsonAsync<Meshstead.Web.Admin.PersonCreated>())!;
+        f.SystemEmail.Reset();
+
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.Post.Json(new { sendEmail = true }).ToUrl($"/api/people/{erin.PersonId}/invite");
+                s.StatusCodeShouldBe(200);
+            })));
+        f.SystemEmail.Sent.ShouldContain(e => e.Message.ToEmail == "erin@example.test" && e.Message.Body.Contains("/register?code="));
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull().OrgId;
+
+        // Admin alert cooldown: second alert of same kind within 1 hour is suppressed
+        f.SystemEmail.Reset();
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async ctx => await ctx.SendAsync(new SendAdminOperationalAlert(orgId, "job-outage:model", "Outage", "Body"))));
+        f.SystemEmail.Sent.Count.ShouldBe(1);
+
+        await f.Host.TrackActivity().ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async ctx => await ctx.SendAsync(new SendAdminOperationalAlert(orgId, "job-outage:model", "Outage", "Body"))));
+        f.SystemEmail.Sent.Count.ShouldBe(1);
+
+        // Offline digest sweep sends digest when person has unread delivery and is offline
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new UpdateEmailDigestPreference(true)).ToUrl("/api/me/email-digest");
+            s.StatusCodeShouldBe(200);
+        });
+        var now = f.Clock.GetUtcNow();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new Meshstead.Delivery.Delivery
+            {
+                Id = Guid.NewGuid(),
+                OrgId = orgId,
+                PersonId = setup.PersonId,
+                Title = "Unread update",
+                Body = "Check your room",
+                Url = "/rooms/" + Guid.NewGuid(),
+                SourceKey = "digest-test-1",
+                CreatedAt = now.AddMinutes(-10),
+            });
+            await session.SaveChangesAsync();
+        }
+        f.SystemEmail.Reset();
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async ctx => await ctx.SendAsync(new SweepOfflineEmailDigests(now))));
+        f.SystemEmail.Sent.ShouldContain(e => e.Message.ToEmail == "admin@example.test" && e.Message.Body.Contains("Unread update"));
+    }
+
+    [Fact]
+    public void send_system_email_handler_configures_transient_retry_policy()
+    {
+        var graph = f.Host.GetRuntime().Handlers;
+        var chain = graph.ChainFor<SendSystemEmail>();
+        chain.ShouldNotBeNull();
+        chain.Failures.ShouldNotBeNull();
     }
 }

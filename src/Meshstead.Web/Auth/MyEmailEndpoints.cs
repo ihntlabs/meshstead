@@ -28,18 +28,32 @@ public static class GetMyEmailEndpoint
     }
 }
 
+public sealed record MyEmailUpdateContext(SystemEmailSetting? Setting, bool EmailTaken);
+
 public static class PutMyEmailEndpoint
 {
-    public static Task<SystemEmailSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.LoadAsync<SystemEmailSetting>(caller.OrgId, ct);
+    public static async Task<MyEmailUpdateContext> LoadAsync(UpdateMyEmail? cmd, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    {
+        var nextEmail = string.IsNullOrWhiteSpace(cmd?.Email) ? null : cmd.Email.Trim();
+        var batch = session.CreateBatchQuery();
+        var settingTask = batch.Load<SystemEmailSetting>(caller.OrgId);
+        var takenTask = nextEmail is not null
+            ? batch.Query<Person>().Any(p => p.OrgId == caller.OrgId && p.Id != caller.Id && p.Email != null && p.Email.Equals(nextEmail, StringComparison.OrdinalIgnoreCase))
+            : null;
+        await batch.Execute(ct);
+        return new(await settingTask, takenTask is not null && await takenTask);
+    }
 
-    public static ProblemDetails Validate(UpdateMyEmail? cmd, HttpContext context, TimeProvider clock)
+    public static ProblemDetails Validate(UpdateMyEmail? cmd, [NotBody] MyEmailUpdateContext loaded, HttpContext context, TimeProvider clock)
     {
         if (!SignIns.SignedInRecently(context, clock))
             return SignIns.Problem(StatusCodes.Status403Forbidden, SignInRules.NotRecentReverifyTitle);
 
         if (!string.IsNullOrWhiteSpace(cmd?.Email) && !Person.IsValidEmail(cmd.Email))
             return Refusals.BadRequest("Please enter a valid email address.");
+
+        if (loaded.EmailTaken)
+            return Refusals.Conflict("That email address is already in use by another member.");
 
         return WolverineContinue.NoProblems;
     }
@@ -48,7 +62,7 @@ public static class PutMyEmailEndpoint
     public static (MyEmailView, IStorageAction<Person>, OutgoingMessages) Put(
         UpdateMyEmail? cmd,
         [NotBody] Person caller,
-        [NotBody] SystemEmailSetting? setting)
+        [NotBody] MyEmailUpdateContext loaded)
     {
         var previousEmail = caller.Email;
         var nextEmail = string.IsNullOrWhiteSpace(cmd?.Email) ? null : cmd.Email.Trim();
@@ -59,7 +73,7 @@ public static class PutMyEmailEndpoint
             outgoing.Add(new NotifySecurityEvent(caller.OrgId, caller.Id, SecurityAlertKind.EmailChanged, previousEmail));
 
         return (
-            new MyEmailView(caller.Email, setting is { Enabled: true }),
+            new MyEmailView(caller.Email, loaded.Setting is { Enabled: true }),
             Storage.Store(caller),
             outgoing);
     }

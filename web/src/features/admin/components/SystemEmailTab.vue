@@ -168,6 +168,9 @@ const loadError = computed(() =>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
+                <FieldDescription v-if="securityMode === 'plain'" class="text-destructive">
+                  Plain SMTP does not encrypt traffic; authentication is disabled without STARTTLS or implicit TLS.
+                </FieldDescription>
               </Field>
             </div>
 

@@ -813,7 +813,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         var cookie = signedIn.Context.Response.Headers.SetCookie
             .Single(c => c is not null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal))!.Split(';')[0];
 
-        var issued = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Url($"/api/people/{amanda.PersonId}/invite"); });
+        var issued = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(new { }).ToUrl($"/api/people/{amanda.PersonId}/invite"); });
         using (var json = JsonDocument.Parse(await issued.ReadAsTextAsync()))
         {
             var link = json.RootElement.GetProperty("inviteCode").GetString();

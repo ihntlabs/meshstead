@@ -367,7 +367,7 @@ builder.Services.AddMarten(sp =>
         opts.Events.AppendMode = EventAppendMode.Rich;
         opts.DisableNpgsqlLogging = true;
 
-        opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email);
+        opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
         opts.Schema.For<Meshstead.Core.SystemMail.SystemEmailSetting>().Identity(s => s.OrgId);
         opts.Schema.For<Meshstead.Core.SystemMail.AdminAlertCooldown>().Identity(c => c.Id);
         opts.Schema.For<OrgGroup>().Index(g => g.OrgId);

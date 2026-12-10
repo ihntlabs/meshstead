@@ -58,15 +58,6 @@ public static class RequestRecoveryEmailEndpoint
         }
 
         if (person is null)
-        {
-            var byName = await session.Query<Person>()
-                .Where(p => p.DisplayName.Equals(raw, StringComparison.OrdinalIgnoreCase))
-                .ToListAsync(ct);
-            if (byName.Count == 1)
-                person = byName[0];
-        }
-
-        if (person is null)
             return new RecoveryTarget(null, null, null, null, false);
 
         var cutoffExpiresAt = clock.GetUtcNow() + Invite.RecoveryLifetime - Cooldown;

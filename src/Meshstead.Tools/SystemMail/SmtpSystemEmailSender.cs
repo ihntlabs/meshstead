@@ -87,6 +87,7 @@ public sealed class SmtpSystemEmailSender(IMailCalTransport transport) : ISystem
                 return ClassifyReply(ehlo.Code, $"SMTP server rejected EHLO ({ehlo.Code}).", Scrub);
 
             var capabilities = ParseCapabilities(ehlo.Lines);
+            var tlsActive = config.UseImplicitTls;
 
             if (!config.UseImplicitTls && config.RequireStartTls)
             {
@@ -98,6 +99,7 @@ public sealed class SmtpSystemEmailSender(IMailCalTransport transport) : ISystem
                     return ClassifyReply(startTls.Code, $"SMTP server rejected STARTTLS ({startTls.Code}).", Scrub);
 
                 await session.UpgradeTlsAsync(effectiveCt);
+                tlsActive = true;
                 var ehloAfter = await session.EhloAsync(ehloDomain, effectiveCt);
                 if (ehloAfter.Code != 250)
                     return ClassifyReply(ehloAfter.Code, $"SMTP server rejected post-STARTTLS EHLO ({ehloAfter.Code}).", Scrub);
@@ -106,6 +108,9 @@ public sealed class SmtpSystemEmailSender(IMailCalTransport transport) : ISystem
 
             if (!string.IsNullOrEmpty(config.Username))
             {
+                if (!tlsActive)
+                    return new SystemEmailSendResult(false, "SMTP authentication requires TLS (STARTTLS or implicit TLS).");
+
                 var authResult = await AuthenticateAsync(session, capabilities, b64Plain!, b64User!, b64Pass!, Scrub, effectiveCt);
                 if (!authResult.Succeeded)
                     return authResult;

@@ -158,6 +158,77 @@ public sealed class SmtpSystemEmailSenderTests
             CancellationToken.None));
     }
 
+    [Fact]
+    public async Task refuses_when_starttls_required_but_not_advertised()
+    {
+        var transport = new ScriptedSmtpTransport([
+            "220 smtp.example.test ESMTP\r\n",
+            "250-smtp.example.test\r\n250 AUTH PLAIN\r\n",
+        ]);
+        var sender = new SmtpSystemEmailSender(transport);
+
+        var result = await sender.SendAsync(
+            BaseConfig(),
+            new SystemEmailMessage("alice@example.test", "Test", "Body"),
+            [],
+            CancellationToken.None);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Error.ShouldNotBeNull();
+        result.Error.ShouldContain("STARTTLS");
+        transport.UpgradedToTls.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task refuses_auth_in_plain_mode_without_tls()
+    {
+        var transport = new ScriptedSmtpTransport([
+            "220 smtp.example.test ESMTP\r\n",
+            "250-smtp.example.test\r\n250 AUTH PLAIN\r\n",
+        ]);
+        var sender = new SmtpSystemEmailSender(transport);
+
+        var result = await sender.SendAsync(
+            BaseConfig() with { UseImplicitTls = false, RequireStartTls = false },
+            new SystemEmailMessage("alice@example.test", "Test", "Body"),
+            [],
+            CancellationToken.None);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Error.ShouldNotBeNull();
+        result.Error.ShouldContain("TLS");
+        transport.WrittenText.ShouldNotContain("AUTH");
+    }
+
+    [Fact]
+    public async Task drops_injected_plaintext_bytes_after_starttls_220()
+    {
+        // Server pipelines a fake response in the same TCP read as "220 Ready" before TLS upgrade;
+        // ByteLineReader.ResetStream must discard those buffered bytes so post-TLS EHLO sees the TLS stream.
+        var transport = new ScriptedSmtpTransport([
+            "220 smtp.example.test ESMTP\r\n",
+            "250-smtp.example.test\r\n250-STARTTLS\r\n250 AUTH PLAIN\r\n",
+            "220 Ready\r\n550 INJECTED PLAINTEXT\r\n",
+            "250-smtp.example.test\r\n250 AUTH PLAIN\r\n",
+            "235 OK\r\n",
+            "250 OK\r\n",
+            "250 OK\r\n",
+            "354 End data with <CR><LF>.<CR><LF>\r\n",
+            "250 2.0.0 Ok\r\n",
+            "221 Bye\r\n",
+        ]);
+        var sender = new SmtpSystemEmailSender(transport);
+
+        var result = await sender.SendAsync(
+            BaseConfig(),
+            new SystemEmailMessage("alice@example.test", "Test", "Body"),
+            [],
+            CancellationToken.None);
+
+        result.Succeeded.ShouldBeTrue(result.Error);
+        transport.UpgradedToTls.ShouldBeTrue();
+    }
+
     private sealed class ScriptedSmtpTransport(IEnumerable<string> serverResponses) : IMailCalTransport
     {
         private readonly Queue<byte[]> _responses = new(serverResponses.Select(Encoding.ASCII.GetBytes));

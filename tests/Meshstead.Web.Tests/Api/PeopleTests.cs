@@ -137,7 +137,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         var result = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
-            s.Post.Url($"/api/people/{amanda.PersonId}/invite");
+            s.Post.Json(new { }).ToUrl($"/api/people/{amanda.PersonId}/invite");
             s.StatusCodeShouldBe(200);
         });
         var fresh = (await result.ReadAsJsonAsync<PersonCreated>())!;

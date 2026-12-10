@@ -21,6 +21,7 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import SettingsNav from './SettingsNav.vue'
 import { isSettingsPath } from './settingsNav'
 import ThemeMenu from './ThemeMenu.vue'
+import OnboardingChecklist from '@/features/admin/components/OnboardingChecklist.vue'
 
 /**
  * Everything in the sidebar: the brand, the rooms (or the settings menu on a settings or admin
@@ -68,6 +69,9 @@ async function signOut() {
       <SettingsNav v-if="isSettingsPath(route?.path ?? '')" />
       <template v-else>
         <p v-if="home" class="px-3 pt-1 pb-5 font-serif text-[1.625rem] leading-tight font-semibold tracking-[-0.01em] text-balance lg:hidden">{{ hello }}</p>
+        <div v-if="home" class="mb-3 px-1 lg:hidden">
+          <OnboardingChecklist />
+        </div>
         <div class="mb-3 px-1">
           <button
             type="button"

@@ -29,7 +29,7 @@ const steps = computed(() => {
       key: 'org-name',
       label: 'Name your workspace',
       done: data.hasNonDefaultOrgName,
-      to: '/admin/people',
+      to: '/admin/people?tab=org',
       optional: false,
     },
     {
@@ -57,7 +57,7 @@ const steps = computed(() => {
       key: 'system-email',
       label: 'Optional: Configure system email',
       done: data.hasSystemEmail,
-      to: '/admin/people',
+      to: '/admin/people?tab=system-email',
       optional: true,
     },
   ]

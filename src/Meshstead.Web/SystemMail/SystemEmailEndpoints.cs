@@ -72,7 +72,7 @@ public static class PutSystemEmailEndpoint
     public static Task<SystemEmailSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         session.LoadAsync<SystemEmailSetting>(caller.OrgId, ct);
 
-    public static ProblemDetails Validate(PutSystemEmail cmd)
+    public static ProblemDetails Validate(PutSystemEmail cmd, [NotBody] SystemEmailSetting? existing)
     {
         if (cmd is null)
             return Refusals.BadRequest("Request body is required.");
@@ -99,6 +99,19 @@ public static class PutSystemEmailEndpoint
 
         if (!string.IsNullOrEmpty(cmd.Username) && cmd.Username.IndexOfAny(['\r', '\n', '\0']) >= 0)
             return Refusals.BadRequest("Username contains invalid characters.");
+
+        var nextUsername = string.IsNullOrWhiteSpace(cmd.Username) ? null : cmd.Username.Trim();
+        if (existing is not null
+            && !string.IsNullOrEmpty(existing.PasswordProtected)
+            && string.IsNullOrEmpty(cmd.Password)
+            && nextUsername is not null)
+        {
+            var hostChanged = !string.Equals(existing.Host?.Trim() ?? "", host, StringComparison.OrdinalIgnoreCase);
+            var portChanged = existing.Port != cmd.Port;
+            var userChanged = !string.Equals(existing.Username?.Trim(), nextUsername, StringComparison.Ordinal);
+            if (hostChanged || portChanged || userChanged)
+                return Refusals.BadRequest("Re-enter the SMTP password when changing the host, port, or username.");
+        }
 
         return WolverineContinue.NoProblems;
     }

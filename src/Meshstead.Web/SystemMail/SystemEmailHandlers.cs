@@ -1,4 +1,5 @@
 using System.Text;
+using JasperFx.Core;
 using Marten;
 using Marten.Patching;
 using Meshstead.Core.SystemMail;
@@ -11,11 +12,19 @@ using Meshstead.Web.Chat;
 using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime.Handlers;
 
 namespace Meshstead.Web.SystemMail;
 
 public static class SendSystemEmailHandler
 {
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<SystemEmailTransientException>()
+            .RetryWithCooldown(100.Milliseconds(), 500.Milliseconds())
+            .Then.ScheduleRetry(1.Minutes(), 5.Minutes(), 15.Minutes())
+            .Then.MoveToErrorQueue();
+
     public static async Task Handle(
         SendSystemEmail msg,
         IQuerySession session,
