@@ -834,8 +834,8 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
 
-        // The cookie still authenticates (the handshake completes, which it does before the hub's OnConnectedAsync); then the hub closes it.
-        await connection.StartAsync();
-        await closed.Task.WaitAsync(HubClient.Wait);
+        // PasswordRegister revokes all prior UserSessions immediately, so OnValidatePrincipal rejects /hubs/chat/negotiate with 401 before connect.
+        var ex = await Should.ThrowAsync<HttpRequestException>(() => connection.StartAsync());
+        ex.StatusCode.ShouldBe(System.Net.HttpStatusCode.Unauthorized);
     }
 }
