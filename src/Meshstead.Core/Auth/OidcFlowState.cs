@@ -12,5 +12,6 @@ public sealed class OidcFlowState
     public string CorrelationToken { get; set; } = "";
     public string ReturnUrl { get; set; } = "/";
     public Guid? LinkPersonId { get; set; }
+    public Guid? ReauthPersonId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
 }

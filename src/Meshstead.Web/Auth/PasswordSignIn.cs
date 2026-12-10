@@ -22,9 +22,9 @@ public static class PasswordSignInEndpoint
     /// <summary>A hash of a random password nobody knows, made once: what a sign-in verifies against when there is no real hash to.</summary>
     private static string? _dummyHash;
 
-    /// <summary>A 404 while passwords are switched off (<see cref="PasswordsAllowed"/>), before anything else.</summary>
-    public static ProblemDetails Validate(HttpContext context) =>
-        PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
+    /// <summary>A 403 while SSO-only mode is switched on, before anything else.</summary>
+    public static Task<ProblemDetails> ValidateAsync(Marten.IQuerySession session, CancellationToken ct) =>
+        LocalAuthGate.CheckAsync(session, orgId: null, ct);
 
     /// <summary>
     /// Signs in with a sign-in name and password: 204 with a persistent cookie, or the one titled 401 for every failure (a name
