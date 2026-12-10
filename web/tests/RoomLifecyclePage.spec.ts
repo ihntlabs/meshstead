@@ -47,7 +47,7 @@ async function mountPage(path: string, routes: Record<string, Route>, me = 'p-ow
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/rooms/r1/threads': () => ({ status: 200, body: serverThreads }),
     'GET /api/rooms/r1/notices': { status: 200, body: [] },
-    'GET /api/threads/t1/messages?last=100': { status: 200, body: [] },
+    'GET /api/threads/t1/messages?last=101': { status: 200, body: [] },
     'GET /api/threads/t1/approvals': { status: 200, body: [] },
     'GET /api/threads/t1/files': { status: 200, body: [] },
     'GET /api/threads/t1/checkpoints': { status: 200, body: [] },

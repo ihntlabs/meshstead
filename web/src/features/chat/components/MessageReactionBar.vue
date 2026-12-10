@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
-import { onClickOutside, onKeyStroke } from '@vueuse/core'
+import { Check, Copy, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
+import { onClickOutside, onKeyStroke, useClipboard } from '@vueuse/core'
 import { defineAsyncComponent, ref, useTemplateRef } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
@@ -9,7 +9,7 @@ import { QUICK_REACT_EMOJIS } from '../lib/emojiData'
 
 const EmojiPicker = defineAsyncComponent(() => import('./EmojiPicker.vue'))
 
-defineProps<{
+const props = defineProps<{
   mine?: boolean
   canReact?: boolean
   canEdit?: boolean
@@ -18,6 +18,7 @@ defineProps<{
   canListen?: boolean
   ttsLoading?: boolean
   ttsPlaying?: boolean
+  copyText?: string
 }>()
 
 const emit = defineEmits<{
@@ -32,6 +33,12 @@ const menuOpen = defineModel<boolean>('menuOpen', { default: false })
 const pickerOpen = defineModel<boolean>('pickerOpen', { default: false })
 const confirmingDelete = ref(false)
 const container = useTemplateRef<HTMLElement>('reactionContainerEl')
+const { copy, copied } = useClipboard({ copiedDuring: 1500, legacy: true })
+
+function copyMessage() {
+  if (!props.copyText) return
+  void copy(props.copyText)
+}
 
 function closeReactionMenus() {
   menuOpen.value = false
@@ -70,7 +77,7 @@ onKeyStroke('Escape', () => {
 <template>
   <div
     ref="reactionContainerEl"
-    :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || menuOpen || pickerOpen) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
+    :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || menuOpen || pickerOpen || copied) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
   >
     <Button
       v-if="canReact && !confirmingDelete"
@@ -126,6 +133,20 @@ onKeyStroke('Escape', () => {
       @select="selectReaction"
       @close="pickerOpen = false"
     />
+    <Button
+      v-if="copyText && !confirmingDelete"
+      type="button"
+      variant="ghost"
+      size="sm"
+      data-copy-message
+      class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground"
+      aria-label="Copy message"
+      @click="copyMessage"
+    >
+      <Check v-if="copied" class="size-3" />
+      <Copy v-else class="size-3" />
+      {{ copied ? 'Copied' : 'Copy' }}
+    </Button>
     <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground" @click="emit('startEdit')">
       <Pencil class="size-3" />
       Edit

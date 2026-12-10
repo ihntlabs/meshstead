@@ -49,8 +49,27 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
+
+  function compareRoomsByActivity(a: Room, b: Room): number {
+    const ta = a.lastActivityAt ? Date.parse(a.lastActivityAt) : Number.NaN
+    const tb = b.lastActivityAt ? Date.parse(b.lastActivityAt) : Number.NaN
+    const aValid = !Number.isNaN(ta)
+    const bValid = !Number.isNaN(tb)
+    if (aValid && bValid && ta !== tb) return tb - ta
+    if (aValid !== bValid) return aValid ? -1 : 1
+    return (a.name || '').localeCompare(b.name || '')
+  }
+
+  function sortThreads(list: Thread[]): Thread[] {
+    return [...list].sort((a, b) => {
+      const ta = Date.parse(a.lastMessageAt ?? a.startedAt) || 0
+      const tb = Date.parse(b.lastMessageAt ?? b.startedAt) || 0
+      return tb - ta
+    })
+  }
+
   /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
-  const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt))
+  const activeRooms = computed(() => [...rooms.value.filter((r) => !r.archivedAt)].sort(compareRoomsByActivity))
   const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
   const presenceOf = (personId: string | null | undefined): PresenceStatus =>
@@ -97,6 +116,21 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   function setThreadTitle(threadId: string, title: string) {
     threadsSeq++
     threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, title } : t))
+  }
+
+  function touchRoomActivity(roomId: string, at: string) {
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, lastActivityAt: at } : r))
+  }
+
+  function touchThreadActivity(threadId: string, at: string, opts?: { hasUnread?: boolean }) {
+    threadsSeq++
+    threads.value = sortThreads(
+      threads.value.map((t) =>
+        t.id === threadId
+          ? { ...t, lastMessageAt: at, ...(opts?.hasUnread !== undefined ? { hasUnread: opts.hasUnread } : {}) }
+          : t,
+      ),
+    )
   }
 
   function setThreadYoloState(threadId: string, personId: string, active: boolean, until: string | null) {
@@ -189,7 +223,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     }
     const list = await chatApi.listThreads(roomId)
     if (seq !== threadsSeq || currentRoomId.value !== roomId) return
-    threads.value = list
+    threads.value = sortThreads(list)
     rememberListening(list)
   }
 
@@ -201,7 +235,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     try {
       const list = await chatApi.listThreads(roomId)
       if (seq === threadsSeq && currentRoomId.value === roomId) {
-        threads.value = list
+        threads.value = sortThreads(list)
         rememberListening(list)
       }
       return true
@@ -237,7 +271,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     const seq = ++threadsSeq
     const list = await chatApi.listThreads(roomId)
     if (seq === threadsSeq && currentRoomId.value === roomId) {
-      threads.value = list
+      threads.value = sortThreads(list)
       rememberListening(list)
     }
     return threadId
@@ -248,23 +282,20 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
 
     if (e.roomId === currentRoomId.value) {
       if (threads.value.some((t) => t.id === e.threadId)) {
-        threadsSeq++
-        threads.value = threads.value.map((t) =>
-          t.id === e.threadId ? { ...t, hasUnread: true, lastMessageAt: e.at } : t,
-        )
+        touchThreadActivity(e.threadId, e.at, { hasUnread: true })
         const unreadThreads = threads.value.filter((t) => t.hasUnread).length
         rooms.value = rooms.value.map((r) =>
-          r.id === e.roomId ? { ...r, unreadCount: Math.max(unreadThreads, r.unreadCount ?? 0, 1) } : r,
+          r.id === e.roomId ? { ...r, lastActivityAt: e.at, unreadCount: Math.max(unreadThreads, r.unreadCount ?? 0, 1) } : r,
         )
       } else {
         void refreshListening()
         rooms.value = rooms.value.map((r) =>
-          r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+          r.id === e.roomId ? { ...r, lastActivityAt: e.at, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
         )
       }
     } else if (rooms.value.some((r) => r.id === e.roomId)) {
       rooms.value = rooms.value.map((r) =>
-        r.id === e.roomId ? { ...r, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
+        r.id === e.roomId ? { ...r, lastActivityAt: e.at, unreadCount: Math.max(1, r.unreadCount ?? 0) } : r,
       )
     }
 
@@ -321,6 +352,8 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     removeThread,
     setThreadOffRecord,
     setThreadTitle,
+    touchRoomActivity,
+    touchThreadActivity,
     setThreadYoloState,
     isMuted,
     setThreadMuteState,

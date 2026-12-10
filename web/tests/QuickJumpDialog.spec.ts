@@ -6,7 +6,7 @@ import QuickJumpDialog from '@/app/QuickJumpDialog.vue'
 import { useQuickJump } from '@/app/useQuickJump'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
-import { flush, stubApi } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
   createHub: () => ({
@@ -30,6 +30,65 @@ async function mountQuickJump(role: 'Member' | 'Admin') {
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
+    'GET /api/boards': {
+      status: 200,
+      body: {
+        boards: [
+          {
+            id: 'b1',
+            name: 'Product Roadmap',
+            description: 'Main board',
+            scope: 'Org',
+            roomId: null,
+            columnCounts: { Backlog: 1, Ready: 0, InProgress: 2, InReview: 0, Blocked: 0, Done: 0 },
+            totalCards: 3,
+            settings: {
+              autoDispatch: false,
+              reviewerAgentId: null,
+              coordinatorAgentId: null,
+              maxConcurrentDispatches: 2,
+              maxHandoffsPerCard: 5,
+              denyAndCarryOn: false,
+              workflowRoomId: null,
+            },
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        assignees: [],
+        sharedRooms: [],
+      },
+    },
+    'GET /api/chat/search': {
+      status: 200,
+      body: {
+        threads: [
+          {
+            threadId: 't-hit',
+            roomId: 'r1',
+            roomName: 'General',
+            roomKind: 'Shared',
+            title: 'Deployment checklist',
+            lastActivityAt: '2026-12-01T00:00:00Z',
+          },
+        ],
+        messages: [
+          {
+            messageId: 'm-hit',
+            threadId: 't-hit',
+            roomId: 'r1',
+            roomName: 'General',
+            roomKind: 'Shared',
+            threadTitle: 'Deployment checklist',
+            authorKind: 'Person',
+            authorId: 'p1',
+            authorName: 'Alex',
+            snippet: 'Deploy the release candidate',
+            at: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    },
   })
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -56,7 +115,7 @@ async function mountQuickJump(role: 'Member' | 'Admin') {
   await router.push('/')
 
   const wrapper = mount(QuickJumpDialog, {
-    global: { plugins: [pinia, router] },
+    global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
     attachTo: document.body,
   })
   await flush()
@@ -116,6 +175,45 @@ describe('QuickJumpDialog', () => {
       expect(admin.router.currentRoute.value.fullPath).toBe('/admin/agents?tab=capabilities#embeddings')
     } finally {
       admin.wrapper.unmount()
+    }
+  })
+
+  it('shows work boards, room scope pill, and debounced thread/message search results', async () => {
+    vi.useFakeTimers()
+    const { wrapper, router } = await mountQuickJump('Member')
+    try {
+      const pinia = wrapper.vm.$pinia
+      const chat = useChat(pinia)
+      chat.currentRoomId = 'r1'
+
+      useQuickJump().openQuickJump({ roomId: 'r1' })
+      await flush()
+
+      expect(document.body.textContent).toContain('Product Roadmap')
+      expect(document.body.textContent).toContain('Message search matches whole words')
+      const scopeBtn = document.body.querySelector('[data-scope-room]') as HTMLButtonElement
+      expect(scopeBtn).not.toBeNull()
+      expect(scopeBtn.getAttribute('aria-pressed')).toBe('true')
+
+      const input = document.body.querySelector('input[aria-label="Quick jump search"]') as HTMLInputElement
+      input.value = 'deploy'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.advanceTimersByTimeAsync(250)
+      await flush()
+
+      expect(document.body.textContent).toContain('Deployment checklist')
+      expect(document.body.textContent).toContain('Deploy the release candidate')
+
+      const msgOption = [...document.body.querySelectorAll('[role="option"]')].find((el) =>
+        el.textContent?.includes('Deploy the release candidate'),
+      ) as HTMLElement
+      msgOption.click()
+      await flush()
+
+      expect(router.currentRoute.value.fullPath).toBe('/rooms/r1/threads/t-hit?messageId=m-hit')
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
     }
   })
 })

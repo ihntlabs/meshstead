@@ -141,6 +141,9 @@ export const useChat = defineStore('chat', () => {
   const endedTurns = new Set<string>()
   const sending = ref(false)
   const loadingThread = ref(false)
+  const hasOlderMessages = ref(false)
+  const loadingOlder = ref(false)
+  const retryingTurnIds = shallowRef<Set<string>>(new Set())
   // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
   const pendingApprovals = ref(new Set<string>())
 
@@ -266,7 +269,8 @@ export const useChat = defineStore('chat', () => {
       syncLiveTurnIds()
     }
     addMessage(m)
-    threads.value = threads.value.map((t) => (t.id === m.threadId ? { ...t, lastMessageAt: m.at, hasUnread: false } : t))
+    dir.touchThreadActivity(m.threadId, m.at, { hasUnread: false })
+    if (currentRoomId.value) dir.touchRoomActivity(currentRoomId.value, m.at)
     void dir.markThreadRead(m.threadId, m.at, m.messageId)
   }
 
@@ -709,6 +713,25 @@ export const useChat = defineStore('chat', () => {
     await chatApi.stopTurn(threadId, turnId)
   }
 
+  async function retryTurn(turnId: string) {
+    const threadId = currentThreadId.value
+    if (!threadId || retryingTurnIds.value.has(turnId)) return
+    const next = new Set(retryingTurnIds.value)
+    next.add(turnId)
+    retryingTurnIds.value = next
+    try {
+      await chatApi.retryTurn(threadId, turnId)
+      failures.value = failures.value.filter((f) => f.turnId !== turnId)
+      syncLiveTurnIds()
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not retry response. Try again.')
+    } finally {
+      const after = new Set(retryingTurnIds.value)
+      after.delete(turnId)
+      retryingTurnIds.value = after
+    }
+  }
+
   async function steerTurn(turnId: string, text: string) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -814,7 +837,10 @@ export const useChat = defineStore('chat', () => {
       backgroundProcesses.value = []
       undoError.value = null
       failures.value = []
+      retryingTurnIds.value = new Set()
       syncLiveTurnIds()
+      hasOlderMessages.value = false
+      loadingOlder.value = false
       messages.value = []
       parts.value = {}
       startedCalls.clear()
@@ -829,8 +855,11 @@ export const useChat = defineStore('chat', () => {
       connect()
       await hubStore.join(threadId).catch(() => {})
       void dir.refreshListening()
-      const history = await chatApi.readMessages(threadId)
+      const rows = await chatApi.readMessages(threadId, 101)
       if (currentThreadId.value === threadId) {
+        const hasMore = rows.length > 100
+        const history = hasMore ? rows.slice(1) : rows
+        hasOlderMessages.value = hasMore
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
         const latest = messages.value[messages.value.length - 1]
@@ -863,6 +892,32 @@ export const useChat = defineStore('chat', () => {
       void reloadActivity(threadId)
     } finally {
       loadingThread.value = false
+    }
+  }
+
+  async function loadOlderMessages() {
+    const threadId = currentThreadId.value
+    if (!threadId || loadingOlder.value || !hasOlderMessages.value) return
+    const oldest = messages.value[0]
+    if (!oldest || oldest.version == null) {
+      hasOlderMessages.value = false
+      return
+    }
+    loadingOlder.value = true
+    try {
+      const rows = await chatApi.readMessages(threadId, 101, oldest.version)
+      if (currentThreadId.value !== threadId) return
+      const hasMore = rows.length > 100
+      const page = hasMore ? rows.slice(1) : rows
+      hasOlderMessages.value = hasMore
+      if (!page.length) return
+      const seen = new Set(messages.value.map((m) => m.messageId))
+      const older = page.filter((m) => !seen.has(m.messageId))
+      if (older.length) {
+        messages.value = [...older, ...messages.value]
+      }
+    } finally {
+      loadingOlder.value = false
     }
   }
 
@@ -940,6 +995,8 @@ export const useChat = defineStore('chat', () => {
     dir.resetDirectory()
     hubStore.stop()
     currentThreadId.value = null
+    hasOlderMessages.value = false
+    loadingOlder.value = false
     messages.value = []
     parts.value = {}
     latestLiveScreen.value = null
@@ -955,6 +1012,7 @@ export const useChat = defineStore('chat', () => {
     activitySeq++
     undoError.value = null
     failures.value = []
+    retryingTurnIds.value = new Set()
     syncLiveTurnIds()
     startedCalls.clear()
     finishedCalls.clear()
@@ -1002,6 +1060,9 @@ export const useChat = defineStore('chat', () => {
     messages,
     sending,
     loadingThread,
+    hasOlderMessages,
+    loadingOlder,
+    retryingTurnIds,
     currentRoom,
     currentThread,
     activeRooms,
@@ -1088,6 +1149,7 @@ export const useChat = defineStore('chat', () => {
     stopBackgroundProcess,
     openRoom: dir.openRoom,
     openThread,
+    loadOlderMessages,
     openPrivateRoom: dir.openPrivateRoom,
     openDirectRoom: dir.openDirectRoom,
     ensureMainThread: dir.ensureMainThread,
@@ -1095,6 +1157,7 @@ export const useChat = defineStore('chat', () => {
     send,
     sendAway,
     stopTurn,
+    retryTurn,
     steerTurn,
   }
 })
