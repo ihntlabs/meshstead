@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { ExternalLink, Plug, Unlink } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { disconnectMcpOAuth, listMyMcpOAuth, startMcpOAuth, type McpOAuthConnectionView } from '../oauthApi'
+
+const queryClient = useQueryClient()
+
+const mcpOAuthQuery = useQuery(
+  {
+    queryKey: keys.connections.mcpOAuth(),
+    queryFn: listMyMcpOAuth,
+  },
+  queryClient,
+)
+
+const items = computed(() => mcpOAuthQuery.data.value ?? [])
+const loadError = computed(() =>
+  mcpOAuthQuery.error.value
+    ? (mcpOAuthQuery.error.value instanceof ApiError ? mcpOAuthQuery.error.value.message : 'Could not load MCP OAuth connections.')
+    : null,
+)
+const startingSlug = ref<string | null>(null)
+
+const disconnectMutation = useMutation(
+  {
+    mutationFn: (slug: string) => disconnectMcpOAuth(slug),
+    onSuccess: async (_res, slug) => {
+      await queryClient.invalidateQueries({ queryKey: keys.connections.mcpOAuth() })
+      toast.success(`Disconnected ${slug}.`)
+    },
+    onError: (err) => {
+      toast.error(err instanceof ApiError ? err.message : 'Could not disconnect MCP OAuth connection.')
+    },
+  },
+  queryClient,
+)
+
+async function handleConnect(item: McpOAuthConnectionView) {
+  startingSlug.value = item.slug
+  try {
+    const res = await startMcpOAuth(item.slug)
+    window.location.assign(res.authorizeUrl)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : `Could not start OAuth for ${item.name}.`)
+    startingSlug.value = null
+  }
+}
+
+function formatDate(iso: string | null) {
+  if (!iso) return null
+  return new Date(iso).toLocaleString()
+}
+</script>
+
+<template>
+  <section v-if="loadError || items.length > 0" class="flex flex-col gap-3" data-mcp-oauth-section>
+    <h2 class="font-serif text-base font-semibold tracking-[-0.01em] text-muted-foreground">MCP servers (OAuth 2.1)</h2>
+
+    <p v-if="loadError" data-mcp-oauth-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+      {{ loadError }}
+    </p>
+
+    <Card v-for="item in items" :key="item.slug" :data-mcp-oauth-card="item.slug" class="shadow-soft">
+      <CardHeader class="flex flex-col gap-2 pb-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <CardTitle class="text-base">{{ item.name }}</CardTitle>
+            <Badge
+              v-if="item.needsReconnect"
+              variant="outline"
+              class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+              :data-mcp-oauth-status="item.slug"
+            >
+              Needs reconnect
+            </Badge>
+            <Badge
+              v-else-if="item.connected"
+              variant="secondary"
+              :data-mcp-oauth-status="item.slug"
+            >
+              Connected
+            </Badge>
+            <Badge
+              v-else
+              variant="outline"
+              :data-mcp-oauth-status="item.slug"
+            >
+              Not connected
+            </Badge>
+          </div>
+          <CardDescription class="mt-1 truncate font-mono text-xs">{{ item.url }}</CardDescription>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            :variant="item.connected && !item.needsReconnect ? 'outline' : 'default'"
+            :disabled="!item.ready || startingSlug === item.slug || disconnectMutation.isPending.value"
+            :data-mcp-oauth-connect="item.slug"
+            @click="handleConnect(item)"
+          >
+            <ExternalLink v-if="!item.connected || item.needsReconnect" class="size-3.5" />
+            <Plug v-else class="size-3.5" />
+            {{
+              startingSlug === item.slug
+                ? 'Redirecting…'
+                : item.needsReconnect || item.connected
+                  ? 'Reconnect'
+                  : 'Connect'
+            }}
+          </Button>
+          <Button
+            v-if="item.connected"
+            type="button"
+            size="sm"
+            variant="outline"
+            :disabled="disconnectMutation.isPending.value"
+            :data-mcp-oauth-disconnect="item.slug"
+            @click="disconnectMutation.mutate(item.slug)"
+          >
+            <Unlink class="size-3.5" />
+            Disconnect
+          </Button>
+        </div>
+      </CardHeader>
+
+      <CardContent class="flex flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
+        <p>Used only in your private 1-on-1 chats and personal jobs (never shared rooms).</p>
+        <p v-if="!item.ready" class="font-medium text-status-warning">
+          An administrator still needs to configure or register an OAuth Client ID for this server.
+        </p>
+        <p v-if="item.grantedScopes">Scopes: <span class="font-mono text-foreground">{{ item.grantedScopes }}</span></p>
+        <p v-if="item.connectedAt">
+          Connected {{ formatDate(item.connectedAt) }}
+          <span v-if="item.accessTokenExpiresAt"> · Token expires {{ formatDate(item.accessTokenExpiresAt) }}</span>
+        </p>
+      </CardContent>
+    </Card>
+  </section>
+</template>

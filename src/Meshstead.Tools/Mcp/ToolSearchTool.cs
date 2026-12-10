@@ -71,9 +71,11 @@ public sealed class ToolSearchTool : ITool
         var servers = await services.GetRequiredService<McpServerStore>().ListAsync(ctx.Org, ct);
 
         var candidates = new List<McpToolSearchCandidate>();
+        var isOwnPrivate = McpRules.IsOwnPrivateTurn(ctx);
         foreach (var server in servers)
         {
             if (!server.Enabled) continue;
+            if (server.AuthKind == McpAuthKind.OAuth && !isOwnPrivate) continue;
             foreach (var spec in server.EnabledTools())
             {
                 if (wanted.Contains(spec.ToolName))

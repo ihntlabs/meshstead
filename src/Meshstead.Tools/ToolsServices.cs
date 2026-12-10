@@ -66,7 +66,11 @@ public static class ToolsServices
         services.AddHostedService<McpStdioIdleReaper>();
         services.TryAddSingleton<IMcpRegistryClient, McpRegistryClient>();
         services.AddScoped<McpServerStore>();
+        services.AddScoped<McpOAuthTokenStore>();
+        services.TryAddSingleton<IMcpOAuthClient, McpOAuthClient>();
+        services.TryAddSingleton<McpOAuthTokenManager>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpServerKnownSecrets>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpOAuthKnownSecrets>();
         services.AddSingleton<ITool, McpSearchRegistryTool>();
         services.AddSingleton<ITool, McpRegisterServerTool>();
         services.AddSingleton<ITool, McpEnableToolsTool>();

@@ -12,13 +12,26 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 {
     public ToolDefinition Definition { get; } = McpRules.ToToolDefinition(server, spec);
 
-    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         if (!server.Enabled)
-            return Task.FromResult<ApprovalNeed?>(ApprovalNeed.Fails($"MCP server \"{server.Name}\" is currently disabled."));
+            return ApprovalNeed.Fails($"MCP server \"{server.Name}\" is currently disabled.");
 
         if (!server.IsToolEnabled(spec.RemoteName))
-            return Task.FromResult<ApprovalNeed?>(ApprovalNeed.Fails($"MCP tool \"{spec.RemoteName}\" on \"{server.Name}\" is currently disabled."));
+            return ApprovalNeed.Fails($"MCP tool \"{spec.RemoteName}\" on \"{server.Name}\" is currently disabled.");
+
+        if (server.AuthKind == McpAuthKind.OAuth)
+        {
+            if (!McpRules.IsOwnPrivateTurn(ctx))
+                return ApprovalNeed.Fails($"I can only use your {server.Name} connection in your private chat with me.");
+
+            var tokenStore = services.GetRequiredService<McpOAuthTokenStore>();
+            var token = await tokenStore.FindAsync(ctx.Org, ctx.Speaker, server.Id, ct);
+            if (token is null)
+                return ApprovalNeed.Fails($"You haven't connected your account to MCP server \"{server.Name}\". Connect it in Settings → Integrations → Connections.");
+            if (token.NeedsReconnect)
+                return ApprovalNeed.Fails($"Your \"{server.Name}\" connection expired or was revoked. Reconnect it in Settings → Integrations → Connections.");
+        }
 
         var scope = Workspaces.For(ctx).Scope;
         var preview = call.ArgumentsJson.Length <= 800 ? call.ArgumentsJson : call.ArgumentsJson[..800] + "…";
@@ -26,26 +39,26 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
         if (server.Trust == McpTrustLevel.Untrusted)
         {
             var untrustedReason = $"Untrusted MCP server {server.Name} — {spec.RemoteName}\n\n{preview}";
-            return Task.FromResult<ApprovalNeed?>(new ApprovalNeed(untrustedReason, scope));
+            return new ApprovalNeed(untrustedReason, scope);
         }
 
         if (spec.Effect == ToolEffect.Read)
-            return Task.FromResult<ApprovalNeed?>(null);
+            return null;
 
         var own = scope.Kind == ScopeKind.Person;
         var reason = $"MCP server {server.Name} — {spec.RemoteName}\n\n{preview}";
 
         if (spec.Effect == ToolEffect.Destructive)
-            return Task.FromResult<ApprovalNeed?>(new ApprovalNeed(reason, scope));
+            return new ApprovalNeed(reason, scope);
 
         var key = $"mcp:{server.Slug}:{spec.RemoteName}";
-        return Task.FromResult<ApprovalNeed?>(new ApprovalNeed(reason, scope)
+        return new ApprovalNeed(reason, scope)
         {
             TurnKey = key,
             TurnLabel = $"Call {server.Name} ({spec.RemoteName}) for the rest of this reply",
             StandingKey = own ? key : null,
             StandingLabel = own ? $"Call {server.Name} ({spec.RemoteName}) in your private chats" : null,
-        });
+        };
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -84,16 +97,53 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
         if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
             return ToolResult.Fail(urlError!, visibility);
 
-        var secret = await store.OpenSecretAsync(server, ct);
-        if (server.AuthKind != McpAuthKind.None && secret is null)
-            return ToolResult.Fail($"The auth secret for MCP server \"{server.Name}\" could not be read.", visibility);
-
         IReadOnlyList<ApprovedDestination> destinations = [];
         var destStore = services.GetRequiredService<InternalDestinations>();
         if (await destStore.FindAsync(ctx.Org, endpoint.Host, endpoint.Port, ct) is { Addresses.Count: > 0 } approved)
             destinations = [ApprovedDestination.Of(approved)];
 
         var client = services.GetRequiredService<IMcpClient>();
+
+        if (server.AuthKind == McpAuthKind.OAuth)
+        {
+            if (!McpRules.IsOwnPrivateTurn(ctx))
+                return ToolResult.Fail($"I can only use your {server.Name} connection in your private chat with me.", visibility);
+
+            var tokenManager = services.GetRequiredService<McpOAuthTokenManager>();
+            var resolved = await tokenManager.GetAccessTokenAsync(ctx.Org, ctx.Speaker, server, forceRefresh: false, ct);
+            if (resolved.AccessToken is null)
+                return ToolResult.Fail(resolved.Failure ?? $"You haven't connected your account to MCP server \"{server.Name}\".", visibility);
+
+            try
+            {
+                var result = await client.CallToolAsync(server, resolved.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct);
+                return await ToToolResultAsync(result, ctx, services, visibility, ct);
+            }
+            catch (McpClientException ex) when (ex.StatusCode == 401)
+            {
+                var refreshed = await tokenManager.GetAccessTokenAsync(ctx.Org, ctx.Speaker, server, forceRefresh: true, ct);
+                if (refreshed.AccessToken is null)
+                    return ToolResult.Fail(refreshed.Failure ?? ex.Message, visibility);
+                try
+                {
+                    var retried = await client.CallToolAsync(server, refreshed.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct);
+                    return await ToToolResultAsync(retried, ctx, services, visibility, ct);
+                }
+                catch (McpClientException retryEx)
+                {
+                    return ToolResult.Fail(retryEx.Message, visibility);
+                }
+            }
+            catch (McpClientException ex)
+            {
+                return ToolResult.Fail(ex.Message, visibility);
+            }
+        }
+
+        var secret = await store.OpenSecretAsync(server, ct);
+        if (server.AuthKind != McpAuthKind.None && secret is null)
+            return ToolResult.Fail($"The auth secret for MCP server \"{server.Name}\" could not be read.", visibility);
+
         try
         {
             var result = await client.CallToolAsync(server, secret, destinations, spec.RemoteName, call.ArgumentsJson, ct);

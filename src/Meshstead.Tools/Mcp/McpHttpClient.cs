@@ -14,7 +14,11 @@ public sealed record McpImageContent(string MimeType, string Base64Data);
 
 public sealed record McpCallResult(bool IsError, string Content, IReadOnlyList<McpImageContent>? Images = null);
 
-public sealed class McpClientException(string message) : Exception(message);
+public sealed class McpClientException(string message, int? statusCode = null, string? wwwAuthenticate = null) : Exception(message)
+{
+    public int? StatusCode { get; } = statusCode;
+    public string? WwwAuthenticate { get; } = wwwAuthenticate;
+}
 
 /// <summary>Client for Streamable HTTP MCP servers (JSON-RPC over HTTPS/HTTP through Meshstead's guarded transport).</summary>
 public interface IMcpClient
@@ -251,7 +255,7 @@ public sealed class McpHttpClient(
         if (!string.IsNullOrEmpty(sessionId))
             req.Headers.TryAddWithoutValidation("MCP-Session-Id", sessionId);
 
-        if (authKind == McpAuthKind.Bearer && !string.IsNullOrEmpty(secret))
+        if (authKind is McpAuthKind.Bearer or McpAuthKind.OAuth && !string.IsNullOrEmpty(secret))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         else if (authKind == McpAuthKind.Header && !string.IsNullOrEmpty(authHeaderName) && !string.IsNullOrEmpty(secret))
             req.Headers.TryAddWithoutValidation(authHeaderName, secret);
@@ -291,7 +295,10 @@ public sealed class McpHttpClient(
                         retryAfter = date - DateTimeOffset.UtcNow;
                     throw new McpTransientHttpException($"The MCP server returned HTTP {status}.", retryAfter);
                 }
-                throw new McpClientException($"The MCP server returned HTTP {status}.");
+                var wwwAuth = res.Headers.WwwAuthenticate.Count > 0
+                    ? string.Join(", ", res.Headers.WwwAuthenticate.Select(h => h.ToString()))
+                    : null;
+                throw new McpClientException($"The MCP server returned HTTP {status}.", status, wwwAuth);
             }
 
             if (!expectResult)

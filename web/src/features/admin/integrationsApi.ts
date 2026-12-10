@@ -32,6 +32,14 @@ export type McpEnvEntryView = {
   isSecret: boolean
 }
 
+export type McpOAuthConfigView = {
+  issuer?: string | null
+  clientId?: string | null
+  scopes?: string | null
+  hasClientSecret: boolean
+  dynamicallyRegistered: boolean
+}
+
 export type McpServerView = {
   slug: string
   name: string
@@ -39,7 +47,7 @@ export type McpServerView = {
   url: string
   enabled: boolean
   trust: 'trusted' | 'untrusted'
-  authKind: 'none' | 'bearer' | 'header'
+  authKind: 'none' | 'bearer' | 'header' | 'oauth'
   authHeaderName: string | null
   hasSecret: boolean
   command: string | null
@@ -50,13 +58,14 @@ export type McpServerView = {
   lastSyncError: string | null
   tools: McpToolView[]
   health?: McpServerHealthView
+  oauth?: McpOAuthConfigView | null
 }
 
 export type McpServerInput = {
   name: string
   transport?: 'http' | 'stdio'
   url?: string | null
-  authKind?: 'none' | 'bearer' | 'header'
+  authKind?: 'none' | 'bearer' | 'header' | 'oauth'
   authHeaderName?: string | null
   secret?: string | null
   command?: string | null
@@ -65,6 +74,8 @@ export type McpServerInput = {
   plainEnv?: Record<string, string>
   enabled?: boolean
   trust?: 'trusted' | 'untrusted'
+  oauthClientId?: string | null
+  oauthScopes?: string | null
 }
 
 export type McpRegistryEnvVar = {

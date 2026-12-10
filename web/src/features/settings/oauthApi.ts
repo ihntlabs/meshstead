@@ -59,3 +59,27 @@ export const startConnectionOAuth = (
     method: 'POST',
     body: input,
   })
+
+export type McpOAuthConnectionView = {
+  slug: string
+  name: string
+  url: string
+  ready: boolean
+  connected: boolean
+  connectedAt: string | null
+  accessTokenExpiresAt: string | null
+  hasRefreshToken: boolean
+  grantedScopes: string | null
+  needsReconnect: boolean
+}
+
+export const listMyMcpOAuth = () => api<McpOAuthConnectionView[]>('/api/me/mcp/oauth')
+
+export const startMcpOAuth = (slug: string, returnUrl = '/settings/integrations?tab=connections') =>
+  api<{ authorizeUrl: string }>(`/api/oauth/mcp/${encodeURIComponent(slug)}/start`, {
+    method: 'POST',
+    body: { returnUrl },
+  })
+
+export const disconnectMcpOAuth = (slug: string) =>
+  api<void>(`/api/me/mcp/oauth/${encodeURIComponent(slug)}`, { method: 'DELETE' })

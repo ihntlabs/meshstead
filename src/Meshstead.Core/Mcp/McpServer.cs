@@ -19,6 +19,23 @@ public enum McpAuthKind
     None = 0,
     Bearer = 1,
     Header = 2,
+    OAuth = 3,
+}
+
+/// <summary>Discovered and configured OAuth 2.1 metadata for an HTTP MCP server.</summary>
+public sealed class McpOAuthConfig
+{
+    public string? ResourceMetadataUrl { get; set; }
+    public string? AuthorizationServerIssuer { get; set; }
+    public string? AuthorizationEndpoint { get; set; }
+    public string? TokenEndpoint { get; set; }
+    public string? RegistrationEndpoint { get; set; }
+    public string? ClientId { get; set; }
+    public bool HasClientSecret { get; set; }
+    public string? Scopes { get; set; }
+    public bool DynamicallyRegistered { get; set; }
+    public string? RegisteredCallbackUrl { get; set; }
+    public DateTimeOffset? MetadataDiscoveredAt { get; set; }
 }
 
 /// <summary>Trust policy for an MCP server (numbers stored in Marten).</summary>
@@ -53,6 +70,7 @@ public sealed class McpServer
     public bool Enabled { get; set; } = true;
     public McpAuthKind AuthKind { get; set; } = McpAuthKind.None;
     public string? AuthHeaderName { get; set; }
+    public McpOAuthConfig? OAuth { get; set; }
     public string? Command { get; set; }
     public List<string> Args { get; set; } = [];
     public List<string> EnvKeys { get; set; } = [];
@@ -275,6 +293,11 @@ public static partial class McpRules
             kind = McpAuthKind.Header;
             return true;
         }
+        if (string.Equals(raw.Trim(), "oauth", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpAuthKind.OAuth;
+            return true;
+        }
         kind = default;
         return false;
     }
@@ -284,6 +307,7 @@ public static partial class McpRules
         McpAuthKind.None => "none",
         McpAuthKind.Bearer => "bearer",
         McpAuthKind.Header => "header",
+        McpAuthKind.OAuth => "oauth",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -361,6 +385,20 @@ public static partial class McpRules
         uri = parsed;
         return true;
     }
+
+    /// <summary>Returns canonical RFC 8707 / RFC 9728 resource URI without fragment.</summary>
+    public static string CanonicalResourceUri(Uri endpoint)
+    {
+        var builder = new UriBuilder(endpoint) { Fragment = "" };
+        var s = builder.Uri.GetLeftPart(UriPartial.Path);
+        if (s.EndsWith('/') && builder.Uri.AbsolutePath.Length > 1)
+            s = s.TrimEnd('/');
+        return s;
+    }
+
+    public static bool IsOwnPrivateTurn(TurnContext ctx) =>
+        ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker)
+        && ctx.InitiatedBy is [var only] && (only == Initiators.Person(ctx.Speaker) || only.Kind == InitiatorKind.Job);
 
     /// <summary>
     /// Formats a deterministic Meshstead tool name (<c>mcp_{slug}_{sanitized}</c>, matching <c>^[a-z][a-z0-9_]{1,63}\z</c>)

@@ -429,6 +429,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Mcp.McpOAuthToken>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpOAuthTokenStore.UniqueIndex, t => t.OrgId, t => t.PersonId, t => t.ServerId)
+            .Index(t => new { t.OrgId, t.ServerId })
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex, a => a.OrgId, a => a.Owner, a => a.NormalizedLabel);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
@@ -604,6 +608,7 @@ builder.Services.AddMarten(sp =>
             [InternalDestinations.UniqueIndex] = (Meshstead.Web.Connections.PutServiceConnectionEndpoint.DestinationRace, "one org's internal destination"),
             [Meshstead.Secrets.UserSecretStore.UniqueIndex] = ("A secret with this name was saved at the same moment.", "one person's saved secret"),
             [Meshstead.Tools.Mcp.McpServerStore.UniqueIndex] = ("An MCP server with this slug was saved at the same moment.", "an MCP server slug"),
+            [Meshstead.Tools.Mcp.McpOAuthTokenStore.UniqueIndex] = ("Your OAuth connection for this MCP server was updated at the same moment.", "one person's MCP OAuth token"),
             [Meshstead.Boards.BoardStore.UniqueBoardIndex] = ("A board with this name was created at the same moment.", "a work board name"),
             [Meshstead.Auth.ExternalLoginLink.UniqueIndex] = (Meshstead.Web.Auth.Oidc.OidcCallbackEndpoint.AlreadyLinkedElsewhereTitle, "an external OIDC login link"),
             [Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex] = ("An account with this label was saved at the same moment.", "a mail/calendar account label"),

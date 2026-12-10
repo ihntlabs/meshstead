@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onMounted, reactive, shallowRef } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, reactive, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -13,8 +12,6 @@ import { connectGit, listGitConnections, removeGitConnection, type GitConnection
 import { startConnectionOAuth } from '../oauthApi'
 import OAuthConnectBanner from './OAuthConnectBanner.vue'
 
-const route = useRoute()
-const router = useRouter()
 const queryClient = useQueryClient()
 
 // The server's answer: one card per registered Git provider, with the connected state where the caller has one. The card text is the
@@ -87,22 +84,6 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
     startingOAuthKind.value = null
   }
 }
-
-onMounted(async () => {
-  const connected = typeof route.query.oauth_connected === 'string' ? route.query.oauth_connected : null
-  const oauthErr = typeof route.query.oauth_error === 'string' ? route.query.oauth_error : null
-  if (!connected && !oauthErr) return
-  if (connected) {
-    toast.success('Connected account via OAuth.')
-    await queryClient.invalidateQueries({ queryKey: keys.connections.root() })
-  } else if (oauthErr) {
-    toast.error(`OAuth connection failed (${oauthErr}).`)
-  }
-  const nextQuery = { ...route.query }
-  delete nextQuery.oauth_connected
-  delete nextQuery.oauth_error
-  await router.replace({ query: nextQuery })
-})
 </script>
 
 <template>
