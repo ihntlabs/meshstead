@@ -2,7 +2,6 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.ApiKeys;
 using Meshstead.Orgs;
-using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -29,13 +28,10 @@ public static class CreateApiKeyEndpoint
     public static async Task<(ProblemDetails, AgentDefinition?)> LoadAsync(
         CreateApiKey cmd,
         [NotBody] Person caller,
-        HttpContext httpContext,
         IQuerySession session,
         CancellationToken ct)
     {
-        if (cmd.AllowAdmin && (caller.Role != OrgRole.Admin
-            || (httpContext.User.HasClaim(c => c.Type == ApiKeyAuthenticationHandler.ApiKeyIdClaim)
-                && !httpContext.User.IsInRole(nameof(OrgRole.Admin)))))
+        if (cmd.AllowAdmin && caller.Role != OrgRole.Admin)
             return (Refusals.BadRequest(AdminScopeTitle), null);
 
         var activeCount = await session.Query<PersonalApiKey>()

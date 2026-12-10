@@ -1,7 +1,9 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Marten;
 using Meshstead.Agents;
 using Meshstead.ApiKeys;
+using Meshstead.Channels;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.ApiKeys;
@@ -66,11 +68,33 @@ public class LaunchHardeningTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.WithRequestHeader("Authorization", $"Bearer {chatCreated.Key}");
+            s.Post.Json(new { name = "Self-minted" }).ToUrl("/api/me/api-keys");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {chatCreated.Key}");
+            s.Get.Url("/api/people");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {chatCreated.Key}");
             s.Get.Url("/api/admin/tools");
             s.StatusCodeShouldBe(403);
         });
 
-        // Admin creates admin-scoped key -> can call /api/admin/tools (200)
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {chatCreated.Key}");
+            s.Post.Url("/hubs/chat/negotiate");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Admin creates admin-scoped key -> can call /api/admin/tools (200) and /v1/models (200),
+        // but NOT personal /api/people, /api/me/api-keys, or /hubs/chat/negotiate (403)
         var adminRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -88,6 +112,67 @@ public class LaunchHardeningTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(200);
         });
 
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {adminCreated.Key}");
+            s.Get.Url("/v1/models");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {adminCreated.Key}");
+            s.Get.Url("/api/people");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {adminCreated.Key}");
+            s.Post.Json(new { name = "Admin-key minted" }).ToUrl("/api/me/api-keys");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {adminCreated.Key}");
+            s.Post.Url("/hubs/chat/negotiate");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Legacy key with empty Scopes -> gets ApiKeyScopes.Chat, can call /v1/models (200), refused on /api/people (403)
+        var (legacyRaw, legacyPrefix, legacyHash) = ApiKeyCrypto.Generate();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var admin = (await session.LoadAsync<Person>(setup.PersonId))!;
+            session.Store(new PersonalApiKey
+            {
+                Id = Guid.NewGuid(),
+                OrgId = admin.OrgId,
+                PersonId = setup.PersonId,
+                Name = "Legacy key",
+                KeyPrefix = legacyPrefix,
+                KeyHash = legacyHash,
+                Scopes = [],
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {legacyRaw}");
+            s.Get.Url("/v1/models");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {legacyRaw}");
+            s.Get.Url("/api/people");
+            s.StatusCodeShouldBe(403);
+        });
+
         // List returns scopes
         var listRes = await f.Host.Scenario(s =>
         {
@@ -97,7 +182,7 @@ public class LaunchHardeningTests(MeshsteadFixture f) : IAsyncLifetime
         });
         var list = await listRes.ReadAsJsonAsync<List<ApiKeySummary>>();
         list.ShouldNotBeNull();
-        list.Count.ShouldBe(2);
+        list.Count.ShouldBe(3);
     }
 
     [Fact]
@@ -152,7 +237,23 @@ public class LaunchHardeningTests(MeshsteadFixture f) : IAsyncLifetime
 
         var roomId = await f.CreateSharedRoomAsync(setup.PersonId, "Team", [setup.PersonId, member.PersonId], []);
 
-        // Deactivate Alice -> revokes key, removes from shared room, sets DisabledAt
+        var unusedCodeHash = ChannelLinkCodeFormat.Hash("UNUSED-CODE-1");
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var admin = (await session.LoadAsync<Person>(setup.PersonId))!;
+            session.Store(new ChannelLinkCode
+            {
+                Id = unusedCodeHash,
+                OrgId = admin.OrgId,
+                PersonId = member.PersonId,
+                ChannelId = "telegram",
+                CreatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
+            });
+            await session.SaveChangesAsync();
+        }
+
+        // Deactivate Alice -> revokes key, removes from shared room, deletes unused link codes, sets DisabledAt
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -171,6 +272,9 @@ public class LaunchHardeningTests(MeshsteadFixture f) : IAsyncLifetime
 
             var room = await q.LoadAsync<Room>(roomId);
             room!.People.ShouldNotContain(member.PersonId);
+
+            var linkCode = await q.LoadAsync<ChannelLinkCode>(unusedCodeHash);
+            linkCode.ShouldBeNull();
         }
 
         // Disabled person rejected on API calls and API key auth

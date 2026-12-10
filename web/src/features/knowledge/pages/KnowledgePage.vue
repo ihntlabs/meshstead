@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { FolderSync, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
-import { nextTick, useId, useTemplateRef } from 'vue'
+import { computed, nextTick, shallowRef, useId, useTemplateRef } from 'vue'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
@@ -12,6 +15,19 @@ import { useKnowledge } from '../composables/useKnowledge'
 
 const fieldId = useId()
 const syncSectionEl = useTemplateRef<HTMLDetailsElement>('syncSectionEl')
+const confirmingDeleteCollection = shallowRef<{ id: string; name: string } | null>(null)
+const deletingCollection = computed(() => deleteCollectionMutation.isPending.value)
+
+async function confirmDeleteCollection() {
+  if (!confirmingDeleteCollection.value) return
+  try {
+    await deleteCollectionMutation.mutateAsync(confirmingDeleteCollection.value.id)
+    confirmingDeleteCollection.value = null
+    toast.success('Collection deleted.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not delete collection.')
+  }
+}
 
 const {
   isAdmin,
@@ -166,7 +182,9 @@ async function openSyncSection() {
               <Button
                 size="sm"
                 variant="destructive"
-                @click="deleteCollectionMutation.mutate(selectedCollection.id)"
+                data-delete-collection
+                :disabled="deleteCollectionMutation.isPending.value"
+                @click="confirmingDeleteCollection = { id: selectedCollection.id, name: selectedCollection.name }"
               >
                 <Trash2 class="size-3.5" />
               </Button>
@@ -428,6 +446,18 @@ async function openSyncSection() {
       @delete="onDeleteDoc"
       @navigate-wikilink="navigateWikilink"
       @filter-tag="filterByTag"
+    />
+
+    <ConfirmDialog
+      :open="confirmingDeleteCollection !== null"
+      :title="`Delete ${confirmingDeleteCollection?.name ?? 'collection'}?`"
+      description="This permanently deletes the knowledge collection and all of its documents."
+      confirm-label="Delete collection"
+      confirming-label="Deleting…"
+      confirm-test-id="confirm-delete-collection"
+      :busy="deletingCollection"
+      @update:open="(open) => { if (!open) confirmingDeleteCollection = null }"
+      @confirm="confirmDeleteCollection"
     />
   </div>
 </template>

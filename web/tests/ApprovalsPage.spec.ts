@@ -63,9 +63,15 @@ describe('ApprovalsPage', () => {
 
     await wrapper.get('[data-revoke]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
+    expect(calls).not.toContain('DELETE /api/me/standing-approvals/r1')
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-revoke-approval"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
 
     expect(calls).toContain('DELETE /api/me/standing-approvals/r1')
     expect(calls.filter((c) => c === 'GET /api/me/standing-approvals')).toHaveLength(2)
+    wrapper.unmount()
   })
 
   it('a_failed_revoke_keeps_the_row_and_shows_why', async () => {
@@ -73,9 +79,14 @@ describe('ApprovalsPage', () => {
 
     await wrapper.get('[data-revoke]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-revoke-approval"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.findAll('[data-rule]')).toHaveLength(1)
     expect(wrapper.get('[data-error]').text()).toBe('It is not yours.')
+    wrapper.unmount()
   })
 
   it('a_refetch_that_fails_keeps_the_stale_list_and_says_why_above_it', async () => {

@@ -337,6 +337,69 @@ public class JmapAndGoogleProviderTests
         updated.Summary.ShouldBe("Lunch Updated");
     }
 
+    [Fact]
+    public async Task google_calendar_create_event_sets_sendUpdates_all_only_when_attendees_present()
+    {
+        var stub = new StubHttpHandler((req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal))
+            {
+                return JsonOk(new
+                {
+                    id = "gev-att-1",
+                    summary = "Sync",
+                    start = new { dateTime = "2026-12-03T12:00:00Z" },
+                    end = new { dateTime = "2026-12-03T13:00:00Z" },
+                });
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(stub);
+        var clock = new ManualTime();
+        var now = clock.GetUtcNow();
+        var tokens = new GoogleOAuthTokenSource(
+            http,
+            new MailCalSecretPayload(BearerToken: "valid-token", TokenExpiresAt: now.AddHours(1)),
+            clock);
+        var cal = new GoogleCalendarProvider(tokens);
+
+        // 1. Valid attendees -> ?sendUpdates=all and trimmed attendees in JSON.
+        await cal.CreateEventAsync(
+            new CalendarEventCreate(null, "With Attendees", now, now.AddHours(1), Attendees: [" bob@example.com ", "  ", "carol@example.com"]),
+            CancellationToken.None);
+        var withAtt = stub.Requests[^1];
+        withAtt.Method.ShouldBe(HttpMethod.Post);
+        withAtt.Uri.PathAndQuery.ShouldBe("/calendar/v3/calendars/primary/events?sendUpdates=all");
+        using (var doc = JsonDocument.Parse(withAtt.Body!))
+        {
+            var att = doc.RootElement.GetProperty("attendees").EnumerateArray().Select(e => e.GetProperty("email").GetString()).ToArray();
+            att.ShouldBe(["bob@example.com", "carol@example.com"]);
+        }
+
+        // 2. Null attendees -> no ?sendUpdates=all and no attendees property in JSON.
+        await cal.CreateEventAsync(
+            new CalendarEventCreate(null, "No Attendees", now, now.AddHours(1), Attendees: null),
+            CancellationToken.None);
+        var noAtt = stub.Requests[^1];
+        noAtt.Uri.PathAndQuery.ShouldBe("/calendar/v3/calendars/primary/events");
+        using (var doc = JsonDocument.Parse(noAtt.Body!))
+        {
+            doc.RootElement.TryGetProperty("attendees", out _).ShouldBeFalse();
+        }
+
+        // 3. Whitespace-only attendees -> no ?sendUpdates=all and no attendees property in JSON.
+        await cal.CreateEventAsync(
+            new CalendarEventCreate(null, "Blank Attendees", now, now.AddHours(1), Attendees: [" ", "\t"]),
+            CancellationToken.None);
+        var blankAtt = stub.Requests[^1];
+        blankAtt.Uri.PathAndQuery.ShouldBe("/calendar/v3/calendars/primary/events");
+        using (var doc = JsonDocument.Parse(blankAtt.Body!))
+        {
+            doc.RootElement.TryGetProperty("attendees", out _).ShouldBeFalse();
+        }
+    }
+
     private static HttpResponseMessage JsonOk(object payload) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json") };
 }

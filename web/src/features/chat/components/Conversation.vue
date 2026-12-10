@@ -15,6 +15,7 @@ import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
+import { useChatDrafts } from '../composables/useChatDrafts'
 import { useChat } from '../store'
 import ApprovalCard from './ApprovalCard.vue'
 import BackgroundProcessPill from './BackgroundProcessPill.vue'
@@ -82,7 +83,74 @@ const voiceCall = useVoiceConversation({
 })
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
-const draft = ref('')
+const {
+  draft,
+  activeDraftKey,
+  getDraft,
+  setDraft,
+  setPendingDraftOverride,
+} = useChatDrafts({
+  personId: computed(() => session.me?.personId ?? null),
+  roomId: computed(() => chat.currentRoomId),
+  threadId: computed(() => chat.currentThreadId),
+  offRecord: computed(() => chat.currentThread?.offRecord ?? false),
+})
+
+interface PendingSend {
+  key: string | null
+  roomId: string | null
+  threadId: string | null
+  text: string
+  attachments: ComposerAttachment[]
+}
+const pendingSends: PendingSend[] = []
+
+function handleComposerSend(text: string, attachments?: ComposerAttachment[]) {
+  pendingSends.push({
+    key: activeDraftKey.value,
+    roomId: chat.currentRoomId,
+    threadId: chat.currentThreadId,
+    text,
+    attachments: attachments ?? [],
+  })
+  if (attachments?.length) emit('send', text, attachments)
+  else emit('send', text)
+}
+
+function takePendingSend(text?: string, attachments?: ComposerAttachment[]): PendingSend | undefined {
+  if (pendingSends.length === 0) return undefined
+  if (text === undefined && attachments === undefined) return pendingSends.shift()
+  const idx = pendingSends.findIndex((p) => {
+    if (attachments?.length) return p.attachments === attachments && p.text === text
+    return p.text === text && p.attachments.length === 0
+  })
+  const matched = idx >= 0 ? idx : 0
+  return pendingSends.splice(matched, 1)[0]
+}
+
+function settleSend(ok: boolean, text?: string, attachments?: ComposerAttachment[]) {
+  const pending = takePendingSend(text, attachments)
+  if (!pending) return
+  if (ok) {
+    if (pending.attachments.length) {
+      composer.value?.commitSentAttachments(pending.attachments)
+    }
+    return
+  }
+  const createdThreadFromNew =
+    pending.threadId === null && chat.currentThreadId !== null && chat.currentRoomId === pending.roomId
+  const restoreKey = createdThreadFromNew ? activeDraftKey.value : pending.key
+  if (restoreKey && pending.text && !getDraft(restoreKey)) {
+    setDraft(restoreKey, pending.text)
+  }
+  if (pending.attachments.length) {
+    if (chat.currentThreadId === pending.threadId || createdThreadFromNew) {
+      composer.value?.restoreAttachments(pending.attachments)
+    } else {
+      composer.value?.commitSentAttachments(pending.attachments)
+    }
+  }
+}
 
 /** Agents that can be @mentioned here: the room's agents, in shared rooms only. */
 const mentionable = computed(() => {
@@ -226,7 +294,7 @@ function insertMention(token: string) {
   void composer.value?.focus()
 }
 
-defineExpose({ insertMention })
+defineExpose({ insertMention, settleSend })
 
 /** A starter prompt fills the composer and hands over the caret. Sending stays the reader's call. */
 function useStarter(text: string) {
@@ -242,8 +310,8 @@ watch(
   () => chat.currentRoomId,
   (room) => {
     const waiting = takePendingDraft(room)
-    if (waiting === null) return
-    draft.value = waiting
+    if (waiting === null || !room) return
+    setPendingDraftOverride(room, waiting)
     void nextTick(() => composer.value?.focus())
   },
   { immediate: true },
@@ -327,9 +395,14 @@ async function onStopProcess(processId: string) {
 }
 
 watch(
-  () => [chat.historicalTimeline.length, chat.liveTimeline.length, chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
-  async (_, old) => {
-    const threadChanged = old && old[2] !== chat.currentThreadId
+  [
+    () => chat.historicalTimeline.length,
+    () => chat.liveTimeline.length,
+    () => (chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0),
+    () => chat.currentThreadId,
+  ],
+  async ([, , , nextThread], old) => {
+    const threadChanged = old !== undefined && old[3] !== nextThread
     const follow = threadChanged || nearBottom()
     await nextTick()
     if (follow && scroller.value) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
@@ -551,7 +624,7 @@ watch(
           :gifs-enabled="gifsEnabled"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @toggle-voice-call="voiceCall.toggle()"
-          @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"
+          @send="handleComposerSend"
         />
       </div>
     </div>

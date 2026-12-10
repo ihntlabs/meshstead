@@ -25,6 +25,7 @@ public sealed class ApiKeyAuthenticationHandler(
 {
     public const string SchemeName = "ApiKey";
     public const string ApiKeyIdClaim = "meshstead:api_key_id";
+    public const string ApiKeyScopeClaim = "meshstead:api_key_scope";
     public const string DefaultAgentClaim = "meshstead:api_key_default_agent";
     private const string BearerPrefix = "Bearer ";
 
@@ -79,6 +80,10 @@ public sealed class ApiKeyAuthenticationHandler(
             new(ClaimTypes.Role, effectiveRole.ToString()),
             new(ApiKeyIdClaim, key.Id.ToString()),
         };
+        if (key.Scopes is not { Count: > 0 } || key.HasScope(ApiKeyScopes.Chat))
+            claims.Add(new(ApiKeyScopeClaim, ApiKeyScopes.Chat));
+        if (person.Role == OrgRole.Admin && key.HasScope(ApiKeyScopes.Admin))
+            claims.Add(new(ApiKeyScopeClaim, ApiKeyScopes.Admin));
         if (!string.IsNullOrEmpty(key.DefaultAgentId))
             claims.Add(new(DefaultAgentClaim, key.DefaultAgentId));
 

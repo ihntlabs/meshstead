@@ -195,4 +195,130 @@ describe('KnowledgePage', () => {
     expect(wrapper.find('input[value="directory"]').exists()).toBe(false)
     expect(wrapper.find('input[value="git"]').exists()).toBe(true)
   })
+
+  it('confirms before deleting a collection or document', async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        calls.push(`${method} ${url}`)
+        if (url.endsWith('/api/knowledge/capabilities')) {
+          return new Response(JSON.stringify({ directorySyncEnabled: false, embeddingsEnabled: false, embeddingsModel: null }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/api/knowledge/collections')) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 'col1',
+                name: 'Handbook',
+                description: null,
+                canManage: true,
+                visibility: 'org',
+                documentCount: 1,
+                source: {
+                  kind: 'manual',
+                  directoryPath: null,
+                  gitRepoUrl: null,
+                  gitBranch: null,
+                  pathPrefix: null,
+                  hasAuthToken: false,
+                  authTokenLast4: null,
+                  hasWebhookSecret: false,
+                  ignoreGlobs: [],
+                  syncIntervalMinutes: 15,
+                  writebackSubfolder: null,
+                  lastSyncedAt: null,
+                  lastSyncError: null,
+                  lastSyncSummary: null,
+                },
+                createdAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/knowledge/collections/col1/documents/content')) {
+          return new Response(
+            JSON.stringify({
+              id: 'doc1',
+              collectionId: 'col1',
+              path: 'notes/intro.md',
+              title: 'Intro',
+              content: 'Hello',
+              tags: [],
+              aliases: [],
+              links: [],
+              updatedAt: '2026-01-01T00:00:00Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/knowledge/collections/col1/documents')) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 'doc1',
+                collectionId: 'col1',
+                path: 'notes/intro.md',
+                title: 'Intro',
+                tags: [],
+                aliases: [],
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (method === 'DELETE') {
+          return new Response(null, { status: 204 })
+        }
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = mount(KnowledgePage, {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: qc }]],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-delete-collection]').trigger('click')
+    await flushPromises()
+    expect(calls.some((c) => c.startsWith('DELETE '))).toBe(false)
+
+    const confirmCollectionBtn = document.body.querySelector('[data-testid="confirm-delete-collection"]') as HTMLButtonElement
+    expect(confirmCollectionBtn).toBeTruthy()
+    confirmCollectionBtn.click()
+    await flushPromises()
+    expect(calls.some((c) => c.startsWith('DELETE ') && c.includes('/api/knowledge/collections/col1'))).toBe(true)
+
+    const docBtn = wrapper.findAll('button').find((b) => b.text().includes('Intro'))!
+    await docBtn.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const deleteDocBtn = document.body.querySelector('[data-delete-document]') as HTMLButtonElement
+    expect(deleteDocBtn).toBeTruthy()
+    deleteDocBtn.click()
+    await flushPromises()
+    expect(calls.some((c) => c.startsWith('DELETE ') && c.includes('notes%2Fintro.md'))).toBe(false)
+
+    const confirmDocBtn = document.body.querySelector('[data-testid="confirm-delete-document"]') as HTMLButtonElement
+    expect(confirmDocBtn).toBeTruthy()
+    confirmDocBtn.click()
+    await flushPromises()
+    expect(calls.some((c) => c.startsWith('DELETE ') && c.includes('documents'))).toBe(true)
+
+    wrapper.unmount()
+  })
 })

@@ -1,7 +1,9 @@
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Voice;
+using Meshstead.Web.Auth;
 using Meshstead.Web.Voice;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
@@ -32,6 +34,7 @@ public static class AudioTranscriptionsEndpoint
         return (WolverineContinue.Result(), resolution);
     }
 
+    [Authorize(Policy = Policies.ApiChat)]
     [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/audio/transcriptions")]
     [RequestSizeLimit(VoiceSettings.MaxAllowedAudioBytes + 65_536)]

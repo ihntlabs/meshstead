@@ -2,10 +2,13 @@
 import { ExternalLink, Globe, Monitor, Play, Plus, Trash2 } from '@lucide/vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { toast } from 'vue-sonner'
 import { listThreadPreviews, openPreview } from '@/features/chat/api'
 import type { PreviewPartData } from '@/features/chat/types'
+import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -75,6 +78,25 @@ const notifyAssignee = shallowRef(true)
 const activeTab = shallowRef<'comments' | 'audit'>('comments')
 const threadPreviews = ref<PreviewPartData[]>([])
 const openingPreviewKey = shallowRef<string | null>(null)
+const loadedCardId = shallowRef<string | null>(null)
+const loadedLinkedThreadId = shallowRef<string | null>(null)
+const confirmingDeleteCard = shallowRef(false)
+
+interface CardSyncedSnapshot {
+  title: string
+  description: string
+  priority: CardPriority
+  labelsText: string
+  blockedReason: string
+  criteriaKey: string
+  notifyAssignee: boolean
+}
+
+let lastSynced: CardSyncedSnapshot | null = null
+
+function serializeCriteriaContent(items: readonly AcceptanceCriterionInput[]): string {
+  return JSON.stringify(items.map((c) => ({ text: c.text, checked: c.checked })))
+}
 
 const pinnedWorkspaceAgent = computed(() => {
   const key = props.card?.workspaceKey
@@ -87,27 +109,98 @@ watch(
   () => props.card,
   (card) => {
     if (!card) {
+      loadedCardId.value = null
+      loadedLinkedThreadId.value = null
+      lastSynced = null
       threadPreviews.value = []
+      confirmingDeleteCard.value = false
       return
     }
-    title.value = card.title
-    description.value = card.description
-    priority.value = card.priority
-    labelsText.value = card.labels.join(', ')
+
+    const serverLabelsText = card.labels.join(', ')
+    const serverBlockedReason = card.blockedReason ?? ''
+    const serverSelectedAssignee = card.assignee ? `${card.assignee.kind}:${card.assignee.id}` : ''
+    const serverCriteria = card.acceptanceCriteria.map((c) => ({ id: c.id, text: c.text, checked: c.checked }))
+    const serverCriteriaKey = serializeCriteriaContent(serverCriteria)
+    const serverNotifyAssignee = card.column !== 'Done' && card.assignee?.kind === 'Agent'
+    const nextLinkedThreadId = card.linkedThreadId ?? null
+
+    if (card.id !== loadedCardId.value) {
+      loadedCardId.value = card.id
+      title.value = card.title
+      description.value = card.description
+      priority.value = card.priority
+      labelsText.value = serverLabelsText
+      column.value = card.column
+      blockedReason.value = serverBlockedReason
+      selectedAssignee.value = serverSelectedAssignee
+      criteria.value = serverCriteria
+      newCriterionText.value = ''
+      commentBody.value = ''
+      notifyAssignee.value = serverNotifyAssignee
+      lastSynced = {
+        title: card.title,
+        description: card.description,
+        priority: card.priority,
+        labelsText: serverLabelsText,
+        blockedReason: serverBlockedReason,
+        criteriaKey: serverCriteriaKey,
+        notifyAssignee: serverNotifyAssignee,
+      }
+      loadedLinkedThreadId.value = nextLinkedThreadId
+      if (nextLinkedThreadId) {
+        void loadCardPreviews(nextLinkedThreadId)
+      } else {
+        threadPreviews.value = []
+      }
+      return
+    }
+
+    // Same card refreshed via 15s poll or SignalR: preserve unsaved local edits and in-progress comment/criterion drafts.
+    // Column and assignee always follow the server so rejected moves/assignments snap back immediately.
     column.value = card.column
-    blockedReason.value = card.blockedReason ?? ''
-    selectedAssignee.value = card.assignee ? `${card.assignee.kind}:${card.assignee.id}` : ''
-    criteria.value = card.acceptanceCriteria.map((c) => ({ id: c.id, text: c.text, checked: c.checked }))
-    newCriterionText.value = ''
-    commentBody.value = ''
-    notifyAssignee.value = card.column !== 'Done' && card.assignee?.kind === 'Agent'
-    if (card.linkedThreadId) {
-      void loadCardPreviews(card.linkedThreadId)
-    } else {
-      threadPreviews.value = []
+    selectedAssignee.value = serverSelectedAssignee
+
+    const prev = lastSynced
+    if (!prev || title.value === prev.title || title.value === card.title) title.value = card.title
+    if (!prev || description.value === prev.description || description.value === card.description) description.value = card.description
+    if (!prev || priority.value === prev.priority || priority.value === card.priority) priority.value = card.priority
+    if (!prev || labelsText.value === prev.labelsText || labelsText.value === serverLabelsText) labelsText.value = serverLabelsText
+    if (!prev || blockedReason.value === prev.blockedReason || blockedReason.value === serverBlockedReason) blockedReason.value = serverBlockedReason
+    if (!prev || notifyAssignee.value === prev.notifyAssignee || notifyAssignee.value === serverNotifyAssignee) notifyAssignee.value = serverNotifyAssignee
+    const localCriteriaKey = serializeCriteriaContent(criteria.value)
+    if (!prev || localCriteriaKey === prev.criteriaKey || localCriteriaKey === serverCriteriaKey) criteria.value = serverCriteria
+
+    lastSynced = {
+      title: card.title,
+      description: card.description,
+      priority: card.priority,
+      labelsText: serverLabelsText,
+      blockedReason: serverBlockedReason,
+      criteriaKey: serverCriteriaKey,
+      notifyAssignee: serverNotifyAssignee,
+    }
+
+    if (nextLinkedThreadId !== loadedLinkedThreadId.value) {
+      loadedLinkedThreadId.value = nextLinkedThreadId
+      if (nextLinkedThreadId) {
+        void loadCardPreviews(nextLinkedThreadId)
+      } else {
+        threadPreviews.value = []
+      }
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.busy,
+  (now, prev) => {
+    if (prev && !now && props.card) {
+      column.value = props.card.column
+      selectedAssignee.value = props.card.assignee ? `${props.card.assignee.kind}:${props.card.assignee.id}` : ''
+    }
+  },
 )
 
 async function loadCardPreviews(threadId: string) {
@@ -142,8 +235,8 @@ async function launchPreview(preview: PreviewPartData) {
       path: preview.path,
     })
     window.open(res.url, '_blank', 'noopener')
-  } catch {
-    // Preview server may be stopped; ignore gracefully
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Preview server is unavailable.')
   } finally {
     openingPreviewKey.value = null
   }
@@ -151,13 +244,18 @@ async function launchPreview(preview: PreviewPartData) {
 
 function saveDetails() {
   if (!props.card || !title.value.trim()) return
+  const trimmedTitle = title.value.trim()
+  const trimmedDescription = description.value.trim()
   const labels = labelsText.value
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+  title.value = trimmedTitle
+  description.value = trimmedDescription
+  labelsText.value = labels.join(', ')
   emit('update', props.card.id, {
-    title: title.value.trim(),
-    description: description.value.trim(),
+    title: trimmedTitle,
+    description: trimmedDescription,
     priority: priority.value,
     labels,
     criteria: criteria.value,
@@ -419,11 +517,23 @@ function submitComment() {
       </div>
 
       <DialogFooter class="flex items-center justify-between border-t pt-3 sm:justify-between">
-        <Button type="button" variant="destructive" size="sm" data-delete-card :disabled="busy" @click="emit('delete', card.id)">
+        <Button type="button" variant="destructive" size="sm" data-delete-card :disabled="busy" @click="confirmingDeleteCard = true">
           Delete card
         </Button>
         <Button type="button" variant="outline" @click="emit('close')">Close</Button>
       </DialogFooter>
+
+      <ConfirmDialog
+        :open="confirmingDeleteCard"
+        :title="`Delete #${card.number} ${card.title}?`"
+        description="This permanently deletes the card and its comments and audit trail."
+        confirm-label="Delete card"
+        confirming-label="Deleting…"
+        confirm-test-id="confirm-delete-card"
+        :busy="busy"
+        @update:open="(open) => { if (!open) confirmingDeleteCard = false }"
+        @confirm="emit('delete', card.id)"
+      />
     </DialogContent>
   </Dialog>
 </template>

@@ -442,11 +442,15 @@ public sealed class GoogleCalendarProvider(
         };
         if (!string.IsNullOrWhiteSpace(create.Location)) payload["location"] = create.Location;
         if (!string.IsNullOrWhiteSpace(create.Description)) payload["description"] = create.Description;
-        if (create.Attendees is { Count: > 0 })
-            payload["attendees"] = create.Attendees.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => new { email = a.Trim() }).ToArray();
+        var attendees = create.Attendees?.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => new { email = a.Trim() }).ToArray() ?? [];
+        if (attendees.Length > 0)
+            payload["attendees"] = attendees;
 
         var json = JsonSerializer.Serialize(payload);
-        using var resp = await tokens.SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Post, new Uri(_base, $"calendars/{Uri.EscapeDataString(calId)}/events"))
+        var path = attendees.Length > 0
+            ? $"calendars/{Uri.EscapeDataString(calId)}/events?sendUpdates=all"
+            : $"calendars/{Uri.EscapeDataString(calId)}/events";
+        using var resp = await tokens.SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Post, new Uri(_base, path))
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
         }, ct);

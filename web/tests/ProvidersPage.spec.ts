@@ -105,12 +105,18 @@ describe('ProvidersPage', () => {
 
     const remove = wrapper.findAll('button').find((b) => b.text() === 'Remove')!
     await remove.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-remove-provider"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
     await flush()
     expect(remove.attributes('disabled')).toBeDefined()
+    expect(confirmBtn.disabled).toBe(true)
 
     release({ status: 204 })
     for (let i = 0; i < 4; i++) await flush()
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
+    wrapper.unmount()
   })
 
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
