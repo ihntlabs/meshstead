@@ -19,7 +19,31 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record McpToolView(string RemoteName, string ToolName, string Description, ToolEffect Effect);
+public sealed record McpToolView(string RemoteName, string ToolName, string Description, ToolEffect Effect, bool Enabled);
+
+public sealed record McpServerHealthView(
+    string Status,
+    int ConsecutiveTrips,
+    int RecentFailures,
+    DateTimeOffset? NextRetryAt,
+    string? LastError,
+    DateTimeOffset? LastSuccessAt)
+{
+    public static McpServerHealthView From(McpServerHealth h) => new(
+        h.Status switch
+        {
+            McpHealthStatus.Healthy => "healthy",
+            McpHealthStatus.Degraded => "degraded",
+            McpHealthStatus.Open => "open",
+            McpHealthStatus.HalfOpen => "half_open",
+            _ => "healthy",
+        },
+        h.ConsecutiveTrips,
+        h.RecentFailures,
+        h.NextRetryAt,
+        h.LastError,
+        h.LastSuccessAt);
+}
 
 public sealed record McpEnvEntryView(string Key, string? Value, bool IsSecret);
 
@@ -29,6 +53,7 @@ public sealed record McpServerView(
     string Transport,
     string Url,
     bool Enabled,
+    string Trust,
     string AuthKind,
     string? AuthHeaderName,
     bool HasSecret,
@@ -38,15 +63,17 @@ public sealed record McpServerView(
     DateTimeOffset? LastSyncedAt,
     string? LastSyncError,
     IReadOnlyList<McpToolView> Tools,
-    IReadOnlyList<McpEnvEntryView> EnvEntries)
+    IReadOnlyList<McpEnvEntryView> EnvEntries,
+    McpServerHealthView Health)
 {
-    public static McpServerView Of(McpServer s)
+    public static McpServerView Of(McpServer s, McpServerHealth? health = null)
     {
         var entries = (s.PlainEnv ?? [])
             .Select(kv => new McpEnvEntryView(kv.Key, kv.Value, IsSecret: false))
             .Concat((s.EnvKeys ?? []).Select(k => new McpEnvEntryView(k, null, IsSecret: true)))
             .OrderBy(e => e.Key, StringComparer.Ordinal)
             .ToList();
+        var disabled = (s.DisabledTools ?? []).ToHashSet(StringComparer.Ordinal);
 
         return new(
             s.Slug,
@@ -54,6 +81,7 @@ public sealed record McpServerView(
             McpRules.ToWireTransportKind(s.Transport),
             s.Url,
             s.Enabled,
+            McpRules.ToWireTrustLevel(s.Trust),
             McpRules.ToWireAuthKind(s.AuthKind),
             s.AuthHeaderName,
             s.SecretBlobId is not null,
@@ -62,8 +90,9 @@ public sealed record McpServerView(
             s.EnvKeys ?? [],
             s.LastSyncedAt,
             s.LastSyncError,
-            [.. s.Tools.Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect))],
-            entries);
+            [.. (s.Tools ?? []).Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect, !disabled.Contains(t.RemoteName)))],
+            entries,
+            McpServerHealthView.From(health ?? McpServerHealth.Healthy));
     }
 }
 
@@ -78,9 +107,12 @@ public sealed record McpServerInput(
     string? Command = null,
     List<string>? Args = null,
     Dictionary<string, string?>? Env = null,
-    Dictionary<string, string>? PlainEnv = null);
+    Dictionary<string, string>? PlainEnv = null,
+    string? Trust = null);
 
 public sealed record McpEnabledInput(bool? Enabled);
+
+public sealed record McpToolToggleInput(string? RemoteName = null, bool? Enabled = null, bool All = false);
 
 public static class AdminListMcpEndpoint
 {
@@ -89,10 +121,14 @@ public static class AdminListMcpEndpoint
     public static async Task<IReadOnlyList<McpServerView>> Get(
         [NotBody] Person caller,
         McpServerStore store,
-        CancellationToken ct) =>
-        (await store.ListAsync(new OrgId(caller.OrgId), ct))
-        .Select(McpServerView.Of)
-        .ToList();
+        IMcpHealthTracker health,
+        CancellationToken ct)
+    {
+        var org = new OrgId(caller.OrgId);
+        return (await store.ListAsync(org, ct))
+            .Select(s => McpServerView.Of(s, health.GetServerHealth(org, s.Slug)))
+            .ToList();
+    }
 }
 
 public static class AdminPutMcpEndpoint
@@ -126,11 +162,19 @@ public static class AdminPutMcpEndpoint
         if (!McpRules.TryParseTransportKind(input.Transport, out var transport))
             return (Refusals.BadRequest("Transport must be 'http' or 'stdio'."), null);
 
+        McpTrustLevel? trust = null;
+        if (input.Trust is not null)
+        {
+            if (!McpRules.TryParseTrustLevel(input.Trust, out var parsedTrust))
+                return (Refusals.BadRequest("Trust must be 'trusted' or 'untrusted'."), null);
+            trust = parsedTrust;
+        }
+
         var org = new OrgId(caller.OrgId);
         var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
 
         if (transport == McpTransportKind.Stdio)
-            return await LoadStdioAsync(normalizedSlug, trimmedName, input, org, existing, store, stdioClient, key, clock, ct);
+            return await LoadStdioAsync(normalizedSlug, trimmedName, input, org, existing, trust, store, stdioClient, key, clock, ct);
 
         if (!McpRules.TryNormalizeUrl(input.Url, out var uri, out var urlError))
             return (Refusals.BadRequest(urlError!), null);
@@ -210,7 +254,7 @@ public static class AdminPutMcpEndpoint
         {
             var prepared = await store.PrepareUpsertAsync(
                 org, normalizedSlug, trimmedName, uri.ToString(), authKind, headerName,
-                input.Secret, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct);
+                input.Secret, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct, trust);
             return (WolverineContinue.NoProblems, new Plan(prepared, newDest, audit));
         }
         catch (ArgumentException ex)
@@ -230,13 +274,16 @@ public static class AdminPutMcpEndpoint
         [NotBody] Plan plan,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
+        IMcpHealthTracker health,
         CancellationToken ct)
     {
         plan.Prepared.Execute(session);
+        var org = new OrgId(plan.Prepared.Server.OrgId);
+        health.ResetServer(org, plan.Prepared.Server.Slug);
         if (plan.Prepared.Server.Transport == McpTransportKind.Stdio)
-            await stdioClient.EvictAsync(new OrgId(plan.Prepared.Server.OrgId), plan.Prepared.Server.Slug, ct);
+            await stdioClient.EvictAsync(org, plan.Prepared.Server.Slug, ct);
         return (
-            McpServerView.Of(plan.Prepared.Server),
+            McpServerView.Of(plan.Prepared.Server, health.GetServerHealth(org, plan.Prepared.Server.Slug)),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
             plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>());
     }
@@ -247,6 +294,7 @@ public static class AdminPutMcpEndpoint
         McpServerInput input,
         OrgId org,
         McpServer? existing,
+        McpTrustLevel? trust,
         McpServerStore store,
         IMcpStdioClient stdioClient,
         SecretKey key,
@@ -291,7 +339,7 @@ public static class AdminPutMcpEndpoint
         try
         {
             var prepared = await store.PrepareStdioUpsertAsync(
-                org, slug, name, command, args, envUpdates, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct, plainEnv);
+                org, slug, name, command, args, envUpdates, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct, plainEnv, trust);
             return (WolverineContinue.NoProblems, new Plan(prepared, null, null));
         }
         catch (ArgumentException ex)
@@ -478,11 +526,14 @@ public static class AdminSyncMcpEndpoint
     public static async Task<(McpServerView, Store<McpServer>)> Post(
         [NotBody] McpServer server,
         IMcpStdioClient stdioClient,
+        IMcpHealthTracker health,
         CancellationToken ct)
     {
+        var org = new OrgId(server.OrgId);
+        health.ResetServer(org, server.Slug);
         if (server.Transport == McpTransportKind.Stdio)
-            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
-        return (McpServerView.Of(server), Storage.Store(server));
+            await stdioClient.EvictAsync(org, server.Slug, ct);
+        return (McpServerView.Of(server, health.GetServerHealth(org, server.Slug)), Storage.Store(server));
     }
 }
 
@@ -507,14 +558,104 @@ public static class AdminToggleMcpEndpoint
         McpEnabledInput input,
         [NotBody] McpServer server,
         IMcpStdioClient stdioClient,
+        IMcpHealthTracker health,
         TimeProvider clock,
         CancellationToken ct)
     {
+        var org = new OrgId(server.OrgId);
         server.Enabled = input.Enabled!.Value;
         server.UpdatedAt = clock.GetUtcNow();
+        health.ResetServer(org, server.Slug);
         if (server.Transport == McpTransportKind.Stdio)
-            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
-        return (McpServerView.Of(server), Storage.Store(server));
+            await stdioClient.EvictAsync(org, server.Slug, ct);
+        return (McpServerView.Of(server, health.GetServerHealth(org, server.Slug)), Storage.Store(server));
+    }
+}
+
+public static class AdminToggleMcpToolEndpoint
+{
+    public static async Task<(ProblemDetails, McpServer?)> LoadAsync(
+        string slug,
+        McpToolToggleInput input,
+        [NotBody] Person caller,
+        McpServerStore store,
+        CancellationToken ct)
+    {
+        if (input?.Enabled is null)
+            return (Refusals.BadRequest("Say whether the MCP tool is enabled."), null);
+        var server = await store.FindBySlugAsync(new OrgId(caller.OrgId), slug, ct);
+        if (server is null)
+            return (Refusals.NotFound(), null);
+
+        if (!input.All)
+        {
+            var remoteName = input.RemoteName?.Trim();
+            if (string.IsNullOrWhiteSpace(remoteName))
+                return (Refusals.BadRequest("Specify the remoteName of the MCP tool to toggle."), null);
+            if (!(server.Tools ?? []).Any(t => string.Equals(t.RemoteName, remoteName, StringComparison.Ordinal)))
+                return (Refusals.BadRequest($"Unknown MCP tool \"{remoteName}\" on server \"{server.Slug}\"."), null);
+        }
+
+        return (WolverineContinue.NoProblems, server);
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePut("/api/admin/mcp/{slug}/tools/enabled")]
+    public static (McpServerView, Store<McpServer>) Put(
+        McpToolToggleInput input,
+        [NotBody] McpServer server,
+        IMcpHealthTracker health,
+        TimeProvider clock)
+    {
+        var enabled = input.Enabled!.Value;
+        if (input.All)
+        {
+            server.DisabledTools = enabled
+                ? []
+                : [.. (server.Tools ?? []).Select(t => t.RemoteName).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal)];
+        }
+        else
+        {
+            var remoteName = input.RemoteName!.Trim();
+            var set = (server.DisabledTools ?? []).ToHashSet(StringComparer.Ordinal);
+            if (enabled)
+                set.Remove(remoteName);
+            else
+                set.Add(remoteName);
+            server.DisabledTools = [.. set.OrderBy(n => n, StringComparer.Ordinal)];
+        }
+
+        server.UpdatedAt = clock.GetUtcNow();
+        var view = McpServerView.Of(server, health.GetServerHealth(new OrgId(server.OrgId), server.Slug));
+        return (view, Storage.Store(server));
+    }
+}
+
+public static class AdminReconnectMcpEndpoint
+{
+    public static async Task<(ProblemDetails, McpServer?)> LoadAsync(
+        string slug,
+        [NotBody] Person caller,
+        McpServerStore store,
+        CancellationToken ct)
+    {
+        var server = await store.FindBySlugAsync(new OrgId(caller.OrgId), slug, ct);
+        return server is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, server);
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePost("/api/admin/mcp/{slug}/reconnect")]
+    public static async Task<McpServerView> Post(
+        [NotBody] McpServer server,
+        IMcpHealthTracker health,
+        IMcpStdioClient stdioClient,
+        CancellationToken ct)
+    {
+        var org = new OrgId(server.OrgId);
+        health.ResetServer(org, server.Slug);
+        if (server.Transport == McpTransportKind.Stdio)
+            await stdioClient.EvictAsync(org, server.Slug, ct);
+        return McpServerView.Of(server, health.GetServerHealth(org, server.Slug));
     }
 }
 
@@ -536,15 +677,18 @@ public static class AdminDeleteMcpEndpoint
         [NotBody] McpServer server,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
+        IMcpHealthTracker health,
         ISandboxClient sandbox,
         CancellationToken ct)
     {
+        var org = new OrgId(server.OrgId);
         session.Delete(server);
         if (server.SecretBlobId is { } blobId)
             session.Delete<SecretBlob>(blobId);
+        health.ResetServer(org, server.Slug);
         if (server.Transport == McpTransportKind.Stdio)
         {
-            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
+            await stdioClient.EvictAsync(org, server.Slug, ct);
             try
             {
                 await sandbox.DeleteWorkspaceAsync(WorkspaceKey.ForMcp(server.OrgId, server.Slug), ct);

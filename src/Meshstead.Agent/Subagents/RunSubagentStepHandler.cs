@@ -119,7 +119,7 @@ public static class RunSubagentStepHandler
             offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
             foreach (var server in mcpServers)
             {
-                foreach (var spec in server.Tools ?? [])
+                foreach (var spec in server.EnabledTools())
                 {
                     if (allowedSet.Contains(spec.ToolName))
                         offered.Add(McpRules.ToToolDefinition(server, spec));

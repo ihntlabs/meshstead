@@ -12,7 +12,7 @@ import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
-import { authSummary, effectLabel, formatSyncTime, integrationsKey, safeDocsUrl, serverSubtitle } from '../composables/useIntegrations'
+import { authSummary, enabledToolCount, formatSyncTime, healthLabel, integrationsKey, safeDocsUrl, serverSubtitle, toolEffectLabel } from '../composables/useIntegrations'
 import McpCatalogDialog from './McpCatalogDialog.vue'
 import McpEnvEditor from './McpEnvEditor.vue'
 import McpJsonImportDialog from './McpJsonImportDialog.vue'
@@ -67,6 +67,9 @@ const {
   submitMcp,
   runSyncMcp,
   runToggleMcp,
+  runToggleMcpTool,
+  runToggleAllMcpTools,
+  runReconnectMcp,
   runRemoveMcp,
   toggleToolsExpanded,
   isToolsExpanded,
@@ -296,6 +299,22 @@ const headingId = useId()
             <FieldDescription>Shown in Agents tool groups (MCP: &lt;Display name&gt;).</FieldDescription>
           </Field>
 
+          <Field>
+            <FieldLabel for="mcp-trust">Trust level</FieldLabel>
+            <Select v-model="form.trust">
+              <SelectTrigger id="mcp-trust" data-mcp-trust>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="trusted">Trusted — follow tool read/write hints</SelectItem>
+                <SelectItem value="untrusted">Untrusted — require human approval for every tool (including reads)</SelectItem>
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              Untrusted servers always require single-call human approval (never auto-approved by read hints, standing rules, or YOLO mode).
+            </FieldDescription>
+          </Field>
+
           <template v-if="form.transport === 'http'">
             <Field>
               <FieldLabel for="mcp-url">Endpoint URL</FieldLabel>
@@ -486,14 +505,46 @@ const headingId = useId()
               <Badge :variant="server.enabled ? 'secondary' : 'outline'" :data-mcp-status="server.slug">
                 {{ server.enabled ? 'Active' : 'Paused' }}
               </Badge>
+              <Badge
+                v-if="server.trust === 'untrusted'"
+                data-mcp-trust-badge="untrusted"
+                variant="outline"
+                class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+              >
+                Untrusted · approval required
+              </Badge>
+              <Badge
+                v-if="server.health && server.health.status !== 'healthy'"
+                :data-mcp-health-badge="server.slug"
+                variant="outline"
+                :class="server.health.status === 'open'
+                  ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                  : 'border-status-warning/40 bg-status-warning/15 text-status-warning'"
+              >
+                {{ healthLabel(server.health) }}
+              </Badge>
               <Badge variant="outline">{{ authSummary(server) }}</Badge>
             </div>
             <p class="mt-1 truncate font-mono text-xs text-muted-foreground">{{ serverSubtitle(server) }}</p>
             <p class="mt-1 text-xs text-muted-foreground">
-              Last synced: {{ formatSyncTime(server.lastSyncedAt) }} · {{ server.tools.length }} tool{{ server.tools.length === 1 ? '' : 's' }}
+              Last synced: {{ formatSyncTime(server.lastSyncedAt) }} ·
+              <template v-if="enabledToolCount(server) < server.tools.length">
+                {{ enabledToolCount(server) }} / {{ server.tools.length }} tools active
+              </template>
+              <template v-else>
+                {{ server.tools.length }} tool{{ server.tools.length === 1 ? '' : 's' }}
+              </template>
             </p>
             <p v-if="server.lastSyncError" role="alert" class="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive">
               Sync error: {{ server.lastSyncError }}
+            </p>
+            <p
+              v-if="server.health && server.health.status !== 'healthy' && server.health.lastError"
+              role="alert"
+              class="mt-2 rounded-lg border border-status-warning/40 bg-status-warning/15 px-3 py-1.5 text-xs font-medium text-status-warning"
+            >
+              Connection {{ healthLabel(server.health).toLowerCase() }}: {{ server.health.lastError }}
+              <span v-if="server.health.nextRetryAt"> (next retry {{ formatSyncTime(server.health.nextRetryAt) }})</span>
             </p>
           </div>
 
@@ -508,6 +559,17 @@ const headingId = useId()
             >
               <RefreshCw class="size-3.5" />
               Sync
+            </Button>
+            <Button
+              v-if="server.health && server.health.status !== 'healthy'"
+              type="button"
+              size="sm"
+              variant="outline"
+              :disabled="isMcpBusy"
+              :data-mcp-reconnect="server.slug"
+              @click="runReconnectMcp(server.slug)"
+            >
+              Reconnect
             </Button>
             <Button
               type="button"
@@ -556,23 +618,69 @@ const headingId = useId()
               <ChevronRight v-else class="size-3.5" />
               {{ isToolsExpanded(server.slug) ? 'Hide discovered tools' : `Show ${server.tools.length} discovered tool${server.tools.length === 1 ? '' : 's'}` }}
             </button>
-            <RouterLink
-              to="/admin/agents"
-              class="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            >
-              Assign in Agents
-              <ArrowRight class="size-3" />
-            </RouterLink>
+            <div class="flex flex-wrap items-center gap-2">
+              <template v-if="isToolsExpanded(server.slug)">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  class="h-7 px-2 text-xs pointer-coarse:min-h-11"
+                  :disabled="isMcpBusy || enabledToolCount(server) === server.tools.length"
+                  :data-mcp-tools-enable-all="server.slug"
+                  @click="runToggleAllMcpTools(server.slug, true)"
+                >
+                  Enable all
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  class="h-7 px-2 text-xs pointer-coarse:min-h-11"
+                  :disabled="isMcpBusy || enabledToolCount(server) === 0"
+                  :data-mcp-tools-disable-all="server.slug"
+                  @click="runToggleAllMcpTools(server.slug, false)"
+                >
+                  Disable all
+                </Button>
+              </template>
+              <RouterLink
+                to="/admin/agents"
+                class="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Assign in Agents
+                <ArrowRight class="size-3" />
+              </RouterLink>
+            </div>
           </div>
 
           <div v-if="isToolsExpanded(server.slug)" class="mt-3 flex flex-col divide-y rounded-xl border bg-muted/20">
-            <div v-for="tool in server.tools" :key="tool.toolName" class="flex flex-col gap-1 px-3 py-2 text-xs">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono font-semibold text-foreground">{{ tool.toolName }}</span>
-                <Badge variant="outline" class="text-[11px]">{{ effectLabel(tool.effect) }}</Badge>
-                <span v-if="tool.remoteName !== tool.toolName" class="text-muted-foreground">({{ tool.remoteName }})</span>
+            <div
+              v-for="tool in server.tools"
+              :key="tool.toolName"
+              :class="['flex items-start justify-between gap-3 px-3 py-2 text-xs', tool.enabled === false ? 'opacity-60' : '']"
+              :data-mcp-tool-row="`${server.slug}:${tool.remoteName}`"
+            >
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-mono font-semibold text-foreground">{{ tool.toolName }}</span>
+                  <Badge variant="outline" class="text-[11px]">{{ toolEffectLabel(tool, server) }}</Badge>
+                  <span v-if="tool.remoteName !== tool.toolName" class="text-muted-foreground">({{ tool.remoteName }})</span>
+                </div>
+                <p v-if="tool.description" class="text-muted-foreground">{{ tool.description }}</p>
               </div>
-              <p v-if="tool.description" class="text-muted-foreground">{{ tool.description }}</p>
+              <Button
+                type="button"
+                role="switch"
+                :aria-checked="tool.enabled !== false"
+                size="sm"
+                :variant="tool.enabled !== false ? 'secondary' : 'outline'"
+                :disabled="isMcpBusy"
+                class="min-h-9 shrink-0 pointer-coarse:min-h-11"
+                :data-mcp-tool-toggle="`${server.slug}:${tool.remoteName}`"
+                @click="runToggleMcpTool(server.slug, tool.remoteName, tool.enabled === false)"
+              >
+                {{ tool.enabled !== false ? 'Enabled' : 'Disabled' }}
+              </Button>
             </div>
           </div>
         </CardContent>

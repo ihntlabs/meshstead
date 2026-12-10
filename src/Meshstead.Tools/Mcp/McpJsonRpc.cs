@@ -16,7 +16,7 @@ internal static class McpJsonRpc
 
         var toolName = McpRules.BuildToolName(slug, remoteName, usedNames);
         var desc = item.TryGetProperty("description", out var descProp) && descProp.ValueKind == JsonValueKind.String
-            ? descProp.GetString()?.Trim() ?? ""
+            ? McpTextSanitizer.Sanitize(descProp.GetString()?.Trim())
             : "";
         if (string.IsNullOrWhiteSpace(desc)) desc = $"Calls remote MCP tool '{remoteName}'.";
         desc = Truncate(desc, McpRules.MaxToolDescriptionLength);
@@ -52,7 +52,7 @@ internal static class McpJsonRpc
     public static (string Text, IReadOnlyList<McpImageContent> Images) ExtractContent(JsonElement result)
     {
         if (!result.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
-            return (result.GetRawText(), []);
+            return (McpTextSanitizer.Sanitize(result.GetRawText()), []);
 
         var parts = new List<string>();
         var images = new List<McpImageContent>();
@@ -61,12 +61,12 @@ internal static class McpJsonRpc
             if (item.ValueKind != JsonValueKind.Object) continue;
             var type = item.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
             if (type == "text" && item.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
-                parts.Add(txt.GetString() ?? "");
+                parts.Add(McpTextSanitizer.Sanitize(txt.GetString()));
             else if (type == "image")
             {
                 var mime = item.TryGetProperty("mimeType", out var mimeProp) && mimeProp.ValueKind == JsonValueKind.String
                     && !string.IsNullOrWhiteSpace(mimeProp.GetString())
-                    ? mimeProp.GetString()!
+                    ? McpTextSanitizer.Sanitize(mimeProp.GetString()!)
                     : "image/png";
                 if (item.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.String)
                 {
@@ -79,12 +79,12 @@ internal static class McpJsonRpc
             else if (type == "resource" && item.TryGetProperty("resource", out var res) && res.ValueKind == JsonValueKind.Object)
             {
                 if (res.TryGetProperty("text", out var rtxt) && rtxt.ValueKind == JsonValueKind.String)
-                    parts.Add(rtxt.GetString() ?? "");
+                    parts.Add(McpTextSanitizer.Sanitize(rtxt.GetString()));
                 else if (res.TryGetProperty("uri", out var ruri) && ruri.ValueKind == JsonValueKind.String)
-                    parts.Add($"[resource: {ruri.GetString()}]");
+                    parts.Add($"[resource: {McpTextSanitizer.Sanitize(ruri.GetString())}]");
             }
             else
-                parts.Add(item.GetRawText());
+                parts.Add(McpTextSanitizer.Sanitize(item.GetRawText()));
         }
         return (parts.Count > 0 ? string.Join("\n", parts) : "(empty MCP result)", images);
     }

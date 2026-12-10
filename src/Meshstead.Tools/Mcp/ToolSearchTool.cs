@@ -74,7 +74,7 @@ public sealed class ToolSearchTool : ITool
         foreach (var server in servers)
         {
             if (!server.Enabled) continue;
-            foreach (var spec in server.Tools ?? [])
+            foreach (var spec in server.EnabledTools())
             {
                 if (wanted.Contains(spec.ToolName))
                     candidates.Add(new McpToolSearchCandidate(server, spec));

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
+using Marten.Schema;
 using Meshstead.Tools;
 
 namespace Meshstead.Mcp;
@@ -18,6 +19,13 @@ public enum McpAuthKind
     None = 0,
     Bearer = 1,
     Header = 2,
+}
+
+/// <summary>Trust policy for an MCP server (numbers stored in Marten).</summary>
+public enum McpTrustLevel
+{
+    Trusted = 0,
+    Untrusted = 1,
 }
 
 /// <summary>A discovered remote MCP tool normalized to Meshstead's tool contract.</summary>
@@ -51,9 +59,23 @@ public sealed class McpServer
     public Dictionary<string, string> PlainEnv { get; set; } = [];
     public Guid? SecretBlobId { get; set; }
     public List<McpToolSpec> Tools { get; set; } = [];
+    public McpTrustLevel Trust { get; set; } = McpTrustLevel.Trusted;
+    public List<string> DisabledTools { get; set; } = [];
     public DateTimeOffset? LastSyncedAt { get; set; }
     public string? LastSyncError { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>Marten optimistic concurrency version so concurrent edits, syncs, and per-tool toggles cannot clobber each other.</summary>
+    [Version]
+    public Guid Version { get; set; }
+
+    public bool IsToolEnabled(string remoteName) =>
+        Enabled && (DisabledTools is null || !DisabledTools.Contains(remoteName, StringComparer.Ordinal));
+
+    public IEnumerable<McpToolSpec> EnabledTools() =>
+        Enabled
+            ? (Tools ?? []).Where(t => IsToolEnabled(t.RemoteName))
+            : [];
 }
 
 /// <summary>Validation and tool-name normalization helpers for MCP servers.</summary>
@@ -265,6 +287,29 @@ public static partial class McpRules
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
+    public static bool TryParseTrustLevel(string? raw, out McpTrustLevel trust)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "trusted", StringComparison.OrdinalIgnoreCase))
+        {
+            trust = McpTrustLevel.Trusted;
+            return true;
+        }
+        if (string.Equals(raw.Trim(), "untrusted", StringComparison.OrdinalIgnoreCase))
+        {
+            trust = McpTrustLevel.Untrusted;
+            return true;
+        }
+        trust = default;
+        return false;
+    }
+
+    public static string ToWireTrustLevel(McpTrustLevel trust) => trust switch
+    {
+        McpTrustLevel.Trusted => "trusted",
+        McpTrustLevel.Untrusted => "untrusted",
+        _ => throw new ArgumentOutOfRangeException(nameof(trust), trust, null),
+    };
+
     public static bool TryValidateHeaderName(string? raw, [NotNullWhen(true)] out string? normalized, out string? error)
     {
         normalized = null;
@@ -363,5 +408,11 @@ public static partial class McpRules
     public static string GroupName(string serverName) => $"MCP: {serverName}";
 
     public static ToolDefinition ToToolDefinition(McpServer server, McpToolSpec spec) =>
-        new(spec.ToolName, spec.Description, spec.ParametersSchema, spec.Effect, TimeSpan.FromSeconds(60), GroupName(server.Name));
+        new(
+            spec.ToolName,
+            spec.Description,
+            spec.ParametersSchema,
+            server.Trust == McpTrustLevel.Untrusted ? ToolEffect.Destructive : spec.Effect,
+            TimeSpan.FromSeconds(60),
+            GroupName(server.Name));
 }

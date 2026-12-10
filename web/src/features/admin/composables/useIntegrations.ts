@@ -7,12 +7,15 @@ import {
   deleteMcpServer,
   listMcpServers,
   listPlugins,
+  reconnectMcpServer,
   saveMcpServer,
   searchMcpRegistry,
   setMcpServerEnabled,
+  setMcpToolEnabled,
   setPluginEnabled,
   syncMcpServer,
   type McpRegistryEntry,
+  type McpServerHealthView,
   type McpServerInput,
   type McpServerView,
   type McpToolView,
@@ -95,6 +98,28 @@ export function effectLabel(effect: McpToolView['effect']) {
   return 'Destructive · asks every time'
 }
 
+export function toolEffectLabel(tool: McpToolView, server: McpServerView) {
+  if (server.trust === 'untrusted') return 'Untrusted · asks every time'
+  return effectLabel(tool.effect)
+}
+
+export function enabledToolCount(server: McpServerView) {
+  return server.tools.filter((t) => t.enabled !== false).length
+}
+
+export function healthLabel(health?: McpServerHealthView) {
+  switch (health?.status) {
+    case 'open':
+      return 'Backoff active'
+    case 'half_open':
+      return 'Recovering'
+    case 'degraded':
+      return 'Degraded'
+    default:
+      return 'Healthy'
+  }
+}
+
 export const integrationsKey: InjectionKey<ReturnType<typeof useIntegrations>> = Symbol('integrations')
 
 export function useIntegrations() {
@@ -147,6 +172,7 @@ export function useIntegrations() {
     argsText: '',
     envRows: [] as EnvRow[],
     enabled: true,
+    trust: 'trusted' as 'trusted' | 'untrusted',
   })
 
   const expandedTools = shallowRef<Set<string>>(new Set())
@@ -188,6 +214,7 @@ export function useIntegrations() {
     form.argsText = ''
     form.envRows = []
     form.enabled = true
+    form.trust = 'trusted'
     mcpError.value = null
   }
 
@@ -298,6 +325,7 @@ export function useIntegrations() {
         )
       : (server.envKeys ?? []).map((key) => makeEnvRow({ key, value: '', isSecret: true, secretManual: true, saved: true }))
     form.enabled = server.enabled
+    form.trust = server.trust ?? 'trusted'
     mcpError.value = null
     formOpen.value = true
   }
@@ -434,6 +462,7 @@ export function useIntegrations() {
               env: secretEnv,
               plainEnv,
               enabled: form.enabled,
+              trust: form.trust,
             }
           : {
               name: form.name.trim(),
@@ -443,6 +472,7 @@ export function useIntegrations() {
               authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
               secret: form.authKind !== 'none' && form.secret !== '' ? form.secret : null,
               enabled: form.enabled,
+              trust: form.trust,
             }
       return saveMcpServer(slug, payload)
     },
@@ -493,6 +523,43 @@ export function useIntegrations() {
     },
   })
 
+  const toggleMcpTool = useMutation({
+    mutationFn: (vars: { slug: string; remoteName?: string; enabled: boolean; all?: boolean }) =>
+      setMcpToolEnabled(vars.slug, { remoteName: vars.remoteName, enabled: vars.enabled, all: vars.all }),
+    onMutate: () => {
+      mcpError.value = null
+    },
+    onSuccess: async (updated, vars) => {
+      await invalidateIntegrationDependents()
+      if (vars.all) {
+        toast.success(`${vars.enabled ? 'Enabled' : 'Disabled'} all tools on "${updated.name}".`)
+      } else {
+        toast.success(`${vars.remoteName} ${vars.enabled ? 'enabled' : 'disabled'}.`)
+      }
+    },
+    onError: (err) => {
+      const msg = messageOf(err, 'Could not update MCP tool.')
+      mcpError.value = msg
+      toast.error(msg)
+    },
+  })
+
+  const reconnectMcp = useMutation({
+    mutationFn: (slug: string) => reconnectMcpServer(slug),
+    onMutate: () => {
+      mcpError.value = null
+    },
+    onSuccess: async (updated) => {
+      await invalidateIntegrationDependents()
+      toast.success(`Reset connection health for "${updated.name}".`)
+    },
+    onError: (err) => {
+      const msg = messageOf(err, 'Could not reconnect MCP server.')
+      mcpError.value = msg
+      toast.error(msg)
+    },
+  })
+
   const removeMcp = useMutation({
     mutationFn: (slug: string) => deleteMcpServer(slug),
     onMutate: () => {
@@ -516,7 +583,14 @@ export function useIntegrations() {
   const mcpLoadError = computed(() => (mcpQuery.error.value ? messageOf(mcpQuery.error.value, 'Could not load MCP servers.') : null))
   const isTogglingPlugin = computed(() => togglePlugin.isPending.value)
   const isSavingMcp = computed(() => saveMcp.isPending.value)
-  const isMcpBusy = computed(() => syncMcp.isPending.value || toggleMcp.isPending.value || removeMcp.isPending.value)
+  const isMcpBusy = computed(
+    () =>
+      syncMcp.isPending.value
+      || toggleMcp.isPending.value
+      || toggleMcpTool.isPending.value
+      || reconnectMcp.isPending.value
+      || removeMcp.isPending.value,
+  )
   const selectedPresetDescription = computed(() => selectedPreset.value?.description ?? null)
 
   function isToolsExpanded(slug: string) {
@@ -593,6 +667,11 @@ export function useIntegrations() {
     submitMcp: () => saveMcp.mutate(),
     runSyncMcp: (slug: string) => syncMcp.mutate(slug),
     runToggleMcp: (server: McpServerView) => toggleMcp.mutate(server),
+    runToggleMcpTool: (slug: string, remoteName: string, enabled: boolean) =>
+      toggleMcpTool.mutate({ slug, remoteName, enabled }),
+    runToggleAllMcpTools: (slug: string, enabled: boolean) =>
+      toggleMcpTool.mutate({ slug, enabled, all: true }),
+    runReconnectMcp: (slug: string) => reconnectMcp.mutate(slug),
     runRemoveMcp: (slug: string) => removeMcp.mutate(slug),
     toggleToolsExpanded,
     isToolsExpanded,

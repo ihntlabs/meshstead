@@ -160,7 +160,7 @@ public static class DecideNextHandler
         var mcpTicked = new List<ToolDefinition>();
         foreach (var server in mcpServers)
         {
-            foreach (var spec in server.Tools ?? [])
+            foreach (var spec in server.EnabledTools())
             {
                 if (wantedTools.Contains(spec.ToolName))
                     mcpTicked.Add(McpRules.ToToolDefinition(server, spec));

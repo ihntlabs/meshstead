@@ -1,9 +1,10 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Meshstead.Connections;
 using Meshstead.Mcp;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools.Mcp;
 
@@ -37,10 +38,23 @@ public interface IMcpClient
         CancellationToken ct);
 }
 
-public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
+public sealed class McpHttpClient(
+    IConnectionTransport transport,
+    IMcpHealthTracker? health = null,
+    IOptions<McpStdioOptions>? options = null,
+    TimeProvider? time = null) : IMcpClient
 {
     private const string ProtocolVersion = "2025-03-26";
     private const int MaxPages = 5;
+
+    private readonly McpStdioOptions _options = options?.Value ?? new McpStdioOptions();
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly IMcpHealthTracker _health = health ?? new McpHealthTracker(options?.Value ?? new McpStdioOptions(), time ?? TimeProvider.System);
+
+    private sealed class McpTransientHttpException(string message, TimeSpan? retryAfter = null) : Exception(message)
+    {
+        public TimeSpan? RetryAfter { get; } = retryAfter;
+    }
 
     public async Task<McpSyncResult> DiscoverToolsAsync(
         string slug,
@@ -52,39 +66,49 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
         IReadOnlyList<ApprovedDestination> destinations,
         CancellationToken ct)
     {
-        using var http = CreateClient(destinations);
-        var nextId = 1;
-        var sessionId = await InitializeAsync(http, endpoint, authKind, authHeaderName, secret, nextId++, ct);
-
-        var specs = new List<McpToolSpec>();
-        var usedNames = new HashSet<string>(StringComparer.Ordinal);
-        string? cursor = null;
-
-        for (var page = 0; page < MaxPages && specs.Count < McpRules.MaxToolsPerServer; page++)
+        try
         {
-            var reqId = nextId++;
-            var p = cursor is null ? "{}" : JsonSerializer.Serialize(new { cursor });
-            var rpc = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, sessionId,
-                BuildRpcJson(reqId, "tools/list", p), expectResult: true, reqId, ct);
-
-            if (!rpc.Result.TryGetProperty("tools", out var toolsEl) || toolsEl.ValueKind != JsonValueKind.Array)
-                throw new McpClientException("The MCP server returned an invalid tools/list response.");
-
-            foreach (var item in toolsEl.EnumerateArray())
+            return await RunWithTransientRetryAsync(async innerCt =>
             {
-                if (specs.Count >= McpRules.MaxToolsPerServer) break;
-                if (McpJsonRpc.TryParseToolSpec(slug, item, usedNames) is { } spec)
-                    specs.Add(spec);
-            }
+                using var http = CreateClient(destinations);
+                var nextId = 1;
+                var sessionId = await InitializeAsync(http, endpoint, authKind, authHeaderName, secret, nextId++, innerCt);
 
-            cursor = rpc.Result.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(next.GetString())
-                ? next.GetString()
-                : null;
-            if (cursor is null) break;
+                var specs = new List<McpToolSpec>();
+                var usedNames = new HashSet<string>(StringComparer.Ordinal);
+                string? cursor = null;
+
+                for (var page = 0; page < MaxPages && specs.Count < McpRules.MaxToolsPerServer; page++)
+                {
+                    var reqId = nextId++;
+                    var p = cursor is null ? "{}" : JsonSerializer.Serialize(new { cursor });
+                    var rpc = await PostJsonRpcAsync(http, endpoint, authKind, authHeaderName, secret, sessionId,
+                        BuildRpcJson(reqId, "tools/list", p), expectResult: true, reqId, innerCt);
+
+                    if (!rpc.Result.TryGetProperty("tools", out var toolsEl) || toolsEl.ValueKind != JsonValueKind.Array)
+                        throw new McpClientException("The MCP server returned an invalid tools/list response.");
+
+                    foreach (var item in toolsEl.EnumerateArray())
+                    {
+                        if (specs.Count >= McpRules.MaxToolsPerServer) break;
+                        if (McpJsonRpc.TryParseToolSpec(slug, item, usedNames) is { } spec)
+                            specs.Add(spec);
+                    }
+
+                    cursor = rpc.Result.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String
+                        && !string.IsNullOrWhiteSpace(next.GetString())
+                        ? next.GetString()
+                        : null;
+                    if (cursor is null) break;
+                }
+
+                return new McpSyncResult(specs);
+            }, ct);
         }
-
-        return new McpSyncResult(specs);
+        catch (McpTransientHttpException ex)
+        {
+            throw new McpClientException(ex.Message);
+        }
     }
 
     public async Task<McpCallResult> CallToolAsync(
@@ -98,9 +122,6 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
         if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
             throw new McpClientException(urlError!);
 
-        using var http = CreateClient(destinations);
-        var sessionId = await InitializeAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, 1, ct);
-
         using var argsDoc = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
         if (argsDoc.RootElement.ValueKind != JsonValueKind.Object)
             throw new McpClientException("Tool arguments must be a JSON object.");
@@ -111,14 +132,68 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
             arguments = argsDoc.RootElement,
         });
 
-        var rpc = await PostJsonRpcAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, sessionId,
-            BuildRpcJson(2, "tools/call", paramsJson), expectResult: true, expectedId: 2, ct);
+        var org = new OrgId(server.OrgId);
+        var breakerKey = $"http:{server.OrgId:N}:{server.Slug}";
+        if (!_health.TryEnter(breakerKey, org, server.Slug, out var breakerError))
+            throw new McpClientException(breakerError!);
 
-        var isError = rpc.Result.TryGetProperty("isError", out var errProp)
-            && errProp.ValueKind == JsonValueKind.True;
+        var enteredBreaker = true;
+        try
+        {
+            using var http = CreateClient(destinations);
+            var sessionId = await RunWithTransientRetryAsync(
+                innerCt => InitializeAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, 1, innerCt),
+                ct);
 
-        var (contentText, images) = McpJsonRpc.ExtractContent(rpc.Result);
-        return new McpCallResult(isError, contentText, images.Count > 0 ? images : null);
+            var rpc = await PostJsonRpcAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, sessionId,
+                BuildRpcJson(2, "tools/call", paramsJson), expectResult: true, expectedId: 2, ct);
+
+            _health.RecordSuccess(breakerKey, org, server.Slug);
+            enteredBreaker = false;
+
+            var isError = rpc.Result.TryGetProperty("isError", out var errProp)
+                && errProp.ValueKind == JsonValueKind.True;
+
+            var (contentText, images) = McpJsonRpc.ExtractContent(rpc.Result);
+            return new McpCallResult(isError, contentText, images.Count > 0 ? images : null);
+        }
+        catch (McpTransientHttpException ex)
+        {
+            _health.RecordFailure(breakerKey, org, server.Slug, McpTextSanitizer.Sanitize(ex.Message));
+            enteredBreaker = false;
+            throw new McpClientException(ex.Message);
+        }
+        catch (McpClientException)
+        {
+            // Alive server returned a JSON-RPC / protocol error: server itself is reachable.
+            _health.RecordSuccess(breakerKey, org, server.Slug);
+            enteredBreaker = false;
+            throw;
+        }
+        finally
+        {
+            if (enteredBreaker)
+                _health.ReleaseProbe(breakerKey);
+        }
+    }
+
+    private async Task<T> RunWithTransientRetryAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        var maxRetries = Math.Clamp(_options.HttpTransientRetries, 0, 3);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await action(ct);
+            }
+            catch (McpTransientHttpException ex) when (attempt < maxRetries && !ct.IsCancellationRequested)
+            {
+                var delay = ex.RetryAfter is { } ra && ra > TimeSpan.Zero
+                    ? (ra <= TimeSpan.FromSeconds(5) ? ra : TimeSpan.FromSeconds(5))
+                    : TimeSpan.FromMilliseconds(200 * (1 << attempt));
+                await Task.Delay(delay, _time, ct);
+            }
+        }
     }
 
     private HttpClient CreateClient(IReadOnlyList<ApprovedDestination> destinations) =>
@@ -188,13 +263,15 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new McpClientException("The MCP server timed out.");
+            throw new McpTransientHttpException("The MCP server timed out.");
         }
-        catch (Exception ex) when (ex is HttpRequestException or FetchRefusedException or IOException)
+        catch (FetchRefusedException ex)
         {
-            throw new McpClientException(ex is FetchRefusedException
-                ? $"The MCP endpoint could not be reached securely: {ex.Message}"
-                : "The MCP server could not be reached.");
+            throw new McpClientException($"The MCP endpoint could not be reached securely: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new McpTransientHttpException("The MCP server could not be reached.");
         }
 
         using (res)
@@ -204,7 +281,18 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
                 : sessionId;
 
             if (!res.IsSuccessStatusCode)
-                throw new McpClientException($"The MCP server returned HTTP {(int)res.StatusCode}.");
+            {
+                var status = (int)res.StatusCode;
+                if (res.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+                {
+                    var retryAfter = res.Headers.RetryAfter?.Delta;
+                    if (retryAfter is null && res.Headers.RetryAfter?.Date is { } date)
+                        retryAfter = date - DateTimeOffset.UtcNow;
+                    throw new McpTransientHttpException($"The MCP server returned HTTP {status}.", retryAfter);
+                }
+                throw new McpClientException($"The MCP server returned HTTP {status}.");
+            }
 
             if (!expectResult)
                 return new RpcResponse(default, nextSessionId);
@@ -221,9 +309,9 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
                 if (root.TryGetProperty("error", out var errorObj))
                 {
                     var errMsg = errorObj.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String
-                        ? msg.GetString()
+                        ? McpTextSanitizer.Sanitize(msg.GetString())
                         : "MCP tool call returned a JSON-RPC error.";
-                    throw new McpClientException(McpJsonRpc.Truncate(errMsg ?? "MCP error.", 300));
+                    throw new McpClientException(McpJsonRpc.Truncate(string.IsNullOrWhiteSpace(errMsg) ? "MCP error." : errMsg, 300));
                 }
                 if (!root.TryGetProperty("result", out var result))
                     throw new McpClientException("The MCP server returned a response without a result.");

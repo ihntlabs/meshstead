@@ -540,4 +540,75 @@ describe('IntegrationsPage', () => {
     expect(wrapper.get('[data-mcp-error]').text()).toContain('unable to open database file')
     expect(wrapper.get('[data-mcp-error-hint]').text()).toContain('--allow-write')
   })
+
+  it('supports_untrusted_trust_badge_live_per_tool_toggles_and_health_reconnect', async () => {
+    const serverState = {
+      slug: 'ext_srv',
+      name: 'External Server',
+      transport: 'http',
+      url: 'https://mcp.example.com/mcp',
+      enabled: true,
+      trust: 'untrusted',
+      authKind: 'none',
+      authHeaderName: null,
+      hasSecret: false,
+      command: null,
+      args: [],
+      envKeys: [],
+      lastSyncedAt: '2026-12-10T12:00:00Z',
+      lastSyncError: null,
+      health: {
+        status: 'open',
+        consecutiveTrips: 2,
+        recentFailures: 0,
+        nextRetryAt: '2026-12-10T12:05:00Z',
+        lastError: 'The MCP server returned HTTP 503.',
+        lastSuccessAt: null,
+      },
+      tools: [
+        { remoteName: 'read_item', toolName: 'mcp_ext_srv_read_item', description: 'Reads item', effect: 'Read', enabled: true },
+        { remoteName: 'write_item', toolName: 'mcp_ext_srv_write_item', description: 'Writes item', effect: 'Write', enabled: false },
+      ],
+    }
+
+    const { wrapper, calls } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [serverState] },
+      'PUT /api/admin/mcp/ext_srv/tools/enabled': {
+        status: 200,
+        body: {
+          ...serverState,
+          tools: [
+            { remoteName: 'read_item', toolName: 'mcp_ext_srv_read_item', description: 'Reads item', effect: 'Read', enabled: false },
+            { remoteName: 'write_item', toolName: 'mcp_ext_srv_write_item', description: 'Writes item', effect: 'Write', enabled: false },
+          ],
+        },
+      },
+      'POST /api/admin/mcp/ext_srv/reconnect': {
+        status: 200,
+        body: {
+          ...serverState,
+          health: { status: 'healthy', consecutiveTrips: 0, recentFailures: 0, nextRetryAt: null, lastError: null, lastSuccessAt: null },
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-mcp-trust-badge="untrusted"]').text()).toContain('Untrusted')
+    expect(wrapper.get('[data-mcp-health-badge="ext_srv"]').text()).toContain('Backoff active')
+    expect(wrapper.get('[data-mcp-server="ext_srv"]').text()).toContain('1 / 2 tools active')
+
+    await wrapper.get('[data-mcp-tools-toggle="ext_srv"]').trigger('click')
+    expect(wrapper.get('[data-mcp-tool-row="ext_srv:read_item"]').text()).toContain('Untrusted · asks every time')
+
+    await wrapper.get('[data-mcp-tool-toggle="ext_srv:read_item"]').trigger('click')
+    await flush()
+    expect(calls).toContain('PUT /api/admin/mcp/ext_srv/tools/enabled')
+
+    await wrapper.get('[data-mcp-tools-enable-all="ext_srv"]').trigger('click')
+    await flush()
+    expect(calls.filter((c) => c === 'PUT /api/admin/mcp/ext_srv/tools/enabled').length).toBe(2)
+
+    await wrapper.get('[data-mcp-reconnect="ext_srv"]').trigger('click')
+    await flush()
+    expect(calls).toContain('POST /api/admin/mcp/ext_srv/reconnect')
+  })
 })

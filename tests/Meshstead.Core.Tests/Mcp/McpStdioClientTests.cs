@@ -538,20 +538,25 @@ for line in sys.stdin:
             client.CallToolAsync(org, room, server, env, "ping", "{}", CancellationToken.None));
         sandbox.RunCount.ShouldBe(3);
 
-        // Advance past OpenDuration (30s) -> half-open probe runs and fails -> re-opens immediately.
+        // Advance past OpenDuration (30s) -> half-open probe runs and fails -> doubles backoff to 60s.
         manualTime.Advance(TimeSpan.FromSeconds(20));
         await Should.ThrowAsync<McpClientException>(() =>
             client.CallToolAsync(org, room, server, env, "ping", "{}", CancellationToken.None));
         sandbox.RunCount.ShouldBe(4);
 
-        // Immediate retry is blocked again because failed probe re-opened the circuit.
+        // Immediate retry and retry at +35s are both blocked (60s doubled backoff).
         await Should.ThrowAsync<McpClientException>(() =>
             client.CallToolAsync(org, room, server, env, "ping", "{}", CancellationToken.None));
         sandbox.RunCount.ShouldBe(4);
 
-        // Advance past OpenDuration again with healthy server -> half-open probe succeeds and closes circuit.
-        shouldFail = false;
         manualTime.Advance(TimeSpan.FromSeconds(35));
+        await Should.ThrowAsync<McpClientException>(() =>
+            client.CallToolAsync(org, room, server, env, "ping", "{}", CancellationToken.None));
+        sandbox.RunCount.ShouldBe(4);
+
+        // Advance past remaining 60s open duration with healthy server -> half-open probe succeeds and closes circuit.
+        shouldFail = false;
+        manualTime.Advance(TimeSpan.FromSeconds(30));
         var ok = await client.CallToolAsync(org, room, server, env, "ping", "{}", CancellationToken.None);
         ok.Content.ShouldBe("recovered");
         sandbox.RunCount.ShouldBe(5);
