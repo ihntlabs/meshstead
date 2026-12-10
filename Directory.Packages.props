@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <WolverineVersion>6.64.0</WolverineVersion>
-    <AspNetCoreVersion>10.0.14</AspNetCoreVersion>
+    <AspNetCoreVersion>10.0.16</AspNetCoreVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Critter Stack: every WolverineFx.* package shares one version -->
