@@ -24,7 +24,8 @@ public sealed record OidcIdTokenClaims(
     bool? EmailVerified,
     string? Name,
     string? PreferredUsername,
-    IReadOnlyList<string>? Groups = null);
+    IReadOnlyList<string>? Groups = null,
+    DateTimeOffset? AuthTime = null);
 
 /// <summary>Exception thrown when an OIDC ID token fails cryptographic or claim validation.</summary>
 public class OidcTokenValidationException(string message) : Exception(message);
@@ -130,8 +131,9 @@ public static class OidcJwtValidator
         var name = GetOptionalString(payload, "name");
         var preferredUsername = GetOptionalString(payload, "preferred_username");
         var groups = GetOptionalStringList(payload, "groups");
+        var authTime = GetOptionalUnixTimestamp(payload, "auth_time");
 
-        return new OidcIdTokenClaims(sub, iss!, email, emailVerified, name, preferredUsername, groups);
+        return new OidcIdTokenClaims(sub, iss!, email, emailVerified, name, preferredUsername, groups, authTime);
     }
 
     private static bool IsSupportedAlgorithm(string alg) => alg is

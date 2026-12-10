@@ -19,6 +19,11 @@ public static class PasskeyRegisterOptionsEndpoint
     public static Task<(ProblemDetails, UsableInvite?)> LoadAsync(BeginPasskeyRegistration cmd, IQuerySession session, TimeProvider clock, CancellationToken ct) =>
         Invites.GateAsync(session, cmd.InviteCode, clock.GetUtcNow(), ct);
 
+    public static Task<ProblemDetails> ValidateAsync([NotBody] UsableInvite invite, IQuerySession session, CancellationToken ct) =>
+        invite.Invite.IsRecovery
+            ? Task.FromResult(WolverineContinue.NoProblems)
+            : LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
+
     /// <summary>The WebAuthn creation options for the invited person, as Identity writes them.</summary>
     // Idiom deviation: the answer is the JSON text ASP.NET Identity builds for the WebAuthn ceremony, not a resource of ours, so it
     // is written as it comes (TypedResults.Content; skill wolverine-http-return-types, decision table, last row: raw non-resource

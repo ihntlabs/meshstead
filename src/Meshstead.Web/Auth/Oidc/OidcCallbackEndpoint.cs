@@ -40,7 +40,7 @@ public static class OidcCallbackEndpoint
         return (flow, config);
     }
 
-    public static ProblemDetails Validate(
+    public static IResult Validate(
         string? code,
         string? error,
         [NotBody] OidcFlowState? flow,
@@ -51,34 +51,39 @@ public static class OidcCallbackEndpoint
         if (!string.IsNullOrWhiteSpace(error))
         {
             OidcHelpers.VerifyAndClearCorrelationCookie(httpContext, "");
-            return Refusals.BadRequest(ProviderErrorTitle);
+            return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.ProviderError));
         }
 
         if (flow is null || flow.ExpiresAt <= clock.GetUtcNow())
         {
             OidcHelpers.VerifyAndClearCorrelationCookie(httpContext, "");
-            return Refusals.BadRequest(InvalidStateTitle);
+            return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.InvalidState));
         }
 
         if (!OidcHelpers.VerifyAndClearCorrelationCookie(httpContext, flow.CorrelationToken))
-            return Refusals.BadRequest(InvalidStateTitle);
+            return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.InvalidState));
 
         if (flow.LinkPersonId is { } linkPersonId)
         {
             var currentPerson = httpContext.User.GetPersonId();
-            if (currentPerson is null)
-                return new ProblemDetails { Status = StatusCodes.Status401Unauthorized, Title = LinkSessionMismatchTitle };
-            if (currentPerson.Value.Value != linkPersonId)
-                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = LinkSessionMismatchTitle };
+            if (currentPerson is null || currentPerson.Value.Value != linkPersonId)
+                return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.LinkSessionMismatch));
+        }
+
+        if (flow.ReauthPersonId is { } reauthPersonId)
+        {
+            var currentPerson = httpContext.User.GetPersonId();
+            if (currentPerson is null || currentPerson.Value.Value != reauthPersonId)
+                return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.LinkSessionMismatch));
         }
 
         if (string.IsNullOrWhiteSpace(code))
-            return Refusals.BadRequest(InvalidStateTitle);
+            return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.InvalidState));
 
-        if (config is null || !config.Enabled || string.IsNullOrWhiteSpace(config.IssuerUrl) || string.IsNullOrWhiteSpace(config.ClientId))
-            return new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = OidcStartEndpoint.NotConfiguredTitle };
+        if (config is null || !config.IsEffectiveEnabled)
+            return Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, OidcErrorCodes.NotConfigured));
 
-        return WolverineContinue.NoProblems;
+        return WolverineContinue.Result();
     }
 
     [AllowAnonymous]
@@ -94,6 +99,8 @@ public static class OidcCallbackEndpoint
         IQuerySession querySession,
         UserManager<MeshsteadUser> users,
         SignInManager<MeshsteadUser> signIn,
+        HttpContext httpContext,
+        ILogger<OidcFlowState> logger,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -101,9 +108,12 @@ public static class OidcCallbackEndpoint
         var emptyOps = Array.Empty<IMartenOp>();
         var emptyCascade = new OutgoingMessages();
 
+        IResult RedirectError(string errorCode) =>
+            Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, flow, errorCode));
+
         // Atomically consume flow state before exchanging the code so concurrent replays fail.
         if (!await OidcHelpers.ConsumeFlowStateAsync(store, flow!.Id, now, ct))
-            return (Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: InvalidStateTitle), emptyOps, emptyCascade);
+            return (RedirectError(OidcErrorCodes.InvalidState), emptyOps, emptyCascade);
 
         OidcIdTokenClaims claims;
         try
@@ -121,16 +131,20 @@ public static class OidcCallbackEndpoint
         }
         catch (OidcTokenValidationException)
         {
-            return (Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: TokenValidationFailedTitle), emptyOps, emptyCascade);
+            return (RedirectError(OidcErrorCodes.TokenInvalid), emptyOps, emptyCascade);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return (RedirectError(OidcErrorCodes.ProviderUnreachable), emptyOps, emptyCascade);
         }
 
         if (config!.AllowedEmailDomains.Count > 0)
         {
             if (claims.EmailVerified == false)
-                return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: EmailNotVerifiedTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.EmailNotVerified), emptyOps, emptyCascade);
 
             if (!OidcHelpers.IsEmailDomainAllowed(claims.Email, config.AllowedEmailDomains))
-                return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: DomainNotAllowedTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.DomainNotAllowed), emptyOps, emptyCascade);
         }
 
         var existingLink = await querySession.Query<ExternalLoginLink>()
@@ -139,12 +153,12 @@ public static class OidcCallbackEndpoint
         if (flow.LinkPersonId is { } linkPersonId)
         {
             if (existingLink is not null && existingLink.PersonId != linkPersonId)
-                return (Results.Problem(statusCode: StatusCodes.Status409Conflict, title: AlreadyLinkedElsewhereTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.AlreadyLinkedElsewhere), emptyOps, emptyCascade);
 
             var existingPersonLink = await querySession.Query<ExternalLoginLink>()
                 .FirstOrDefaultAsync(l => l.OrgId == config.OrgId && l.PersonId == linkPersonId, ct);
             if (existingPersonLink is not null && (existingPersonLink.Issuer != claims.Issuer || existingPersonLink.Subject != claims.Subject))
-                return (Results.Problem(statusCode: StatusCodes.Status409Conflict, title: AlreadyLinkedToAnotherIdentityTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.AlreadyLinkedOther), emptyOps, emptyCascade);
 
             List<IMartenOp> linkOps = [];
             if (existingLink is null)
@@ -162,8 +176,38 @@ public static class OidcCallbackEndpoint
                 }));
             }
 
-            var returnUrl = OidcHelpers.IsSafeLocalReturnUrl(flow.ReturnUrl) ? flow.ReturnUrl : "/settings/sign-in";
+            var returnUrl = OidcHelpers.IsSafeLocalReturnUrl(flow.ReturnUrl) ? flow.ReturnUrl : "/settings/account?tab=sign-in";
             return (Results.Redirect(returnUrl), linkOps, emptyCascade);
+        }
+
+        if (flow.ReauthPersonId is { } reauthPersonId)
+        {
+            if (existingLink is null || existingLink.PersonId != reauthPersonId)
+                return (RedirectError(OidcErrorCodes.ReauthMismatch), emptyOps, emptyCascade);
+
+            var flowStartedAt = flow.ExpiresAt - OidcHelpers.FlowStateTtl;
+            if (claims.AuthTime is { } authTime)
+            {
+                if (authTime < flowStartedAt - TimeSpan.FromSeconds(60))
+                    return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
+            }
+            else
+            {
+                logger.LogWarning("OIDC provider omitted auth_time claim during step-up re-authentication for org {OrgId}.", config.OrgId);
+            }
+
+            var personExists = await querySession.Query<Person>()
+                .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
+            if (!personExists)
+                return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
+
+            var reauthUser = await users.FindByIdAsync(reauthPersonId.ToString());
+            if (reauthUser is null || !await signIn.CanSignInAsync(reauthUser))
+                return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
+
+            await SignIns.RefreshRecentSignInAsync(httpContext, signIn, reauthUser, clock, fallbackAmr: "oidc");
+            var reauthReturn = OidcHelpers.IsSafeLocalReturnUrl(flow.ReturnUrl) ? flow.ReturnUrl : "/settings/account?tab=sign-in";
+            return (Results.Redirect(reauthReturn), emptyOps, emptyCascade);
         }
 
         MeshsteadUser? user = null;
@@ -175,25 +219,33 @@ public static class OidcCallbackEndpoint
             var personExists = await querySession.Query<Person>()
                 .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
             if (!personExists)
-                return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: NotProvisionedTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.NotProvisioned), emptyOps, emptyCascade);
 
             user = await users.FindByIdAsync(existingLink.PersonId.ToString());
             if (user is null || !await signIn.CanSignInAsync(user))
-                return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: NotProvisionedTitle), emptyOps, emptyCascade);
+                return (RedirectError(OidcErrorCodes.NotProvisioned), emptyOps, emptyCascade);
         }
         else if (config.AutoProvisionUsers)
         {
-            (user, ops, cascade) = await OidcHelpers.PrepareProvisionUserAsync(
-                querySession, users, config.OrgId, claims.Issuer, claims, now, ct);
+            try
+            {
+                (user, ops, cascade) = await OidcHelpers.PrepareProvisionUserAsync(
+                    querySession, users, config.OrgId, claims.Issuer, claims, now, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "OIDC user provisioning failed for org {OrgId}.", config.OrgId);
+                return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
+            }
         }
         else
         {
-            return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: NotProvisionedTitle), emptyOps, emptyCascade);
+            return (RedirectError(OidcErrorCodes.NotProvisioned), emptyOps, emptyCascade);
         }
 
         await OidcHelpers.SyncGroupsAsync(querySession, config.OrgId, user.PersonId, claims.Groups, now, ops, cascade, ct);
 
-        await OidcHelpers.SignInWithOidcAsync(user, signIn, clock);
+        await OidcHelpers.SignInWithOidcAsync(httpContext, store, user, config.OrgId, signIn, clock, ct);
         var target = OidcHelpers.IsSafeLocalReturnUrl(flow.ReturnUrl) ? flow.ReturnUrl : "/";
         return (Results.Redirect(target), ops, cascade);
     }

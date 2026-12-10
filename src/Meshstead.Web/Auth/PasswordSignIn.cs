@@ -40,7 +40,7 @@ public static class PasswordSignInEndpoint
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/auth/password/signin")]
     public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, IdentityDb db, SignInManager<MeshsteadUser> signIn,
-        Marten.IQuerySession session, TimeProvider clock, CancellationToken ct)
+        Marten.IQuerySession session, Marten.IDocumentStore store, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         // Length says nothing about an account, so these are refused without the hash.
         if (cmd.Name is not { Length: <= MaxTypedName } name || cmd.Password is not { Length: <= MaxTypedPassword } password)
@@ -65,11 +65,10 @@ public static class PasswordSignInEndpoint
             return Failed();
 
         var person = await session.LoadAsync<Meshstead.Orgs.Person>(user.PersonId, ct);
-        if (person?.DisabledAt is not null)
+        if (person is null || person.DisabledAt is not null)
             return Failed();
 
-        // As Identity's own password sign-in does: the cookie carries amr "pwd". And when this sign-in happened (SignIns).
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 
