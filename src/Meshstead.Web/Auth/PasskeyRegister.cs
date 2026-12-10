@@ -4,12 +4,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Identity;
+using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Web.Chat;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
 
-public sealed record CompletePasskeyRegistration(string InviteCode, JsonElement Credential);
+public sealed record CompletePasskeyRegistration(string InviteCode, JsonElement Credential, string? TimeZone = null);
 
 public static class PasskeyRegisterEndpoint
 {
@@ -64,13 +67,13 @@ public static class PasskeyRegisterEndpoint
     // person, so it is their own passkey, and a link left used would strand a first admin on an ordinary failure.
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/register")]
-    public static async Task<IResult> Post(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite, [NotBody] UserPasskeyInfo passkey,
+    public static async Task<(IResult, OutgoingMessages)> Post(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite, [NotBody] UserPasskeyInfo passkey,
         IDocumentStore store, IDocumentSession session, SignInManager<MeshsteadUser> signIn, UserManager<MeshsteadUser> users,
         ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
         if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
-            return Results.Problem(Invites.InvalidInvite());
+            return (Results.Problem(Invites.InvalidInvite()), []);
 
         MeshsteadUser? user;
         string? failed = null;
@@ -102,9 +105,11 @@ public static class PasskeyRegisterEndpoint
         if (failed is not null)
         {
             await Invites.UnclaimAsync(store, invite.Invite.Id);
-            return Results.Problem(statusCode: 500, title: failed);
+            return (Results.Problem(statusCode: 500, title: failed), []);
         }
 
+        if (Person.IsValidTimeZone(cmd.TimeZone))
+            person.TimeZone = cmd.TimeZone!;
         person.HasLogin = true;
         session.Store(person);
         await session.SaveChangesAsync(ct);
@@ -112,6 +117,9 @@ public static class PasskeyRegisterEndpoint
         await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
         SignIns.CloseChatsOnceSent(context, connections, person.Id);
         await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "passkey", clock, persistent: false, ct);
-        return Results.NoContent();
+        OutgoingMessages cascade = invite.Invite.IsRecovery
+            ? [new NotifySecurityEvent(person.OrgId, person.Id, SecurityAlertKind.RecoveryCompleted)]
+            : [];
+        return (Results.NoContent(), cascade);
     }
 }

@@ -6,12 +6,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Meshstead.Identity;
+using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Web.Chat;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
 
-public sealed record CompletePasswordRegistration(string InviteCode, string? Name, string Password);
+public sealed record CompletePasswordRegistration(string InviteCode, string? Name, string Password, string? TimeZone = null);
 
 /// <summary>Who the registration writes: the person's login if they have one, and the sign-in name the password is set under.</summary>
 public sealed record PasswordTarget(MeshsteadUser? Login, string Name);
@@ -78,13 +81,13 @@ public static class PasswordRegisterEndpoint
     [AllowAnonymous]
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/auth/password/register")]
-    public static async Task<IResult> Post(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite, [NotBody] PasswordTarget target,
+    public static async Task<(IResult, OutgoingMessages)> Post(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite, [NotBody] PasswordTarget target,
         IDocumentStore store, IDocumentSession session, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn,
         ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
         if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
-            return Results.Problem(Invites.InvalidInvite());
+            return (Results.Problem(Invites.InvalidInvite()), []);
 
         var user = target.Login ?? new MeshsteadUser { Id = person.Id, PersonId = person.Id };
         user.UserName = target.Name;
@@ -117,21 +120,26 @@ public static class PasswordRegisterEndpoint
         if (!written)
         {
             await Invites.UnclaimAsync(store, invite.Invite.Id);
-            return duplicate
+            return (duplicate
                 ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.NameTakenTitle)
-                : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: WriteFailedTitle);
+                : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: WriteFailedTitle), []);
         }
 
         // The new password is in place: old chats close whatever happens next.
         SignIns.CloseChatsOnceSent(context, connections, person.Id);
 
+        if (Person.IsValidTimeZone(cmd.TimeZone))
+            person.TimeZone = cmd.TimeZone!;
         person.HasLogin = true;
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
         await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
         await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
-        return Results.NoContent();
+        OutgoingMessages cascade = invite.Invite.IsRecovery
+            ? [new NotifySecurityEvent(person.OrgId, person.Id, SecurityAlertKind.RecoveryCompleted)]
+            : [];
+        return (Results.NoContent(), cascade);
     }
 
     private static ProblemDetails Problem(int status, string title) => new() { Status = status, Title = title };
