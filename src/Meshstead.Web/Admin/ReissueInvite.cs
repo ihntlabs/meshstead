@@ -55,26 +55,25 @@ public static class ReissueInviteEndpoint
         PublicUrl publicUrl,
         TimeProvider clock)
     {
-        var invite = Invite.Issue(id, clock.GetUtcNow());
-        var outgoing = new OutgoingMessages();
-        var emailSent = false;
-        if (cmd.SendEmail
+        var sendEmail = cmd.SendEmail
             && target.Person is { } person
             && Person.IsValidEmail(person.Email)
-            && target.SystemEmail is { Enabled: true })
+            && target.SystemEmail is { Enabled: true };
+        var invite = Invite.Issue(id, clock.GetUtcNow(), sentToEmail: sendEmail ? target.Person!.Email!.Trim() : null);
+        var outgoing = new OutgoingMessages();
+        if (sendEmail)
         {
             var orgName = target.Org?.Name ?? "Meshstead";
             var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
             outgoing.Add(new SendSystemEmail(
                 caller.OrgId,
-                person.Email!.Trim(),
+                target.Person!.Email!.Trim(),
                 $"Your {orgName} invite link",
                 $"{caller.DisplayName} sent you a new invite to {orgName} on Meshstead.\n\nAccept your invite here:\n{link}\n\nThis link expires in 72 hours.",
                 "invite"));
-            emailSent = true;
         }
 
-        return (new InviteIssued(id, invite.Id, emailSent),
+        return (new InviteIssued(id, invite.Id, sendEmail),
             MartenOps.DeleteWhere<Invite>(i => i.PersonId == id && i.UsedAt == null),
             Storage.Insert(invite),
             outgoing);

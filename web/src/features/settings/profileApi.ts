@@ -20,12 +20,20 @@ export const updateMyProfile = (body: UpdateMyProfile) =>
 export type MyEmailView = {
   email: string | null
   systemEmailConfigured: boolean
+  emailVerified: boolean
+  pendingEmail: string | null
 }
 
 export const getMyEmail = () => api<MyEmailView>('/api/me/email')
 
 export const updateMyEmail = (email: string | null) =>
   api<MyEmailView>('/api/me/email', { method: 'PUT', body: { email } })
+
+export const resendMyEmailVerification = () =>
+  api('/api/me/email/resend-verification', { method: 'POST' })
+
+export const cancelPendingMyEmail = () =>
+  api<MyEmailView>('/api/me/email/pending', { method: 'DELETE' })
 
 export type EmailDigestPreference = {
   enabled: boolean

@@ -216,6 +216,7 @@ internal static class OidcHelpers
             OrgId = orgId,
             DisplayName = DeriveDisplayName(claims),
             Email = verifiedEmail,
+            EmailVerifiedAt = verifiedEmail is not null && claims.EmailVerified == true ? now : null,
             Role = OrgRole.Member,
             HasLogin = true,
             CreatedAt = now,

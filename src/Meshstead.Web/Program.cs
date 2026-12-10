@@ -379,6 +379,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Auth.UserSession>().Index(s => s.PersonId).Index(s => s.ExpiresAt);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
+        opts.Schema.For<EmailVerificationToken>()
+            .Index(t => t.PersonId)
+            .Index(t => t.ExpiresAt)
+            .UseOptimisticConcurrency(true);
         // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.

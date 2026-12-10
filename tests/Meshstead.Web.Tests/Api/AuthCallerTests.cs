@@ -233,7 +233,8 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
             await using var session = store.LightweightSession();
             var (r, outgoing) = await PasskeyRegisterEndpoint.Post(cmd, new UsableInvite(stale, person), FakePasskey(), store, session,
                 scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), users,
-                scope.ServiceProvider.GetRequiredService<Meshstead.Web.Chat.ConnectionRegistry>(), accessor.HttpContext,
+                scope.ServiceProvider.GetRequiredService<Meshstead.Web.Chat.ConnectionRegistry>(),
+                scope.ServiceProvider.GetRequiredService<PublicUrl>(), accessor.HttpContext,
                 f.Clock, CancellationToken.None);
 
             r.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(403);

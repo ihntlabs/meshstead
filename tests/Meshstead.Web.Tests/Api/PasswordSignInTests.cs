@@ -253,4 +253,53 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
             counter.Verifications.ShouldBe(1, why);
         }
     }
+
+    [Fact]
+    public async Task verified_email_signs_in_with_password_and_unverified_email_is_refused()
+    {
+        var setup = await f.SetupOrgAsync("Admin");
+        var verifiedMember = await f.AddPersonAsync(setup.PersonId, "Verified");
+        var unverifiedMember = await f.AddPersonAsync(setup.PersonId, "Unverified");
+
+        var ip = TestAddresses.Next();
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new CompletePasswordRegistration(verifiedMember.InviteCode, "verified.user", Password))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = ip);
+            s.Post.Json(new CompletePasswordRegistration(unverifiedMember.InviteCode, "unverified.user", Password))
+                .ToUrl("/api/auth/password/register");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using (var session = f.Host.Services.GetRequiredService<Marten.IDocumentStore>().LightweightSession())
+        {
+            var vp = (await session.LoadAsync<Meshstead.Orgs.Person>(verifiedMember.PersonId))!;
+            vp.Email = "verified@example.test";
+            vp.EmailVerifiedAt = f.Clock.GetUtcNow();
+            session.Store(vp);
+
+            var up = (await session.LoadAsync<Meshstead.Orgs.Person>(unverifiedMember.PersonId))!;
+            up.Email = "unverified@example.test";
+            up.EmailVerifiedAt = null;
+            session.Store(up);
+
+            await session.SaveChangesAsync();
+        }
+
+        // Verified email signs in (trimmed, case-insensitive)
+        var ok = await SignInAsync("  VERIFIED@EXAMPLE.TEST ", Password);
+        ok.Context.Response.StatusCode.ShouldBe(204);
+        AuthCookie(ok).ShouldNotBeNull();
+
+        // Unverified email is refused with the same 401
+        var unverified = await SignInAsync("unverified@example.test", Password);
+        unverified.Context.Response.StatusCode.ShouldBe(401);
+        (await TitleAsync(unverified)).ShouldBe(SignInRules.SignInFailedTitle);
+    }
 }

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Meshstead.Core.SystemMail;
 using Meshstead.Identity;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -96,10 +97,11 @@ public static class PasswordRegisterEndpoint
     [WolverinePost("/api/auth/password/register")]
     public static async Task<(IResult, OutgoingMessages)> Post(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite, [NotBody] PasswordTarget target,
         IDocumentStore store, IDocumentSession session, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn,
-        ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
+        ConnectionRegistry connections, PublicUrl publicUrl, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
-        if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
+        var now = clock.GetUtcNow();
+        if (!await Invites.ClaimAsync(store, invite.Invite, now, ct))
             return (Results.Problem(Invites.InvalidInvite()), []);
 
         var user = target.Login ?? new MeshsteadUser { Id = person.Id, PersonId = person.Id };
@@ -141,19 +143,45 @@ public static class PasswordRegisterEndpoint
         // The new password is in place: old chats close whatever happens next.
         SignIns.CloseChatsOnceSent(context, connections, person.Id);
 
+        var cascade = new OutgoingMessages();
         if (Person.IsValidTimeZone(cmd.TimeZone))
             person.TimeZone = cmd.TimeZone!;
+
+        if (invite.Invite.SentToEmail is { } sentTo
+            && string.Equals(sentTo, person.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            person.EmailVerifiedAt ??= now;
+            if (string.Equals(person.PendingEmail, person.Email, StringComparison.OrdinalIgnoreCase))
+                person.PendingEmail = null;
+        }
+
         if (!invite.Invite.IsRecovery && string.IsNullOrWhiteSpace(person.Email) && !string.IsNullOrWhiteSpace(cmd.Email))
-            person.Email = cmd.Email.Trim();
+        {
+            var trimmedEmail = cmd.Email.Trim();
+            var smtp = await session.LoadAsync<SystemEmailSetting>(person.OrgId, ct);
+            if (smtp is { Enabled: true })
+            {
+                var org = await session.LoadAsync<Organization>(person.OrgId, ct);
+                person.PendingEmail = trimmedEmail;
+                var verifyToken = EmailVerificationToken.Issue(person.OrgId, person.Id, trimmedEmail, now);
+                session.DeleteWhere<EmailVerificationToken>(t => t.PersonId == person.Id && t.Id != verifyToken.Id && t.UsedAt == null);
+                session.Store(verifyToken);
+                cascade.Add(EmailVerificationHelper.BuildVerificationEmail(person.OrgId, org?.Name, trimmedEmail, verifyToken.Id, publicUrl));
+            }
+            else
+            {
+                person.Email = trimmedEmail;
+            }
+        }
+
         person.HasLogin = true;
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
         await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
         await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
-        OutgoingMessages cascade = invite.Invite.IsRecovery
-            ? [new NotifySecurityEvent(person.OrgId, person.Id, SecurityAlertKind.RecoveryCompleted)]
-            : [];
+        if (invite.Invite.IsRecovery)
+            cascade.Add(new NotifySecurityEvent(person.OrgId, person.Id, SecurityAlertKind.RecoveryCompleted));
         return (Results.NoContent(), cascade);
     }
 
