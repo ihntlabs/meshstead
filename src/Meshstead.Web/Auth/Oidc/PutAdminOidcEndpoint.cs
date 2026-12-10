@@ -18,11 +18,12 @@ public sealed record PutAdminOidc(
     string? ClientSecret,
     List<string>? Scopes,
     List<string>? AllowedEmailDomains,
-    bool AutoProvisionUsers)
+    bool AutoProvisionUsers,
+    bool SsoOnly = false)
 {
     /// <summary>Leaves the client secret out so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(PutAdminOidc)} {{ Enabled = {Enabled}, DisplayName = {DisplayName}, IssuerUrl = {IssuerUrl}, ClientId = {ClientId}, AutoProvisionUsers = {AutoProvisionUsers} }}";
+        $"{nameof(PutAdminOidc)} {{ Enabled = {Enabled}, DisplayName = {DisplayName}, IssuerUrl = {IssuerUrl}, ClientId = {ClientId}, AutoProvisionUsers = {AutoProvisionUsers}, SsoOnly = {SsoOnly} }}";
 }
 
 public static class PutAdminOidcEndpoint
@@ -31,14 +32,29 @@ public static class PutAdminOidcEndpoint
     public const string MissingClientId = "Client ID is required when single sign-on is enabled.";
     public const string InvalidDisplayName = "Display name must be at most 100 characters.";
     public const string InvalidSecret = "Client secret holds only printable characters with no spaces.";
+    public const string SsoOnlyRequiresEnabled = "Single sign-on must be enabled before enabling SSO-only mode.";
+    public const string SsoOnlySelfLockout = "Link your own account to this SSO provider before enabling SSO-only mode.";
 
-    public static Task<OidcProviderConfig?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.LoadAsync<OidcProviderConfig>(caller.OrgId, ct);
+    public static async Task<(OidcProviderConfig? Existing, ExternalLoginLink? CallerLink)> LoadAsync(
+        [NotBody] Person caller,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        var batch = session.CreateBatchQuery();
+        var configTask = batch.Load<OidcProviderConfig>(caller.OrgId);
+        var linkTask = batch.Query<ExternalLoginLink>()
+            .FirstOrDefault(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id);
+        await batch.Execute(ct);
+        return (await configTask, await linkTask);
+    }
 
-    public static ProblemDetails Validate(PutAdminOidc cmd)
+    public static ProblemDetails Validate(PutAdminOidc cmd, [NotBody] ExternalLoginLink? callerLink)
     {
         if (cmd is null)
             return Refusals.BadRequest("Request body is required.");
+
+        if (cmd.SsoOnly && !cmd.Enabled)
+            return Refusals.BadRequest(SsoOnlyRequiresEnabled);
 
         if (!string.IsNullOrWhiteSpace(cmd.DisplayName) && cmd.DisplayName.Trim().Length > 100)
             return Refusals.BadRequest(InvalidDisplayName);
@@ -51,6 +67,15 @@ public static class PutAdminOidcEndpoint
 
         if (cmd.Enabled && string.IsNullOrWhiteSpace(cmd.ClientId))
             return Refusals.BadRequest(MissingClientId);
+
+        if (cmd.SsoOnly)
+        {
+            var normalizedIssuer = string.IsNullOrWhiteSpace(cmd.IssuerUrl)
+                ? ""
+                : OidcClient.NormalizeIssuer(cmd.IssuerUrl);
+            if (callerLink is null || !string.Equals(callerLink.Issuer, normalizedIssuer, StringComparison.Ordinal))
+                return Refusals.Conflict(SsoOnlySelfLockout);
+        }
 
         if (!string.IsNullOrWhiteSpace(cmd.ClientSecret))
         {
@@ -104,6 +129,7 @@ public static class PutAdminOidcEndpoint
             .ToList();
 
         config.AutoProvisionUsers = cmd.AutoProvisionUsers;
+        config.SsoOnly = cmd.Enabled && cmd.SsoOnly;
 
         if (!string.IsNullOrWhiteSpace(cmd.ClientSecret))
         {

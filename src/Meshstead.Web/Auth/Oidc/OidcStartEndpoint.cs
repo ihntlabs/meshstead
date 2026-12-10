@@ -18,20 +18,17 @@ public static class OidcStartEndpoint
         return config;
     }
 
-    public static ProblemDetails Validate(string? returnUrl, [NotBody] OidcProviderConfig? config)
+    public static ProblemDetails Validate(string? returnUrl)
     {
         if (!string.IsNullOrEmpty(returnUrl) && !OidcHelpers.IsSafeLocalReturnUrl(returnUrl))
             return Refusals.BadRequest(InvalidReturnUrlTitle);
-
-        if (config is null || !config.Enabled || string.IsNullOrWhiteSpace(config.IssuerUrl) || string.IsNullOrWhiteSpace(config.ClientId))
-            return new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = NotConfiguredTitle };
 
         return WolverineContinue.NoProblems;
     }
 
     [AllowAnonymous]
     [WolverineGet("/api/auth/oidc/start")]
-    public static async Task<(IResult, Insert<OidcFlowState>)> Get(
+    public static async Task<(IResult, IStorageAction<OidcFlowState>)> Get(
         string? returnUrl,
         [NotBody] OidcProviderConfig? config,
         OidcClient oidcClient,
@@ -40,6 +37,19 @@ public static class OidcStartEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
+        if (config is null || !config.IsEffectiveEnabled)
+            return (Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, null, OidcErrorCodes.NotConfigured)), Storage.Nothing<OidcFlowState>());
+
+        OidcDiscoveryDocument discovery;
+        try
+        {
+            discovery = await oidcClient.DiscoverAsync(config.IssuerUrl, forceRefresh: false, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return (Results.Redirect(OidcHelpers.ErrorRedirectUrl(httpContext, null, OidcErrorCodes.ProviderUnreachable)), Storage.Nothing<OidcFlowState>());
+        }
+
         var safeReturn = string.IsNullOrEmpty(returnUrl) ? "/" : returnUrl;
         var state = PkceHelper.GenerateToken();
         var nonce = PkceHelper.GenerateToken();
@@ -47,7 +57,6 @@ public static class OidcStartEndpoint
         var correlationToken = PkceHelper.GenerateToken();
         var expiresAt = clock.GetUtcNow() + OidcHelpers.FlowStateTtl;
 
-        var discovery = await oidcClient.DiscoverAsync(config!.IssuerUrl, forceRefresh: false, ct);
         var authorizeUrl = OidcClient.BuildAuthorizationUrl(
             discovery,
             config.ClientId,

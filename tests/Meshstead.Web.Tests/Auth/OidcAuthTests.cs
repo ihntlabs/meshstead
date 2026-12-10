@@ -49,6 +49,7 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         public bool NextEmailVerified { get; set; } = true;
         public string? NextName { get; set; } = "Alice Example";
         public string? OverrideNonce { get; set; }
+        public long? NextAuthTime { get; set; }
 
         private readonly Dictionary<string, string> _codeToNonce = new();
 
@@ -136,18 +137,22 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
                 kid = Kid,
                 typ = "JWT",
             })));
-            var payload = PkceHelper.Base64UrlEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+            var payloadDict = new Dictionary<string, object?>
             {
-                iss = IssuerUrl,
-                aud = clientId,
-                sub = NextSubject,
-                email = NextEmail,
-                email_verified = NextEmailVerified,
-                name = NextName,
-                nonce,
-                iat = now.ToUnixTimeSeconds(),
-                exp = now.AddMinutes(5).ToUnixTimeSeconds(),
-            })));
+                ["iss"] = IssuerUrl,
+                ["aud"] = clientId,
+                ["sub"] = NextSubject,
+                ["email"] = NextEmail,
+                ["email_verified"] = NextEmailVerified,
+                ["name"] = NextName,
+                ["nonce"] = nonce,
+                ["iat"] = now.ToUnixTimeSeconds(),
+                ["exp"] = now.AddMinutes(5).ToUnixTimeSeconds(),
+            };
+            if (NextAuthTime is { } authTime)
+                payloadDict["auth_time"] = authTime;
+
+            var payload = PkceHelper.Base64UrlEncode(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payloadDict)));
             var input = Encoding.ASCII.GetBytes($"{header}.{payload}");
             var sig = _rsa.SignData(input, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             return $"{header}.{payload}.{PkceHelper.Base64UrlEncode(sig)}";
@@ -167,7 +172,8 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         List<string>? allowedDomains = null,
         string? secret = "super-secret-value-1234",
         string? issuerOverride = null,
-        string clientId = "meshstead-app")
+        string clientId = "meshstead-app",
+        bool ssoOnly = false)
     {
         await f.Host.Scenario(s =>
         {
@@ -182,6 +188,7 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
                 scopes = new[] { "openid", "profile", "email" },
                 allowedEmailDomains = allowedDomains ?? [],
                 autoProvisionUsers = autoProvision,
+                ssoOnly,
             }).ToUrl("/api/admin/oidc");
             s.StatusCodeShouldBe(204);
         });
@@ -374,9 +381,10 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         })).ReadAsJsonAsync<MySignInInfo>();
         signInInfo!.Name.ShouldBeNull();
 
-        // Replaying the same state must fail.
+        // Replaying the same state must redirect with invalid_state.
         var replay = await CallbackAsync(code, state, cookie);
-        replay.Context.Response.StatusCode.ShouldBe(400);
+        replay.Context.Response.StatusCode.ShouldBe(302);
+        replay.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.InvalidState}");
 
         // Second sign-in with the same (iss, sub) signs into the same Person.
         var (state2, code2, cookie2) = await StartFlowAsync();
@@ -393,13 +401,17 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
 
         var (state, code, _) = await StartFlowAsync();
 
-        // Missing correlation cookie -> 400
-        (await CallbackAsync(code, state, correlationCookie: null)).Context.Response.StatusCode.ShouldBe(400);
+        // Missing correlation cookie -> 302 invalid_state
+        var missingCookie = await CallbackAsync(code, state, correlationCookie: null);
+        missingCookie.Context.Response.StatusCode.ShouldBe(302);
+        missingCookie.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.InvalidState}");
 
-        // Mismatched correlation cookie -> 400
-        (await CallbackAsync(code, state, correlationCookie: "wrong-cookie-token")).Context.Response.StatusCode.ShouldBe(400);
+        // Mismatched correlation cookie -> 302 invalid_state
+        var wrongCookie = await CallbackAsync(code, state, correlationCookie: "wrong-cookie-token");
+        wrongCookie.Context.Response.StatusCode.ShouldBe(302);
+        wrongCookie.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.InvalidState}");
 
-        // Expired flow state -> 400
+        // Expired flow state -> 302 invalid_state
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
             session.Insert(new OidcFlowState
@@ -414,7 +426,9 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
             });
             await session.SaveChangesAsync();
         }
-        (await CallbackAsync("any-code", "expired-state", "corr")).Context.Response.StatusCode.ShouldBe(400);
+        var expired = await CallbackAsync("any-code", "expired-state", "corr");
+        expired.Context.Response.StatusCode.ShouldBe(302);
+        expired.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.InvalidState}");
     }
 
     [Fact]
@@ -423,26 +437,34 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         var admin = (await f.SetupOrgAsync("Admin")).PersonId;
         await ConfigureOidcAsync(admin, autoProvision: false, allowedDomains: ["acme.test"]);
 
-        // 1. Disallowed domain -> 403
+        // 1. Disallowed domain -> 302 domain_not_allowed
         _idp!.NextEmail = "intruder@evil.test";
         var (st1, c1, ck1) = await StartFlowAsync();
-        (await CallbackAsync(c1, st1, ck1)).Context.Response.StatusCode.ShouldBe(403);
+        var r1 = await CallbackAsync(c1, st1, ck1);
+        r1.Context.Response.StatusCode.ShouldBe(302);
+        r1.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.DomainNotAllowed}");
 
-        // 2. Allowed domain, but email_verified == false -> 403
+        // 2. Allowed domain, but email_verified == false -> 302 email_not_verified
         _idp.NextEmail = "bob@acme.test";
         _idp.NextEmailVerified = false;
         var (stEv, cEv, ckEv) = await StartFlowAsync();
-        (await CallbackAsync(cEv, stEv, ckEv)).Context.Response.StatusCode.ShouldBe(403);
+        var rEv = await CallbackAsync(cEv, stEv, ckEv);
+        rEv.Context.Response.StatusCode.ShouldBe(302);
+        rEv.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.EmailNotVerified}");
 
-        // 3. Allowed domain + verified, but AutoProvisionUsers = false and unlinked -> 403
+        // 3. Allowed domain + verified, but AutoProvisionUsers = false and unlinked -> 302 not_provisioned
         _idp.NextEmailVerified = true;
         var (st2, c2, ck2) = await StartFlowAsync();
-        (await CallbackAsync(c2, st2, ck2)).Context.Response.StatusCode.ShouldBe(403);
+        var r2 = await CallbackAsync(c2, st2, ck2);
+        r2.Context.Response.StatusCode.ShouldBe(302);
+        r2.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.NotProvisioned}");
 
-        // 4. Wrong nonce in ID token -> 401
+        // 4. Wrong nonce in ID token -> 302 token_invalid
         _idp.OverrideNonce = "tampered-nonce";
         var (st3, c3, ck3) = await StartFlowAsync();
-        (await CallbackAsync(c3, st3, ck3)).Context.Response.StatusCode.ShouldBe(401);
+        var r3 = await CallbackAsync(c3, st3, ck3);
+        r3.Context.Response.StatusCode.ShouldBe(302);
+        r3.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.TokenInvalid}");
     }
 
     [Fact]
@@ -478,9 +500,14 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         var state = HttpUtility.ParseQueryString(new Uri(linkBody!.AuthorizeUrl).Query)["state"]!;
         var code = _idp!.IssueCodeForAuthorizeUrl(linkBody.AuthorizeUrl);
 
-        // Anonymous callback on LinkPersonId flow -> 401; wrong user -> 403.
-        (await CallbackAsync(code, state, linkCookie)).Context.Response.StatusCode.ShouldBe(401);
-        (await CallbackAsync(code, state, linkCookie, asPerson: other)).Context.Response.StatusCode.ShouldBe(403);
+        // Anonymous callback on LinkPersonId flow -> 302 link_session_mismatch; wrong user -> 302 link_session_mismatch.
+        var anonCb = await CallbackAsync(code, state, linkCookie);
+        anonCb.Context.Response.StatusCode.ShouldBe(302);
+        anonCb.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.LinkSessionMismatch}");
+
+        var wrongUserCb = await CallbackAsync(code, state, linkCookie, asPerson: other);
+        wrongUserCb.Context.Response.StatusCode.ShouldBe(302);
+        wrongUserCb.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.LinkSessionMismatch}");
 
         // Matching member completes link -> 302.
         var cbRes = await CallbackAsync(code, state, linkCookie, asPerson: member);
@@ -496,21 +523,37 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         myStatus!.Linked.ShouldBeTrue();
         myStatus.CanUnlink.ShouldBeTrue();
 
-        // Member can unlink because they have a password.
+        // Unlink without recent sign-in -> 403.
         await f.Host.Scenario(s =>
         {
             s.AsPerson(member);
             s.Delete.Url("/api/me/oidc/link");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Sign in with password to get a recent sign-in cookie, then unlink -> 204.
+        var signInRes = await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { name = "member1", password = "correct horse battery" }).ToUrl("/api/auth/password/signin");
+            s.StatusCodeShouldBe(204);
+        });
+        var authCookie = ExtractCookie(signInRes, "meshstead.auth");
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}");
+            s.Delete.Url("/api/me/oidc/link");
             s.StatusCodeShouldBe(204);
         });
 
-        // Unlink guard on SSO-only auto-provisioned user.
+        // Unlink guard on SSO-only auto-provisioned user (even with recent sign-in cookie -> 409).
         _idp.NextSubject = "sub-sso-only";
         _idp.NextEmail = "ssoonly@example.com";
         var (sState, sCode, sCookie) = await StartFlowAsync();
         var sCb = await CallbackAsync(sCode, sState, sCookie);
         sCb.Context.Response.StatusCode.ShouldBe(302);
         var ssoOnlyId = ReadAuthTicket(sCb).Principal.GetPersonId()!.Value.Value;
+        var ssoAuthCookie = ExtractCookie(sCb, "meshstead.auth");
 
         var ssoStatus = await (await f.Host.Scenario(s =>
         {
@@ -523,9 +566,272 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.Host.Scenario(s =>
         {
-            s.AsPerson(ssoOnlyId);
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={ssoAuthCookie}");
             s.Delete.Url("/api/me/oidc/link");
             s.StatusCodeShouldBe(409);
         });
+    }
+
+    private static string ExtractCookie(IScenarioResult r, string name)
+    {
+        var prefix = $"{name}=";
+        var header = r.Context.Response.Headers.SetCookie
+            .FirstOrDefault(c => c is not null && c.StartsWith(prefix, StringComparison.Ordinal)
+                && !c.StartsWith($"{prefix};", StringComparison.Ordinal))
+            .ShouldNotBeNull($"expected {name} cookie");
+        return header[prefix.Length..].Split(';')[0];
+    }
+
+    [Fact]
+    public async Task start_redirects_on_not_configured_and_provider_unreachable()
+    {
+        await f.SetupOrgAsync("Admin");
+
+        var notConfigured = await f.Host.Scenario(s =>
+        {
+            s.Get.Url("/api/auth/oidc/start");
+            s.StatusCodeShouldBe(302);
+        });
+        notConfigured.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.NotConfigured}");
+
+        var admin = await f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession()
+            .Query<Meshstead.Orgs.Person>().FirstAsync();
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var deadPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        await ConfigureOidcAsync(admin.Id, issuerOverride: $"http://127.0.0.1:{deadPort}");
+
+        var unreachable = await f.Host.Scenario(s =>
+        {
+            s.Get.Url("/api/auth/oidc/start");
+            s.StatusCodeShouldBe(302);
+        });
+        unreachable.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.ProviderUnreachable}");
+    }
+
+    [Fact]
+    public async Task sso_only_admin_guard_counts_and_local_auth_gate_work()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var memberAdded = await f.AddPersonAsync(admin, "Member");
+        var member = memberAdded.PersonId;
+        await ConfigureOidcAsync(admin, autoProvision: true);
+
+        // ssoOnly without enabled -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                enabled = false,
+                displayName = "Okta SSO",
+                issuerUrl = _idp!.IssuerUrl,
+                clientId = "meshstead-app",
+                autoProvisionUsers = true,
+                ssoOnly = true,
+            }).ToUrl("/api/admin/oidc");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // ssoOnly when admin has no link -> 409
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                enabled = true,
+                displayName = "Okta SSO",
+                issuerUrl = _idp!.IssuerUrl,
+                clientId = "meshstead-app",
+                autoProvisionUsers = true,
+                ssoOnly = true,
+            }).ToUrl("/api/admin/oidc");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Link admin to current issuer.
+        var linkRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { }).ToUrl("/api/me/oidc/link");
+            s.StatusCodeShouldBe(200);
+        });
+        var linkCookie = ExtractCorrelationCookie(linkRes);
+        var linkBody = await linkRes.ReadAsJsonAsync<LinkOidcResponse>();
+        var linkState = HttpUtility.ParseQueryString(new Uri(linkBody!.AuthorizeUrl).Query)["state"]!;
+        var linkCode = _idp!.IssueCodeForAuthorizeUrl(linkBody.AuthorizeUrl);
+        (await CallbackAsync(linkCode, linkState, linkCookie, asPerson: admin)).Context.Response.StatusCode.ShouldBe(302);
+
+        // Admin changing issuerUrl to a NEW issuer while enabling ssoOnly -> 409 (self-lockout guard checks NEW issuer).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                enabled = true,
+                displayName = "Okta SSO",
+                issuerUrl = "https://new-idp.example.com",
+                clientId = "meshstead-app",
+                autoProvisionUsers = true,
+                ssoOnly = true,
+            }).ToUrl("/api/admin/oidc");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Enable ssoOnly with matching issuer -> 204.
+        await ConfigureOidcAsync(admin, autoProvision: true, ssoOnly: true);
+
+        // Also create an OIDC-only member to test OidcOnlyMemberCount.
+        _idp.NextSubject = "sub-oidc-only-member";
+        _idp.NextEmail = "oidconly@example.com";
+        var (sState, sCode, sCookie) = await StartFlowAsync();
+        (await CallbackAsync(sCode, sState, sCookie)).Context.Response.StatusCode.ShouldBe(302);
+
+        var adminView = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/oidc");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<OidcAdminView>();
+        adminView!.SsoOnly.ShouldBeTrue();
+        adminView.UnlinkedActiveMemberCount.ShouldBe(1); // 'member' is unlinked
+        adminView.OidcOnlyMemberCount.ShouldBe(2); // 'admin' (no local auth) + OIDC-only member
+
+        var pubStatus = await (await f.Host.Scenario(s =>
+        {
+            s.Get.Url("/api/auth/oidc/status");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<OidcPublicStatus>();
+        pubStatus!.SsoOnly.ShouldBeTrue();
+
+        // LocalAuthGate returns 403 on local sign-in routes.
+        await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { name = "x", password = "y" }).ToUrl("/api/auth/password/signin");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.Post.Url("/api/auth/passkey/signin/options");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { credential = new { } }).ToUrl("/api/auth/passkey/signin");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Normal invite vs recovery invite on passkey/register/options & /api/auth/invite.
+        var normalInvite = memberAdded.InviteCode;
+        var normalInfo = await (await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { inviteCode = normalInvite }).ToUrl("/api/auth/invite");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<InviteInfo>();
+        normalInfo!.SsoOnly.ShouldBeTrue();
+        normalInfo.IsRecovery.ShouldBeFalse();
+
+        await f.Host.Scenario(s =>
+        {
+            s.Post.Json(new { inviteCode = normalInvite }).ToUrl("/api/auth/passkey/register/options");
+            s.StatusCodeShouldBe(403);
+        });
+    }
+
+    [Fact]
+    public async Task reverify_oidc_enforces_prompt_login_max_age_auth_time_and_preserves_session()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        await ConfigureOidcAsync(admin, autoProvision: true);
+
+        // Unlinked user cannot start reverify -> 400.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { }).ToUrl("/api/me/reverify/oidc");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Sign in via OIDC to create a real session with sid & amr=oidc.
+        var (st, cd, ck) = await StartFlowAsync();
+        var cb = await CallbackAsync(cd, st, ck);
+        cb.Context.Response.StatusCode.ShouldBe(302);
+        var ticketBefore = ReadAuthTicket(cb);
+        var personId = ticketBefore.Principal.GetPersonId()!.Value.Value;
+        var sidBefore = ticketBefore.Principal.GetSessionId().ShouldNotBeNull();
+        var authCookie = ExtractCookie(cb, "meshstead.auth");
+
+        // Stale auth_time -> 302 reauth_required.
+        _idp!.NextAuthTime = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds();
+        var revRes1 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}");
+            s.Post.Json(new { }).ToUrl("/api/me/reverify/oidc");
+            s.StatusCodeShouldBe(200);
+        });
+        var revBody1 = await revRes1.ReadAsJsonAsync<ReverifyOidcResponse>();
+        revBody1!.AuthorizeUrl.ShouldContain("prompt=login");
+        revBody1.AuthorizeUrl.ShouldContain("max_age=0");
+        var revState1 = HttpUtility.ParseQueryString(new Uri(revBody1.AuthorizeUrl).Query)["state"]!;
+        var revCode1 = _idp.IssueCodeForAuthorizeUrl(revBody1.AuthorizeUrl);
+        var revCb1 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}; {OidcHelpers.CorrelationCookieName}={ExtractCorrelationCookie(revRes1)}");
+            s.Get.Url($"/api/auth/oidc/callback?code={Uri.EscapeDataString(revCode1)}&state={Uri.EscapeDataString(revState1)}");
+            s.StatusCodeShouldBe(302);
+        });
+        revCb1.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.ReauthRequired}");
+
+        // Wrong subject -> 302 reauth_mismatch.
+        _idp.NextAuthTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        _idp.NextSubject = "sub-someone-else";
+        var revRes2 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}");
+            s.Post.Json(new { }).ToUrl("/api/me/reverify/oidc");
+            s.StatusCodeShouldBe(200);
+        });
+        var revBody2 = await revRes2.ReadAsJsonAsync<ReverifyOidcResponse>();
+        var revState2 = HttpUtility.ParseQueryString(new Uri(revBody2!.AuthorizeUrl).Query)["state"]!;
+        var revCode2 = _idp.IssueCodeForAuthorizeUrl(revBody2.AuthorizeUrl);
+        var revCb2 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}; {OidcHelpers.CorrelationCookieName}={ExtractCorrelationCookie(revRes2)}");
+            s.Get.Url($"/api/auth/oidc/callback?code={Uri.EscapeDataString(revCode2)}&state={Uri.EscapeDataString(revState2)}");
+            s.StatusCodeShouldBe(302);
+        });
+        revCb2.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.ReauthMismatch}");
+
+        // Valid reverify -> 302, preserves sid & persistence.
+        _idp.NextSubject = "sub-alice";
+        _idp.NextAuthTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var revRes3 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}");
+            s.Post.Json(new { returnUrl = "/settings/account?tab=sign-in" }).ToUrl("/api/me/reverify/oidc");
+            s.StatusCodeShouldBe(200);
+        });
+        var revBody3 = await revRes3.ReadAsJsonAsync<ReverifyOidcResponse>();
+        var revState3 = HttpUtility.ParseQueryString(new Uri(revBody3!.AuthorizeUrl).Query)["state"]!;
+        var revCode3 = _idp.IssueCodeForAuthorizeUrl(revBody3.AuthorizeUrl);
+        var revCb3 = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}; {OidcHelpers.CorrelationCookieName}={ExtractCorrelationCookie(revRes3)}");
+            s.Get.Url($"/api/auth/oidc/callback?code={Uri.EscapeDataString(revCode3)}&state={Uri.EscapeDataString(revState3)}");
+            s.StatusCodeShouldBe(302);
+        });
+        revCb3.Context.Response.Headers.Location.ToString().ShouldBe("/settings/account?tab=sign-in");
+        var ticketAfter = ReadAuthTicket(revCb3);
+        ticketAfter.Principal.GetPersonId()!.Value.Value.ShouldBe(personId);
+        ticketAfter.Principal.GetSessionId().ShouldBe(sidBefore);
+        ticketAfter.Properties.IsPersistent.ShouldBe(ticketBefore.Properties.IsPersistent);
     }
 }

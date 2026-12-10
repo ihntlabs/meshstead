@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Meshstead.Auth;
 using Meshstead.Identity;
 using Wolverine.Http;
 
@@ -16,7 +17,13 @@ public sealed record AskInvite(string InviteCode);
 /// learns it here; null when they have none), and, when it has none, a name to offer from their display name ("" when nothing valid is
 /// left). The name goes only to someone holding a usable invite for that person, who is about to sign in with it.
 /// </summary>
-public sealed record InviteInfo(string DisplayName, bool HasName, string Suggested, string? Name = null);
+public sealed record InviteInfo(
+    string DisplayName,
+    bool HasName,
+    string Suggested,
+    string? Name = null,
+    bool SsoOnly = false,
+    bool IsRecovery = false);
 
 public static class InviteInfoEndpoint
 {
@@ -28,14 +35,18 @@ public static class InviteInfoEndpoint
     [AllowAnonymous]
     [EnableRateLimiting(PasswordRateLimit.InvitePolicy)]
     [WolverinePost("/api/auth/invite")]
-    public static async Task<InviteInfo> Post(AskInvite cmd, [NotBody] UsableInvite invite, UserManager<MeshsteadUser> users)
+    public static async Task<InviteInfo> Post(AskInvite cmd, [NotBody] UsableInvite invite, UserManager<MeshsteadUser> users, IQuerySession session, CancellationToken ct)
     {
         var person = invite.Person;
+        var config = await session.LoadAsync<OidcProviderConfig>(person.OrgId, ct);
+        var ssoOnly = config?.IsEffectiveSsoOnly == true;
+        var isRecovery = invite.Invite.IsRecovery;
+
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null && SignInRules.HasChosenName(login))
-            return new InviteInfo(person.DisplayName, true, "", login.UserName);
+            return new InviteInfo(person.DisplayName, true, "", login.UserName, ssoOnly, isRecovery);
 
         var suggested = SignInRules.Suggest(person.DisplayName);
-        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "");
+        return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "", SsoOnly: ssoOnly, IsRecovery: isRecovery);
     }
 }

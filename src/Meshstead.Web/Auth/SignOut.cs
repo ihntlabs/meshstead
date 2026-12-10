@@ -1,3 +1,4 @@
+using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Meshstead.Identity;
@@ -14,10 +15,12 @@ public static class SignOutEndpoint
     /// </summary>
     [AllowAnonymous]
     [WolverinePost("/api/auth/signout")]
-    public static async Task Post(SignInManager<MeshsteadUser> signIn, PreviewSessionStore previews)
+    public static async Task Post(SignInManager<MeshsteadUser> signIn, PreviewSessionStore previews, IDocumentStore store, CancellationToken ct)
     {
         if (signIn.Context.User.GetPersonId() is { } person)
             previews.RevokeForPerson(person.Value);
+        if (signIn.Context.User.GetSessionId() is { } sid)
+            await SignIns.DeleteUserSessionAsync(store, sid, ct);
         await signIn.SignOutAsync();
     }
 }

@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.ApiKeys;
+using Meshstead.Auth;
 using Meshstead.Channels;
 using Meshstead.Identity;
 using Meshstead.Orgs;
@@ -97,6 +98,7 @@ public static class DeactivatePersonEndpoint
         [
             MartenOps.Store(person),
             MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
+            MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
         ];
         foreach (var key in ctx.ActiveKeys)
         {

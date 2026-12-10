@@ -1,7 +1,7 @@
-using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Meshstead.Identity;
 using Wolverine.Http;
 
@@ -11,6 +11,9 @@ public sealed record CompletePasskeySignIn(JsonElement Credential);
 
 public static class PasskeySignInEndpoint
 {
+    public static Task<ProblemDetails> ValidateAsync(Marten.IQuerySession session, CancellationToken ct) =>
+        LocalAuthGate.CheckAsync(session, orgId: null, ct);
+
     /// <summary>
     /// The sign-in ceremony: 204 with the sign-in cookie for a credential Identity accepts, an empty 401 for any other (a rejected
     /// credential, or one that does not parse). The status is chosen by the ceremony itself, which is the act, so it is the method's
@@ -26,7 +29,7 @@ public static class PasskeySignInEndpoint
     /// </remarks>
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/signin")]
-    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, Marten.IQuerySession session, ILogger<CompletePasskeySignIn> logger, TimeProvider clock, CancellationToken ct)
+    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, Marten.IQuerySession session, Marten.IDocumentStore store, HttpContext context, ILogger<CompletePasskeySignIn> logger, TimeProvider clock, CancellationToken ct)
     {
         try
         {
@@ -35,14 +38,14 @@ public static class PasskeySignInEndpoint
                 return StatusCodes.Status401Unauthorized;
 
             var person = await session.LoadAsync<Meshstead.Orgs.Person>(assertion.User.PersonId, ct);
-            if (person?.DisabledAt is not null)
+            if (person is null || person.DisabledAt is not null)
                 return StatusCodes.Status401Unauthorized;
 
             var stored = await signIn.UserManager.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);
             if (!stored.Succeeded)
                 return StatusCodes.Status401Unauthorized;
 
-            await signIn.SignInWithClaimsAsync(assertion.User, SignIns.PropertiesNow(clock, persistent: false), [new Claim("amr", "pwd")]);
+            await SignIns.SignInNewSessionAsync(context, store, signIn, assertion.User, person.OrgId, "passkey", clock, persistent: false, ct);
             return StatusCodes.Status204NoContent;
         }
         catch (Exception e) when (e is PasskeyException or JsonException or InvalidOperationException or FormatException)

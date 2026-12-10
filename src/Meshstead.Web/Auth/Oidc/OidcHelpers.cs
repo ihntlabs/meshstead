@@ -16,6 +16,24 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.Auth.Oidc;
 
+public static class OidcErrorCodes
+{
+    public const string ProviderError = "provider_error";
+    public const string InvalidState = "invalid_state";
+    public const string NotConfigured = "not_configured";
+    public const string LinkSessionMismatch = "link_session_mismatch";
+    public const string TokenInvalid = "token_invalid";
+    public const string EmailNotVerified = "email_not_verified";
+    public const string DomainNotAllowed = "domain_not_allowed";
+    public const string AlreadyLinkedElsewhere = "already_linked_elsewhere";
+    public const string AlreadyLinkedOther = "already_linked_other";
+    public const string NotProvisioned = "not_provisioned";
+    public const string ProviderUnreachable = "provider_unreachable";
+    public const string SignInFailed = "sign_in_failed";
+    public const string ReauthRequired = "reauth_required";
+    public const string ReauthMismatch = "reauth_mismatch";
+}
+
 internal static class OidcHelpers
 {
     public const string CorrelationCookieName = "meshstead.oidc.flow";
@@ -132,26 +150,22 @@ internal static class OidcHelpers
         return protector.TryUnprotect(config.EncryptedClientSecret, out var plain) ? plain : null;
     }
 
-    public static async Task SignInWithOidcAsync(
+    public static string ErrorRedirectUrl(HttpContext httpContext, OidcFlowState? flow, string code) =>
+        flow?.LinkPersonId is not null
+        || flow?.ReauthPersonId is not null
+        || httpContext.User.Identity?.IsAuthenticated == true
+            ? $"/settings/account?tab=sign-in&sso_error={code}"
+            : $"/signin?sso_error={code}";
+
+    public static Task<Guid> SignInWithOidcAsync(
+        HttpContext httpContext,
+        IDocumentStore store,
         MeshsteadUser user,
+        Guid orgId,
         SignInManager<MeshsteadUser> signIn,
-        TimeProvider clock)
-    {
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "oidc")]);
-    }
-
-    public static async Task<bool> HasOtherLoginMethodAsync(UserManager<MeshsteadUser> users, Guid personId)
-    {
-        var login = await users.FindByIdAsync(personId.ToString());
-        if (login is null)
-            return false;
-
-        if (login.PasswordHash is not null)
-            return true;
-
-        var passkeys = await users.GetPasskeysAsync(login);
-        return passkeys.Count > 0;
-    }
+        TimeProvider clock,
+        CancellationToken ct = default) =>
+        SignIns.SignInNewSessionAsync(httpContext, store, signIn, user, orgId, "oidc", clock, persistent: true, ct);
 
     public static string DeriveDisplayName(OidcIdTokenClaims claims)
     {

@@ -371,6 +371,7 @@ builder.Services.AddMarten(sp =>
             .Index(l => l.PersonId)
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Auth.ExternalLoginLink.UniqueIndex, l => l.OrgId, l => l.Issuer, l => l.Subject);
         opts.Schema.For<Meshstead.Auth.OidcFlowState>().Index(s => s.ExpiresAt);
+        opts.Schema.For<Meshstead.Auth.UserSession>().Index(s => s.PersonId).Index(s => s.ExpiresAt);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
         // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
@@ -714,6 +715,7 @@ builder.Host.UseWolverine(opts =>
     // going takes the rest.
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     var knowledgePollSeconds = builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section)
         .GetValue(nameof(Meshstead.Knowledge.KnowledgeSyncOptions.PollIntervalSeconds), 60);
     opts.Schedules.ScheduleRecurring(

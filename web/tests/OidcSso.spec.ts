@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createAppRouter } from '@/app/router'
 import SsoAdminTab from '@/features/admin/components/SsoAdminTab.vue'
+import SignInChooser from '@/features/auth/components/SignInChooser.vue'
+import { oidcErrorMessage } from '@/features/auth/messages'
 import SignInPage from '@/features/auth/pages/SignInPage.vue'
 import SignInSettingsPage from '@/features/settings/pages/SignInSettingsPage.vue'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
@@ -29,7 +31,7 @@ describe('OIDC SSO UI', () => {
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
       'GET /api/me': { status: 401 },
-      'GET /api/auth/oidc/status': { status: 200, body: { enabled: true, displayName: 'Okta' } },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: true, displayName: 'Okta', ssoOnly: false } },
     })
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -42,11 +44,13 @@ describe('OIDC SSO UI', () => {
     const btn = wrapper.find('button[data-way="oidc"]')
     expect(btn.exists()).toBe(true)
     expect(btn.text()).toContain('Sign in with Okta')
+    expect(wrapper.find('button[data-way="passkey"]').exists()).toBe(true)
+    expect(wrapper.find('form[data-way="password"]').exists()).toBe(true)
 
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
       'GET /api/me': { status: 401 },
-      'GET /api/auth/oidc/status': { status: 200, body: { enabled: false, displayName: null } },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: false, displayName: null, ssoOnly: false } },
     })
     const pinia2 = createPinia()
     setActivePinia(pinia2)
@@ -57,6 +61,61 @@ describe('OIDC SSO UI', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper2.find('button[data-way="oidc"]').exists()).toBe(false)
+  })
+
+  it('hides local sign-in controls on SignInPage in SSO-only mode and strips sso_error preserving next', async () => {
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 401 },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: true, displayName: 'Okta', ssoOnly: true } },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/signin?sso_error=domain_not_allowed&next=%2Fboards')
+    const wrapper = mount(SignInPage, { global: { plugins: [pinia, router] } })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-signin-error]').text()).toContain(oidcErrorMessage('domain_not_allowed'))
+    expect(router.currentRoute.value.query.sso_error).toBeUndefined()
+    expect(router.currentRoute.value.query.next).toBe('/boards')
+    expect(wrapper.find('button[data-way="oidc"]').exists()).toBe(true)
+    expect(wrapper.find('[data-sso-only-note]').exists()).toBe(true)
+    expect(wrapper.find('button[data-way="passkey"]').exists()).toBe(false)
+    expect(wrapper.find('form[data-way="password"]').exists()).toBe(false)
+  })
+
+  it('SignInChooser handles ssoOnly invite vs recovery invite', async () => {
+    stubApi({
+      'POST /api/auth/invite': {
+        status: 200,
+        body: { displayName: 'Alice', hasName: false, suggested: 'alice', ssoOnly: true, isRecovery: false },
+      },
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/register?code=c1')
+    const wrapper = mount(SignInChooser, { props: { inviteCode: 'c1' }, global: { plugins: [router] } })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.find('[data-sso-only-invite]').exists()).toBe(true)
+    expect(wrapper.find('button[data-way="passkey"]').exists()).toBe(false)
+    expect(wrapper.find('form[data-way="password"]').exists()).toBe(false)
+
+    stubApi({
+      'POST /api/auth/invite': {
+        status: 200,
+        body: { displayName: 'Alice', hasName: true, suggested: '', name: 'alice', ssoOnly: true, isRecovery: true },
+      },
+    })
+    const wrapper2 = mount(SignInChooser, { props: { inviteCode: 'c2' }, global: { plugins: [router] } })
+    mounted.push(wrapper2)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper2.find('[data-recovery-invite]').exists()).toBe(true)
+    expect(wrapper2.find('button[data-way="passkey"]').exists()).toBe(true)
+    expect(wrapper2.find('form[data-way="password"]').exists()).toBe(true)
   })
 
   it('shows link and unlink guard in SignInSettingsPage', async () => {
@@ -102,6 +161,9 @@ describe('OIDC SSO UI', () => {
         body: {
           configured: false,
           enabled: false,
+          ssoOnly: false,
+          unlinkedActiveMemberCount: 0,
+          oidcOnlyMemberCount: 0,
           providerDisplay: 'Single sign-on',
           issuerUrl: '',
           clientId: '',
@@ -155,10 +217,64 @@ describe('OIDC SSO UI', () => {
     const payload = JSON.parse(putCall![1]!.body as string)
     expect(payload).toMatchObject({
       enabled: true,
+      ssoOnly: false,
       displayName: 'Microsoft',
       issuerUrl: 'https://login.microsoftonline.com/tenant/v2.0',
       clientId: 'client-123',
       allowedEmailDomains: ['acme.com'],
     })
+  })
+
+  it('shows ConfirmDialog with member counts and recovery-invite hint when toggling ssoOnly or disabling/removing OIDC', async () => {
+    const { fetchMock, calls } = stubApi({
+      'GET /api/admin/oidc': {
+        status: 200,
+        body: {
+          configured: true,
+          enabled: true,
+          ssoOnly: false,
+          unlinkedActiveMemberCount: 3,
+          oidcOnlyMemberCount: 2,
+          providerDisplay: 'Okta',
+          issuerUrl: 'https://example.okta.com',
+          clientId: 'client-1',
+          clientSecretSet: true,
+          clientSecretLast4: '9999',
+          scopes: ['openid', 'profile', 'email'],
+          allowedEmailDomains: [],
+          autoProvisionUsers: true,
+          callbackUrl: 'https://meshstead.example.org/api/auth/oidc/callback',
+          updatedAt: '2026-06-01T00:00:00Z',
+        },
+      },
+      'PUT /api/admin/oidc': { status: 204 },
+      'DELETE /api/admin/oidc': { status: 204 },
+    })
+
+    const wrapper = mount(SsoAdminTab, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Enable SSO-only -> ConfirmDialog with unlinkedActiveMemberCount (3) and recovery-invite
+    await wrapper.get('#oidc-sso-only').setValue(true)
+    await wrapper.get('form[data-form="oidc-admin"]').trigger('submit')
+    await flush()
+
+    expect(document.body.textContent).toContain('3 active members do not have a linked SSO account')
+    expect(document.body.textContent).toContain('recovery-invite')
+    ;(document.body.querySelector('[data-testid="confirm-oidc-action"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    const putCall = fetchMock.mock.calls.find(([u, init]) => String(u).includes('/api/admin/oidc') && init?.method === 'PUT')
+    expect(JSON.parse(putCall![1]!.body as string)).toMatchObject({ ssoOnly: true })
+
+    // Remove OIDC -> ConfirmDialog with oidcOnlyMemberCount (2) and recovery-invite
+    await wrapper.get('[data-delete-oidc]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain('2 members have no password or passkey')
+    expect(document.body.textContent).toContain('recovery-invite')
+    ;(document.body.querySelector('[data-testid="confirm-oidc-action"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('DELETE /api/admin/oidc')
   })
 })

@@ -1,10 +1,10 @@
-using System.Security.Claims;
 using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Identity;
+using Meshstead.Web.Chat;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -29,8 +29,15 @@ public static class PasskeyRegisterEndpoint
     /// passkey handed to the method.
     /// </summary>
     public static async Task<(ProblemDetails, UserPasskeyInfo?)> ValidateAsync(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite,
-        SignInManager<MeshsteadUser> signIn)
+        SignInManager<MeshsteadUser> signIn, IQuerySession session, CancellationToken ct)
     {
+        if (!invite.Invite.IsRecovery)
+        {
+            var gate = await LocalAuthGate.CheckAsync(session, invite.Person.OrgId, ct);
+            if (!ReferenceEquals(gate, WolverineContinue.NoProblems))
+                return (gate, null);
+        }
+
         var attestation = await signIn.PerformPasskeyAttestationAsync(cmd.Credential.GetRawText());
         if (!attestation.Succeeded)
             return (new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = UnverifiedTitle, Detail = attestation.Failure?.Message }, null);
@@ -59,7 +66,7 @@ public static class PasskeyRegisterEndpoint
     [WolverinePost("/api/auth/passkey/register")]
     public static async Task<IResult> Post(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite, [NotBody] UserPasskeyInfo passkey,
         IDocumentStore store, IDocumentSession session, SignInManager<MeshsteadUser> signIn, UserManager<MeshsteadUser> users,
-        TimeProvider clock, CancellationToken ct)
+        ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
         if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
@@ -70,6 +77,7 @@ public static class PasskeyRegisterEndpoint
         try
         {
             user = await users.FindByIdAsync(person.Id.ToString());
+            var existed = user is not null;
             if (user is null)
             {
                 user = new MeshsteadUser { Id = person.Id, PersonId = person.Id, UserName = person.Id.ToString("N") };
@@ -77,8 +85,13 @@ public static class PasskeyRegisterEndpoint
                     failed = "Could not create the login.";
             }
 
-            if (failed is null && !(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
-                failed = "Could not store the passkey.";
+            if (failed is null)
+            {
+                if (existed || invite.Invite.IsRecovery)
+                    user.SecurityStamp = Guid.NewGuid().ToString("N");
+                if (!(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
+                    failed = "Could not store the passkey.";
+            }
         }
         catch
         {
@@ -96,8 +109,9 @@ public static class PasskeyRegisterEndpoint
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
-        // As every other sign-in does, and as Identity's passkey sign-in issues it: amr "pwd".
-        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        await SignIns.DeleteAllUserSessionsAsync(store, person.Id, ct);
+        SignIns.CloseChatsOnceSent(context, connections, person.Id);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "passkey", clock, persistent: false, ct);
         return Results.NoContent();
     }
 }

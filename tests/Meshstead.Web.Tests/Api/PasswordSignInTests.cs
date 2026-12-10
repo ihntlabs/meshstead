@@ -166,7 +166,7 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
             };
             var cmd = new CompletePasskeySignIn(JsonDocument.Parse("""{"id":"fake"}""").RootElement);
 
-            var status = await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock, CancellationToken.None);
+            var status = await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<Marten.IDocumentStore>(), context, scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock, CancellationToken.None);
 
             status.ShouldBe(204);
             var cookie = AuthCookie(context.Response.Headers.SetCookie).ShouldNotBeNull();
@@ -247,7 +247,7 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
             users.PasswordHasher = counter;
 
             var result = await PasswordSignInEndpoint.Post(new PasswordSignIn(name, password), users,
-                scope.ServiceProvider.GetRequiredService<IdentityDb>(), scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), f.Clock, CancellationToken.None);
+                scope.ServiceProvider.GetRequiredService<IdentityDb>(), scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<Marten.IDocumentStore>(), new DefaultHttpContext { RequestServices = scope.ServiceProvider }, f.Clock, CancellationToken.None);
 
             result.ShouldBeAssignableTo<IStatusCodeHttpResult>().ShouldNotBeNull(why).StatusCode.ShouldBe(401, why);
             counter.Verifications.ShouldBe(1, why);

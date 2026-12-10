@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { problemMessage } from '@/features/auth/messages'
 import {
   deleteAdminOidc,
   getAdminOidc,
@@ -13,10 +14,10 @@ import {
   type OidcDiscoveryTestView,
   type OidcProviderPreset,
 } from '@/features/auth/oidcApi'
-import { problemMessage } from '@/features/auth/messages'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -27,6 +28,7 @@ const configQuery = useQuery({ queryKey: keys.oidcAdmin.config(), queryFn: getAd
 const config = computed(() => configQuery.data.value)
 
 const enabled = shallowRef(false)
+const ssoOnly = shallowRef(false)
 const displayName = shallowRef('Single sign-on')
 const issuerUrl = shallowRef('')
 const clientId = shallowRef('')
@@ -42,11 +44,63 @@ const error = shallowRef('')
 const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
 const testResult = shallowRef<OidcDiscoveryTestView | null>(null)
 
+const confirmKind = shallowRef<'enable-sso-only' | 'disable-oidc' | 'remove-oidc' | null>(null)
+const confirmOpen = computed({
+  get: () => confirmKind.value !== null,
+  set: (v: boolean) => {
+    if (!v) confirmKind.value = null
+  },
+})
+
+const confirmTitle = computed(() => {
+  switch (confirmKind.value) {
+    case 'enable-sso-only':
+      return 'Require single sign-on'
+    case 'disable-oidc':
+      return 'Disable single sign-on'
+    case 'remove-oidc':
+      return 'Remove single sign-on configuration'
+    default:
+      return ''
+  }
+})
+
+const confirmDescription = computed(() => {
+  const unlinked = config.value?.unlinkedActiveMemberCount ?? 0
+  const oidcOnly = config.value?.oidcOnlyMemberCount ?? 0
+  switch (confirmKind.value) {
+    case 'enable-sso-only': {
+      const countNote =
+        unlinked > 0
+          ? `${unlinked} active member${unlinked === 1 ? ' does' : 's do'} not have a linked SSO account and will not be able to sign in until linked. `
+          : ''
+      return `${countNote}Local password and passkey sign-in will be disabled. If needed later, an admin can issue a break-glass link using the CLI recovery-invite command.`
+    }
+    case 'disable-oidc': {
+      const countNote =
+        oidcOnly > 0
+          ? `${oidcOnly} member${oidcOnly === 1 ? ' has' : 's have'} no password or passkey and will not be able to sign in. `
+          : ''
+      return `${countNote}You can issue a break-glass link for affected members using the CLI recovery-invite command.`
+    }
+    case 'remove-oidc': {
+      const countNote =
+        oidcOnly > 0
+          ? `${oidcOnly} member${oidcOnly === 1 ? ' has' : 's have'} no password or passkey and will lose their only sign-in method. `
+          : ''
+      return `${countNote}You can issue a break-glass link for affected members using the CLI recovery-invite command.`
+    }
+    default:
+      return ''
+  }
+})
+
 watch(
   config,
   (val) => {
     if (!val) return
     enabled.value = val.enabled
+    ssoOnly.value = Boolean(val.enabled && val.ssoOnly)
     displayName.value = val.providerDisplay || 'Single sign-on'
     issuerUrl.value = val.issuerUrl
     clientId.value = val.clientId
@@ -57,6 +111,10 @@ watch(
   },
   { immediate: true },
 )
+
+watch(enabled, (isEnabled) => {
+  if (!isEnabled) ssoOnly.value = false
+})
 
 function applyPreset(preset: OidcProviderPreset) {
   selectedPreset.value = preset.id
@@ -81,13 +139,29 @@ function parseList(raw: string): string[] {
     .filter(Boolean)
 }
 
-async function save() {
+function requestSave() {
+  if (busy.value) return
+  const enablingSsoOnly = !config.value?.ssoOnly && enabled.value && ssoOnly.value
+  const disablingOidc = Boolean(config.value?.enabled && !enabled.value)
+  if (enablingSsoOnly) {
+    confirmKind.value = 'enable-sso-only'
+    return
+  }
+  if (disablingOidc) {
+    confirmKind.value = 'disable-oidc'
+    return
+  }
+  void performSave()
+}
+
+async function performSave() {
   if (busy.value) return
   busy.value = 'save'
   error.value = ''
   try {
     await putAdminOidc({
       enabled: enabled.value,
+      ssoOnly: enabled.value && ssoOnly.value,
       displayName: displayName.value.trim() || 'Single sign-on',
       issuerUrl: issuerUrl.value.trim(),
       clientId: clientId.value.trim(),
@@ -120,7 +194,12 @@ async function runTest() {
   }
 }
 
-async function removeConfig() {
+function requestRemove() {
+  if (busy.value) return
+  confirmKind.value = 'remove-oidc'
+}
+
+async function performRemove() {
   if (busy.value) return
   busy.value = 'delete'
   error.value = ''
@@ -133,6 +212,16 @@ async function removeConfig() {
     error.value = problemMessage(e)
   } finally {
     busy.value = null
+  }
+}
+
+async function handleConfirm() {
+  const kind = confirmKind.value
+  confirmKind.value = null
+  if (kind === 'remove-oidc') {
+    await performRemove()
+  } else if (kind === 'enable-sso-only' || kind === 'disable-oidc') {
+    await performSave()
   }
 }
 </script>
@@ -181,11 +270,27 @@ async function removeConfig() {
             </div>
           </div>
 
-          <form data-form="oidc-admin" class="flex flex-col gap-4" @submit.prevent="save">
+          <form data-form="oidc-admin" class="flex flex-col gap-4" @submit.prevent="requestSave">
             <label class="flex items-center gap-2.5 text-sm font-medium">
               <input id="oidc-enabled" v-model="enabled" type="checkbox" class="size-4 rounded border-border" />
               Enable single sign-on on the sign-in page
             </label>
+
+            <div class="flex flex-col gap-1">
+              <label class="flex items-center gap-2.5 text-sm font-medium">
+                <input
+                  id="oidc-sso-only"
+                  v-model="ssoOnly"
+                  type="checkbox"
+                  class="size-4 rounded border-border"
+                  :disabled="!enabled"
+                />
+                Require single sign-on (SSO-only)
+              </label>
+              <p class="pl-6 text-xs text-muted-foreground">
+                Disables local password and passkey sign-in for everyone. You must link your own SSO account before enabling this.
+              </p>
+            </div>
 
             <FieldGroup>
               <Field>
@@ -253,7 +358,7 @@ async function removeConfig() {
                 class="text-destructive"
                 data-delete-oidc
                 :disabled="busy !== null"
-                @click="removeConfig"
+                @click="requestRemove"
               >
                 Remove
               </Button>
@@ -263,4 +368,16 @@ async function removeConfig() {
       </Card>
     </template>
   </div>
+
+  <ConfirmDialog
+    v-model:open="confirmOpen"
+    :title="confirmTitle"
+    :description="confirmDescription"
+    confirm-label="Continue"
+    confirming-label="Saving…"
+    confirm-test-id="confirm-oidc-action"
+    :variant="confirmKind === 'remove-oidc' ? 'destructive' : 'default'"
+    :busy="busy !== null"
+    @confirm="handleConfirm"
+  />
 </template>

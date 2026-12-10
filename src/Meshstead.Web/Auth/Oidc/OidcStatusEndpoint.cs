@@ -4,7 +4,7 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Auth.Oidc;
 
-public sealed record OidcPublicStatus(bool Enabled, string? DisplayName);
+public sealed record OidcPublicStatus(bool Enabled, string? DisplayName, bool SsoOnly = false);
 
 public static class OidcStatusEndpoint
 {
@@ -13,9 +13,12 @@ public static class OidcStatusEndpoint
     public static async Task<OidcPublicStatus> Get(IQuerySession session, CancellationToken ct)
     {
         var (_, config) = await OidcHelpers.LoadOrgConfigAsync(session, ct);
-        if (config is null || !config.Enabled || string.IsNullOrWhiteSpace(config.IssuerUrl) || string.IsNullOrWhiteSpace(config.ClientId))
-            return new OidcPublicStatus(false, null);
+        if (config is null || !config.IsEffectiveEnabled)
+            return new OidcPublicStatus(false, null, SsoOnly: false);
 
-        return new OidcPublicStatus(true, string.IsNullOrWhiteSpace(config.DisplayName) ? "Single sign-on" : config.DisplayName);
+        return new OidcPublicStatus(
+            true,
+            string.IsNullOrWhiteSpace(config.DisplayName) ? "Single sign-on" : config.DisplayName,
+            config.IsEffectiveSsoOnly);
     }
 }
