@@ -7,7 +7,7 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Setup;
 
-public sealed record SetupOrg(string Token, string OrgName, string AdminDisplayName);
+public sealed record SetupOrg(string Token, string OrgName, string AdminDisplayName, string? TimeZone = null);
 
 public sealed record SetupCompleted(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
@@ -51,6 +51,8 @@ public static class SetupEndpoint
             Role = OrgRole.Admin,
             CreatedAt = clock.GetUtcNow(),
         };
+        if (Person.IsValidTimeZone(cmd.TimeZone))
+            admin.TimeZone = cmd.TimeZone!;
         var invite = Invite.Issue(admin.Id, clock.GetUtcNow());
         token.Consume();
 
