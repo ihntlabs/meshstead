@@ -22,13 +22,13 @@ public static class ReadMessagesEndpoint
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/messages")]
     public static async Task<IReadOnlyList<MessageView>> Get(Guid threadId, [NotBody] Person caller, IQuerySession session,
-        IConversationReader reader, IOrgSnapshotSource snapshots, CancellationToken ct, int last = 100)
+        IConversationReader reader, IOrgSnapshotSource snapshots, CancellationToken ct, int last = 100, long? beforeVersion = null)
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        var records = await reader.ReadAsync(new ThreadId(threadId), new HashSet<PersonId> { new(caller.Id) }, org, last, ct);
+        var records = await reader.ReadAsync(new ThreadId(threadId), new HashSet<PersonId> { new(caller.Id) }, org, last, ct, beforeVersion);
         var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
         return records.Select(r => new MessageView(r.Id, r.ThreadId, r.AuthorKind, r.AuthorId, names.For(r), r.Text, r.At, r.TurnId,
             MessageJob.Of(r), r.Fallback, MessageAttachmentView.ListOf(r), r.InReplyTo, r.AgentHop, r.EditedAt,
-            MessageReactionGroupView.ListOf(r, names))).ToList();
+            MessageReactionGroupView.ListOf(r, names), Version: r.Version)).ToList();
     }
 }
