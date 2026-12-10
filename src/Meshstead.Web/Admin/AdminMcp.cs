@@ -13,6 +13,7 @@ using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Connections;
+using Meshstead.Web.OAuth;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
@@ -47,6 +48,19 @@ public sealed record McpServerHealthView(
 
 public sealed record McpEnvEntryView(string Key, string? Value, bool IsSecret);
 
+public sealed record McpOAuthConfigView(
+    string? Issuer,
+    string? ClientId,
+    string? Scopes,
+    bool HasClientSecret,
+    bool DynamicallyRegistered)
+{
+    public static McpOAuthConfigView? Of(McpServer s) =>
+        s.AuthKind == McpAuthKind.OAuth && s.OAuth is { } o
+            ? new McpOAuthConfigView(o.AuthorizationServerIssuer, o.ClientId, o.Scopes, o.HasClientSecret, o.DynamicallyRegistered)
+            : null;
+}
+
 public sealed record McpServerView(
     string Slug,
     string Name,
@@ -64,7 +78,8 @@ public sealed record McpServerView(
     string? LastSyncError,
     IReadOnlyList<McpToolView> Tools,
     IReadOnlyList<McpEnvEntryView> EnvEntries,
-    McpServerHealthView Health)
+    McpServerHealthView Health,
+    McpOAuthConfigView? OAuth = null)
 {
     public static McpServerView Of(McpServer s, McpServerHealth? health = null)
     {
@@ -92,7 +107,8 @@ public sealed record McpServerView(
             s.LastSyncError,
             [.. (s.Tools ?? []).Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect, !disabled.Contains(t.RemoteName)))],
             entries,
-            McpServerHealthView.From(health ?? McpServerHealth.Healthy));
+            McpServerHealthView.From(health ?? McpServerHealth.Healthy),
+            McpOAuthConfigView.Of(s));
     }
 }
 
@@ -108,7 +124,9 @@ public sealed record McpServerInput(
     List<string>? Args = null,
     Dictionary<string, string?>? Env = null,
     Dictionary<string, string>? PlainEnv = null,
-    string? Trust = null);
+    string? Trust = null,
+    string? OAuthClientId = null,
+    string? OAuthScopes = null);
 
 public sealed record McpEnabledInput(bool? Enabled);
 
@@ -145,7 +163,9 @@ public static class AdminPutMcpEndpoint
         McpServerStore store,
         IMcpClient mcpClient,
         IMcpStdioClient stdioClient,
+        IMcpOAuthClient oauthClient,
         SecretKey key,
+        PublicUrl publicUrl,
         InternalDestinations destinations,
         IHostResolver resolver,
         GuardFloor floor,
@@ -170,6 +190,11 @@ public static class AdminPutMcpEndpoint
             trust = parsedTrust;
         }
 
+        if (!McpRules.TryParseAuthKind(input.AuthKind, out var authKind))
+            return (Refusals.BadRequest("AuthKind must be 'none', 'bearer', 'header', or 'oauth'."), null);
+        if (transport == McpTransportKind.Stdio && authKind == McpAuthKind.OAuth)
+            return (Refusals.BadRequest("OAuth 2.1 authentication is only supported for remote HTTP MCP servers."), null);
+
         var org = new OrgId(caller.OrgId);
         var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
 
@@ -178,8 +203,6 @@ public static class AdminPutMcpEndpoint
 
         if (!McpRules.TryNormalizeUrl(input.Url, out var uri, out var urlError))
             return (Refusals.BadRequest(urlError!), null);
-        if (!McpRules.TryParseAuthKind(input.AuthKind, out var authKind))
-            return (Refusals.BadRequest("AuthKind must be 'none', 'bearer', or 'header'."), null);
 
         string? headerName = null;
         if (authKind == McpAuthKind.Header && !McpRules.TryValidateHeaderName(input.AuthHeaderName, out headerName, out var hdrError))
@@ -188,27 +211,8 @@ public static class AdminPutMcpEndpoint
         if (!string.IsNullOrEmpty(input.Secret) && Encoding.UTF8.GetByteCount(input.Secret) > McpRules.MaxSecretBytes)
             return (Refusals.BadRequest($"Secret must be at most {McpRules.MaxSecretBytes} bytes."), null);
 
-        var existingUrl = existing;
-        string? discoverySecret = null;
-        if (authKind != McpAuthKind.None)
-        {
-            if (!key.Present)
-                return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
-            if (!string.IsNullOrEmpty(input.Secret))
-            {
-                discoverySecret = input.Secret;
-            }
-            else if (existingUrl is { Transport: McpTransportKind.Http, SecretBlobId: not null })
-            {
-                discoverySecret = await store.OpenSecretAsync(existingUrl, ct);
-                if (discoverySecret is null)
-                    return (Refusals.BadRequest("The existing auth secret could not be read; enter a new token."), null);
-            }
-            else
-            {
-                return (Refusals.BadRequest("Enter a token or secret for the selected authentication type."), null);
-            }
-        }
+        if (authKind != McpAuthKind.None && !key.Present)
+            return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
 
         if (!Origin.TryParse(uri.GetLeftPart(UriPartial.Authority), out var origin))
             return (Refusals.BadRequest("Enter a valid http or https URL."), null);
@@ -236,6 +240,32 @@ public static class AdminPutMcpEndpoint
                     audit = DestinationAudit.Of(caller.OrgId, DestinationAuditKind.Allowed, caller.Id, newDest.Host, newDest.Port, now);
                     listed.Add(ApprovedDestination.Of(newDest));
                     break;
+            }
+        }
+
+        if (authKind == McpAuthKind.OAuth)
+        {
+            return await LoadOAuthHttpAsync(
+                org, normalizedSlug, trimmedName, uri, input, existing, trust,
+                listed, newDest, audit, store, oauthClient, destinations, publicUrl, clock, ct);
+        }
+
+        string? discoverySecret = null;
+        if (authKind != McpAuthKind.None)
+        {
+            if (!string.IsNullOrEmpty(input.Secret))
+            {
+                discoverySecret = input.Secret;
+            }
+            else if (existing is { Transport: McpTransportKind.Http, SecretBlobId: not null } && existing.AuthKind != McpAuthKind.OAuth)
+            {
+                discoverySecret = await store.OpenSecretAsync(existing, ct);
+                if (discoverySecret is null)
+                    return (Refusals.BadRequest("The existing auth secret could not be read; enter a new token."), null);
+            }
+            else
+            {
+                return (Refusals.BadRequest("Enter a token or secret for the selected authentication type."), null);
             }
         }
 
@@ -267,6 +297,105 @@ public static class AdminPutMcpEndpoint
         }
     }
 
+    private static async Task<(ProblemDetails, Plan?)> LoadOAuthHttpAsync(
+        OrgId org,
+        string normalizedSlug,
+        string trimmedName,
+        Uri uri,
+        McpServerInput input,
+        McpServer? existing,
+        McpTrustLevel? trust,
+        IReadOnlyList<ApprovedDestination> mcpDestinations,
+        InternalDestination? newDest,
+        DestinationAudit? audit,
+        McpServerStore store,
+        IMcpOAuthClient oauthClient,
+        InternalDestinations destinations,
+        PublicUrl publicUrl,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        McpOAuthDiscoveryResult discovered;
+        try
+        {
+            discovered = await oauthClient.DiscoverAsync(uri, mcpDestinations, ct);
+        }
+        catch (McpOAuthDiscoveryException ex)
+        {
+            return (Refusals.BadRequest($"OAuth 2.1 discovery failed: {ex.Message}"), null);
+        }
+
+        var callbackUri = new Uri(publicUrl.Value, McpOAuthCallbackEndpoint.CallbackPath);
+        var callbackStr = callbackUri.ToString();
+        var manualClientId = string.IsNullOrWhiteSpace(input.OAuthClientId) ? null : input.OAuthClientId.Trim();
+        var manualScopes = string.IsNullOrWhiteSpace(input.OAuthScopes) ? null : input.OAuthScopes.Trim();
+
+        string? clientId = manualClientId;
+        string? clientSecret = string.IsNullOrEmpty(input.Secret) ? null : input.Secret;
+        var dynamicallyRegistered = false;
+
+        if (clientId is null
+            && existing?.OAuth is { ClientId: { } prevClientId } prev
+            && string.Equals(prev.AuthorizationServerIssuer, discovered.AuthorizationServerIssuer, StringComparison.Ordinal)
+            && string.Equals(prev.RegisteredCallbackUrl, callbackStr, StringComparison.Ordinal))
+        {
+            clientId = prevClientId;
+            dynamicallyRegistered = prev.DynamicallyRegistered;
+        }
+        else if (clientId is null && !string.IsNullOrWhiteSpace(discovered.RegistrationEndpoint))
+        {
+            if (!Uri.TryCreate(discovered.RegistrationEndpoint, UriKind.Absolute, out var regUri))
+                return (Refusals.BadRequest("Discovered OAuth registration_endpoint is invalid."), null);
+
+            IReadOnlyList<ApprovedDestination> regDests = [];
+            if (await destinations.FindAsync(org, regUri.Host, regUri.Port, ct) is { Addresses.Count: > 0 } regDest)
+                regDests = [ApprovedDestination.Of(regDest)];
+
+            try
+            {
+                var reg = await oauthClient.RegisterClientAsync(regUri, callbackUri, regDests, ct);
+                clientId = reg.ClientId;
+                if (clientSecret is null && !string.IsNullOrEmpty(reg.ClientSecret))
+                    clientSecret = reg.ClientSecret;
+                dynamicallyRegistered = true;
+            }
+            catch (McpOAuthDiscoveryException ex)
+            {
+                return (Refusals.BadRequest($"OAuth 2.1 Dynamic Client Registration failed: {ex.Message}"), null);
+            }
+        }
+
+        var oauthConfig = new McpOAuthConfig
+        {
+            ResourceMetadataUrl = discovered.ResourceMetadataUrl,
+            AuthorizationServerIssuer = discovered.AuthorizationServerIssuer,
+            AuthorizationEndpoint = discovered.AuthorizationEndpoint,
+            TokenEndpoint = discovered.TokenEndpoint,
+            RegistrationEndpoint = discovered.RegistrationEndpoint,
+            ClientId = clientId,
+            Scopes = manualScopes ?? discovered.DefaultScopes,
+            DynamicallyRegistered = dynamicallyRegistered,
+            RegisteredCallbackUrl = callbackStr,
+            MetadataDiscoveredAt = clock.GetUtcNow(),
+        };
+
+        var preservedTools = existing is not null && string.Equals(existing.Url, uri.ToString(), StringComparison.Ordinal)
+            ? existing.Tools
+            : [];
+
+        try
+        {
+            var prepared = await store.PrepareOAuthUpsertAsync(
+                org, normalizedSlug, trimmedName, uri.ToString(), oauthConfig, clientSecret,
+                input.Enabled, preservedTools, clock.GetUtcNow(), ct, trust);
+            return (WolverineContinue.NoProblems, new Plan(prepared, newDest, audit));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return (Refusals.BadRequest(ex.Message), null);
+        }
+    }
+
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/mcp/{slug}")]
     public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>)> Put(
@@ -275,10 +404,14 @@ public static class AdminPutMcpEndpoint
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpOAuthTokenStore tokenStore,
         CancellationToken ct)
     {
-        plan.Prepared.Execute(session);
         var org = new OrgId(plan.Prepared.Server.OrgId);
+        if (plan.Prepared.InvalidateUserTokens)
+            await tokenStore.StageDeleteForServerAsync(session, org, plan.Prepared.Server.Id, ct);
+
+        plan.Prepared.Execute(session);
         health.ResetServer(org, plan.Prepared.Server.Slug);
         if (plan.Prepared.Server.Transport == McpTransportKind.Stdio)
             await stdioClient.EvictAsync(org, plan.Prepared.Server.Slug, ct);
@@ -437,6 +570,7 @@ public static class AdminSyncMcpEndpoint
         McpServerStore store,
         IMcpClient mcpClient,
         IMcpStdioClient stdioClient,
+        McpOAuthTokenManager oauthTokens,
         InternalDestinations destinations,
         IDocumentStore docStore,
         TimeProvider clock,
@@ -491,7 +625,14 @@ public static class AdminSyncMcpEndpoint
             listed.Add(ApprovedDestination.Of(entry));
 
         string? secret = null;
-        if (server.AuthKind != McpAuthKind.None)
+        if (server.AuthKind == McpAuthKind.OAuth)
+        {
+            var resolved = await oauthTokens.GetAccessTokenAsync(org, new PersonId(caller.Id), server, forceRefresh: false, ct);
+            if (resolved.AccessToken is null)
+                return (Refusals.BadRequest(resolved.Failure ?? $"Connect your account to \"{server.Name}\" in Settings → Integrations → Connections before syncing tools."), null);
+            secret = resolved.AccessToken;
+        }
+        else if (server.AuthKind != McpAuthKind.None)
         {
             secret = await store.OpenSecretAsync(server, ct);
             if (secret is null)
@@ -678,10 +819,12 @@ public static class AdminDeleteMcpEndpoint
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpOAuthTokenStore tokenStore,
         ISandboxClient sandbox,
         CancellationToken ct)
     {
         var org = new OrgId(server.OrgId);
+        await tokenStore.StageDeleteForServerAsync(session, org, server.Id, ct);
         session.Delete(server);
         if (server.SecretBlobId is { } blobId)
             session.Delete<SecretBlob>(blobId);

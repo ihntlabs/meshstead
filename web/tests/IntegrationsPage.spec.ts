@@ -611,4 +611,45 @@ describe('IntegrationsPage', () => {
     await flush()
     expect(calls).toContain('POST /api/admin/mcp/ext_srv/reconnect')
   })
+
+  it('supports_oauth_auth_kind_in_admin_mcp_form_with_callback_url', async () => {
+    const { wrapper, calls } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'PUT /api/admin/mcp/notion_mcp': {
+        status: 200,
+        body: {
+          slug: 'notion_mcp',
+          name: 'Notion MCP',
+          transport: 'http',
+          url: 'https://mcp.notion.com/mcp',
+          enabled: true,
+          trust: 'trusted',
+          authKind: 'oauth',
+          authHeaderName: null,
+          hasSecret: false,
+          command: null,
+          args: [],
+          envKeys: [],
+          lastSyncedAt: null,
+          lastSyncError: null,
+          tools: [],
+          oauth: { issuer: 'https://mcp.notion.com', clientId: 'dyn-1', scopes: 'read', hasClientSecret: false, dynamicallyRegistered: true },
+        },
+      },
+    })
+
+    await wrapper.get('[data-add-mcp-empty]').trigger('click')
+    await wrapper.get('[data-mcp-name]').setValue('Notion MCP')
+    await wrapper.get('[data-mcp-url]').setValue('https://mcp.notion.com/mcp')
+    const selects = wrapper.findAllComponents({ name: 'Select' })
+    const authSelect = selects.find((s) => s.find('[data-mcp-auth-kind]').exists())!
+    authSelect.vm.$emit('update:modelValue', 'oauth')
+    await flush()
+
+    expect(wrapper.get('[data-mcp-oauth-callback]').text()).toContain('/api/oauth/mcp/callback')
+    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+
+    expect(calls).toContain('PUT /api/admin/mcp/notion_mcp')
+  })
 })

@@ -104,7 +104,7 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
 
     // The speaker is the turn's whole audience, and the turn is the speaker's own message, or a job's (a job's turn is built only in its
     // owner's private room, with the owner as its whole audience). An agent's turn, or a turn with more than one initiator, is not.
-    private static bool IsOwnPrivateTurn(TurnContext ctx) =>
+    public static bool IsOwnPrivateTurn(TurnContext ctx) =>
         ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker)
         && ctx.InitiatedBy is [var only] && (only == Initiators.Person(ctx.Speaker) || only.Kind == InitiatorKind.Job);
 }

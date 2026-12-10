@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, ChevronRight, Code2, ExternalLink, HelpCircle, Info, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2 } from '@lucide/vue'
-import { inject, useId } from 'vue'
+import { ArrowRight, Check, ChevronDown, ChevronRight, Code2, Copy, ExternalLink, HelpCircle, Info, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2 } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
+import { computed, inject, useId } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -76,6 +77,8 @@ const {
 } = inject(integrationsKey)!
 
 const headingId = useId()
+const mcpOAuthCallbackUrl = computed(() => `${window.location.origin}/api/oauth/mcp/callback`)
+const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedDuring: 2000 })
 </script>
 
 <template>
@@ -339,6 +342,7 @@ const headingId = useId()
                     <SelectItem value="none">None (public or internal trust)</SelectItem>
                     <SelectItem value="bearer">Bearer token (Authorization: Bearer …)</SelectItem>
                     <SelectItem value="header">Custom header (e.g. X-API-Key)</SelectItem>
+                    <SelectItem value="oauth">OAuth 2.1 (per-person)</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -349,7 +353,70 @@ const headingId = useId()
               </Field>
             </FieldGroup>
 
-            <Field v-if="form.authKind !== 'none'">
+            <div v-if="form.authKind === 'oauth'" data-mcp-oauth-panel class="flex flex-col gap-3 rounded-xl border bg-muted/25 p-3.5 text-xs">
+              <div class="flex flex-col gap-1">
+                <span class="font-medium text-foreground">OAuth 2.1 callback URL</span>
+                <div class="flex items-center gap-2">
+                  <code data-mcp-oauth-callback class="min-w-0 flex-1 truncate rounded-md border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground">
+                    {{ mcpOAuthCallbackUrl }}
+                  </code>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    class="shrink-0"
+                    data-mcp-oauth-copy-callback
+                    @click="copyCallbackUrl(mcpOAuthCallbackUrl)"
+                  >
+                    <Check v-if="copiedCallback" class="size-3.5" />
+                    <Copy v-else class="size-3.5" />
+                    {{ copiedCallback ? 'Copied' : 'Copy' }}
+                  </Button>
+                </div>
+                <p class="text-muted-foreground">
+                  Metadata discovery and Dynamic Client Registration run automatically when saved. After saving, connect your account in
+                  <RouterLink to="/settings/integrations?tab=connections" class="font-medium text-foreground underline underline-offset-4">
+                    Connections
+                  </RouterLink>
+                  before syncing tools.
+                </p>
+              </div>
+
+              <FieldGroup class="grid gap-3 md:grid-cols-2">
+                <Field>
+                  <FieldLabel for="mcp-oauth-client-id">Client ID (optional)</FieldLabel>
+                  <Input
+                    id="mcp-oauth-client-id"
+                    v-model="form.oauthClientId"
+                    placeholder="Leave blank for Dynamic Client Registration"
+                    data-mcp-oauth-client-id
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel for="mcp-oauth-scopes">Scopes (optional)</FieldLabel>
+                  <Input
+                    id="mcp-oauth-scopes"
+                    v-model="form.oauthScopes"
+                    placeholder="Auto-discovered if blank"
+                    data-mcp-oauth-scopes
+                  />
+                </Field>
+              </FieldGroup>
+
+              <Field>
+                <FieldLabel for="mcp-secret">Client secret (optional)</FieldLabel>
+                <Input
+                  id="mcp-secret"
+                  v-model="form.secret"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Only needed for confidential pre-registered clients'"
+                  data-mcp-secret
+                />
+              </Field>
+            </div>
+
+            <Field v-else-if="form.authKind !== 'none'">
               <FieldLabel for="mcp-secret">Token / secret</FieldLabel>
               <Input
                 id="mcp-secret"

@@ -14,6 +14,8 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
     {
         McpTransportKind.Stdio => new(s.OrgId, Guid.Empty, s.Id, "mcp-server", s.Slug,
             ["stdio", s.Command ?? "", string.Join('\0', s.Args ?? [])]),
+        _ when s.AuthKind == McpAuthKind.OAuth => new(s.OrgId, Guid.Empty, s.Id, "mcp-oauth-client", s.Slug,
+            [s.Url, s.OAuth?.AuthorizationServerIssuer ?? "", s.OAuth?.TokenEndpoint ?? "", s.OAuth?.ClientId ?? ""]),
         _ => new(s.OrgId, Guid.Empty, s.Id, "mcp-server", s.Slug, [s.Url, s.AuthHeaderName ?? ""]),
     };
 
@@ -51,7 +53,25 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
 
     public async Task<string?> OpenSecretAsync(McpServer server, CancellationToken ct)
     {
-        if (server.Transport != McpTransportKind.Http || server.AuthKind == McpAuthKind.None || server.SecretBlobId is not { } blobId || !key.Present)
+        if (server.Transport != McpTransportKind.Http
+            || server.AuthKind is not (McpAuthKind.Bearer or McpAuthKind.Header)
+            || server.SecretBlobId is not { } blobId
+            || !key.Present)
+            return null;
+        await using var q = store.QuerySession();
+        var blob = await q.LoadAsync<SecretBlob>(blobId, ct);
+        return blob is not null && SecretBox.TryOpen(blob.ToSealed(), BindOf(server), key, out var secret)
+            ? secret
+            : null;
+    }
+
+    public async Task<string?> OpenOAuthClientSecretAsync(McpServer server, CancellationToken ct)
+    {
+        if (server.Transport != McpTransportKind.Http
+            || server.AuthKind != McpAuthKind.OAuth
+            || server.OAuth?.HasClientSecret != true
+            || server.SecretBlobId is not { } blobId
+            || !key.Present)
             return null;
         await using var q = store.QuerySession();
         var blob = await q.LoadAsync<SecretBlob>(blobId, ct);
@@ -88,7 +108,12 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         }
     }
 
-    public sealed record PreparedUpsert(McpServer Server, SecretBlob? NewBlob, Guid? DeleteOldBlobId, McpServer? Existing)
+    public sealed record PreparedUpsert(
+        McpServer Server,
+        SecretBlob? NewBlob,
+        Guid? DeleteOldBlobId,
+        McpServer? Existing,
+        bool InvalidateUserTokens = false)
     {
         public void Execute(IDocumentSession session)
         {
@@ -164,7 +189,79 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         };
 
         var newBlob = SealIfNeeded(next, plainSecret, now);
-        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing);
+        var invalidateUserTokens = existing is { AuthKind: McpAuthKind.OAuth };
+        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing, invalidateUserTokens);
+    }
+
+    public async Task<PreparedUpsert> PrepareOAuthUpsertAsync(
+        OrgId org,
+        string slug,
+        string name,
+        string url,
+        McpOAuthConfig oauth,
+        string? newClientSecret,
+        bool enabled,
+        IReadOnlyList<McpToolSpec> tools,
+        DateTimeOffset now,
+        CancellationToken ct,
+        McpTrustLevel? trust = null)
+    {
+        await using var q = store.QuerySession();
+        var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
+
+        var urlChanged = existing is not null && !string.Equals(existing.Url, url, StringComparison.Ordinal);
+        var issuerChanged = existing?.OAuth is not null
+            && !string.Equals(existing.OAuth.AuthorizationServerIssuer, oauth.AuthorizationServerIssuer, StringComparison.Ordinal);
+        var tokenEndpointChanged = existing?.OAuth is not null
+            && !string.Equals(existing.OAuth.TokenEndpoint, oauth.TokenEndpoint, StringComparison.Ordinal);
+        var clientIdChanged = existing?.OAuth is not null
+            && !string.Equals(existing.OAuth.ClientId, oauth.ClientId, StringComparison.Ordinal);
+
+        var identityChanged = urlChanged || issuerChanged || tokenEndpointChanged || clientIdChanged;
+
+        string? plainSecret = null;
+        if (!string.IsNullOrEmpty(newClientSecret))
+        {
+            if (!key.Present)
+                throw new InvalidOperationException("There is no secrets key, so OAuth client secrets cannot be sealed.");
+            plainSecret = newClientSecret;
+        }
+        else if (!identityChanged && existing is { Transport: McpTransportKind.Http, AuthKind: McpAuthKind.OAuth, SecretBlobId: { } prevBlobId })
+        {
+            if (!key.Present)
+                throw new InvalidOperationException("There is no secrets key, so existing OAuth client secrets cannot be read.");
+            var oldBlob = await q.LoadAsync<SecretBlob>(prevBlobId, ct);
+            if (oldBlob is not null && SecretBox.TryOpen(oldBlob.ToSealed(), BindOf(existing), key, out var kept))
+                plainSecret = kept;
+        }
+
+        oauth.HasClientSecret = plainSecret is not null;
+
+        var next = new McpServer
+        {
+            Id = existing?.Id ?? Guid.NewGuid(),
+            OrgId = org.Value,
+            Slug = slug,
+            Name = name,
+            Transport = McpTransportKind.Http,
+            Url = url,
+            Enabled = enabled,
+            AuthKind = McpAuthKind.OAuth,
+            AuthHeaderName = null,
+            OAuth = oauth,
+            SecretBlobId = plainSecret is not null ? Guid.NewGuid() : null,
+            Tools = [.. tools],
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
+            LastSyncedAt = existing?.LastSyncedAt,
+            LastSyncError = null,
+            UpdatedAt = now,
+            Version = existing?.Version ?? Guid.Empty,
+        };
+
+        var newBlob = SealIfNeeded(next, plainSecret, now);
+        var invalidateUserTokens = existing is { AuthKind: McpAuthKind.OAuth } && identityChanged;
+        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing, invalidateUserTokens);
     }
 
     public async Task<PreparedUpsert> PrepareStdioUpsertAsync(
@@ -221,7 +318,8 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         };
 
         var newBlob = SealIfNeeded(next, envJson, now);
-        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing);
+        var invalidateUserTokens = existing is { AuthKind: McpAuthKind.OAuth };
+        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing, invalidateUserTokens);
     }
 
     public async Task<IReadOnlyDictionary<string, string>> ResolveStdioEnvForCheckAsync(

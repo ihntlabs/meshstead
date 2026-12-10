@@ -89,6 +89,7 @@ export function authSummary(server: McpServerView) {
   }
   if (server.authKind === 'bearer') return 'Bearer auth'
   if (server.authKind === 'header') return `Header (${server.authHeaderName || 'custom'})`
+  if (server.authKind === 'oauth') return 'OAuth 2.1 (per-person)'
   return 'No auth'
 }
 
@@ -165,9 +166,11 @@ export function useIntegrations() {
     slug: '',
     name: '',
     url: '',
-    authKind: 'none' as 'none' | 'bearer' | 'header',
+    authKind: 'none' as 'none' | 'bearer' | 'header' | 'oauth',
     authHeaderName: 'X-API-Key',
     secret: '',
+    oauthClientId: '',
+    oauthScopes: '',
     command: 'npx',
     argsText: '',
     envRows: [] as EnvRow[],
@@ -210,6 +213,8 @@ export function useIntegrations() {
     form.authKind = 'none'
     form.authHeaderName = 'X-API-Key'
     form.secret = ''
+    form.oauthClientId = ''
+    form.oauthScopes = ''
     form.command = 'npx'
     form.argsText = ''
     form.envRows = []
@@ -311,6 +316,8 @@ export function useIntegrations() {
     form.authKind = server.authKind
     form.authHeaderName = server.authHeaderName ?? 'X-API-Key'
     form.secret = ''
+    form.oauthClientId = server.oauth?.clientId ?? ''
+    form.oauthScopes = server.oauth?.scopes ?? ''
     form.command = server.command ?? 'npx'
     form.argsText = formatMcpArgs(server.args)
     form.envRows = server.envEntries?.length
@@ -471,6 +478,8 @@ export function useIntegrations() {
               authKind: form.authKind,
               authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
               secret: form.authKind !== 'none' && form.secret !== '' ? form.secret : null,
+              oauthClientId: form.authKind === 'oauth' && form.oauthClientId.trim() !== '' ? form.oauthClientId.trim() : null,
+              oauthScopes: form.authKind === 'oauth' && form.oauthScopes.trim() !== '' ? form.oauthScopes.trim() : null,
               enabled: form.enabled,
               trust: form.trust,
             }

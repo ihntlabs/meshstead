@@ -119,6 +119,8 @@ public static class RunSubagentStepHandler
             offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
             foreach (var server in mcpServers)
             {
+                if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth)
+                    continue;
                 foreach (var spec in server.EnabledTools())
                 {
                     if (allowedSet.Contains(spec.ToolName))

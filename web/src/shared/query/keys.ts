@@ -189,6 +189,8 @@ export const keys = {
     mine: () => ['connections', 'mine'] as const,
     /** The signed-in person's own non-Git service connection cards (e.g. Home Assistant). */
     services: () => ['connections', 'services'] as const,
+    /** The signed-in person's per-person OAuth 2.1 connections for org HTTP MCP servers. */
+    mcpOAuth: () => ['connections', 'mcp-oauth'] as const,
   },
   mailCal: {
     /** Every mail and calendar account query. Invalidate when accounts are added, updated, or removed. */

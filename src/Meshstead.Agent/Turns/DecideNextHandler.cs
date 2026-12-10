@@ -158,8 +158,11 @@ public static class DecideNextHandler
 
         var wantedTools = agent.Tools.ToHashSet(StringComparer.Ordinal);
         var mcpTicked = new List<ToolDefinition>();
+        var isOwnPrivate = Meshstead.Mcp.McpRules.IsOwnPrivateTurn(ctx);
         foreach (var server in mcpServers)
         {
+            if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth && !isOwnPrivate)
+                continue;
             foreach (var spec in server.EnabledTools())
             {
                 if (wantedTools.Contains(spec.ToolName))
