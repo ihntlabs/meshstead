@@ -38,14 +38,14 @@ public static class PasskeySignInEndpoint
                 return StatusCodes.Status401Unauthorized;
 
             var person = await session.LoadAsync<Meshstead.Orgs.Person>(assertion.User.PersonId, ct);
-            if (person is null || person.DisabledAt is not null)
+            if (person?.DisabledAt is not null)
                 return StatusCodes.Status401Unauthorized;
 
             var stored = await signIn.UserManager.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);
             if (!stored.Succeeded)
                 return StatusCodes.Status401Unauthorized;
 
-            await SignIns.SignInNewSessionAsync(context, store, signIn, assertion.User, person.OrgId, "passkey", clock, persistent: false, ct);
+            await SignIns.SignInNewSessionAsync(context, store, signIn, assertion.User, person?.OrgId ?? Guid.Empty, "passkey", clock, persistent: false, ct);
             return StatusCodes.Status204NoContent;
         }
         catch (Exception e) when (e is PasskeyException or JsonException or InvalidOperationException or FormatException)

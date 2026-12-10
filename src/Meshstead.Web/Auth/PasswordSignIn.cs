@@ -65,10 +65,10 @@ public static class PasswordSignInEndpoint
             return Failed();
 
         var person = await session.LoadAsync<Meshstead.Orgs.Person>(user.PersonId, ct);
-        if (person is null || person.DisabledAt is not null)
+        if (person?.DisabledAt is not null)
             return Failed();
 
-        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person?.OrgId ?? Guid.Empty, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 

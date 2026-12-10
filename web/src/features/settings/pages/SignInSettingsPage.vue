@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { KeyRound, ShieldCheck } from '@lucide/vue'
-import { computed, shallowRef } from 'vue'
+import { computed, nextTick, shallowRef, useTemplateRef } from 'vue'
+import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { signInWays } from '@/features/auth/messages'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
@@ -65,12 +66,26 @@ const {
 } = useSignInSettings()
 
 const isRecentSignIn = computed(() => info.value?.recentSignIn !== false)
+const reverifyPanelRef = useTemplateRef<HTMLElement>('reverifyPanel')
 const removePasswordDialogOpen = shallowRef(false)
 const unlinkOidcDialogOpen = shallowRef(false)
 
+async function handleRequireReverify() {
+  requestReverify()
+  toast.info('Verify your identity above before making this change.')
+  await nextTick()
+  const el = reverifyPanelRef.value
+  el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  const finePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches
+  const target = finePointer
+    ? el?.querySelector<HTMLElement>('button, input')
+    : el?.querySelector<HTMLElement>('button')
+  target?.focus?.({ preventScroll: true })
+}
+
 function promptRemovePassword() {
   if (!isRecentSignIn.value) {
-    requestReverify()
+    void handleRequireReverify()
     return
   }
   removePasswordDialogOpen.value = true
@@ -83,7 +98,7 @@ async function confirmRemovePassword() {
 
 function promptUnlinkOidc() {
   if (!isRecentSignIn.value) {
-    requestReverify()
+    void handleRequireReverify()
     return
   }
   unlinkOidcDialogOpen.value = true
@@ -119,7 +134,8 @@ async function confirmUnlinkOidc() {
         </p>
       </div>
 
-      <Card v-if="showReverifyPanel" data-reverify-panel :data-passkey-verify="canReverifyPasskey ? '' : undefined">
+      <div ref="reverifyPanel">
+        <Card v-if="showReverifyPanel" data-reverify-panel :data-passkey-verify="canReverifyPasskey ? '' : undefined">
         <CardHeader>
           <CardTitle>Verify your identity</CardTitle>
           <CardDescription>Confirm it's you before making sensitive sign-in or session changes.</CardDescription>
@@ -179,6 +195,7 @@ async function confirmUnlinkOidc() {
           <p v-if="reverifyError" data-reverify-error role="alert" class="text-sm font-semibold text-destructive">{{ reverifyError }}</p>
         </CardContent>
       </Card>
+      </div>
 
       <PasskeysCard
         v-if="passkeysQuery.isSuccess.value && passkeysData"
@@ -191,7 +208,7 @@ async function confirmUnlinkOidc() {
         :add-passkey-action="createPasskey"
         :rename-passkey-action="updatePasskeyName"
         :delete-passkey-action="removePasskey"
-        @require-reverify="requestReverify"
+        @require-reverify="handleRequireReverify"
       />
 
       <template v-if="info.password">
@@ -334,7 +351,7 @@ async function confirmUnlinkOidc() {
         :error="sessionsError"
         :revoke-session-action="doRevokeSession"
         :sign-out-others-action="doSignOutOtherSessions"
-        @require-reverify="requestReverify"
+        @require-reverify="handleRequireReverify"
       />
     </template>
   </AdminPage>
