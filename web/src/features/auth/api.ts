@@ -28,7 +28,14 @@ export const signInWithPassword = (name: string, password: string) =>
 
 /** Whom an invite is for, whether they already have a sign-in name, and one to suggest when they do not. */
 /** `name` is the person's sign-in name when they have one (`hasName`), so a reset shows the name they keep. */
-export type InviteInfo = { displayName: string; hasName: boolean; suggested: string; name?: string | null }
+export type InviteInfo = {
+  displayName: string
+  hasName: boolean
+  suggested: string
+  name?: string | null
+  ssoOnly?: boolean
+  isRecovery?: boolean
+}
 
 /** What the register page needs to know about an invite; a 403 when it can no longer be used. */
 export const getInvite = (inviteCode: string) => api<InviteInfo>('/api/auth/invite', { method: 'POST', body: { inviteCode } })
