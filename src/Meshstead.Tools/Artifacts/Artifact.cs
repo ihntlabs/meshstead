@@ -14,6 +14,9 @@ public sealed class Artifact
     /// <summary>The <see cref="Kind"/> of a job's check output, kept for the turn that reads it (<c>job_check</c>).</summary>
     public const string CheckOutput = "job-check";
 
+    /// <summary>The <see cref="Kind"/> of a tool output archived during pruning or thread compaction.</summary>
+    public const string CompactedToolOutput = "compacted-tool-output";
+
     /// <summary>For a tool result, <see cref="ToolRun.IdFor"/> its turn and call: a call run again keeps the same artifact.</summary>
     public string Id { get; set; } = "";
     public Guid OrgId { get; set; }

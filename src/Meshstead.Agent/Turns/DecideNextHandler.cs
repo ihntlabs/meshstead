@@ -104,7 +104,8 @@ public static class DecideNextHandler
         IExternalMemoryProvider? externalMemory = null,
         IMailCalCapabilityProbe? mailCalProbe = null,
         INetworkDestinationReader? networkDestinationReader = null,
-        PromptCacheSettings? cacheSettings = null)
+        PromptCacheSettings? cacheSettings = null,
+        IToolOutputArchiver? artifacts = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -539,7 +540,8 @@ public static class DecideNextHandler
                     remainingAgentHops: remainingAgentHops,
                     knowledgeCollections: knowledgeCollections,
                     speakerProfile: loaded.SpeakerProfile,
-                    networkDestinations: networkDestinations);
+                    networkDestinations: networkDestinations,
+                    archivedOutputs: context.Summary?.ArchivedOutputs);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
@@ -570,7 +572,55 @@ public static class DecideNextHandler
             var effectiveLastInput = lastInput;
             if (CompactionPolicy.ShouldPrune(lastInput, added ?? 0, promptTokens, window, compaction))
             {
-                var pruned = ToolOutputPruner.Prune(steps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars);
+                Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null;
+                if (!chatOffRecord && artifacts is not null)
+                {
+                    var prunable = ToolOutputPruner.CollectPrunableCalls(
+                        StepWithholding.Apply(steps),
+                        compaction.PruneKeepRecentSteps,
+                        compaction.PruneMinOutputChars);
+                    if (prunable.Count > 0)
+                    {
+                        var toArchive = new List<ArchivedToolOutput>(prunable.Count);
+                        foreach (var (step, call) in prunable)
+                        {
+                            if (call.Withheld || string.IsNullOrEmpty(call.Content)) continue;
+                            if (!Scope.TryParse(call.Scope, out var parsedScope)
+                                || !VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(parsedScope), org))
+                                continue;
+                            toArchive.Add(new ArchivedToolOutput(
+                                ArchivedToolOutput.IdFor(step.TurnId, call.CallId),
+                                ctx.Org.Value,
+                                call.Tool,
+                                call.Scope,
+                                call.Content,
+                                step.TurnId,
+                                clock.GetUtcNow()));
+                        }
+                        if (toArchive.Count > 0)
+                        {
+                            try
+                            {
+                                await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
+                                var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+                                resolveArtifactId = (step, call) =>
+                                {
+                                    var id = ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
+                                    return archivedIds.Contains(id) ? id : null;
+                                };
+                            }
+                            catch (Exception e) when (e is not OperationCanceledException)
+                            {
+                                // Log artifact IDs and exception type only — never tool output text.
+                                logger.LogWarning(
+                                    "Could not archive pruned tool outputs ({ArtifactIds}); falling back to cleared placeholders ({Error})",
+                                    string.Join(", ", toArchive.Select(a => a.Id)),
+                                    e.GetType().Name);
+                            }
+                        }
+                    }
+                }
+                var pruned = ToolOutputPruner.Prune(steps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars, resolveArtifactId);
                 if (pruned.PrunedCalls > 0)
                 {
                     prompt = BuildPromptFor(pruned.Steps);

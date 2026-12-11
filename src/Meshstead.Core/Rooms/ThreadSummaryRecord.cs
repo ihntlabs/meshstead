@@ -22,6 +22,7 @@ public sealed class ThreadSummaryRecord
     public long UpToVersion { get; set; }
     public string Text { get; set; } = "";
     public DateTimeOffset At { get; set; }
+    public List<ArchivedToolOutputRef>? ArchivedOutputs { get; set; }
 }
 
 /// <summary>Inline: one <see cref="ThreadSummaryRecord"/> per <see cref="ThreadCompacted"/>.</summary>
@@ -37,5 +38,6 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         UpToVersion = e.Data.UpToVersion,
         Text = e.Data.Text,
         At = e.Data.At,
+        ArchivedOutputs = e.Data.ArchivedOutputs is { Count: > 0 } ? [.. e.Data.ArchivedOutputs] : null,
     };
 }

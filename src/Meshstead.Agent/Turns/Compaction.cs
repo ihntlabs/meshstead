@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.AI;
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
@@ -239,7 +240,7 @@ public static class CompactionInput
     /// everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
-        string agentName, int maxChars, PersonId? speaker = null)
+        string agentName, int maxChars, PersonId? speaker = null, IReadOnlySet<string>? archivedArtifactIds = null)
     {
         var version = Versions(woven);
         // What a step said and asked goes only as far as it would go in a prompt (StepWithholding).
@@ -266,7 +267,15 @@ public static class CompactionInput
             var step = shown[entry.Step!];
             if (!string.IsNullOrEmpty(step.Text)) lines.Add($"[{agentName}] {step.Text}");
             foreach (var call in step.Calls)
-                lines.Add($"[{agentName} called {call.Tool}] {call.ArgumentsJson} {SummaryPrompt.ClearedOutput}");
+            {
+                var artifactId = !call.Withheld && call.Content is { Length: > 0 } content && archivedArtifactIds is not null
+                    ? ArchivedToolOutput.IdFor(step.TurnId, call.CallId)
+                    : null;
+                var marker = artifactId is not null && archivedArtifactIds!.Contains(artifactId)
+                    ? $"[output archived: artifact {artifactId}, {call.Content!.Length.ToString("N0", CultureInfo.InvariantCulture)} chars]"
+                    : SummaryPrompt.ClearedOutput;
+                lines.Add($"[{agentName} called {call.Tool}] {call.ArgumentsJson} {marker}");
+            }
         }
 
         // The summary folded in first, when it fits; then the newest lines that fit after it.

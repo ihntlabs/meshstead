@@ -163,4 +163,33 @@ public class ToolOutputPrunerTests
 
         firstTimeEffective.ShouldBe(2_500);
     }
+
+    [Fact]
+    public void prunes_with_archival_pointer_and_never_reprunes_archived_or_cleared_pointers()
+    {
+        var big = new string('x', 800);
+        var steps = Enumerable.Range(1, 4).Select(i => Step(i, "read_file", big)).ToList();
+
+        var collected = ToolOutputPruner.CollectPrunableCalls(steps, keepRecentSteps: 2, minOutputChars: 400);
+        collected.Count.ShouldBe(2);
+        collected[0].Step.ShouldBeSameAs(steps[0]);
+        collected[1].Step.ShouldBeSameAs(steps[1]);
+
+        var archived = ToolOutputPruner.Prune(
+            steps,
+            keepRecentSteps: 2,
+            minOutputChars: 400,
+            resolveArtifactId: (s, c) => $"{s.TurnId:N}:{c.CallId}");
+
+        archived.PrunedCalls.ShouldBe(2);
+        var expected0 = ToolOutputPruner.ArchivedOutputNotice("read_file", 800, $"{steps[0].TurnId:N}:c1");
+        archived.Steps[0].Calls[0].Content.ShouldBe(expected0);
+        archived.Steps[0].Calls[0].Content!.ShouldStartWith(ToolOutputPruner.ArchivedOutputPrefix);
+        archived.Steps[0].Calls[0].Content!.ShouldContain("artifact_read(id:");
+
+        // Re-pruning with minOutputChars: 1 must NOT re-prune already-archived pointers or ClearedOutput.
+        ToolOutputPruner.CollectPrunableCalls(archived.Steps, keepRecentSteps: 2, minOutputChars: 1).ShouldBeEmpty();
+        var repruned = ToolOutputPruner.Prune(archived.Steps, keepRecentSteps: 2, minOutputChars: 1);
+        repruned.PrunedCalls.ShouldBe(0);
+    }
 }

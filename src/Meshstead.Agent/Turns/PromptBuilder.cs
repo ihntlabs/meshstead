@@ -176,7 +176,8 @@ public static partial class PromptBuilder
         int? remainingAgentHops = null,
         IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection>? knowledgeCollections = null,
         SpeakerProfile? speakerProfile = null,
-        IReadOnlyList<NetworkDestinationLine>? networkDestinations = null)
+        IReadOnlyList<NetworkDestinationLine>? networkDestinations = null,
+        IReadOnlyList<ArchivedToolOutputRef>? archivedOutputs = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -191,7 +192,17 @@ public static partial class PromptBuilder
             head += "\n\n" + knBlock.Text;
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head) };
-        if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
+        if (summary is not null)
+        {
+            var summaryMessage = SummaryPrefix + summary;
+            if (archivedOutputs is { Count: > 0 })
+            {
+                summaryMessage += "\n\n[Archived tool outputs from earlier turns — call artifact_read(id) to inspect:]\n"
+                    + string.Join("\n", archivedOutputs.Select(a =>
+                        $"- {a.Tool} ({a.Length.ToString("N0", CultureInfo.InvariantCulture)} chars): artifact_read(id: \"{a.ArtifactId}\")"));
+            }
+            messages.Add(new ChatMessage(ChatRole.User, summaryMessage));
+        }
         if (toolsOffered && WorkspaceInstructions.FormatBlock(workspaceInstructions) is { } instrBlock)
             messages.Add(new ChatMessage(ChatRole.User, instrBlock));
         // Background context (memories, learned facts, people cards) sits BEFORE conversation history so the model

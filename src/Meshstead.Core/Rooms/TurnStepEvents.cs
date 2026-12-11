@@ -163,6 +163,9 @@ public sealed record TurnParked(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 /// <summary>The approvals were answered: the turn takes its thread back.</summary>
 public sealed record TurnResumed(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 
+/// <summary>Reference to a tool output archived during compaction so later turns can recall it via <c>artifact_read</c>.</summary>
+public sealed record ArchivedToolOutputRef(string Tool, string ArtifactId, int Length);
+
 /// <summary>
 /// The thread's older history was summarised so the next prompt fits. The summary covers the thread up to
 /// <see cref="UpToVersion"/>.
@@ -178,7 +181,8 @@ public sealed record ThreadCompacted(
     long UpToVersion,
     string Text,
     TokenUsage? Usage,
-    DateTimeOffset At) : ITurnEvent;
+    DateTimeOffset At,
+    List<ArchivedToolOutputRef>? ArchivedOutputs = null) : ITurnEvent;
 
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.

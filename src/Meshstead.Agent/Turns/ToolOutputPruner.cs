@@ -1,3 +1,4 @@
+using System.Globalization;
 using Meshstead.Rooms;
 using Microsoft.Extensions.AI;
 
@@ -17,15 +18,53 @@ public sealed record AttachmentPruneResult(IList<ChatMessage> Messages, int Prun
 public static class ToolOutputPruner
 {
     public const string ClearedOutput = "[Old tool output cleared to save context space]";
+    public const string ArchivedOutputPrefix = "[Tool output from ";
+
+    public static string ArchivedOutputNotice(string toolName, int originalChars, string artifactId) =>
+        $"[Tool output from {toolName} ({originalChars.ToString("N0", CultureInfo.InvariantCulture)} chars) archived to artifact {artifactId}. Call artifact_read(id: \"{artifactId}\") to inspect.]";
+
+    /// <summary>
+    /// Collects all prunable <see cref="StepCall"/>s from steps older than the newest
+    /// <paramref name="keepRecentSteps"/> steps whose output is at least <paramref name="minOutputChars"/> characters.
+    /// </summary>
+    public static IReadOnlyList<(TurnStepRecord Step, StepCall Call)> CollectPrunableCalls(
+        IReadOnlyList<TurnStepRecord> steps,
+        int keepRecentSteps = 4,
+        int minOutputChars = 400)
+    {
+        if (steps.Count == 0) return [];
+
+        var keep = Math.Max(0, keepRecentSteps);
+        if (steps.Count <= keep) return [];
+
+        var cutoff = steps.Count - keep;
+        var minChars = Math.Max(ClearedOutput.Length + 1, minOutputChars);
+        var collected = new List<(TurnStepRecord Step, StepCall Call)>();
+
+        for (var i = 0; i < cutoff; i++)
+        {
+            var step = steps[i];
+            foreach (var c in step.Calls)
+            {
+                if (IsPrunable(c, minChars))
+                    collected.Add((step, c));
+            }
+        }
+
+        return collected;
+    }
 
     /// <summary>
     /// Prunes completed, non-withheld tool outputs from all steps older than the newest
     /// <paramref name="keepRecentSteps"/> steps whose output is at least <paramref name="minOutputChars"/> characters.
+    /// When <paramref name="resolveArtifactId"/> returns an artifact ID, replaces the output with an archival pointer;
+    /// otherwise uses <see cref="ClearedOutput"/>.
     /// </summary>
     public static ToolPruneResult Prune(
         IReadOnlyList<TurnStepRecord> steps,
         int keepRecentSteps = 4,
-        int minOutputChars = 400)
+        int minOutputChars = 400,
+        Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null)
     {
         if (steps.Count == 0) return new ToolPruneResult(steps, 0, 0);
 
@@ -56,8 +95,13 @@ public static class ToolOutputPruner
                     continue;
                 }
 
+                var artifactId = resolveArtifactId?.Invoke(step, c);
+                var replacement = !string.IsNullOrEmpty(artifactId)
+                    ? ArchivedOutputNotice(c.Tool, c.Content!.Length, artifactId)
+                    : ClearedOutput;
+
                 prunedCalls++;
-                savedChars += Math.Max(0, c.Content!.Length - ClearedOutput.Length);
+                savedChars += Math.Max(0, c.Content!.Length - replacement.Length);
                 calls.Add(new StepCall
                 {
                     CallId = c.CallId,
@@ -65,7 +109,7 @@ public static class ToolOutputPruner
                     ArgumentsJson = c.ArgumentsJson,
                     State = c.State,
                     Outcome = c.Outcome,
-                    Content = ClearedOutput,
+                    Content = replacement,
                     Scope = c.Scope,
                     Truncated = false,
                     Withheld = c.Withheld,
@@ -163,7 +207,8 @@ public static class ToolOutputPruner
     private static bool IsPrunable(StepCall call, int minChars) =>
         call is { State: StepCallState.Done, Withheld: false, Content: { } content }
         && content.Length >= minChars
-        && !string.Equals(content, ClearedOutput, StringComparison.Ordinal);
+        && !string.Equals(content, ClearedOutput, StringComparison.Ordinal)
+        && !content.StartsWith(ArchivedOutputPrefix, StringComparison.Ordinal);
 
     public const string ClearedAttachmentPrefix = "[Older attachment cleared to save context space:";
 
