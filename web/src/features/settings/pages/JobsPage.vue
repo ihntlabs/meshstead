@@ -28,6 +28,7 @@ import {
   resumeJob,
   runJobNow,
   setJobArrival,
+  setJobCodeShip,
   setJobDenyAndCarryOn,
   setJobNotify,
   setJobSecrets,
@@ -278,6 +279,7 @@ const error = computed(() => {
           @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
           @toggle-yolo="onToggleYolo(job)"
           @toggle-deny-and-carry-on="doing(job.id, () => setJobDenyAndCarryOn(job.id, !job.denyAndCarryOn))"
+          @toggle-code-ship="doing(job.id, () => setJobCodeShip(job.id, !job.allowCodeShip))"
           @configure-secrets="openSecretsDialog(job)"
           @configure-arrival="openEditArrival(job)"
           @inspect="inspectingJob = job"

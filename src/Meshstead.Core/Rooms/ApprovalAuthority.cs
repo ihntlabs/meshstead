@@ -92,6 +92,10 @@ public static class ApprovalAuthority
         {
             "danger:delete-all",
             "danger:fork-bomb",
+            "danger:force-push",
+            "danger:delete-remote",
+            "danger:gh-delete-repo",
+            "danger:gh-public",
         }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>

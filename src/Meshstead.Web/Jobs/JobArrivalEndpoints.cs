@@ -193,6 +193,7 @@ public static class PutJobArrivalEndpoint
         if (!JobCard.SameArrival(job.Arrival, updated))
         {
             job.Yolo = false;
+            job.AllowCodeShip = false;
             job.Secrets.Clear();
         }
         job.Arrival = updated;

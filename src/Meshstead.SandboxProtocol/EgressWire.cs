@@ -84,6 +84,11 @@ public enum EgressRefusal
     /// The org's workspace network is in allow-list mode and this host is not matched by an enabled preset or custom allow-list entry.
     /// </summary>
     NotAllowed,
+
+    /// <summary>
+    /// Refused by the unattended code-ship guardrail (protected/default branch push, PR merge, release, or repo-write API call).
+    /// </summary>
+    UnattendedGuard,
 }
 
 /// <summary>
@@ -237,6 +242,7 @@ public static class EgressWire
             EgressRefusal.GitRefused => "the request is not an allowlisted Git smart-HTTP operation",
             EgressRefusal.ApiRefused => "the request is not one the signed route takes",
             EgressRefusal.NotAllowed => "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox",
+            EgressRefusal.UnattendedGuard => "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or repo-write API call)",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

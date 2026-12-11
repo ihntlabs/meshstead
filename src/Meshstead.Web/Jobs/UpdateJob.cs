@@ -131,6 +131,7 @@ public static class UpdateJobEndpoint
         if (behaviorChanged)
         {
             job.Yolo = false;
+            job.AllowCodeShip = false;
             job.Secrets.Clear();
         }
         if (job.TargetRoomId is not null)

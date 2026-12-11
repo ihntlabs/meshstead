@@ -91,10 +91,12 @@ public static class EgressDecision
 
         var sawMissing = false;
         var sawUnavailable = false;
+        var anyGuarded = false;
         Guid? shared = null;
         foreach (var window in windows)
         {
             if (window.Option is not { } option) { sawMissing = true; continue; }
+            if (option.Guardrail == GitBrokerGuardrail.UnattendedGuard) anyGuarded = true;
             if (option.Lease is not { Live: true }) { sawUnavailable = true; continue; }
             if (shared is null)
             {
@@ -107,6 +109,8 @@ public static class EgressDecision
                 return EgressAnswer.No(EgressRefusal.GitAmbiguous);
             }
         }
+        if (admitted is not null && anyGuarded && admitted.Guardrail != GitBrokerGuardrail.UnattendedGuard)
+            admitted = admitted with { Guardrail = GitBrokerGuardrail.UnattendedGuard };
 
         return (sawMissing, sawUnavailable, shared) switch
         {

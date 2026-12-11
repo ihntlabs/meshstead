@@ -106,6 +106,7 @@ export type Job = {
   notify: boolean
   yolo: boolean
   denyAndCarryOn?: boolean
+  allowCodeShip?: boolean
   targetRoomId?: string | null
   targetRoomName?: string | null
   secrets?: string[]
@@ -132,6 +133,7 @@ export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' 
 export const setJobNotify = (id: string, notify: boolean) => api(`${job(id)}/notify`, { method: 'PUT', body: { notify } })
 export const setJobYolo = (id: string, yolo: boolean) => api(`${job(id)}/yolo`, { method: 'PUT', body: { yolo } })
 export const setJobDenyAndCarryOn = (id: string, denyAndCarryOn: boolean) => api(`${job(id)}/deny-and-carry-on`, { method: 'PUT', body: { denyAndCarryOn } })
+export const setJobCodeShip = (id: string, allowCodeShip: boolean) => api(`${job(id)}/code-ship`, { method: 'PUT', body: { allowCodeShip } })
 export const setJobSecrets = (id: string, secrets: string[]) => api(`${job(id)}/secrets`, { method: 'PUT', body: { secrets } })
 export const createArrivalJob = (input: CreateArrivalJobInput) => api<Job>('/api/jobs/arrival', { method: 'POST', body: input })
 export const setJobArrival = (id: string, input: JobArrivalInput) => api(`${job(id)}/arrival`, { method: 'PUT', body: input })

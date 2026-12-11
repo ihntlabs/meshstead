@@ -14,6 +14,7 @@ export type BoardWorkflowSettings = {
   maxHandoffsPerCard: number
   denyAndCarryOn: boolean
   workflowRoomId: string | null
+  allowCodeShip?: boolean
 }
 
 export type UpdateBoardSettingsInput = BoardWorkflowSettings

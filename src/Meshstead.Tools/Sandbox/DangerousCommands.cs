@@ -101,6 +101,36 @@ public static partial class DangerousCommands
     private const string SettingsNames =
         "\\.bashrc|\\.bash_profile|\\.profile|\\.zshrc|\\.gitconfig|\\.netrc|\\.npmrc|\\.pypirc";
 
+    /// <summary>
+    /// Additional code-ship checks enforced on unattended runs (scheduled jobs, Kanban cards, webhooks) unless explicitly opted in.
+    /// Complements the authoritative <see cref="Git.GitHttpBroker"/> wall with early shell-level refusal.
+    /// </summary>
+    public static IReadOnlyList<DangerFinding> CheckUnattendedCodeShip(string command)
+    {
+        if (string.IsNullOrEmpty(command))
+            return [];
+
+        var findings = new List<DangerFinding>();
+        foreach (var (id, reason, pattern) in UnattendedCodeShipRules)
+        {
+            if (pattern.IsMatch(command))
+                findings.Add(new DangerFinding(id, reason));
+        }
+        return findings;
+    }
+
+    private static readonly (string Id, string Reason, Regex Pattern)[] UnattendedCodeShipRules =
+    {
+        ("force-push", "Force-pushing overwrites history on the remote.", ForcePushRule()),
+        ("delete-remote", "Deleting remote branches or tags is blocked in unattended runs.", DeleteRemoteRule()),
+        ("gh-delete-repo", "Deleting or archiving a repository is blocked in unattended runs.", GhDeleteRepoRule()),
+        ("gh-public", "Making a repository public is blocked in unattended runs.", GhPublicRule()),
+        ("git-push-protected", "Pushing to a protected or default branch (or tags/all) is blocked in unattended runs.", GitPushProtectedRule()),
+        ("gh-pr-merge", "Merging pull requests is blocked in unattended runs.", GhPrMergeRule()),
+        ("gh-release", "Creating or modifying releases is blocked in unattended runs.", GhReleaseRule()),
+        ("gh-api-write", "Repo-write API calls via gh api are blocked in unattended runs.", GhApiWriteRule()),
+    };
+
     private static readonly (string Id, string Reason, Regex Pattern)[] Rules =
     {
         ("delete-all", "This deletes everything in the workspace.", DeleteAllRule()),
@@ -195,4 +225,29 @@ public static partial class DangerousCommands
 
     [GeneratedRegex(ForkBombPattern, RegexOptions.NonBacktracking)]
     private static partial Regex ForkBombRule();
+
+    // Unattended code-ship rules (UX / early-refusal defense-in-depth alongside GitHttpBroker).
+    private const string GitPrefix = @"\bgit(?:[ \t]+-[^\s;&|]+(?:[ \t]+[^\s;&|-][^\s;&|]*)?)*[ \t]+";
+
+    private const string GitPushProtectedPattern =
+        GitPrefix + @"push\b[^\r\n;&|]*?(?:--tags|--all|(?:[ \t]|[:/])(?:refs/tags/[^\s;&|'""]+|main|master|trunk|develop|prod|production|gh-pages|release/[^\s;&|'""]+|hotfix/[^\s;&|'""]+)(?:[\s;&|)'""`]|$))";
+
+    [GeneratedRegex(GitPushProtectedPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GitPushProtectedRule();
+
+    private const string GhPrMergePattern = Gh + "pr" + GhOptions + @"[ \t]+merge" + GhEnd;
+
+    [GeneratedRegex(GhPrMergePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhPrMergeRule();
+
+    private const string GhReleasePattern = Gh + "release" + GhOptions + @"[ \t]+(?:create|delete|edit|upload)" + GhEnd;
+
+    [GeneratedRegex(GhReleasePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhReleaseRule();
+
+    private const string GhApiWritePattern =
+        Gh + "api" + @"[^\r\n;&|]*?(?:(?:-X|--method)(?:[ \t]+|=)['""]?(?:POST|PUT|PATCH|DELETE)\b|(?:[ \t]+)(?:-f|-F|--field|--raw-field|--input)(?:[ \t]+|=))";
+
+    [GeneratedRegex(GhApiWritePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhApiWriteRule();
 }

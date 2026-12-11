@@ -86,7 +86,8 @@ public sealed record BoardWorkflowSettingsView(
     int MaxConcurrentDispatches,
     int MaxHandoffsPerCard,
     bool DenyAndCarryOn,
-    Guid? WorkflowRoomId = null)
+    Guid? WorkflowRoomId = null,
+    bool AllowCodeShip = false)
 {
     public static BoardWorkflowSettingsView Of(WorkBoard b) => new(
         b.AutoDispatch,
@@ -95,7 +96,8 @@ public sealed record BoardWorkflowSettingsView(
         b.MaxConcurrentDispatches,
         b.MaxHandoffsPerCard,
         b.DenyAndCarryOn,
-        b.WorkflowRoomId);
+        b.WorkflowRoomId,
+        b.AllowCodeShip);
 }
 
 public sealed record BoardSummaryView(

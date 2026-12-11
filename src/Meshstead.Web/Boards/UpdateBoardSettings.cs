@@ -17,7 +17,8 @@ public sealed record UpdateBoardSettings(
     int MaxConcurrentDispatches = 2,
     int MaxHandoffsPerCard = 6,
     bool DenyAndCarryOn = false,
-    Guid? WorkflowRoomId = null);
+    Guid? WorkflowRoomId = null,
+    bool AllowCodeShip = false);
 
 public static class UpdateBoardSettingsEndpoint
 {
@@ -73,7 +74,8 @@ public static class UpdateBoardSettingsEndpoint
             cmd.MaxHandoffsPerCard,
             cmd.DenyAndCarryOn,
             clock.GetUtcNow(),
-            cmd.WorkflowRoomId);
+            cmd.WorkflowRoomId,
+            cmd.AllowCodeShip);
         return err is null ? WolverineContinue.NoProblems : Refusals.BadRequest(err);
     }
 

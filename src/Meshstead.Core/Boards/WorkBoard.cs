@@ -36,6 +36,7 @@ public sealed class WorkBoard
     public int MaxConcurrentDispatches { get; set; } = 2;
     public int MaxHandoffsPerCard { get; set; } = 6;
     public bool DenyAndCarryOn { get; set; }
+    public bool AllowCodeShip { get; set; }
 
     public static string KeyFor(string name) => name.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant();
 }
