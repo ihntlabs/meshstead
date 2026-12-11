@@ -2002,6 +2002,7 @@ public class PromptBuilderTests
 
     private const string ScheduledNote =
         "## Scheduled job\nThis is a scheduled job. A call that needs approval stops it until Owner answers, so report a link rather than follow it. " +
+        "Unattended guardrails block pushes to protected/default branches, PR merges, releases, and direct repo writes unless opted in — push to a feature branch and open a PR instead. " +
         "Reply exactly [SILENT] if there is nothing to say.";
 
     [Fact]
