@@ -304,6 +304,23 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         });
 
     /// <summary>The registered Git provider whose Git host or API host <paramref name="host"/> is, on its TLS port; else null.</summary>
+    internal bool IsUnattendedGuarded(EgressConnection c)
+    {
+        lock (_gate)
+        {
+            if (c.Git?.Guardrail == Meshstead.Tools.Git.GitBrokerGuardrail.UnattendedGuard) return true;
+            if (OpenWindowsOf(c).Any(w => w.AnyGuardedGitLocked)) return true;
+            if (_keys.TryGetValue(c.Key, out var state))
+            {
+                foreach (var w in state.Windows)
+                {
+                    if (!w.ClosedLocked && w.AnyGuardedGitLocked) return true;
+                }
+            }
+            return false;
+        }
+    }
+
     private IGitConnectionKind? GitProviderFor(string host, int port) =>
         git is null || port != EgressDecision.HttpsPort ? null
             : host.ToLowerInvariant() is var name ? git.ForHost(name) ?? git.ForApiHost(name) : null;
@@ -784,6 +801,9 @@ public sealed class EgressWindow : IDisposable
 
     internal bool OffLocked => _off;
 
+    internal bool AnyGuardedGitLocked =>
+        _git?.Any(o => o.Guardrail == Meshstead.Tools.Git.GitBrokerGuardrail.UnattendedGuard) == true;
+
     internal GitTransportOption? GitOptionForLocked(IGitConnectionKind provider) =>
         _git?.FirstOrDefault(o => string.Equals(o.Provider.Id, provider.Id, StringComparison.Ordinal));
 
@@ -985,6 +1005,8 @@ public sealed class EgressConnection : IDisposable
         SshAgentLeaseId = null;
         SshAgentWindow = null;
     }
+
+    internal bool IsUnattendedGuarded() => _owner.IsUnattendedGuarded(this);
 
     internal IReadOnlyList<(byte[] PublicKeyBlob, string Comment)>? ListSshIdentities() => _owner.ListSshIdentities(this);
 

@@ -29,6 +29,7 @@ const workflowRoomId = shallowRef('')
 const maxConcurrentDispatches = shallowRef(2)
 const maxHandoffsPerCard = shallowRef(6)
 const denyAndCarryOn = shallowRef(false)
+const allowCodeShip = shallowRef(false)
 
 const agentOptions = computed(() => props.assignees.filter((a) => a.kind === 'Agent'))
 
@@ -43,6 +44,7 @@ watch(
     maxConcurrentDispatches.value = board.settings.maxConcurrentDispatches
     maxHandoffsPerCard.value = board.settings.maxHandoffsPerCard
     denyAndCarryOn.value = board.settings.denyAndCarryOn
+    allowCodeShip.value = Boolean(board.settings.allowCodeShip)
   },
   { immediate: true },
 )
@@ -56,6 +58,7 @@ function onSubmit() {
     maxConcurrentDispatches: Math.min(10, Math.max(1, Number(maxConcurrentDispatches.value) || 2)),
     maxHandoffsPerCard: Math.min(20, Math.max(1, Number(maxHandoffsPerCard.value) || 6)),
     denyAndCarryOn: denyAndCarryOn.value,
+    allowCodeShip: allowCodeShip.value,
   })
 }
 </script>
@@ -170,6 +173,21 @@ function onSubmit() {
             <span class="block font-medium">Deny and continue for high-risk approvals</span>
             <span class="text-xs text-muted-foreground">
               Automatically deny risky tool calls during autonomous board runs and let the agent continue safely.
+            </span>
+          </span>
+        </label>
+
+        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <input
+            v-model="allowCodeShip"
+            type="checkbox"
+            data-allow-code-ship
+            class="mt-0.5 size-4 rounded border-input accent-primary"
+          />
+          <span>
+            <span class="block font-medium">Allow unattended code-ship</span>
+            <span class="text-xs text-muted-foreground">
+              Permit autonomous board runs to push protected/default branches, merge PRs, create releases, or make repo-write API calls.
             </span>
           </span>
         </label>

@@ -527,7 +527,8 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         int maxHandoffsPerCard,
         bool denyAndCarryOn,
         DateTimeOffset now,
-        Guid? workflowRoomId = null)
+        Guid? workflowRoomId = null,
+        bool allowCodeShip = false)
     {
         if (maxConcurrentDispatches is < 1 or > 10)
             return "Max concurrent dispatches must be between 1 and 10.";
@@ -541,6 +542,7 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         board.MaxConcurrentDispatches = maxConcurrentDispatches;
         board.MaxHandoffsPerCard = maxHandoffsPerCard;
         board.DenyAndCarryOn = denyAndCarryOn;
+        board.AllowCodeShip = allowCodeShip;
         board.UpdatedAt = now;
         return null;
     }

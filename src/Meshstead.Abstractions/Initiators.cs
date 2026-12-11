@@ -44,6 +44,19 @@ public static class Initiators
     /// <summary>Whether another agent's message set this turn going.</summary>
     public static bool ByAgent(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.Agent) == true;
 
+    /// <summary>Whether a Kanban board card set this turn going.</summary>
+    public static bool ByBoardCard(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.BoardCard) == true;
+
+    /// <summary>
+    /// Fail-closed interactive allowlist: true only when the turn was initiated by a single <see cref="InitiatorKind.Person"/>.
+    /// Null, empty, multi-initiator, or any non-person initiator (Job, BoardCard, Subagent, Agent, Process, unknown) is unattended.
+    /// </summary>
+    public static bool IsInteractivePerson(IReadOnlyList<Initiator>? initiatedBy) =>
+        initiatedBy is [{ Kind: InitiatorKind.Person }];
+
+    /// <summary>True whenever the turn is not a direct single-person interactive turn (fail-closed).</summary>
+    public static bool IsUnattended(IReadOnlyList<Initiator>? initiatedBy) => !IsInteractivePerson(initiatedBy);
+
     /// <summary>
     /// Whether the turn is <paramref name="speaker"/>'s own message: exactly one initiator, that person. A job's run, an agent's turn,
     /// another person's message and a turn with more than one initiator are not. With the speaker's private chat

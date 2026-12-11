@@ -42,7 +42,7 @@ public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule,
     DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow,
     bool Notify, DateTimeOffset? WaitingForApprovalSince = null, Guid? WaitingRoomId = null, Guid? WaitingThreadId = null,
     bool Yolo = false, IReadOnlyList<string>? Secrets = null, Guid? TargetRoomId = null, string? TargetRoomName = null,
-    bool DenyAndCarryOn = false, JobArrivalView? Arrival = null);
+    bool DenyAndCarryOn = false, JobArrivalView? Arrival = null, bool AllowCodeShip = false);
 
 /// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
 public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
@@ -82,7 +82,8 @@ public static class JobRowView
         TargetRoomId: job.TargetRoomId,
         TargetRoomName: targetRoomName,
         DenyAndCarryOn: job.DenyAndCarryOn,
-        Arrival: job.Arrival is { } arrival ? JobArrivalView.Of(arrival) : null);
+        Arrival: job.Arrival is { } arrival ? JobArrivalView.Of(arrival) : null,
+        AllowCodeShip: job.AllowCodeShip);
 
     private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 

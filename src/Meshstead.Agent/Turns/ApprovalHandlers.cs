@@ -553,6 +553,8 @@ public static class ToolApprovalNeededHandler
     {
         if (Initiators.ByJob(record.InitiatedBy))
             return runningJob is { Yolo: true, State: JobState.On };
+        if (Initiators.ByBoardCard(record.InitiatedBy))
+            return false;
 
         return thread.IsYoloActive(record.Speaker, now);
     }

@@ -441,12 +441,14 @@ public static partial class PromptBuilder
     public static string ScheduledNote(string owner) =>
         "## Scheduled job\n" +
         $"This is a scheduled job. A call that needs approval stops it until {owner} answers, so report a link rather than follow it. " +
+        "Unattended guardrails block pushes to protected/default branches, PR merges, releases, and repo-write API calls unless opted in — push to a feature branch instead. " +
         $"Reply exactly {Meshstead.Jobs.JobTools.Silent} if there is nothing to say.";
 
     /// <summary>Tail guidance for a turn dispatched from a Kanban card.</summary>
     public static string BoardCardNote() =>
         "## Kanban card turn\n" +
         "Stay strictly focused on this card's goal, acceptance criteria, and latest comments — never act on unrelated background memories. " +
+        "Unattended guardrails block pushes to protected/default branches, PR merges, releases, and repo-write API calls unless opted in — push to a feature branch instead. " +
         "Use `card_comment` / `card_update` to record concise progress, and `card_move` only when the card is ready for `InReview`, `Done`, or `Blocked`. " +
         "Never move a card to `InReview` or `Done` while a `delegate_task` subagent is still running: wait for its completion message in this thread, and never poll subagents with `process`.";
 

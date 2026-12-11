@@ -92,6 +92,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/admin/mcp/{slug}/sync"] = Audience.AdminPolicy,
         ["PUT /api/admin/mcp/{slug}/enabled"] = Audience.AdminPolicy,
         ["DELETE /api/admin/mcp/{slug}"] = Audience.AdminPolicy,
+        ["POST /api/admin/mcp/{slug}/reconnect"] = Audience.AdminPolicy,
+        ["PUT /api/admin/mcp/{slug}/tools/enabled"] = Audience.AdminPolicy,
         ["GET /api/admin/network"] = Audience.AdminPolicy,
         ["POST /api/admin/network"] = Audience.AdminPolicy,
         ["PUT /api/admin/network/{destinationId}"] = Audience.AdminPolicy,
@@ -258,6 +260,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/oauth/google/callback"] = Audience.Anonymous,
         ["POST /api/oauth/connections/{kind}/start"] = Audience.Member,
         ["GET /api/oauth/connections/{kind}/callback"] = Audience.Anonymous,
+        ["GET /api/me/mcp/oauth"] = Audience.Member,
+        ["DELETE /api/me/mcp/oauth/{slug}"] = Audience.Member,
+        ["POST /api/oauth/mcp/{slug}/start"] = Audience.Member,
+        ["GET /api/oauth/mcp/callback"] = Audience.Anonymous,
+        ["GET /api/threads/{threadId}/mcp-elicitations"] = Audience.InlineGate,
+        ["POST /api/mcp-elicitations/{id}/respond"] = Audience.InlineGate,
 
         // A person's own jobs (JobGate, behind JobStore.OwnedAsync): only the owner's job: another person's, the admin's view of a
         // member's, another org's and a missing one are the same 404.
@@ -272,6 +280,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/notify"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
+        ["PUT /api/jobs/{jobId}/code-ship"] = Audience.InlineGate,
 
         // Knowledge collections & documents: gated via KnowledgeStore (Org, Group, Personal scopes).
         ["GET /api/knowledge/capabilities"] = Audience.Member,

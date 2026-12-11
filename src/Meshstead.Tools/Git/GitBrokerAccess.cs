@@ -1,3 +1,4 @@
+using Marten;
 using Meshstead.Connections;
 using Meshstead.Jobs;
 using Microsoft.Extensions.Logging;
@@ -19,13 +20,14 @@ namespace Meshstead.Tools.Git;
 /// disposed before the answer leaves.
 /// </para>
 /// </summary>
-public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore connections, ILogger<GitBrokerAccess> log) : IGitBrokerAccess
+public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore connections, ILogger<GitBrokerAccess> log, IDocumentStore? store = null) : IGitBrokerAccess
 {
     public async Task<IReadOnlyList<GitTransportOption>> ResolveAsync(TurnContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         if (!MayLease(ctx)) return [];
 
+        var guardrail = await ResolveGuardrailAsync(ctx, ct);
         var options = new List<GitTransportOption>(catalog.All.Count);
         try
         {
@@ -40,8 +42,8 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
                 // A record whose secret no longer opens fails closed for this provider only: the id, no lease and no identity.
                 options.Add(secret is { } s
                     ? Option(provider, connection.Id, new GitConnectionLease(provider, connection.Id, connection.Account, s), signed,
-                        connection.CommitName, connection.CommitEmail)
-                    : Option(provider, connection.Id, null, signed));
+                        connection.CommitName, connection.CommitEmail, guardrail)
+                    : Option(provider, connection.Id, null, signed, guardrail: guardrail));
             }
             return options;
         }
@@ -50,18 +52,42 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
             // The type only: what the store said is never logged. Every provider answers unavailable, never "no connection".
             foreach (var option in options) option.Lease?.Dispose();
             log.LogWarning("Git broker: the connections could not be read ({Error}), so every Git provider is unavailable", e.GetType().Name);
-            return [.. catalog.All.Select(provider => Option(provider, null, null, provider.ApiHosts))];
+            return [.. catalog.All.Select(provider => Option(provider, null, null, provider.ApiHosts, guardrail: guardrail))];
         }
+    }
+
+    private async Task<GitBrokerGuardrail> ResolveGuardrailAsync(TurnContext ctx, CancellationToken ct)
+    {
+        if (!Initiators.IsUnattended(ctx.InitiatedBy))
+            return GitBrokerGuardrail.Unrestricted;
+
+        // Fail closed on any unattended run unless the owning job explicitly opted in (and never for webhook-triggered jobs).
+        if (store is not null && Initiators.JobOf(ctx.InitiatedBy) is { } jobId)
+        {
+            try
+            {
+                await using var q = store.QuerySession();
+                var job = await JobStore.OwnedAsync(q, jobId, ctx.Speaker.Value, ctx.Org.Value, ct);
+                if (job is { AllowCodeShip: true } && (int?)job.Arrival?.Source != 3)
+                    return GitBrokerGuardrail.Unrestricted;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log.LogWarning("Git broker: could not check job guardrail ({Error}); failing closed to UnattendedGuard.", e.GetType().Name);
+            }
+        }
+
+        return GitBrokerGuardrail.UnattendedGuard;
     }
 
     // The option and the descriptor its run carries, which name the same signed hosts. A commit identity is both members or neither.
     private static GitTransportOption Option(IGitConnectionKind provider, Guid? connection, GitConnectionLease? lease, IReadOnlyList<string> signed,
-        string? commitName = null, string? commitEmail = null)
+        string? commitName = null, string? commitEmail = null, GitBrokerGuardrail guardrail = GitBrokerGuardrail.Unrestricted)
     {
         var identified = commitName is not null && commitEmail is not null;
         return new GitTransportOption(
             new(provider.Id, provider.GitHost, signed.Count > 0 ? signed : null, identified ? commitName : null, identified ? commitEmail : null),
-            provider, connection, lease, signed);
+            provider, connection, lease, signed, guardrail);
     }
 
     // Exactly the speaker's own message, or one job initiator in the speaker's private room with the speaker as its whole

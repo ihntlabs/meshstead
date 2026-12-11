@@ -91,11 +91,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -186,6 +186,7 @@ describe('JobsPage', () => {
       'Notify Weekly summary',
       'Auto-approve Weekly summary',
       'On approval needed Weekly summary',
+      'Allow code ship Weekly summary',
       'Details Weekly summary',
       'Edit Weekly summary',
       'Edit in chat Weekly summary',
@@ -208,7 +209,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -466,5 +467,23 @@ describe('JobsPage', () => {
     expect(JSON.parse(put![1]!.body as string)).toEqual({ denyAndCarryOn: true })
     expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on-pill]').text()).toBe('Deny & continue')
     expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on]').text()).toContain('On approval needed: Deny & continue')
+  })
+
+  it('toggles_code_ship_and_shows_pill', async () => {
+    const getJobsRoute: Route = { status: 200, body: rows([job({ id: 'j1', allowCodeShip: false })]) }
+    const { wrapper, fetchMock } = await mountPage(getJobsRoute.body as JobRows, {
+      'GET /api/jobs': getJobsRoute,
+      'PUT /api/jobs/j1/code-ship': { status: 204 },
+    })
+
+    expect(rowOf(wrapper, 'j1').find('[data-code-ship-pill]').exists()).toBe(false)
+    getJobsRoute.body = rows([job({ id: 'j1', allowCodeShip: true })])
+    await rowOf(wrapper, 'j1').get('[data-code-ship]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/j1/code-ship'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ allowCodeShip: true })
+    expect(rowOf(wrapper, 'j1').get('[data-code-ship-pill]').text()).toBe('Code-ship enabled')
   })
 })

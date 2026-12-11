@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, ExternalLink, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
+import { Bell, BellOff, ExternalLink, GitBranch, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -29,6 +29,7 @@ const emit = defineEmits<{
   toggleNotify: []
   toggleYolo: []
   toggleDenyAndCarryOn: []
+  toggleCodeShip: []
   configureSecrets: []
   configureArrival: []
   inspect: []
@@ -74,6 +75,7 @@ const arrivalPillLabel = computed(() => {
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
         <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-status-warning/50 bg-status-warning/10 text-status-warning">Auto-approve</Badge>
         <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; continue</Badge>
+        <Badge v-if="job.allowCodeShip" data-code-ship-pill variant="outline" class="border-status-warning/50 bg-status-warning/10 text-status-warning">Code-ship enabled</Badge>
         <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
         <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1"><Mail class="size-3" />{{ arrivalPillLabel }}</Badge>
         <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
@@ -156,6 +158,18 @@ const arrivalPillLabel = computed(() => {
         >
           <ShieldOff class="size-3.5" />
           <span>{{ job.denyAndCarryOn ? 'On approval needed: Deny & continue' : 'On approval needed: Wait' }}</span>
+        </Button>
+        <Button
+          data-code-ship
+          variant="outline"
+          size="sm"
+          :disabled="busy || (!job.allowCodeShip && job.state === 'done')"
+          :aria-pressed="Boolean(job.allowCodeShip)"
+          :aria-label="`Allow code ship ${job.name}`"
+          @click="emit('toggleCodeShip')"
+        >
+          <GitBranch class="size-3.5" />
+          <span>{{ job.allowCodeShip ? 'Code-ship: Allowed' : 'Code-ship: Guarded' }}</span>
         </Button>
         <Button
           v-if="!job.targetRoomId && (hasSavedSecrets || (job.secrets?.length ?? 0) > 0)"

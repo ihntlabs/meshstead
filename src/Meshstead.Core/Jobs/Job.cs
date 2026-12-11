@@ -101,6 +101,13 @@ public sealed class Job
     public bool Yolo { get; set; }
 
     /// <summary>
+    /// Whether this job's unattended runs are explicitly allowed to push to protected/default branches, merge PRs, create releases,
+    /// or invoke repo-write provider APIs (defaults to <c>false</c>). Changed only by the owner via HTTP; reset to <c>false</c>
+    /// whenever the job's instruction, check, arrival trigger, or target room changes.
+    /// </summary>
+    public bool AllowCodeShip { get; set; }
+
+    /// <summary>
     /// When <c>true</c>, any tool call during an unattended run that is not already covered by an allowance/yolo and would
     /// otherwise park on an approval card is immediately denied so the agent can carry on without blocking overnight.
     /// </summary>

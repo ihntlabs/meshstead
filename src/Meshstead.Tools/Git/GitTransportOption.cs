@@ -11,8 +11,15 @@ namespace Meshstead.Tools.Git;
 /// fails closed for that provider instead of mistaking it for "no connection". A provider the speaker has not connected names no
 /// option at all, so anonymous Git stays available.
 /// </summary>
+public enum GitBrokerGuardrail
+{
+    Unrestricted = 0,
+    UnattendedGuard = 1,
+}
+
 public sealed record GitTransportOption(
-    GitTransport Transport, IGitConnectionKind Provider, Guid? ConnectionId, GitConnectionLease? Lease, IReadOnlyList<string>? SignedHosts = null)
+    GitTransport Transport, IGitConnectionKind Provider, Guid? ConnectionId, GitConnectionLease? Lease, IReadOnlyList<string>? SignedHosts = null,
+    GitBrokerGuardrail Guardrail = GitBrokerGuardrail.Unrestricted)
 {
     /// <summary>The provider's API hosts this connection's credential may be sent to: those among the origins it recorded. Never null;
     /// empty signs for none. The descriptor names the same ones.</summary>

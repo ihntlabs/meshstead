@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Meshstead.Sandbox.Protocol;
 
@@ -30,6 +31,8 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     internal const string BadRequest = "400 Bad Request";
     internal const string Forbidden = "403 Forbidden";
     internal const string BadGateway = "502 Bad Gateway";
+
+    private readonly ConcurrentDictionary<(Guid ConnectionId, string Repo), (string DefaultBranch, DateTimeOffset CachedAt)> _defaultBranchCache = new();
 
     /// <summary>The broker's own client factory: every request gets a fresh handler and an infinite timeout, so the upstream
     /// cannot be cut by HttpClient's 100-second default while a large packfile streams; the window and the linked cut and idle
@@ -97,6 +100,85 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             var signed = classified.Request;
             using (signed)
             {
+                UnattendedGitGuard.ReceivePackVerdict? receivePackVerdict = null;
+                var guardedAtCheck = connection.IsUnattendedGuarded();
+                if (guardedAtCheck)
+                {
+                    if (UnattendedGitGuard.HasMethodOverrideHeader(head))
+                    {
+                        RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                        await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                        responded = true;
+                        return;
+                    }
+
+                    if (api)
+                    {
+                        if (classified.Operation == GitOperation.ApiWrite)
+                        {
+                            RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                            await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                            responded = true;
+                            return;
+                        }
+
+                        if (classified.Operation == GitOperation.GraphQl)
+                        {
+                            if (classified.ExpectContinue)
+                            {
+                                await writer.WriteContinueAsync(io, stopping);
+                                signed.Headers.ExpectContinue = false;
+                                signed.Headers.Remove("Expect");
+                            }
+
+                            var (ok, bodyBytes, _) = await UnattendedGitGuard.ReadBoundedBodyAsync(head, io, UnattendedGitGuard.MaxGraphQlBodyBytes, stopping);
+                            var contentEnc = head.Headers.FirstOrDefault(h => string.Equals(h.Key, "Content-Encoding", StringComparison.OrdinalIgnoreCase)).Value;
+                            if (!ok || !UnattendedGitGuard.IsReadOnlyGraphQlRequest(bodyBytes, contentEnc))
+                            {
+                                RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                                await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                                responded = true;
+                                return;
+                            }
+
+                            var oldContentType = signed.Content?.Headers.ContentType;
+                            signed.Content = new ByteArrayContent(bodyBytes);
+                            if (oldContentType is not null)
+                                signed.Content.Headers.ContentType = oldContentType;
+                        }
+                    }
+                    else if (classified.Operation == GitOperation.Push && string.Equals(head.Method, "POST", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (classified.ExpectContinue)
+                        {
+                            await writer.WriteContinueAsync(io, stopping);
+                            signed.Headers.ExpectContinue = false;
+                            signed.Headers.Remove("Expect");
+                        }
+
+                        receivePackVerdict = await UnattendedGitGuard.InspectReceivePackHeaderAsync(head, io, stopping);
+                        if (!receivePackVerdict.Allowed)
+                        {
+                            RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                            await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                            responded = true;
+                            return;
+                        }
+
+                        var oldHeaders = signed.Content?.Headers;
+                        var hasCl = head.Headers.Any(h => string.Equals(h.Key, "Content-Length", StringComparison.OrdinalIgnoreCase));
+                        HttpContent replayed = hasCl
+                            ? GitRequestContent.ForLength(receivePackVerdict.BufferedRawBytes, io, oldHeaders?.ContentLength ?? receivePackVerdict.BufferedRawBytes.Length)
+                            : GitRequestContent.ForChunked(receivePackVerdict.BufferedRawBytes, io);
+                        if (oldHeaders?.ContentType is { } ctHeader)
+                            replayed.Headers.ContentType = ctHeader;
+                        if (oldHeaders is not null)
+                            foreach (var enc in oldHeaders.ContentEncoding)
+                                replayed.Headers.ContentEncoding.Add(enc);
+                        signed.Content = replayed;
+                    }
+                }
+
                 var opened = connection.Open();
                 if (opened.Refused is { } why)
                 {
@@ -106,6 +188,18 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                     responded = true;
                     end = connection.End ?? EgressEnd.Closed;
                     return;
+                }
+                if (receivePackVerdict is { TargetBranches.Count: > 0 })
+                {
+                    var defaultBranch = await ResolveDefaultBranchAsync(admitted, connection, classified.Repository, stopping);
+                    if (string.IsNullOrWhiteSpace(defaultBranch)
+                        || receivePackVerdict.TargetBranches.Any(b => UnattendedGitGuard.IsProtectedBranchName(b, defaultBranch)))
+                    {
+                        RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                        await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                        responded = true;
+                        return;
+                    }
                 }
                 io.GoLive();
                 using var client = NewClient(transport.Create());
@@ -121,7 +215,8 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                 // leases a live credential, and every one of them records the attempt. An attempt is all this is - never
                 // that Git accepted a ref or a push completed.
                 connection.GitUsed(classified.Repository, classified.Operation);
-                if (classified.ExpectContinue) await writer.WriteContinueAsync(io, stopping);
+                if (classified.ExpectContinue && !(guardedAtCheck && (classified.Operation == GitOperation.Push || classified.Operation == GitOperation.GraphQl)))
+                    await writer.WriteContinueAsync(io, stopping);
                 HttpResponseMessage response;
                 try
                 {
@@ -362,6 +457,47 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     /// moved for the idle limit it fires. The exposed token is stable for the whole exchange - each bump swaps
     /// the epoch underneath and relays that epoch's cancellation into the one token callers link against.
     /// </summary>
+    private async Task<string?> ResolveDefaultBranchAsync(
+        GitTransportOption admitted,
+        EgressConnection connection,
+        string? repository,
+        CancellationToken ct)
+    {
+        if (admitted.ConnectionId is not { } connId || string.IsNullOrWhiteSpace(repository))
+            return null;
+
+        var key = (connId, repository);
+        var now = DateTimeOffset.UtcNow;
+        if (_defaultBranchCache.TryGetValue(key, out var cached) && now - cached.CachedAt < TimeSpan.FromMinutes(10))
+            return cached.DefaultBranch;
+
+        if (_defaultBranchCache.Count > 500)
+            _defaultBranchCache.Clear();
+
+        try
+        {
+            var uri = new Uri($"https://{admitted.Provider.GitHost}/{repository}.git/info/refs?service=git-upload-pack");
+            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (!connection.Sign(req))
+                return null;
+            using var client = NewClient(transport.Create());
+            using var res = await client.SendAsync(req, ct);
+            if (!res.IsSuccessStatusCode)
+                return null;
+            var body = await res.Content.ReadAsStringAsync(ct);
+            if (UnattendedGitGuard.TryParseDefaultBranchFromInfoRefs(body, out var branch) && !string.IsNullOrWhiteSpace(branch))
+            {
+                _defaultBranchCache[key] = (branch, now);
+                return branch;
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private sealed class Quiet : IDisposable
     {
         private readonly object _gate = new();

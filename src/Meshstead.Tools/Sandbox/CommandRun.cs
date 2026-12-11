@@ -213,6 +213,17 @@ internal static class CommandRun
         string what,
         CancellationToken ct)
     {
+        if (Initiators.IsUnattended(ctx.InitiatedBy))
+        {
+            var codeShipFindings = DangerousCommands.CheckUnattendedCodeShip(shown);
+            if (codeShipFindings.Count > 0 && !await IsCodeShipAllowedAsync(ctx, services, ct))
+            {
+                return ApprovalNeed.Fails(
+                    $"Blocked by unattended code-ship guard: {codeShipFindings[0].Reason} " +
+                    "Push to a feature branch or open a draft PR instead, or enable 'Allow code ship' on the job/board.");
+            }
+        }
+
         if (secrets.Count == 0) return Need(ctx, findings, shown, what);
 
         var workspace = Workspaces.For(ctx);
@@ -594,5 +605,26 @@ internal static class CommandRun
         text ??= "";
         if (text.EndsWith("\r\n", StringComparison.Ordinal)) return text[..^2];
         return text.EndsWith('\n') ? text[..^1] : text;
+    }
+
+    private static async Task<bool> IsCodeShipAllowedAsync(TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var db = services.GetService<IDocumentStore>();
+        if (db is null) return false;
+
+        await using var session = db.QuerySession();
+        if (Initiators.JobOf(ctx.InitiatedBy) is { } jobId)
+        {
+            var job = await JobStore.OwnedAsync(session, jobId, ctx.Speaker.Value, ctx.Org.Value, ct);
+            return job is { AllowCodeShip: true } && (int?)job.Arrival?.Source != 3;
+        }
+        if (Initiators.BoardCardOf(ctx.InitiatedBy) is { } cardId)
+        {
+            var card = await session.LoadAsync<Meshstead.Boards.WorkCard>(cardId, ct);
+            if (card is null || card.OrgId != ctx.Org.Value) return false;
+            var board = await session.LoadAsync<Meshstead.Boards.WorkBoard>(card.BoardId, ct);
+            return board is { AllowCodeShip: true, Archived: false };
+        }
+        return false;
     }
 }

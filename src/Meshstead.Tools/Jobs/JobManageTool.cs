@@ -377,6 +377,7 @@ public sealed partial class JobManageTool : ITool
                 job.NextRunAt = next;
                 job.Secrets = nextSecrets;
                 if (yoloReset) job.Yolo = false;
+                if (behaviorChanged) job.AllowCodeShip = false;
                 var done = job.State == JobState.Paused
                     ? $"The job {d.Name} is changed. It stays paused until it's resumed."
                     : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
