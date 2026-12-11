@@ -115,7 +115,7 @@ public sealed class ReadFileTool : ITool
         FileContent? file;
         try
         {
-            file = await services.GetRequiredService<ISandboxClient>().ReadFileAsync(workspace.Key, ask.Path, ct);
+            file = await services.GetRequiredService<ISandboxClient>().ReadFileAsync(workspace.Key, Workspaces.ResolvePath(ctx, ask.Path), ct);
         }
         catch (SandboxUnavailableException e)
         {
@@ -252,7 +252,7 @@ public sealed class WriteFileTool : ITool
         WriteFileResult? answered = null;
         try
         {
-            answered = await sandbox.WriteFileAsync(workspace.Key, file.Path,
+            answered = await sandbox.WriteFileAsync(workspace.Key, Workspaces.ResolvePath(ctx, file.Path),
                 new WriteFileRequest(file.Content, CheckpointId.ForTurn(ctx.Turn.Value)), ct);
         }
         catch (SandboxUnavailableException e)
@@ -341,7 +341,7 @@ public sealed class ListFilesTool : ITool
         FileListing? listing;
         try
         {
-            listing = await services.GetRequiredService<ISandboxClient>().ListAsync(workspace.Key, path, ct);
+            listing = await services.GetRequiredService<ISandboxClient>().ListAsync(workspace.Key, Workspaces.ResolvePath(ctx, path), ct);
         }
         catch (SandboxUnavailableException e)
         {

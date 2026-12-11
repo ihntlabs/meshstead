@@ -20,6 +20,27 @@ public sealed record SubagentStepSummaryView(
     DateTimeOffset At,
     IReadOnlyList<SubagentCallSummaryView> Calls);
 
+public sealed record SubagentGitStatusView(
+    string Branch,
+    string BaseBranch,
+    string WorktreePath,
+    int CommitsAhead,
+    int DirtyFiles,
+    string? PrUrl,
+    int? PrNumber,
+    DateTimeOffset UpdatedAt)
+{
+    public static SubagentGitStatusView From(SubagentGitStatus g) => new(
+        g.Branch,
+        g.BaseBranch,
+        g.WorktreePath,
+        g.CommitsAhead,
+        g.DirtyFiles,
+        g.PrUrl,
+        g.PrNumber,
+        g.UpdatedAt);
+}
+
 public sealed record SubagentRunView(
     Guid Id,
     Guid ParentTurnId,
@@ -49,7 +70,8 @@ public sealed record SubagentRunView(
     DateTimeOffset? LastCheckpointAt,
     DateTimeOffset? NextRetryAt,
     string? RetryReason,
-    IReadOnlyList<SubagentStepSummaryView> Steps)
+    IReadOnlyList<SubagentStepSummaryView> Steps,
+    SubagentGitStatusView? Git = null)
 {
     public static SubagentRunView From(SubagentRun r, AuthorNames names) => new(
         r.Id,
@@ -83,7 +105,8 @@ public sealed record SubagentRunView(
         [.. r.Steps.OrderBy(s => s.Step).Select(s => new SubagentStepSummaryView(
             s.Step,
             s.At,
-            [.. s.Calls.Select(c => new SubagentCallSummaryView(c.CallId, c.Tool, c.Outcome, c.Withheld, c.SpawnedChildRunId))]))]);
+            [.. s.Calls.Select(c => new SubagentCallSummaryView(c.CallId, c.Tool, c.Outcome, c.Withheld, c.SpawnedChildRunId))]))],
+        r.Git is { } g ? SubagentGitStatusView.From(g) : null);
 
     private static string? Truncate(string? text, int max)
     {

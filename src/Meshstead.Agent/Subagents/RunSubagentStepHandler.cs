@@ -53,7 +53,8 @@ public static class RunSubagentStepHandler
         ISandboxShape? shape = null,
         ProviderSkips? skips = null,
         IToolOutputArchiver? artifacts = null,
-        CompactionSettings? compactionSettings = null)
+        CompactionSettings? compactionSettings = null,
+        ISubagentWorktreeManager? worktrees = null)
     {
         SubagentRun? run;
         ConversationThread? thread;
@@ -130,7 +131,27 @@ public static class RunSubagentStepHandler
             ActingAgent: null,
             InitiatedBy: run.InitiatedBy,
             Turn: new TurnId(run.Id),
-            WorkspaceKeyOverride: run.WorkspaceKeyOverride);
+            WorkspaceKeyOverride: run.WorkspaceKeyOverride,
+            WorkspaceSubdir: run.Git?.WorktreePath);
+
+        if (run.Git is not null && worktrees is not null
+            && (string.IsNullOrEmpty(run.Git.BaseBranch) || (run.ResumeCount > 0 && run.PendingStep is null)))
+        {
+            var prevBranch = run.Git.Branch;
+            var prevBase = run.Git.BaseBranch;
+            var (wtOk, wtErr) = await worktrees.EnsureWorktreeAsync(turnCtx, run, ct);
+            if (!wtOk)
+            {
+                await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null,
+                    wtErr ?? "Failed to provision Git worktree.", clock, ct);
+                return;
+            }
+            if (!string.Equals(prevBranch, run.Git.Branch, StringComparison.Ordinal)
+                || !string.Equals(prevBase, run.Git.BaseBranch, StringComparison.Ordinal))
+            {
+                await SaveGitStatusAsync(store, scopes, cmd, run.Git, ct);
+            }
+        }
 
         SubagentPendingStep pendingStep;
         if (run.PendingStep is { } existingPending && existingPending.Step == cmd.Step)
@@ -287,18 +308,26 @@ public static class RunSubagentStepHandler
 
             if (calls.Count == 0)
             {
-                if (string.IsNullOrWhiteSpace(assistantText))
+                var finalStatus = string.IsNullOrWhiteSpace(assistantText) ? SubagentStatus.Failed : SubagentStatus.Completed;
+                if (run.Git is not null && worktrees is not null)
+                {
+                    await worktrees.ProbeStatusAsync(turnCtx, run, currentAudience, orgSnapshot, ct);
+                    if (finalStatus == SubagentStatus.Completed)
+                        await worktrees.CleanupIfCleanAsync(turnCtx, run, ct);
+                }
+
+                if (finalStatus == SubagentStatus.Failed)
                 {
                     await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null,
                         atLimit
                             ? $"Step budget exhausted ({run.MaxSteps} steps) without a final answer."
                             : "Model returned an empty reply.",
-                        clock, ct, usage, cmd.Step, reasoning);
+                        clock, ct, usage, cmd.Step, reasoning, run.Git);
                     return;
                 }
 
                 await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Completed, assistantText, null,
-                    clock, ct, usage, cmd.Step, reasoning);
+                    clock, ct, usage, cmd.Step, reasoning, run.Git);
                 return;
             }
 
@@ -409,7 +438,37 @@ public static class RunSubagentStepHandler
             At = clock.GetUtcNow(),
         };
 
-        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, turnSettings, subagentSettings, clock, ct);
+        if (run.Git is not null && worktrees is not null && cmd.Step % ISubagentWorktreeManager.ProbeIntervalSteps == 0)
+        {
+            var probeRun = new SubagentRun
+            {
+                Id = run.Id,
+                Steps = [.. run.Steps, stepRecord],
+                Git = run.Git,
+            };
+            await worktrees.ProbeStatusAsync(turnCtx, probeRun, currentAudience, orgSnapshot, ct);
+        }
+
+        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, turnSettings, subagentSettings, clock, ct, run.Git);
+    }
+
+    private static async Task SaveGitStatusAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        RunSubagentStep cmd,
+        SubagentGitStatus gitStatus,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await using var session = store.LightweightSession();
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.Status != SubagentStatus.Running)
+            return;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return;
+        run.Git = gitStatus;
+        session.Store(run);
+        await session.SaveChangesAsync(ct);
     }
 
     private static async Task<bool> SavePendingStepAsync(
@@ -477,7 +536,8 @@ public static class RunSubagentStepHandler
         TurnSettings turnSettings,
         SubagentSettings subagentSettings,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
@@ -497,6 +557,8 @@ public static class RunSubagentStepHandler
         run.LastCheckpointAt = now;
         run.NextRetryAt = null;
         run.RetryReason = null;
+        if (gitStatus is not null)
+            run.Git = gitStatus;
         AddUsage(run, stepRecord.Usage);
 
         if (spawnedChildren.Count > 0)
@@ -752,7 +814,8 @@ public static class RunSubagentStepHandler
         CancellationToken ct,
         TokenUsage? usage = null,
         int? finalStep = null,
-        string? reasoning = null)
+        string? reasoning = null,
+        SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
@@ -791,6 +854,8 @@ public static class RunSubagentStepHandler
         run.ResultSummary = resultSummary;
         run.FailureReason = failureReason;
         run.CompletedAt = now;
+        if (gitStatus is not null)
+            run.Git = gitStatus;
         session.Store(run);
 
         var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed;
@@ -986,6 +1051,13 @@ public static class RunSubagentStepHandler
             && !run.WorkspaceKeyOverride.EndsWith($"-{run.TargetAgentId}", StringComparison.Ordinal))
         {
             taskMsg.Append($"Workspace mode: running inside {run.ParentAgentId}'s shared task workspace, so `/workspace` files and local loopback servers (`127.0.0.1`) started by {run.ParentAgentId} are directly accessible.\n");
+        }
+        if (run.Git is { } git)
+        {
+            taskMsg.Append($"Git worktree: working in isolated worktree `{git.WorktreePath}` on branch `{git.Branch}`");
+            if (!string.IsNullOrWhiteSpace(git.BaseBranch))
+                taskMsg.Append($" (base `{git.BaseBranch}`)");
+            taskMsg.Append(".\n");
         }
         taskMsg.Append('\n').Append(run.TaskPrompt);
         userContents.Add(new TextContent(taskMsg.ToString()));

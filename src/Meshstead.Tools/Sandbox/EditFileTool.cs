@@ -54,7 +54,7 @@ public sealed class EditFileTool : ITool
         {
             result = await sandbox.EditFileAsync(
                 workspace.Key,
-                edit.Path,
+                Workspaces.ResolvePath(ctx, edit.Path),
                 new EditFileRequest(edit.OldText, edit.NewText, edit.ReplaceAll, CheckpointId.ForTurn(ctx.Turn.Value)),
                 ct);
         }

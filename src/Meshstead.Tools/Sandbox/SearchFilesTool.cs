@@ -44,10 +44,11 @@ public sealed class SearchFilesTool : ITool
 
         var workspace = Workspaces.For(ctx);
         var visibility = Visibility.Of(workspace.Scope);
+        var scopedReq = req with { Path = Workspaces.ResolvePath(ctx, req.Path) };
         SearchFilesResult result;
         try
         {
-            result = await services.GetRequiredService<ISandboxClient>().SearchFilesAsync(workspace.Key, req, ct);
+            result = await services.GetRequiredService<ISandboxClient>().SearchFilesAsync(workspace.Key, scopedReq, ct);
         }
         catch (SandboxUnavailableException e)
         {

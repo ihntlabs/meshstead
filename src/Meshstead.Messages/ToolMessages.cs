@@ -10,14 +10,15 @@ namespace Meshstead.Messages;
 /// </summary>
 public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn,
     List<Initiator>? InitiatedBy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkspaceKeyOverride = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkspaceKeyOverride = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkspaceSubdir = null)
 {
     public static TurnContextWire From(TurnContext c) => new(c.Org.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
-        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value, [.. c.InitiatedBy], c.WorkspaceKeyOverride);
+        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value, [.. c.InitiatedBy], c.WorkspaceKeyOverride, c.WorkspaceSubdir);
 
     public TurnContext ToContext() => new(new OrgId(Org), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
         Audience.Select(a => new PersonId(a)).ToHashSet(), new AgentId(Agent), null,
-        Initiators.StoredOr(InitiatedBy, new PersonId(Speaker)), new TurnId(Turn), WorkspaceKeyOverride);
+        Initiators.StoredOr(InitiatedBy, new PersonId(Speaker)), new TurnId(Turn), WorkspaceKeyOverride, WorkspaceSubdir);
 }
 
 /// <summary>
