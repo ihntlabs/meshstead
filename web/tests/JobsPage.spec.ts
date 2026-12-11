@@ -486,4 +486,36 @@ describe('JobsPage', () => {
     expect(JSON.parse(put![1]!.body as string)).toEqual({ allowCodeShip: true })
     expect(rowOf(wrapper, 'j1').get('[data-code-ship-pill]').text()).toBe('Code-ship enabled')
   })
+
+  it('renders_webhook_arrival_pill_and_hides_code_ship_button', async () => {
+    const { wrapper } = await mountPage(
+      rows([
+        job({
+          id: 'whj1',
+          name: 'CI Watcher',
+          schedule: 'On inbound webhook (push) · America/New_York',
+          nextRunAt: null,
+          canRunNow: false,
+          arrival: {
+            source: 'Webhook',
+            mode: 'OnArrival',
+            accountId: null,
+            folder: null,
+            fromFilter: null,
+            subjectFilter: null,
+            unreadOnly: true,
+            lookaheadHours: 24,
+            pollIntervalMinutes: 5,
+            webhookId: 'wh-1',
+            webhookName: 'GitHub CI',
+            eventFilter: 'push',
+          },
+        }),
+      ]),
+    )
+
+    const row = rowOf(wrapper, 'whj1')
+    expect(row.get('[data-job-arrival-pill]').text()).toContain('Webhook: GitHub CI')
+    expect(row.find('[data-code-ship]').exists()).toBe(false)
+  })
 })

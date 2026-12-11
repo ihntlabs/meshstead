@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, ExternalLink, GitBranch, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
+import { Bell, BellOff, ExternalLink, GitBranch, KeyRound, Mail, ShieldOff, Users, Webhook, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -21,6 +21,7 @@ const props = defineProps<{
   busy: boolean
   hasSavedSecrets?: boolean
   hasMailCalAccounts?: boolean
+  hasWebhooks?: boolean
 }>()
 const emit = defineEmits<{
   pause: []
@@ -61,6 +62,7 @@ const next = computed(() => {
 
 const arrivalPillLabel = computed(() => {
   const src = props.job.arrival?.source
+  if (src === 'Webhook') return props.job.arrival?.webhookName ? `Webhook: ${props.job.arrival.webhookName}` : 'Inbound webhook'
   if (src === 'Calendar') return 'Calendar arrival'
   if (src === 'MailAndCalendar') return 'Mail & calendar arrival'
   return 'Mail arrival'
@@ -77,7 +79,11 @@ const arrivalPillLabel = computed(() => {
         <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; continue</Badge>
         <Badge v-if="job.allowCodeShip" data-code-ship-pill variant="outline" class="border-status-warning/50 bg-status-warning/10 text-status-warning">Code-ship enabled</Badge>
         <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
-        <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1"><Mail class="size-3" />{{ arrivalPillLabel }}</Badge>
+        <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1">
+          <Webhook v-if="job.arrival.source === 'Webhook'" class="size-3" />
+          <Mail v-else class="size-3" />
+          {{ arrivalPillLabel }}
+        </Badge>
         <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
       </CardTitle>
       <CardDescription class="break-words">{{ agentName }} · {{ job.schedule }}</CardDescription>
@@ -160,6 +166,7 @@ const arrivalPillLabel = computed(() => {
           <span>{{ job.denyAndCarryOn ? 'On approval needed: Deny & continue' : 'On approval needed: Wait' }}</span>
         </Button>
         <Button
+          v-if="job.arrival?.source !== 'Webhook'"
           data-code-ship
           variant="outline"
           size="sm"
@@ -184,7 +191,7 @@ const arrivalPillLabel = computed(() => {
           <span>{{ (job.secrets?.length ?? 0) > 0 ? `Secrets (${job.secrets!.length})` : 'Secrets' }}</span>
         </Button>
         <Button
-          v-if="!job.targetRoomId && (hasMailCalAccounts || Boolean(job.arrival))"
+          v-if="(!job.targetRoomId && (hasMailCalAccounts || Boolean(job.arrival))) || job.arrival?.source === 'Webhook' || Boolean(hasWebhooks)"
           data-job-arrival
           variant="outline"
           size="sm"

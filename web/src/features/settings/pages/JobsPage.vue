@@ -38,6 +38,7 @@ import {
 } from '../jobsApi'
 import { listMailCalAccounts, listSharedMailCalAccounts } from '../mailCalApi'
 import type { CreateArrivalJobInput, JobArrivalInput } from '../mailCalTypes'
+import { getAvailableWebhooks } from '@/features/admin/webhooksApi'
 import { listSecrets } from '../secretsApi'
 
 const queryClient = useQueryClient()
@@ -51,10 +52,12 @@ const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents 
 const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
 const mailCalQuery = useQuery({ queryKey: keys.mailCal.mine(), queryFn: listMailCalAccounts, retry: false })
 const sharedMailCalQuery = useQuery({ queryKey: keys.mailCal.shared(), queryFn: listSharedMailCalAccounts, retry: false })
+const webhooksQuery = useQuery({ queryKey: keys.webhooks.available(), queryFn: getAvailableWebhooks, retry: false })
 const data = computed(() => jobsQuery.data.value)
 const agents = computed(() => agentsQuery.data.value ?? [])
 const savedSecrets = computed(() => secretsQuery.data.value?.secrets ?? [])
 const mailCalAccounts = computed(() => [...(mailCalQuery.data.value ?? []), ...(sharedMailCalQuery.data.value ?? [])])
+const availableWebhooks = computed(() => webhooksQuery.data.value ?? [])
 
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 
@@ -138,7 +141,7 @@ function openCreateArrival() {
 }
 
 function openEditArrival(job: Job) {
-  if (job.targetRoomId) return
+  if (job.targetRoomId && job.arrival?.source !== 'Webhook' && availableWebhooks.value.length === 0) return
   saveArrival.reset()
   arrivalDialogMode.value = 'edit'
   arrivalEditingJob.value = job
@@ -273,6 +276,7 @@ const error = computed(() => {
           :busy="busy"
           :has-saved-secrets="savedSecrets.length > 0"
           :has-mail-cal-accounts="mailCalAccounts.length > 0"
+          :has-webhooks="availableWebhooks.length > 0"
           @pause="doing(job.id, () => pauseJob(job.id))"
           @resume="doing(job.id, () => resumeJob(job.id))"
           @run="doing(job.id, () => runJobNow(job.id))"
@@ -361,6 +365,7 @@ const error = computed(() => {
       :job="arrivalEditingJob"
       :agents="agents"
       :accounts="mailCalAccounts"
+      :webhooks="availableWebhooks"
       :busy="saveArrival.isPending.value"
       :error="arrivalError"
       @update:open="(val) => { arrivalDialogOpen = val; if (!val) arrivalEditingJob = null }"

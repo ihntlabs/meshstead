@@ -520,7 +520,18 @@ public sealed partial class JobManageTool : ITool
             case "mail": source = JobArrivalSource.Mail; break;
             case "calendar": source = JobArrivalSource.Calendar; break;
             case "mail_and_calendar": source = JobArrivalSource.MailAndCalendar; break;
-            default: return (null, "\"arrival.source\" must be mail, calendar, or mail_and_calendar.");
+            case "webhook": source = JobArrivalSource.Webhook; break;
+            default: return (null, "\"arrival.source\" must be mail, calendar, mail_and_calendar, or webhook.");
+        }
+        if (source == JobArrivalSource.Webhook)
+        {
+            if (!Guid.TryParse(args.WebhookId?.Trim(), out var webhookId))
+                return (null, "\"arrival.webhook_id\" must be a valid webhook UUID.");
+            return (new JobArrivalTrigger(
+                source,
+                JobArrivalMode.OnArrival,
+                WebhookId: webhookId,
+                EventFilter: string.IsNullOrWhiteSpace(args.EventFilter) ? null : args.EventFilter.Trim()), null);
         }
         var mode = args.Mode?.Trim().ToLowerInvariant() switch
         {
@@ -689,7 +700,9 @@ public sealed partial class JobManageTool : ITool
         string? Subject,
         bool? UnreadOnly,
         int? LookaheadHours,
-        int? PollIntervalMinutes);
+        int? PollIntervalMinutes,
+        string? WebhookId = null,
+        string? EventFilter = null);
 
     /// <summary>The call's arguments, every one text or absent (a check, an object or absent); any other property is ignored.</summary>
     private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction,

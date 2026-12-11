@@ -13,10 +13,12 @@ public static class PasswordRateLimit
     public const string Policy = "password";
     public const string InvitePolicy = "invite";
     public const string ApiV1Policy = "api-v1";
+    public const string WebhookPolicy = "webhook";
 
     public const int PermitsPerMinute = 10;
     public const int InvitePermitsPerMinute = 120;
     public const int ApiV1PermitsPerMinute = 120;
+    public const int WebhookPermitsPerMinute = 60;
 
     /// <summary>The partition of every request whose connection has no remote address.</summary>
     private const string NoAddress = "no-address";
@@ -36,6 +38,12 @@ public static class PasswordRateLimit
                     ?? context.Connection.RemoteIpAddress?.ToString()
                     ?? NoAddress;
                 return FixedWindow(key, ApiV1PermitsPerMinute);
+            });
+            o.AddPolicy(WebhookPolicy, context =>
+            {
+                var slug = context.Request.RouteValues["slug"]?.ToString() ?? "none";
+                var ip = context.Connection.RemoteIpAddress?.ToString() ?? NoAddress;
+                return FixedWindow($"{slug}:{ip}", WebhookPermitsPerMinute);
             });
             o.OnRejected = (rejected, _) => new ValueTask(Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: SignInRules.TooManyTitle)
                 .ExecuteAsync(rejected.HttpContext));

@@ -616,7 +616,7 @@ internal static class CommandRun
         if (Initiators.JobOf(ctx.InitiatedBy) is { } jobId)
         {
             var job = await JobStore.OwnedAsync(session, jobId, ctx.Speaker.Value, ctx.Org.Value, ct);
-            return job is { AllowCodeShip: true } && (int?)job.Arrival?.Source != 3;
+            return job is { AllowCodeShip: true } && job.Arrival?.Source != JobArrivalSource.Webhook;
         }
         if (Initiators.BoardCardOf(ctx.InitiatedBy) is { } cardId)
         {

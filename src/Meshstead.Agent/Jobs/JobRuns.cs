@@ -218,6 +218,13 @@ public static class JobRuns
             return ([], [new RunCheck(job.Id, run.RunId, job.OrgId, JobChecks.OutputScope(job).ToString(), job.Instruction is null ? null : turn, job.Digest, [.. check.Fetch],
                 check.Script)]);
         if (job.Arrival is { } arrival && run.SeenDigest is null)
+        {
+            if (arrival.Source == JobArrivalSource.Webhook)
+            {
+                Close(job, JobOutcomes.NothingNew, ranAt: now, messageId: null, error: null, now,
+                    roomId: place.Id, threadId: chat?.Id, turnId: null, tokensUsed: 0, endedAt: now);
+                return ([MartenOps.Update(job)], []);
+            }
             return ([], [new RunArrivalCheck(
                 job.Id, run.RunId, job.OrgId, job.Owner, JobChecks.OutputScope(job).ToString(),
                 job.Instruction is null ? null : turn, job.Digest,
@@ -225,6 +232,7 @@ public static class JobRuns
                 arrival.FromFilter, arrival.SubjectFilter, arrival.UnreadOnly, arrival.LookaheadHours,
                 arrival.LastCheckedAt, arrival.LastCursor, arrival.SeenKeys is null ? null : [.. arrival.SeenKeys],
                 Agent: job.Agent, SharedRoom: job.TargetRoomId is not null)]);
+        }
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
         // Only a job whose check has run gets here with a check (one not yet run returned above): its trigger is gated, and its turn's
@@ -272,7 +280,9 @@ public static class JobRuns
             // time this run was due, so once the switch is off the missed run runs once, late (as after downtime; the claim then moves the
             // next run on as it always does). Nothing runs and the last run is unchanged meanwhile. Decided (default; Jeff can override).
             job.Run = null;
-            job.NextRunAt = job.NextRunAt is { } next && next < run.DueAt ? next : run.DueAt;
+            job.NextRunAt = job.Arrival?.Source == JobArrivalSource.Webhook
+                ? null
+                : job.NextRunAt is { } next && next < run.DueAt ? next : run.DueAt;
             return ([MartenOps.Update(job)], []);
         }
         if (WhyPause(job, owner, agent, room) is { } why)

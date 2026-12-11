@@ -80,7 +80,8 @@ public static class JobCard
             : a.Source == b.Source && a.Mode == b.Mode && a.AccountId == b.AccountId && a.Folder == b.Folder
               && a.FromFilter == b.FromFilter && a.SubjectFilter == b.SubjectFilter
               && a.UnreadOnly == b.UnreadOnly && a.LookaheadHours == b.LookaheadHours
-              && a.PollIntervalMinutes == b.PollIntervalMinutes;
+              && a.PollIntervalMinutes == b.PollIntervalMinutes
+              && a.WebhookId == b.WebhookId && a.EventFilter == b.EventFilter;
 
     /// <summary>A resume: the job as it will run again, from now.</summary>
     public static string Resume(Job job, IReadOnlyList<DateTimeOffset> next, long dailyTokens, string? targetRoomName = null) =>

@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
+import type { AvailableWebhookView } from '@/features/admin/webhooksApi'
 import type { Job } from '../jobsApi'
 import type {
   CreateArrivalJobInput,
@@ -21,6 +22,7 @@ const props = defineProps<{
   job: Job | null
   agents: { id: string; displayName: string }[]
   accounts: MailCalAccountView[]
+  webhooks?: AvailableWebhookView[]
   busy: boolean
   error: string | null
 }>()
@@ -44,6 +46,8 @@ const subjectFilter = shallowRef('')
 const unreadOnly = shallowRef(true)
 const lookaheadHours = shallowRef<number | string>(24)
 const pollIntervalMinutes = shallowRef<number | string>(5)
+const webhookId = shallowRef('')
+const eventFilter = shallowRef('')
 const validationError = shallowRef<string | null>(null)
 
 function syncFromProps() {
@@ -59,6 +63,8 @@ function syncFromProps() {
     unreadOnly.value = a?.unreadOnly ?? true
     lookaheadHours.value = a?.lookaheadHours ?? 24
     pollIntervalMinutes.value = a?.pollIntervalMinutes ?? 5
+    webhookId.value = a?.webhookId ?? props.webhooks?.[0]?.id ?? ''
+    eventFilter.value = a?.eventFilter ?? ''
     return
   }
 
@@ -75,6 +81,8 @@ function syncFromProps() {
   unreadOnly.value = true
   lookaheadHours.value = 24
   pollIntervalMinutes.value = 5
+  webhookId.value = props.webhooks?.[0]?.id ?? ''
+  eventFilter.value = ''
 }
 
 watch(
@@ -95,8 +103,10 @@ watch(
 )
 
 const displayError = computed(() => validationError.value ?? props.error)
+const isWebhook = computed(() => source.value === 'Webhook')
 const showsMail = computed(() => source.value === 'Mail' || source.value === 'MailAndCalendar')
 const showsCalendar = computed(() => source.value === 'Calendar' || source.value === 'MailAndCalendar')
+const availableWebhooks = computed(() => props.webhooks ?? [])
 const isSharedRoomEdit = computed(() => props.mode === 'edit' && Boolean(props.job?.targetRoomId))
 const activeAgent = computed(() => (props.mode === 'edit' ? props.job?.agent ?? '' : agent.value))
 const eligibleAccounts = computed(() =>
@@ -116,6 +126,14 @@ function clampInt(raw: number | string, min: number, max: number, fallback: numb
 }
 
 function buildArrivalInput(): JobArrivalInput {
+  if (isWebhook.value) {
+    return {
+      source: 'Webhook',
+      mode: 'OnArrival',
+      webhookId: webhookId.value || null,
+      eventFilter: eventFilter.value.trim() || null,
+    }
+  }
   return {
     source: source.value,
     mode: arrivalMode.value,
@@ -133,9 +151,14 @@ function onSubmit() {
   if (props.busy) return
   validationError.value = null
 
+  if (isWebhook.value && !webhookId.value) {
+    validationError.value = 'Select an inbound webhook.'
+    return
+  }
+
   if (props.mode === 'edit') {
     if (!props.job) return
-    if (isSharedRoomEdit.value && !accountId.value) {
+    if (!isWebhook.value && isSharedRoomEdit.value && !accountId.value) {
       validationError.value = 'Shared-room arrival jobs must select an organization or agent mail/calendar account.'
       return
     }
@@ -156,7 +179,7 @@ function onSubmit() {
   emit('create', {
     name: trimmedName,
     agent: agent.value.trim(),
-    cron: cron.value.trim() || null,
+    cron: isWebhook.value ? null : cron.value.trim() || null,
     instruction: instruction.value.trim() || null,
     arrival: buildArrivalInput(),
   })
@@ -186,13 +209,24 @@ function onSubmit() {
         </p>
 
         <p
-          v-if="eligibleAccounts.length === 0"
+          v-if="!isWebhook && eligibleAccounts.length === 0"
           data-arrival-no-accounts
           class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
         >
           No eligible mail or calendar accounts connected yet. Connect one in
           <RouterLink to="/settings/integrations?tab=mail-cal" class="font-medium text-foreground underline underline-offset-2">
             Integrations &amp; Credentials → Mail &amp; Calendar
+          </RouterLink>.
+        </p>
+
+        <p
+          v-if="isWebhook && availableWebhooks.length === 0"
+          data-arrival-no-webhooks
+          class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          No inbound webhooks configured yet. An admin can create one in
+          <RouterLink to="/settings/integrations?tab=webhooks" class="font-medium text-foreground underline underline-offset-2">
+            Integrations &amp; Credentials → Webhooks
           </RouterLink>.
         </p>
 
@@ -224,7 +258,7 @@ function onSubmit() {
             </div>
           </div>
 
-          <div class="flex flex-col gap-1.5">
+          <div v-if="!isWebhook" class="flex flex-col gap-1.5">
             <Label for="arrival-job-cron">Cron schedule (optional)</Label>
             <Input
               id="arrival-job-cron"
@@ -262,9 +296,10 @@ function onSubmit() {
               <option value="Mail">Mail</option>
               <option value="Calendar">Calendar</option>
               <option value="MailAndCalendar">Mail &amp; Calendar</option>
+              <option value="Webhook">Inbound Webhook</option>
             </select>
           </div>
-          <div class="flex flex-col gap-1.5">
+          <div v-if="!isWebhook" class="flex flex-col gap-1.5">
             <Label for="arrival-mode">Trigger mode</Label>
             <select
               id="arrival-mode"
@@ -279,6 +314,35 @@ function onSubmit() {
           </div>
         </div>
 
+        <div v-if="isWebhook" class="flex flex-col gap-3">
+          <div class="flex flex-col gap-1.5">
+            <Label for="arrival-webhook">Webhook</Label>
+            <select
+              id="arrival-webhook"
+              v-model="webhookId"
+              data-arrival-webhook
+              :disabled="busy"
+              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="">Select an inbound webhook…</option>
+              <option v-for="wh in availableWebhooks" :key="wh.id" :value="wh.id">
+                {{ wh.name }} ({{ wh.provider }})
+              </option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label for="arrival-event-filter">Event filter (optional, comma-separated)</Label>
+            <Input
+              id="arrival-event-filter"
+              v-model="eventFilter"
+              data-arrival-event-filter
+              placeholder="push, pull_request, issue.*"
+              :disabled="busy"
+            />
+          </div>
+        </div>
+
+        <template v-else>
         <div class="flex flex-col gap-1.5">
           <Label for="arrival-account">Account</Label>
           <select
@@ -367,6 +431,7 @@ function onSubmit() {
             />
           </div>
         </div>
+        </template>
 
         <DialogFooter class="pt-2">
           <Button type="button" variant="outline" :disabled="busy" @click="emit('update:open', false)">Cancel</Button>

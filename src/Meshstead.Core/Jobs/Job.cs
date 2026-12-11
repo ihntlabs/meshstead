@@ -15,6 +15,7 @@ public static class JobOutcomes
     public const string NothingNew = "nothing-new";
     public const string Failed = "failed";
     public const string OverBudget = "over-budget";
+    public const string SkippedBusy = "skipped-busy";
 }
 
 /// <summary>

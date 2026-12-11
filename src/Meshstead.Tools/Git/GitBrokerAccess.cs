@@ -68,7 +68,7 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
             {
                 await using var q = store.QuerySession();
                 var job = await JobStore.OwnedAsync(q, jobId, ctx.Speaker.Value, ctx.Org.Value, ct);
-                if (job is { AllowCodeShip: true } && (int?)job.Arrival?.Source != 3)
+                if (job is { AllowCodeShip: true } && job.Arrival?.Source != JobArrivalSource.Webhook)
                     return GitBrokerGuardrail.Unrestricted;
             }
             catch (Exception e) when (e is not OperationCanceledException)

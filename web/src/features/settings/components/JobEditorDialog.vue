@@ -45,7 +45,7 @@ const instruction = shallowRef('')
 const notify = shallowRef(true)
 const denyAndCarryOn = shallowRef(false)
 
-const preset = shallowRef<SchedulePreset>('daily')
+const preset = shallowRef<SchedulePreset | 'arrival-only'>('daily')
 const timeOfDay = shallowRef('08:00')
 const weekday = shallowRef('1')
 const intervalMinutes = shallowRef('15')
@@ -107,12 +107,14 @@ watch(
     } else if (detail.cron) {
       preset.value = 'custom'
       customCron.value = detail.cron
+    } else if (props.job?.arrival) {
+      preset.value = 'arrival-only'
     }
   },
 )
 
 const computedCron = computed<string | null>(() => {
-  if (preset.value === 'once') return null
+  if (preset.value === 'once' || preset.value === 'arrival-only') return null
   if (preset.value === 'custom') return customCron.value.trim() || null
   if (preset.value === 'interval') return `*/${intervalMinutes.value} * * * *`
 

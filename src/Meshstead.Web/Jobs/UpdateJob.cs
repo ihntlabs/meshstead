@@ -104,6 +104,11 @@ public static class UpdateJobEndpoint
 
         var now = clock.GetUtcNow();
         JobSchedule schedule;
+        if (job.Arrival?.Source == JobArrivalSource.Webhook
+            && (!string.IsNullOrWhiteSpace(input.Cron) || !string.IsNullOrWhiteSpace(input.Once)))
+        {
+            return (Refusals.BadRequest("Webhook arrival jobs cannot have a cron or one-time schedule."), null);
+        }
         if (job.Arrival is not null && string.IsNullOrWhiteSpace(input.Cron) && string.IsNullOrWhiteSpace(input.Once))
         {
             if (!TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _))

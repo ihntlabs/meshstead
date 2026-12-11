@@ -55,6 +55,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/usage', redirect: '/admin/agents?tab=usage', meta: { admin: true } },
       { path: '/admin/sandbox', redirect: '/settings/workspace?tab=sandbox', meta: { admin: true } },
       { path: '/admin/integrations', redirect: '/settings/integrations?tab=plugins', meta: { admin: true } },
+      { path: '/admin/webhooks', redirect: '/settings/integrations?tab=webhooks', meta: { admin: true } },
       { path: '/admin/network', redirect: '/settings/workspace?tab=network', meta: { admin: true } },
       { path: '/admin/approvals', redirect: '/settings/safety?tab=everyone', meta: { admin: true } },
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true, title: 'Sign in' } },

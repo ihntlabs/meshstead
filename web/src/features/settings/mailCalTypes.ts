@@ -69,8 +69,8 @@ export type MailCalNotifyAccepted = {
   url?: string
 }
 
-/** Which mail/calendar source(s) a job arrival trigger inspects (`JobArrivalSource`). */
-export type JobArrivalSource = 'Mail' | 'Calendar' | 'MailAndCalendar'
+/** Which source(s) a job arrival trigger inspects (`JobArrivalSource`). */
+export type JobArrivalSource = 'Mail' | 'Calendar' | 'MailAndCalendar' | 'Webhook'
 
 /** Whether an arrival-triggered job wakes only on new items or always builds fresh context (`JobArrivalMode`). */
 export type JobArrivalMode = 'OnArrival' | 'Always'
@@ -89,6 +89,9 @@ export type JobArrivalTrigger = {
   lastCheckedAt?: string | null
   lastCursor?: string | null
   seenKeys?: string[] | null
+  webhookId?: string | null
+  webhookName?: string | null
+  eventFilter?: string | null
 }
 
 /** Input payload for `PUT /api/jobs/{jobId}/arrival` and nested `arrival` in `POST /api/jobs/arrival`. */
@@ -102,6 +105,8 @@ export type JobArrivalInput = {
   unreadOnly?: boolean
   lookaheadHours?: number
   pollIntervalMinutes?: number
+  webhookId?: string | null
+  eventFilter?: string | null
 }
 
 /** Input payload for `POST /api/jobs/arrival`. */
@@ -111,4 +116,5 @@ export type CreateArrivalJobInput = {
   cron?: string | null
   instruction?: string | null
   arrival: JobArrivalInput
+  targetRoomId?: string | null
 }

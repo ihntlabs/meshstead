@@ -58,8 +58,16 @@ public class ReadPathTests
         new(typeof(MailCalAccount), typeof(MailCalAccountStore), StoreReads.AnyRead,
             "Mail and calendar accounts are read only through MailCalAccountStore, which applies org and owner scoping and opens secrets only for their bound record."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
-            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, McpOAuthTokenStore, MailCalAccountStore), each of which opens a blob only for its own bound record.",
-            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore), typeof(MailCalAccountStore)]),
+            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, McpOAuthTokenStore, MailCalAccountStore, InboundWebhookStore), each of which opens a blob only for its own bound record.",
+            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore), typeof(MailCalAccountStore), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore)]),
+        new(typeof(Meshstead.Webhooks.InboundWebhook), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
+            "Inbound webhooks are read only through InboundWebhookStore, which enforces org scoping and slug lookup."),
+        new(typeof(Meshstead.Webhooks.InboundWebhookStats), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
+            "Inbound webhook stats are read only through InboundWebhookStore, which enforces org scoping."),
+        new(typeof(Meshstead.Webhooks.WebhookDeliveryReceipt), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
+            "Webhook delivery receipts are read only through InboundWebhookStore for atomic replay protection and cleanup."),
+        new(typeof(Meshstead.Webhooks.WebhookPayloadDoc), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
+            "Webhook payload docs are read only through InboundWebhookStore, which enforces org scoping."),
         new(typeof(Meshstead.Mcp.McpOAuthToken), typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore), StoreReads.AnyRead,
             "Per-person MCP OAuth tokens are read only through McpOAuthTokenStore, which enforces org, person, and server scoping and opens sealed tokens only for their bound record."),
         new(typeof(SubagentRun), typeof(ThreadActivityReader), StoreReads.Queries,
@@ -94,7 +102,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

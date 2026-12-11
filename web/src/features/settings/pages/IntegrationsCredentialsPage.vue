@@ -7,6 +7,7 @@ import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
 
 const IntegrationsPage = defineAsyncComponent(() => import('@/features/admin/pages/IntegrationsPage.vue'))
 const OAuthAppsTab = defineAsyncComponent(() => import('@/features/admin/pages/OAuthAppsTab.vue'))
+const WebhooksTab = defineAsyncComponent(() => import('@/features/admin/pages/WebhooksTab.vue'))
 const ConnectionsPage = defineAsyncComponent(() => import('./ConnectionsPage.vue'))
 const MailCalPage = defineAsyncComponent(() => import('./MailCalPage.vue'))
 const SecretsPage = defineAsyncComponent(() => import('./SecretsPage.vue'))
@@ -23,6 +24,7 @@ const tabs = computed<PageTab[]>(() => {
   if (isAdmin.value) {
     base.push({ id: 'plugins', label: 'Plugins & MCP' })
     base.push({ id: 'oauth', label: 'OAuth apps' })
+    base.push({ id: 'webhooks', label: 'Webhooks' })
   }
   return base
 })
@@ -40,6 +42,7 @@ const activeTab = useQueryTab(tabs)
     <MailCalPage v-else-if="activeTab === 'mail-cal'" />
     <IntegrationsPage v-else-if="isAdmin && activeTab === 'plugins'" />
     <OAuthAppsTab v-else-if="isAdmin && activeTab === 'oauth'" />
+    <WebhooksTab v-else-if="isAdmin && activeTab === 'webhooks'" />
     <ConnectionsPage v-else />
   </AdminPage>
 </template>

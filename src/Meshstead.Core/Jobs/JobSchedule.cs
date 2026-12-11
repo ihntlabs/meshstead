@@ -11,12 +11,13 @@ public sealed record JobSchedule(string? Cron, DateTimeOffset? Once);
 /// </summary>
 public sealed record JobCheck(List<string> Fetch, string? Script);
 
-/// <summary>Which mail/calendar source(s) an arrival trigger inspects.</summary>
+/// <summary>Which source(s) an arrival trigger inspects.</summary>
 public enum JobArrivalSource
 {
     Mail = 0,
     Calendar = 1,
     MailAndCalendar = 2,
+    Webhook = 3,
 }
 
 /// <summary>
@@ -46,4 +47,6 @@ public sealed record JobArrivalTrigger(
     int PollIntervalMinutes = 5,
     DateTimeOffset? LastCheckedAt = null,
     string? LastCursor = null,
-    List<string>? SeenKeys = null);
+    List<string>? SeenKeys = null,
+    Guid? WebhookId = null,
+    string? EventFilter = null);
