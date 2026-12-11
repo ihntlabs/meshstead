@@ -374,6 +374,16 @@ export type SubagentStepSummary = {
   at: string
   calls: SubagentCallSummary[]
 }
+export type SubagentGitStatus = {
+  branch: string
+  baseBranch: string
+  worktreePath: string
+  commitsAhead: number
+  dirtyFiles: number
+  prUrl?: string | null
+  prNumber?: number | null
+  updatedAt: string
+}
 export type SubagentRunActivity = {
   id: string
   parentTurnId: string
@@ -404,6 +414,7 @@ export type SubagentRunActivity = {
   nextRetryAt?: string | null
   retryReason?: string | null
   steps: SubagentStepSummary[]
+  git?: SubagentGitStatus | null
 }
 
 export type BackgroundProcessStatus = 'watching' | 'completed' | 'cancelled'

@@ -113,7 +113,8 @@ public sealed partial class ProcessTool : ITool
             sshAgentLease = resolved.SshAgentLease;
         }
         var sshConfig = await CommandRun.BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
-        var effectiveCommand = CommandRun.WrapWithSshKeys(ask.Command!, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
+        var scopedCommand = CommandRun.ApplyWorkspaceSubdir(ask.Command!, ctx);
+        var effectiveCommand = CommandRun.WrapWithSshKeys(scopedCommand, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
 
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         StartProcessResult? started = null;

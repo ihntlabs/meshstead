@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, Ban, Bot, CheckCircle2, ChevronRight, Clock, PauseCircle, Play } from '@lucide/vue'
+import { AlertCircle, Ban, Bot, CheckCircle2, ChevronRight, Clock, ExternalLink, GitBranch, PauseCircle, Play } from '@lucide/vue'
 import { useIntervalFn, useTimestamp } from '@vueuse/core'
 import { computed, shallowRef, watch } from 'vue'
 import { clockTime } from '@/shared/lib/time'
@@ -94,6 +94,7 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
 <template>
   <article
     data-subagent-card
+    :data-subagent-run-id="run.id"
     :data-subagent-status="run.status"
     class="rounded-2xl border border-border bg-card text-card-foreground shadow-soft"
   >
@@ -191,6 +192,45 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
         <span>Delegated by <strong class="font-medium text-foreground">{{ run.parentAgentName }}</strong></span>
         <span class="tabular-nums">Depth {{ run.depth }}/{{ run.maxDepth }}</span>
         <span v-if="totalTokens > 0" class="tabular-nums">{{ totalTokens.toLocaleString() }} tokens</span>
+      </div>
+
+      <div
+        v-if="run.git"
+        data-subagent-git
+        class="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-2.5 py-2"
+      >
+        <span class="inline-flex items-center gap-1 font-mono text-[0.7rem] font-medium text-foreground">
+          <GitBranch class="size-3.5 text-muted-foreground" aria-hidden="true" />
+          {{ run.git.branch }}
+        </span>
+        <span v-if="run.git.baseBranch" class="text-muted-foreground">
+          from <code class="font-mono text-[0.7rem]">{{ run.git.baseBranch }}</code>
+        </span>
+        <span
+          v-if="run.git.commitsAhead > 0"
+          class="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[0.6875rem] text-primary tabular-nums"
+        >
+          +{{ run.git.commitsAhead }} ahead
+        </span>
+        <span
+          v-if="run.git.dirtyFiles > 0"
+          class="rounded bg-status-warning/10 px-1.5 py-0.5 text-[0.6875rem] text-status-warning tabular-nums"
+        >
+          {{ run.git.dirtyFiles }} dirty
+        </span>
+        <a
+          v-if="run.git.prUrl && run.git.prUrl.startsWith('https://')"
+          :href="run.git.prUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 rounded bg-status-success/10 px-1.5 py-0.5 text-[0.6875rem] font-medium text-status-success hover:bg-status-success/20"
+        >
+          <span>{{ run.git.prNumber ? `PR #${run.git.prNumber}` : 'PR' }}</span>
+          <ExternalLink class="size-3" aria-hidden="true" />
+        </a>
+        <span class="w-full truncate font-mono text-[0.6875rem] text-muted-foreground" :title="run.git.worktreePath">
+          {{ run.git.worktreePath }}
+        </span>
       </div>
 
       <div v-if="run.allowedTools.length" class="flex flex-wrap items-center gap-1">

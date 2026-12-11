@@ -114,4 +114,35 @@ describe('SubagentRunCard', () => {
 
     expect(wrapper.find('[data-subagent-retrying]').exists()).toBe(false)
   })
+
+  it('displays git branch, worktree path, and PR link when expanded', async () => {
+    const wrapper = mount(SubagentRunCard, {
+      props: {
+        run: sampleRun({
+          status: 'Completed',
+          git: {
+            branch: 'meshstead/fix-auth',
+            baseBranch: 'main',
+            worktreePath: '.meshstead/worktrees/run1',
+            commitsAhead: 3,
+            dirtyFiles: 1,
+            prUrl: 'https://github.com/org/repo/pull/88',
+            prNumber: 88,
+            updatedAt: '2026-12-11T08:00:00Z',
+          },
+        }),
+      },
+    })
+    mounted.push(wrapper)
+
+    await wrapper.find('[data-subagent-toggle]').trigger('click')
+    const gitBox = wrapper.find('[data-subagent-git]')
+    expect(gitBox.exists()).toBe(true)
+    expect(gitBox.text()).toContain('meshstead/fix-auth')
+    expect(gitBox.text()).toContain('main')
+    expect(gitBox.text()).toContain('+3 ahead')
+    expect(gitBox.text()).toContain('1 dirty')
+    expect(gitBox.text()).toContain('PR #88')
+    expect(gitBox.text()).toContain('.meshstead/worktrees/run1')
+  })
 })

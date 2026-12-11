@@ -31,6 +31,7 @@ import RememberedLines from './RememberedLines.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
+import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
@@ -88,6 +89,11 @@ const voiceCall = useVoiceConversation({
 })
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
+
+function scrollToSubagentRun(runId: string) {
+  const el = scroller.value?.querySelector<HTMLElement>(`[data-subagent-run-id="${CSS.escape(runId)}"]`)
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
 const {
   draft,
   activeDraftKey,
@@ -514,6 +520,7 @@ watch(
 <template>
   <div class="relative flex min-h-0 flex-1 flex-col">
     <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+      <SubagentWorktreeHud :runs="chat.subagentRuns" @focus-run="scrollToSubagentRun" />
       <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
       <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-3 py-6 sm:px-8 sm:py-8">
         <div v-if="chat.loadingThread" class="flex flex-col gap-6" aria-busy="true" aria-label="Loading the conversation">

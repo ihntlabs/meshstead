@@ -23,7 +23,9 @@ public class ToolContractTests
         var amanda = new PersonId(Guid.NewGuid());
         var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()), jeff,
             new HashSet<PersonId> { jeff, amanda }, new AgentId("jules"), null,
-            [new Initiator(InitiatorKind.Person, jeff.ToString())], new TurnId(Guid.NewGuid()));
+            [new Initiator(InitiatorKind.Person, jeff.ToString())], new TurnId(Guid.NewGuid()),
+            WorkspaceKeyOverride: "room-1",
+            WorkspaceSubdir: ".meshstead/worktrees/0123456789abcdef0123456789abcdef");
 
         var wire = TurnContextWire.From(ctx);
         var back = wire.ToContext();
@@ -38,6 +40,21 @@ public class ToolContractTests
         back.ActingAgent.ShouldBeNull();
         back.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, jeff.ToString())]);
         back.Turn.ShouldBe(ctx.Turn);
+        back.WorkspaceKeyOverride.ShouldBe("room-1");
+        back.WorkspaceSubdir.ShouldBe(".meshstead/worktrees/0123456789abcdef0123456789abcdef");
+
+        // Wire JSON serialization round-trip (and older wire without WorkspaceSubdir reads as null)
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var msg = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"), wire,
+            new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.Zero));
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(msg)));
+        json.ShouldContain("\"WorkspaceSubdir\"", Case.Insensitive);
+        var roundTripped = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+        roundTripped.Context.ToContext().WorkspaceSubdir.ShouldBe(".meshstead/worktrees/0123456789abcdef0123456789abcdef");
+
+        var older = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "WorkspaceSubdir")) })
+            .ShouldBeOfType<ExecuteTool>();
+        older.Context.ToContext().WorkspaceSubdir.ShouldBeNull();
     }
 
     [Fact]

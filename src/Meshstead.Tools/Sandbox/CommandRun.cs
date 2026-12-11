@@ -337,7 +337,8 @@ internal static class CommandRun
             sshAgentLease = resolved.SshAgentLease;
         }
         var sshConfig = await BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
-        var effectiveCommand = WrapWithSshKeys(command, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
+        var scopedCommand = ApplyWorkspaceSubdir(command, ctx);
+        var effectiveCommand = WrapWithSshKeys(scopedCommand, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
 
         var sandbox = services.GetRequiredService<ISandboxClient>();
         var windows = services.GetRequiredService<EgressWindows>();
@@ -403,6 +404,29 @@ internal static class CommandRun
                 scrubbed = scrubbed.Replace(raw, "[redacted]", StringComparison.Ordinal);
         }
         return scrubbed;
+    }
+
+    /// <summary>
+    /// Prepends a <c>cd -- '&lt;posix-quoted-path&gt;' || exit 97\n</c> preamble when <see cref="TurnContext.WorkspaceSubdir"/>
+    /// is set, so commands, interpreters, and background processes start in the subagent's worktree directory.
+    /// <para>
+    /// <strong>Security note:</strong> <see cref="TurnContext.WorkspaceSubdir"/> is workspace organization, not a security
+    /// isolation wall — shell commands run in the same sandbox workspace and can <c>cd ..</c> to the parent workspace.
+    /// </para>
+    /// </summary>
+    public static string ApplyWorkspaceSubdir(string command, TurnContext ctx)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.WorkspaceSubdir))
+            return command;
+
+        if (!SandboxPath.TryNormalize(ctx.WorkspaceSubdir, out var cleanSubdir, out var error))
+            throw new ArgumentException(error, nameof(ctx));
+
+        if (cleanSubdir == ".")
+            return command;
+
+        var quoted = cleanSubdir.Replace("'", "'\\''", StringComparison.Ordinal);
+        return $"cd -- '{quoted}' || exit 97\n{command}";
     }
 
     /// <summary>

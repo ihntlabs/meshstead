@@ -72,7 +72,7 @@ public sealed class ShareFileTool : ITool
         SandboxExport? export;
         try
         {
-            export = await services.GetRequiredService<ISandboxClient>().ExportAsync(workspace.Key, path, max, ct);
+            export = await services.GetRequiredService<ISandboxClient>().ExportAsync(workspace.Key, Workspaces.ResolvePath(ctx, path), max, ct);
         }
         catch (SandboxUnavailableException e) when (e.Message.EndsWith(ExportProblems.TooLarge, StringComparison.Ordinal))
         {

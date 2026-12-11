@@ -32,7 +32,9 @@ public sealed class DelegateTaskTool : ITool
             "tools": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 64, "description": "Optional subset of tool names to grant the subagent (still intersected with your toolset)." },
             "max_steps": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Optional step budget for the subagent." },
             "context": { "type": "string", "maxLength": 16000, "description": "Optional focused context snippet (parent chat history is not inherited)." },
-            "share_workspace": { "type": "boolean", "description": "When true (default on Kanban card turns), the subagent runs inside your workspace so it can inspect files, build, and test running servers directly. Set false for an isolated workspace." },
+            "share_workspace": { "type": "boolean", "description": "When true (default on Kanban card turns or when worktree/branch is set), the subagent runs inside your workspace so it can inspect files, build, and test running servers directly. Set false for an isolated workspace." },
+            "worktree": { "type": "boolean", "description": "When true, provisions an isolated Git worktree (.meshstead/worktrees/<runId>) on a new branch inside the shared workspace." },
+            "branch": { "type": "string", "maxLength": 120, "description": "Optional Git branch name for the worktree (sanitized under meshstead/). Implies worktree: true." },
             "resume_run_id": { "type": "string", "description": "Optional subagent run id to resume from its last durable checkpoint instead of starting a new run." },
             "additional_steps": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Optional extra step budget to add when resuming a paused or failed subagent run." }
           }
@@ -119,9 +121,10 @@ public sealed class DelegateTaskTool : ITool
                 visibility);
         }
 
+        var runId = Guid.NewGuid();
         var run = new SubagentRun
         {
-            Id = Guid.NewGuid(),
+            Id = runId,
             OrgId = ctx.Org.Value,
             RoomId = ctx.Room.Value,
             ParentThreadId = ctx.Thread.Value,
@@ -145,6 +148,14 @@ public sealed class DelegateTaskTool : ITool
             SiblingIndex = plan.SiblingIndex,
             Status = SubagentStatus.Queued,
             CreatedAt = now,
+            Git = plan.UseWorktree
+                ? new SubagentGitStatus
+                {
+                    Branch = SubagentWorktreeManager.SanitizeBranchName(plan.Branch, runId),
+                    WorktreePath = SubagentWorktreeManager.WorktreeRelativePath(runId),
+                    UpdatedAt = now,
+                }
+                : null,
         };
 
         // When spawned from inside an already-running subagent step, persist only as Queued here and let
@@ -198,6 +209,8 @@ public sealed class DelegateTaskTool : ITool
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture,
             $"Spawned subagent task {run.Id} (agent: {run.TargetAgentId}, depth: {run.Depth}/{run.MaxDepth}, step budget: {run.MaxSteps}). ");
+        if (run.Git is { } git)
+            sb.Append(CultureInfo.InvariantCulture, $"Git worktree branch: {git.Branch} ({git.WorktreePath}). ");
         sb.Append(run.AllowedTools.Count > 0
             ? $"Allowed tools ({run.AllowedTools.Count}): {string.Join(", ", run.AllowedTools)}."
             : "Allowed tools: none (answer-only).");
@@ -219,7 +232,9 @@ public sealed class DelegateTaskTool : ITool
         int SiblingIndex,
         TimeSpan StaggerDelay,
         SubagentRun? ResumeRun = null,
-        int AdditionalSteps = 0);
+        int AdditionalSteps = 0,
+        bool UseWorktree = false,
+        string? Branch = null);
 
     private static async Task<(DelegationPlan? Plan, string? Error)> PrepareAsync(
         ToolCall call,
@@ -358,7 +373,11 @@ public sealed class DelegateTaskTool : ITool
             settings.MaxDepth,
             IsNewPluginAllowed);
 
-        var shareWorkspace = args.ShareWorkspace ?? (Initiators.BoardCardOf(ctx.InitiatedBy) is not null);
+        var useWorktree = args.Worktree == true || !string.IsNullOrWhiteSpace(args.Branch);
+        if (useWorktree && args.ShareWorkspace == false)
+            return (null, "\"worktree\" and \"branch\" require \"share_workspace\" to be true.");
+
+        var shareWorkspace = args.ShareWorkspace ?? (useWorktree || Initiators.BoardCardOf(ctx.InitiatedBy) is not null);
         var sharedWorkspaceKey = shareWorkspace ? Workspaces.For(ctx).Key : null;
         var sharedPrefixGroupId = SubagentDelegationPolicy.ComputeSharedPrefixGroupId(
             ctx.Turn.Value,
@@ -395,7 +414,9 @@ public sealed class DelegateTaskTool : ITool
             sharedWorkspaceKey,
             sharedPrefixGroupId,
             siblingIndex,
-            staggerDelay), null);
+            staggerDelay,
+            UseWorktree: useWorktree,
+            Branch: args.Branch), null);
     }
 
     private static async Task<int> ResolveSiblingIndexAsync(
@@ -483,7 +504,9 @@ public sealed class DelegateTaskTool : ITool
         string? Context,
         bool? ShareWorkspace,
         Guid? ResumeRunId = null,
-        int? AdditionalSteps = null);
+        int? AdditionalSteps = null,
+        bool? Worktree = null,
+        string? Branch = null);
 
     private static bool TryParseArgs(string json, out Args args, out string error)
     {
@@ -621,7 +644,35 @@ public sealed class DelegateTaskTool : ITool
             shareWorkspace = swEl.GetBoolean();
         }
 
-        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace, resumeRunId, additionalSteps);
+        bool? worktree = null;
+        if (root.TryGetProperty("worktree", out var wtEl) && wtEl.ValueKind != JsonValueKind.Null)
+        {
+            if (wtEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error = "\"worktree\" must be true or false.";
+                return false;
+            }
+            worktree = wtEl.GetBoolean();
+        }
+
+        string? branch = null;
+        if (root.TryGetProperty("branch", out var brEl) && brEl.ValueKind != JsonValueKind.Null)
+        {
+            if (brEl.ValueKind != JsonValueKind.String)
+            {
+                error = "\"branch\" must be text.";
+                return false;
+            }
+            var b = brEl.GetString()!.Trim();
+            if (b.Length > 120)
+            {
+                error = "\"branch\" can be at most 120 characters.";
+                return false;
+            }
+            if (b.Length > 0) branch = b;
+        }
+
+        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace, resumeRunId, additionalSteps, worktree, branch);
         return true;
     }
 }

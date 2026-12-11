@@ -7,6 +7,10 @@ public readonly record struct Initiator(InitiatorKind Kind, string Id);
 /// <summary>
 /// Immutable context for one agent turn, built from the authenticated envelope. Passed explicitly
 /// to everything a turn touches; never stored in ambient state.
+/// <para>
+/// <see cref="WorkspaceSubdir"/> is workspace organization (e.g. <c>.meshstead/worktrees/&lt;runId&gt;</c> for a Git
+/// worktree subagent), not a security isolation wall: shell commands run in the same sandbox workspace and can <c>cd ..</c>.
+/// </para>
 /// </summary>
 public sealed record TurnContext(
     OrgId Org,
@@ -18,4 +22,5 @@ public sealed record TurnContext(
     AgentId? ActingAgent,
     IReadOnlyList<Initiator> InitiatedBy,
     TurnId Turn,
-    string? WorkspaceKeyOverride = null);
+    string? WorkspaceKeyOverride = null,
+    string? WorkspaceSubdir = null);

@@ -259,6 +259,8 @@ public static class ToolsServices
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
         services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();
+        services.TryAddSingleton<ISubagentWorktreeManager, SubagentWorktreeManager>();
+        services.TryAddSingleton<SubagentWorktreeManager>();
         services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
         services.AddSingleton<ITool, DelegateTaskTool>();
 

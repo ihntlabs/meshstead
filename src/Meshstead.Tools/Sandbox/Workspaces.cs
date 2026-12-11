@@ -59,6 +59,38 @@ public static class Workspaces
         return null;
     }
 
+    /// <summary>
+    /// Resolves <paramref name="normalizedRelativePath"/> inside <see cref="TurnContext.WorkspaceSubdir"/> when set,
+    /// strictly normalizing both via <see cref="SandboxPath.TryNormalize"/> to reject <c>..</c>, absolute paths, or escapes.
+    /// <para>
+    /// <strong>Security note:</strong> <see cref="TurnContext.WorkspaceSubdir"/> is workspace organization (e.g. a subagent's
+    /// Git worktree), not a security isolation wall — shell commands run in the same sandbox workspace and can <c>cd ..</c>.
+    /// </para>
+    /// </summary>
+    public static string ResolvePath(TurnContext ctx, string normalizedRelativePath)
+    {
+        if (!SandboxPath.TryNormalize(normalizedRelativePath, out var cleanPath, out var pathError))
+            throw new ArgumentException(pathError, nameof(normalizedRelativePath));
+
+        if (string.IsNullOrWhiteSpace(ctx.WorkspaceSubdir))
+            return cleanPath;
+
+        if (!SandboxPath.TryNormalize(ctx.WorkspaceSubdir, out var cleanSubdir, out var subdirError))
+            throw new ArgumentException(subdirError, nameof(ctx));
+
+        if (cleanSubdir == ".")
+            return cleanPath;
+
+        if (cleanPath == ".")
+            return cleanSubdir;
+
+        var combined = $"{cleanSubdir}/{cleanPath}";
+        if (combined.Length > SandboxPath.MaxLength)
+            throw new ArgumentException(SandboxPath.TooLong, nameof(normalizedRelativePath));
+
+        return combined;
+    }
+
     /// <summary>The workspace of a private room: its one person's with its one agent, or null when the room has neither.</summary>
     public static Workspace? TryOfPrivateRoom(IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>
         people.Count == 1 && agents.Count == 1

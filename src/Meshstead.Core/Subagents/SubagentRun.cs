@@ -1,4 +1,5 @@
 using Meshstead.Agents;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Subagents;
@@ -114,6 +115,34 @@ public sealed class SubagentRun
     public string? RetryReason { get; set; }
     public DateTimeOffset? ActiveWindowStartedAt { get; set; }
     public TimeSpan ActiveElapsed { get; set; }
+    public SubagentGitStatus? Git { get; set; }
 
     public bool CanResume => Status is SubagentStatus.Paused or SubagentStatus.Failed;
+}
+
+/// <summary>
+/// Git worktree metadata and live branch/PR status for a <see cref="SubagentRun"/> running in an isolated worktree.
+/// </summary>
+public sealed class SubagentGitStatus
+{
+    public string Branch { get; set; } = "";
+    public string BaseBranch { get; set; } = "";
+    public string WorktreePath { get; set; } = "";
+    public int CommitsAhead { get; set; }
+    public int DirtyFiles { get; set; }
+    public string? PrUrl { get; set; }
+    public int? PrNumber { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// Manages per-run Git worktrees (<c>.meshstead/worktrees/&lt;runId&gt;</c>) for isolated subagent runs.
+/// </summary>
+public interface ISubagentWorktreeManager
+{
+    public const int ProbeIntervalSteps = 3;
+
+    Task<(bool Ok, string? Error)> EnsureWorktreeAsync(TurnContext ctx, SubagentRun run, CancellationToken ct);
+    Task ProbeStatusAsync(TurnContext ctx, SubagentRun run, IReadOnlySet<PersonId>? audience, OrgSnapshot? orgSnapshot, CancellationToken ct);
+    Task CleanupIfCleanAsync(TurnContext ctx, SubagentRun run, CancellationToken ct);
 }
