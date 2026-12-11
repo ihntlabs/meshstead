@@ -2,6 +2,8 @@
 
 Meshstead is a showcase of idiomatic **Wolverine 6.64 / Marten 9.59 (.NET 10)** and **Vue 3.5 / Vite 8 / Pinia 4 / TanStack Query / VueUse 15**. Keep all changes aligned with these non-negotiables and verify with the architecture/idiom guards before committing.
 
+Before modifying an unfamiliar subsystem, read [docs/codebase-map.md](docs/codebase-map.md) for the project map and cross-cutting coupling traps ("touch X → check Y").
+
 ## 1. Critter Stack (Wolverine & Marten) Non-Negotiables
 
 - **A-Frame handlers & endpoints:** Structure endpoints and handlers as `LoadAsync` -> `Validate` (returning `ProblemDetails` / `WolverineContinue.NoProblems`) -> synchronous `Handle` / endpoint method. Keep classes single-endpoint unless every method consumes the class-level `LoadAsync`/`Validate`/`Before` outputs.
@@ -37,7 +39,8 @@ Meshstead is a showcase of idiomatic **Wolverine 6.64 / Marten 9.59 (.NET 10)** 
 
 ## 5. Verification Quick Reference
 
-- **Backend tests:**
+- **Full local CI parity (required before opening/merging a PR):** `./scripts/check-ci.sh` (supports `--backend`, `--frontend`, `--no-restore`). Never merge on filtered-only `Meshstead.Core.Tests` / `Meshstead.Sandbox.Tests` runs, and wait for green GitHub Actions CI before merging to `dev`.
+- **Backend tests (individual commands):**
   - Core: `dotnet test --project tests/Meshstead.Core.Tests`
   - Sandbox: `dotnet test --project tests/Meshstead.Sandbox.Tests`
   - DB-less architecture & idiom guards: `dotnet test --project tests/Meshstead.Web.Tests -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests"`
