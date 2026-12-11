@@ -59,6 +59,7 @@ public static class ResumeSubagentRunHandler
         run.ResumeCount++;
         if (cmd.AdditionalSteps > 0)
             run.MaxSteps = Math.Min(SubagentSettings.MaxAllowedStepBudget, run.MaxSteps + cmd.AdditionalSteps);
+        run.ActiveElapsed = TimeSpan.Zero;
         run.ActiveWindowStartedAt = now;
         run.LeaseId = newLeaseId;
         run.LeaseExpiresAt = newLeaseExpiresAt;

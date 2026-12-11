@@ -71,30 +71,40 @@ public sealed class DelegateTaskTool : ITool
             {
                 existing.ParentSubagentRunId = plan.ParentSubagentRunId;
                 existing.ParentSubagentCallId = call.CallId;
-            }
+                if (plan.AdditionalSteps > 0)
+                    existing.MaxSteps = Math.Min(SubagentSettings.MaxAllowedStepBudget, existing.MaxSteps + plan.AdditionalSteps);
 
-            var resumeCmd = new ResumeSubagentRun(existing.Id, plan.AdditionalSteps);
-            var committed = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-                {
-                    await using var session = store.LightweightSession();
-                    outbox.Enroll(session);
-                    session.Store(existing);
-                    await outbox.PublishAsync(resumeCmd);
-                    await session.SaveChangesAsync(ct);
-                    committed = true;
-                }
-            }
-            if (!committed)
-            {
+                // Persist only here and let RunSubagentStepHandler.CommitStepAsync publish ResumeSubagentRun
+                // atomically alongside WaitingOnChild + PendingChildRunIds so the child cannot finish first.
                 await using var session = store.LightweightSession();
                 session.Store(existing);
                 await session.SaveChangesAsync(ct);
-                var bus = services.GetRequiredService<IMessageBus>();
-                await bus.PublishAsync(resumeCmd);
+            }
+            else
+            {
+                var resumeCmd = new ResumeSubagentRun(existing.Id, plan.AdditionalSteps);
+                var committed = false;
+                if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+                {
+                    await using var outboxScope = scopeFactory.CreateAsyncScope();
+                    if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+                    {
+                        await using var session = store.LightweightSession();
+                        outbox.Enroll(session);
+                        session.Store(existing);
+                        await outbox.PublishAsync(resumeCmd);
+                        await session.SaveChangesAsync(ct);
+                        committed = true;
+                    }
+                }
+                if (!committed)
+                {
+                    await using var session = store.LightweightSession();
+                    session.Store(existing);
+                    await session.SaveChangesAsync(ct);
+                    var bus = services.GetRequiredService<IMessageBus>();
+                    await bus.PublishAsync(resumeCmd);
+                }
             }
 
             if (services.GetService<ToolCallScope>() is { } resumeCallScope)

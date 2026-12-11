@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AlertCircle, Ban, Bot, CheckCircle2, ChevronRight, Clock, PauseCircle, Play } from '@lucide/vue'
-import { useTimestamp } from '@vueuse/core'
-import { computed, shallowRef } from 'vue'
+import { useIntervalFn, useTimestamp } from '@vueuse/core'
+import { computed, shallowRef, watch } from 'vue'
 import { clockTime } from '@/shared/lib/time'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -21,10 +21,19 @@ const emit = defineEmits<{
 const expanded = shallowRef(false)
 const resuming = shallowRef(false)
 const resumeError = shallowRef<string | null>(null)
-const now = useTimestamp()
+const { timestamp: now, pause, resume } = useTimestamp({
+  controls: true,
+  scheduler: (cb) => useIntervalFn(cb, 1000),
+})
 
 const isActive = computed(
   () => props.run.status === 'Queued' || props.run.status === 'Running' || props.run.status === 'WaitingOnChild',
+)
+
+watch(
+  () => isActive.value && Boolean(props.run.nextRetryAt),
+  (active) => (active ? resume() : pause()),
+  { immediate: true },
 )
 
 const isRetrying = computed(() => {
@@ -149,7 +158,13 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
     >
       <span v-if="resumeError" class="text-destructive">{{ resumeError }}</span>
       <span v-else class="text-muted-foreground">
-        {{ run.hasPendingCheckpoint ? 'Checkpoint saved — ready to resume.' : 'Paused — ready to resume.' }}
+        {{
+          run.hasPendingCheckpoint
+            ? 'Checkpoint saved — ready to resume.'
+            : run.status === 'Failed'
+              ? 'Failed — ready to resume.'
+              : 'Paused — ready to resume.'
+        }}
       </span>
       <Button
         type="button"

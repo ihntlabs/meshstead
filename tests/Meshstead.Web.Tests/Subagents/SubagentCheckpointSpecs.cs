@@ -210,4 +210,58 @@ public class SubagentCheckpointSpecs(MeshsteadFixture f) : IAsyncLifetime
         view.RetryReason.ShouldBe("Rate limited");
         view.LastCheckpointAt.ShouldNotBeNull();
     }
+
+    [Fact]
+    public async Task timed_out_failed_run_completes_after_manual_resume()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var runId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(new SubagentRun
+            {
+                Id = runId,
+                OrgId = orgId,
+                RoomId = fam.G,
+                ParentThreadId = fam.GThread,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                SpeakerId = fam.Jeff,
+                Audience = [fam.Jeff, fam.Amanda],
+                TargetAgentId = "jules",
+                MaxSteps = 5,
+                Step = 1,
+                TaskPrompt = "Timed out task.",
+                Status = SubagentStatus.Failed,
+                FailureReason = "Subagent timed out after 600s.",
+                StartedAt = now.AddMinutes(-20),
+                ActiveElapsed = TimeSpan.FromMinutes(15), // Exceeds SubagentSettings.Timeout (10m)
+                CompletedAt = now.AddMinutes(-5),
+                CompletionInjected = true,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        f.Model.ChooseStep = (_, _) => new FakeStep(Text: "Completed after timeout resume.");
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Post.Url($"/api/threads/{fam.GThread}/subagents/{runId}/resume");
+                s.StatusCodeShouldBe(202);
+            });
+        }));
+
+        await using var q = f.Query();
+        var finished = await q.LoadAsync<SubagentRun>(runId);
+        finished.ShouldNotBeNull();
+        finished.Status.ShouldBe(SubagentStatus.Completed);
+        finished.ResumeCount.ShouldBe(1);
+        finished.CompletionInjected.ShouldBeTrue();
+    }
 }

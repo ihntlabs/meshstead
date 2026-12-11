@@ -168,7 +168,8 @@ public static class RunSubagentStepHandler
             var hasNextProvider = pick.Entry + 1 < targetAgent.Chain.Count;
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
-            var prunedOutputs = await PruneAndArchiveStepsAsync(run, currentAudience, orgSnapshot, compactionSettings, artifacts, clock, logger, ct);
+            var prunedOutputs = await PruneAndArchiveStepsAsync(
+                run, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
             var prompt = BuildCleanPrompt(run, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
 
             IChatClient client;
@@ -507,14 +508,19 @@ public static class RunSubagentStepHandler
             AccumulateActiveElapsed(run, now);
             session.Store(run);
             var childRuns = await session.LoadManyAsync<SubagentRun>(ct, spawnedChildren);
-            var staggerById = childRuns.ToDictionary(
-                c => c.Id,
-                c => SubagentDelegationPolicy.ComputeStaggerDelay(c.SiblingIndex, subagentSettings));
+            var childById = childRuns.ToDictionary(c => c.Id);
             if (outbox is not null)
             {
                 foreach (var childId in spawnedChildren)
                 {
-                    var delay = staggerById.GetValueOrDefault(childId);
+                    if (childById.TryGetValue(childId, out var child) && child.CanResume)
+                    {
+                        await outbox.PublishAsync(new ResumeSubagentRun(childId));
+                        continue;
+                    }
+                    var delay = child is not null
+                        ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
+                        : TimeSpan.Zero;
                     if (delay > TimeSpan.Zero)
                         await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
                     else
@@ -529,7 +535,14 @@ public static class RunSubagentStepHandler
                 {
                     foreach (var childId in spawnedChildren)
                     {
-                        var delay = staggerById.GetValueOrDefault(childId);
+                        if (childById.TryGetValue(childId, out var child) && child.CanResume)
+                        {
+                            await bus.PublishAsync(new ResumeSubagentRun(childId));
+                            continue;
+                        }
+                        var delay = child is not null
+                            ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
+                            : TimeSpan.Zero;
                         if (delay > TimeSpan.Zero)
                             await bus.ScheduleAsync(new StartSubagentRun(childId), delay);
                         else
