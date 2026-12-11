@@ -554,6 +554,153 @@ public class AnthropicChatClientTests
         RetryAfterParser.Parse("15", now).ShouldBe(TimeSpan.FromSeconds(15));
     }
 
+    [Fact]
+    public async Task Explicit_breakpoint_applies_on_step1_merged_user_message_for_shared_context()
+    {
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, MinimalOkResponse));
+        var client = new AnthropicChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        var userMsg = new ChatMessage(ChatRole.User,
+        [
+            new TextContent("## Provided context\nShared repo summary")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [PromptCacheHints.ExplicitBreakpointProperty] = true,
+                },
+            },
+            new TextContent("## Delegated task\nInspect file A"),
+        ]);
+
+        var options = new ChatOptions
+        {
+            Instructions = "Subagent system prompt",
+            Tools = [Tool("read_file")],
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [PromptCacheHints.TtlProperty] = "5m",
+            },
+        };
+
+        await client.GetResponseAsync([userMsg], options);
+        var req = fake.Requests.ShouldHaveSingleItem();
+        var root = req.Body.RootElement;
+        CountCacheBreakpoints(root).ShouldBe(4);
+
+        var content = root.GetProperty("messages")[0].GetProperty("content");
+        content.GetArrayLength().ShouldBe(2);
+        HasEphemeralCache(content[0]).ShouldBeTrue();
+        HasEphemeralCache(content[1]).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Explicit_breakpoint_does_not_displace_history_prefix_on_later_steps()
+    {
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, MinimalOkResponse));
+        var client = new AnthropicChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        var userMsg = new ChatMessage(ChatRole.User,
+        [
+            new TextContent("## Provided context\nShared repo summary")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [PromptCacheHints.ExplicitBreakpointProperty] = true,
+                },
+            },
+            new TextContent("## Delegated task\nInspect file A"),
+        ]);
+        var assistantMsg = new ChatMessage(ChatRole.Assistant,
+        [
+            new FunctionCallContent("call_1", "read_file", new Dictionary<string, object?> { ["path"] = "a.cs" }),
+        ]);
+        var toolMsg = new ChatMessage(ChatRole.Tool,
+        [
+            new FunctionResultContent("call_1", "contents of a.cs"),
+        ]);
+
+        var options = new ChatOptions
+        {
+            Instructions = "Subagent system prompt",
+            Tools = [Tool("read_file")],
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [PromptCacheHints.TtlProperty] = "5m",
+            },
+        };
+
+        await client.GetResponseAsync([userMsg, assistantMsg, toolMsg], options);
+        var req = fake.Requests.ShouldHaveSingleItem();
+        var root = req.Body.RootElement;
+        CountCacheBreakpoints(root).ShouldBe(4);
+
+        var msgs = root.GetProperty("messages");
+        // Message 0: explicit breakpoint on block 0 must NOT displace history-prefix;
+        // instead, block 1 (task) is the history-prefix (latest - 2) and latest is message 2 (tool_result).
+        HasEphemeralCache(msgs[0].GetProperty("content")[0]).ShouldBeFalse();
+        HasEphemeralCache(msgs[0].GetProperty("content")[1]).ShouldBeTrue();
+        HasEphemeralCache(msgs[2].GetProperty("content")[0]).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task OpenAi_compatible_client_never_leaks_meshstead_cache_properties_into_request_json()
+    {
+        const string okJson = """
+            {
+              "id": "chatcmpl-1",
+              "object": "chat.completion",
+              "created": 1700000000,
+              "model": "deepseek-chat",
+              "choices": [
+                {
+                  "index": 0,
+                  "message": { "role": "assistant", "content": "ok" },
+                  "finish_reason": "stop"
+                }
+              ],
+              "usage": { "prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12 }
+            }
+            """;
+
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, okJson));
+        var configured = new Dictionary<string, ProviderSettings>
+        {
+            ["deepseek"] = new(ProviderKinds.OpenAiCompatible, "https://api.deepseek.example/v1", "sk-test-key"),
+        };
+        var factory = new OpenAiCompatibleClientFactory(new ProviderDirectory(configured, null!, null!), new HttpClient(fake));
+        var agent = new AgentDefinition { Id = "coder", DisplayName = "Coder", Provider = "deepseek", Model = "deepseek-chat" };
+        var client = await factory.CreateAsync(agent, CancellationToken.None);
+
+        var userMsg = new ChatMessage(ChatRole.User,
+        [
+            new TextContent("## Provided context\nShared summary")
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [PromptCacheHints.ExplicitBreakpointProperty] = true,
+                },
+            },
+            new TextContent("## Delegated task\nDo work"),
+        ]);
+
+        var options = new ChatOptions
+        {
+            Instructions = "System prompt",
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [PromptCacheHints.TtlProperty] = "5m",
+                [PromptCacheHints.SystemTtlProperty] = "1h",
+            },
+        };
+
+        await client.GetResponseAsync([userMsg], options);
+        var req = fake.Requests.ShouldHaveSingleItem();
+        var rawJson = req.Body.RootElement.GetRawText();
+        rawJson.ShouldNotContain("meshstead:", Case.Insensitive);
+        rawJson.ShouldNotContain("prompt_cache_key", Case.Insensitive);
+        rawJson.ShouldNotContain("cache_control", Case.Insensitive);
+    }
+
     private const string MinimalOkResponse = """
         {
           "id": "msg_ok",

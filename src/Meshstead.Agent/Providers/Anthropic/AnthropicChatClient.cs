@@ -715,20 +715,35 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         if (latest is null) return result;
         result.Add(latest.Value);
 
-        if (maxBreakpoints < 2 || latest.Value.MessageIndex == 0) return result;
+        if (maxBreakpoints <= 1 || result.Count >= maxBreakpoints) return result;
 
-        // Breakpoint 3: conversation history prefix.
+        // Breakpoint 3: conversation history prefix (never displaced by explicit block-level markers on later steps).
         // Prefer (latest.MessageIndex - 2) when available: in standard tool-use / multi-turn loops
         // where each step adds an assistant + user/tool_result pair, (latest - 2) is the exact previous
         // turn's Breakpoint 4, guaranteeing a cache hit on the entire prior history.
         // Fall back to (latest.MessageIndex - 1) when the history only has 2 messages.
-        var prefix = latest.Value.MessageIndex >= 2
-            ? FindLastCacheable(messages, latest.Value.MessageIndex - 2)
-            : null;
-        prefix ??= FindLastCacheable(messages, latest.Value.MessageIndex - 1);
+        if (latest.Value.MessageIndex >= 1)
+        {
+            var prefix = latest.Value.MessageIndex >= 2
+                ? FindLastCacheable(messages, latest.Value.MessageIndex - 2)
+                : null;
+            prefix ??= FindLastCacheable(messages, latest.Value.MessageIndex - 1);
 
-        if (prefix is not null && prefix.Value != latest.Value)
-            result.Add(prefix.Value);
+            if (prefix is not null && prefix.Value != latest.Value)
+                result.Add(prefix.Value);
+        }
+
+        // Explicit block-level breakpoints (e.g. shared subagent context): applied when a slot remains.
+        // On step 1 (latest.MessageIndex == 0), there is no history-prefix so a slot is available.
+        for (var m = 0; m < messages.Count && result.Count < maxBreakpoints; m++)
+        {
+            var blocks = messages[m].Blocks;
+            for (var b = 0; b < blocks.Count && result.Count < maxBreakpoints; b++)
+            {
+                if (blocks[b] is TextBlock { ExplicitCacheBreakpoint: true, IsCacheable: true })
+                    result.Add((m, b));
+            }
+        }
 
         return result;
     }
@@ -779,7 +794,10 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                     break;
 
                 case TextContent text when !string.IsNullOrEmpty(text.Text):
-                    blocks.Add(new TextBlock(text.Text, isTrailingSystem));
+                    var explicitBreakpoint = !isTrailingSystem
+                        && text.AdditionalProperties?.TryGetValue(PromptCacheHints.ExplicitBreakpointProperty, out var bp) == true
+                        && (bp is true || (bp is JsonElement je && je.ValueKind == JsonValueKind.True));
+                    blocks.Add(new TextBlock(text.Text, isTrailingSystem, explicitBreakpoint));
                     break;
 
                 case DataContent data:
@@ -1025,7 +1043,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
     }
 
     private abstract record PreparedBlock(bool IsCacheable);
-    private sealed record TextBlock(string Text, bool IsVolatileTail) : PreparedBlock(!IsVolatileTail && Text.Length > 0);
+    private sealed record TextBlock(string Text, bool IsVolatileTail, bool ExplicitCacheBreakpoint = false)
+        : PreparedBlock(!IsVolatileTail && Text.Length > 0);
     private sealed record ThinkingBlock(string Thinking, string Signature) : PreparedBlock(false);
     private sealed record RedactedThinkingBlock(string Data) : PreparedBlock(false);
     private sealed record ImageBase64Block(string MediaType, string Base64) : PreparedBlock(true);

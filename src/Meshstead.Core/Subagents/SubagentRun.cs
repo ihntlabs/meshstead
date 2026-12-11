@@ -78,4 +78,11 @@ public sealed class SubagentRun
     public bool CompletionInjected { get; set; }
     public string? WorkspaceKeyOverride { get; set; }
     public Guid? BoardCardId { get; set; }
+    /// <summary>
+    /// Deterministic SHA-256 group key shared by sibling <see cref="SubagentRun"/> instances
+    /// spawned from the same parent turn with identical target agent, sorted toolset, and shared context.
+    /// </summary>
+    public string? SharedPrefixGroupId { get; set; }
+    /// <summary>Zero-based deterministic index of this sibling within its <see cref="SharedPrefixGroupId"/>.</summary>
+    public int SiblingIndex { get; set; }
 }

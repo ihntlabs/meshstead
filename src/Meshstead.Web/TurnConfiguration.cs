@@ -66,6 +66,7 @@ public static class TurnConfiguration
             MaxSteps = section.GetValue("MaxSteps", defaults.MaxSteps),
             MaxConcurrentPerTurn = section.GetValue("MaxConcurrentPerTurn", defaults.MaxConcurrentPerTurn),
             Timeout = TimeSpan.FromSeconds(section.GetValue("TimeoutSeconds", (int)SubagentSettings.DefaultTimeout.TotalSeconds)),
+            SiblingCacheStaggerDelay = TimeSpan.FromMilliseconds(section.GetValue("SiblingCacheStaggerMs", (int)SubagentSettings.DefaultSiblingCacheStaggerDelay.TotalMilliseconds)),
         };
     }
 
