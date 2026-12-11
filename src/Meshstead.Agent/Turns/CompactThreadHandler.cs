@@ -193,7 +193,7 @@ public static class CompactThreadHandler
                     {
                         await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
                         archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                        archivedRefs = refs.Count > 20 ? refs[^20..] : refs;
+                        archivedRefs = MergeArchivedRefs(context.Summary?.ArchivedOutputs, refs);
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
@@ -203,6 +203,10 @@ public static class CompactThreadHandler
                             string.Join(", ", toArchive.Select(a => a.Id)),
                             e.GetType().Name);
                     }
+                }
+                else if (context.Summary?.ArchivedOutputs is { Count: > 0 } priorRefs)
+                {
+                    archivedRefs = MergeArchivedRefs(priorRefs, []);
                 }
             }
 
@@ -424,6 +428,31 @@ public static class CompactThreadHandler
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
         return new Guid(bytes);
+    }
+
+    private static List<ArchivedToolOutputRef>? MergeArchivedRefs(
+        IReadOnlyList<ArchivedToolOutputRef>? prior,
+        IReadOnlyList<ArchivedToolOutputRef> current)
+    {
+        var merged = new List<ArchivedToolOutputRef>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Walk newest-first so deduplication keeps the most recent occurrence, then reverse back to chronological order.
+        for (var i = current.Count - 1; i >= 0; i--)
+        {
+            if (seen.Add(current[i].ArtifactId))
+                merged.Add(current[i]);
+        }
+        if (prior is not null)
+        {
+            for (var i = prior.Count - 1; i >= 0 && merged.Count < 20; i--)
+            {
+                if (seen.Add(prior[i].ArtifactId))
+                    merged.Add(prior[i]);
+            }
+        }
+        if (merged.Count == 0) return null;
+        merged.Reverse();
+        return merged.Count > 20 ? merged[^20..] : merged;
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

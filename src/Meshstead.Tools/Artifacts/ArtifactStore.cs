@@ -93,7 +93,7 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
                 await session.SaveChangesAsync(ct);
                 return;
             }
-            catch (DocumentAlreadyExistsException) when (attempt == 0)
+            catch (Exception e) when (attempt == 0 && StoreRaces.IsLostRace(e))
             {
                 // A concurrent writer inserted one or more ids; re-check and insert only remaining missing ones.
             }

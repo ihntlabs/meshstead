@@ -328,7 +328,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task ensure_archived_batch_fails_closed_and_never_overwrites_existing_tool_result()
     {
         var (fam, sharedRoom) = await FamilyAsync();
-        var store = f.Host.Services.GetRequiredService<ArtifactStore>();
+        using var scope = f.Host.Services.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<ArtifactStore>();
         var validScope = $"room:{fam.G}";
         var now = DateTimeOffset.UtcNow;
 
@@ -414,7 +415,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
             await session.SaveChangesAsync();
         }
 
-        var eraser = f.Host.Services.GetRequiredService<Meshstead.Web.Lifecycle.ThreadEraser>();
+        using var scope = f.Host.Services.CreateScope();
+        var eraser = scope.ServiceProvider.GetRequiredService<Meshstead.Web.Lifecycle.ThreadEraser>();
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             var erased = await eraser.EraseAsync(session, fam.GThread, CancellationToken.None);
