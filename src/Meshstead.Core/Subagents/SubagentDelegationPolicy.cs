@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Meshstead.Subagents;
 
 /// <summary>Configurable bounds for <c>delegate_task</c> subagent delegation.</summary>
@@ -9,12 +13,15 @@ public sealed class SubagentSettings
     public const int MaxAllowedStepBudget = 100;
     public const int DefaultMaxConcurrentPerTurn = 5;
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan DefaultSiblingCacheStaggerDelay = TimeSpan.FromMilliseconds(1500);
+    public static readonly TimeSpan MaxSiblingCacheStaggerDelay = TimeSpan.FromSeconds(6);
 
     public int MaxDepth { get; set; } = DefaultMaxDepth;
     public int DefaultSteps { get; set; } = DefaultStepBudget;
     public int MaxSteps { get; set; } = MaxAllowedStepBudget;
     public int MaxConcurrentPerTurn { get; set; } = DefaultMaxConcurrentPerTurn;
     public TimeSpan Timeout { get; set; } = DefaultTimeout;
+    public TimeSpan SiblingCacheStaggerDelay { get; set; } = DefaultSiblingCacheStaggerDelay;
 
     public string? Problem()
     {
@@ -26,6 +33,8 @@ public sealed class SubagentSettings
             return $"Meshstead:Subagents:MaxConcurrentPerTurn is {MaxConcurrentPerTurn}; it must be at least 1.";
         if (Timeout <= TimeSpan.Zero)
             return $"Meshstead:Subagents:TimeoutSeconds is {Timeout.TotalSeconds:0.##}; it must be positive.";
+        if (SiblingCacheStaggerDelay < TimeSpan.Zero)
+            return $"Meshstead:Subagents:SiblingCacheStaggerMs is {SiblingCacheStaggerDelay.TotalMilliseconds:0.##}; it must be non-negative.";
         return null;
     }
 }
@@ -97,5 +106,54 @@ public static class SubagentDelegationPolicy
             result.Add(tool);
         }
         return [.. result];
+    }
+
+    /// <summary>
+    /// Computes the deterministic SHA-256 group identifier for sibling subagents that share an identical
+    /// prompt prefix: <c>(parentTurnId, targetAgentId, sorted allowedTools, contextSummary)</c>.
+    /// </summary>
+    public static string ComputeSharedPrefixGroupId(
+        Guid parentTurnId,
+        string targetAgentId,
+        IReadOnlyCollection<string> allowedTools,
+        string? contextSummary)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendLengthPrefixed(hasher, parentTurnId.ToString("N"));
+        AppendLengthPrefixed(hasher, targetAgentId);
+
+        var sortedTools = allowedTools.Order(StringComparer.Ordinal).ToArray();
+        Span<byte> countBuf = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(countBuf, sortedTools.Length);
+        hasher.AppendData(countBuf);
+        foreach (var tool in sortedTools)
+            AppendLengthPrefixed(hasher, tool);
+
+        AppendLengthPrefixed(hasher, contextSummary ?? "");
+        return Convert.ToHexStringLower(hasher.GetHashAndReset());
+    }
+
+    /// <summary>
+    /// Computes the warm-up stagger delay for sibling <paramref name="siblingIndex"/> so sibling 0 can populate
+    /// the provider's prompt cache before subsequent siblings execute their first step.
+    /// Capped at <see cref="SubagentSettings.MaxSiblingCacheStaggerDelay"/> (6 seconds).
+    /// </summary>
+    public static TimeSpan ComputeStaggerDelay(int siblingIndex, SubagentSettings settings)
+    {
+        if (siblingIndex <= 0 || settings.SiblingCacheStaggerDelay <= TimeSpan.Zero)
+            return TimeSpan.Zero;
+        var scaled = settings.SiblingCacheStaggerDelay * Math.Min(siblingIndex, 4);
+        return scaled <= SubagentSettings.MaxSiblingCacheStaggerDelay
+            ? scaled
+            : SubagentSettings.MaxSiblingCacheStaggerDelay;
+    }
+
+    private static void AppendLengthPrefixed(IncrementalHash hasher, string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        Span<byte> lenBuf = stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(lenBuf, bytes.Length);
+        hasher.AppendData(lenBuf);
+        hasher.AppendData(bytes);
     }
 }

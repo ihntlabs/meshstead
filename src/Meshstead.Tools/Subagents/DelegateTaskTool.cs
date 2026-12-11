@@ -83,6 +83,8 @@ public sealed class DelegateTaskTool : ITool
             ContextSummary = plan.Context,
             WorkspaceKeyOverride = plan.SharedWorkspaceKey,
             BoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy),
+            SharedPrefixGroupId = plan.SharedPrefixGroupId,
+            SiblingIndex = plan.SiblingIndex,
             Status = SubagentStatus.Queued,
             CreatedAt = now,
         };
@@ -99,6 +101,7 @@ public sealed class DelegateTaskTool : ITool
         }
         else
         {
+            var startCmd = new StartSubagentRun(run.Id);
             var committed = false;
             if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
             {
@@ -108,7 +111,10 @@ public sealed class DelegateTaskTool : ITool
                     await using var session = store.LightweightSession();
                     outbox.Enroll(session);
                     session.Store(run);
-                    await outbox.PublishAsync(new StartSubagentRun(run.Id));
+                    if (plan.StaggerDelay > TimeSpan.Zero)
+                        await outbox.ScheduleAsync(startCmd, plan.StaggerDelay);
+                    else
+                        await outbox.PublishAsync(startCmd);
                     await session.SaveChangesAsync(ct);
                     committed = true;
                 }
@@ -119,7 +125,10 @@ public sealed class DelegateTaskTool : ITool
                 session.Store(run);
                 await session.SaveChangesAsync(ct);
                 var bus = services.GetRequiredService<IMessageBus>();
-                await bus.PublishAsync(new StartSubagentRun(run.Id));
+                if (plan.StaggerDelay > TimeSpan.Zero)
+                    await bus.ScheduleAsync(startCmd, plan.StaggerDelay);
+                else
+                    await bus.PublishAsync(startCmd);
             }
         }
 
@@ -148,7 +157,10 @@ public sealed class DelegateTaskTool : ITool
         int StepBudget,
         IReadOnlyList<string> AllowedTools,
         Guid? ParentSubagentRunId,
-        string? SharedWorkspaceKey);
+        string? SharedWorkspaceKey,
+        string SharedPrefixGroupId,
+        int SiblingIndex,
+        TimeSpan StaggerDelay);
 
     private static async Task<(DelegationPlan? Plan, string? Error)> PrepareAsync(
         ToolCall call,
@@ -226,6 +238,28 @@ public sealed class DelegateTaskTool : ITool
 
         var shareWorkspace = args.ShareWorkspace ?? (Initiators.BoardCardOf(ctx.InitiatedBy) is not null);
         var sharedWorkspaceKey = shareWorkspace ? Workspaces.For(ctx).Key : null;
+        var sharedPrefixGroupId = SubagentDelegationPolicy.ComputeSharedPrefixGroupId(
+            ctx.Turn.Value,
+            targetAgent.Id,
+            allowed,
+            args.Context);
+
+        var siblingIndex = await ResolveSiblingIndexAsync(
+            q,
+            ctx,
+            call.CallId,
+            callScope,
+            parentSubRunId,
+            parentAgent,
+            parentTools,
+            nextDepth,
+            settings.MaxDepth,
+            IsPluginAllowed,
+            ExpandWorkspaceBrowser,
+            sharedPrefixGroupId,
+            ct);
+
+        var staggerDelay = SubagentDelegationPolicy.ComputeStaggerDelay(siblingIndex, settings);
 
         return (new DelegationPlan(
             args.Task,
@@ -236,7 +270,87 @@ public sealed class DelegateTaskTool : ITool
             budget,
             allowed,
             parentSubRunId,
-            sharedWorkspaceKey), null);
+            sharedWorkspaceKey,
+            sharedPrefixGroupId,
+            siblingIndex,
+            staggerDelay), null);
+    }
+
+    private static async Task<int> ResolveSiblingIndexAsync(
+        IQuerySession q,
+        TurnContext ctx,
+        string callId,
+        ToolCallScope? callScope,
+        Guid? parentSubRunId,
+        AgentDefinition parentAgent,
+        IReadOnlyCollection<string> parentTools,
+        int nextDepth,
+        int maxDepth,
+        Func<string, bool> isPluginAllowed,
+        Func<IReadOnlyCollection<string>, IReadOnlyCollection<string>> expandWorkspaceBrowser,
+        string sharedPrefixGroupId,
+        CancellationToken ct)
+    {
+        if (parentSubRunId is { } subId)
+        {
+            return await q.Query<SubagentRun>()
+                .CountAsync(r => r.ParentSubagentRunId == subId && r.SharedPrefixGroupId == sharedPrefixGroupId, ct);
+        }
+
+        if (callScope is not null && callScope.Step > 0 && !string.IsNullOrEmpty(callId))
+        {
+            var stepRecord = await q.LoadAsync<Meshstead.Rooms.TurnStepRecord>(
+                Meshstead.Rooms.TurnStepRecord.IdFor(ctx.Turn.Value, callScope.Step), ct);
+            if (stepRecord is not null)
+            {
+                var matchedCount = 0;
+                var agentCache = new Dictionary<string, AgentDefinition?>(StringComparer.Ordinal)
+                {
+                    [parentAgent.Id] = parentAgent,
+                };
+                foreach (var stepCall in stepRecord.Calls)
+                {
+                    if (!string.Equals(stepCall.Tool, Name, StringComparison.Ordinal))
+                        continue;
+                    if (string.Equals(stepCall.CallId, callId, StringComparison.Ordinal))
+                        return matchedCount;
+
+                    if (!TryParseArgs(stepCall.ArgumentsJson, out var siblingArgs, out _))
+                        continue;
+                    var siblingTargetRaw = string.IsNullOrWhiteSpace(siblingArgs.Agent) ? ctx.Agent.Value : siblingArgs.Agent.Trim();
+                    if (!AgentId.TryParse(siblingTargetRaw, out var siblingTargetId))
+                        continue;
+
+                    if (!agentCache.TryGetValue(siblingTargetId.Value, out var siblingTarget))
+                    {
+                        siblingTarget = await q.LoadAsync<AgentDefinition>(siblingTargetId.Value, ct);
+                        agentCache[siblingTargetId.Value] = siblingTarget;
+                    }
+                    if (siblingTarget is null || siblingTarget.OrgId != ctx.Org.Value)
+                        continue;
+
+                    var siblingAllowed = SubagentDelegationPolicy.IntersectTools(
+                        parentTools,
+                        expandWorkspaceBrowser(siblingTarget.Tools),
+                        siblingArgs.Tools,
+                        nextDepth,
+                        maxDepth,
+                        isPluginAllowed);
+                    var siblingGroupId = SubagentDelegationPolicy.ComputeSharedPrefixGroupId(
+                        ctx.Turn.Value,
+                        siblingTarget.Id,
+                        siblingAllowed,
+                        siblingArgs.Context);
+                    if (string.Equals(siblingGroupId, sharedPrefixGroupId, StringComparison.Ordinal))
+                        matchedCount++;
+                }
+            }
+        }
+
+        return await q.Query<SubagentRun>()
+            .CountAsync(r => r.ParentTurnId == ctx.Turn.Value
+                && r.ParentSubagentRunId == null
+                && r.SharedPrefixGroupId == sharedPrefixGroupId, ct);
     }
 
     private sealed record Args(string Task, string? Agent, IReadOnlyList<string>? Tools, int? MaxSteps, string? Context, bool? ShareWorkspace);

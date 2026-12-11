@@ -15,6 +15,7 @@ public static class PromptCacheHints
 {
     public const string TtlProperty = "meshstead:cache_ttl";
     public const string SystemTtlProperty = "meshstead:system_cache_ttl";
+    public const string ExplicitBreakpointProperty = "meshstead:cache_breakpoint";
     public const int ShortTtlSeconds = 300;
     public const int ExtendedTtlSeconds = 3600;
     public const string ShortTtlWire = "5m";

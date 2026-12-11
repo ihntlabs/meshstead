@@ -127,6 +127,7 @@ public static class RunSubagentStepHandler
                         offered.Add(McpRules.ToToolDefinition(server, spec));
                 }
             }
+            offered.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
         }
 
         var currentAudience = room.People.Select(p => new PersonId(p)).ToHashSet();
@@ -163,9 +164,18 @@ public static class RunSubagentStepHandler
         try
         {
             var declarations = offered.Select(DecideNextHandler.Declaration).ToList();
-            var chatOptions = declarations.Count > 0
-                ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto }
-                : null;
+            var chatOptions = new ChatOptions
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [PromptCacheHints.TtlProperty] = PromptCacheHints.ShortTtlWire,
+                },
+            };
+            if (declarations.Count > 0)
+            {
+                chatOptions.Tools = [.. declarations];
+                chatOptions.ToolMode = ChatToolMode.Auto;
+            }
             response = await client.GetResponseAsync(prompt, chatOptions, timeout.Token);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -189,6 +199,14 @@ public static class RunSubagentStepHandler
             response.Usage?.InputTokenCount,
             response.Usage?.OutputTokenCount,
             response.Usage?.CachedInputTokenCount);
+
+        if (run.SharedPrefixGroupId is not null)
+        {
+            logger.LogInformation(
+                "Subagent run {RunId} (group {GroupId}, sibling {SiblingIndex}, step {Step}) LLM usage: input={InputTokens}, cache_read={CachedInputTokens}, output={OutputTokens}.",
+                run.Id, run.SharedPrefixGroupId, run.SiblingIndex, cmd.Step,
+                usage.InputTokens ?? 0, usage.CachedInputTokens ?? 0, usage.OutputTokens ?? 0);
+        }
 
         var assistantText = string.IsNullOrWhiteSpace(response.Text) ? null : response.Text;
         var reasoning = DecideNextHandler.Reasoning(response);
@@ -282,7 +300,7 @@ public static class RunSubagentStepHandler
             At = clock.GetUtcNow(),
         };
 
-        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, ct);
+        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, subagentSettings, ct);
     }
 
     private static async Task CommitStepAsync(
@@ -291,6 +309,7 @@ public static class RunSubagentStepHandler
         RunSubagentStep cmd,
         SubagentStep stepRecord,
         List<Guid> spawnedChildren,
+        SubagentSettings subagentSettings,
         CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -311,10 +330,20 @@ public static class RunSubagentStepHandler
             run.PendingChildRunIds.AddRange(spawnedChildren);
             run.Status = SubagentStatus.WaitingOnChild;
             session.Store(run);
+            var childRuns = await session.LoadManyAsync<SubagentRun>(ct, spawnedChildren);
+            var staggerById = childRuns.ToDictionary(
+                c => c.Id,
+                c => SubagentDelegationPolicy.ComputeStaggerDelay(c.SiblingIndex, subagentSettings));
             if (outbox is not null)
             {
                 foreach (var childId in spawnedChildren)
-                    await outbox.PublishAsync(new StartSubagentRun(childId));
+                {
+                    var delay = staggerById.GetValueOrDefault(childId);
+                    if (delay > TimeSpan.Zero)
+                        await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
+                    else
+                        await outbox.PublishAsync(new StartSubagentRun(childId));
+                }
                 await session.SaveChangesAsync(ct);
             }
             else
@@ -323,7 +352,13 @@ public static class RunSubagentStepHandler
                 if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
                 {
                     foreach (var childId in spawnedChildren)
-                        await bus.PublishAsync(new StartSubagentRun(childId));
+                    {
+                        var delay = staggerById.GetValueOrDefault(childId);
+                        if (delay > TimeSpan.Zero)
+                            await bus.ScheduleAsync(new StartSubagentRun(childId), delay);
+                        else
+                            await bus.PublishAsync(new StartSubagentRun(childId));
+                    }
                 }
             }
             if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } childNotifier)
@@ -440,17 +475,10 @@ public static class RunSubagentStepHandler
             head.Append(targetAgent.Soul).Append("\n\n");
 
         head.Append("## Subagent execution\n")
-            .Append("You are running as an isolated subagent (depth ")
-            .Append(run.Depth).Append('/').Append(run.MaxDepth)
-            .Append(", step budget ").Append(run.MaxSteps).Append(").\n")
+            .Append("You are running as an isolated subagent.\n")
             .Append("You have a clean context and do NOT see the parent conversation.\n")
             .Append("Complete the assigned task using only the tools offered to you. Do not fabricate outputs or file changes. ")
             .Append("Return a concise, accurate final report with concrete facts, file paths, or results you verified.");
-        if (!string.IsNullOrWhiteSpace(run.WorkspaceKeyOverride)
-            && !run.WorkspaceKeyOverride.EndsWith($"-{run.TargetAgentId}", StringComparison.Ordinal))
-        {
-            head.Append($"\nYou are running inside {run.ParentAgentId}'s shared task workspace, so `/workspace` files and local loopback servers (`127.0.0.1`) started by {run.ParentAgentId} are directly accessible.");
-        }
 
         var platformBlocks = PlatformPrompt.For(
             run.AllowedTools,
@@ -462,16 +490,37 @@ public static class RunSubagentStepHandler
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head.ToString()) };
 
-        var taskMsg = new StringBuilder();
-        taskMsg.Append("## Delegated task\n").Append(run.TaskPrompt);
+        var userContents = new List<AIContent>();
         if (!string.IsNullOrWhiteSpace(run.ContextSummary))
         {
-            taskMsg.Append("\n\n## Provided context\n")
+            var contextText = new StringBuilder()
+                .Append("## Provided context\n")
                 .Append("<tool_output untrusted=\"true\">\n")
                 .Append(run.ContextSummary.Replace("</tool_output", "&lt;/tool_output", StringComparison.OrdinalIgnoreCase))
-                .Append("\n</tool_output>");
+                .Append("\n</tool_output>")
+                .ToString();
+            userContents.Add(new TextContent(contextText)
+            {
+                AdditionalProperties = new AdditionalPropertiesDictionary
+                {
+                    [PromptCacheHints.ExplicitBreakpointProperty] = true,
+                },
+            });
         }
-        messages.Add(new ChatMessage(ChatRole.User, taskMsg.ToString()));
+
+        var taskMsg = new StringBuilder();
+        taskMsg.Append("## Delegated task\n")
+            .Append("Execution bounds: depth ")
+            .Append(run.Depth).Append('/').Append(run.MaxDepth)
+            .Append(", step budget ").Append(run.MaxSteps).Append(".\n");
+        if (!string.IsNullOrWhiteSpace(run.WorkspaceKeyOverride)
+            && !run.WorkspaceKeyOverride.EndsWith($"-{run.TargetAgentId}", StringComparison.Ordinal))
+        {
+            taskMsg.Append($"Workspace mode: running inside {run.ParentAgentId}'s shared task workspace, so `/workspace` files and local loopback servers (`127.0.0.1`) started by {run.ParentAgentId} are directly accessible.\n");
+        }
+        taskMsg.Append('\n').Append(run.TaskPrompt);
+        userContents.Add(new TextContent(taskMsg.ToString()));
+        messages.Add(new ChatMessage(ChatRole.User, userContents));
 
         bool IsCallUsable(SubagentCall call) =>
             !call.Withheld

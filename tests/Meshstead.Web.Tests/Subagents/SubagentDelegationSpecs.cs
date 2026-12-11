@@ -21,7 +21,7 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
     {
         var sys = msgs.FirstOrDefault()?.Text ?? "";
         if (!sys.Contains("## Subagent execution", StringComparison.Ordinal)) return false;
-        return depth is null || sys.Contains($"(depth {depth}/", StringComparison.Ordinal);
+        return depth is null || PromptText(msgs).Contains($"depth {depth}/", StringComparison.Ordinal);
     }
 
     private static string PromptText(IList<ChatMessage> msgs) =>
@@ -399,6 +399,68 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
         saved.Length.ShouldBe(500);
         saved.CreatedInTurn.ShouldBe(subRunId);
         (await q.LoadAsync<Artifact>(ToolRun.IdFor(subRunId, "c_withheld"))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task parallel_sibling_delegations_share_group_id_deterministic_sibling_indices_and_identical_system_head()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "current_time"]);
+
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("sib_0", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Check first item.",
+                        context = "Shared repo context for siblings.",
+                        max_steps = 4,
+                    })),
+                    new FakeCall("sib_1", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Check second item.",
+                        context = "Shared repo context for siblings.",
+                        max_steps = 6,
+                    })),
+                ]),
+                new FakeStep(Text: "Delegated both siblings."),
+                new FakeStep(Text: "Both siblings completed."),
+                new FakeStep(Text: "All done."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Text: "Sibling report A."),
+                new FakeStep(Text: "Sibling report B."),
+            ]));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "Run two sibling checks.");
+        tracked.Scheduled.MessagesOf<StartSubagentRun>().Count().ShouldBe(1);
+        await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
+
+        var childCalls = f.Model.Calls.Where(c => IsSubagentPrompt(c, 1)).ToList();
+        childCalls.Count.ShouldBe(2);
+        childCalls[0][0].Text.ShouldBe(childCalls[1][0].Text);
+
+        var ctx0 = childCalls[0][1].Contents.OfType<TextContent>().First();
+        var ctx1 = childCalls[1][1].Contents.OfType<TextContent>().First();
+        ctx0.Text.ShouldBe(ctx1.Text);
+        ctx0.AdditionalProperties![PromptCacheHints.ExplicitBreakpointProperty].ShouldBe(true);
+        ctx1.AdditionalProperties![PromptCacheHints.ExplicitBreakpointProperty].ShouldBe(true);
+
+        await using var q = f.Query();
+        var runs = await q.Query<SubagentRun>()
+            .Where(r => r.ParentThreadId == fam.PJThread)
+            .OrderBy(r => r.SiblingIndex)
+            .ToListAsync();
+        runs.Count.ShouldBe(2);
+        runs[0].SharedPrefixGroupId.ShouldNotBeNullOrEmpty();
+        runs[1].SharedPrefixGroupId.ShouldBe(runs[0].SharedPrefixGroupId);
+        runs[0].SiblingIndex.ShouldBe(0);
+        runs[1].SiblingIndex.ShouldBe(1);
+        runs[0].Status.ShouldBe(SubagentStatus.Completed);
+        runs[1].Status.ShouldBe(SubagentStatus.Completed);
     }
 
     private sealed class LargeOutputFakeTool(string output) : ITool
