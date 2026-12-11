@@ -435,7 +435,9 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
                 new FakeStep(Text: "Sibling report B."),
             ]));
 
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Run two sibling checks.");
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "Run two sibling checks.");
+        tracked.Scheduled.MessagesOf<StartSubagentRun>().Count().ShouldBe(1);
+        await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
 
         var childCalls = f.Model.Calls.Where(c => IsSubagentPrompt(c, 1)).ToList();
         childCalls.Count.ShouldBe(2);
