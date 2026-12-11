@@ -54,7 +54,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// <summary>Opens a workspace egress window governed by org-wide network settings (used by org-level sandboxed MCP runners).</summary>
     public Task<EgressWindow> OpenForOrgAsync(string key, OrgId org, CancellationToken ct) =>
         OpenCoreAsync(key, org, () => policies.ReadForOrgAsync(org, ct),
-            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, ct);
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, unattendedGuarded: false, ct);
 
     /// <summary>
     /// A window for a command that resolves its Git transports: registered <em>pending</em> before the first await, so a connection
@@ -71,21 +71,22 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// The window takes ownership of <paramref name="sshAgent"/> and disposes it when closed, turned off, or on open failure.
     /// </summary>
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct)
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct,
+        bool unattendedGuarded = false)
     {
         ArgumentNullException.ThrowIfNull(resolveGit);
-        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, sshAgent, ct);
+        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, sshAgent, unattendedGuarded, ct);
     }
 
     private async Task<EgressWindow> OpenCoreAsync(string key, OrgId org, Func<Task<EgressPolicy>> readPolicy,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct)
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, bool unattendedGuarded, CancellationToken ct)
     {
         if (!WorkspaceKey.IsValid(key))
         {
             sshAgent?.Dispose();
             throw new ArgumentException("Not a workspace key.", nameof(key));
         }
-        var window = new EgressWindow(this, key, org);
+        var window = new EgressWindow(this, key, org, unattendedGuarded);
         lock (_gate)
         {
             StateOf(key).Windows.Add(window);
@@ -309,12 +310,12 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Git?.Guardrail == Meshstead.Tools.Git.GitBrokerGuardrail.UnattendedGuard) return true;
-            if (OpenWindowsOf(c).Any(w => w.AnyGuardedGitLocked)) return true;
+            if (OpenWindowsOf(c).Any(w => w.UnattendedGuarded || w.AnyGuardedGitLocked)) return true;
             if (_keys.TryGetValue(c.Key, out var state))
             {
                 foreach (var w in state.Windows)
                 {
-                    if (!w.ClosedLocked && w.AnyGuardedGitLocked) return true;
+                    if (!w.ClosedLocked && (w.UnattendedGuarded || w.AnyGuardedGitLocked)) return true;
                 }
             }
             return false;
@@ -756,7 +757,15 @@ public sealed class EgressWindow : IDisposable
     private long _up, _down;
     private EgressRecord? _final;
 
-    internal EgressWindow(EgressWindows owner, string key, OrgId org) => (_owner, Key, Org) = (owner, key, org);
+    internal bool UnattendedGuarded { get; }
+
+    internal EgressWindow(EgressWindows owner, string key, OrgId org, bool unattendedGuarded = false)
+    {
+        _owner = owner;
+        Key = key;
+        Org = org;
+        UnattendedGuarded = unattendedGuarded;
+    }
 
     public string Key { get; }
 

@@ -25,7 +25,7 @@ public static class ListAvailableWebhooksEndpoint
         InboundWebhookStore store,
         CancellationToken ct)
     {
-        var list = await store.ListEnabledInOrgAsync(session, caller.OrgId, ct);
+        var list = await store.ListAvailableForCallerAsync(session, caller.OrgId, caller.Role == OrgRole.Admin, ct);
         return [.. list.Select(w => new AvailableWebhookView(
             w.Id, w.Slug, w.Name, w.Description, w.Provider, w.AllowedEvents ?? []))];
     }

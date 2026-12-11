@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Meshstead.Jobs;
+using Meshstead.Secrets;
 using Meshstead.Webhooks;
 using Shouldly;
 
@@ -59,6 +60,19 @@ public class WebhookVerifierTests
         var stdOk = WebhookVerifier.Verify(WebhookProviderKind.Generic, stdHeaders, rawBody, [secret], 300, Now);
         stdOk.Verified.ShouldBeTrue();
         stdOk.EventType.ShouldBe("invoice.paid");
+
+        // Retry with same webhook-id and newer timestamp produces the exact same DedupKey
+        var tsRetry = Now.AddSeconds(30).ToUnixTimeSeconds().ToString();
+        var retryPayload = Encoding.UTF8.GetBytes($"{msgId}.{tsRetry}.").Concat(rawBody).ToArray();
+        var retryV1 = "v1," + Convert.ToBase64String(HMACSHA256.HashData(stdKey, retryPayload));
+        var retryHeaders = new Dictionary<string, string?>(stdHeaders)
+        {
+            ["webhook-timestamp"] = tsRetry,
+            ["webhook-signature"] = retryV1,
+        };
+        var stdRetry = WebhookVerifier.Verify(WebhookProviderKind.Generic, retryHeaders, rawBody, [secret], 300, Now.AddSeconds(30));
+        stdRetry.Verified.ShouldBeTrue();
+        stdRetry.DedupKey.ShouldBe(stdOk.DedupKey);
 
         // Dual-scheme headers rejected
         var dualHeaders = new Dictionary<string, string?>(meshHeaders) { ["webhook-id"] = msgId };
@@ -144,5 +158,20 @@ public class WebhookVerifierTests
 
         var (_, runNowRefusal) = JobChanges.RunNow(resumed, Now, orgPaused: false);
         runNowRefusal.ShouldNotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void format_payload_scrubs_plus_secrets_before_truncation_and_survives_surrogates()
+    {
+        var secretWithPlus = "whsec_abc+def/1234567890";
+        var held = HeldSecrets.Of([secretWithPlus]);
+        var json = Encoding.UTF8.GetBytes($$"""{"msg":"ok","leak":"{{secretWithPlus}}"}""");
+        var formatted = WebhookVerifier.FormatPayload("Test Hook", WebhookProviderKind.Generic, "push", "d-1", json, held, maxChars: 5000);
+        formatted.ShouldNotContain(secretWithPlus);
+        formatted.ShouldNotContain("\\u002B");
+
+        var surrogate = Encoding.UTF8.GetBytes("""{"bad":"\ud800"}""");
+        var safe = WebhookVerifier.FormatPayload("Test Hook", WebhookProviderKind.Generic, "push", null, surrogate, held);
+        safe.ShouldContain("Inbound webhook: Test Hook");
     }
 }

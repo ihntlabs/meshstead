@@ -552,8 +552,8 @@ public static class ToolApprovalNeededHandler
     private static bool IsYoloCovered(ConversationThread thread, TurnRecord record, Job? runningJob, DateTimeOffset now)
     {
         if (Initiators.ByJob(record.InitiatedBy))
-            return runningJob is { Yolo: true, State: JobState.On };
-        if (Initiators.ByBoardCard(record.InitiatedBy))
+            return runningJob is { Yolo: true, State: JobState.On, MayEnableYolo: true };
+        if (Initiators.IsUnattended(record.InitiatedBy))
             return false;
 
         return thread.IsYoloActive(record.Speaker, now);

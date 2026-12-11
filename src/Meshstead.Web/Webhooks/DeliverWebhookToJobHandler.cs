@@ -2,6 +2,7 @@ using JasperFx;
 using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Jobs;
+using Meshstead.Orgs;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Webhooks;
@@ -47,6 +48,10 @@ public static class DeliverWebhookToJobHandler
         if (job.Arrival is not { Source: JobArrivalSource.Webhook } arr || arr.WebhookId != msg.WebhookId) return null;
 
         var jobScene = await JobScene.LoadAsync(session, job, ct);
+        var webhook = await webhookStore.LoadAsync(session, msg.OrgId, msg.WebhookId, ct);
+        if (webhook is null || !webhook.Enabled) return null;
+        if (jobScene.Owner is null || (jobScene.Owner.Role != OrgRole.Admin && !webhook.AllowMemberBinding)) return null;
+
         var payload = await webhookStore.LoadPayloadAsync(session, msg.OrgId, msg.PayloadId, ct);
         var stats = await webhookStore.LoadOrNewStatsAsync(session, msg.OrgId, msg.WebhookId, ct);
 
@@ -78,25 +83,8 @@ public static class DeliverWebhookToJobHandler
 
         if (job.Run is not null)
         {
-            var runId = JobIds.ArrivalRunId(job, msg.ReceiptId);
-            job.RecentRuns ??= [];
-            job.RecentRuns.Insert(0, new JobRunRecord(
-                runId,
-                msg.ReceivedAt,
-                now,
-                now,
-                JobOutcomes.SkippedBusy,
-                RoomId: null,
-                ThreadId: null,
-                TurnId: null,
-                MessageId: null,
-                TokensUsed: 0,
-                Error: "Skipped: job was already running when a webhook arrived."));
-            if (job.RecentRuns.Count > JobLimits.MaxRecentRuns)
-                job.RecentRuns.RemoveRange(JobLimits.MaxRecentRuns, job.RecentRuns.Count - JobLimits.MaxRecentRuns);
-
             scene.Stats.SkippedBusyCount++;
-            return ([MartenOps.Update(job), MartenOps.Store(scene.Stats)], []);
+            return ([MartenOps.Store(scene.Stats)], []);
         }
 
         if (scene.Payload is null)

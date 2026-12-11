@@ -92,6 +92,9 @@ watch(
       timeZone.value = j.timeZone || 'UTC'
       notify.value = j.notify
       denyAndCarryOn.value = Boolean(j.denyAndCarryOn)
+      if (j.arrival) {
+        preset.value = 'arrival-only'
+      }
     }
   },
 )
@@ -275,18 +278,24 @@ function submit() {
         </div>
 
         <div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/30 p-3">
+          <template v-if="props.job?.arrival?.source === 'Webhook'">
+            <Label class="text-sm font-medium">Schedule</Label>
+            <p class="text-xs text-muted-foreground">Triggered by inbound webhook (no cron or one-time schedule).</p>
+          </template>
+          <template v-else>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <Label class="text-sm font-medium">Schedule</Label>
             <div class="flex flex-wrap gap-1">
               <Button
                 v-for="opt in [
+                  ...(props.job?.arrival ? [{ id: 'arrival-only', label: 'Arrival only' }] as const : []),
                   { id: 'daily', label: 'Daily' },
                   { id: 'weekdays', label: 'Weekdays' },
                   { id: 'weekly', label: 'Weekly' },
                   { id: 'interval', label: 'Every N min' },
                   { id: 'once', label: 'One-time' },
                   { id: 'custom', label: 'Custom cron' },
-                ] as const"
+                ]"
                 :key="opt.id"
                 type="button"
                 size="sm"
@@ -349,6 +358,7 @@ function submit() {
           <p v-else-if="preview && !preview.valid" class="text-xs text-destructive" role="alert">
             {{ preview.error }}
           </p>
+          </template>
         </div>
 
         <div class="flex flex-col gap-1.5">

@@ -18,13 +18,11 @@ public static class SweepExpiredWebhooksHandler
         CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var (receipts, payloads, overlaps) = await webhookStore.FindExpiredAsync(session, now, ct);
+        session.DeleteWhere<WebhookDeliveryReceipt>(r => r.ExpiresAt <= now);
+        session.DeleteWhere<WebhookPayloadDoc>(p => p.ExpiresAt <= now);
 
-        var ops = new List<IMartenOp>(receipts.Count + payloads.Count + overlaps.Count * 2);
-        foreach (var r in receipts)
-            ops.Add(MartenOps.Delete(r));
-        foreach (var p in payloads)
-            ops.Add(MartenOps.Delete(p));
+        var overlaps = await webhookStore.FindExpiredOverlapsAsync(session, now, ct);
+        var ops = new List<IMartenOp>(overlaps.Count * 2);
         foreach (var w in overlaps)
         {
             if (w.PreviousSecretBlobId is { } prevId)

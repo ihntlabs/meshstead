@@ -80,6 +80,13 @@ public class InboundWebhookTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(400);
         });
 
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { yolo = true }).ToUrl($"/api/jobs/{jobId}/yolo");
+            s.StatusCodeShouldBe(400);
+        });
+
         // 3. Anonymous ingress: unknown slug -> 401, bad signature -> 401, oversize -> 413
         await f.Host.Scenario(s =>
         {
@@ -147,13 +154,14 @@ public class InboundWebhookTests(MeshsteadFixture f) : IAsyncLifetime
         });
         dupRes.ReadAsText().ShouldContain("\"duplicate\":true");
 
-        // Wait briefly for Wolverine local queue to process InboundWebhookReceived -> DeliverWebhookToJob
+        // Wait briefly for Wolverine local queue to process InboundWebhookReceived -> DeliverWebhookToJob -> RunJob
         Job? updatedJob = null;
         for (var i = 0; i < 40; i++)
         {
             await using var q = f.Query();
             updatedJob = await q.LoadAsync<Job>(jobId);
-            if (updatedJob?.Arrival?.SeenKeys is { Count: > 0 }) break;
+            if (updatedJob?.Arrival?.SeenKeys is { Count: > 0 } && (updatedJob.Run?.ThreadId ?? updatedJob.Last?.ThreadId) is not null)
+                break;
             await Task.Delay(100);
         }
         updatedJob.ShouldNotBeNull();
@@ -166,6 +174,10 @@ public class InboundWebhookTests(MeshsteadFixture f) : IAsyncLifetime
             var artifact = await q.LoadAsync<Artifact>(JobCheckTool.ArtifactId(expectedTurn));
             artifact.ShouldNotBeNull();
             artifact.Text.ShouldContain("Inbound webhook: Repo Events");
+            var threadId = updatedJob.Run?.ThreadId ?? updatedJob.Last?.ThreadId;
+            threadId.ShouldNotBeNull();
+            var thread = await q.Events.AggregateStreamAsync<Meshstead.Rooms.ConversationThread>(threadId.Value);
+            thread.ShouldNotBeNull();
         }
 
         // 5. Secret rotation: old secret STILL works during 24h overlap, and new secret works too
@@ -196,7 +208,7 @@ public class InboundWebhookTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(202);
         });
 
-        // 5b. Busy job (job.Run != null) -> increments SkippedBusyCount & records skipped-busy in RecentRuns
+        // 5b. Busy job (job.Run != null) -> increments SkippedBusyCount WITHOUT mutating Job.RecentRuns / Version
         await using (var s = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
             var busyJob = await s.LoadAsync<Job>(jobId);
@@ -215,20 +227,70 @@ public class InboundWebhookTests(MeshsteadFixture f) : IAsyncLifetime
         });
 
         InboundWebhookStats? statsAfterBusy = null;
-        Job? jobAfterBusy = null;
         for (var i = 0; i < 40; i++)
         {
             await using var q = f.Query();
             statsAfterBusy = await q.LoadAsync<InboundWebhookStats>(webhookId);
-            jobAfterBusy = await q.LoadAsync<Job>(jobId);
-            if (statsAfterBusy?.SkippedBusyCount > 0 && jobAfterBusy?.RecentRuns?.Any(r => r.Outcome == JobOutcomes.SkippedBusy) == true)
+            if (statsAfterBusy?.SkippedBusyCount > 0)
                 break;
             await Task.Delay(100);
         }
         statsAfterBusy.ShouldNotBeNull();
         statsAfterBusy.SkippedBusyCount.ShouldBeGreaterThan(0);
-        jobAfterBusy.ShouldNotBeNull();
-        jobAfterBusy.RecentRuns!.ShouldContain(r => r.Outcome == JobOutcomes.SkippedBusy);
+
+        // 5c. Revoke previous secret immediately invalidates secret1
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { }).ToUrl($"/api/admin/webhooks/{webhookId}/revoke-previous-secret");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var bodyAfterRevoke = """{"ref":"refs/heads/feat/revoked"}""";
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("X-Hub-Signature-256", GitHubSig(secret1, bodyAfterRevoke));
+            s.WithRequestHeader("X-GitHub-Event", "push");
+            s.Post.Text(bodyAfterRevoke).ContentType("application/json").ToUrl($"/api/webhooks/{slug}");
+            s.StatusCodeShouldBe(401);
+        });
+
+        // 5d. Provider-issued custom secret + AllowMemberBinding = false restricts member binding
+        var customSecret = "lin_custom_signing_secret_0123456789";
+        var customRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new
+            {
+                name = "Restricted Webhook",
+                provider = WebhookProviderKind.Linear,
+                allowMemberBinding = false,
+                signingSecret = customSecret,
+            }).ToUrl("/api/admin/webhooks");
+            s.StatusCodeShouldBe(200);
+        });
+        var restrictedId = JsonDocument.Parse(customRes.ReadAsText()).RootElement.GetProperty("webhook").GetProperty("id").GetGuid();
+
+        var memberHooks = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Get.Url("/api/webhooks");
+            s.StatusCodeShouldBe(200);
+        });
+        memberHooks.ReadAsText().ShouldNotContain(restrictedId.ToString());
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Json(new
+            {
+                name = "Unauthorized Bind",
+                agent = "jules",
+                instruction = "Test",
+                arrival = new { source = JobArrivalSource.Webhook, webhookId = restrictedId },
+            }).ToUrl("/api/jobs/arrival");
+            s.StatusCodeShouldBe(400);
+        });
 
         // 6. Cleanup
         await f.Host.Scenario(s =>

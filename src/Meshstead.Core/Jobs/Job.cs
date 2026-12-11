@@ -108,6 +108,9 @@ public sealed class Job
     /// </summary>
     public bool AllowCodeShip { get; set; }
 
+    public bool MayAllowCodeShip => Arrival?.Source != JobArrivalSource.Webhook;
+    public bool MayEnableYolo => Arrival?.Source != JobArrivalSource.Webhook;
+
     /// <summary>
     /// When <c>true</c>, any tool call during an unattended run that is not already covered by an allowance/yolo and would
     /// otherwise park on an approval card is immediately denied so the agent can carry on without blocking overnight.

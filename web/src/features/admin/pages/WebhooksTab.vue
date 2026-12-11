@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, KeyRound, Pencil, Plus, RefreshCw, Trash2, Webhook } from '@lucide/vue'
+import { Check, Copy, KeyRound, Pencil, Plus, RefreshCw, ShieldOff, Trash2, Webhook } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { computed, reactive, ref } from 'vue'
 import { toast } from 'vue-sonner'
@@ -15,12 +15,14 @@ import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 
-const { query, webhooks, createMutation, updateMutation, rotateMutation, deleteMutation } = useWebhooks()
-const { copy } = useClipboard()
+const { query, webhooks, createMutation, updateMutation, rotateMutation, revokePreviousMutation, deleteMutation } = useWebhooks()
+const { copy, isSupported } = useClipboard({ legacy: true })
 
 const editorOpen = ref(false)
 const editing = ref<AdminWebhookView | null>(null)
 const deleting = ref<AdminWebhookView | null>(null)
+const rotating = ref<AdminWebhookView | null>(null)
+const rotateCustomSecret = ref('')
 const revealedSecret = ref<{ name: string; endpointUrl: string; secret: string; overlapUntil?: string | null } | null>(null)
 const copiedKey = ref<string | null>(null)
 const formError = ref<string | null>(null)
@@ -30,15 +32,19 @@ const form = reactive<{
   description: string
   provider: WebhookProviderKind
   enabled: boolean
+  allowMemberBinding: boolean
   allowedEventsRaw: string
   maxSkewSeconds: number
+  signingSecret: string
 }>({
   name: '',
   description: '',
   provider: 'Generic',
   enabled: true,
+  allowMemberBinding: true,
   allowedEventsRaw: '',
   maxSkewSeconds: 300,
+  signingSecret: '',
 })
 
 const busy = computed(
@@ -46,6 +52,7 @@ const busy = computed(
     createMutation.isPending.value
     || updateMutation.isPending.value
     || rotateMutation.isPending.value
+    || revokePreviousMutation.isPending.value
     || deleteMutation.isPending.value,
 )
 
@@ -56,8 +63,10 @@ function openCreate() {
   form.description = ''
   form.provider = 'Generic'
   form.enabled = true
+  form.allowMemberBinding = true
   form.allowedEventsRaw = ''
   form.maxSkewSeconds = 300
+  form.signingSecret = ''
   editorOpen.value = true
 }
 
@@ -68,9 +77,16 @@ function openEdit(w: AdminWebhookView) {
   form.description = w.description ?? ''
   form.provider = w.provider
   form.enabled = w.enabled
+  form.allowMemberBinding = w.allowMemberBinding
   form.allowedEventsRaw = w.allowedEvents.join(', ')
   form.maxSkewSeconds = w.maxTimestampSkewSeconds
+  form.signingSecret = ''
   editorOpen.value = true
+}
+
+function openRotate(w: AdminWebhookView) {
+  rotateCustomSecret.value = ''
+  rotating.value = w
 }
 
 function parseEvents(raw: string): string[] {
@@ -96,6 +112,7 @@ async function submitEditor() {
           name,
           description: form.description.trim() || null,
           enabled: form.enabled,
+          allowMemberBinding: form.allowMemberBinding,
           allowedEvents,
           maxTimestampSkewSeconds: form.maxSkewSeconds,
         },
@@ -109,6 +126,8 @@ async function submitEditor() {
         provider: form.provider,
         allowedEvents,
         maxTimestampSkewSeconds: form.maxSkewSeconds,
+        allowMemberBinding: form.allowMemberBinding,
+        signingSecret: form.signingSecret.trim() || null,
       })
       editorOpen.value = false
       revealedSecret.value = {
@@ -123,18 +142,34 @@ async function submitEditor() {
   }
 }
 
-async function rotateSecret(w: AdminWebhookView) {
+async function confirmRotateSecret() {
+  const target = rotating.value
+  if (!target) return
   try {
-    const res = await rotateMutation.mutateAsync(w.id)
+    const res = await rotateMutation.mutateAsync({
+      id: target.id,
+      input: { signingSecret: rotateCustomSecret.value.trim() || null },
+    })
+    rotating.value = null
+    rotateCustomSecret.value = ''
     revealedSecret.value = {
       name: res.webhook.name,
       endpointUrl: res.webhook.endpointUrl,
       secret: res.signingSecret,
       overlapUntil: res.previousSecretExpiresAt,
     }
-    toast.success(`Rotated signing secret for ${w.name}.`)
+    toast.success(`Rotated signing secret for ${target.name}.`)
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : 'Could not rotate secret.')
+  }
+}
+
+async function revokePrevious(w: AdminWebhookView) {
+  try {
+    await revokePreviousMutation.mutateAsync(w.id)
+    toast.success(`Revoked previous signing secret for ${w.name}.`)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : 'Could not revoke previous secret.')
   }
 }
 
@@ -151,12 +186,20 @@ async function confirmDelete() {
 }
 
 async function copyText(key: string, value: string, label: string) {
-  await copy(value)
-  copiedKey.value = key
-  toast.success(`${label} copied.`)
-  setTimeout(() => {
-    if (copiedKey.value === key) copiedKey.value = null
-  }, 2000)
+  if (!isSupported.value) {
+    toast.error(`Clipboard unavailable in this browser context; copy ${label.toLowerCase()} manually.`)
+    return
+  }
+  try {
+    await copy(value)
+    copiedKey.value = key
+    toast.success(`${label} copied.`)
+    setTimeout(() => {
+      if (copiedKey.value === key) copiedKey.value = null
+    }, 2000)
+  } catch {
+    toast.error(`Could not copy ${label.toLowerCase()}; select and copy manually.`)
+  }
 }
 </script>
 
@@ -213,6 +256,16 @@ async function copyText(key: string, value: string, label: string) {
     </div>
 
     <div
+      v-else-if="query.isError.value"
+      data-webhooks-error
+      role="alert"
+      class="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive flex items-center justify-between gap-3"
+    >
+      <span>Could not load inbound webhooks.</span>
+      <Button size="sm" variant="outline" @click="query.refetch()">Retry</Button>
+    </div>
+
+    <div
       v-else-if="webhooks.length === 0"
       data-webhooks-empty
       class="rounded-lg border border-dashed border-border p-8 text-center space-y-2"
@@ -235,6 +288,7 @@ async function copyText(key: string, value: string, label: string) {
                 <Badge :variant="w.enabled ? 'default' : 'outline'">
                   {{ w.enabled ? 'Enabled' : 'Disabled' }}
                 </Badge>
+                <Badge v-if="!w.allowMemberBinding" variant="outline">Admin only</Badge>
                 <Badge v-if="w.hasPreviousSecretOverlap" variant="outline">Rotation overlap active</Badge>
               </div>
               <CardDescription v-if="w.description">{{ w.description }}</CardDescription>
@@ -255,10 +309,21 @@ async function copyText(key: string, value: string, label: string) {
                 variant="outline"
                 :disabled="busy"
                 :aria-label="`Rotate secret ${w.name}`"
-                @click="rotateSecret(w)"
+                @click="openRotate(w)"
               >
                 <RefreshCw class="size-3.5" />
                 <span>Rotate secret</span>
+              </Button>
+              <Button
+                v-if="w.hasPreviousSecretOverlap"
+                size="sm"
+                variant="outline"
+                :disabled="busy"
+                :aria-label="`Revoke previous secret ${w.name}`"
+                @click="revokePrevious(w)"
+              >
+                <ShieldOff class="size-3.5" />
+                <span>Revoke previous</span>
               </Button>
               <Button
                 size="sm"
@@ -310,7 +375,7 @@ async function copyText(key: string, value: string, label: string) {
         <DialogHeader>
           <DialogTitle>{{ editing ? 'Edit webhook' : 'Create inbound webhook' }}</DialogTitle>
           <DialogDescription>
-            {{ editing ? 'Update name, status, and event filters. Endpoint URL and provider remain fixed.' : 'Generate an unguessable endpoint URL and HMAC signing secret.' }}
+            {{ editing ? 'Update name, status, and event filters. Endpoint URL and provider remain fixed.' : 'Generate an unguessable endpoint URL and HMAC signing secret (or paste a provider-issued secret).' }}
           </DialogDescription>
         </DialogHeader>
         <form class="space-y-4" @submit.prevent="submitEditor">
@@ -335,6 +400,16 @@ async function copyText(key: string, value: string, label: string) {
               <option value="Linear">Linear (Linear-Signature)</option>
             </select>
           </div>
+          <div v-if="!editing" class="space-y-1.5">
+            <Label for="wh-secret">Signing secret (optional — leave blank to auto-generate)</Label>
+            <Input
+              id="wh-secret"
+              v-model="form.signingSecret"
+              type="password"
+              autocomplete="off"
+              placeholder="Paste Linear / Svix secret if provider issues its own"
+            />
+          </div>
           <div class="space-y-1.5">
             <Label for="wh-events">Allowed events (comma-separated, blank for all)</Label>
             <Input id="wh-events" v-model="form.allowedEventsRaw" placeholder="push, pull_request, release" />
@@ -343,6 +418,10 @@ async function copyText(key: string, value: string, label: string) {
             <Label for="wh-skew">Max timestamp skew (seconds, 30–900)</Label>
             <Input id="wh-skew" v-model.number="form.maxSkewSeconds" type="number" min="30" max="900" />
           </div>
+          <label class="flex items-center gap-2 text-sm text-foreground">
+            <input v-model="form.allowMemberBinding" type="checkbox" class="rounded border-input" />
+            <span>Allow org members to bind Arrival Jobs to this webhook</span>
+          </label>
           <label v-if="editing" class="flex items-center gap-2 text-sm text-foreground">
             <input v-model="form.enabled" type="checkbox" class="rounded border-input" />
             <span>Webhook enabled</span>
@@ -353,6 +432,36 @@ async function copyText(key: string, value: string, label: string) {
             <Button type="submit" :disabled="busy">{{ editing ? 'Save' : 'Create webhook' }}</Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="Boolean(rotating)" @update:open="(v) => { if (!v) rotating = null }">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Rotate signing secret for {{ rotating?.name }}?</DialogTitle>
+          <DialogDescription>
+            <span v-if="rotating?.hasPreviousSecretOverlap" class="text-destructive font-medium">
+              A 24-hour rotation overlap is already active — rotating again will immediately invalidate the older secret.
+            </span>
+            <span v-else>
+              The current secret stays valid for 24 hours so you can update the sender without downtime.
+            </span>
+          </DialogDescription>
+        </DialogHeader>
+        <div class="space-y-1.5 py-2">
+          <Label for="wh-rotate-secret">New signing secret (optional — leave blank to auto-generate)</Label>
+          <Input
+            id="wh-rotate-secret"
+            v-model="rotateCustomSecret"
+            type="password"
+            autocomplete="off"
+            placeholder="Paste Linear / Svix secret or leave blank"
+          />
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="rotating = null">Cancel</Button>
+          <Button type="button" :disabled="busy" @click="confirmRotateSecret">Rotate secret</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
 

@@ -16,6 +16,7 @@ public static class PutJobYoloEndpoint
 
     public static ProblemDetails Validate(PutJobYoloRequest? req, [NotBody] Job job) =>
         req?.Yolo is null ? Refusals.BadRequest("Say whether yolo mode is on.")
+        : req.Yolo == true && !job.MayEnableYolo ? Refusals.BadRequest("Webhook-triggered jobs cannot enable auto-approve.")
         : req.Yolo == true && job.State == JobState.Done ? Refusals.Conflict("That job has already run.")
         : WolverineContinue.NoProblems;
 

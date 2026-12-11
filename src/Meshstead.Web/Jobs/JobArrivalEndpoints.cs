@@ -116,6 +116,8 @@ public static class CreateArrivalJobEndpoint
             var webhook = await webhookStore.LoadAsync(session, caller.OrgId, wid, ct);
             if (webhook is null)
                 return (Refusals.BadRequest("The selected webhook was not found in your organization."), null);
+            if (caller.Role != OrgRole.Admin && !webhook.AllowMemberBinding)
+                return (Refusals.BadRequest("This webhook is restricted to organization admins."), null);
             if (!string.IsNullOrWhiteSpace(input.Cron))
                 return (Refusals.BadRequest("Webhook arrival jobs cannot have a cron schedule."), null);
             webhookName = webhook.Name;
@@ -215,8 +217,11 @@ public static class PutJobArrivalEndpoint
                 return Refusals.BadRequest("Remove the cron or one-time schedule before binding a webhook trigger.");
             if (input.WebhookId is not { } wid)
                 return Refusals.BadRequest("A webhook must be selected.");
-            if (await webhookStore.LoadAsync(session, caller.OrgId, wid, ct) is null)
+            var webhook = await webhookStore.LoadAsync(session, caller.OrgId, wid, ct);
+            if (webhook is null)
                 return Refusals.BadRequest("The selected webhook was not found in your organization.");
+            if (caller.Role != OrgRole.Admin && !webhook.AllowMemberBinding)
+                return Refusals.BadRequest("This webhook is restricted to organization admins.");
             return WolverineContinue.NoProblems;
         }
         if (job.TargetRoomId is not null)
@@ -258,11 +263,12 @@ public static class PutJobArrivalEndpoint
                 Math.Clamp(input.LookaheadHours, 1, 168),
                 Math.Clamp(input.PollIntervalMinutes, (int)JobLimits.Floor.TotalMinutes, 1440));
 
-        if (!JobCard.SameArrival(job.Arrival, updated))
+        if (!JobCard.SameArrival(job.Arrival, updated) || updated.Source == JobArrivalSource.Webhook)
         {
             job.Yolo = false;
             job.AllowCodeShip = false;
-            job.Secrets.Clear();
+            if (!JobCard.SameArrival(job.Arrival, updated))
+                job.Secrets.Clear();
         }
         job.Arrival = updated;
         job.NextRunAt = JobTimes.Next(job, clock.GetUtcNow());

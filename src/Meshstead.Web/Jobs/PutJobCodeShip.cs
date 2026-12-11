@@ -17,7 +17,7 @@ public static class PutJobCodeShipEndpoint
     public static ProblemDetails Validate(PutJobCodeShipRequest? req, [NotBody] Job job) =>
         req?.AllowCodeShip is null ? Refusals.BadRequest("Say whether unattended code-ship is allowed.")
         : req.AllowCodeShip == true && job.State == JobState.Done ? Refusals.Conflict("That job has already run.")
-        : req.AllowCodeShip == true && job.Arrival?.Source == JobArrivalSource.Webhook ? Refusals.BadRequest("Webhook-triggered jobs cannot enable code-ship.")
+        : req.AllowCodeShip == true && !job.MayAllowCodeShip ? Refusals.BadRequest("Webhook-triggered jobs cannot enable code-ship.")
         : WolverineContinue.NoProblems;
 
     [WolverinePut("/api/jobs/{jobId}/code-ship"), EmptyResponse]

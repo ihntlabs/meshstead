@@ -242,7 +242,7 @@ public static class EgressWire
             EgressRefusal.GitRefused => "the request is not an allowlisted Git smart-HTTP operation",
             EgressRefusal.ApiRefused => "the request is not one the signed route takes",
             EgressRefusal.NotAllowed => "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox",
-            EgressRefusal.UnattendedGuard => "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or repo-write API call)",
+            EgressRefusal.UnattendedGuard => "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

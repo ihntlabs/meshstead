@@ -142,6 +142,7 @@ const arrivalPillLabel = computed(() => {
           <span>{{ job.notify ? 'Notify: On' : 'Notify: Off' }}</span>
         </Button>
         <Button
+          v-if="job.arrival?.source !== 'Webhook'"
           data-yolo
           variant="outline"
           size="sm"

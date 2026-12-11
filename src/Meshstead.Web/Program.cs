@@ -894,6 +894,12 @@ app.Use(async (context, next) =>
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: e.Title).ExecuteAsync(context);
     }
+    catch (JasperFx.DocumentAlreadyExistsException) when (context.Request.Path.StartsWithSegments("/api/webhooks") && !context.Response.HasStarted)
+    {
+        // Concurrent identical webhook delivery lost the atomic WebhookDeliveryReceipt insert race.
+        context.Response.Clear();
+        await Results.Ok(new { accepted = true, duplicate = true }).ExecuteAsync(context);
+    }
 });
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
