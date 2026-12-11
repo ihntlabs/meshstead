@@ -12,6 +12,7 @@ public enum SubagentStatus
     Completed = 3,
     Failed = 4,
     Cancelled = 5,
+    Paused = 6,
 }
 
 /// <summary>One tool call executed inside an isolated subagent step.</summary>
@@ -37,6 +38,22 @@ public sealed class SubagentStep
     public List<SubagentCall> Calls { get; set; } = [];
     public TokenUsage? Usage { get; set; }
     public DateTimeOffset At { get; set; }
+}
+
+/// <summary>
+/// Phase-1 checkpoint of an in-flight <see cref="SubagentRun"/> step: persisted immediately after the LLM
+/// returns tool calls so redelivery or resume skips the LLM call and any already-completed tool calls.
+/// </summary>
+public sealed class SubagentPendingStep
+{
+    public int Step { get; set; }
+    public string? AssistantText { get; set; }
+    public string? Reasoning { get; set; }
+    public TokenUsage? Usage { get; set; }
+    public List<SubagentCall> RequestedCalls { get; set; } = [];
+    public List<SubagentCall> CompletedCalls { get; set; } = [];
+    public bool CutOff { get; set; }
+    public DateTimeOffset DecidedAt { get; set; }
 }
 
 /// <summary>
@@ -85,4 +102,18 @@ public sealed class SubagentRun
     public string? SharedPrefixGroupId { get; set; }
     /// <summary>Zero-based deterministic index of this sibling within its <see cref="SharedPrefixGroupId"/>.</summary>
     public int SiblingIndex { get; set; }
+
+    public SubagentPendingStep? PendingStep { get; set; }
+    public Guid? LeaseId { get; set; }
+    public int ProviderEntry { get; set; }
+    public int ResumeCount { get; set; }
+    public int AutoResumeCount { get; set; }
+    public DateTimeOffset? LastCheckpointAt { get; set; }
+    public DateTimeOffset? LeaseExpiresAt { get; set; }
+    public DateTimeOffset? NextRetryAt { get; set; }
+    public string? RetryReason { get; set; }
+    public DateTimeOffset? ActiveWindowStartedAt { get; set; }
+    public TimeSpan ActiveElapsed { get; set; }
+
+    public bool CanResume => Status is SubagentStatus.Paused or SubagentStatus.Failed;
 }

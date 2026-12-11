@@ -4,6 +4,7 @@ using System.Text.Json;
 using JasperFx;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -49,7 +50,10 @@ public static class RunSubagentStepHandler
         ILogger<RunSubagentStep> logger,
         CancellationToken ct,
         IPluginCatalog? plugins = null,
-        ISandboxShape? shape = null)
+        ISandboxShape? shape = null,
+        ProviderSkips? skips = null,
+        IToolOutputArchiver? artifacts = null,
+        CompactionSettings? compactionSettings = null)
     {
         SubagentRun? run;
         ConversationThread? thread;
@@ -62,7 +66,13 @@ public static class RunSubagentStepHandler
         await using (var q = store.QuerySession())
         {
             run = await q.LoadAsync<SubagentRun>(cmd.RunId, ct);
-            if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
+            if (run is null || run.Status != SubagentStatus.Running)
+                return;
+            if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+                return;
+
+            var hasPending = run.PendingStep is { } pending && pending.Step == cmd.Step;
+            if (!hasPending && run.Step != cmd.Step - 1)
                 return;
 
             var batch = q.CreateBatchQuery();
@@ -89,62 +99,27 @@ public static class RunSubagentStepHandler
         if (thread is null or { Closed: true } || room is null or { Archived: true } or { Gone: true }
             || !room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
         {
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Cancelled, null, "Parent thread or room is no longer active.", clock, ct);
+            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Cancelled, null, "Parent thread or room is no longer active.", clock, ct);
             return;
         }
 
         if (targetAgent is null || targetAgent.OrgId != run.OrgId)
         {
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found.", clock, ct);
+            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found.", clock, ct);
             return;
         }
 
         var now = clock.GetUtcNow();
-        if (subagentSettings.Timeout > TimeSpan.Zero && run.StartedAt is { } started && now - started >= subagentSettings.Timeout)
+        var activeAnchor = run.ActiveWindowStartedAt ?? run.StartedAt;
+        var activeElapsed = run.ActiveElapsed + (activeAnchor is { } anchor && now > anchor ? now - anchor : TimeSpan.Zero);
+        if (subagentSettings.Timeout > TimeSpan.Zero && activeElapsed >= subagentSettings.Timeout)
         {
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Failed, null,
+            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null,
                 string.Create(CultureInfo.InvariantCulture, $"Subagent timed out after {subagentSettings.Timeout.TotalSeconds:0}s."), clock, ct);
             return;
         }
 
-        var atLimit = cmd.Step > run.MaxSteps;
-        var allowedSet = run.AllowedTools.ToHashSet(StringComparer.Ordinal);
-        bool ToolAllowed(string toolName) =>
-            plugins is null || org is null || org.IsPluginEnabled(plugins.PluginOfTool(toolName));
-
-        var offered = new List<ToolDefinition>();
-        if (!atLimit)
-        {
-            var requestedNames = allowedSet.Append("artifact_read").Distinct(StringComparer.Ordinal);
-            offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
-            foreach (var server in mcpServers)
-            {
-                if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth)
-                    continue;
-                foreach (var spec in server.EnabledTools())
-                {
-                    if (allowedSet.Contains(spec.ToolName))
-                        offered.Add(McpRules.ToToolDefinition(server, spec));
-                }
-            }
-            offered.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
-        }
-
         var currentAudience = room.People.Select(p => new PersonId(p)).ToHashSet();
-        var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
-        var prompt = BuildCleanPrompt(run, targetAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot);
-
-        IChatClient client;
-        try
-        {
-            client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(targetAgent, ct), secrets, logger);
-        }
-        catch (ProviderException e)
-        {
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Failed, null, Truncate(e.Message, 500), clock, ct);
-            return;
-        }
-
         var turnCtx = new TurnContext(
             new OrgId(run.OrgId),
             new RoomId(run.RoomId),
@@ -157,150 +132,339 @@ public static class RunSubagentStepHandler
             Turn: new TurnId(run.Id),
             WorkspaceKeyOverride: run.WorkspaceKeyOverride);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(turnSettings.Timeout);
-
-        ChatResponse response;
-        try
+        SubagentPendingStep pendingStep;
+        if (run.PendingStep is { } existingPending && existingPending.Step == cmd.Step)
         {
-            var declarations = offered.Select(DecideNextHandler.Declaration).ToList();
-            var chatOptions = new ChatOptions
-            {
-                AdditionalProperties = new AdditionalPropertiesDictionary
-                {
-                    [PromptCacheHints.TtlProperty] = PromptCacheHints.ShortTtlWire,
-                },
-            };
-            if (declarations.Count > 0)
-            {
-                chatOptions.Tools = [.. declarations];
-                chatOptions.ToolMode = ChatToolMode.Auto;
-            }
-            response = await client.GetResponseAsync(prompt, chatOptions, timeout.Token);
+            pendingStep = existingPending;
         }
-        catch (Exception e) when (!ct.IsCancellationRequested)
+        else
         {
-            var reason = e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
-            var decision = ErrorDecisions.Decide(e);
-            if (decision == ErrorDecision.Retry && cmd.Attempt < turnSettings.RetryDelays.Count)
+            var atLimit = cmd.Step > run.MaxSteps;
+            var allowedSet = run.AllowedTools.ToHashSet(StringComparer.Ordinal);
+            bool ToolAllowed(string toolName) =>
+                plugins is null || org is null || org.IsPluginEnabled(plugins.PluginOfTool(toolName));
+
+            var offered = new List<ToolDefinition>();
+            if (!atLimit)
             {
-                var delay = turnSettings.RetryDelays[cmd.Attempt];
-                await ScheduleRetryAsync(store, scopes, cmd, delay, ct);
+                var requestedNames = allowedSet.Append("artifact_read").Distinct(StringComparer.Ordinal);
+                offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
+                foreach (var server in mcpServers)
+                {
+                    if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth)
+                        continue;
+                    foreach (var spec in server.EnabledTools())
+                    {
+                        if (allowedSet.Contains(spec.ToolName))
+                            offered.Add(McpRules.ToToolDefinition(server, spec));
+                    }
+                }
+                offered.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+            }
+
+            var effectiveSkips = skips ?? new ProviderSkips(clock);
+            var pick = ProviderChain.Pick(targetAgent, run.ProviderEntry, effectiveSkips);
+            var activeAgent = targetAgent.On(pick.Entry);
+            var hasNextProvider = pick.Entry + 1 < targetAgent.Chain.Count;
+
+            var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
+            var prunedOutputs = await PruneAndArchiveStepsAsync(run, currentAudience, orgSnapshot, compactionSettings, artifacts, clock, logger, ct);
+            var prompt = BuildCleanPrompt(run, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
+
+            IChatClient client;
+            try
+            {
+                client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(activeAgent, ct), secrets, logger);
+            }
+            catch (ProviderException e)
+            {
+                effectiveSkips.Fail(activeAgent.Provider, activeAgent.Model, FallbackReason.Unusable);
+                if (hasNextProvider)
+                {
+                    var nextPick = ProviderChain.Pick(targetAgent, pick.Entry + 1, effectiveSkips);
+                    if (await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
+                        return;
+                }
+                await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, Truncate(e.Message, 500), clock, ct);
                 return;
             }
-            logger.LogWarning(e, "Subagent run {RunId} step {Step} failed: {Reason}", run.Id, cmd.Step, reason);
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Failed, null, Truncate(reason, 500), clock, ct);
-            return;
-        }
 
-        var usage = new TokenUsage(
-            targetAgent.Provider,
-            targetAgent.Model,
-            response.Usage?.InputTokenCount,
-            response.Usage?.OutputTokenCount,
-            response.Usage?.CachedInputTokenCount);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(turnSettings.Timeout);
 
-        if (run.SharedPrefixGroupId is not null)
-        {
-            logger.LogInformation(
-                "Subagent run {RunId} (group {GroupId}, sibling {SiblingIndex}, step {Step}) LLM usage: input={InputTokens}, cache_read={CachedInputTokens}, output={OutputTokens}.",
-                run.Id, run.SharedPrefixGroupId, run.SiblingIndex, cmd.Step,
-                usage.InputTokens ?? 0, usage.CachedInputTokens ?? 0, usage.OutputTokens ?? 0);
-        }
-
-        var assistantText = string.IsNullOrWhiteSpace(response.Text) ? null : response.Text;
-        var reasoning = DecideNextHandler.Reasoning(response);
-        var calls = atLimit ? [] : DecideNextHandler.Calls(response);
-        var cutOff = response.FinishReason == ChatFinishReason.Length;
-
-        if (calls.Count == 0)
-        {
-            if (string.IsNullOrWhiteSpace(assistantText))
+            ChatResponse response;
+            try
             {
-                await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Failed, null,
-                    atLimit
-                        ? $"Step budget exhausted ({run.MaxSteps} steps) without a final answer."
-                        : "Model returned an empty reply.",
+                var declarations = offered.Select(DecideNextHandler.Declaration).ToList();
+                var chatOptions = new ChatOptions
+                {
+                    AdditionalProperties = new AdditionalPropertiesDictionary
+                    {
+                        [PromptCacheHints.TtlProperty] = PromptCacheHints.ShortTtlWire,
+                    },
+                };
+                if (declarations.Count > 0)
+                {
+                    chatOptions.Tools = [.. declarations];
+                    chatOptions.ToolMode = ChatToolMode.Auto;
+                }
+                response = await client.GetResponseAsync(prompt, chatOptions, timeout.Token);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
+                var reason = timedOut
+                    ? $"timeout: no reply within {turnSettings.Timeout.TotalSeconds:0} seconds"
+                    : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
+                var decision = timedOut ? ErrorDecision.Fail : ErrorDecisions.Decide(e);
+
+                if (e is ProviderException { RetryAfter: { } retryAfter })
+                {
+                    if (cmd.Attempt < subagentSettings.MaxRateLimitRetries)
+                    {
+                        var clamped = TimeSpan.FromSeconds(Math.Clamp(retryAfter.TotalSeconds, 1, 300));
+                        await ScheduleRateLimitRetryAsync(store, scopes, cmd, clamped, Truncate(reason, 200), turnSettings, clock, ct);
+                        return;
+                    }
+                }
+                else if (decision == ErrorDecision.Retry && cmd.Attempt < turnSettings.RetryDelays.Count)
+                {
+                    var delay = turnSettings.RetryDelays[cmd.Attempt];
+                    await ScheduleRateLimitRetryAsync(store, scopes, cmd, delay, Truncate(reason, 200), turnSettings, clock, ct);
+                    return;
+                }
+
+                var why = ProviderFallback.ReasonFor(e, timedOut);
+                if (why is { } moveFor)
+                {
+                    effectiveSkips.Fail(activeAgent.Provider, activeAgent.Model, moveFor);
+                    if (hasNextProvider)
+                    {
+                        var nextPick = ProviderChain.Pick(targetAgent, pick.Entry + 1, effectiveSkips);
+                        if (nextPick.Entry < targetAgent.Chain.Count
+                            && await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
+                        {
+                            logger.LogWarning(e, "Subagent run {RunId} step {Step} moving from {Provider} {Model} to chain entry {Entry}.",
+                                run.Id, cmd.Step, activeAgent.Provider, activeAgent.Model, nextPick.Entry);
+                            return;
+                        }
+                    }
+                }
+
+                if (e is ProviderException || decision == ErrorDecision.Retry || timedOut)
+                {
+                    logger.LogWarning(e, "Subagent run {RunId} step {Step} pausing after exhausting retries/fallback: {Reason}",
+                        run.Id, cmd.Step, reason);
+                    await ParkPausedAsync(store, scopes, cmd.RunId, cmd.LeaseId, Truncate(reason, 500), clock, ct);
+                    return;
+                }
+
+                logger.LogWarning(e, "Subagent run {RunId} step {Step} failed: {Reason}", run.Id, cmd.Step, reason);
+                await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, Truncate(reason, 500), clock, ct);
+                return;
+            }
+
+            var usage = new TokenUsage(
+                activeAgent.Provider,
+                activeAgent.Model,
+                response.Usage?.InputTokenCount,
+                response.Usage?.OutputTokenCount,
+                response.Usage?.CachedInputTokenCount);
+
+            if (run.SharedPrefixGroupId is not null)
+            {
+                logger.LogInformation(
+                    "Subagent run {RunId} (group {GroupId}, sibling {SiblingIndex}, step {Step}) LLM usage: input={InputTokens}, cache_read={CachedInputTokens}, output={OutputTokens}.",
+                    run.Id, run.SharedPrefixGroupId, run.SiblingIndex, cmd.Step,
+                    usage.InputTokens ?? 0, usage.CachedInputTokens ?? 0, usage.OutputTokens ?? 0);
+            }
+
+            var assistantText = string.IsNullOrWhiteSpace(response.Text) ? null : response.Text;
+            var reasoning = DecideNextHandler.Reasoning(response);
+            var calls = atLimit ? [] : DecideNextHandler.Calls(response);
+            var cutOff = response.FinishReason == ChatFinishReason.Length;
+
+            if (calls.Count == 0)
+            {
+                if (string.IsNullOrWhiteSpace(assistantText))
+                {
+                    await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null,
+                        atLimit
+                            ? $"Step budget exhausted ({run.MaxSteps} steps) without a final answer."
+                            : "Model returned an empty reply.",
+                        clock, ct, usage, cmd.Step, reasoning);
+                    return;
+                }
+
+                await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Completed, assistantText, null,
                     clock, ct, usage, cmd.Step, reasoning);
                 return;
             }
 
-            await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Completed, assistantText, null,
-                clock, ct, usage, cmd.Step, reasoning);
-            return;
-        }
-
-        var executedCalls = new List<SubagentCall>(calls.Count);
-        var spawnedChildren = new List<Guid>();
-        var usedIds = run.Steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
-
-        foreach (var call in calls)
-        {
-            var callId = string.IsNullOrWhiteSpace(call.CallId) ? $"sub_{cmd.Step}_{executedCalls.Count}" : call.CallId;
-            var argsJson = DecideNextHandler.ArgumentsJson(call);
-            if (usedIds.Contains(callId) || executedCalls.Any(x => x.CallId == callId))
+            var requestedCalls = new List<SubagentCall>(calls.Count);
+            for (var i = 0; i < calls.Count; i++)
             {
-                executedCalls.Add(new SubagentCall
+                var call = calls[i];
+                var callId = string.IsNullOrWhiteSpace(call.CallId) ? $"sub_{cmd.Step}_{i}" : call.CallId;
+                var argsJson = DecideNextHandler.ArgumentsJson(call);
+                requestedCalls.Add(new SubagentCall
                 {
                     CallId = callId,
                     Tool = call.Name,
                     ArgumentsJson = argsJson,
+                    Outcome = call.Exception is not null || cutOff ? ToolOutcome.Refused : default,
+                    Content = call.Exception is not null || cutOff ? DecideNextHandler.CutOffArguments : "",
+                    Scope = Scope.Room(turnCtx.Room).ToString(),
+                });
+            }
+
+            pendingStep = new SubagentPendingStep
+            {
+                Step = cmd.Step,
+                AssistantText = assistantText,
+                Reasoning = reasoning,
+                Usage = usage,
+                RequestedCalls = requestedCalls,
+                CompletedCalls = [],
+                CutOff = cutOff,
+                DecidedAt = clock.GetUtcNow(),
+            };
+
+            if (!await SavePendingStepAsync(store, scopes, cmd, pendingStep, turnSettings, clock, ct))
+                return;
+        }
+
+        var completedCalls = pendingStep.CompletedCalls.ToList();
+        var completedById = completedCalls.ToDictionary(c => c.CallId, StringComparer.Ordinal);
+        var spawnedChildren = completedCalls
+            .Where(c => c.SpawnedChildRunId is not null)
+            .Select(c => c.SpawnedChildRunId!.Value)
+            .ToList();
+        var usedIds = run.Steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var reqCall in pendingStep.RequestedCalls)
+        {
+            if (completedById.ContainsKey(reqCall.CallId))
+                continue;
+
+            SubagentCall executed;
+            if (usedIds.Contains(reqCall.CallId) || completedCalls.Any(x => x.CallId == reqCall.CallId))
+            {
+                executed = new SubagentCall
+                {
+                    CallId = reqCall.CallId,
+                    Tool = reqCall.Tool,
+                    ArgumentsJson = reqCall.ArgumentsJson,
                     Outcome = ToolOutcome.Refused,
                     Content = DecideNextHandler.UsedCallId,
                     Scope = Scope.Room(turnCtx.Room).ToString(),
-                });
-                continue;
+                };
             }
-            if (call.Exception is not null || cutOff)
+            else if (reqCall.Outcome == ToolOutcome.Refused && !string.IsNullOrEmpty(reqCall.Content))
             {
-                executedCalls.Add(new SubagentCall
+                executed = reqCall;
+            }
+            else
+            {
+                var exec = await toolRunner.ExecuteAsync(new SubagentToolRequest(
+                    run.Id,
+                    cmd.Step,
+                    run.Depth,
+                    run.AllowedTools,
+                    new ToolCall(reqCall.CallId, reqCall.Tool, reqCall.ArgumentsJson),
+                    turnCtx,
+                    MaxResultChars: null), ct);
+
+                executed = new SubagentCall
                 {
-                    CallId = callId,
-                    Tool = call.Name,
-                    ArgumentsJson = argsJson,
-                    Outcome = ToolOutcome.Refused,
-                    Content = DecideNextHandler.CutOffArguments,
-                    Scope = Scope.Room(turnCtx.Room).ToString(),
-                });
-                continue;
+                    CallId = reqCall.CallId,
+                    Tool = reqCall.Tool,
+                    ArgumentsJson = reqCall.ArgumentsJson,
+                    Outcome = exec.Outcome,
+                    Content = exec.Content,
+                    Scope = exec.Scope,
+                    Truncated = exec.Truncated,
+                    Withheld = exec.Withheld,
+                    SpawnedChildRunId = exec.SpawnedChildRunId,
+                };
             }
 
-            var exec = await toolRunner.ExecuteAsync(new SubagentToolRequest(
-                run.Id,
-                cmd.Step,
-                run.Depth,
-                run.AllowedTools,
-                new ToolCall(callId, call.Name, argsJson),
-                turnCtx,
-                MaxResultChars: null), ct);
-
-            executedCalls.Add(new SubagentCall
-            {
-                CallId = callId,
-                Tool = call.Name,
-                ArgumentsJson = argsJson,
-                Outcome = exec.Outcome,
-                Content = exec.Content,
-                Scope = exec.Scope,
-                Truncated = exec.Truncated,
-                Withheld = exec.Withheld,
-                SpawnedChildRunId = exec.SpawnedChildRunId,
-            });
-            if (exec.SpawnedChildRunId is { } childId)
+            completedCalls.Add(executed);
+            completedById[executed.CallId] = executed;
+            if (executed.SpawnedChildRunId is { } childId && !spawnedChildren.Contains(childId))
                 spawnedChildren.Add(childId);
+
+            if (!await SavePendingCallAsync(store, scopes, cmd, executed, turnSettings, clock, ct))
+                return;
         }
 
         var stepRecord = new SubagentStep
         {
             Step = cmd.Step,
-            AssistantText = assistantText,
-            Reasoning = reasoning,
-            Calls = executedCalls,
-            Usage = usage,
+            AssistantText = pendingStep.AssistantText,
+            Reasoning = pendingStep.Reasoning,
+            Calls = completedCalls,
+            Usage = pendingStep.Usage,
             At = clock.GetUtcNow(),
         };
 
-        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, subagentSettings, ct);
+        await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, turnSettings, subagentSettings, clock, ct);
+    }
+
+    private static async Task<bool> SavePendingStepAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        RunSubagentStep cmd,
+        SubagentPendingStep pendingStep,
+        TurnSettings turnSettings,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await using var session = store.LightweightSession();
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
+            return false;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return false;
+
+        var now = clock.GetUtcNow();
+        run.PendingStep = pendingStep;
+        run.LastCheckpointAt = now;
+        run.LeaseExpiresAt = now + SubagentLease.Duration(turnSettings);
+        run.NextRetryAt = null;
+        run.RetryReason = null;
+        session.Store(run);
+        await session.SaveChangesAsync(ct);
+        return true;
+    }
+
+    private static async Task<bool> SavePendingCallAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        RunSubagentStep cmd,
+        SubagentCall executedCall,
+        TurnSettings turnSettings,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await using var session = store.LightweightSession();
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.Status != SubagentStatus.Running || run.PendingStep is not { } pending || pending.Step != cmd.Step)
+            return false;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return false;
+
+        if (!pending.CompletedCalls.Any(c => string.Equals(c.CallId, executedCall.CallId, StringComparison.Ordinal)))
+            pending.CompletedCalls.Add(executedCall);
+
+        var now = clock.GetUtcNow();
+        run.LastCheckpointAt = now;
+        run.LeaseExpiresAt = now + SubagentLease.Duration(turnSettings);
+        session.Store(run);
+        await session.SaveChangesAsync(ct);
+        return true;
     }
 
     private static async Task CommitStepAsync(
@@ -309,7 +473,9 @@ public static class RunSubagentStepHandler
         RunSubagentStep cmd,
         SubagentStep stepRecord,
         List<Guid> spawnedChildren,
+        TurnSettings turnSettings,
         SubagentSettings subagentSettings,
+        TimeProvider clock,
         CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -320,15 +486,25 @@ public static class RunSubagentStepHandler
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
             return;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return;
 
+        var now = clock.GetUtcNow();
         run.Steps.Add(stepRecord);
         run.Step = cmd.Step;
+        run.PendingStep = null;
+        run.LastCheckpointAt = now;
+        run.NextRetryAt = null;
+        run.RetryReason = null;
         AddUsage(run, stepRecord.Usage);
 
         if (spawnedChildren.Count > 0)
         {
             run.PendingChildRunIds.AddRange(spawnedChildren);
             run.Status = SubagentStatus.WaitingOnChild;
+            run.LeaseId = null;
+            run.LeaseExpiresAt = null;
+            AccumulateActiveElapsed(run, now);
             session.Store(run);
             var childRuns = await session.LoadManyAsync<SubagentRun>(ct, spawnedChildren);
             var staggerById = childRuns.ToDictionary(
@@ -366,37 +542,188 @@ public static class RunSubagentStepHandler
             return;
         }
 
+        var newLeaseId = Guid.NewGuid();
+        var newLeaseExpiresAt = now + SubagentLease.Duration(turnSettings);
+        run.LeaseId = newLeaseId;
+        run.LeaseExpiresAt = newLeaseExpiresAt;
         session.Store(run);
-        var next = new RunSubagentStep(run.Id, cmd.Step + 1);
+
+        var next = new RunSubagentStep(run.Id, cmd.Step + 1, LeaseId: newLeaseId);
+        var check = new CheckSubagentRun(run.Id, cmd.Step + 1, newLeaseId, newLeaseExpiresAt);
         if (outbox is not null)
         {
             await outbox.PublishAsync(next);
+            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
             await session.SaveChangesAsync(ct);
         }
         else
         {
             await session.SaveChangesAsync(ct);
             if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            {
                 await bus.PublishAsync(next);
+                await bus.ScheduleAsync(check, newLeaseExpiresAt);
+            }
         }
         if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } stepNotifier)
             await stepNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
 
-    private static async Task ScheduleRetryAsync(IDocumentStore store, IServiceScopeFactory scopes, RunSubagentStep cmd, TimeSpan delay, CancellationToken ct)
+    private static async Task ScheduleRateLimitRetryAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        RunSubagentStep cmd,
+        TimeSpan delay,
+        string retryReason,
+        TurnSettings turnSettings,
+        TimeProvider clock,
+        CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var next = cmd with { Attempt = cmd.Attempt + 1 };
-        if (scope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
+        await using var session = store.LightweightSession();
+        outbox?.Enroll(session);
+
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.Status != SubagentStatus.Running)
+            return;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return;
+
+        var now = clock.GetUtcNow();
+        var newLeaseId = Guid.NewGuid();
+        var newLeaseExpiresAt = now + delay + SubagentLease.Duration(turnSettings);
+        run.LeaseId = newLeaseId;
+        run.LeaseExpiresAt = newLeaseExpiresAt;
+        run.NextRetryAt = now + delay;
+        run.RetryReason = retryReason;
+        session.Store(run);
+
+        var next = cmd with { Attempt = cmd.Attempt + 1, LeaseId = newLeaseId };
+        var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
+        var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
+
+        if (outbox is not null)
         {
-            await using var session = store.LightweightSession();
-            outbox.Enroll(session);
             await outbox.ScheduleAsync(next, delay);
+            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+            await outbox.PublishAsync(notice);
             await session.SaveChangesAsync(ct);
         }
-        else if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        else
         {
-            await bus.ScheduleAsync(next, delay);
+            await session.SaveChangesAsync(ct);
+            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            {
+                await bus.ScheduleAsync(next, delay);
+                await bus.ScheduleAsync(check, newLeaseExpiresAt);
+                await bus.PublishAsync(notice);
+            }
+        }
+    }
+
+    private static async Task<bool> MoveProviderAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        RunSubagentStep cmd,
+        int nextProviderEntry,
+        TurnSettings turnSettings,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
+        await using var session = store.LightweightSession();
+        outbox?.Enroll(session);
+
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.Status != SubagentStatus.Running)
+            return false;
+        if (cmd.LeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return false;
+
+        var now = clock.GetUtcNow();
+        var newLeaseId = Guid.NewGuid();
+        var newLeaseExpiresAt = now + SubagentLease.Duration(turnSettings);
+        run.ProviderEntry = nextProviderEntry;
+        run.NextRetryAt = null;
+        run.RetryReason = null;
+        run.LeaseId = newLeaseId;
+        run.LeaseExpiresAt = newLeaseExpiresAt;
+        session.Store(run);
+
+        var next = new RunSubagentStep(run.Id, cmd.Step, Attempt: 0, LeaseId: newLeaseId);
+        var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
+        var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
+
+        if (outbox is not null)
+        {
+            await outbox.PublishAsync(next);
+            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+            await outbox.PublishAsync(notice);
+            await session.SaveChangesAsync(ct);
+        }
+        else
+        {
+            await session.SaveChangesAsync(ct);
+            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            {
+                await bus.PublishAsync(next);
+                await bus.ScheduleAsync(check, newLeaseExpiresAt);
+                await bus.PublishAsync(notice);
+            }
+        }
+
+        return true;
+    }
+
+    private static async Task ParkPausedAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        Guid runId,
+        Guid? expectedLeaseId,
+        string reason,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
+        await using var session = store.LightweightSession();
+        outbox?.Enroll(session);
+
+        var run = await session.LoadAsync<SubagentRun>(runId, ct);
+        if (run is null || run.Status != SubagentStatus.Running)
+            return;
+        if (expectedLeaseId is { } expectedLease && run.LeaseId != expectedLease)
+            return;
+
+        var now = clock.GetUtcNow();
+        AccumulateActiveElapsed(run, now);
+        run.Status = SubagentStatus.Paused;
+        run.LeaseId = null;
+        run.LeaseExpiresAt = null;
+        run.NextRetryAt = null;
+        run.RetryReason = null;
+        run.FailureReason = reason;
+        session.Store(run);
+
+        var parentNotice = new SubagentRunCompleted(run.Id, run.ParentThreadId);
+        var activityNotice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
+
+        if (outbox is not null)
+        {
+            await outbox.PublishAsync(parentNotice);
+            await outbox.PublishAsync(activityNotice);
+            await session.SaveChangesAsync(ct);
+        }
+        else
+        {
+            await session.SaveChangesAsync(ct);
+            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            {
+                await bus.PublishAsync(parentNotice);
+                await bus.PublishAsync(activityNotice);
+            }
         }
     }
 
@@ -404,6 +731,7 @@ public static class RunSubagentStepHandler
         IDocumentStore store,
         IServiceScopeFactory scopes,
         Guid runId,
+        Guid? expectedLeaseId,
         SubagentStatus status,
         string? resultSummary,
         string? failureReason,
@@ -421,6 +749,8 @@ public static class RunSubagentStepHandler
         var run = await session.LoadAsync<SubagentRun>(runId, ct);
         if (run is null || run.Status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled)
             return;
+        if (expectedLeaseId is { } expectedLease && run.LeaseId is not null && run.LeaseId != expectedLease)
+            return;
 
         var now = clock.GetUtcNow();
         if (finalStep is { } step && run.Step < step)
@@ -437,7 +767,14 @@ public static class RunSubagentStepHandler
             AddUsage(run, usage);
         }
 
+        AccumulateActiveElapsed(run, now);
         run.Status = status;
+        run.PendingStep = null;
+        run.LeaseId = null;
+        run.LeaseExpiresAt = null;
+        run.NextRetryAt = null;
+        run.RetryReason = null;
+        run.LastCheckpointAt = now;
         run.ResultSummary = resultSummary;
         run.FailureReason = failureReason;
         run.CompletedAt = now;
@@ -459,6 +796,124 @@ public static class RunSubagentStepHandler
             await notifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
 
+    private static void AccumulateActiveElapsed(SubagentRun run, DateTimeOffset now)
+    {
+        if (run.ActiveWindowStartedAt is { } anchor)
+        {
+            var delta = now - anchor;
+            if (delta > TimeSpan.Zero)
+                run.ActiveElapsed += delta;
+            run.ActiveWindowStartedAt = null;
+        }
+    }
+
+    private static async Task<IReadOnlyDictionary<(int Step, string CallId), string>?> PruneAndArchiveStepsAsync(
+        SubagentRun run,
+        IReadOnlySet<PersonId> audience,
+        OrgSnapshot orgSnapshot,
+        CompactionSettings? compactionSettings,
+        IToolOutputArchiver? artifacts,
+        TimeProvider clock,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var compaction = compactionSettings ?? new CompactionSettings();
+        if (run.Steps.Count <= compaction.PruneKeepRecentSteps)
+            return null;
+
+        var ordered = run.Steps.OrderBy(s => s.Step).ToList();
+        var turnSteps = ordered.Select(s => new TurnStepRecord
+        {
+            Id = $"{run.Id:N}:{s.Step}",
+            TurnId = run.Id,
+            Step = s.Step,
+            Agent = run.TargetAgentId,
+            Calls = [.. s.Calls.Select(c => new StepCall
+            {
+                CallId = c.CallId,
+                Tool = c.Tool,
+                ArgumentsJson = c.ArgumentsJson,
+                State = StepCallState.Done,
+                Outcome = c.Outcome,
+                Content = c.Content,
+                Scope = c.Scope,
+                Truncated = c.Truncated,
+                Withheld = c.Withheld,
+            })],
+        }).ToList();
+
+        var prunable = ToolOutputPruner.CollectPrunableCalls(
+            turnSteps,
+            compaction.PruneKeepRecentSteps,
+            compaction.PruneMinOutputChars);
+        if (prunable.Count == 0)
+            return null;
+
+        Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null;
+        if (artifacts is not null)
+        {
+            var toArchive = new List<ArchivedToolOutput>(prunable.Count);
+            foreach (var (_, call) in prunable)
+            {
+                if (call.Withheld || string.IsNullOrEmpty(call.Content))
+                    continue;
+                if (!Scope.TryParse(call.Scope, out var parsedScope)
+                    || !VisibilityPolicy.UsableFor(audience, Visibility.Of(parsedScope), orgSnapshot))
+                    continue;
+
+                toArchive.Add(new ArchivedToolOutput(
+                    ArchivedToolOutput.IdFor(run.Id, call.CallId),
+                    run.OrgId,
+                    call.Tool,
+                    call.Scope,
+                    call.Content,
+                    run.Id,
+                    clock.GetUtcNow()));
+            }
+
+            if (toArchive.Count > 0)
+            {
+                try
+                {
+                    await artifacts.EnsureArchivedBatchAsync(toArchive, ct);
+                    var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+                    resolveArtifactId = (_, call) =>
+                    {
+                        var id = ArchivedToolOutput.IdFor(run.Id, call.CallId);
+                        return archivedIds.Contains(id) ? id : null;
+                    };
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(
+                        "Could not archive pruned subagent tool outputs ({ArtifactIds}); falling back to cleared placeholders ({Error})",
+                        string.Join(", ", toArchive.Select(a => a.Id)),
+                        e.GetType().Name);
+                }
+            }
+        }
+
+        var pruned = ToolOutputPruner.Prune(turnSteps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars, resolveArtifactId);
+        if (pruned.PrunedCalls == 0)
+            return null;
+
+        var map = new Dictionary<(int Step, string CallId), string>();
+        for (var i = 0; i < turnSteps.Count; i++)
+        {
+            var origCalls = turnSteps[i].Calls;
+            var prunedCalls = pruned.Steps[i].Calls;
+            for (var j = 0; j < origCalls.Count; j++)
+            {
+                if (!string.Equals(origCalls[j].Content, prunedCalls[j].Content, StringComparison.Ordinal)
+                    && prunedCalls[j].Content is { } replacement)
+                {
+                    map[(turnSteps[i].Step, origCalls[j].CallId)] = replacement;
+                }
+            }
+        }
+        return map.Count > 0 ? map : null;
+    }
+
     internal static IList<ChatMessage> BuildCleanPrompt(
         SubagentRun run,
         AgentDefinition targetAgent,
@@ -467,7 +922,8 @@ public static class RunSubagentStepHandler
         bool atLimit,
         bool microVmContainers,
         IReadOnlySet<PersonId>? audience = null,
-        OrgSnapshot? orgSnapshot = null)
+        OrgSnapshot? orgSnapshot = null,
+        IReadOnlyDictionary<(int Step, string CallId), string>? prunedOutputs = null)
     {
         var head = new StringBuilder();
         head.Append(PromptBuilder.NameLine(targetAgent, orgName)).Append("\n\n");
@@ -547,8 +1003,11 @@ public static class RunSubagentStepHandler
             foreach (var call in step.Calls)
             {
                 var usable = IsCallUsable(call);
+                var rawContent = prunedOutputs is not null && prunedOutputs.TryGetValue((step.Step, call.CallId), out var prunedText)
+                    ? prunedText
+                    : call.Content;
                 var payload = usable
-                    ? $"<tool_output untrusted=\"true\" outcome=\"{call.Outcome}\">\n{call.Content.Replace("</tool_output", "&lt;/tool_output", StringComparison.OrdinalIgnoreCase)}\n</tool_output>"
+                    ? $"<tool_output untrusted=\"true\" outcome=\"{call.Outcome}\">\n{rawContent.Replace("</tool_output", "&lt;/tool_output", StringComparison.OrdinalIgnoreCase)}\n</tool_output>"
                     : PromptBuilder.WithheldResult;
                 messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, payload)]));
             }

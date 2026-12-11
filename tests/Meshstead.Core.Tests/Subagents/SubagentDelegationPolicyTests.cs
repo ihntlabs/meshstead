@@ -203,4 +203,23 @@ public class SubagentDelegationPolicyTests
         var toolResult = prompt[3].Contents.OfType<Microsoft.Extensions.AI.FunctionResultContent>().Single().Result!.ToString()!;
         toolResult.ShouldBe(Meshstead.Turns.PromptBuilder.WithheldResult);
     }
+
+    [Fact]
+    public void subagent_settings_checkpoint_and_retry_defaults()
+    {
+        var defaults = new SubagentSettings();
+        defaults.MaxRateLimitRetries.ShouldBe(5);
+        defaults.MaxAutoResumes.ShouldBe(2);
+        defaults.MaxManualResumes.ShouldBe(5);
+        defaults.Problem().ShouldBeNull();
+
+        new SubagentSettings { MaxRateLimitRetries = -1 }.Problem().ShouldNotBeNull();
+        new SubagentSettings { MaxAutoResumes = -1 }.Problem().ShouldNotBeNull();
+        new SubagentSettings { MaxManualResumes = -1 }.Problem().ShouldNotBeNull();
+
+        new SubagentRun { Status = SubagentStatus.Paused }.CanResume.ShouldBeTrue();
+        new SubagentRun { Status = SubagentStatus.Failed }.CanResume.ShouldBeTrue();
+        new SubagentRun { Status = SubagentStatus.Running }.CanResume.ShouldBeFalse();
+        new SubagentRun { Status = SubagentStatus.Completed }.CanResume.ShouldBeFalse();
+    }
 }

@@ -90,12 +90,13 @@ public static class SubagentRunCompletedHandler
         SubagentRunCompleted cmd,
         LoadedSubagentCompletion loaded,
         IDocumentSession session,
+        TurnSettings turnSettings,
         TimeProvider clock,
         ILogger<SubagentRunCompleted> logger)
     {
         var run = loaded.Run;
         if (run.ParentSubagentRunId is not null)
-            return InjectIntoParentSubagent(run, loaded.ParentRun, session, logger);
+            return InjectIntoParentSubagent(run, loaded.ParentRun, session, turnSettings, clock, logger);
 
         return InjectIntoParentThread(run, loaded.Room!, loaded.TargetAgentName!, loaded.ThreadStream!, session, clock, logger);
     }
@@ -104,12 +105,17 @@ public static class SubagentRunCompletedHandler
         SubagentRun child,
         SubagentRun? parent,
         IDocumentSession session,
+        TurnSettings turnSettings,
+        TimeProvider clock,
         ILogger logger)
     {
         if (parent is null || parent.Status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled)
         {
-            child.CompletionInjected = true;
-            session.Store(child);
+            if (child.Status != SubagentStatus.Paused)
+            {
+                child.CompletionInjected = true;
+                session.Store(child);
+            }
             return [];
         }
 
@@ -125,18 +131,29 @@ public static class SubagentRunCompletedHandler
         }
 
         parent.PendingChildRunIds.RemoveAll(id => id == child.Id);
-        child.CompletionInjected = true;
-        session.Store(child);
+        if (child.Status != SubagentStatus.Paused)
+        {
+            child.CompletionInjected = true;
+            session.Store(child);
+        }
 
         var outgoing = new OutgoingMessages();
         if (parent.PendingChildRunIds.Count == 0 && parent.Status == SubagentStatus.WaitingOnChild)
         {
+            var now = clock.GetUtcNow();
+            var leaseId = Guid.NewGuid();
+            var leaseExpiresAt = now + SubagentLease.Duration(turnSettings);
             parent.Status = SubagentStatus.Running;
-            outgoing.Add(new RunSubagentStep(parent.Id, parent.Step + 1));
+            parent.ActiveWindowStartedAt = now;
+            parent.LeaseId = leaseId;
+            parent.LeaseExpiresAt = leaseExpiresAt;
+            var nextStep = parent.Step + 1;
+            outgoing.Add(new RunSubagentStep(parent.Id, nextStep, LeaseId: leaseId));
+            outgoing.Add(new CheckSubagentRun(parent.Id, nextStep, leaseId, leaseExpiresAt).DelayedFor(leaseExpiresAt - now));
         }
         outgoing.Add(new ThreadActivityChangedNotice(child.ParentThreadId, child.RoomId));
         session.Store(parent);
-        logger.LogInformation("Injected child subagent {ChildId} completion into parent subagent {ParentId}.", child.Id, parent.Id);
+        logger.LogInformation("Injected child subagent {ChildId} ({Status}) into parent subagent {ParentId}.", child.Id, child.Status, parent.Id);
         return outgoing;
     }
 
@@ -184,10 +201,13 @@ public static class SubagentRunCompletedHandler
         var turnId = TurnIds.ForTrigger(messageId, run.ParentAgentId).Value;
         stream.AppendOne(new TurnQueued(turnId, run.ParentAgentId, messageId, TurnMode.Required));
 
-        run.CompletionInjected = true;
-        session.Store(run);
+        if (run.Status != SubagentStatus.Paused)
+        {
+            run.CompletionInjected = true;
+            session.Store(run);
+        }
 
-        logger.LogInformation("Subagent run {RunId} ({Status}, {Steps} steps) injected completion into thread {ThreadId}.",
+        logger.LogInformation("Subagent run {RunId} ({Status}, {Steps} steps) injected notice into thread {ThreadId}.",
             run.Id, run.Status, run.Step, run.ParentThreadId);
 
         var outgoing = new OutgoingMessages
@@ -218,6 +238,12 @@ public static class SubagentRunCompletedHandler
                 ? body
                 : body[..SubagentDelegationPolicy.MaxResultChars] + "\n[truncated]";
             sb.Append("\n\n").Append(trimmed);
+        }
+        if (run.Status == SubagentStatus.Paused)
+        {
+            sb.Append("\n\n")
+                .Append(CultureInfo.InvariantCulture,
+                    $"This subagent is paused at step {run.Step}/{run.MaxSteps} with its checkpoint preserved. You can resume it via `delegate_task` with `resume_run_id: \"{run.Id}\"` (or from the thread activity card).");
         }
         return sb.ToString();
     }

@@ -395,6 +395,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
         ["GET /api/chat/search"] = Audience.Member,
         ["POST /api/threads/{threadId}/turns/{turnId}/retry"] = Audience.InlineGate,
+        ["POST /api/threads/{threadId}/subagents/{runId}/resume"] = Audience.InlineGate,
         ["GET /api/threads/{threadId}/activity"] = Audience.Member,
         ["GET /api/threads/{threadId}/turns/running"] = Audience.Member,
         // A chat's "remembered" lines: the member gate, then each store's admission for the caller.

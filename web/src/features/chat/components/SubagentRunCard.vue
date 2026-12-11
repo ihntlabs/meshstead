@@ -1,18 +1,39 @@
 <script setup lang="ts">
-import { AlertCircle, Ban, Bot, CheckCircle2, ChevronRight, Clock } from '@lucide/vue'
+import { AlertCircle, Ban, Bot, CheckCircle2, ChevronRight, Clock, PauseCircle, Play } from '@lucide/vue'
+import { useTimestamp } from '@vueuse/core'
 import { computed, shallowRef } from 'vue'
 import { clockTime } from '@/shared/lib/time'
 import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
+import { resumeSubagent } from '../api'
 import type { SubagentRunActivity } from '../types'
 
-const props = defineProps<{ run: SubagentRunActivity }>()
+const props = defineProps<{
+  run: SubagentRunActivity
+  threadId?: string
+}>()
+
+const emit = defineEmits<{
+  resumed: [runId: string]
+}>()
 
 const expanded = shallowRef(false)
+const resuming = shallowRef(false)
+const resumeError = shallowRef<string | null>(null)
+const now = useTimestamp()
 
 const isActive = computed(
   () => props.run.status === 'Queued' || props.run.status === 'Running' || props.run.status === 'WaitingOnChild',
 )
+
+const isRetrying = computed(() => {
+  if (!isActive.value || !props.run.nextRetryAt) return false
+  const ts = Date.parse(props.run.nextRetryAt)
+  return Number.isFinite(ts) && ts > now.value
+})
+
+const canResume = computed(() => props.run.canResume ?? (props.run.status === 'Paused' || props.run.status === 'Failed'))
 
 const statusLabel = computed(() => {
   switch (props.run.status) {
@@ -28,15 +49,34 @@ const statusLabel = computed(() => {
       return 'Failed'
     case 'Cancelled':
       return 'Cancelled'
+    case 'Paused':
+      return 'Paused'
+    default:
+      return props.run.status
   }
 })
 
 const badgeClass = computed(() => {
   if (isActive.value) return 'border-primary/30 bg-primary/10 text-primary'
+  if (props.run.status === 'Paused') return 'border-status-warning/30 bg-status-warning/10 text-status-warning'
   if (props.run.status === 'Completed') return 'border-status-success/30 bg-status-success/10 text-status-success'
   if (props.run.status === 'Failed') return 'border-destructive/40 bg-destructive/10 text-destructive'
   return 'border-border bg-muted text-muted-foreground'
 })
+
+async function onResume() {
+  if (!props.threadId || resuming.value) return
+  resuming.value = true
+  resumeError.value = null
+  try {
+    await resumeSubagent(props.threadId, props.run.id)
+    emit('resumed', props.run.id)
+  } catch (err) {
+    resumeError.value = err instanceof Error ? err.message : 'Could not resume subagent.'
+  } finally {
+    resuming.value = false
+  }
+}
 
 const totalTokens = computed(() => props.run.inputTokens + props.run.outputTokens)
 const summaryText = computed(() => props.run.failureReason || props.run.resultSummary || null)
@@ -57,6 +97,7 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
     >
       <span class="mt-0.5 shrink-0" aria-hidden="true">
         <Spinner v-if="isActive" class="size-4 text-primary" />
+        <PauseCircle v-else-if="run.status === 'Paused'" class="size-4 text-status-warning" />
         <CheckCircle2 v-else-if="run.status === 'Completed'" class="size-4 text-status-success" />
         <AlertCircle v-else-if="run.status === 'Failed'" class="size-4 text-destructive" />
         <Ban v-else class="size-4 text-muted-foreground" />
@@ -70,6 +111,15 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
           </span>
           <Badge variant="outline" :class="['h-5 px-2 text-[0.6875rem] font-medium', badgeClass]">
             {{ statusLabel }}
+          </Badge>
+          <Badge
+            v-if="isRetrying"
+            variant="outline"
+            data-subagent-retrying
+            :title="run.retryReason ?? undefined"
+            class="h-5 border-status-warning/30 bg-status-warning/10 px-2 text-[0.6875rem] font-medium text-status-warning"
+          >
+            Retrying
           </Badge>
           <span class="text-xs text-muted-foreground tabular-nums">
             step {{ run.step }}/{{ run.maxSteps }}
@@ -92,6 +142,28 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
         aria-hidden="true"
       />
     </button>
+
+    <div
+      v-if="canResume && threadId"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-3.5 py-2 text-xs"
+    >
+      <span v-if="resumeError" class="text-destructive">{{ resumeError }}</span>
+      <span v-else class="text-muted-foreground">
+        {{ run.hasPendingCheckpoint ? 'Checkpoint saved — ready to resume.' : 'Paused — ready to resume.' }}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-subagent-resume
+        :disabled="resuming"
+        class="min-h-8 gap-1.5 px-2.5 text-xs"
+        @click="onResume"
+      >
+        <Play class="size-3.5" aria-hidden="true" />
+        {{ resuming ? 'Resuming…' : 'Resume' }}
+      </Button>
+    </div>
 
     <div
       v-if="expanded"

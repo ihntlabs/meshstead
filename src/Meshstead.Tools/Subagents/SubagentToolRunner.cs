@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
+using JasperFx;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Secrets;
@@ -95,6 +97,12 @@ public sealed class SubagentToolRunner(
                 false);
         }
 
+        var def = tool.Definition;
+        var claimed = def.Effect != ToolEffect.Read;
+        var runId = ToolRun.IdFor(request.SubagentRunId, request.Call.CallId);
+        if (claimed && await EarlierAnswerAsync(runId, def.Name, roomScope, ct) is { } earlier)
+            return earlier;
+
         // Scrub secrets from arguments before checking or invoking.
         var held = await ListSecretsAsync(services, ct);
         if (held is null)
@@ -131,22 +139,48 @@ public sealed class SubagentToolRunner(
                 false);
         }
 
-        var budget = await ResolveBudgetAsync(tool.Definition, request.Context.Agent.Value, ct);
+        var budget = await ResolveBudgetAsync(def, request.Context.Agent.Value, ct);
         callScope.Budget = budget;
+
+        if (claimed && !await ClaimAsync(runId, def.Name, ct))
+        {
+            return await EarlierAnswerAsync(runId, def.Name, roomScope, ct)
+                ?? Uncertain(def.Name, roomScope);
+        }
 
         using var timeout = new CancellationTokenSource(budget, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        var execResult = await InvokeAndFormatAsync(tool, scrubbedCall, request, callScope, roomScope, cap, budget, services, linked.Token, timeout.Token, ct);
+        if (claimed)
+            await FinishAsync(runId, def.Name, request, execResult);
+        return execResult;
+    }
+
+    private async Task<SubagentToolExecutionResult> InvokeAndFormatAsync(
+        ITool tool,
+        ToolCall scrubbedCall,
+        SubagentToolRequest request,
+        ToolCallScope callScope,
+        string roomScope,
+        int cap,
+        TimeSpan budget,
+        IServiceProvider services,
+        CancellationToken linkedToken,
+        CancellationToken timeoutToken,
+        CancellationToken ct)
+    {
+        var name = scrubbedCall.Tool;
         ToolResult? result;
         try
         {
-            result = await tool.InvokeAsync(scrubbedCall, request.Context, services, linked.Token).WaitAsync(linked.Token);
+            result = await tool.InvokeAsync(scrubbedCall, request.Context, services, linkedToken).WaitAsync(linkedToken);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return new SubagentToolExecutionResult(ToolOutcome.Failed, $"{tool.Definition.Name} was stopped before it finished.", roomScope, false);
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutToken.IsCancellationRequested)
         {
             var seconds = budget.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
             return new SubagentToolExecutionResult(ToolOutcome.Failed, $"{tool.Definition.Name} did not finish within {seconds} seconds.", roomScope, false);
@@ -204,6 +238,66 @@ public sealed class SubagentToolRunner(
             truncated,
             callScope.LastSpawnedSubagentRunId);
     }
+
+    private async Task<bool> ClaimAsync(string runId, string tool, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        session.Insert(new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() });
+        try
+        {
+            await session.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DocumentAlreadyExistsException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<SubagentToolExecutionResult?> EarlierAnswerAsync(string runId, string tool, string roomScope, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var run = await query.LoadAsync<ToolRun>(runId, ct);
+        if (run is null) return null;
+        if (run.Reply is { } reply)
+        {
+            return new SubagentToolExecutionResult(
+                reply.Outcome,
+                reply.Content,
+                reply.Scope,
+                reply.Truncated,
+                Withheld: string.Equals(reply.Content, SubagentDelegationPolicy.WithheldResult, StringComparison.Ordinal));
+        }
+        return Uncertain(tool, roomScope);
+    }
+
+    private async Task FinishAsync(string runId, string tool, SubagentToolRequest request, SubagentToolExecutionResult result)
+    {
+        try
+        {
+            await using var session = store.LightweightSession();
+            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() };
+            run.FinishedAt = clock.GetUtcNow();
+            run.Reply = new ToolExecuted(
+                request.Context.Thread.Value,
+                request.SubagentRunId,
+                request.Step,
+                request.Call.CallId,
+                result.Outcome,
+                result.Content,
+                result.Scope,
+                result.Truncated);
+            session.Store(run);
+            await session.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogError("The answer of subagent tool call {RunId} ({Tool}) could not be stored ({Error})", runId, tool, e.GetType().Name);
+        }
+    }
+
+    private static SubagentToolExecutionResult Uncertain(string tool, string roomScope) =>
+        new(ToolOutcome.Failed, $"{tool} may or may not have finished: it was interrupted. Check before trying again.", roomScope, false);
 
     private async Task<Artifact?> SpillAsync(
         string whole,

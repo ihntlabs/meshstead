@@ -27,14 +27,15 @@ public sealed class DelegateTaskTool : ITool
         {
           "type": "object",
           "properties": {
-            "task": { "type": "string", "minLength": 1, "maxLength": 16000, "description": "Self-contained task instructions and expected output for the subagent." },
+            "task": { "type": "string", "minLength": 1, "maxLength": 16000, "description": "Self-contained task instructions and expected output for the subagent (required unless resuming via resume_run_id)." },
             "agent": { "type": "string", "maxLength": 64, "description": "Optional target agent id in this org (defaults to yourself). Its toolset is intersected with yours." },
             "tools": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 64, "description": "Optional subset of tool names to grant the subagent (still intersected with your toolset)." },
             "max_steps": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Optional step budget for the subagent." },
             "context": { "type": "string", "maxLength": 16000, "description": "Optional focused context snippet (parent chat history is not inherited)." },
-            "share_workspace": { "type": "boolean", "description": "When true (default on Kanban card turns), the subagent runs inside your workspace so it can inspect files, build, and test running servers directly. Set false for an isolated workspace." }
-          },
-          "required": ["task"]
+            "share_workspace": { "type": "boolean", "description": "When true (default on Kanban card turns), the subagent runs inside your workspace so it can inspect files, build, and test running servers directly. Set false for an isolated workspace." },
+            "resume_run_id": { "type": "string", "description": "Optional subagent run id to resume from its last durable checkpoint instead of starting a new run." },
+            "additional_steps": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Optional extra step budget to add when resuming a paused or failed subagent run." }
+          }
         }
         """;
 
@@ -61,6 +62,53 @@ public sealed class DelegateTaskTool : ITool
 
         var clock = services.GetRequiredService<TimeProvider>();
         var now = clock.GetUtcNow();
+        var store = services.GetRequiredService<IDocumentStore>();
+
+        if (plan.ResumeRun is { } existing)
+        {
+            existing.AllowedTools = [.. plan.AllowedTools];
+            if (plan.ParentSubagentRunId is not null)
+            {
+                existing.ParentSubagentRunId = plan.ParentSubagentRunId;
+                existing.ParentSubagentCallId = call.CallId;
+            }
+
+            var resumeCmd = new ResumeSubagentRun(existing.Id, plan.AdditionalSteps);
+            var committed = false;
+            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+            {
+                await using var outboxScope = scopeFactory.CreateAsyncScope();
+                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+                {
+                    await using var session = store.LightweightSession();
+                    outbox.Enroll(session);
+                    session.Store(existing);
+                    await outbox.PublishAsync(resumeCmd);
+                    await session.SaveChangesAsync(ct);
+                    committed = true;
+                }
+            }
+            if (!committed)
+            {
+                await using var session = store.LightweightSession();
+                session.Store(existing);
+                await session.SaveChangesAsync(ct);
+                var bus = services.GetRequiredService<IMessageBus>();
+                await bus.PublishAsync(resumeCmd);
+            }
+
+            if (services.GetService<ToolCallScope>() is { } resumeCallScope)
+                resumeCallScope.LastSpawnedSubagentRunId = existing.Id;
+
+            if (services.GetService<Meshstead.Rooms.IThreadActivityNotifier>() is { } resumeNotifier)
+                await resumeNotifier.ActivityChangedAsync(ctx.Thread.Value, ctx.Room.Value, ct);
+
+            return ToolResult.Ok(
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Resumed subagent task {existing.Id} (agent: {existing.TargetAgentId}, step {existing.Step}/{plan.StepBudget}, resume #{existing.ResumeCount + 1}). Completion will be delivered back to this thread automatically."),
+                visibility);
+        }
+
         var run = new SubagentRun
         {
             Id = Guid.NewGuid(),
@@ -89,7 +137,6 @@ public sealed class DelegateTaskTool : ITool
             CreatedAt = now,
         };
 
-        var store = services.GetRequiredService<IDocumentStore>();
         // When spawned from inside an already-running subagent step, persist only as Queued here and let
         // RunSubagentStepHandler.CommitStepAsync publish StartSubagentRun atomically alongside WaitingOnChild
         // + PendingChildRunIds so the child cannot finish before the parent is ready to receive its result.
@@ -160,7 +207,9 @@ public sealed class DelegateTaskTool : ITool
         string? SharedWorkspaceKey,
         string SharedPrefixGroupId,
         int SiblingIndex,
-        TimeSpan StaggerDelay);
+        TimeSpan StaggerDelay,
+        SubagentRun? ResumeRun = null,
+        int AdditionalSteps = 0);
 
     private static async Task<(DelegationPlan? Plan, string? Error)> PrepareAsync(
         ToolCall call,
@@ -176,6 +225,81 @@ public sealed class DelegateTaskTool : ITool
         var currentDepth = callScope?.DelegationDepth ?? 0;
         var parentSubRunId = callScope?.ParentSubagentRunId;
 
+        var store = services.GetRequiredService<IDocumentStore>();
+        var plugins = services.GetService<IPluginCatalog>();
+        var registry = services.GetService<ToolRegistry>();
+
+        IReadOnlyCollection<string> ExpandWorkspaceBrowser(IReadOnlyCollection<string> tools)
+        {
+            if (registry is null || tools.Contains(BrowserTool.Name, StringComparer.Ordinal))
+                return tools;
+            var hasWorkspace = tools.Any(name => registry.TryGet(name, out var t) && t.Definition.Group == ToolGroups.Workspace);
+            return hasWorkspace ? [.. tools, BrowserTool.Name] : tools;
+        }
+
+        if (args.ResumeRunId is { } resumeRunId)
+        {
+            await using var rq = store.QuerySession();
+            var existing = await rq.LoadAsync<SubagentRun>(resumeRunId, ct);
+            if (existing is null
+                || existing.OrgId != ctx.Org.Value
+                || existing.RoomId != ctx.Room.Value
+                || existing.ParentThreadId != ctx.Thread.Value
+                || !string.Equals(existing.ParentAgentId, ctx.Agent.Value, StringComparison.Ordinal))
+            {
+                return (null, $"Subagent run \"{resumeRunId}\" was not found in this thread for this agent.");
+            }
+            if (!existing.CanResume)
+                return (null, $"Subagent run \"{resumeRunId}\" is {existing.Status} and cannot be resumed.");
+            if (existing.ResumeCount >= settings.MaxManualResumes)
+                return (null, $"Subagent run \"{resumeRunId}\" has reached the maximum resume limit ({settings.MaxManualResumes}).");
+
+            var resumeOrg = await rq.LoadAsync<Organization>(ctx.Org.Value, ct);
+            var resumeParentAgent = await rq.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
+            if (resumeParentAgent is null || resumeParentAgent.OrgId != ctx.Org.Value)
+                return (null, "Parent agent could not be loaded.");
+
+            var activeForResume = parentSubRunId is { } rSubId
+                ? await rq.Query<SubagentRun>()
+                    .CountAsync(r => r.ParentSubagentRunId == rSubId
+                        && (r.Status == SubagentStatus.Queued || r.Status == SubagentStatus.Running || r.Status == SubagentStatus.WaitingOnChild), ct)
+                : await rq.Query<SubagentRun>()
+                    .CountAsync(r => r.ParentTurnId == ctx.Turn.Value && r.ParentSubagentRunId == null
+                        && (r.Status == SubagentStatus.Queued || r.Status == SubagentStatus.Running || r.Status == SubagentStatus.WaitingOnChild), ct);
+            if (activeForResume >= settings.MaxConcurrentPerTurn)
+                return (null, $"Too many active subagent tasks for this turn (limit {settings.MaxConcurrentPerTurn}). Wait for existing subagents to finish.");
+
+            bool IsResumePluginAllowed(string toolName) =>
+                plugins is null || resumeOrg is null || resumeOrg.IsPluginEnabled(plugins.PluginOfTool(toolName));
+
+            var callerTools = callScope?.EffectiveTools ?? ExpandWorkspaceBrowser(resumeParentAgent.Tools);
+            var reintersected = SubagentDelegationPolicy.IntersectTools(
+                callerTools,
+                existing.AllowedTools,
+                null,
+                existing.Depth,
+                existing.MaxDepth,
+                IsResumePluginAllowed);
+
+            var additional = Math.Clamp(args.AdditionalSteps ?? 0, 0, SubagentSettings.MaxAllowedStepBudget);
+            var cappedBudget = Math.Min(SubagentSettings.MaxAllowedStepBudget, existing.MaxSteps + additional);
+            return (new DelegationPlan(
+                existing.TaskPrompt,
+                existing.ContextSummary,
+                existing.TargetAgentId,
+                existing.Depth,
+                existing.MaxDepth,
+                cappedBudget,
+                reintersected,
+                parentSubRunId,
+                existing.WorkspaceKeyOverride,
+                existing.SharedPrefixGroupId ?? "",
+                existing.SiblingIndex,
+                TimeSpan.Zero,
+                ResumeRun: existing,
+                AdditionalSteps: additional), null);
+        }
+
         if (SubagentDelegationPolicy.ValidateDepth(currentDepth, settings.MaxDepth) is { } depthErr)
             return (null, depthErr);
 
@@ -186,9 +310,6 @@ public sealed class DelegateTaskTool : ITool
         var targetIdRaw = string.IsNullOrWhiteSpace(args.Agent) ? ctx.Agent.Value : args.Agent.Trim();
         if (!AgentId.TryParse(targetIdRaw, out var targetAgentId))
             return (null, $"\"{targetIdRaw}\" is not a valid agent id.");
-
-        var store = services.GetRequiredService<IDocumentStore>();
-        var plugins = services.GetService<IPluginCatalog>();
 
         await using var q = store.QuerySession();
         var org = await q.LoadAsync<Organization>(ctx.Org.Value, ct);
@@ -213,17 +334,8 @@ public sealed class DelegateTaskTool : ITool
         if (activeChildren >= settings.MaxConcurrentPerTurn)
             return (null, $"Too many active subagent tasks for this turn (limit {settings.MaxConcurrentPerTurn}). Wait for existing subagents to finish.");
 
-        bool IsPluginAllowed(string toolName) =>
+        bool IsNewPluginAllowed(string toolName) =>
             plugins is null || org is null || org.IsPluginEnabled(plugins.PluginOfTool(toolName));
-
-        var registry = services.GetService<ToolRegistry>();
-        IReadOnlyCollection<string> ExpandWorkspaceBrowser(IReadOnlyCollection<string> tools)
-        {
-            if (registry is null || tools.Contains(BrowserTool.Name, StringComparer.Ordinal))
-                return tools;
-            var hasWorkspace = tools.Any(name => registry.TryGet(name, out var t) && t.Definition.Group == ToolGroups.Workspace);
-            return hasWorkspace ? [.. tools, BrowserTool.Name] : tools;
-        }
 
         var parentTools = callScope?.EffectiveTools ?? ExpandWorkspaceBrowser(parentAgent.Tools);
         var targetTools = ExpandWorkspaceBrowser(targetAgent.Tools);
@@ -234,7 +346,7 @@ public sealed class DelegateTaskTool : ITool
             args.Tools,
             nextDepth,
             settings.MaxDepth,
-            IsPluginAllowed);
+            IsNewPluginAllowed);
 
         var shareWorkspace = args.ShareWorkspace ?? (Initiators.BoardCardOf(ctx.InitiatedBy) is not null);
         var sharedWorkspaceKey = shareWorkspace ? Workspaces.For(ctx).Key : null;
@@ -254,7 +366,7 @@ public sealed class DelegateTaskTool : ITool
             parentTools,
             nextDepth,
             settings.MaxDepth,
-            IsPluginAllowed,
+            IsNewPluginAllowed,
             ExpandWorkspaceBrowser,
             sharedPrefixGroupId,
             ct);
@@ -353,7 +465,15 @@ public sealed class DelegateTaskTool : ITool
                 && r.SharedPrefixGroupId == sharedPrefixGroupId, ct);
     }
 
-    private sealed record Args(string Task, string? Agent, IReadOnlyList<string>? Tools, int? MaxSteps, string? Context, bool? ShareWorkspace);
+    private sealed record Args(
+        string Task,
+        string? Agent,
+        IReadOnlyList<string>? Tools,
+        int? MaxSteps,
+        string? Context,
+        bool? ShareWorkspace,
+        Guid? ResumeRunId = null,
+        int? AdditionalSteps = null);
 
     private static bool TryParseArgs(string json, out Args args, out string error)
     {
@@ -376,20 +496,47 @@ public sealed class DelegateTaskTool : ITool
             return false;
         }
 
-        if (!root.TryGetProperty("task", out var taskEl) || taskEl.ValueKind != JsonValueKind.String)
+        Guid? resumeRunId = null;
+        if (root.TryGetProperty("resume_run_id", out var resumeEl) && resumeEl.ValueKind != JsonValueKind.Null)
         {
-            error = "\"task\" is required and must be text.";
-            return false;
+            if (resumeEl.ValueKind != JsonValueKind.String || !Guid.TryParse(resumeEl.GetString(), out var parsedId))
+            {
+                error = "\"resume_run_id\" must be a valid run UUID.";
+                return false;
+            }
+            resumeRunId = parsedId;
         }
-        var task = taskEl.GetString()!.Trim();
-        if (task.Length == 0)
+
+        int? additionalSteps = null;
+        if (root.TryGetProperty("additional_steps", out var addEl) && addEl.ValueKind != JsonValueKind.Null)
         {
-            error = "\"task\" cannot be blank.";
-            return false;
+            if (addEl.ValueKind != JsonValueKind.Number || !addEl.TryGetInt32(out var addVal) || addVal < 0)
+            {
+                error = "\"additional_steps\" must be a non-negative whole number.";
+                return false;
+            }
+            additionalSteps = addVal;
         }
-        if (task.Length > SubagentDelegationPolicy.MaxTaskChars)
+
+        var task = "";
+        if (root.TryGetProperty("task", out var taskEl) && taskEl.ValueKind != JsonValueKind.Null)
         {
-            error = $"\"task\" can be at most {SubagentDelegationPolicy.MaxTaskChars} characters.";
+            if (taskEl.ValueKind != JsonValueKind.String)
+            {
+                error = "\"task\" must be text.";
+                return false;
+            }
+            task = taskEl.GetString()!.Trim();
+            if (task.Length > SubagentDelegationPolicy.MaxTaskChars)
+            {
+                error = $"\"task\" can be at most {SubagentDelegationPolicy.MaxTaskChars} characters.";
+                return false;
+            }
+        }
+
+        if (resumeRunId is null && task.Length == 0)
+        {
+            error = "\"task\" is required and cannot be blank unless \"resume_run_id\" is provided.";
             return false;
         }
 
@@ -464,7 +611,7 @@ public sealed class DelegateTaskTool : ITool
             shareWorkspace = swEl.GetBoolean();
         }
 
-        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace);
+        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace, resumeRunId, additionalSteps);
         return true;
     }
 }

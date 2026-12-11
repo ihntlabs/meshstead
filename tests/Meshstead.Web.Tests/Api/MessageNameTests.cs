@@ -46,6 +46,11 @@ public class MessageNameTests
     [InlineData(typeof(RequestDelivery), "meshstead.delivery.request.v1")]
     [InlineData(typeof(SendWebPush), "meshstead.delivery.web-push.v1")]
     [InlineData(typeof(SendChannelDelivery), "meshstead.delivery.channel.v1")]
+    [InlineData(typeof(StartSubagentRun), "meshstead.subagent.start.v1")]
+    [InlineData(typeof(RunSubagentStep), "meshstead.subagent.step.v1")]
+    [InlineData(typeof(SubagentRunCompleted), "meshstead.subagent.completed.v1")]
+    [InlineData(typeof(CheckSubagentRun), "meshstead.subagent.check.v1")]
+    [InlineData(typeof(ResumeSubagentRun), "meshstead.subagent.resume.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

@@ -667,6 +667,7 @@ watch(
                 v-for="run in chat.subagentRuns"
                 :key="run.id"
                 :run="run"
+                :thread-id="chat.currentThreadId ?? undefined"
               />
             </div>
           </section>

@@ -199,6 +199,7 @@ public class StoredEnumTests
     [InlineData(SubagentStatus.Completed, 3)]
     [InlineData(SubagentStatus.Failed, 4)]
     [InlineData(SubagentStatus.Cancelled, 5)]
+    [InlineData(SubagentStatus.Paused, 6)]
     public void subagent_status_numbers_never_change(SubagentStatus value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
