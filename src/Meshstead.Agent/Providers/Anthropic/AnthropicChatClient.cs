@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Rooms;
 using Microsoft.Extensions.AI;
 
 namespace Meshstead.Providers.Anthropic;
@@ -17,11 +18,13 @@ namespace Meshstead.Providers.Anthropic;
 public sealed class AnthropicChatClient(string model, string apiKey, string? baseUrl = null, HttpClient? http = null) : IChatClient
 {
     private const string RedactedThinkingKey = "anthropicRedactedThinking";
+    private const string ExtendedCacheTtlBeta = "extended-cache-ttl-2025-04-11";
     private const int DefaultThinkingBudgetTokens = 8192;
     private const int MinThinkingBudgetTokens = 1024;
     private static readonly HttpClient SharedHttp = new();
 
     private readonly Uri messagesUri = AnthropicEndpoint.MessagesUri(baseUrl);
+    private readonly bool isDefaultEndpoint = PromptCachePolicy.IsDefaultAnthropicEndpoint(baseUrl);
     private readonly ChatClientMetadata metadata = new("anthropic", AnthropicEndpoint.BaseUri(baseUrl), model);
 
     private HttpClient Http => http ?? SharedHttp;
@@ -29,8 +32,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var body = BuildRequestBody(messages, options, stream: false);
-        using var request = CreateRequest(body);
+        var (body, usesExtendedTtl) = BuildRequestBodyWithMeta(messages, options, stream: false);
+        using var request = CreateRequest(body, usesExtendedTtl);
         HttpResponseMessage response;
         try
         {
@@ -54,8 +57,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var body = BuildRequestBody(messages, options, stream: true);
-        using var request = CreateRequest(body);
+        var (body, usesExtendedTtl) = BuildRequestBodyWithMeta(messages, options, stream: true);
+        using var request = CreateRequest(body, usesExtendedTtl);
         HttpResponseMessage response;
         try
         {
@@ -88,7 +91,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
 
     public void Dispose() { }
 
-    private HttpRequestMessage CreateRequest(byte[] utf8Json)
+    private HttpRequestMessage CreateRequest(byte[] utf8Json, bool usesExtendedTtl = false)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, messagesUri)
         {
@@ -97,6 +100,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         request.Headers.Add("x-api-key", apiKey);
         request.Headers.Add("anthropic-version", AnthropicEndpoint.ApiVersion);
+        if (usesExtendedTtl)
+            request.Headers.Add("anthropic-beta", ExtendedCacheTtlBeta);
         return request;
     }
 
@@ -452,7 +457,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
             ? $"HTTP {status}: {errorMessage}"
             : $"HTTP {status}: {response.ReasonPhrase ?? "Anthropic request failed."}";
         var decision = DecideError(status, errorType, described);
-        return new ProviderException(Scrub(described), decision, status);
+        var retryAfter = RetryAfterParser.Parse(response, DateTimeOffset.UtcNow);
+        return new ProviderException(Scrub(described), decision, status, retryAfter: retryAfter);
     }
 
     private ProviderException StreamError(JsonElement root)
@@ -511,8 +517,12 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
 
     // ---- Request serialization + 4-breakpoint prompt caching ----
 
-    internal byte[] BuildRequestBody(IEnumerable<ChatMessage> messages, ChatOptions? options, bool stream)
+    internal byte[] BuildRequestBody(IEnumerable<ChatMessage> messages, ChatOptions? options, bool stream) =>
+        BuildRequestBodyWithMeta(messages, options, stream).Body;
+
+    private (byte[] Body, bool UsesExtendedTtl) BuildRequestBodyWithMeta(IEnumerable<ChatMessage> messages, ChatOptions? options, bool stream)
     {
+        var (systemTtl, messageTtl, usesExtendedTtl) = ResolveTtlPair(options);
         var systemBlocks = new List<string>();
         if (!string.IsNullOrWhiteSpace(options?.Instructions))
             systemBlocks.Add(options.Instructions);
@@ -604,7 +614,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                     writer.WriteStartObject();
                     writer.WriteString("type", "text");
                     writer.WriteString("text", systemBlocks[i]);
-                    if (systemCacheIndex == i) WriteEphemeralCacheControl(writer);
+                    if (systemCacheIndex == i) WriteEphemeralCacheControl(writer, systemTtl);
                     writer.WriteEndObject();
                 }
                 writer.WriteEndArray();
@@ -631,7 +641,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                         writer.WriteEndObject();
                         writer.WriteEndObject();
                     }
-                    if (toolCacheIndex == i) WriteEphemeralCacheControl(writer);
+                    if (toolCacheIndex == i) WriteEphemeralCacheControl(writer, systemTtl);
                     writer.WriteEndObject();
                 }
                 writer.WriteEndArray();
@@ -647,7 +657,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                 writer.WriteString("role", msg.Role);
                 writer.WriteStartArray("content");
                 for (var bIdx = 0; bIdx < msg.Blocks.Count; bIdx++)
-                    WriteBlock(writer, msg.Blocks[bIdx], cache: messageBreakpoints.Contains((mIdx, bIdx)));
+                    WriteBlock(writer, msg.Blocks[bIdx], cache: messageBreakpoints.Contains((mIdx, bIdx)), messageTtl);
                 writer.WriteEndArray();
                 writer.WriteEndObject();
             }
@@ -656,8 +666,44 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
             writer.WriteEndObject();
         }
 
-        return buffer.WrittenMemory.ToArray();
+        return (buffer.WrittenMemory.ToArray(), usesExtendedTtl);
     }
+
+    private (string SystemTtl, string MessageTtl, bool UsesExtendedTtl) ResolveTtlPair(ChatOptions? options)
+    {
+        if (!isDefaultEndpoint)
+            return (PromptCacheHints.ShortTtlWire, PromptCacheHints.ShortTtlWire, false);
+
+        var messageTtl = TryReadTtlWire(options?.AdditionalProperties, PromptCacheHints.TtlProperty) ?? PromptCacheHints.ShortTtlWire;
+        var systemTtl = TryReadTtlWire(options?.AdditionalProperties, PromptCacheHints.SystemTtlProperty) ?? messageTtl;
+
+        // Anthropic requires longer-TTL breakpoints to precede shorter-TTL ones (tools -> system -> messages).
+        if (messageTtl == PromptCacheHints.ExtendedTtlWire && systemTtl != PromptCacheHints.ExtendedTtlWire)
+            systemTtl = PromptCacheHints.ExtendedTtlWire;
+
+        var usesExtended = systemTtl == PromptCacheHints.ExtendedTtlWire || messageTtl == PromptCacheHints.ExtendedTtlWire;
+        return (systemTtl, messageTtl, usesExtended);
+    }
+
+    private static string? TryReadTtlWire(AdditionalPropertiesDictionary? props, string key)
+    {
+        if (props is null || !props.TryGetValue(key, out var raw) || raw is null) return null;
+        return raw switch
+        {
+            string s when string.Equals(s, PromptCacheHints.ExtendedTtlWire, StringComparison.OrdinalIgnoreCase) => PromptCacheHints.ExtendedTtlWire,
+            string s when string.Equals(s, PromptCacheHints.ShortTtlWire, StringComparison.OrdinalIgnoreCase) => PromptCacheHints.ShortTtlWire,
+            int i when i > 0 => PromptCacheHints.ToWireTtl(i),
+            long l when l > 0 => PromptCacheHints.ToWireTtl((int)Math.Min(l, int.MaxValue)),
+            JsonElement je when je.ValueKind == JsonValueKind.String => TryReadTtlWireString(je.GetString()),
+            JsonElement je when je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out var n) && n > 0 => PromptCacheHints.ToWireTtl(n),
+            _ => null,
+        };
+    }
+
+    private static string? TryReadTtlWireString(string? s) =>
+        string.Equals(s, PromptCacheHints.ExtendedTtlWire, StringComparison.OrdinalIgnoreCase) ? PromptCacheHints.ExtendedTtlWire
+        : string.Equals(s, PromptCacheHints.ShortTtlWire, StringComparison.OrdinalIgnoreCase) ? PromptCacheHints.ShortTtlWire
+        : null;
 
     private static HashSet<(int MessageIndex, int BlockIndex)> SelectMessageBreakpoints(List<PreparedMessage> messages, int maxBreakpoints)
     {
@@ -896,7 +942,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         }
     }
 
-    private static void WriteBlock(Utf8JsonWriter writer, PreparedBlock block, bool cache)
+    private static void WriteBlock(Utf8JsonWriter writer, PreparedBlock block, bool cache, string ttlWire)
     {
         writer.WriteStartObject();
         switch (block)
@@ -959,14 +1005,16 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                 if (tr.IsError) writer.WriteBoolean("is_error", true);
                 break;
         }
-        if (cache && block.IsCacheable) WriteEphemeralCacheControl(writer);
+        if (cache && block.IsCacheable) WriteEphemeralCacheControl(writer, ttlWire);
         writer.WriteEndObject();
     }
 
-    private static void WriteEphemeralCacheControl(Utf8JsonWriter writer)
+    private static void WriteEphemeralCacheControl(Utf8JsonWriter writer, string ttlWire)
     {
         writer.WriteStartObject("cache_control");
         writer.WriteString("type", "ephemeral");
+        if (ttlWire == PromptCacheHints.ExtendedTtlWire)
+            writer.WriteString("ttl", PromptCacheHints.ExtendedTtlWire);
         writer.WriteEndObject();
     }
 
@@ -1014,6 +1062,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         public long? OutputTokens { get; private set; }
         public long? CacheCreationInputTokens { get; private set; }
         public long? CacheReadInputTokens { get; private set; }
+        public long? Ephemeral5mInputTokens { get; private set; }
+        public long? Ephemeral1hInputTokens { get; private set; }
 
         public void Merge(JsonElement usage)
         {
@@ -1022,6 +1072,11 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
             if (TryLong(usage, "output_tokens", out var output)) OutputTokens = output;
             if (TryLong(usage, "cache_creation_input_tokens", out var created)) CacheCreationInputTokens = created;
             if (TryLong(usage, "cache_read_input_tokens", out var read)) CacheReadInputTokens = read;
+            if (usage.TryGetProperty("cache_creation", out var cc) && cc.ValueKind == JsonValueKind.Object)
+            {
+                if (TryLong(cc, "ephemeral_5m_input_tokens", out var c5m)) Ephemeral5mInputTokens = c5m;
+                if (TryLong(cc, "ephemeral_1h_input_tokens", out var c1h)) Ephemeral1hInputTokens = c1h;
+            }
         }
 
         public UsageDetails? ToUsageDetails()
@@ -1040,6 +1095,8 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
             if (InputTokens is { } uncached) additional["input_tokens"] = uncached;
             if (CacheCreationInputTokens is { } created) additional["cache_creation_input_tokens"] = created;
             if (CacheReadInputTokens is { } read) additional["cache_read_input_tokens"] = read;
+            if (Ephemeral5mInputTokens is { } c5m) additional["cache_creation_ephemeral_5m_input_tokens"] = c5m;
+            if (Ephemeral1hInputTokens is { } c1h) additional["cache_creation_ephemeral_1h_input_tokens"] = c1h;
 
             return new UsageDetails
             {

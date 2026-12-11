@@ -11,6 +11,7 @@ import type {
   NotificationLevel,
   PersonSummary,
   PresenceStatus,
+  PromptCacheChangedEvent,
   Room,
   Thread,
 } from './types'
@@ -94,6 +95,15 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   function onListeningChanged(e: ListeningChangedEvent) {
     now.value = Date.now()
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
+  }
+
+  function onPromptCacheChanged(e: PromptCacheChangedEvent) {
+    threads.value = threads.value.map((t) => {
+      if (t.id !== e.threadId) return t
+      if (e.cleared || !e.entry) return { ...t, promptCache: [] }
+      const rest = (t.promptCache ?? []).filter((c) => c.agent !== e.entry!.agent)
+      return { ...t, promptCache: [e.entry, ...rest] }
+    })
   }
 
   function rememberListening(list: Thread[]) {
@@ -348,6 +358,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     onPresenceSnapshot,
     onPresenceChanged,
     onListeningChanged,
+    onPromptCacheChanged,
     rememberListening,
     removeThread,
     setThreadOffRecord,

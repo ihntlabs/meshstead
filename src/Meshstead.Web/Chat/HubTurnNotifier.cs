@@ -140,6 +140,37 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task CheckpointsChanged(Guid threadId, Guid roomId) =>
         SendAsync(threadId, roomId, null, "checkpointsChanged", new { threadId });
 
+    /// <summary>Prompt-cache warm state changed (or cleared on compaction) for a thread.</summary>
+    public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state)
+    {
+        if (state is null)
+        {
+            return SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "promptCacheChanged", new
+            {
+                threadId = ctx.Thread.Value,
+                cleared = true,
+            });
+        }
+
+        var now = clock.GetUtcNow();
+        var expiresInSeconds = Math.Max(0, (state.WarmUntil - now).TotalSeconds);
+        return SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "promptCacheChanged", new
+        {
+            threadId = ctx.Thread.Value,
+            cleared = false,
+            entry = new PromptCacheEntryView(
+                state.Agent,
+                state.Tier,
+                state.TtlSeconds,
+                state.WarmUntil,
+                expiresInSeconds,
+                state.Provider,
+                state.Model,
+                state.LastCacheCreationTokens,
+                state.LastCacheReadTokens),
+        });
+    }
+
     /// <summary>The thread's listening agents, pushed to room members (engaged, sent away, or the clock moved).</summary>
     public async Task ListeningChanged(Guid threadId)
     {

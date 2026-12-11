@@ -47,6 +47,8 @@ public sealed class ConversationThread
     public List<QueuedTurn> Waiting { get; set; } = [];
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
+    /// <summary>Warm prompt-cache state per agent id; compaction clears it.</summary>
+    public Dictionary<string, PromptCacheState> PromptCache { get; set; } = [];
 
     /// <summary>Whether messages posted in this chat are currently off the record (<see cref="RecordingChanged"/>).</summary>
     public bool OffRecord { get; set; }
@@ -173,9 +175,33 @@ public sealed class ConversationThread
     public void Apply(TurnStepDecided e)
     {
         if (e.Usage?.InputTokens is { } input) LastInputTokens[e.Agent] = input;
+        if (e.Usage is { } usage && ((usage.CachedInputTokens ?? 0) > 0 || (usage.CacheCreationInputTokens ?? 0) > 0))
+        {
+            var ttl = usage.CacheTtlSeconds is > 0 ? usage.CacheTtlSeconds.Value : PromptCacheHints.ShortTtlSeconds;
+            var warmUntil = e.At + TimeSpan.FromSeconds(ttl) - TimeSpan.FromSeconds(5);
+            if (warmUntil > e.At)
+            {
+                PromptCache[e.Agent] = new PromptCacheState
+                {
+                    Agent = e.Agent,
+                    Tier = usage.CacheTier ?? PromptCacheTier.Interactive,
+                    TtlSeconds = ttl,
+                    WarmUntil = warmUntil,
+                    LastUpdatedAt = e.At,
+                    Provider = usage.Provider,
+                    Model = usage.Model,
+                    LastCacheCreationTokens = usage.CacheCreationInputTokens,
+                    LastCacheReadTokens = usage.CachedInputTokens,
+                };
+            }
+        }
     }
 
-    public void Apply(ThreadCompacted e) => LastInputTokens.Clear();
+    public void Apply(ThreadCompacted e)
+    {
+        LastInputTokens.Clear();
+        PromptCache.Clear();
+    }
 
     public void Apply(ApprovalRequested e) =>
         PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = PendingApproval.From(e);

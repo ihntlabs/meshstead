@@ -142,6 +142,26 @@ export type Room = {
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
+/** Warm prompt-cache entry for one agent in a thread. */
+export type PromptCacheEntry = {
+  agent: string
+  tier: 'interactive' | 'background' | string
+  ttlSeconds: number
+  warmUntil: string
+  expiresInSeconds: number
+  provider: string
+  model: string
+  lastCacheCreationTokens?: number | null
+  lastCacheReadTokens?: number | null
+}
+
+/** SignalR payload when a thread's prompt-cache state changes or clears. */
+export type PromptCacheChangedEvent = {
+  threadId: string
+  cleared: boolean
+  entry?: PromptCacheEntry | null
+}
+
 /** A person's active chat yolo mode in a thread. */
 export type ActiveYolo = { personId: string; until: string }
 export type Thread = {
@@ -157,6 +177,7 @@ export type Thread = {
   notificationLevel?: NotificationLevel
   mutedUntil?: string | null
   isMain?: boolean
+  promptCache?: PromptCacheEntry[] | null
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }

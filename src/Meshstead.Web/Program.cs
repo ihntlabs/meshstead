@@ -96,6 +96,7 @@ var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
 var subagentSettings = TurnConfiguration.ReadSubagents(builder.Configuration);
 builder.Services.AddSingleton(subagentSettings);
+builder.Services.AddSingleton(TurnConfiguration.ReadPromptCache(builder.Configuration));
 builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
 builder.Services.AddSingleton(TurnConfiguration.ReadMemoryLearning(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();

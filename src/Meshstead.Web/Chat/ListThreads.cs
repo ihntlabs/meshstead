@@ -66,11 +66,27 @@ public static class ListThreadsEndpoint
             var (level, mutedUntil) = prefs.TryGetValue(t.Id, out var pref)
                 ? pref.EffectiveAt(now)
                 : (NotificationLevel.All, (DateTimeOffset?)null);
+            var promptCache = t.PromptCache.Values
+                .Where(c => c.WarmUntil > now)
+                .OrderByDescending(c => c.WarmUntil)
+                .ThenBy(c => c.Agent, StringComparer.Ordinal)
+                .Select(c => new PromptCacheEntryView(
+                    c.Agent,
+                    c.Tier,
+                    c.TtlSeconds,
+                    c.WarmUntil,
+                    Math.Max(0, (c.WarmUntil - now).TotalSeconds),
+                    c.Provider,
+                    c.Model,
+                    c.LastCacheCreationTokens,
+                    c.LastCacheReadTokens))
+                .ToList();
             var isMain = room.MainThreadId == t.Id;
             var canDelete = !isMain && ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct));
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
                 canDelete, t.OffRecord, yolo,
-                t.LastMessageAt, hasUnread, level, mutedUntil, isMain));
+                t.LastMessageAt, hasUnread, level, mutedUntil, isMain,
+                promptCache.Count > 0 ? promptCache : null));
         }
         return views;
     }

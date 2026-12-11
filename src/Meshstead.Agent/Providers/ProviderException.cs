@@ -5,7 +5,13 @@ namespace Meshstead.Providers;
 /// the decision already taken from the original error. It deliberately has no inner exception, because the
 /// original error's message or response could hold the key.
 /// </summary>
-public sealed class ProviderException(string message, ErrorDecision decision, int? status, bool usageLimit = false, bool notSent = false)
+public sealed class ProviderException(
+    string message,
+    ErrorDecision decision,
+    int? status,
+    bool usageLimit = false,
+    bool notSent = false,
+    TimeSpan? retryAfter = null)
     : Exception(message)
 {
     /// <summary>What the turn should do: retry, compact, or fail.</summary>
@@ -22,4 +28,7 @@ public sealed class ProviderException(string message, ErrorDecision decision, in
     /// failure, so the fallback chain does not move on, and the provider is not passed over.
     /// </summary>
     public bool NotSent { get; } = notSent;
+
+    /// <summary>Server-supplied <c>Retry-After</c> delay, when present on a rate-limit or overloaded response.</summary>
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

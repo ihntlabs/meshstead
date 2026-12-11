@@ -136,6 +136,9 @@ public sealed class ChannelTurnNotifier(
     public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) =>
         inner.StandingApprovalTakenBack(owner, ruleId);
 
+    public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) =>
+        inner.PromptCacheChanged(ctx, state);
+
     private async Task<List<DraftTarget>> ResolveActiveTargetsAsync(TurnContext ctx)
     {
         var cutoff = clock.GetUtcNow() - ChannelAccount.ActiveConversationWindow;

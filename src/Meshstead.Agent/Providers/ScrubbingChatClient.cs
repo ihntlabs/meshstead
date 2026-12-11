@@ -72,7 +72,15 @@ public sealed class ScrubbingChatClient(IChatClient inner, string? secret) : Del
     /// <summary>The scrubbed stand-in for <paramref name="e"/>. Built from it, but never holding it; its marks travel on.</summary>
     private ProviderException Scrubbed(Exception e) =>
         new(ProviderErrors.Scrub(ProviderErrors.Describe(e), secret), ErrorDecisions.Decide(e), Status(e),
-            (e as ProviderException)?.UsageLimit ?? false, (e as ProviderException)?.NotSent ?? false);
+            (e as ProviderException)?.UsageLimit ?? false, (e as ProviderException)?.NotSent ?? false, RetryAfterOf(e));
+
+    private static TimeSpan? RetryAfterOf(Exception e)
+    {
+        if (e is ProviderException p) return p.RetryAfter;
+        if (e is ClientResultException c && c.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var raw) == true)
+            return RetryAfterParser.Parse(raw, DateTimeOffset.UtcNow);
+        return null;
+    }
 
     private static int? Status(Exception e) => e switch
     {
