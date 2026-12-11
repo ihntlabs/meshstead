@@ -11,7 +11,15 @@ public interface ITurnStepEvent : ITurnEvent
 }
 
 /// <summary>What one model call used. A provider that does not report a count leaves it null.</summary>
-public sealed record TokenUsage(string Provider, string Model, long? InputTokens, long? OutputTokens, long? CachedInputTokens);
+public sealed record TokenUsage(
+    string Provider,
+    string Model,
+    long? InputTokens,
+    long? OutputTokens,
+    long? CachedInputTokens,
+    long? CacheCreationInputTokens = null,
+    int? CacheTtlSeconds = null,
+    string? CacheTier = null);
 
 /// <summary>
 /// A tool call the model asked for in a step. <see cref="BudgetSeconds"/> is how long the call may take, decided once

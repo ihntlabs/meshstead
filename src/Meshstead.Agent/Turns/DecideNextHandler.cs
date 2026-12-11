@@ -103,9 +103,11 @@ public static class DecideNextHandler
         ArtifactSettings? artifactSettings = null,
         IExternalMemoryProvider? externalMemory = null,
         IMailCalCapabilityProbe? mailCalProbe = null,
-        INetworkDestinationReader? networkDestinationReader = null)
+        INetworkDestinationReader? networkDestinationReader = null,
+        PromptCacheSettings? cacheSettings = null)
     {
         skips ??= new ProviderSkips(clock);
+        cacheSettings ??= new PromptCacheSettings();
         // The step's precondition, on the turn's record. Checked before the model call and again, under
         // the thread lock, by every write.
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
@@ -625,12 +627,20 @@ public static class DecideNextHandler
                 || (added is { } since && CompactionPolicy.ShouldCompact(effectiveLastInput, since, window, compaction.Threshold)));
             if (!compactFirst)
             {
+                var meta = client.GetService<ChatClientMetadata>();
+                var providerKind = meta?.ProviderName ?? agent.Provider;
+                var providerBaseUrl = meta?.ProviderUri?.ToString();
+                var estimatedTokens = Math.Max(
+                    (int)Math.Min(loaded.Thread?.LastInputTokens.GetValueOrDefault(agent.Id) ?? 0L, int.MaxValue),
+                    EstimatePromptTokens(prompt, declarations));
+                var cacheDecision = PromptCachePolicy.Resolve(ctx, providerKind, estimatedTokens, cacheSettings, isOneShot: false, baseUrl: providerBaseUrl);
+
                 UsageDetails? reported;
                 called = true;
                 if (optional)
                 {
                     // The step past the limit ignores any calls: it is the turn's last, so its plain text is the reply.
-                    var answer = await AskOptionalAsync(client, prompt, declarations, callsAllowed: !atLimit, timeout.Token);
+                    var answer = await AskOptionalAsync(client, prompt, declarations, callsAllowed: !atLimit, cacheDecision, timeout.Token);
                     reply = answer.Reply;
                     unposted = answer.Unposted;
                     reported = answer.Response.Usage;
@@ -646,7 +656,9 @@ public static class DecideNextHandler
                 {
                     var streamed = new StringBuilder();
                     var updates = new List<ChatResponseUpdate>();
-                    var options = declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null;
+                    var options = WithCacheHints(
+                        declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null,
+                        cacheDecision);
                     await foreach (var update in client.GetStreamingResponseAsync(prompt, options, timeout.Token))
                     {
                         updates.Add(update);
@@ -673,7 +685,7 @@ public static class DecideNextHandler
                     reply = calls.Count > 0 ? null : text;
                     if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
-                usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
+                usage = BuildTokenUsage(agent.Provider, agent.Model, reported, cacheDecision);
             }
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
@@ -898,6 +910,8 @@ public static class DecideNextHandler
                 if (await q.LoadAsync<MessageRecord>(posted!.MessageId, CancellationToken.None) is { } message)
                     await notifier.MessagePosted(message);
             });
+        if (WarmStateFromUsage(ctx.Agent.Value, usage, now) is { } warmState)
+            await TurnNotices.NotifyAsync(logger, () => notifier.PromptCacheChanged(ctx, warmState));
         // Posted or passed, the turn has ended: this clears its bubble and reloads checkpoints. A listening turn that ends at its
         // first step ran no tool and showed no bubble, so it sends nothing (its reply, if any, is the message above).
         if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
@@ -1135,6 +1149,8 @@ public static class DecideNextHandler
         if (optional && started.Count > 0) await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(ctx, listening: true));
         foreach (var call in started)
             await TurnNotices.NotifyAsync(logger, () => notifier.ToolStarted(ctx, call.CallId, call.Tool));
+        if (WarmStateFromUsage(ctx.Agent.Value, usage, now) is { } warmState)
+            await TurnNotices.NotifyAsync(logger, () => notifier.PromptCacheChanged(ctx, warmState));
     }
 
     /// <summary>
@@ -1221,9 +1237,12 @@ public static class DecideNextHandler
     /// reply, or nothing is. Neither <c>send_message</c> nor <c>stay_quiet</c> is ever run: Meshstead reads them itself.
     /// </summary>
     private static async Task<OptionalAnswer> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
-        IReadOnlyList<AIFunctionDeclaration> tools, bool callsAllowed, CancellationToken ct)
+        IReadOnlyList<AIFunctionDeclaration> tools, bool callsAllowed, PromptCacheDecision cacheDecision, CancellationToken ct)
     {
-        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [.. tools, SendMessage, StayQuiet], ToolMode = ChatToolMode.Auto }, ct);
+        var options = WithCacheHints(
+            new ChatOptions { Tools = [.. tools, SendMessage, StayQuiet], ToolMode = ChatToolMode.Auto },
+            cacheDecision);
+        var response = await client.GetResponseAsync(prompt, options, ct);
         var all = Calls(response);
         var real = all.Where(c => !IsSendMessage(c) && !IsStayQuiet(c)).ToList();
         var quiet = all.Any(IsStayQuiet);
@@ -1240,4 +1259,82 @@ public static class DecideNextHandler
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    private static ChatOptions WithCacheHints(ChatOptions? options, PromptCacheDecision decision)
+    {
+        options ??= new ChatOptions();
+        options.AdditionalProperties ??= new AdditionalPropertiesDictionary();
+        options.AdditionalProperties[PromptCacheHints.TtlProperty] = PromptCacheHints.ToWireTtl(decision.MessageTtlSeconds);
+        options.AdditionalProperties[PromptCacheHints.SystemTtlProperty] = PromptCacheHints.ToWireTtl(decision.SystemTtlSeconds);
+        return options;
+    }
+
+    private static int EstimatePromptTokens(IList<ChatMessage> prompt, IReadOnlyList<AIFunctionDeclaration> tools)
+    {
+        var chars = 0L;
+        foreach (var msg in prompt)
+        {
+            if (msg.Text is { Length: > 0 } text)
+                chars += text.Length;
+            foreach (var content in msg.Contents)
+            {
+                if (content is FunctionResultContent { Result: string s }) chars += s.Length;
+            }
+        }
+        foreach (var tool in tools)
+            chars += (tool.Name?.Length ?? 0) + (tool.Description?.Length ?? 0) + 128;
+        return (int)Math.Min(chars / 4, int.MaxValue);
+    }
+
+    private static TokenUsage BuildTokenUsage(string provider, string model, UsageDetails? reported, PromptCacheDecision decision)
+    {
+        long? cacheCreated = null;
+        int? cacheTtl = null;
+        if (reported?.AdditionalCounts is { } counts)
+        {
+            if (counts.TryGetValue("cache_creation_input_tokens", out var created))
+                cacheCreated = created;
+            if (counts.TryGetValue("cache_creation_ephemeral_1h_input_tokens", out var c1h) && c1h > 0)
+                cacheTtl = PromptCacheHints.ExtendedTtlSeconds;
+            else if (counts.TryGetValue("cache_creation_ephemeral_5m_input_tokens", out var c5m) && c5m > 0)
+                cacheTtl = PromptCacheHints.ShortTtlSeconds;
+        }
+
+        var hasCacheActivity = (reported?.CachedInputTokenCount ?? 0) > 0 || (cacheCreated ?? 0) > 0;
+        if (cacheTtl is null && hasCacheActivity)
+            cacheTtl = decision.EffectiveTtlSeconds;
+
+        var cacheTier = hasCacheActivity || cacheTtl is not null ? decision.Tier : null;
+
+        return new TokenUsage(
+            provider,
+            model,
+            reported?.InputTokenCount,
+            reported?.OutputTokenCount,
+            reported?.CachedInputTokenCount,
+            CacheCreationInputTokens: cacheCreated,
+            CacheTtlSeconds: cacheTtl,
+            CacheTier: cacheTier);
+    }
+
+    private static PromptCacheState? WarmStateFromUsage(string agentId, TokenUsage? usage, DateTimeOffset at)
+    {
+        if (usage is null || ((usage.CachedInputTokens ?? 0) <= 0 && (usage.CacheCreationInputTokens ?? 0) <= 0))
+            return null;
+        var ttl = usage.CacheTtlSeconds is > 0 ? usage.CacheTtlSeconds.Value : PromptCacheHints.ShortTtlSeconds;
+        var warmUntil = at + TimeSpan.FromSeconds(ttl) - TimeSpan.FromSeconds(5);
+        if (warmUntil <= at) return null;
+        return new PromptCacheState
+        {
+            Agent = agentId,
+            Tier = usage.CacheTier ?? PromptCacheTier.Interactive,
+            TtlSeconds = ttl,
+            WarmUntil = warmUntil,
+            LastUpdatedAt = at,
+            Provider = usage.Provider,
+            Model = usage.Model,
+            LastCacheCreationTokens = usage.CacheCreationInputTokens,
+            LastCacheReadTokens = usage.CachedInputTokens,
+        };
+    }
 }

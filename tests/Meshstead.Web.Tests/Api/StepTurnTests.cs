@@ -78,7 +78,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
 
         var decided = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepDecided>().ShouldHaveSingleItem();
-        decided.Usage.ShouldBe(new TokenUsage("fake", "m", 120, 7, 100));
+        decided.Usage.ShouldBe(new TokenUsage("fake", "m", 120, 7, 100, CacheTtlSeconds: 300, CacheTier: "interactive"));
     }
 
     [Fact]

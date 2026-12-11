@@ -816,6 +816,7 @@ export const useChat = defineStore('chat', () => {
         turnCompleted: onTurnCompleted as (p: never) => void,
         turnFailed: onTurnFailed as (p: never) => void,
         listeningChanged: dir.onListeningChanged as (p: never) => void,
+        promptCacheChanged: dir.onPromptCacheChanged as (p: never) => void,
         checkpointsChanged: onCheckpointsChanged as (p: never) => void,
         toolStarted: onToolStarted as (p: never) => void,
         toolFinished: onToolFinished as (p: never) => void,

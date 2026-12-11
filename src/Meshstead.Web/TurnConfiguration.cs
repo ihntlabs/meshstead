@@ -1,3 +1,4 @@
+using Meshstead.Rooms;
 using Meshstead.Subagents;
 using Meshstead.Turns;
 
@@ -68,6 +69,20 @@ public static class TurnConfiguration
         };
     }
 
+    public static PromptCacheSettings ReadPromptCache(IConfiguration config)
+    {
+        var section = config.GetSection("Meshstead:PromptCache");
+        var defaults = new PromptCacheSettings();
+        return new PromptCacheSettings
+        {
+            InteractiveTtlSeconds = section.GetValue("InteractiveTtlSeconds", defaults.InteractiveTtlSeconds),
+            ShortInteractiveTtlSeconds = section.GetValue("ShortInteractiveTtlSeconds", defaults.ShortInteractiveTtlSeconds),
+            ExtendedTtlMinTokens = section.GetValue("ExtendedTtlMinTokens", defaults.ExtendedTtlMinTokens),
+            BackgroundTtlSeconds = section.GetValue("BackgroundTtlSeconds", defaults.BackgroundTtlSeconds),
+            EnableExtendedAnthropicTtl = section.GetValue("EnableExtendedAnthropicTtl", defaults.EnableExtendedAnthropicTtl),
+        };
+    }
+
     public static TurnSettings Read(IConfiguration config)
     {
         var turns = config.GetSection("Meshstead:Turns");
@@ -96,13 +111,15 @@ public static class TurnConfiguration
 /// instead of leaving calls that can outlive their turn. Commands that build the host without starting it (such as
 /// codegen) are not blocked, as with <see cref="PublicUrlCheck"/>.
 /// </summary>
-public sealed class TurnSettingsCheck(TurnSettings settings, SubagentSettings subagents) : IHostedService
+public sealed class TurnSettingsCheck(TurnSettings settings, SubagentSettings subagents, PromptCacheSettings? promptCache = null) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         TurnConfiguration.Validate(settings);
         if (subagents.Problem() is { } subagentProblem)
             throw new InvalidOperationException(subagentProblem);
+        if (promptCache?.Problem() is { } cacheProblem)
+            throw new InvalidOperationException(cacheProblem);
         return Task.CompletedTask;
     }
 

@@ -89,6 +89,9 @@ public sealed class OpenAiTurnTap(ChannelTurnNotifier inner) : ITurnNotifier
     public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) =>
         inner.TurnPart(ctx, part, seq);
 
+    public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) =>
+        inner.PromptCacheChanged(ctx, state);
+
     public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) =>
         inner.ApprovalRequested(ctx, approval, listening);
 

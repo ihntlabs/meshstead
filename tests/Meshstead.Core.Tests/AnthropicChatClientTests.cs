@@ -1,10 +1,12 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Agents;
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Rooms;
 using Microsoft.Extensions.AI;
 
 namespace Meshstead.Core.Tests;
@@ -439,6 +441,117 @@ public class AnthropicChatClientTests
         client.GetService<ChatClientMetadata>()!.ProviderName.ShouldBe("anthropic");
         var resp = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
         resp.Text.ShouldBe("ok");
+    }
+
+    [Fact]
+    public async Task Mixed_1h_system_and_5m_message_ttl_emits_exact_wire_json_and_beta_header()
+    {
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, MinimalOkResponse));
+        var client = new AnthropicChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        var options = new ChatOptions
+        {
+            Instructions = "System prompt",
+            Tools = [Tool("terminal")],
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [PromptCacheHints.SystemTtlProperty] = "1h",
+                [PromptCacheHints.TtlProperty] = "5m",
+            },
+        };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], options);
+        var req = fake.Requests.ShouldHaveSingleItem();
+        req.Headers["anthropic-beta"].ShouldBe("extended-cache-ttl-2025-04-11");
+
+        var root = req.Body.RootElement;
+        var sysCache = root.GetProperty("system")[0].GetProperty("cache_control");
+        sysCache.GetProperty("type").GetString().ShouldBe("ephemeral");
+        sysCache.GetProperty("ttl").GetString().ShouldBe("1h");
+
+        var toolCache = root.GetProperty("tools")[0].GetProperty("cache_control");
+        toolCache.GetProperty("type").GetString().ShouldBe("ephemeral");
+        toolCache.GetProperty("ttl").GetString().ShouldBe("1h");
+
+        var msgCache = root.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("cache_control");
+        msgCache.GetProperty("type").GetString().ShouldBe("ephemeral");
+        msgCache.TryGetProperty("ttl", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Custom_base_url_downgrades_1h_hint_to_5m_and_omits_beta_header()
+    {
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, MinimalOkResponse));
+        var client = new AnthropicChatClient(Model, ApiKey, baseUrl: "https://proxy.example.com/anthropic", http: new HttpClient(fake));
+
+        var options = new ChatOptions
+        {
+            Instructions = "System prompt",
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                [PromptCacheHints.SystemTtlProperty] = "1h",
+                [PromptCacheHints.TtlProperty] = "1h",
+            },
+        };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], options);
+        var req = fake.Requests.ShouldHaveSingleItem();
+        req.Headers.ContainsKey("anthropic-beta").ShouldBeFalse();
+
+        var sysCache = req.Body.RootElement.GetProperty("system")[0].GetProperty("cache_control");
+        sysCache.GetProperty("type").GetString().ShouldBe("ephemeral");
+        sysCache.TryGetProperty("ttl", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Parses_cache_creation_ephemeral_5m_and_1h_usage_counts()
+    {
+        const string respJson = """
+            {
+              "id": "msg_cache",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-sonnet-4-20250514",
+              "content": [{ "type": "text", "text": "ok" }],
+              "stop_reason": "end_turn",
+              "usage": {
+                "input_tokens": 50,
+                "output_tokens": 12,
+                "cache_creation_input_tokens": 1200,
+                "cache_read_input_tokens": 8000,
+                "cache_creation": {
+                  "ephemeral_5m_input_tokens": 200,
+                  "ephemeral_1h_input_tokens": 1000
+                }
+              }
+            }
+            """;
+        var fake = new FakeAnthropic(Json(HttpStatusCode.OK, respJson));
+        var client = new AnthropicChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        var resp = await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        resp.Usage.ShouldNotBeNull();
+        resp.Usage.AdditionalCounts!["cache_creation_ephemeral_5m_input_tokens"].ShouldBe(200);
+        resp.Usage.AdditionalCounts!["cache_creation_ephemeral_1h_input_tokens"].ShouldBe(1000);
+    }
+
+    [Fact]
+    public async Task Retry_after_delta_seconds_and_http_date_are_parsed_and_preserved_by_scrubbing_client()
+    {
+        var resp429 = Json(HttpStatusCode.TooManyRequests, """{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}""");
+        resp429.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(42));
+
+        var fake = new FakeAnthropic(resp429);
+        var inner = new AnthropicChatClient(Model, ApiKey, http: new HttpClient(fake));
+        var scrubbing = new ScrubbingChatClient(inner, ApiKey);
+
+        var ex = await Should.ThrowAsync<ProviderException>(() => scrubbing.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+        ex.Status.ShouldBe(429);
+        ex.RetryAfter.ShouldBe(TimeSpan.FromSeconds(42));
+
+        var now = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        RetryAfterParser.Parse("Fri, 11 Dec 2026 12:01:30 GMT", now).ShouldBe(TimeSpan.FromSeconds(90));
+        RetryAfterParser.Parse("15", now).ShouldBe(TimeSpan.FromSeconds(15));
     }
 
     private const string MinimalOkResponse = """
