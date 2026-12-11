@@ -177,7 +177,25 @@ public sealed class SubagentToolRunner(
 
         var (cleaned, windowCut) = await CleanAsync(result.Content ?? "", services);
         var truncated = windowCut || cleaned.Length > cap;
-        var finalText = cleaned.Length <= cap ? cleaned : Cut(cleaned, cap) + $"\n[Result cut at {cap.ToString("N0", CultureInfo.InvariantCulture)} characters.]";
+        string finalText;
+        if (truncated)
+        {
+            var saved = await SpillAsync(
+                cleaned,
+                windowCut ? (result.Content?.Length ?? cleaned.Length) : cleaned.Length,
+                name,
+                resultScope,
+                request,
+                services,
+                ct);
+            finalText = cleaned.Length <= cap
+                ? (saved is null ? cleaned : $"{cleaned}\n{CutNotice(cap: null, saved)}")
+                : $"{Cut(cleaned, cap)}\n{CutNotice(cap, saved)}";
+        }
+        else
+        {
+            finalText = cleaned;
+        }
 
         return new SubagentToolExecutionResult(
             result.Outcome,
@@ -185,6 +203,54 @@ public sealed class SubagentToolRunner(
             resultScope,
             truncated,
             callScope.LastSpawnedSubagentRunId);
+    }
+
+    private async Task<Artifact?> SpillAsync(
+        string whole,
+        int length,
+        string toolName,
+        string resultScope,
+        SubagentToolRequest request,
+        IServiceProvider services,
+        CancellationToken ct)
+    {
+        var id = ToolRun.IdFor(request.SubagentRunId, request.Call.CallId);
+        try
+        {
+            var kept = Cut(whole, settings.MaxArtifactChars);
+            var artifact = new Artifact
+            {
+                Id = id,
+                OrgId = request.Context.Org.Value,
+                Kind = Artifact.ToolResult,
+                Name = toolName,
+                Scope = resultScope,
+                Text = kept,
+                Length = length,
+                Cut = kept.Length < length,
+                CreatedInTurn = request.SubagentRunId,
+                CreatedAt = clock.GetUtcNow(),
+            };
+            await services.GetRequiredService<ArtifactStore>().SaveAsync(artifact, ct);
+            return artifact;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            // Log artifact ID and exception type only — never tool output text.
+            logger.LogError("Subagent artifact {ArtifactId} could not be saved ({Error}); its result is answered cut, without it", id, e.GetType().Name);
+            return null;
+        }
+    }
+
+    private static string CutNotice(int? cap, Artifact? kept)
+    {
+        static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+        var at = cap is { } c ? $"Result cut at {N(c)} characters." : "Result truncated.";
+        if (kept is null) return $"[{at}]";
+        var saved = kept.Cut
+            ? $"The first {N(kept.Text.Length)} of its {N(kept.Length)} characters are saved as artifact {kept.Id}."
+            : $"All {N(kept.Length)} characters are saved as artifact {kept.Id}.";
+        return $"[{at} {saved} Call artifact_read(id: \"{kept.Id}\") to inspect.]";
     }
 
     private async Task<TimeSpan> ResolveBudgetAsync(ToolDefinition def, string agentId, CancellationToken ct)

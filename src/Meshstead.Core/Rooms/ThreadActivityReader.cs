@@ -78,6 +78,16 @@ public sealed class ThreadActivityReader(IQuerySession session)
         session.Query<BackgroundProcessWatch>()
             .FirstOrDefaultAsync(w => w.OrgId == orgId && w.ThreadId == threadId && w.ProcessId == processId, ct);
 
+    /// <summary>Ids of every <see cref="SubagentRun"/> belonging to <paramref name="threadId"/>, for thread erasure.</summary>
+    public static Task<IReadOnlyList<Guid>> RunIdsOfThreadAsync(
+        IQuerySession session,
+        Guid threadId,
+        CancellationToken ct = default) =>
+        session.Query<SubagentRun>()
+            .Where(r => r.ParentThreadId == threadId)
+            .Select(r => r.Id)
+            .ToListAsync(ct);
+
     public Task<IReadOnlyList<BackgroundProcessWatch>> ListWatchingForWorkspaceAsync(
         Guid orgId,
         string workspaceKey,

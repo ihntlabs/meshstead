@@ -235,4 +235,61 @@ public class CompactionTests
         CompactionInput.Lines(woven, upTo: 1, null, _ => "Scheduled · Page check", "Jules", 10_000)
             .ShouldBe("[Scheduled · Page check] " + SummaryPrompt.ClearedOutput);
     }
+
+    [Fact]
+    public void the_summarizer_sees_archived_artifact_ids_for_non_withheld_calls_without_raw_output()
+    {
+        var turn1 = Guid.NewGuid();
+        var turn2 = Guid.NewGuid();
+        var rawOutput = "RAW_TOOL_OUTPUT_SHOULD_NEVER_REACH_SUMMARIZER_" + new string('z', 500);
+        var withheldOutput = "WITHHELD_SECRET_OUTPUT";
+
+        var step1 = new TurnStepRecord
+        {
+            TurnId = turn1,
+            Version = 2,
+            Agent = "jules",
+            InReplyTo = IdOf(1),
+            Calls =
+            [
+                new StepCall { CallId = "c1", Tool = "read_file", ArgumentsJson = """{"path":"a.txt"}""", State = StepCallState.Done, Content = rawOutput },
+            ],
+        };
+        var step2 = new TurnStepRecord
+        {
+            TurnId = turn2,
+            Version = 4,
+            Agent = "jules",
+            InReplyTo = IdOf(3),
+            Calls =
+            [
+                new StepCall { CallId = "c2", Tool = "secret_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = withheldOutput, Withheld = true },
+            ],
+        };
+
+        List<PromptEntry> woven =
+        [
+            Said(1, "first"),
+            new(null, step1),
+            Said(3, "second"),
+            new(null, step2),
+            Said(5, "latest"),
+        ];
+
+        var archivedId = $"{turn1:N}:c1";
+        var withheldId = $"{turn2:N}:c2";
+        var lines = CompactionInput.Lines(
+            woven,
+            upTo: 4,
+            null,
+            _ => "Jeff",
+            "Jules",
+            10_000,
+            archivedArtifactIds: new HashSet<string>(StringComparer.Ordinal) { archivedId, withheldId });
+
+        lines.ShouldContain($"[Jules called read_file] {{\"path\":\"a.txt\"}} [output archived: artifact {archivedId}, {rawOutput.Length:N0} chars]");
+        lines.ShouldNotContain(rawOutput);
+        lines.ShouldNotContain(withheldOutput);
+        lines.ShouldNotContain(withheldId);
+    }
 }

@@ -14,7 +14,7 @@ public static class SummaryPrompt
         "## Facts to keep\nNames, dates, numbers, places and preferences the conversation depends on.\n" +
         "Use only what the conversation says. Leave out small talk. Keep it brief: well under {0} tokens.\n" +
         "Never include API keys, tokens, passwords or connection strings in the summary; write [removed: a key] instead.\n" +
-        "Lines starting \"[Earlier summary]\" summarize what came before; fold them in. Tool output was removed and shows as \"[tool output cleared]\".";
+        "Lines starting \"[Earlier summary]\" summarize what came before; fold them in. Tool output was removed and shows as \"[tool output cleared]\" or \"[output archived: artifact <id>, <N> chars]\"; when relevant, briefly preserve artifact_read IDs so the assistant can inspect them later.";
 
     /// <summary>The summarizer's system message, with the size limit filled in.</summary>
     public static string For(int maxSummaryTokens) => Instructions.Replace("{0}", maxSummaryTokens.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);

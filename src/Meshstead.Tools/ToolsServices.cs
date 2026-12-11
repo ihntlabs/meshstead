@@ -225,6 +225,7 @@ public static class ToolsServices
         }
 
         services.AddScoped<ArtifactStore>();
+        services.AddScoped<Meshstead.Artifacts.IToolOutputArchiver, ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();
         services.AddSingleton<ITool, ReactToMessageTool>();
 

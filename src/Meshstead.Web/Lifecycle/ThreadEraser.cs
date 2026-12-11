@@ -3,6 +3,7 @@ using Meshstead.Artifacts;
 using Meshstead.Memories;
 using Meshstead.Rooms;
 using Meshstead.Skills;
+using Meshstead.Subagents;
 using Meshstead.Tools;
 using Meshstead.Vault;
 
@@ -29,12 +30,15 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
     {
         var files = await checkpoints.FilesOfThreadAsync(threadId, ct);
         var turns = (await session.Query<TurnRecord>().Where(t => t.ThreadId == threadId).Select(t => t.Id).ToListAsync(ct)).ToList();
+        var subagentRuns = await ThreadActivityReader.RunIdsOfThreadAsync(session, threadId, ct);
+        turns.AddRange(subagentRuns);
 
         session.Events.TombstoneStream(threadId);
         session.DeleteWhere<MessageRecord>(m => m.ThreadId == threadId);
         session.DeleteWhere<TurnRecord>(t => t.ThreadId == threadId);
         session.DeleteWhere<TurnStepRecord>(s => s.ThreadId == threadId);
         session.DeleteWhere<ThreadSummaryRecord>(s => s.ThreadId == threadId);
+        session.DeleteWhere<SubagentRun>(r => r.ParentThreadId == threadId);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
         session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId);
         session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);

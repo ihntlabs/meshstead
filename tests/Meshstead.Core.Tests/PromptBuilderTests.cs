@@ -1096,6 +1096,21 @@ public class PromptBuilderTests
         var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [TriggerMsg("hi")], summary: "SUMMARY", now: Noon);
         prompt[1].Role.ShouldBe(ChatRole.User);
         prompt[1].Text.ShouldBe(PromptBuilder.SummaryPrefix + "SUMMARY");
+
+        var emptyArchived = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [TriggerMsg("hi")], summary: "SUMMARY", now: Noon, archivedOutputs: []);
+        emptyArchived[1].Text.ShouldBe(PromptBuilder.SummaryPrefix + "SUMMARY");
+
+        var withArchived = PromptBuilder.Build(
+            Ctx(Jeff, Jeff),
+            Jules,
+            Names,
+            [TriggerMsg("hi")],
+            summary: "SUMMARY",
+            now: Noon,
+            archivedOutputs: [new ArchivedToolOutputRef("read_file", "turn1:c1", 12_345)]);
+        withArchived[1].Text.ShouldStartWith(PromptBuilder.SummaryPrefix + "SUMMARY");
+        withArchived[1].Text.ShouldContain("artifact_read(id: \"turn1:c1\")");
+        withArchived[1].Text.ShouldContain("read_file (12,345 chars)");
     }
 
     [Fact]

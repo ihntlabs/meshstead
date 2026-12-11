@@ -4,10 +4,12 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
+using Meshstead.Tools;
 using Wolverine;
 
 namespace Meshstead.Turns;
@@ -56,7 +58,8 @@ public static class CompactThreadHandler
         TimeProvider clock,
         ILogger<CompactThread> logger,
         CancellationToken ct,
-        ProviderSkips? skips = null)
+        ProviderSkips? skips = null,
+        IToolOutputArchiver? artifacts = null)
     {
         skips ??= new ProviderSkips(clock);
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
@@ -131,9 +134,10 @@ public static class CompactThreadHandler
 
             // The tail keeps this turn's trigger, and every other unfinished turn's, with everything after them.
             long keepFrom = trigger.Version;
+            ConversationThread? thread;
             await using (var q = store.QuerySession())
             {
-                var thread = await q.LoadAsync<ConversationThread>(cmd.ThreadId, timeout.Token);
+                thread = await q.LoadAsync<ConversationThread>(cmd.ThreadId, timeout.Token);
                 if (await OldestOpenTriggerAsync(q, thread, cmd.ThreadId, cmd.TurnId, timeout.Token) is { } open && open < keepFrom)
                     keepFrom = open;
             }
@@ -145,7 +149,64 @@ public static class CompactThreadHandler
                 return;
             }
 
-            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker);
+            HashSet<string>? archivedIds = null;
+            List<ArchivedToolOutputRef>? archivedRefs = null;
+            if (thread?.OffRecord != true && artifacts is not null)
+            {
+                var version = CompactionInput.Versions(woven);
+                var stepsInWoven = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
+                var shown = new Dictionary<TurnStepRecord, TurnStepRecord>(ReferenceEqualityComparer.Instance);
+                foreach (var (stored, cut) in stepsInWoven.Zip(StepWithholding.Apply(stepsInWoven)))
+                    shown[stored] = cut;
+
+                var toArchive = new List<ArchivedToolOutput>();
+                var refs = new List<ArchivedToolOutputRef>();
+                foreach (var wovenEntry in woven.Where(e => version(e) <= upTo && e.Step is not null))
+                {
+                    var step = shown[wovenEntry.Step!];
+                    foreach (var call in step.Calls)
+                    {
+                        if (call.Withheld || string.IsNullOrEmpty(call.Content)) continue;
+                        if (string.Equals(call.Content, ToolOutputPruner.ClearedOutput, StringComparison.Ordinal)
+                            || call.Content.StartsWith(ToolOutputPruner.ArchivedOutputPrefix, StringComparison.Ordinal))
+                            continue;
+                        if (!Scope.TryParse(call.Scope, out var parsedScope)
+                            || !VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(parsedScope), org))
+                            continue;
+
+                        var id = ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
+                        toArchive.Add(new ArchivedToolOutput(
+                            id,
+                            ctx.Org.Value,
+                            call.Tool,
+                            call.Scope,
+                            call.Content,
+                            step.TurnId,
+                            clock.GetUtcNow()));
+                        refs.Add(new ArchivedToolOutputRef(call.Tool, id, call.Content.Length));
+                    }
+                }
+
+                if (toArchive.Count > 0)
+                {
+                    try
+                    {
+                        await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
+                        archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+                        archivedRefs = refs.Count > 20 ? refs[^20..] : refs;
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        // Log artifact IDs and exception type only — never tool output text.
+                        logger.LogWarning(
+                            "Could not archive compacted tool outputs ({ArtifactIds}); proceeding with cleared placeholders ({Error})",
+                            string.Join(", ", toArchive.Select(a => a.Id)),
+                            e.GetType().Name);
+                    }
+                }
+            }
+
+            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker, archivedIds);
             IChatClient client;
             try
             {
@@ -185,7 +246,8 @@ public static class CompactThreadHandler
                     CacheCreationInputTokens: cacheCreated,
                     CacheTtlSeconds: hasCacheActivity ? PromptCacheHints.ShortTtlSeconds : null,
                     CacheTier: hasCacheActivity ? PromptCacheTier.Background : null),
-                clock.GetUtcNow());
+                clock.GetUtcNow(),
+                archivedRefs);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {

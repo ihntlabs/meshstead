@@ -323,4 +323,115 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         WellFormed(between.Content).ShouldBeTrue();
         between.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 59999–60101 of 60101]");
     }
+
+    [Fact]
+    public async Task ensure_archived_batch_fails_closed_and_never_overwrites_existing_tool_result()
+    {
+        var (fam, sharedRoom) = await FamilyAsync();
+        var store = f.Host.Services.GetRequiredService<ArtifactStore>();
+        var validScope = $"room:{fam.G}";
+        var now = DateTimeOffset.UtcNow;
+
+        // Empty OrgId fails closed.
+        await Should.ThrowAsync<ArgumentException>(() => store.EnsureArchivedBatchAsync([
+            new Artifact { Id = "bad-org", OrgId = Guid.Empty, Kind = Artifact.CompactedToolOutput, Name = "t", Scope = validScope, Text = "x", Length = 1, CreatedInTurn = Guid.NewGuid(), CreatedAt = now },
+        ], CancellationToken.None));
+
+        // Invalid Scope fails closed.
+        await Should.ThrowAsync<ArgumentException>(() => store.EnsureArchivedBatchAsync([
+            new Artifact { Id = "bad-scope", OrgId = sharedRoom.Org, Kind = Artifact.CompactedToolOutput, Name = "t", Scope = "not-a-scope", Text = "x", Length = 1, CreatedInTurn = Guid.NewGuid(), CreatedAt = now },
+        ], CancellationToken.None));
+
+        // Existing full ToolResult artifact is never overwritten by EnsureArchivedBatchAsync.
+        var existingTurn = Guid.NewGuid();
+        var existingId = ToolRun.IdFor(existingTurn, "c1");
+        await store.SaveAsync(new Artifact
+        {
+            Id = existingId,
+            OrgId = sharedRoom.Org,
+            Kind = Artifact.ToolResult,
+            Name = "echo_tool",
+            Scope = validScope,
+            Text = "ORIGINAL_FULL_RESULT",
+            Length = 20,
+            CreatedInTurn = existingTurn,
+            CreatedAt = now,
+        }, CancellationToken.None);
+
+        var newTurn = Guid.NewGuid();
+        var newId = ToolRun.IdFor(newTurn, "c2");
+        await store.EnsureArchivedBatchAsync([
+            new Artifact { Id = existingId, OrgId = sharedRoom.Org, Kind = Artifact.CompactedToolOutput, Name = "echo_tool", Scope = validScope, Text = "OVERWRITE_ATTEMPT", Length = 17, CreatedInTurn = existingTurn, CreatedAt = now },
+            new Artifact { Id = newId, OrgId = sharedRoom.Org, Kind = Artifact.CompactedToolOutput, Name = "read_file", Scope = validScope, Text = "ARCHIVED_TEXT", Length = 13, CreatedInTurn = newTurn, CreatedAt = now },
+        ], CancellationToken.None);
+
+        var all = (await f.AllArtifactsAsync()).ToDictionary(a => a.Id);
+        all.Count.ShouldBe(2);
+        all[existingId].Kind.ShouldBe(Artifact.ToolResult);
+        all[existingId].Text.ShouldBe("ORIGINAL_FULL_RESULT");
+        all[newId].Kind.ShouldBe(Artifact.CompactedToolOutput);
+        all[newId].Text.ShouldBe("ARCHIVED_TEXT");
+    }
+
+    [Fact]
+    public async Task thread_eraser_cleans_subagent_runs_and_their_artifacts_and_tool_runs()
+    {
+        var (fam, sharedRoom) = await FamilyAsync();
+        var subRunId = Guid.NewGuid();
+        var otherThreadId = Guid.NewGuid();
+        var otherSubRunId = Guid.NewGuid();
+        var artifactId = ToolRun.IdFor(subRunId, "call_sub");
+        var otherArtifactId = ToolRun.IdFor(otherSubRunId, "call_other");
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new Meshstead.Subagents.SubagentRun
+            {
+                Id = subRunId,
+                OrgId = sharedRoom.Org,
+                RoomId = fam.G,
+                ParentThreadId = fam.GThread,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                TargetAgentId = "jules",
+                TaskPrompt = "do work",
+            });
+            session.Store(new Meshstead.Subagents.SubagentRun
+            {
+                Id = otherSubRunId,
+                OrgId = sharedRoom.Org,
+                RoomId = fam.G,
+                ParentThreadId = otherThreadId,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                TargetAgentId = "jules",
+                TaskPrompt = "other thread work",
+            });
+            session.Store(new ToolRun { Id = artifactId, Tool = "echo", StartedAt = DateTimeOffset.UtcNow });
+            session.Store(new ToolRun { Id = otherArtifactId, Tool = "echo", StartedAt = DateTimeOffset.UtcNow });
+            session.Store(new Artifact { Id = artifactId, OrgId = sharedRoom.Org, Kind = Artifact.ToolResult, Name = "echo", Scope = $"room:{fam.G}", Text = "subagent output", Length = 15, CreatedInTurn = subRunId, CreatedAt = DateTimeOffset.UtcNow });
+            session.Store(new Artifact { Id = otherArtifactId, OrgId = sharedRoom.Org, Kind = Artifact.ToolResult, Name = "echo", Scope = $"room:{fam.G}", Text = "other output", Length = 12, CreatedInTurn = otherSubRunId, CreatedAt = DateTimeOffset.UtcNow });
+            await session.SaveChangesAsync();
+        }
+
+        var eraser = f.Host.Services.GetRequiredService<Meshstead.Web.Lifecycle.ThreadEraser>();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var erased = await eraser.EraseAsync(session, fam.GThread, CancellationToken.None);
+            erased.TurnIds.ShouldContain(subRunId);
+            erased.TurnIds.ShouldNotContain(otherSubRunId);
+            await session.SaveChangesAsync();
+        }
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<Meshstead.Subagents.SubagentRun>(subRunId)).ShouldBeNull();
+            (await q.LoadAsync<ToolRun>(artifactId)).ShouldBeNull();
+            (await q.LoadAsync<Artifact>(artifactId)).ShouldBeNull();
+
+            (await q.LoadAsync<Meshstead.Subagents.SubagentRun>(otherSubRunId)).ShouldNotBeNull();
+            (await q.LoadAsync<ToolRun>(otherArtifactId)).ShouldNotBeNull();
+            (await q.LoadAsync<Artifact>(otherArtifactId)).ShouldNotBeNull();
+        }
+    }
 }

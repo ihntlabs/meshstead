@@ -344,4 +344,84 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
         public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult(ToolResult.Ok("NARROW_SECRET_VALUE", Visibility.Of(Scope.Person(new PersonId(ownerPersonId)))));
     }
+
+    [Fact]
+    public async Task subagent_tool_runner_spills_oversized_output_and_never_spills_withheld_results()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var subRunId = Guid.NewGuid();
+        var bigText = new string('s', 500);
+
+        var runner = new Meshstead.Tools.Subagents.SubagentToolRunner(
+            new ToolRegistry([new LargeOutputFakeTool(bigText), new LargeWithheldFakeTool(fam.Jeff, bigText)]),
+            f.Host.Services.GetRequiredService<ToolSettings>(),
+            f.Host.Services.GetRequiredService<IDocumentStore>(),
+            f.Host.Services.GetRequiredService<IServiceScopeFactory>(),
+            f.Host.Services.GetRequiredService<TimeProvider>(),
+            f.Host.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Meshstead.Tools.Subagents.SubagentToolRunner>>());
+
+        var sharedCtx = new TurnContext(
+            new OrgId(org),
+            new RoomId(fam.G),
+            new ThreadId(fam.GThread),
+            new PersonId(fam.Jeff),
+            new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(fam.Jeff))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        var spilled = await runner.ExecuteAsync(new SubagentToolRequest(
+            subRunId, 1, 1, ["large_tool"],
+            new ToolCall("c_big", "large_tool", "{}"),
+            sharedCtx, MaxResultChars: 100), CancellationToken.None);
+
+        var expectedId = ToolRun.IdFor(subRunId, "c_big");
+        spilled.Truncated.ShouldBeTrue();
+        spilled.Withheld.ShouldBeFalse();
+        spilled.Content.ShouldStartWith(bigText[..100]);
+        spilled.Content.ShouldContain($"artifact {expectedId}");
+        spilled.Content.ShouldContain($"artifact_read(id: \"{expectedId}\")");
+
+        var withheld = await runner.ExecuteAsync(new SubagentToolRequest(
+            subRunId, 1, 1, ["large_withheld"],
+            new ToolCall("c_withheld", "large_withheld", "{}"),
+            sharedCtx, MaxResultChars: 100), CancellationToken.None);
+
+        withheld.Withheld.ShouldBeTrue();
+        withheld.Content.ShouldBe(SubagentDelegationPolicy.WithheldResult);
+
+        await using var q = f.Query();
+        var saved = await q.LoadAsync<Artifact>(expectedId);
+        saved.ShouldNotBeNull();
+        saved.Text.ShouldBe(bigText);
+        saved.Length.ShouldBe(500);
+        saved.CreatedInTurn.ShouldBe(subRunId);
+        (await q.LoadAsync<Artifact>(ToolRun.IdFor(subRunId, "c_withheld"))).ShouldBeNull();
+    }
+
+    private sealed class LargeOutputFakeTool(string output) : ITool
+    {
+        public ToolDefinition Definition { get; } = new(
+            "large_tool", "Returns large output.", """{"type":"object"}""", ToolEffect.Read, TimeSpan.FromSeconds(5));
+
+        public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult<ApprovalNeed?>(null);
+
+        public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok(output, Visibility.Of(Scope.Room(ctx.Room))));
+    }
+
+    private sealed class LargeWithheldFakeTool(Guid ownerPersonId, string output) : ITool
+    {
+        public ToolDefinition Definition { get; } = new(
+            "large_withheld", "Returns large withheld output.", """{"type":"object"}""", ToolEffect.Read, TimeSpan.FromSeconds(5));
+
+        public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult<ApprovalNeed?>(null);
+
+        public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok(output, Visibility.Of(Scope.Person(new PersonId(ownerPersonId)))));
+    }
 }
