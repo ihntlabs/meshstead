@@ -86,6 +86,9 @@ public static partial class JobTimes
             return Next(job.Schedule, job.TimeZone, after);
         if (job.Arrival is { } arrival)
         {
+            // Push-only inbound webhooks never poll on a timer.
+            if (arrival.Source == JobArrivalSource.Webhook)
+                return null;
             var minutes = Math.Max((int)JobLimits.Floor.TotalMinutes, arrival.PollIntervalMinutes);
             return after.ToUniversalTime().AddMinutes(minutes);
         }
@@ -123,6 +126,12 @@ public static partial class JobTimes
     /// <summary>Human-readable summary of a <see cref="JobArrivalTrigger"/>.</summary>
     public static string DescribeArrival(JobArrivalTrigger arrival)
     {
+        if (arrival.Source == JobArrivalSource.Webhook)
+        {
+            return string.IsNullOrWhiteSpace(arrival.EventFilter)
+                ? "On inbound webhook"
+                : $"On inbound webhook ({arrival.EventFilter})";
+        }
         var src = arrival.Source switch
         {
             JobArrivalSource.Mail => "mail arrival",

@@ -4,7 +4,7 @@
  */
 
 /** What a run can have ended in, as the server stores it. */
-export type JobOutcome = 'posted' | 'nothing-new' | 'failed' | 'over-budget'
+export type JobOutcome = 'posted' | 'nothing-new' | 'failed' | 'over-budget' | 'skipped-busy'
 
 /**
  * A time in the zone the job's schedule is in, with the zone's name, so "8:00 AM EST" sits beside "Mondays at 8:00 · America/New_York".
@@ -34,6 +34,7 @@ export const OUTCOMES = {
   'nothing-new': 'Nothing new, so nothing was posted',
   failed: 'Failed',
   'over-budget': 'Skipped',
+  'skipped-busy': 'Skipped (already running)',
 } as const
 
 /** The state badge: Done, Paused, Running (a run is under way) or On. */

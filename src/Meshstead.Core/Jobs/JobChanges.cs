@@ -35,7 +35,9 @@ public static class JobChanges
     public static (Job? Job, string? Refusal) Resume(Job job, DateTimeOffset now)
     {
         if (job.State != JobState.Paused) return (null, "The job isn't paused.");
-        if (JobTimes.Next(job, now) is not { } next)
+        var isPushOnlyWebhook = job.Schedule.Cron is null && job.Schedule.Once is null && job.Arrival?.Source == JobArrivalSource.Webhook;
+        var next = isPushOnlyWebhook ? (DateTimeOffset?)null : JobTimes.Next(job, now);
+        if (!isPushOnlyWebhook && next is null)
             return (null, TimePassed);
 
         job.State = JobState.On;
@@ -56,6 +58,8 @@ public static class JobChanges
     public static (Job? Job, string? Refusal) RunNow(Job job, DateTimeOffset now, bool orgPaused)
     {
         if (orgPaused) return (null, "Jobs are paused for everyone.");
+        if (job.Arrival?.Source == JobArrivalSource.Webhook)
+            return (null, "Webhook jobs run automatically when a webhook arrives.");
         if (job.Run is not null) return (null, "It's already running.");
         if (job.State == JobState.Paused) return (null, "Resume it first.");
         if (job.State == JobState.Done) return (null, "That job has already run. Make a new one to run it again.");

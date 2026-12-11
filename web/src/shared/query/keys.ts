@@ -331,4 +331,12 @@ export const keys = {
     /** Member availability flags for one-click Google/GitHub OAuth connect buttons. */
     availability: () => ['oauth-clients', 'availability'] as const,
   },
+  webhooks: {
+    /** Every inbound webhook query. */
+    root: () => ['webhooks'] as const,
+    /** Admin org-scoped inbound webhook list & delivery stats. */
+    admin: () => ['webhooks', 'admin'] as const,
+    /** Enabled org webhooks available to members when configuring Arrival Jobs. */
+    available: () => ['webhooks', 'available'] as const,
+  },
 }

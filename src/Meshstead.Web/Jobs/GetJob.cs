@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools.Webhooks;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
@@ -37,6 +38,7 @@ public static class GetJobEndpoint
         Guid jobId,
         [NotBody] Person caller,
         IQuerySession session,
+        InboundWebhookStore webhookStore,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -71,8 +73,15 @@ public static class GetJobEndpoint
             }
         }
 
+        string? webhookName = null;
+        if (job.Arrival?.WebhookId is { } wid)
+        {
+            var webhook = await webhookStore.LoadAsync(session, caller.OrgId, wid, ct);
+            webhookName = webhook?.Name;
+        }
+
         var now = clock.GetUtcNow();
-        var summary = JobRowView.Of(job, org.JobsPaused, now, waiting, targetRoomName);
+        var summary = JobRowView.Of(job, org.JobsPaused, now, waiting, targetRoomName, webhookName);
         var check = job.Check is { } c ? new JobCheckView(c.Fetch, !string.IsNullOrEmpty(c.Script), c.Script) : null;
         var nextRuns = job.Schedule.Cron is null && job.Schedule.Once is null
             ? (IReadOnlyList<DateTimeOffset>)[]

@@ -282,6 +282,15 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/code-ship"] = Audience.InlineGate,
 
+        // Org-scoped inbound webhooks
+        ["POST /api/webhooks/{slug}"] = Audience.Anonymous,
+        ["GET /api/webhooks"] = Audience.Member,
+        ["GET /api/admin/webhooks"] = Audience.AdminPolicy,
+        ["POST /api/admin/webhooks"] = Audience.AdminPolicy,
+        ["PUT /api/admin/webhooks/{id:guid}"] = Audience.AdminPolicy,
+        ["POST /api/admin/webhooks/{id:guid}/rotate-secret"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/webhooks/{id:guid}"] = Audience.AdminPolicy,
+
         // Knowledge collections & documents: gated via KnowledgeStore (Org, Group, Personal scopes).
         ["GET /api/knowledge/capabilities"] = Audience.Member,
         ["GET /api/knowledge/collections"] = Audience.Member,

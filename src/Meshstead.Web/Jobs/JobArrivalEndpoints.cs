@@ -5,6 +5,7 @@ using Meshstead.MailCalendar;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
+using Meshstead.Tools.Webhooks;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -20,18 +21,23 @@ public sealed record JobArrivalInput(
     string? SubjectFilter = null,
     bool UnreadOnly = true,
     int LookaheadHours = 24,
-    int PollIntervalMinutes = 5);
+    int PollIntervalMinutes = 5,
+    Guid? WebhookId = null,
+    string? EventFilter = null);
 
 public sealed record CreateArrivalJobInput(
     string Name,
     string Agent,
     string? Cron,
     string? Instruction,
-    JobArrivalInput Arrival);
+    JobArrivalInput Arrival,
+    Guid? TargetRoomId = null);
 
 public static class CreateArrivalJobEndpoint
 {
-    public static async Task<(ProblemDetails, Organization?, AgentDefinition?, Room?)> LoadAsync(
+    public sealed record PreparedTarget(Room? NewPrivateRoom, string? TargetRoomName);
+
+    public static async Task<(ProblemDetails, Organization?, AgentDefinition?, PreparedTarget?)> LoadAsync(
         CreateArrivalJobInput? input,
         [NotBody] Person caller,
         IQuerySession session,
@@ -51,6 +57,21 @@ public static class CreateArrivalJobEndpoint
             return (Refusals.BadRequest("You don't have access to that agent."), null, null, null);
         if (!AgentId.TryParse(agent.Id, out var agentId))
             return (Refusals.BadRequest("That agent id is invalid."), null, null, null);
+
+        if (input.TargetRoomId is { } targetRoomId)
+        {
+            if (input.Arrival?.Source != JobArrivalSource.Webhook)
+                return (Refusals.BadRequest("Only webhook arrival jobs can be created directly in a shared room."), null, null, null);
+            var room = await session.LoadAsync<Room>(targetRoomId, ct);
+            if (room is null || room.OrgId != caller.OrgId || room.Kind != RoomKind.Shared || room.Gone || !room.People.Contains(caller.Id))
+                return (Refusals.NotFound(), null, null, null);
+            if (room.Archived)
+                return (Refusals.Conflict("This room is archived."), null, null, null);
+            if (!room.Agents.Contains(agent.Id))
+                return (Refusals.BadRequest("That agent is not in the selected room."), null, null, null);
+            return (WolverineContinue.NoProblems, org, agent, new PreparedTarget(null, room.Name));
+        }
+
         var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
         var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
         Room? newPrivateRoom = null;
@@ -68,33 +89,51 @@ public static class CreateArrivalJobEndpoint
         }
         else if (existingPrivate.Gone || existingPrivate.Archived)
             return (Refusals.Conflict("Your private chat with this agent is archived or deleted."), null, null, null);
-        return (WolverineContinue.NoProblems, org, agent, newPrivateRoom);
+        return (WolverineContinue.NoProblems, org, agent, new PreparedTarget(newPrivateRoom, null));
     }
 
-    public static async Task<ProblemDetails> ValidateAsync(
+    public static async Task<(ProblemDetails, string?)> ValidateAsync(
         CreateArrivalJobInput input,
         [NotBody] Organization org,
         [NotBody] Person caller,
         [NotBody] AgentDefinition agent,
+        IQuerySession session,
         MailCalAccountStore accountStore,
+        InboundWebhookStore webhookStore,
         TimeProvider clock,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > JobManageTool.MaxNameChars)
-            return Refusals.BadRequest("A job name between 1 and 80 characters is required.");
+            return (Refusals.BadRequest("A job name between 1 and 80 characters is required."), null);
         if (input.Arrival is null)
-            return Refusals.BadRequest("Arrival trigger settings are required.");
-        if (input.Arrival.AccountId is { } accId
-            && await accountStore.FindForJobAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), agent.Id, isSharedRoom: false, accId, ct) is null)
+            return (Refusals.BadRequest("Arrival trigger settings are required."), null);
+
+        string? webhookName = null;
+        if (input.Arrival.Source == JobArrivalSource.Webhook)
         {
-            return Refusals.BadRequest("The selected mail/calendar account was not found.");
+            if (input.Arrival.WebhookId is not { } wid)
+                return (Refusals.BadRequest("A webhook must be selected."), null);
+            var webhook = await webhookStore.LoadAsync(session, caller.OrgId, wid, ct);
+            if (webhook is null)
+                return (Refusals.BadRequest("The selected webhook was not found in your organization."), null);
+            if (!string.IsNullOrWhiteSpace(input.Cron))
+                return (Refusals.BadRequest("Webhook arrival jobs cannot have a cron schedule."), null);
+            webhookName = webhook.Name;
         }
-        if (!string.IsNullOrWhiteSpace(input.Cron))
+        else
         {
-            var (_, refusal) = JobTimes.Parse(input.Cron, null, caller.TimeZone, clock.GetUtcNow());
-            if (refusal is not null) return Refusals.BadRequest(refusal);
+            if (input.Arrival.AccountId is { } accId
+                && await accountStore.FindForJobAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), agent.Id, isSharedRoom: false, accId, ct) is null)
+            {
+                return (Refusals.BadRequest("The selected mail/calendar account was not found."), null);
+            }
+            if (!string.IsNullOrWhiteSpace(input.Cron))
+            {
+                var (_, refusal) = JobTimes.Parse(input.Cron, null, caller.TimeZone, clock.GetUtcNow());
+                if (refusal is not null) return (Refusals.BadRequest(refusal), null);
+            }
         }
-        return WolverineContinue.NoProblems;
+        return (WolverineContinue.NoProblems, webhookName);
     }
 
     [WolverinePost("/api/jobs/arrival")]
@@ -103,23 +142,31 @@ public static class CreateArrivalJobEndpoint
         [NotBody] Organization org,
         [NotBody] Person owner,
         [NotBody] AgentDefinition agent,
-        [NotBody] Room? newPrivateRoom,
+        [NotBody] PreparedTarget target,
+        [NotBody] string? webhookName,
         TimeProvider clock)
     {
         var now = clock.GetUtcNow();
-        var schedule = string.IsNullOrWhiteSpace(input.Cron)
+        var isWebhook = input.Arrival.Source == JobArrivalSource.Webhook;
+        var schedule = isWebhook || string.IsNullOrWhiteSpace(input.Cron)
             ? new JobSchedule(null, null)
             : JobTimes.Parse(input.Cron, null, owner.TimeZone, now).Schedule!;
-        var arrival = new JobArrivalTrigger(
-            input.Arrival.Source,
-            input.Arrival.Mode,
-            input.Arrival.AccountId,
-            string.IsNullOrWhiteSpace(input.Arrival.Folder) ? null : input.Arrival.Folder.Trim(),
-            string.IsNullOrWhiteSpace(input.Arrival.FromFilter) ? null : input.Arrival.FromFilter.Trim(),
-            string.IsNullOrWhiteSpace(input.Arrival.SubjectFilter) ? null : input.Arrival.SubjectFilter.Trim(),
-            input.Arrival.UnreadOnly,
-            Math.Clamp(input.Arrival.LookaheadHours, 1, 168),
-            Math.Clamp(input.Arrival.PollIntervalMinutes, (int)JobLimits.Floor.TotalMinutes, 1440));
+        var arrival = isWebhook
+            ? new JobArrivalTrigger(
+                JobArrivalSource.Webhook,
+                JobArrivalMode.OnArrival,
+                WebhookId: input.Arrival.WebhookId,
+                EventFilter: string.IsNullOrWhiteSpace(input.Arrival.EventFilter) ? null : input.Arrival.EventFilter.Trim())
+            : new JobArrivalTrigger(
+                input.Arrival.Source,
+                input.Arrival.Mode,
+                input.Arrival.AccountId,
+                string.IsNullOrWhiteSpace(input.Arrival.Folder) ? null : input.Arrival.Folder.Trim(),
+                string.IsNullOrWhiteSpace(input.Arrival.FromFilter) ? null : input.Arrival.FromFilter.Trim(),
+                string.IsNullOrWhiteSpace(input.Arrival.SubjectFilter) ? null : input.Arrival.SubjectFilter.Trim(),
+                input.Arrival.UnreadOnly,
+                Math.Clamp(input.Arrival.LookaheadHours, 1, 168),
+                Math.Clamp(input.Arrival.PollIntervalMinutes, (int)JobLimits.Floor.TotalMinutes, 1440));
 
         var job = new Job
         {
@@ -127,18 +174,21 @@ public static class CreateArrivalJobEndpoint
             OrgId = org.Id,
             Owner = owner.Id,
             Agent = agent.Id,
+            TargetRoomId = input.TargetRoomId,
             Name = input.Name.Trim(),
             Schedule = schedule,
             TimeZone = owner.TimeZone,
             Instruction = string.IsNullOrWhiteSpace(input.Instruction) ? null : input.Instruction.Trim(),
             Arrival = arrival,
             State = JobState.On,
+            AllowCodeShip = false,
+            Yolo = false,
         };
         job.NextRunAt = JobTimes.Next(job, now);
-        var roomOp = newPrivateRoom is { } room
+        var roomOp = target.NewPrivateRoom is { } room
             ? (IStorageAction<Room>)Storage.Store(room)
             : Storage.Nothing<Room>();
-        return (JobRowView.Of(job, org.JobsPaused, now), Storage.Insert(job), roomOp);
+        return (JobRowView.Of(job, org.JobsPaused, now, targetRoomName: target.TargetRoomName, webhookName: webhookName), Storage.Insert(job), roomOp);
     }
 }
 
@@ -151,12 +201,24 @@ public static class PutJobArrivalEndpoint
         JobArrivalInput? input,
         [NotBody] Job job,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore accountStore,
+        InboundWebhookStore webhookStore,
         CancellationToken ct)
     {
         if (input is null) return Refusals.BadRequest("Arrival trigger settings are required.");
         if (job.State == JobState.Done) return Refusals.Conflict("That job has already run.");
         if (job.Check is not null) return Refusals.Conflict("This job already has a web check; remove it before setting an arrival trigger.");
+        if (input.Source == JobArrivalSource.Webhook)
+        {
+            if (job.Schedule.Cron is not null || job.Schedule.Once is not null)
+                return Refusals.BadRequest("Remove the cron or one-time schedule before binding a webhook trigger.");
+            if (input.WebhookId is not { } wid)
+                return Refusals.BadRequest("A webhook must be selected.");
+            if (await webhookStore.LoadAsync(session, caller.OrgId, wid, ct) is null)
+                return Refusals.BadRequest("The selected webhook was not found in your organization.");
+            return WolverineContinue.NoProblems;
+        }
         if (job.TargetRoomId is not null)
         {
             if (input.AccountId is not { } sharedAccId
@@ -179,16 +241,22 @@ public static class PutJobArrivalEndpoint
         [NotBody] Job job,
         TimeProvider clock)
     {
-        var updated = new JobArrivalTrigger(
-            input.Source,
-            input.Mode,
-            input.AccountId,
-            string.IsNullOrWhiteSpace(input.Folder) ? null : input.Folder.Trim(),
-            string.IsNullOrWhiteSpace(input.FromFilter) ? null : input.FromFilter.Trim(),
-            string.IsNullOrWhiteSpace(input.SubjectFilter) ? null : input.SubjectFilter.Trim(),
-            input.UnreadOnly,
-            Math.Clamp(input.LookaheadHours, 1, 168),
-            Math.Clamp(input.PollIntervalMinutes, (int)JobLimits.Floor.TotalMinutes, 1440));
+        var updated = input.Source == JobArrivalSource.Webhook
+            ? new JobArrivalTrigger(
+                JobArrivalSource.Webhook,
+                JobArrivalMode.OnArrival,
+                WebhookId: input.WebhookId,
+                EventFilter: string.IsNullOrWhiteSpace(input.EventFilter) ? null : input.EventFilter.Trim())
+            : new JobArrivalTrigger(
+                input.Source,
+                input.Mode,
+                input.AccountId,
+                string.IsNullOrWhiteSpace(input.Folder) ? null : input.Folder.Trim(),
+                string.IsNullOrWhiteSpace(input.FromFilter) ? null : input.FromFilter.Trim(),
+                string.IsNullOrWhiteSpace(input.SubjectFilter) ? null : input.SubjectFilter.Trim(),
+                input.UnreadOnly,
+                Math.Clamp(input.LookaheadHours, 1, 168),
+                Math.Clamp(input.PollIntervalMinutes, (int)JobLimits.Floor.TotalMinutes, 1440));
 
         if (!JobCard.SameArrival(job.Arrival, updated))
         {

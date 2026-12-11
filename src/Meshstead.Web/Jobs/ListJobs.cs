@@ -2,11 +2,13 @@ using Marten;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools.Webhooks;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Jobs;
 
 public sealed record TargetRoomNames(IReadOnlyDictionary<Guid, string> ById);
+public sealed record WebhookNames(IReadOnlyDictionary<Guid, string> ById);
 
 public static class ListJobsEndpoint
 {
@@ -15,9 +17,10 @@ public static class ListJobsEndpoint
     /// endpoints"). The jobs come through <see cref="JobStore.MineAsync"/>, the only reader. The caller is the caller middleware's
     /// (<c>[NotBody] Person caller</c>). Also finds any job whose active run is currently parked on a pending approval card.
     /// </summary>
-    public static async Task<(IReadOnlyList<Job>, Organization, IReadOnlyDictionary<Guid, WaitingJobApproval>, TargetRoomNames)> LoadAsync(
+    public static async Task<(IReadOnlyList<Job>, Organization, IReadOnlyDictionary<Guid, WaitingJobApproval>, TargetRoomNames, WebhookNames)> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
+        InboundWebhookStore webhookStore,
         CancellationToken ct)
     {
         var jobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
@@ -27,7 +30,10 @@ public static class ListJobsEndpoint
         var targetRoomNames = targetRoomIds.Length > 0
             ? (await session.LoadManyAsync<Room>(ct, targetRoomIds)).Where(r => !r.Gone).ToDictionary(r => r.Id, r => r.Name)
             : new Dictionary<Guid, string>();
-        return (jobs, org, waiting, new TargetRoomNames(targetRoomNames));
+        var webhookNames = jobs.Any(j => j.Arrival?.WebhookId is not null)
+            ? (await webhookStore.ListInOrgAsync(session, caller.OrgId, ct)).ToDictionary(w => w.Id, w => w.Name)
+            : new Dictionary<Guid, string>();
+        return (jobs, org, waiting, new TargetRoomNames(targetRoomNames), new WebhookNames(webhookNames));
     }
 
     private static async Task<IReadOnlyDictionary<Guid, WaitingJobApproval>> LoadWaitingAsync(
@@ -88,7 +94,8 @@ public static class ListJobsEndpoint
         [NotBody] Organization org,
         [NotBody] IReadOnlyDictionary<Guid, WaitingJobApproval> waiting,
         [NotBody] TargetRoomNames targetRoomNames,
+        [NotBody] WebhookNames webhookNames,
         JobSettings settings,
         TimeProvider clock) =>
-        JobRowView.Of(jobs, org.JobsPaused, settings.DailyTokens, clock.GetUtcNow(), waiting, targetRoomNames.ById);
+        JobRowView.Of(jobs, org.JobsPaused, settings.DailyTokens, clock.GetUtcNow(), waiting, targetRoomNames.ById, webhookNames.ById);
 }

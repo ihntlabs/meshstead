@@ -1,0 +1,369 @@
+<script setup lang="ts">
+import { Check, Copy, KeyRound, Pencil, Plus, RefreshCw, Trash2, Webhook } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
+import { computed, reactive, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { useWebhooks } from '@/features/admin/composables/useWebhooks'
+import type { AdminWebhookView, WebhookProviderKind } from '@/features/admin/webhooksApi'
+import { ApiError } from '@/shared/api/client'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
+import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Skeleton } from '@/shared/ui/skeleton'
+
+const { query, webhooks, createMutation, updateMutation, rotateMutation, deleteMutation } = useWebhooks()
+const { copy } = useClipboard()
+
+const editorOpen = ref(false)
+const editing = ref<AdminWebhookView | null>(null)
+const deleting = ref<AdminWebhookView | null>(null)
+const revealedSecret = ref<{ name: string; endpointUrl: string; secret: string; overlapUntil?: string | null } | null>(null)
+const copiedKey = ref<string | null>(null)
+const formError = ref<string | null>(null)
+
+const form = reactive<{
+  name: string
+  description: string
+  provider: WebhookProviderKind
+  enabled: boolean
+  allowedEventsRaw: string
+  maxSkewSeconds: number
+}>({
+  name: '',
+  description: '',
+  provider: 'Generic',
+  enabled: true,
+  allowedEventsRaw: '',
+  maxSkewSeconds: 300,
+})
+
+const busy = computed(
+  () =>
+    createMutation.isPending.value
+    || updateMutation.isPending.value
+    || rotateMutation.isPending.value
+    || deleteMutation.isPending.value,
+)
+
+function openCreate() {
+  editing.value = null
+  formError.value = null
+  form.name = ''
+  form.description = ''
+  form.provider = 'Generic'
+  form.enabled = true
+  form.allowedEventsRaw = ''
+  form.maxSkewSeconds = 300
+  editorOpen.value = true
+}
+
+function openEdit(w: AdminWebhookView) {
+  editing.value = w
+  formError.value = null
+  form.name = w.name
+  form.description = w.description ?? ''
+  form.provider = w.provider
+  form.enabled = w.enabled
+  form.allowedEventsRaw = w.allowedEvents.join(', ')
+  form.maxSkewSeconds = w.maxTimestampSkewSeconds
+  editorOpen.value = true
+}
+
+function parseEvents(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+async function submitEditor() {
+  formError.value = null
+  const name = form.name.trim()
+  if (!name) {
+    formError.value = 'Webhook name is required.'
+    return
+  }
+  const allowedEvents = parseEvents(form.allowedEventsRaw)
+  try {
+    if (editing.value) {
+      await updateMutation.mutateAsync({
+        id: editing.value.id,
+        input: {
+          name,
+          description: form.description.trim() || null,
+          enabled: form.enabled,
+          allowedEvents,
+          maxTimestampSkewSeconds: form.maxSkewSeconds,
+        },
+      })
+      toast.success(`Updated webhook ${name}.`)
+      editorOpen.value = false
+    } else {
+      const res = await createMutation.mutateAsync({
+        name,
+        description: form.description.trim() || null,
+        provider: form.provider,
+        allowedEvents,
+        maxTimestampSkewSeconds: form.maxSkewSeconds,
+      })
+      editorOpen.value = false
+      revealedSecret.value = {
+        name: res.webhook.name,
+        endpointUrl: res.webhook.endpointUrl,
+        secret: res.signingSecret,
+      }
+      toast.success(`Created webhook ${res.webhook.name}.`)
+    }
+  } catch (err) {
+    formError.value = err instanceof ApiError ? err.message : 'Could not save webhook.'
+  }
+}
+
+async function rotateSecret(w: AdminWebhookView) {
+  try {
+    const res = await rotateMutation.mutateAsync(w.id)
+    revealedSecret.value = {
+      name: res.webhook.name,
+      endpointUrl: res.webhook.endpointUrl,
+      secret: res.signingSecret,
+      overlapUntil: res.previousSecretExpiresAt,
+    }
+    toast.success(`Rotated signing secret for ${w.name}.`)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : 'Could not rotate secret.')
+  }
+}
+
+async function confirmDelete() {
+  if (!deleting.value) return
+  const target = deleting.value
+  try {
+    await deleteMutation.mutateAsync(target.id)
+    deleting.value = null
+    toast.success(`Deleted webhook ${target.name}.`)
+  } catch (err) {
+    toast.error(err instanceof ApiError ? err.message : 'Could not delete webhook.')
+  }
+}
+
+async function copyText(key: string, value: string, label: string) {
+  await copy(value)
+  copiedKey.value = key
+  toast.success(`${label} copied.`)
+  setTimeout(() => {
+    if (copiedKey.value === key) copiedKey.value = null
+  }, 2000)
+}
+</script>
+
+<template>
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-foreground">Inbound webhooks</h2>
+        <p class="text-sm text-muted-foreground">
+          Create org-scoped endpoints (<code class="font-mono text-xs">/api/webhooks/…</code>) to wake Arrival Jobs from GitHub, Linear, or custom HMAC senders.
+        </p>
+      </div>
+      <Button data-webhook-create size="sm" :disabled="busy" @click="openCreate">
+        <Plus class="size-4" />
+        <span>New webhook</span>
+      </Button>
+    </div>
+
+    <div
+      v-if="revealedSecret"
+      data-webhook-secret-banner
+      class="rounded-lg border border-border bg-muted/50 p-4 space-y-2"
+    >
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <p class="text-sm font-semibold text-foreground flex items-center gap-1.5">
+            <KeyRound class="size-4 text-primary" />
+            <span>Signing secret for {{ revealedSecret.name }}</span>
+          </p>
+          <p class="text-xs text-muted-foreground">
+            Copy this signing secret now — it is sealed with AES-256-GCM and will never be shown again.
+            <span v-if="revealedSecret.overlapUntil">
+              Previous secret remains valid until {{ new Date(revealedSecret.overlapUntil).toLocaleString() }}.
+            </span>
+          </p>
+        </div>
+        <Button size="sm" variant="ghost" @click="revealedSecret = null">Dismiss</Button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <code data-revealed-secret class="rounded bg-background px-2.5 py-1.5 font-mono text-xs text-foreground border border-border break-all">
+          {{ revealedSecret.secret }}
+        </code>
+        <Button size="sm" variant="outline" @click="copyText('revealed-secret', revealedSecret.secret, 'Signing secret')">
+          <Check v-if="copiedKey === 'revealed-secret'" class="size-3.5" />
+          <Copy v-else class="size-3.5" />
+          <span>Copy secret</span>
+        </Button>
+      </div>
+    </div>
+
+    <div v-if="query.isPending.value" class="space-y-3">
+      <Skeleton class="h-28 w-full rounded-lg" />
+      <Skeleton class="h-28 w-full rounded-lg" />
+    </div>
+
+    <div
+      v-else-if="webhooks.length === 0"
+      data-webhooks-empty
+      class="rounded-lg border border-dashed border-border p-8 text-center space-y-2"
+    >
+      <Webhook class="mx-auto size-8 text-muted-foreground" />
+      <p class="text-sm font-medium text-foreground">No inbound webhooks yet</p>
+      <p class="text-xs text-muted-foreground">
+        Create a webhook endpoint here, then bind an Arrival Job on the Jobs page to trigger on incoming events.
+      </p>
+    </div>
+
+    <div v-else class="space-y-3">
+      <Card v-for="w in webhooks" :key="w.id" :data-webhook-id="w.id">
+        <CardHeader class="pb-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <CardTitle class="text-base">{{ w.name }}</CardTitle>
+                <Badge variant="secondary">{{ w.provider }}</Badge>
+                <Badge :variant="w.enabled ? 'default' : 'outline'">
+                  {{ w.enabled ? 'Enabled' : 'Disabled' }}
+                </Badge>
+                <Badge v-if="w.hasPreviousSecretOverlap" variant="outline">Rotation overlap active</Badge>
+              </div>
+              <CardDescription v-if="w.description">{{ w.description }}</CardDescription>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                :disabled="busy"
+                :aria-label="`Edit ${w.name}`"
+                @click="openEdit(w)"
+              >
+                <Pencil class="size-3.5" />
+                <span>Edit</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                :disabled="busy"
+                :aria-label="`Rotate secret ${w.name}`"
+                @click="rotateSecret(w)"
+              >
+                <RefreshCw class="size-3.5" />
+                <span>Rotate secret</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                :disabled="busy"
+                :aria-label="`Delete ${w.name}`"
+                @click="deleting = w"
+              >
+                <Trash2 class="size-3.5" />
+                <span>Delete</span>
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent class="space-y-2 text-xs text-muted-foreground">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-medium text-foreground">Endpoint URL:</span>
+            <code class="rounded bg-muted px-2 py-0.5 font-mono text-foreground break-all">{{ w.endpointUrl }}</code>
+            <Button
+              size="sm"
+              variant="ghost"
+              class="h-7 px-2"
+              @click="copyText(`url-${w.id}`, w.endpointUrl, 'Endpoint URL')"
+            >
+              <Check v-if="copiedKey === `url-${w.id}`" class="size-3.5" />
+              <Copy v-else class="size-3.5" />
+            </Button>
+          </div>
+          <div class="flex flex-wrap items-center gap-4">
+            <span>Received: <strong class="text-foreground">{{ w.receivedCount }}</strong></span>
+            <span>Duplicates: <strong class="text-foreground">{{ w.duplicateCount }}</strong></span>
+            <span>Skipped (busy): <strong class="text-foreground">{{ w.skippedBusyCount }}</strong></span>
+            <span v-if="w.lastReceivedAt">
+              Last event: <strong class="text-foreground">{{ w.lastEventType ?? 'webhook' }}</strong> ({{ new Date(w.lastReceivedAt).toLocaleString() }})
+            </span>
+          </div>
+          <div v-if="w.allowedEvents.length > 0" class="flex flex-wrap items-center gap-1.5">
+            <span>Allowed events:</span>
+            <Badge v-for="ev in w.allowedEvents" :key="ev" variant="outline" class="font-mono text-[11px]">
+              {{ ev }}
+            </Badge>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+
+    <Dialog v-model:open="editorOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ editing ? 'Edit webhook' : 'Create inbound webhook' }}</DialogTitle>
+          <DialogDescription>
+            {{ editing ? 'Update name, status, and event filters. Endpoint URL and provider remain fixed.' : 'Generate an unguessable endpoint URL and HMAC signing secret.' }}
+          </DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4" @submit.prevent="submitEditor">
+          <div class="space-y-1.5">
+            <Label for="wh-name">Name</Label>
+            <Input id="wh-name" v-model="form.name" placeholder="GitHub CI & Releases" />
+          </div>
+          <div class="space-y-1.5">
+            <Label for="wh-desc">Description</Label>
+            <Input id="wh-desc" v-model="form.description" placeholder="Optional note for team members" />
+          </div>
+          <div class="space-y-1.5">
+            <Label for="wh-provider">Provider</Label>
+            <select
+              id="wh-provider"
+              v-model="form.provider"
+              :disabled="Boolean(editing)"
+              class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+            >
+              <option value="Generic">Generic (Meshstead HMAC / Standard Webhooks)</option>
+              <option value="GitHub">GitHub (X-Hub-Signature-256)</option>
+              <option value="Linear">Linear (Linear-Signature)</option>
+            </select>
+          </div>
+          <div class="space-y-1.5">
+            <Label for="wh-events">Allowed events (comma-separated, blank for all)</Label>
+            <Input id="wh-events" v-model="form.allowedEventsRaw" placeholder="push, pull_request, release" />
+          </div>
+          <div class="space-y-1.5">
+            <Label for="wh-skew">Max timestamp skew (seconds, 30–900)</Label>
+            <Input id="wh-skew" v-model.number="form.maxSkewSeconds" type="number" min="30" max="900" />
+          </div>
+          <label v-if="editing" class="flex items-center gap-2 text-sm text-foreground">
+            <input v-model="form.enabled" type="checkbox" class="rounded border-input" />
+            <span>Webhook enabled</span>
+          </label>
+          <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="editorOpen = false">Cancel</Button>
+            <Button type="submit" :disabled="busy">{{ editing ? 'Save' : 'Create webhook' }}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
+    <ConfirmDialog
+      :open="Boolean(deleting)"
+      title="Delete inbound webhook?"
+      :description="deleting ? `Delete ${deleting.name}? Any Arrival Jobs bound to it will stop receiving deliveries.` : ''"
+      confirm-label="Delete"
+      destructive
+      @update:open="(v) => { if (!v) deleting = null }"
+      @confirm="confirmDelete"
+    />
+  </div>
+</template>

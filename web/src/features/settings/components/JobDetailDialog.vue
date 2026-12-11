@@ -40,6 +40,9 @@ function outputLink(roomId: string | null, threadId: string | null, messageId: s
         <DialogDescription v-if="detail">
           {{ agentName }} · {{ detail.summary.schedule }}
           <span v-if="detail.cron" class="ml-1 font-mono text-xs">({{ detail.cron }})</span>
+          <span v-if="detail.summary.arrival?.source === 'Webhook' && detail.summary.arrival.webhookName" class="ml-1 text-xs">
+            · {{ detail.summary.arrival.webhookName }}
+          </span>
         </DialogDescription>
       </DialogHeader>
 

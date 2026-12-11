@@ -31,11 +31,15 @@ public sealed record JobArrivalView(
     bool UnreadOnly,
     int LookaheadHours,
     int PollIntervalMinutes,
-    DateTimeOffset? LastCheckedAt)
+    DateTimeOffset? LastCheckedAt,
+    Guid? WebhookId = null,
+    string? WebhookName = null,
+    string? EventFilter = null)
 {
-    public static JobArrivalView Of(JobArrivalTrigger a) => new(
+    public static JobArrivalView Of(JobArrivalTrigger a, string? webhookName = null) => new(
         a.Source, a.Mode, a.AccountId, a.Folder, a.FromFilter, a.SubjectFilter,
-        a.UnreadOnly, a.LookaheadHours, a.PollIntervalMinutes, a.LastCheckedAt);
+        a.UnreadOnly, a.LookaheadHours, a.PollIntervalMinutes, a.LastCheckedAt,
+        a.WebhookId, webhookName, a.EventFilter);
 }
 
 public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string TimeZone, string State, string? PausedWhy, bool Running,
@@ -51,15 +55,17 @@ public static class JobRowView
 {
     public static JobRows Of(IReadOnlyList<Job> jobs, bool jobsPaused, long dailyTokens, DateTimeOffset now,
         IReadOnlyDictionary<Guid, WaitingJobApproval>? waiting = null,
-        IReadOnlyDictionary<Guid, string>? targetRoomNames = null) =>
+        IReadOnlyDictionary<Guid, string>? targetRoomNames = null,
+        IReadOnlyDictionary<Guid, string>? webhookNames = null) =>
         new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(
             j,
             jobsPaused,
             now,
             waiting is not null && waiting.TryGetValue(j.Id, out var w) ? w : null,
-            j.TargetRoomId is { } tid && targetRoomNames is not null && targetRoomNames.TryGetValue(tid, out var rn) ? rn : null))]);
+            j.TargetRoomId is { } tid && targetRoomNames is not null && targetRoomNames.TryGetValue(tid, out var rn) ? rn : null,
+            j.Arrival?.WebhookId is { } wid && webhookNames is not null && webhookNames.TryGetValue(wid, out var wn) ? wn : null))]);
 
-    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null, string? targetRoomName = null) => new(
+    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null, string? targetRoomName = null, string? webhookName = null) => new(
         job.Id, job.Name, job.Agent, JobTimes.Describe(job), job.TimeZone,
         job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
         Running: job.Run is not null, job.NextRunAt,
@@ -72,7 +78,7 @@ public static class JobRowView
         CanPause: job.State == JobState.On,
         CanResume: job.State == JobState.Paused && !SpentOneShot(job, now),
         ResumeRefusal: job.State == JobState.Paused && SpentOneShot(job, now) ? JobChanges.TimePassed : null,
-        CanRunNow: !jobsPaused && job.State == JobState.On && job.Run is null,
+        CanRunNow: !jobsPaused && job.State == JobState.On && job.Run is null && job.Arrival?.Source != JobArrivalSource.Webhook,
         Notify: job.Notify,
         WaitingForApprovalSince: waiting?.RequestedAt,
         WaitingRoomId: waiting?.RoomId,
@@ -82,10 +88,11 @@ public static class JobRowView
         TargetRoomId: job.TargetRoomId,
         TargetRoomName: targetRoomName,
         DenyAndCarryOn: job.DenyAndCarryOn,
-        Arrival: job.Arrival is { } arrival ? JobArrivalView.Of(arrival) : null,
+        Arrival: job.Arrival is { } arrival ? JobArrivalView.Of(arrival, webhookName) : null,
         AllowCodeShip: job.AllowCodeShip);
 
-    private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
+    private static bool SpentOneShot(Job job, DateTimeOffset now) =>
+        job.Schedule.Once is not null && JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 
     private static int Late(JobLast last) => (int)Math.Max(0, (last.RanAt - last.DueAt).TotalSeconds);
 }

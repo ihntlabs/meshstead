@@ -436,6 +436,18 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex, a => a.OrgId, a => a.Owner, a => a.NormalizedLabel);
+        opts.Schema.For<Meshstead.Webhooks.InboundWebhook>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex, w => w.Slug)
+            .Index(w => w.OrgId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Webhooks.InboundWebhookStats>()
+            .Index(s => s.OrgId);
+        opts.Schema.For<Meshstead.Webhooks.WebhookDeliveryReceipt>()
+            .Index(r => r.ExpiresAt)
+            .Index(r => r.WebhookId);
+        opts.Schema.For<Meshstead.Webhooks.WebhookPayloadDoc>()
+            .Index(p => p.ExpiresAt)
+            .Index(p => p.WebhookId);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
@@ -616,6 +628,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
+            [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -747,6 +760,7 @@ builder.Host.UseWolverine(opts =>
     // settle deletes its baseline in the same save that stores the measurement, and an undo, an erase, or the room or workspace
     // going takes the rest.
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepExpiredWebhooks.ScheduleName, "0 * * * *", occurrence => new SweepExpiredWebhooks(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
@@ -785,6 +799,7 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<RunCheck>().ToLocalQueue(JobChecks.Queue);
     opts.PublishMessage<RunArrivalCheck>().ToLocalQueue(JobChecks.Queue);
     opts.PublishMessage<MailCalAccountActivity>().ToLocalQueue(JobRuns.Queue);
+    opts.PublishMessage<InboundWebhookReceived>().ToLocalQueue(JobRuns.Queue);
     opts.LocalQueue(JobChecks.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // Turning workspace network off cuts every open relay of the org (E1-8): the message is sent in the commit that stores the switch, and
     // runs on its own durable queue, so a cut waits behind no tool call on "tools" and no command on the long queue. Checked on the live
