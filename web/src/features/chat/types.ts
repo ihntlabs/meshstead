@@ -361,7 +361,7 @@ export type ShareExcerptPreview = {
 }
 export type ShareExcerptResult = { roomId: string; threadId: string; messageId: string }
 
-export type SubagentStatus = 'Queued' | 'Running' | 'WaitingOnChild' | 'Completed' | 'Failed' | 'Cancelled'
+export type SubagentStatus = 'Queued' | 'Running' | 'WaitingOnChild' | 'Completed' | 'Failed' | 'Cancelled' | 'Paused'
 export type SubagentCallSummary = {
   callId: string
   tool: string
@@ -397,6 +397,12 @@ export type SubagentRunActivity = {
   createdAt: string
   startedAt: string | null
   completedAt: string | null
+  canResume?: boolean
+  resumeCount?: number
+  hasPendingCheckpoint?: boolean
+  lastCheckpointAt?: string | null
+  nextRetryAt?: string | null
+  retryReason?: string | null
   steps: SubagentStepSummary[]
 }
 

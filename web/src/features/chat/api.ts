@@ -175,6 +175,12 @@ export const shareExcerpt = (
 
 export const getThreadActivity = (threadId: string) => api<ThreadActivity>(`/api/threads/${threadId}/activity`)
 
+export const resumeSubagent = (threadId: string, runId: string, additionalSteps = 0) =>
+  api<{ runId: string }>(
+    `/api/threads/${encodeURIComponent(threadId)}/subagents/${encodeURIComponent(runId)}/resume${additionalSteps > 0 ? `?additionalSteps=${additionalSteps}` : ''}`,
+    { method: 'POST' },
+  )
+
 export const listVaultRequests = (threadId: string) =>
   api<VaultRequest[]>(`/api/threads/${threadId}/vault-requests`)
 export const submitVaultRequest = (id: string, body: VaultSubmitPayload) =>

@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Subagents;
+using Meshstead.Turns;
 using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -42,6 +43,7 @@ public static class StartSubagentRunHandler
         ConversationThread? thread,
         Room? room,
         IDocumentSession session,
+        TurnSettings turnSettings,
         TimeProvider clock,
         ILogger<StartSubagentRun> logger)
     {
@@ -56,9 +58,20 @@ public static class StartSubagentRunHandler
             return [new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId)];
         }
 
+        var leaseId = Guid.NewGuid();
+        var leaseExpiresAt = now + SubagentLease.Duration(turnSettings);
         run.Status = SubagentStatus.Running;
         run.StartedAt = now;
+        run.ActiveWindowStartedAt = now;
+        run.LeaseId = leaseId;
+        run.LeaseExpiresAt = leaseExpiresAt;
+        run.LastCheckpointAt = now;
         session.Store(run);
-        return [new RunSubagentStep(run.Id, 1), new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId)];
+        return
+        [
+            new RunSubagentStep(run.Id, 1, LeaseId: leaseId),
+            new CheckSubagentRun(run.Id, 1, leaseId, leaseExpiresAt).DelayedFor(leaseExpiresAt - now),
+            new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId),
+        ];
     }
 }

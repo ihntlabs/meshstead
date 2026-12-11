@@ -12,6 +12,9 @@ public sealed class SubagentSettings
     public const int DefaultStepBudget = 25;
     public const int MaxAllowedStepBudget = 100;
     public const int DefaultMaxConcurrentPerTurn = 5;
+    public const int DefaultMaxRateLimitRetries = 5;
+    public const int DefaultMaxAutoResumes = 2;
+    public const int DefaultMaxManualResumes = 5;
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan DefaultSiblingCacheStaggerDelay = TimeSpan.FromMilliseconds(1500);
     public static readonly TimeSpan MaxSiblingCacheStaggerDelay = TimeSpan.FromSeconds(6);
@@ -20,6 +23,9 @@ public sealed class SubagentSettings
     public int DefaultSteps { get; set; } = DefaultStepBudget;
     public int MaxSteps { get; set; } = MaxAllowedStepBudget;
     public int MaxConcurrentPerTurn { get; set; } = DefaultMaxConcurrentPerTurn;
+    public int MaxRateLimitRetries { get; set; } = DefaultMaxRateLimitRetries;
+    public int MaxAutoResumes { get; set; } = DefaultMaxAutoResumes;
+    public int MaxManualResumes { get; set; } = DefaultMaxManualResumes;
     public TimeSpan Timeout { get; set; } = DefaultTimeout;
     public TimeSpan SiblingCacheStaggerDelay { get; set; } = DefaultSiblingCacheStaggerDelay;
 
@@ -35,6 +41,12 @@ public sealed class SubagentSettings
             return $"Meshstead:Subagents:TimeoutSeconds is {Timeout.TotalSeconds:0.##}; it must be positive.";
         if (SiblingCacheStaggerDelay < TimeSpan.Zero)
             return $"Meshstead:Subagents:SiblingCacheStaggerMs is {SiblingCacheStaggerDelay.TotalMilliseconds:0.##}; it must be non-negative.";
+        if (MaxRateLimitRetries < 0)
+            return $"Meshstead:Subagents:MaxRateLimitRetries is {MaxRateLimitRetries}; it must be non-negative.";
+        if (MaxAutoResumes < 0)
+            return $"Meshstead:Subagents:MaxAutoResumes is {MaxAutoResumes}; it must be non-negative.";
+        if (MaxManualResumes < 0)
+            return $"Meshstead:Subagents:MaxManualResumes is {MaxManualResumes}; it must be non-negative.";
         return null;
     }
 }

@@ -722,6 +722,8 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<CheckBackgroundProcess>().ToLocalQueue("tools");
     opts.PublishMessage<StartSubagentRun>().ToLocalQueue("subagents");
     opts.PublishMessage<RunSubagentStep>().ToLocalQueue("subagents");
+    opts.PublishMessage<CheckSubagentRun>().ToLocalQueue("subagents");
+    opts.PublishMessage<ResumeSubagentRun>().ToLocalQueue("subagents");
     opts.LocalQueue("subagents").UseDurableInbox().MaximumParallelMessages(8);
     opts.Policies.Add(new StepTimeoutPolicy((int)(subagentSettings.Timeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunSubagentStep)));
     // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.

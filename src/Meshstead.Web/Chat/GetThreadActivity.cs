@@ -43,6 +43,12 @@ public sealed record SubagentRunView(
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
+    bool CanResume,
+    int ResumeCount,
+    bool HasPendingCheckpoint,
+    DateTimeOffset? LastCheckpointAt,
+    DateTimeOffset? NextRetryAt,
+    string? RetryReason,
     IReadOnlyList<SubagentStepSummaryView> Steps)
 {
     public static SubagentRunView From(SubagentRun r, AuthorNames names) => new(
@@ -68,6 +74,12 @@ public sealed record SubagentRunView(
         r.CreatedAt,
         r.StartedAt,
         r.CompletedAt,
+        r.CanResume,
+        r.ResumeCount,
+        r.PendingStep is not null,
+        r.LastCheckpointAt,
+        r.NextRetryAt,
+        Truncate(r.RetryReason, 200),
         [.. r.Steps.OrderBy(s => s.Step).Select(s => new SubagentStepSummaryView(
             s.Step,
             s.At,
