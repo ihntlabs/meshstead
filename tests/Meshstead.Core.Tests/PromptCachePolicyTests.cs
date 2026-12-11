@@ -130,6 +130,22 @@ public class PromptCachePolicyTests
         state.WarmUntil.ShouldBe(t0 + TimeSpan.FromSeconds(3600 - 5));
         state.LastCacheCreationTokens.ShouldBe(9000);
 
+        // Cache read refreshes WarmUntil
+        var t1 = t0.AddMinutes(10);
+        thread.Apply(new TurnStepDecided(
+            Guid.NewGuid(), 2, Guid.NewGuid(), "jules", "hi again", [],
+            new TokenUsage("anthropic", "claude-sonnet-4", 100, 30, 9000, CacheCreationInputTokens: 0, CacheTtlSeconds: 3600, CacheTier: PromptCacheTier.Interactive),
+            t1));
+        thread.PromptCache["jules"].WarmUntil.ShouldBe(t1 + TimeSpan.FromSeconds(3600 - 5));
+
+        // Subsequent step with 0 read and 0 creation leaves existing state alone
+        var t2 = t1.AddMinutes(1);
+        thread.Apply(new TurnStepDecided(
+            Guid.NewGuid(), 3, Guid.NewGuid(), "jules", "plain", [],
+            new TokenUsage("anthropic", "claude-sonnet-4", 100, 10, 0, CacheCreationInputTokens: 0, CacheTtlSeconds: 300, CacheTier: PromptCacheTier.Interactive),
+            t2));
+        thread.PromptCache["jules"].WarmUntil.ShouldBe(t1 + TimeSpan.FromSeconds(3600 - 5));
+
         // Compaction clears warm cache
         thread.Apply(new ThreadCompacted(
             Guid.NewGuid(), thread.Id, thread.RoomId, thread.OrgId, Guid.NewGuid(), "jules",

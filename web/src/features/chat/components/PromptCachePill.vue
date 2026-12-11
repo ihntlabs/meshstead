@@ -14,13 +14,27 @@ const props = defineProps<{
 const open = ref(false)
 const isDesktop = useMediaQuery('(min-width: 640px)')
 
-// Anchor deadlines to the client's monotonic-ish receipt time using server-provided expiresInSeconds
-// so phone/desktop clock skew never shifts the live countdown.
-const anchoredAtMs = ref(Date.now())
+// Anchor each entry's deadline independently using clientDeadlineMs (or per-entry first-seen time)
+// so pushing a new agent entry never resets existing agents' countdowns.
+const fallbackDeadlines = new Map<string, number>()
+function deadlineFor(entry: PromptCacheEntry): number {
+  if (entry.clientDeadlineMs != null) return entry.clientDeadlineMs
+  const key = `${entry.agent}\0${entry.warmUntil}\0${entry.expiresInSeconds}`
+  let deadline = fallbackDeadlines.get(key)
+  if (deadline === undefined) {
+    deadline = Date.now() + Math.max(0, entry.expiresInSeconds) * 1000
+    fallbackDeadlines.set(key, deadline)
+  }
+  return deadline
+}
+
 watch(
   () => props.entries,
-  () => {
-    anchoredAtMs.value = Date.now()
+  (entries) => {
+    const activeKeys = new Set(entries.map((e) => `${e.agent}\0${e.warmUntil}\0${e.expiresInSeconds}`))
+    for (const key of fallbackDeadlines.keys()) {
+      if (!activeKeys.has(key)) fallbackDeadlines.delete(key)
+    }
   },
   { immediate: true, deep: true },
 )
@@ -33,7 +47,7 @@ const { timestamp, pause, resume } = useTimestamp({
 const warmEntries = computed(() =>
   props.entries
     .map((entry) => {
-      const deadlineMs = anchoredAtMs.value + Math.max(0, entry.expiresInSeconds) * 1000
+      const deadlineMs = deadlineFor(entry)
       const remainingSeconds = Math.max(0, Math.ceil((deadlineMs - timestamp.value) / 1000))
       return { entry, remainingSeconds }
     })
@@ -130,7 +144,7 @@ function labelForAgent(id: string): string {
       <button
         type="button"
         data-prompt-cache-pill
-        class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 pointer-coarse:min-h-8 pointer-coarse:py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
         :aria-label="`Prompt cache warm, ${formatCountdown(primary.remainingSeconds)} remaining`"
         @click="open = true"
       >

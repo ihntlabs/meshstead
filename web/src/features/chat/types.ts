@@ -153,6 +153,7 @@ export type PromptCacheEntry = {
   model: string
   lastCacheCreationTokens?: number | null
   lastCacheReadTokens?: number | null
+  clientDeadlineMs?: number
 }
 
 /** SignalR payload when a thread's prompt-cache state changes or clears. */

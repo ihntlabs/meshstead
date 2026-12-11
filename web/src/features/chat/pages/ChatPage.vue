@@ -336,7 +336,7 @@ const subtitle = computed(() => {
             v-if="sharedMemoryAgents.length"
             data-shared-memory-pill
             :title="sharedMemoryTooltip"
-            class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+            class="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
           >
             Shared memory
           </span>

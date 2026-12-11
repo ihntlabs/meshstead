@@ -160,9 +160,12 @@ public sealed class ChatGptChatClient(string model, Func<Guid?, CancellationToke
     private static ProviderException Failure(Exception e, List<string> used)
     {
         var status = e is ClientResultException { Status: > 0 } c ? c.Status : (int?)null;
+        TimeSpan? retryAfter = e is ClientResultException cre && cre.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var rawRetry) == true
+            ? RetryAfterParser.Parse(rawRetry, DateTimeOffset.UtcNow)
+            : null;
         if (status == 429 && Body(e) is { } body && UsageLimit.TryRead(body, DateTimeOffset.UtcNow, out var resetsIn))
-            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, status, usageLimit: true);
-        return new ProviderException(Scrub(ProviderErrors.Describe(e), used), ErrorDecisions.Decide(e), status);
+            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, status, usageLimit: true, retryAfter: retryAfter);
+        return new ProviderException(Scrub(ProviderErrors.Describe(e), used), ErrorDecisions.Decide(e), status, retryAfter: retryAfter);
     }
 
     /// <summary>The error object of an HTTP error body (<c>{"error":{…}}</c>, or the body itself).</summary>

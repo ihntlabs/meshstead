@@ -57,4 +57,30 @@ describe('PromptCachePill', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(wrapper.find('[data-prompt-cache-pill]').exists()).toBe(false)
   })
+
+  it('does not reset an existing agent countdown when a second agent entry is pushed', async () => {
+    const otto = makeEntry({
+      agent: 'otto',
+      warmUntil: '2026-12-11T12:03:20Z',
+      expiresInSeconds: 200,
+    })
+    const wrapper = mount(PromptCachePill, {
+      props: { entries: [otto] },
+    })
+
+    expect(wrapper.find('[data-prompt-cache-pill]').text()).toContain('03:20')
+
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(wrapper.find('[data-prompt-cache-pill]').text()).toContain('03:14')
+
+    // Push a second agent with shorter TTL (60s); Otto's 03:14 must NOT jump back to 03:20
+    const jules = makeEntry({
+      agent: 'jules',
+      warmUntil: '2026-12-11T12:01:06Z',
+      expiresInSeconds: 60,
+    })
+    await wrapper.setProps({ entries: [jules, otto] })
+
+    expect(wrapper.find('[data-prompt-cache-pill]').text()).toContain('03:14')
+  })
 })

@@ -12,6 +12,7 @@ import type {
   PersonSummary,
   PresenceStatus,
   PromptCacheChangedEvent,
+  PromptCacheEntry,
   Room,
   Thread,
 } from './types'
@@ -97,12 +98,28 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
   }
 
+  function stampEntry(entry: PromptCacheEntry, atMs = Date.now()): PromptCacheEntry {
+    return entry.clientDeadlineMs != null
+      ? entry
+      : { ...entry, clientDeadlineMs: atMs + Math.max(0, entry.expiresInSeconds) * 1000 }
+  }
+
+  function stampThreadsCache(list: Thread[]): Thread[] {
+    const atMs = Date.now()
+    return list.map((t) =>
+      t.promptCache?.length
+        ? { ...t, promptCache: t.promptCache.map((e) => stampEntry(e, atMs)) }
+        : t,
+    )
+  }
+
   function onPromptCacheChanged(e: PromptCacheChangedEvent) {
     threads.value = threads.value.map((t) => {
       if (t.id !== e.threadId) return t
       if (e.cleared || !e.entry) return { ...t, promptCache: [] }
-      const rest = (t.promptCache ?? []).filter((c) => c.agent !== e.entry!.agent)
-      return { ...t, promptCache: [e.entry, ...rest] }
+      const stamped = stampEntry(e.entry)
+      const rest = (t.promptCache ?? []).filter((c) => c.agent !== stamped.agent)
+      return { ...t, promptCache: [stamped, ...rest] }
     })
   }
 
@@ -233,7 +250,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     }
     const list = await chatApi.listThreads(roomId)
     if (seq !== threadsSeq || currentRoomId.value !== roomId) return
-    threads.value = sortThreads(list)
+    threads.value = sortThreads(stampThreadsCache(list))
     rememberListening(list)
   }
 
@@ -245,7 +262,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
     try {
       const list = await chatApi.listThreads(roomId)
       if (seq === threadsSeq && currentRoomId.value === roomId) {
-        threads.value = sortThreads(list)
+        threads.value = sortThreads(stampThreadsCache(list))
         rememberListening(list)
       }
       return true
