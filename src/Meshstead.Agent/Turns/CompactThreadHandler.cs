@@ -176,12 +176,15 @@ public static class CompactThreadHandler
             long? cacheCreated = null;
             if (response.Usage?.AdditionalCounts is { } counts && counts.TryGetValue("cache_creation_input_tokens", out var created))
                 cacheCreated = created;
+            var hasCacheActivity = (response.Usage?.CachedInputTokenCount ?? 0) > 0 || (cacheCreated ?? 0) > 0;
 
             compacted = new ThreadCompacted(summaryId, ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value, cmd.TurnId, agent.Id,
                 [.. ctx.Audience.Select(p => p.Value).Order()],
                 upTo, text,
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount,
-                    CacheCreationInputTokens: cacheCreated, CacheTtlSeconds: PromptCacheHints.ShortTtlSeconds, CacheTier: PromptCacheTier.Background),
+                    CacheCreationInputTokens: cacheCreated,
+                    CacheTtlSeconds: hasCacheActivity ? PromptCacheHints.ShortTtlSeconds : null,
+                    CacheTier: hasCacheActivity ? PromptCacheTier.Background : null),
                 clock.GetUtcNow());
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))

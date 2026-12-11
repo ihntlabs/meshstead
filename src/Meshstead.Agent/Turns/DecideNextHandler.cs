@@ -1300,8 +1300,11 @@ public static class DecideNextHandler
                 cacheTtl = PromptCacheHints.ShortTtlSeconds;
         }
 
-        if (cacheTtl is null && ((reported?.CachedInputTokenCount ?? 0) > 0 || (cacheCreated ?? 0) > 0))
+        var hasCacheActivity = (reported?.CachedInputTokenCount ?? 0) > 0 || (cacheCreated ?? 0) > 0;
+        if (cacheTtl is null && hasCacheActivity)
             cacheTtl = decision.EffectiveTtlSeconds;
+
+        var cacheTier = hasCacheActivity || cacheTtl is not null ? decision.Tier : null;
 
         return new TokenUsage(
             provider,
@@ -1311,7 +1314,7 @@ public static class DecideNextHandler
             reported?.CachedInputTokenCount,
             CacheCreationInputTokens: cacheCreated,
             CacheTtlSeconds: cacheTtl,
-            CacheTier: decision.Tier);
+            CacheTier: cacheTier);
     }
 
     private static PromptCacheState? WarmStateFromUsage(string agentId, TokenUsage? usage, DateTimeOffset at)
