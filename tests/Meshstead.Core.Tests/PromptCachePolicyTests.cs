@@ -53,9 +53,23 @@ public class PromptCachePolicyTests
     }
 
     [Fact]
-    public void Interactive_above_threshold_on_default_anthropic_uses_mixed_1h_system_5m_messages()
+    public void Default_settings_keep_extended_anthropic_ttl_opt_in_at_5m()
     {
         var settings = new PromptCacheSettings();
+        settings.EnableExtendedAnthropicTtl.ShouldBeFalse();
+
+        var decision = PromptCachePolicy.Resolve(InteractiveContext(), "anthropic", 12_000, settings);
+        decision.Tier.ShouldBe(PromptCacheTier.Interactive);
+        decision.AllowExtendedAnthropicTtl.ShouldBeFalse();
+        decision.SystemTtlSeconds.ShouldBe(300);
+        decision.MessageTtlSeconds.ShouldBe(300);
+        decision.EffectiveTtlSeconds.ShouldBe(300);
+    }
+
+    [Fact]
+    public void Interactive_above_threshold_on_default_anthropic_uses_mixed_1h_system_5m_messages()
+    {
+        var settings = new PromptCacheSettings { EnableExtendedAnthropicTtl = true };
         var decision = PromptCachePolicy.Resolve(InteractiveContext(), "anthropic", 12_000, settings);
 
         decision.Tier.ShouldBe(PromptCacheTier.Interactive);
@@ -95,7 +109,7 @@ public class PromptCachePolicyTests
     [Fact]
     public void Custom_anthropic_base_url_downgrades_to_5m()
     {
-        var settings = new PromptCacheSettings();
+        var settings = new PromptCacheSettings { EnableExtendedAnthropicTtl = true };
         var decision = PromptCachePolicy.Resolve(
             InteractiveContext(), "anthropic", 20_000, settings,
             baseUrl: "https://litellm.internal.example/anthropic");

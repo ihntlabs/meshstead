@@ -12,7 +12,7 @@ namespace Meshstead.Sandbox;
 /// with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>, <c>-I -S</c>: nothing the agent planted runs, and a link is never followed,
 /// however it points). Unlike the usage walk, every error fails the whole manifest: a folder that cannot be opened or read, an
 /// entry that vanishes mid-listing, an unreadable link target - any of them exits non-zero, because a partial listing presented
-/// as whole would diff against the wrong "before". A folder with one of the seven fixed ignored names
+/// as whole would diff against the wrong "before". A folder with one of the eight fixed ignored names
 /// (<see cref="IgnoredNames"/>) is listed once as <c>untracked</c> and not descended.
 /// </para>
 /// <para>
@@ -23,8 +23,8 @@ namespace Meshstead.Sandbox;
 /// </summary>
 static partial class ManifestArgv
 {
-    /// <summary>The seven folder names pruned from every manifest, fixed text: a dependency cache says nothing about the turn.</summary>
-    public static readonly IReadOnlyList<string> IgnoredNames = ["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget"];
+    /// <summary>The eight folder names pruned from every manifest, fixed text: a dependency cache or internal worktree dir says nothing about the turn.</summary>
+    public static readonly IReadOnlyList<string> IgnoredNames = ["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget", ".meshstead"];
 
     /// <summary>
     /// <c>sys.argv[1]</c> is the most entries to list. Emits one record per entry, then, past the cap, <see cref="CutMarker"/>.
@@ -36,7 +36,7 @@ static partial class ManifestArgv
     public const string Script = """
         import os, stat, sys
         cap = int(sys.argv[1])
-        prune = frozenset(["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget"])
+        prune = frozenset(["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget", ".meshstead"])
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         out = sys.stdout.buffer
         seen = 0

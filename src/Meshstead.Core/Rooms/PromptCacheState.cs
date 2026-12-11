@@ -33,7 +33,7 @@ public sealed class PromptCacheSettings
     public int ShortInteractiveTtlSeconds { get; set; } = PromptCacheHints.ShortTtlSeconds;
     public int ExtendedTtlMinTokens { get; set; } = 8000;
     public int BackgroundTtlSeconds { get; set; } = PromptCacheHints.ShortTtlSeconds;
-    public bool EnableExtendedAnthropicTtl { get; set; } = true;
+    public bool EnableExtendedAnthropicTtl { get; set; } = false;
 
     /// <summary>Returns a configuration problem description if any TTL or threshold is invalid, or <c>null</c> when valid.</summary>
     public string? Problem()
@@ -84,8 +84,9 @@ public static class PromptCachePolicy
     /// <summary>
     /// Resolves the prompt-cache tier and TTLs for a model call.
     /// Interactive threads at or above <see cref="PromptCacheSettings.ExtendedTtlMinTokens"/> on default
-    /// <c>api.anthropic.com</c> get mixed TTLs (1h on system+tools, 5m on messages) when extended TTL is enabled;
-    /// custom <c>baseUrl</c> proxies, background runs, one-shot calls, and smaller prompts use 5m everywhere.
+    /// <c>api.anthropic.com</c> get mixed TTLs (1h on system+tools, 5m on messages) when extended TTL is opted in
+    /// via <see cref="PromptCacheSettings.EnableExtendedAnthropicTtl"/>;
+    /// default settings, custom <c>baseUrl</c> proxies, background runs, one-shot calls, and smaller prompts use 5m everywhere.
     /// </summary>
     public static PromptCacheDecision Resolve(
         TurnContext ctx,
