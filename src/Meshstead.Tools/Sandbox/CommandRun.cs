@@ -220,7 +220,7 @@ internal static class CommandRun
             {
                 return ApprovalNeed.Fails(
                     $"Blocked by unattended code-ship guard: {codeShipFindings[0].Reason} " +
-                    "Push to a feature branch or open a draft PR instead, or enable 'Allow code ship' on the job/board.");
+                    "Unattended runs can push to feature branches, open PRs, and comment on issues/PRs; enable Allow code-ship on the job or board for protected branches, merges, or releases.");
             }
         }
 
@@ -357,7 +357,8 @@ internal static class CommandRun
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
             var ownedLease = sshAgentLease;
             sshAgentLease = null;
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct);
+            var unattendedGuarded = Initiators.IsUnattended(ctx.InitiatedBy) && !await IsCodeShipAllowedAsync(ctx, services, ct);
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, unattendedGuarded);
             // Read while the window is open: closing it drops them.
             transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,

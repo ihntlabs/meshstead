@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Meshstead.Tools.Git;
 
@@ -20,8 +22,32 @@ public static class UnattendedGitGuard
 
     private static readonly HashSet<string> ProtectedBranchNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "main", "master", "trunk", "develop", "prod", "production", "gh-pages",
+        "main", "master", "trunk", "develop", "dev", "staging", "stable", "prod", "production", "gh-pages",
     };
+
+    private static readonly Regex AllowedPullsPath = new(@"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pulls$", RegexOptions.Compiled);
+    private static readonly Regex AllowedIssuesPath = new(@"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues$", RegexOptions.Compiled);
+    private static readonly Regex AllowedIssueCommentsPath = new(@"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues/[0-9]+/comments$", RegexOptions.Compiled);
+    private static readonly Regex AllowedPullCommentsPath = new(@"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pulls/[0-9]+/comments$", RegexOptions.Compiled);
+    private static readonly Regex AllowedIssueLabelsPath = new(@"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues/[0-9]+/labels$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Calibrated unattended REST API write allowlist: allows opening PRs/draft PRs, opening issues, commenting on issues/PRs,
+    /// and adding labels, while continuing to block PR merges, releases, direct contents/git ref writes, and repo mutations.
+    /// </summary>
+    public static bool IsAllowedUnattendedApiWrite(string method, Uri upstreamUri)
+    {
+        if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var path = upstreamUri.AbsolutePath;
+        if (path.Contains('%', StringComparison.Ordinal))
+            return false;
+        return AllowedPullsPath.IsMatch(path)
+            || AllowedIssuesPath.IsMatch(path)
+            || AllowedIssueCommentsPath.IsMatch(path)
+            || AllowedPullCommentsPath.IsMatch(path)
+            || AllowedIssueLabelsPath.IsMatch(path);
+    }
 
     public sealed record ReceivePackVerdict(
         bool Allowed,
@@ -39,7 +65,9 @@ public static class UnattendedGitGuard
         if (string.IsNullOrWhiteSpace(branchName)) return true;
         if (ProtectedBranchNames.Contains(branchName)) return true;
         if (branchName.StartsWith("release/", StringComparison.OrdinalIgnoreCase)
-            || branchName.StartsWith("hotfix/", StringComparison.OrdinalIgnoreCase))
+            || branchName.StartsWith("release-", StringComparison.OrdinalIgnoreCase)
+            || branchName.StartsWith("hotfix/", StringComparison.OrdinalIgnoreCase)
+            || branchName.StartsWith("hotfix-", StringComparison.OrdinalIgnoreCase))
             return true;
         if (!string.IsNullOrWhiteSpace(discoveredDefaultBranch)
             && string.Equals(branchName, discoveredDefaultBranch, StringComparison.OrdinalIgnoreCase))
@@ -175,7 +203,7 @@ public static class UnattendedGitGuard
                     lineBytes.Add((byte)b);
                 }
                 var sizeStr = Encoding.ASCII.GetString(lineBytes.ToArray());
-                if (sizeStr.Length == 0 || !long.TryParse(sizeStr, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var sz) || sz < 0)
+                if (sizeStr.Length == 0 || !long.TryParse(sizeStr, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var sz) || sz < 0)
                     throw new InvalidDataException("Invalid chunk size.");
                 if (sz == 0)
                 {
@@ -316,7 +344,7 @@ public static class UnattendedGitGuard
                 return false;
 
             var lenHex = Encoding.ASCII.GetString(data, pos, 4);
-            if (!int.TryParse(lenHex, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var pktLen) || pktLen < 0)
+            if (!int.TryParse(lenHex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var pktLen) || pktLen < 0)
             {
                 verdict = new ReceivePackVerdict(false, "Malformed pkt-line length.", [], []);
                 return false;
@@ -458,8 +486,10 @@ public static class UnattendedGitGuard
     /// Validates a <c>POST /graphql</c> JSON payload: rejects non-identity encoding, arrays, duplicate <c>query</c> keys,
     /// non-string queries, and any GraphQL document containing <c>mutation</c> or <c>subscription</c> top-level operations.
     /// </summary>
-    public static bool IsReadOnlyGraphQlRequest(ReadOnlySpan<byte> bodyBytes, string? contentEncoding = null)
+    public static bool IsReadOnlyGraphQlRequest(ReadOnlySpan<byte> bodyBytes, string? contentEncoding = null, Uri? upstreamUri = null)
     {
+        if (upstreamUri is not null && !string.IsNullOrEmpty(upstreamUri.Query))
+            return false;
         if (!string.IsNullOrWhiteSpace(contentEncoding) && !string.Equals(contentEncoding.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
             return false;
         if (bodyBytes.IsEmpty || bodyBytes.Length > MaxGraphQlBodyBytes)
@@ -490,13 +520,18 @@ public static class UnattendedGitGuard
                     seenQueryKey = true;
                     query = reader.GetString();
                 }
-                else
+                else if (propName is "variables" or "operationName")
                 {
                     reader.Skip();
                 }
+                else
+                {
+                    // Fail closed on unexpected top-level keys (e.g. Rails/GitLab _json multiplex)
+                    return false;
+                }
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -518,6 +553,7 @@ public static class UnattendedGitGuard
             i = 1;
 
         var depth = 0;
+        var parenDepth = 0;
         var sawOperation = false;
         var inAllowedHeader = false;
 
@@ -584,9 +620,25 @@ public static class UnattendedGitGuard
                 continue;
             }
 
+            if (ch == '(')
+            {
+                if (depth == 0 && !inAllowedHeader) return false;
+                parenDepth++;
+                i++;
+                continue;
+            }
+
+            if (ch == ')')
+            {
+                if (depth == 0 && parenDepth == 0) return false;
+                if (parenDepth > 0) parenDepth--;
+                i++;
+                continue;
+            }
+
             if (ch == '{')
             {
-                if (depth == 0)
+                if (depth == 0 && parenDepth == 0)
                 {
                     inAllowedHeader = false;
                     sawOperation = true;
@@ -604,7 +656,7 @@ public static class UnattendedGitGuard
                 continue;
             }
 
-            if (depth == 0)
+            if (depth == 0 && parenDepth == 0)
             {
                 if (!inAllowedHeader)
                 {
@@ -632,7 +684,7 @@ public static class UnattendedGitGuard
             i++;
         }
 
-        return sawOperation && depth == 0 && !inAllowedHeader;
+        return sawOperation && depth == 0 && parenDepth == 0 && !inAllowedHeader;
     }
 
     public static bool TryParseDefaultBranchFromInfoRefs(string infoRefsBody, out string? defaultBranch)

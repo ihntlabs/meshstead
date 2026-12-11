@@ -7,6 +7,7 @@ using Marten;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools.Webhooks;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools;
@@ -104,7 +105,7 @@ public sealed partial class JobManageTool : ITool
         + "A check (1–3 URLs, optional script) wakes the agent only on new output.";
 
     private const string Schema =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"target_room":{"type":"string","description":"Optional: shared room id or name to post results in instead of private Briefs & alerts. Pass \"private\" or empty on update to switch back to private."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional saved secret names (for example SSH keys or API tokens) to pre-authorize for this private job's unattended runs. Shows an approval card."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]},"arrival":{"type":"object","description":"Optional: mail and/or calendar arrival trigger (for reactive triage or scheduled morning brief). When set, cron/once are optional.","properties":{"source":{"type":"string","enum":["mail","calendar","mail_and_calendar"]},"mode":{"type":"string","enum":["on_arrival","always"],"description":"on_arrival wakes only on new items; always builds fresh brief context every run."},"account_id":{"type":"string","description":"Optional MailCalAccount UUID."},"folder":{"type":"string"},"from":{"type":"string"},"subject":{"type":"string"},"unread_only":{"type":"boolean"},"lookahead_hours":{"type":"integer","minimum":1,"maximum":168},"poll_interval_minutes":{"type":"integer","minimum":5,"maximum":1440}},"required":["source"]}},"required":["action"]}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"target_room":{"type":"string","description":"Optional: shared room id or name to post results in instead of private Briefs & alerts. Pass \"private\" or empty on update to switch back to private."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional saved secret names (for example SSH keys or API tokens) to pre-authorize for this private job's unattended runs. Shows an approval card."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]},"arrival":{"type":"object","description":"Optional: mail, calendar, or inbound webhook arrival trigger. When set, cron/once are optional (and omitted for webhook).","properties":{"source":{"type":"string","enum":["mail","calendar","mail_and_calendar","webhook"]},"mode":{"type":"string","enum":["on_arrival","always"],"description":"on_arrival wakes only on new items; always builds fresh brief context every run."},"account_id":{"type":"string","description":"Optional MailCalAccount UUID."},"folder":{"type":"string"},"from":{"type":"string"},"subject":{"type":"string"},"unread_only":{"type":"boolean"},"lookahead_hours":{"type":"integer","minimum":1,"maximum":168},"poll_interval_minutes":{"type":"integer","minimum":5,"maximum":1440},"webhook_id":{"type":"string","description":"InboundWebhook UUID when source is webhook."},"event_filter":{"type":"string","description":"Optional comma-separated event filter when source is webhook."}},"required":["source"]}},"required":["action"]}""";
 
     public ToolDefinition Definition { get; } = new(JobTools.Manage, Description, Schema, ToolEffect.Write, TimeSpan.FromSeconds(10), Group: ToolGroups.Jobs);
 
@@ -227,6 +228,20 @@ public sealed partial class JobManageTool : ITool
             }
         }
 
+        if (args.Action is "create" or "update" && args.Arrival is { Source: not null } arr
+            && string.Equals(arr.Source.Trim(), "webhook", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Guid.TryParse(arr.WebhookId?.Trim(), out var wid))
+                return JobPlan.Refused("\"arrival.webhook_id\" must be a valid webhook UUID.");
+            var webhookStore = services.GetService<InboundWebhookStore>();
+            var webhook = webhookStore is not null ? await webhookStore.LoadAsync(session, ctx.Org.Value, wid, ct) : null;
+            if (webhook is null)
+                return JobPlan.Refused("The selected inbound webhook was not found in your organization.");
+            var callerPerson = await session.LoadAsync<Person>(ctx.Speaker.Value, ct);
+            if (callerPerson?.Role != OrgRole.Admin && !webhook.AllowMemberBinding)
+                return JobPlan.Refused("This inbound webhook is restricted to organization admins.");
+        }
+
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
         if (args.Action == "create")
         {
@@ -314,7 +329,7 @@ public sealed partial class JobManageTool : ITool
             {
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
-                if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
+                if (targetRoomId is not null && d!.Arrival is { Source: not JobArrivalSource.Webhook }) return JobPlan.Refused(SharedRoomArrivalRefusal);
                 var requestedSecrets = args.Secrets ?? [];
                 if (targetRoomId is not null && requestedSecrets.Count > 0)
                     return JobPlan.Refused("Shared-room jobs can't use saved secrets.");
@@ -344,7 +359,7 @@ public sealed partial class JobManageTool : ITool
                 if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
-                if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
+                if (targetRoomId is not null && d!.Arrival is { Source: not JobArrivalSource.Webhook }) return JobPlan.Refused(SharedRoomArrivalRefusal);
                 var nextSecrets = args.Secrets is not null ? [.. args.Secrets] : new List<string>(job.Secrets);
                 if (targetRoomId is not null && nextSecrets.Count > 0)
                     return JobPlan.Refused("Shared-room jobs can't use saved secrets.");
@@ -489,6 +504,11 @@ public sealed partial class JobManageTool : ITool
 
         JobSchedule? schedule;
         string? refusal;
+        if (arrival?.Source == JobArrivalSource.Webhook
+            && (!string.IsNullOrWhiteSpace(args.Cron) || !string.IsNullOrWhiteSpace(args.Once)))
+        {
+            return (null, "Webhook arrival jobs cannot have a cron or one-time schedule.");
+        }
         if (arrival is not null && string.IsNullOrWhiteSpace(args.Cron) && string.IsNullOrWhiteSpace(args.Once))
         {
             if (string.IsNullOrWhiteSpace(zone) || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _))
@@ -777,7 +797,9 @@ public sealed partial class JobManageTool : ITool
                 OptStr("subject"),
                 OptBool("unread_only"),
                 OptInt("lookahead_hours"),
-                OptInt("poll_interval_minutes"));
+                OptInt("poll_interval_minutes"),
+                OptStr("webhook_id"),
+                OptStr("event_filter"));
         }
 
         /// <summary>The <c>check</c> object: absent or null is no check; <c>fetch</c> a list of text, <c>script</c> text or absent.</summary>

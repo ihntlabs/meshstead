@@ -27,6 +27,7 @@ public sealed class InboundWebhook
     public string? Description { get; set; }
     public WebhookProviderKind Provider { get; set; } = WebhookProviderKind.Generic;
     public bool Enabled { get; set; } = true;
+    public bool AllowMemberBinding { get; set; } = true;
 
     public Guid SecretBlobId { get; set; }
     public Guid? PreviousSecretBlobId { get; set; }

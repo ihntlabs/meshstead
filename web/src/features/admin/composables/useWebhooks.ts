@@ -5,7 +5,9 @@ import {
   type CreateWebhookInput,
   deleteAdminWebhook,
   getAdminWebhooks,
+  revokePreviousWebhookSecret,
   rotateAdminWebhookSecret,
+  type RotateWebhookSecretInput,
   updateAdminWebhook,
   type UpdateWebhookInput,
 } from '@/features/admin/webhooksApi'
@@ -35,7 +37,12 @@ export function useWebhooks() {
   })
 
   const rotateMutation = useMutation({
-    mutationFn: (id: string) => rotateAdminWebhookSecret(id),
+    mutationFn: ({ id, input }: { id: string; input?: RotateWebhookSecretInput }) => rotateAdminWebhookSecret(id, input),
+    onSuccess: invalidate,
+  })
+
+  const revokePreviousMutation = useMutation({
+    mutationFn: (id: string) => revokePreviousWebhookSecret(id),
     onSuccess: invalidate,
   })
 
@@ -50,6 +57,7 @@ export function useWebhooks() {
     createMutation,
     updateMutation,
     rotateMutation,
+    revokePreviousMutation,
     deleteMutation,
   }
 }

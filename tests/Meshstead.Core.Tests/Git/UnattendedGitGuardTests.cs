@@ -107,17 +107,21 @@ public class UnattendedGitGuardTests
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"{ viewer { login } }"}""")).ShouldBeTrue();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"# mutation test\nquery Q($x: String = \"mutation\") { viewer { login } }"}""")).ShouldBeTrue();
 
-        // Blocked mutations, subscriptions, unicode escapes, arrays, duplicate query keys, non-identity encoding
+        // Blocked mutations, subscriptions, unicode escapes, arrays, duplicate query keys, non-identity encoding, _json, surrogate, query strings
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"mutation { mergePullRequest(input:{}) { clientMutationId } }"}""")).ShouldBeFalse();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"subscription { onEvent { id } }"}""")).ShouldBeFalse();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"\u006dutation { mergePullRequest(input:{}) { clientMutationId } }"}""")).ShouldBeFalse();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""[{"query":"{ viewer { login } }"}]""")).ShouldBeFalse();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"{ a }","query":"mutation { b }"}""")).ShouldBeFalse();
         UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"{ a }"}"""), "gzip").ShouldBeFalse();
+        UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"{ a }","_json":[{"query":"mutation { b }"}]}""")).ShouldBeFalse();
+        UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"\ud800"}""")).ShouldBeFalse();
+        UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"{ a }"}"""), null, new Uri("https://api.github.com/graphql?query=mutation{b}")).ShouldBeFalse();
+        UnattendedGitGuard.IsReadOnlyGraphQlRequest(Encoding.UTF8.GetBytes("""{"query":"query($x: Input = { a: 1 }) { viewer { login } }"}""")).ShouldBeTrue();
     }
 
     [Fact]
-    public void initiators_hardline_keys_and_shell_checks_fail_closed()
+    public async Task initiators_hardline_keys_and_shell_checks_fail_closed()
     {
         var p = new PersonId(Guid.NewGuid());
         Initiators.IsUnattended([Initiators.Person(p)]).ShouldBeFalse();
@@ -133,12 +137,33 @@ public class UnattendedGitGuardTests
         ApprovalAuthority.YoloHardlineKeys.ShouldContain("danger:gh-public");
 
         DangerousCommands.CheckUnattendedCodeShip("git push origin main").ShouldNotBeEmpty();
+        DangerousCommands.CheckUnattendedCodeShip("git push origin dev").ShouldNotBeEmpty();
         DangerousCommands.CheckUnattendedCodeShip("git push --force origin feat/x").ShouldNotBeEmpty();
         DangerousCommands.CheckUnattendedCodeShip("gh pr merge 12 --squash").ShouldNotBeEmpty();
         DangerousCommands.CheckUnattendedCodeShip("gh release create v1.0").ShouldNotBeEmpty();
-        DangerousCommands.CheckUnattendedCodeShip("gh api -X POST repos/o/r/pulls/1/merges").ShouldNotBeEmpty();
         DangerousCommands.CheckUnattendedCodeShip("git push -u origin feat/safe-branch").ShouldBeEmpty();
+        DangerousCommands.CheckUnattendedCodeShip("git push -u origin feat/main").ShouldBeEmpty();
+        DangerousCommands.CheckUnattendedCodeShip("gh api -X POST repos/o/r/pulls").ShouldBeEmpty();
         DangerousCommands.CheckUnattendedCodeShip("gh pr view 12").ShouldBeEmpty();
+
+        // Protected branches + calibrated API write allowlist + AllowHexSpecifier pkt-line check
+        UnattendedGitGuard.IsProtectedBranchName("dev").ShouldBeTrue();
+        UnattendedGitGuard.IsProtectedBranchName("staging").ShouldBeTrue();
+        UnattendedGitGuard.IsProtectedBranchName("stable").ShouldBeTrue();
+        UnattendedGitGuard.IsProtectedBranchName("release-1.0").ShouldBeTrue();
+        UnattendedGitGuard.IsProtectedBranchName("feat/main").ShouldBeFalse();
+
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("POST", new Uri("https://api.github.com/repos/o/r/pulls")).ShouldBeTrue();
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("POST", new Uri("https://api.github.com/repos/o/r/issues/1/comments")).ShouldBeTrue();
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("POST", new Uri("https://api.github.com/repos/o/r/issues/1/labels")).ShouldBeTrue();
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("PUT", new Uri("https://api.github.com/repos/o/r/pulls/1/merge")).ShouldBeFalse();
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("POST", new Uri("https://api.github.com/repos/o/r/releases")).ShouldBeFalse();
+        UnattendedGitGuard.IsAllowedUnattendedApiWrite("PUT", new Uri("https://api.github.com/repos/o/r/contents/README.md")).ShouldBeFalse();
+
+        var spaceHex = Encoding.ASCII.GetBytes("   0");
+        var spaceHead = new GitRequestHead("POST", "http://github.com/o/r.git/git-receive-pack", "HTTP/1.1",
+            [new("Content-Length", spaceHex.Length.ToString())], spaceHex);
+        (await UnattendedGitGuard.InspectReceivePackHeaderAsync(spaceHead, Stream.Null, CancellationToken.None)).Allowed.ShouldBeFalse();
     }
 
     [Fact]

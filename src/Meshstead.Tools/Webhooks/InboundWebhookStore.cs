@@ -56,13 +56,20 @@ public sealed class InboundWebhookStore(IDocumentStore store, SecretKey key)
         return [.. list.OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase).ThenBy(w => w.Id)];
     }
 
-    public async Task<IReadOnlyList<InboundWebhook>> ListEnabledInOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct)
+    public async Task<IReadOnlyList<InboundWebhook>> ListAvailableForCallerAsync(
+        IQuerySession session,
+        Guid orgId,
+        bool isAdmin,
+        CancellationToken ct)
     {
         var list = await session.Query<InboundWebhook>()
-            .Where(w => w.OrgId == orgId && w.Enabled)
+            .Where(w => w.OrgId == orgId && w.Enabled && (isAdmin || w.AllowMemberBinding))
             .ToListAsync(ct);
         return [.. list.OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase).ThenBy(w => w.Id)];
     }
+
+    public Task<bool> ReceiptExistsAsync(IQuerySession session, string receiptId, CancellationToken ct) =>
+        session.LoadAsync<WebhookDeliveryReceipt>(receiptId, ct).ContinueWith(static t => t.Result is not null, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     public async Task<IReadOnlyDictionary<Guid, InboundWebhookStats>> LoadStatsForOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct)
     {
@@ -85,15 +92,11 @@ public sealed class InboundWebhookStore(IDocumentStore store, SecretKey key)
         return doc is not null && doc.OrgId == orgId ? doc : null;
     }
 
-    public async Task<(IReadOnlyList<WebhookDeliveryReceipt> Receipts, IReadOnlyList<WebhookPayloadDoc> Payloads, IReadOnlyList<InboundWebhook> ExpiredOverlaps)>
-        FindExpiredAsync(IQuerySession session, DateTimeOffset now, CancellationToken ct)
+    public async Task<IReadOnlyList<InboundWebhook>> FindExpiredOverlapsAsync(IQuerySession session, DateTimeOffset now, CancellationToken ct)
     {
-        var receipts = await session.Query<WebhookDeliveryReceipt>().Where(r => r.ExpiresAt <= now).ToListAsync(ct);
-        var payloads = await session.Query<WebhookPayloadDoc>().Where(p => p.ExpiresAt <= now).ToListAsync(ct);
-        var overlaps = await session.Query<InboundWebhook>()
+        return await session.Query<InboundWebhook>()
             .Where(w => w.PreviousSecretBlobId != null && w.PreviousSecretExpiresAt <= now)
             .ToListAsync(ct);
-        return (receipts, payloads, overlaps);
     }
 
     public SecretBlob SealSecret(InboundWebhook webhook, Guid blobId, string plaintextSecret, DateTimeOffset now)
@@ -140,31 +143,6 @@ public sealed class InboundWebhookStore(IDocumentStore store, SecretKey key)
 
     private static Task<IReadOnlyList<SecretBlob>> qLoadManyAsync(IQuerySession session, List<Guid> ids, CancellationToken ct) =>
         session.LoadManyAsync<SecretBlob>(ct, ids);
-
-    /// <summary>
-    /// Atomically inserts a delivery receipt in a dedicated session; returns <c>false</c> on replay/concurrent duplicate.
-    /// </summary>
-    public async Task<bool> TryRecordReceiptAsync(WebhookDeliveryReceipt receipt, CancellationToken ct)
-    {
-        await using var session = store.LightweightSession();
-        if (await session.LoadAsync<WebhookDeliveryReceipt>(receipt.Id, ct) is not null)
-            return false;
-
-        session.Insert(receipt);
-        try
-        {
-            await session.SaveChangesAsync(ct);
-            return true;
-        }
-        catch (DocumentAlreadyExistsException)
-        {
-            return false;
-        }
-        catch (MartenCommandException ex) when (ex.InnerException?.Message.Contains("23505", StringComparison.Ordinal) == true)
-        {
-            return false;
-        }
-    }
 
     public async Task<IReadOnlyList<string>> AllSecretsAsync(CancellationToken ct)
     {

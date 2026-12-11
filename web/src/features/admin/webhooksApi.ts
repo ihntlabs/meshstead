@@ -10,6 +10,7 @@ export type AdminWebhookView = {
   description: string | null
   provider: WebhookProviderKind
   enabled: boolean
+  allowMemberBinding: boolean
   allowedEvents: string[]
   maxTimestampSkewSeconds: number
   hasPreviousSecretOverlap: boolean
@@ -38,14 +39,21 @@ export type CreateWebhookInput = {
   provider: WebhookProviderKind
   allowedEvents?: string[]
   maxTimestampSkewSeconds?: number
+  allowMemberBinding?: boolean
+  signingSecret?: string | null
 }
 
 export type UpdateWebhookInput = {
   name: string
   description?: string | null
   enabled: boolean
-  allowedEvents?: string[]
+  allowedEvents?: string[] | null
   maxTimestampSkewSeconds?: number
+  allowMemberBinding?: boolean
+}
+
+export type RotateWebhookSecretInput = {
+  signingSecret?: string | null
 }
 
 export type CreateWebhookResponse = {
@@ -68,8 +76,11 @@ export const createAdminWebhook = (input: CreateWebhookInput) =>
 export const updateAdminWebhook = (id: string, input: UpdateWebhookInput) =>
   api<AdminWebhookView>(`/api/admin/webhooks/${id}`, { method: 'PUT', body: input })
 
-export const rotateAdminWebhookSecret = (id: string) =>
-  api<RotateWebhookSecretResponse>(`/api/admin/webhooks/${id}/rotate-secret`, { method: 'POST' })
+export const rotateAdminWebhookSecret = (id: string, input?: RotateWebhookSecretInput) =>
+  api<RotateWebhookSecretResponse>(`/api/admin/webhooks/${id}/rotate-secret`, { method: 'POST', body: input ?? {} })
+
+export const revokePreviousWebhookSecret = (id: string) =>
+  api<AdminWebhookView>(`/api/admin/webhooks/${id}/revoke-previous-secret`, { method: 'POST', body: {} })
 
 export const deleteAdminWebhook = (id: string) =>
   api<void>(`/api/admin/webhooks/${id}`, { method: 'DELETE' })

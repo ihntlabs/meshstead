@@ -22,6 +22,7 @@ function webhook(overrides: Partial<AdminWebhookView> = {}): AdminWebhookView {
     description: 'Build alerts',
     provider: 'GitHub',
     enabled: true,
+    allowMemberBinding: true,
     allowedEvents: ['push'],
     maxTimestampSkewSeconds: 300,
     hasPreviousSecretOverlap: false,
@@ -91,7 +92,10 @@ describe('WebhooksTab', () => {
     expect(wrapper.get('[data-revealed-secret]').text()).toBe('whsec_test_secret_once')
 
     await wrapper.get('button[aria-label="Rotate secret GitHub CI"]').trigger('click')
-    for (let i = 0; i < 4; i++) await flush()
+    await flush()
+    const rotateConfirm = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Rotate secret') as HTMLButtonElement
+    rotateConfirm.click()
+    for (let i = 0; i < 6; i++) await flush()
     expect(wrapper.get('[data-revealed-secret]').text()).toBe('whsec_rotated')
   })
 })

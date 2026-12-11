@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using Marten;
 using Meshstead.Jobs;
+using Meshstead.Secrets;
 using Meshstead.Tools.Webhooks;
 using Meshstead.Web.Auth;
 using Meshstead.Webhooks;
@@ -16,11 +18,22 @@ namespace Meshstead.Web.Webhooks;
 /// <summary>
 /// Anonymous org-scoped webhook ingress (<c>POST /api/webhooks/{slug}</c>).
 /// Enforces bounded 256 KiB raw body reads, uniform <c>401</c> timing on unknown/disabled/bad-sig requests,
-/// atomic replay protection, and transactional Wolverine outbox dispatch. Never logs headers, bodies, or secrets.
+/// IP rate limiting + per-resolved-webhook rate limiting, atomic replay protection inside the single
+/// <see cref="IDocumentSession"/> outbox transaction, and pre-storage secret scrubbing.
+/// Never logs headers, bodies, or secrets.
 /// </summary>
 public static class ReceiveInboundWebhookEndpoint
 {
     public const int MaxBodyBytes = 262_144;
+    private const int PerWebhookPermitsPerMinute = 60;
+
+    private sealed class WindowCounter
+    {
+        public long MinuteBucket;
+        public int Count;
+    }
+
+    private static readonly ConcurrentDictionary<Guid, WindowCounter> WebhookRateBuckets = new();
 
     [AllowAnonymous]
     [EnableRateLimiting(PasswordRateLimit.WebhookPolicy)]
@@ -31,6 +44,7 @@ public static class ReceiveInboundWebhookEndpoint
         HttpContext http,
         IDocumentSession session,
         InboundWebhookStore webhookStore,
+        IEnumerable<IKnownSecrets> secretSources,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -50,6 +64,9 @@ public static class ReceiveInboundWebhookEndpoint
         }
 
         var now = clock.GetUtcNow();
+        if (!TryAcquireWebhookSlot(webhook.Id, now))
+            return (Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: SignInRules.TooManyTitle), [], new OutgoingMessages());
+
         var secrets = await webhookStore.ReadCandidateSecretsAsync(session, webhook, now, ct);
         var headers = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var h in http.Request.Headers)
@@ -67,19 +84,14 @@ public static class ReceiveInboundWebhookEndpoint
             return (Results.Unauthorized(), [], new OutgoingMessages());
 
         var stats = await webhookStore.LoadOrNewStatsAsync(session, webhook.OrgId, webhook.Id, ct);
+        var receiptId = $"{webhook.Id:N}:{verify.DedupKey}";
 
-        if (verify.IsPing)
+        if (await webhookStore.ReceiptExistsAsync(session, receiptId, ct))
         {
-            stats.LastReceivedAt = now;
-            stats.LastEventType = "ping";
-            return (Results.Ok(new { accepted = true, ping = true }), [MartenOps.Store(stats)], new OutgoingMessages());
+            stats.DuplicateCount++;
+            return (Results.Ok(new { accepted = true, duplicate = true }), [MartenOps.Store(stats)], new OutgoingMessages());
         }
 
-        var eventType = verify.EventType ?? "webhook";
-        if (!webhook.AcceptsEvent(eventType))
-            return (Results.Ok(new { accepted = false, filtered = true }), [], new OutgoingMessages());
-
-        var receiptId = $"{webhook.Id:N}:{verify.DedupKey}";
         var receipt = new WebhookDeliveryReceipt
         {
             Id = receiptId,
@@ -89,11 +101,32 @@ public static class ReceiveInboundWebhookEndpoint
             ExpiresAt = now.Add(verify.ReceiptTtl),
         };
 
-        if (!await webhookStore.TryRecordReceiptAsync(receipt, ct))
+        if (verify.IsPing)
         {
-            stats.DuplicateCount++;
-            return (Results.Ok(new { accepted = true, duplicate = true }), [MartenOps.Store(stats)], new OutgoingMessages());
+            stats.LastReceivedAt = now;
+            stats.LastEventType = "ping";
+            return (
+                Results.Ok(new { accepted = true, ping = true }),
+                [MartenOps.Insert(receipt), MartenOps.Store(stats)],
+                new OutgoingMessages());
         }
+
+        var eventType = verify.EventType ?? "webhook";
+        if (!webhook.AcceptsEvent(eventType))
+        {
+            return (
+                Results.Ok(new { accepted = false, filtered = true }),
+                [MartenOps.Insert(receipt)],
+                new OutgoingMessages());
+        }
+
+        var heldList = new List<string>();
+        foreach (var src in secretSources)
+        {
+            var listed = await src.ListAsync(ct);
+            heldList.AddRange(src.ForContent(listed));
+        }
+        var held = HeldSecrets.Of(heldList);
 
         var deliveryId = Guid.NewGuid();
         var deliveryHeader = http.Request.Headers["X-GitHub-Delivery"].FirstOrDefault()
@@ -105,7 +138,8 @@ public static class ReceiveInboundWebhookEndpoint
             webhook.Provider,
             eventType,
             deliveryHeader,
-            rawBody);
+            rawBody,
+            held);
 
         var payloadDoc = new WebhookPayloadDoc
         {
@@ -128,8 +162,29 @@ public static class ReceiveInboundWebhookEndpoint
 
         return (
             Results.Accepted(value: new { accepted = true, deliveryId }),
-            [MartenOps.Store(payloadDoc), MartenOps.Store(stats)],
+            [MartenOps.Insert(receipt), MartenOps.Store(payloadDoc), MartenOps.Store(stats)],
             outgoing);
+    }
+
+    private static bool TryAcquireWebhookSlot(Guid webhookId, DateTimeOffset now)
+    {
+        if (WebhookRateBuckets.Count > 4096)
+            WebhookRateBuckets.Clear();
+
+        var bucket = now.ToUnixTimeSeconds() / 60;
+        var counter = WebhookRateBuckets.GetOrAdd(webhookId, static _ => new WindowCounter());
+        lock (counter)
+        {
+            if (counter.MinuteBucket != bucket)
+            {
+                counter.MinuteBucket = bucket;
+                counter.Count = 0;
+            }
+            if (counter.Count >= PerWebhookPermitsPerMinute)
+                return false;
+            counter.Count++;
+            return true;
+        }
     }
 
     private static async Task<(bool TooLarge, byte[] Bytes)> ReadBoundedBodyAsync(Stream body, int maxBytes, CancellationToken ct)

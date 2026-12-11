@@ -102,6 +102,18 @@ function confirmEnableYolo() {
   doing(job.id, () => setJobYolo(job.id, true))
 }
 
+const enablingCodeShip = ref<Job | null>(null)
+function onToggleCodeShip(job: Job) {
+  if (job.allowCodeShip) doing(job.id, () => setJobCodeShip(job.id, false))
+  else enablingCodeShip.value = job
+}
+function confirmEnableCodeShip() {
+  const job = enablingCodeShip.value
+  if (!job) return
+  enablingCodeShip.value = null
+  doing(job.id, () => setJobCodeShip(job.id, true))
+}
+
 const configuringSecrets = ref<Job | null>(null)
 const selectedSecrets = ref<string[]>([])
 function openSecretsDialog(job: Job) {
@@ -283,7 +295,7 @@ const error = computed(() => {
           @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
           @toggle-yolo="onToggleYolo(job)"
           @toggle-deny-and-carry-on="doing(job.id, () => setJobDenyAndCarryOn(job.id, !job.denyAndCarryOn))"
-          @toggle-code-ship="doing(job.id, () => setJobCodeShip(job.id, !job.allowCodeShip))"
+          @toggle-code-ship="onToggleCodeShip(job)"
           @configure-secrets="openSecretsDialog(job)"
           @configure-arrival="openEditArrival(job)"
           @inspect="inspectingJob = job"
@@ -320,6 +332,22 @@ const error = computed(() => {
         <DialogFooter>
           <Button type="button" variant="outline" @click="enablingYolo = null">Cancel</Button>
           <Button type="button" @click="confirmEnableYolo">Enable auto-approve</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="enablingCodeShip !== null" @update:open="(open) => { if (!open) enablingCodeShip = null }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle class="break-words">Allow code-ship for '{{ enablingCodeShip?.name }}'?</DialogTitle>
+          <DialogDescription>
+            Unattended runs will be permitted to push to default/protected branches, merge PRs, and publish releases.
+            Code-ship resets automatically if you edit the job's instructions or arrival trigger.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="enablingCodeShip = null">Cancel</Button>
+          <Button type="button" @click="confirmEnableCodeShip">Allow code-ship</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

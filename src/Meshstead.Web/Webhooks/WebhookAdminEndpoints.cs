@@ -19,6 +19,7 @@ public sealed record AdminWebhookView(
     string? Description,
     WebhookProviderKind Provider,
     bool Enabled,
+    bool AllowMemberBinding,
     IReadOnlyList<string> AllowedEvents,
     int MaxTimestampSkewSeconds,
     bool HasPreviousSecretOverlap,
@@ -45,6 +46,7 @@ public sealed record AdminWebhookView(
             w.Description,
             w.Provider,
             w.Enabled,
+            w.AllowMemberBinding,
             w.AllowedEvents ?? [],
             w.ClampedSkewSeconds(),
             hasOverlap,
@@ -64,14 +66,19 @@ public sealed record CreateWebhookInput(
     string? Description,
     WebhookProviderKind Provider,
     IReadOnlyList<string>? AllowedEvents = null,
-    int? MaxTimestampSkewSeconds = null);
+    int? MaxTimestampSkewSeconds = null,
+    bool AllowMemberBinding = true,
+    string? SigningSecret = null);
 
 public sealed record UpdateWebhookInput(
     string Name,
     string? Description,
     bool Enabled,
     IReadOnlyList<string>? AllowedEvents = null,
-    int? MaxTimestampSkewSeconds = null);
+    int? MaxTimestampSkewSeconds = null,
+    bool? AllowMemberBinding = null);
+
+public sealed record RotateWebhookSecretInput(string? SigningSecret = null);
 
 public sealed record CreateWebhookResponse(AdminWebhookView Webhook, string SigningSecret);
 
@@ -104,6 +111,12 @@ public static class CreateAdminWebhookEndpoint
             return Refusals.BadRequest("A webhook name between 1 and 80 characters is required.");
         if (!Enum.IsDefined(input.Provider))
             return Refusals.BadRequest("Unknown webhook provider.");
+        if (!string.IsNullOrWhiteSpace(input.SigningSecret))
+        {
+            var len = input.SigningSecret.Trim().Length;
+            if (len < 16 || len > 512)
+                return Refusals.BadRequest("Custom signing secret must be between 16 and 512 characters.");
+        }
         return WolverineContinue.NoProblems;
     }
 
@@ -120,7 +133,9 @@ public static class CreateAdminWebhookEndpoint
         var webhookId = Guid.NewGuid();
         var blobId = Guid.NewGuid();
         var slug = InboundWebhookStore.GenerateSlug();
-        var secret = InboundWebhookStore.GenerateSecret();
+        var secret = string.IsNullOrWhiteSpace(input.SigningSecret)
+            ? InboundWebhookStore.GenerateSecret()
+            : input.SigningSecret.Trim();
 
         var webhook = new InboundWebhook
         {
@@ -131,6 +146,7 @@ public static class CreateAdminWebhookEndpoint
             Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
             Provider = input.Provider,
             Enabled = true,
+            AllowMemberBinding = input.AllowMemberBinding,
             SecretBlobId = blobId,
             AllowedEvents = NormalizeEvents(input.AllowedEvents),
             MaxTimestampSkewSeconds = Math.Clamp(
@@ -192,7 +208,10 @@ public static class UpdateAdminWebhookEndpoint
         webhook.Name = input.Name.Trim();
         webhook.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
         webhook.Enabled = input.Enabled;
-        webhook.AllowedEvents = CreateAdminWebhookEndpoint.NormalizeEvents(input.AllowedEvents);
+        if (input.AllowMemberBinding is { } allowMember)
+            webhook.AllowMemberBinding = allowMember;
+        if (input.AllowedEvents is not null)
+            webhook.AllowedEvents = CreateAdminWebhookEndpoint.NormalizeEvents(input.AllowedEvents);
         if (input.MaxTimestampSkewSeconds is { } skew)
         {
             webhook.MaxTimestampSkewSeconds = Math.Clamp(
@@ -218,10 +237,22 @@ public static class RotateAdminWebhookSecretEndpoint
         return existing is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, existing);
     }
 
+    public static ProblemDetails Validate(RotateWebhookSecretInput? input)
+    {
+        if (input?.SigningSecret is { } s && !string.IsNullOrWhiteSpace(s))
+        {
+            var len = s.Trim().Length;
+            if (len < 16 || len > 512)
+                return Refusals.BadRequest("Custom signing secret must be between 16 and 512 characters.");
+        }
+        return WolverineContinue.NoProblems;
+    }
+
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/webhooks/{id:guid}/rotate-secret")]
     public static async Task<(RotateWebhookSecretResponse, IEnumerable<IMartenOp>)> PostAsync(
         Guid id,
+        RotateWebhookSecretInput? input,
         [NotBody] InboundWebhook webhook,
         IQuerySession session,
         InboundWebhookStore store,
@@ -240,7 +271,9 @@ public static class RotateAdminWebhookSecretEndpoint
         webhook.PreviousSecretExpiresAt = overlapUntil;
 
         var newBlobId = Guid.NewGuid();
-        var newSecret = InboundWebhookStore.GenerateSecret();
+        var newSecret = string.IsNullOrWhiteSpace(input?.SigningSecret)
+            ? InboundWebhookStore.GenerateSecret()
+            : input!.SigningSecret!.Trim();
         webhook.SecretBlobId = newBlobId;
         webhook.UpdatedAt = now;
 
@@ -252,6 +285,46 @@ public static class RotateAdminWebhookSecretEndpoint
         return (
             new RotateWebhookSecretResponse(AdminWebhookView.Of(webhook, stats, publicUrl, now), newSecret, overlapUntil),
             ops);
+    }
+}
+
+public static class RevokePreviousWebhookSecretEndpoint
+{
+    public static async Task<(ProblemDetails, InboundWebhook?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        IQuerySession session,
+        InboundWebhookStore store,
+        CancellationToken ct)
+    {
+        var existing = await store.LoadAsync(session, caller.OrgId, id, ct);
+        return existing is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, existing);
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePost("/api/admin/webhooks/{id:guid}/revoke-previous-secret")]
+    public static async Task<(AdminWebhookView, IEnumerable<IMartenOp>)> PostAsync(
+        Guid id,
+        [NotBody] InboundWebhook webhook,
+        IQuerySession session,
+        InboundWebhookStore store,
+        PublicUrl publicUrl,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var ops = new List<IMartenOp>();
+        if (webhook.PreviousSecretBlobId is { } prevId)
+        {
+            ops.Add(MartenOps.Delete<SecretBlob>(prevId));
+            webhook.PreviousSecretBlobId = null;
+            webhook.PreviousSecretExpiresAt = null;
+            webhook.UpdatedAt = now;
+            ops.Add(MartenOps.Update(webhook));
+        }
+
+        var stats = await store.LoadOrNewStatsAsync(session, webhook.OrgId, webhook.Id, ct);
+        return (AdminWebhookView.Of(webhook, stats, publicUrl, now), ops);
     }
 }
 

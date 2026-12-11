@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Meshstead.Mcp;
+using Meshstead.Secrets;
 
 namespace Meshstead.Webhooks;
 
@@ -182,8 +184,8 @@ public static class WebhookVerifier
         if (!matched) return Fail("bad-signature");
 
         var ev = NormalizeEvent(GetHeader(headers, "webhook-event") ?? GetHeader(headers, "X-Webhook-Event"), "webhook");
-        // Include raw body SHA-256 so unsigned/reused webhook-id cannot bypass content dedup.
-        var dedup = ComputeSha256Hex(signedPayload);
+        // webhook-id is part of the signed payload, so retries with a new timestamp deduplicate on id.
+        var dedup = ComputeSha256Hex(Encoding.UTF8.GetBytes($"stdwh:{id}"));
         return new VerifyResult(true, ev, dedup, IsPing: false, FailureCode: null, TimeSpan.FromHours(24));
     }
 
@@ -215,7 +217,7 @@ public static class WebhookVerifier
         var isPing = string.Equals(ev, "ping", StringComparison.OrdinalIgnoreCase);
         // Key dedup on raw body SHA-256 so unsigned X-GitHub-Delivery cannot forge/bypass dedup.
         var dedup = ComputeSha256Hex(rawBody);
-        return new VerifyResult(true, ev, dedup, isPing, FailureCode: null, TimeSpan.FromDays(7));
+        return new VerifyResult(true, ev, dedup, isPing, FailureCode: null, TimeSpan.FromDays(90));
     }
 
     private static VerifyResult VerifyLinear(
@@ -276,12 +278,19 @@ public static class WebhookVerifier
         return new VerifyResult(true, ev, dedup, IsPing: false, FailureCode: null, TimeSpan.FromHours(24));
     }
 
+    private static readonly JsonSerializerOptions RelaxedIndentedJson = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     public static string FormatPayload(
         string webhookName,
         WebhookProviderKind provider,
         string eventType,
         string? deliveryId,
         ReadOnlySpan<byte> rawBody,
+        HeldSecrets? held = null,
         int maxChars = 14_000)
     {
         var sb = new StringBuilder();
@@ -296,15 +305,18 @@ public static class WebhookVerifier
         try
         {
             using var doc = JsonDocument.Parse(bodyText);
-            bodyText = JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+            bodyText = JsonSerializer.Serialize(doc.RootElement, RelaxedIndentedJson);
         }
-        catch (JsonException)
+        catch (Exception)
         {
-            // Keep raw UTF-8 text when non-JSON
+            // Keep raw UTF-8 text when non-JSON or unpaired surrogates fail re-serialization
         }
 
         var cleanBody = McpTextSanitizer.Sanitize(bodyText);
         var full = sb.Append(cleanBody).ToString();
+        if (held is not null)
+            full = AnswerText.Clean(full, held, out _, out _);
+
         if (full.Length <= maxChars) return full;
         const string suffix = "\n...[truncated]";
         return string.Concat(full.AsSpan(0, Math.Max(0, maxChars - suffix.Length)), suffix);

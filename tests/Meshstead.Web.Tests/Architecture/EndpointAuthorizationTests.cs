@@ -289,6 +289,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/admin/webhooks"] = Audience.AdminPolicy,
         ["PUT /api/admin/webhooks/{id:guid}"] = Audience.AdminPolicy,
         ["POST /api/admin/webhooks/{id:guid}/rotate-secret"] = Audience.AdminPolicy,
+        ["POST /api/admin/webhooks/{id:guid}/revoke-previous-secret"] = Audience.AdminPolicy,
         ["DELETE /api/admin/webhooks/{id:guid}"] = Audience.AdminPolicy,
 
         // Knowledge collections & documents: gated via KnowledgeStore (Org, Group, Personal scopes).

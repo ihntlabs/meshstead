@@ -114,7 +114,8 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
 
                     if (api)
                     {
-                        if (classified.Operation == GitOperation.ApiWrite)
+                        if (classified.Operation == GitOperation.ApiWrite
+                            && !UnattendedGitGuard.IsAllowedUnattendedApiWrite(head.Method, classified.UpstreamUri))
                         {
                             RecordRefusal(connection, EgressRefusal.UnattendedGuard);
                             await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
@@ -133,7 +134,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
 
                             var (ok, bodyBytes, _) = await UnattendedGitGuard.ReadBoundedBodyAsync(head, io, UnattendedGitGuard.MaxGraphQlBodyBytes, stopping);
                             var contentEnc = head.Headers.FirstOrDefault(h => string.Equals(h.Key, "Content-Encoding", StringComparison.OrdinalIgnoreCase)).Value;
-                            if (!ok || !UnattendedGitGuard.IsReadOnlyGraphQlRequest(bodyBytes, contentEnc))
+                            if (!ok || !UnattendedGitGuard.IsReadOnlyGraphQlRequest(bodyBytes, contentEnc, classified.UpstreamUri))
                             {
                                 RecordRefusal(connection, EgressRefusal.UnattendedGuard);
                                 await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
@@ -187,6 +188,13 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                     await writer.RefuseAsync(io, BadGateway, EgressWire.Says(why, opened.Figure), stopping);
                     responded = true;
                     end = connection.End ?? EgressEnd.Closed;
+                    return;
+                }
+                if (!guardedAtCheck && connection.IsUnattendedGuarded())
+                {
+                    RecordRefusal(connection, EgressRefusal.UnattendedGuard);
+                    await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.UnattendedGuard), stopping);
+                    responded = true;
                     return;
                 }
                 if (receivePackVerdict is { TargetBranches.Count: > 0 })
@@ -476,15 +484,26 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
 
         try
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
             var uri = new Uri($"https://{admitted.Provider.GitHost}/{repository}.git/info/refs?service=git-upload-pack");
             using var req = new HttpRequestMessage(HttpMethod.Get, uri);
             if (!connection.Sign(req))
                 return null;
             using var client = NewClient(transport.Create());
-            using var res = await client.SendAsync(req, ct);
+            using var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!res.IsSuccessStatusCode)
                 return null;
-            var body = await res.Content.ReadAsStringAsync(ct);
+            await using var stream = await res.Content.ReadAsStreamAsync(cts.Token);
+            var buf = new byte[16_384];
+            var total = 0;
+            while (total < buf.Length)
+            {
+                var read = await stream.ReadAsync(buf.AsMemory(total, buf.Length - total), cts.Token);
+                if (read == 0) break;
+                total += read;
+            }
+            var body = System.Text.Encoding.UTF8.GetString(buf, 0, total);
             if (UnattendedGitGuard.TryParseDefaultBranchFromInfoRefs(body, out var branch) && !string.IsNullOrWhiteSpace(branch))
             {
                 _defaultBranchCache[key] = (branch, now);
@@ -492,7 +511,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             }
             return null;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return null;
         }

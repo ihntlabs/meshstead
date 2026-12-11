@@ -100,6 +100,10 @@ public class UnattendedGuardrailsTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
             (await q.LoadAsync<WorkBoard>(boardId))!.AllowCodeShip.ShouldBeTrue();
 
+        // 5. Unattended subagent / board-card initiators fail IsUnattended and cannot inherit YOLO
+        Initiators.IsUnattended([Initiators.BoardCard(Guid.NewGuid())]).ShouldBeTrue();
+        Initiators.IsUnattended([Initiators.Subagent(Guid.NewGuid())]).ShouldBeTrue();
+
         async Task<Guid> GetOrgIdAsync()
         {
             await using var q = f.Query();

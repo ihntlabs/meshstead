@@ -477,8 +477,13 @@ describe('JobsPage', () => {
     })
 
     expect(rowOf(wrapper, 'j1').find('[data-code-ship-pill]').exists()).toBe(false)
-    getJobsRoute.body = rows([job({ id: 'j1', allowCodeShip: true })])
     await rowOf(wrapper, 'j1').get('[data-code-ship]').trigger('click')
+    await flush()
+
+    const confirmBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Allow code-ship') as HTMLButtonElement | undefined
+    expect(confirmBtn).toBeDefined()
+    getJobsRoute.body = rows([job({ id: 'j1', allowCodeShip: true })])
+    confirmBtn!.click()
     for (let i = 0; i < 4; i++) await flush()
 
     const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/j1/code-ship'))
