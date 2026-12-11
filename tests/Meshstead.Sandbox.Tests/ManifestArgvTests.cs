@@ -122,9 +122,9 @@ public sealed class ManifestArgvTests : IDisposable
     }
 
     [Fact]
-    public async Task the_script_prunes_the_seven_ignored_names_as_one_untracked_entry_each()
+    public async Task the_script_prunes_the_eight_ignored_names_as_one_untracked_entry_each()
     {
-        string[] ignored = ["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget"];
+        string[] ignored = ["node_modules", ".git", ".venv", "__pycache__", ".cache", ".npm", ".nuget", ".meshstead"];
         foreach (var name in ignored)
         {
             Directory.CreateDirectory(Path.Combine(_root, name, "deep"));
@@ -140,7 +140,7 @@ public sealed class ManifestArgvTests : IDisposable
         var manifest = ManifestArgv.Read(Ran(await RunScriptAsync(ManifestArgv.Script, 1000))).ShouldNotBeNull();
 
         manifest.Entries.Where(e => e.Type == "untracked").Select(e => e.Path).ShouldBe(
-            [".cache", ".git", ".npm", ".nuget", ".venv", "__pycache__", "node_modules"]);
+            [".cache", ".git", ".meshstead", ".npm", ".nuget", ".venv", "__pycache__", "node_modules"]);
         // Nothing under a pruned folder is listed.
         manifest.Entries.ShouldAllBe(e => !e.Path.Contains('/') || e.Path.StartsWith("keep/", StringComparison.Ordinal) || e.Path.StartsWith("src/", StringComparison.Ordinal));
         manifest.Entries.ShouldContain(e => e.Type == "file" && e.Path == "keep/y.txt");
