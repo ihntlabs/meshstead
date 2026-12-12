@@ -15,7 +15,7 @@ public static class TelegramUpdateParser
         var msg = update.Message;
         if (msg?.From is null || msg.From.IsBot) return false;
 
-        var attachments = ExtractAudioAttachments(msg);
+        var attachments = ExtractAttachments(msg);
         var text = msg.Text ?? msg.Caption;
         if (string.IsNullOrWhiteSpace(text) && attachments is null) return false;
 
@@ -46,7 +46,9 @@ public static class TelegramUpdateParser
         return true;
     }
 
-    private static List<ChannelInboundAttachment>? ExtractAudioAttachments(TelegramMessage msg)
+    private const long MaxTelegramBotDownloadBytes = 20 * 1024 * 1024;
+
+    private static List<ChannelInboundAttachment>? ExtractAttachments(TelegramMessage msg)
     {
         List<ChannelInboundAttachment>? list = null;
         if (msg.Voice is { FileId.Length: > 0 } voice)
@@ -71,7 +73,60 @@ public static class TelegramUpdateParser
                 audio.FileSize));
         }
 
+        if (msg.Photo is { Count: > 0 } photos)
+        {
+            var chosen = photos
+                .Where(p => !string.IsNullOrWhiteSpace(p.FileId) && (p.FileSize is null || p.FileSize <= MaxTelegramBotDownloadBytes))
+                .OrderByDescending(p => p.FileSize ?? ((long)p.Width * p.Height))
+                .ThenByDescending(p => (long)p.Width * p.Height)
+                .FirstOrDefault();
+
+            if (chosen is not null)
+            {
+                list ??= [];
+                list.Add(new ChannelInboundAttachment(
+                    "image",
+                    chosen.FileId,
+                    "photo.jpg",
+                    "image/jpeg",
+                    chosen.FileSize));
+            }
+        }
+
+        if (msg.Document is { FileId.Length: > 0 } doc)
+        {
+            var fileName = string.IsNullOrWhiteSpace(doc.FileName) ? "document" : doc.FileName;
+            var kind = ClassifyDocumentKind(doc.MimeType, fileName);
+            list ??= [];
+            list.Add(new ChannelInboundAttachment(
+                kind,
+                doc.FileId,
+                fileName,
+                doc.MimeType,
+                doc.FileSize));
+        }
+
         return list;
+    }
+
+    private static string ClassifyDocumentKind(string? mimeType, string fileName)
+    {
+        if (mimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+            return "image";
+        if (mimeType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            return "audio";
+
+        var ext = Path.GetExtension(fileName);
+        if (ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "image";
+        }
+
+        return "file";
     }
 
     public static bool TryParseAction(

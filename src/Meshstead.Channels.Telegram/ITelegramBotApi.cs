@@ -22,4 +22,17 @@ public interface ITelegramBotApi
     Task SetMyCommandsAsync(string token, IReadOnlyList<ChannelCommand> commands, CancellationToken ct);
     Task<Stream?> DownloadFileAsync(string token, string fileId, long maxBytes, CancellationToken ct) =>
         Task.FromResult<Stream?>(null);
+
+    Task<ChannelOutboundResult> SendFileAsync(
+        string token,
+        string chatId,
+        ChannelOutboundFile file,
+        string? replyToMessageId,
+        string? messageThreadId,
+        CancellationToken ct) =>
+        Task.FromResult(new ChannelOutboundResult(
+            ChannelSendOutcome.PermanentFailure,
+            null,
+            null,
+            "File sending is not supported."));
 }

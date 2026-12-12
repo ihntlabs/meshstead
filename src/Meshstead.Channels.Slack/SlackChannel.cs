@@ -86,4 +86,22 @@ public sealed class SlackChannel(ISlackApi api) : IMessagingChannel
 
         return api.DownloadAttachmentAsync(token, attachment.FileIdOrUrl, maxBytes, ct);
     }
+
+    public Task<ChannelOutboundResult> SendFileAsync(
+        string secret,
+        string externalSpaceId,
+        ChannelOutboundFile file,
+        string? replyToExternalMessageId,
+        string? externalThreadId,
+        CancellationToken ct)
+    {
+        if (!SlackTokenPolicy.TryNormalizeBotToken(secret, out var token, out var error))
+            return Task.FromResult(new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, null, null, error));
+
+        var threadTs = !string.IsNullOrWhiteSpace(externalThreadId)
+            ? externalThreadId
+            : replyToExternalMessageId;
+
+        return api.UploadFileAsync(token, externalSpaceId, file, threadTs, ct);
+    }
 }

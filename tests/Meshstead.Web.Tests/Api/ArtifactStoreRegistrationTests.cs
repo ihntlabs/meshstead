@@ -1,4 +1,6 @@
 using Meshstead.Artifacts;
+using Meshstead.Artifacts.S3;
+using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 
@@ -69,5 +71,43 @@ public class ArtifactStoreRegistrationTests(MeshsteadFixture fixture)
             await using var host = await StartHost(($"Meshstead:Artifacts:{setting}", value));
         });
         ex.Message.ShouldContain(setting);
+    }
+
+    [Fact]
+    public async Task configuring_s3_registers_s3_store_and_known_secrets()
+    {
+        const string secretKey = "s3-test-secret-access-key-0123456789";
+        await using var host = await StartHost(
+            ("Meshstead:Artifacts:S3:Endpoint", "http://127.0.0.1:9000"),
+            ("Meshstead:Artifacts:S3:Bucket", "meshstead-test"),
+            ("Meshstead:Artifacts:S3:Region", "us-east-1"),
+            ("Meshstead:Artifacts:S3:AccessKeyId", "AKIA_TEST"),
+            ("Meshstead:Artifacts:S3:SecretAccessKey", secretKey),
+            ("Meshstead:Artifacts:S3:KeyPrefix", "custom-prefix"));
+
+        var settings = host.Services.GetRequiredService<ArtifactSettings>();
+        settings.IsS3Configured.ShouldBeTrue();
+        settings.S3.Bucket.ShouldBe("meshstead-test");
+        settings.S3.KeyPrefix.ShouldBe("custom-prefix");
+        settings.S3.ForcePathStyle.ShouldBeTrue();
+
+        host.Services.GetRequiredService<IArtifactFileStore>().ShouldBeOfType<S3ArtifactFileStore>();
+
+        var secretSources = host.Services.GetServices<IKnownSecrets>().ToList();
+        secretSources.OfType<S3ArtifactKnownSecrets>().ShouldNotBeEmpty();
+        var allSecrets = new List<string>();
+        foreach (var src in secretSources.OfType<S3ArtifactKnownSecrets>())
+            allSecrets.AddRange(await src.ListAsync(CancellationToken.None));
+        allSecrets.ShouldContain(secretKey);
+    }
+
+    [Fact]
+    public async Task partial_s3_configuration_stops_startup_naming_missing_setting()
+    {
+        var ex = await Should.ThrowAsync<InvalidOperationException>(async () =>
+        {
+            await using var host = await StartHost(("Meshstead:Artifacts:S3:Endpoint", "http://127.0.0.1:9000"));
+        });
+        ex.Message.ShouldContain("Bucket");
     }
 }

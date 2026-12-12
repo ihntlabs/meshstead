@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -268,6 +269,154 @@ public sealed class SlackApiClient(Func<HttpClient> clientFactory) : ISlackApi
         }
     }
 
+    public async Task<ChannelOutboundResult> UploadFileAsync(
+        string botToken,
+        string channelId,
+        ChannelOutboundFile file,
+        string? threadTs,
+        CancellationToken ct)
+    {
+        try
+        {
+            Stream uploadStream;
+            bool disposeTemp = false;
+            long length;
+            if (file.Content.CanSeek)
+            {
+                file.Content.Position = 0;
+                uploadStream = file.Content;
+                length = file.Content.Length;
+            }
+            else
+            {
+                var ms = new MemoryStream();
+                await file.Content.CopyToAsync(ms, ct);
+                ms.Position = 0;
+                uploadStream = ms;
+                disposeTemp = true;
+                length = ms.Length;
+            }
+
+            try
+            {
+                if (length <= 0)
+                    return new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, null, null, "File is empty.");
+
+                var safeFileName = SanitizeFileName(file.FileName, "file");
+                using var client = CreateClient(TimeSpan.FromSeconds(60));
+
+                // Step 1: Request an external upload URL and file ID.
+                using var step1Req = CreateBearerRequest(HttpMethod.Post, $"{BaseUrl}/files.getUploadURLExternal", botToken);
+                step1Req.Content = new FormUrlEncodedContent(
+                [
+                    new KeyValuePair<string, string>("filename", safeFileName),
+                    new KeyValuePair<string, string>("length", length.ToString(CultureInfo.InvariantCulture)),
+                ]);
+
+                using var step1Resp = await client.SendAsync(step1Req, ct);
+                if (!step1Resp.IsSuccessStatusCode)
+                    return MapHttpFailure((int)step1Resp.StatusCode, null);
+
+                var step1Body = await TryReadJson<SlackGetUploadUrlResponse>(step1Resp, ct);
+                if (step1Body is not { Ok: true }
+                    || string.IsNullOrWhiteSpace(step1Body.UploadUrl)
+                    || string.IsNullOrWhiteSpace(step1Body.FileId))
+                {
+                    return MapSlackApiError(step1Body?.Error, (int)step1Resp.StatusCode);
+                }
+
+                if (!IsAllowedSlackUploadUrl(step1Body.UploadUrl, out var uploadUri))
+                    return new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, null, null, "Disallowed Slack upload URL.");
+
+                // Step 2: POST raw file bytes to the signed upload URL (never attach bot Bearer token here).
+                using var step2Req = new HttpRequestMessage(HttpMethod.Post, uploadUri);
+                var streamContent = new StreamContent(uploadStream);
+                streamContent.Headers.ContentLength = length;
+                streamContent.Headers.ContentType = MediaTypeHeaderValue.TryParse(NormalizeMime(file.ContentType), out var mediaType)
+                    ? mediaType
+                    : new MediaTypeHeaderValue("application/octet-stream");
+                step2Req.Content = streamContent;
+
+                using var step2Resp = await client.SendAsync(step2Req, ct);
+                if (!step2Resp.IsSuccessStatusCode)
+                    return MapHttpFailure((int)step2Resp.StatusCode, "Upload transfer failed.");
+
+                // Step 3: Complete the upload and share it into the channel/thread.
+                var completePayload = new CompleteUploadExternalPayload(
+                    [new CompleteUploadFileItem(step1Body.FileId, safeFileName)],
+                    channelId,
+                    string.IsNullOrWhiteSpace(threadTs) ? null : threadTs,
+                    string.IsNullOrWhiteSpace(file.Caption) ? null : file.Caption.Trim());
+
+                using var step3Req = CreateBearerRequest(
+                    HttpMethod.Post,
+                    $"{BaseUrl}/files.completeUploadExternal",
+                    botToken,
+                    completePayload);
+
+                using var step3Resp = await client.SendAsync(step3Req, ct);
+                if (!step3Resp.IsSuccessStatusCode)
+                    return MapHttpFailure((int)step3Resp.StatusCode, null);
+
+                var step3Body = await TryReadJson<SlackCompleteUploadResponse>(step3Resp, ct);
+                if (step3Body is { Ok: true })
+                    return new ChannelOutboundResult(ChannelSendOutcome.Sent, step1Body.FileId, (int)step3Resp.StatusCode);
+
+                return MapSlackApiError(step3Body?.Error, (int)step3Resp.StatusCode);
+            }
+            finally
+            {
+                if (disposeTemp)
+                    await uploadStream.DisposeAsync();
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, ex.GetType().Name);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, "Timeout");
+        }
+    }
+
+    internal static bool IsAllowedSlackUploadUrl(string? url, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+            || parsed.Scheme != Uri.UriSchemeHttps
+            || !parsed.IsDefaultPort
+            || !string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            return false;
+        }
+
+        if (!parsed.Host.EndsWith(".slack.com", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        uri = parsed;
+        return true;
+    }
+
+    private static string NormalizeMime(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+            return "application/octet-stream";
+        var semi = contentType.IndexOf(';');
+        var bare = (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
+        return bare.Length > 0 ? bare : "application/octet-stream";
+    }
+
+    private static string SanitizeFileName(string? fileName, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return fallback;
+        var cleaned = new string(fileName.Trim().Where(c => c is not ('"' or '\\' or '/' or '\r' or '\n') && !char.IsControl(c)).ToArray());
+        return cleaned.Length > 0 ? cleaned : fallback;
+    }
+
     internal static bool IsAllowedSlackFileUrl(string? url, out Uri? uri)
     {
         uri = null;
@@ -391,4 +540,14 @@ public sealed class SlackApiClient(Func<HttpClient> clientFactory) : ISlackApi
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("response_type")] string ResponseType,
         [property: JsonPropertyName("replace_original")] bool ReplaceOriginal);
+
+    private sealed record CompleteUploadFileItem(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("title")] string Title);
+
+    private sealed record CompleteUploadExternalPayload(
+        [property: JsonPropertyName("files")] CompleteUploadFileItem[] Files,
+        [property: JsonPropertyName("channel_id")] string ChannelId,
+        [property: JsonPropertyName("thread_ts")] string? ThreadTs,
+        [property: JsonPropertyName("initial_comment")] string? InitialComment);
 }

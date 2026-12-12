@@ -1,3 +1,5 @@
+using Meshstead.Artifacts.S3;
+
 namespace Meshstead.Artifacts;
 
 /// <summary>
@@ -39,6 +41,12 @@ public sealed class ArtifactSettings
 
     /// <summary>The most recent attachments kept inline as binary content in one prompt before older ones are omitted (default 6).</summary>
     public int MaxPromptAttachments { get; set; } = 6;
+
+    /// <summary>Optional S3-compatible object storage settings (<c>Meshstead:Artifacts:S3:*</c>).</summary>
+    public S3ArtifactSettings S3 { get; set; } = new();
+
+    /// <summary>True when optional S3-compatible artifact storage is configured; false uses local filesystem storage.</summary>
+    public bool IsS3Configured => S3.IsConfigured;
 
     /// <summary>Throws <see cref="InvalidOperationException"/>, naming the setting, when a limit is not a positive number or the file limit passes the export cap.</summary>
     public void Validate()
@@ -83,5 +91,7 @@ public sealed class ArtifactSettings
         {
             throw new InvalidOperationException($"{Section}:{nameof(MaxPromptAttachments)} must be greater than zero.");
         }
+
+        S3.Validate();
     }
 }

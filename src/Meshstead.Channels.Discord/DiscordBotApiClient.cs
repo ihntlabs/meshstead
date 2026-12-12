@@ -434,4 +434,98 @@ public sealed class DiscordBotApiClient(Func<HttpClient> clientFactory) : IDisco
             return null;
         }
     }
+
+    public async Task<ChannelOutboundResult> SendFileAsync(
+        string token,
+        string channelId,
+        ChannelOutboundFile file,
+        string? replyToMessageId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var safeFileName = SanitizeFileName(file.FileName, "file");
+            var caption = string.IsNullOrWhiteSpace(file.Caption) ? "" : file.Caption.Trim();
+            if (caption.Length > 2000)
+                caption = caption[..2000];
+
+            var messageRef = ulong.TryParse(replyToMessageId, out _)
+                ? new MessageReferencePayload(replyToMessageId!, false)
+                : null;
+
+            var payloadJson = JsonSerializer.Serialize(
+                new SendFilePayload(
+                    caption,
+                    new AllowedMentionsPayload([]),
+                    messageRef,
+                    [new DiscordUploadAttachmentMeta(0, safeFileName)]),
+                JsonOptions);
+
+            if (file.Content.CanSeek)
+                file.Content.Position = 0;
+
+            using var client = CreateClient(TimeSpan.FromSeconds(60));
+            using var form = new MultipartFormDataContent();
+            var jsonContent = new StringContent(payloadJson, System.Text.Encoding.UTF8, "application/json");
+            form.Add(jsonContent, "payload_json");
+
+            var fileContent = new StreamContent(file.Content);
+            fileContent.Headers.ContentType = MediaTypeHeaderValue.TryParse(NormalizeMime(file.ContentType), out var mediaType)
+                ? mediaType
+                : new MediaTypeHeaderValue("application/octet-stream");
+            form.Add(fileContent, "files[0]", safeFileName);
+
+            using var req = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{BaseUrl}/channels/{Uri.EscapeDataString(channelId)}/messages");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bot", token);
+            req.Headers.TryAddWithoutValidation("User-Agent", UserAgentHeader);
+            req.Content = form;
+
+            using var response = await client.SendAsync(req, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                var sent = await TryReadJson<DiscordMessage>(response, ct);
+                return new ChannelOutboundResult(ChannelSendOutcome.Sent, sent?.Id, (int)response.StatusCode);
+            }
+
+            var err = await TryReadErrorMessageAsync(response, ct);
+            return MapFailure((int)response.StatusCode, err);
+        }
+        catch (HttpRequestException ex)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, ex.GetType().Name);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, "Timeout");
+        }
+    }
+
+    private static string NormalizeMime(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+            return "application/octet-stream";
+        var semi = contentType.IndexOf(';');
+        var bare = (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
+        return bare.Length > 0 ? bare : "application/octet-stream";
+    }
+
+    private static string SanitizeFileName(string? fileName, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return fallback;
+        var cleaned = new string(fileName.Trim().Where(c => c is not ('"' or '\\' or '/' or '\r' or '\n') && !char.IsControl(c)).ToArray());
+        return cleaned.Length > 0 ? cleaned : fallback;
+    }
+
+    private sealed record DiscordUploadAttachmentMeta(
+        [property: JsonPropertyName("id")] int Id,
+        [property: JsonPropertyName("filename")] string Filename);
+
+    private sealed record SendFilePayload(
+        [property: JsonPropertyName("content")] string Content,
+        [property: JsonPropertyName("allowed_mentions")] AllowedMentionsPayload AllowedMentions,
+        [property: JsonPropertyName("message_reference")] MessageReferencePayload? MessageReference,
+        [property: JsonPropertyName("attachments")] DiscordUploadAttachmentMeta[] Attachments);
 }

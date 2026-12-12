@@ -17,7 +17,7 @@ public static class DiscordEventParser
     {
         message = null;
         if (msg.Author is null || msg.Author.Bot) return false;
-        var attachments = ExtractAudioAttachments(msg);
+        var attachments = ExtractAttachments(msg);
         if (string.IsNullOrWhiteSpace(msg.Content) && attachments is null) return false;
 
         var receivedAt = DateTimeOffset.TryParse(
@@ -43,7 +43,7 @@ public static class DiscordEventParser
         return true;
     }
 
-    private static List<ChannelInboundAttachment>? ExtractAudioAttachments(DiscordMessage msg)
+    private static List<ChannelInboundAttachment>? ExtractAttachments(DiscordMessage msg)
     {
         if (msg.Attachments is not { Count: > 0 })
             return null;
@@ -54,23 +54,18 @@ public static class DiscordEventParser
             if (string.IsNullOrWhiteSpace(att.Url))
                 continue;
 
-            var isAudioMime = att.ContentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true;
-            var fileName = string.IsNullOrWhiteSpace(att.Filename) ? "audio.ogg" : att.Filename;
-            var ext = Path.GetExtension(fileName);
-            var isAudioExt = ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".webm", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".opus", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".flac", StringComparison.OrdinalIgnoreCase);
-
-            if (!isAudioMime && !isAudioExt)
-                continue;
+            var kind = ClassifyAttachmentKind(att.ContentType, att.Filename);
+            var defaultName = kind switch
+            {
+                "audio" => "audio.ogg",
+                "image" => "image.png",
+                _ => "attachment",
+            };
+            var fileName = string.IsNullOrWhiteSpace(att.Filename) ? defaultName : att.Filename;
 
             list ??= [];
             list.Add(new ChannelInboundAttachment(
-                "audio",
+                kind,
                 att.Url,
                 fileName,
                 att.ContentType,
@@ -78,6 +73,37 @@ public static class DiscordEventParser
         }
 
         return list;
+    }
+
+    private static string ClassifyAttachmentKind(string? contentType, string? fileName)
+    {
+        if (contentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            return "audio";
+        if (contentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+            return "image";
+
+        var ext = string.IsNullOrWhiteSpace(fileName) ? "" : Path.GetExtension(fileName);
+        if (ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".opus", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".flac", StringComparison.OrdinalIgnoreCase))
+        {
+            return "audio";
+        }
+
+        if (ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "image";
+        }
+
+        return "file";
     }
 
     public static bool TryParseButtonAction(

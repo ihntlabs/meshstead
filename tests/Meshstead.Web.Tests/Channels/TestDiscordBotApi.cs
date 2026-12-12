@@ -27,12 +27,23 @@ public sealed record DiscordInteractionResponse(
     string? Content,
     bool Ephemeral);
 
+public sealed record SentDiscordFile(
+    string Token,
+    string ChannelId,
+    string FileName,
+    string ContentType,
+    byte[] Bytes,
+    string? Caption,
+    string? ReplyToMessageId,
+    string? MessageId);
+
 public sealed class TestDiscordBotApi : IDiscordBotApi
 {
     private long _nextMessageId = 2000;
     private readonly ConcurrentQueue<SentDiscordMessage> _sent = new();
     private readonly ConcurrentQueue<EditedDiscordMessage> _edited = new();
     private readonly ConcurrentQueue<DiscordInteractionResponse> _interactions = new();
+    private readonly ConcurrentQueue<SentDiscordFile> _sentFiles = new();
     private readonly ConcurrentQueue<(string Token, string ChannelId)> _typing = new();
     private readonly ConcurrentQueue<(string Token, string AppId, IReadOnlyList<ChannelCommand> Commands)> _commands = new();
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ChannelOutboundResult>> _scriptedByChannel = new(StringComparer.Ordinal);
@@ -45,6 +56,8 @@ public sealed class TestDiscordBotApi : IDiscordBotApi
     public IReadOnlyList<SentDiscordMessage> Sent => _sent.ToList();
     public IReadOnlyList<EditedDiscordMessage> Edited => _edited.ToList();
     public IReadOnlyList<DiscordInteractionResponse> Interactions => _interactions.ToList();
+    public IReadOnlyList<SentDiscordFile> SentFiles => _sentFiles.ToList();
+    public ConcurrentDictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
     public IReadOnlyList<(string Token, string ChannelId)> Typing => _typing.ToList();
     public IReadOnlyList<(string Token, string AppId, IReadOnlyList<ChannelCommand> Commands)> RegisteredCommands => _commands.ToList();
 
@@ -63,6 +76,8 @@ public sealed class TestDiscordBotApi : IDiscordBotApi
         _sent.Clear();
         _edited.Clear();
         _interactions.Clear();
+        _sentFiles.Clear();
+        Files.Clear();
         _typing.Clear();
         _commands.Clear();
         _scriptedByChannel.Clear();
@@ -135,5 +150,29 @@ public sealed class TestDiscordBotApi : IDiscordBotApi
     {
         _commands.Enqueue((token, applicationId, commands));
         return Task.CompletedTask;
+    }
+
+    public Task<Stream?> DownloadAttachmentAsync(string url, long maxBytes, CancellationToken ct)
+    {
+        if (Files.TryGetValue(url, out var bytes) && bytes.Length <= maxBytes)
+            return Task.FromResult<Stream?>(new MemoryStream(bytes, writable: false));
+        return Task.FromResult<Stream?>(null);
+    }
+
+    public async Task<ChannelOutboundResult> SendFileAsync(
+        string token,
+        string channelId,
+        ChannelOutboundFile file,
+        string? replyToMessageId,
+        CancellationToken ct)
+    {
+        if (file.Content.CanSeek)
+            file.Content.Position = 0;
+        using var ms = new MemoryStream();
+        await file.Content.CopyToAsync(ms, ct);
+        var id = Interlocked.Increment(ref _nextMessageId).ToString(CultureInfo.InvariantCulture);
+        _sentFiles.Enqueue(new SentDiscordFile(
+            token, channelId, file.FileName, file.ContentType, ms.ToArray(), file.Caption, replyToMessageId, id));
+        return new ChannelOutboundResult(ChannelSendOutcome.Sent, id, 200);
     }
 }

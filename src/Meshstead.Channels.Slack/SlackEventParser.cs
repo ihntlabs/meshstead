@@ -17,11 +17,11 @@ public static class SlackEventParser
         if (!string.IsNullOrEmpty(evt.BotId)) return false;
         if (string.IsNullOrWhiteSpace(evt.User) || string.IsNullOrWhiteSpace(evt.Channel)) return false;
 
-        // Allow plain user messages (null/empty subtype) and file_share (e.g. voice notes / audio clips).
+        // Allow plain user messages (null/empty subtype) and file_share (voice notes, images, documents).
         if (!string.IsNullOrEmpty(evt.Subtype) && !string.Equals(evt.Subtype, "file_share", StringComparison.Ordinal))
             return false;
 
-        var attachments = ExtractAudioAttachments(evt);
+        var attachments = ExtractAttachments(evt);
         var text = evt.Text?.Trim() ?? "";
         if (string.IsNullOrWhiteSpace(text) && attachments is null)
             return false;
@@ -122,7 +122,7 @@ public static class SlackEventParser
         return true;
     }
 
-    private static List<ChannelInboundAttachment>? ExtractAudioAttachments(SlackMessageEvent evt)
+    private static List<ChannelInboundAttachment>? ExtractAttachments(SlackMessageEvent evt)
     {
         if (evt.Files is not { Count: > 0 })
             return null;
@@ -134,25 +134,22 @@ public static class SlackEventParser
             if (string.IsNullOrWhiteSpace(url))
                 continue;
 
-            var isAudioMime = file.Mimetype?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true;
-            var fileName = !string.IsNullOrWhiteSpace(file.Name)
+            var candidateName = !string.IsNullOrWhiteSpace(file.Name)
                 ? file.Name
-                : (!string.IsNullOrWhiteSpace(file.Title) ? file.Title : "audio.ogg");
-            var ext = Path.GetExtension(fileName);
-            var isAudioExt = ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".webm", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".opus", StringComparison.OrdinalIgnoreCase)
-                || ext.Equals(".flac", StringComparison.OrdinalIgnoreCase);
+                : (!string.IsNullOrWhiteSpace(file.Title) ? file.Title : null);
 
-            if (!isAudioMime && !isAudioExt)
-                continue;
+            var kind = ClassifyFileKind(file.Mimetype, candidateName);
+            var defaultName = kind switch
+            {
+                "audio" => "audio.ogg",
+                "image" => "image.png",
+                _ => "attachment",
+            };
+            var fileName = string.IsNullOrWhiteSpace(candidateName) ? defaultName : candidateName;
 
             list ??= [];
             list.Add(new ChannelInboundAttachment(
-                "audio",
+                kind,
                 url,
                 fileName,
                 file.Mimetype,
@@ -160,6 +157,37 @@ public static class SlackEventParser
         }
 
         return list;
+    }
+
+    private static string ClassifyFileKind(string? mimeType, string? fileName)
+    {
+        if (mimeType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true)
+            return "audio";
+        if (mimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true)
+            return "image";
+
+        var ext = string.IsNullOrWhiteSpace(fileName) ? "" : Path.GetExtension(fileName);
+        if (ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".opus", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".flac", StringComparison.OrdinalIgnoreCase))
+        {
+            return "audio";
+        }
+
+        if (ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            return "image";
+        }
+
+        return "file";
     }
 
     private static DateTimeOffset? ParseSlackTimestamp(string? ts)

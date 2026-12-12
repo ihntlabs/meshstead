@@ -36,6 +36,17 @@ public sealed record CreatedTelegramTopic(
     string Name,
     string MessageThreadId);
 
+public sealed record SentTelegramFile(
+    string Token,
+    string ChatId,
+    string FileName,
+    string ContentType,
+    byte[] Bytes,
+    string? Caption,
+    string? ReplyToMessageId,
+    string? MessageThreadId,
+    string? MessageId);
+
 public sealed class TestTelegramBotApi : ITelegramBotApi
 {
     private long _nextMessageId = 1000;
@@ -46,6 +57,7 @@ public sealed class TestTelegramBotApi : ITelegramBotApi
     private readonly ConcurrentQueue<(string Token, string ChatId, string Action)> _typing = new();
     private readonly ConcurrentQueue<SentTelegramDraft> _drafts = new();
     private readonly ConcurrentQueue<CreatedTelegramTopic> _topics = new();
+    private readonly ConcurrentQueue<SentTelegramFile> _sentFiles = new();
     private readonly ConcurrentQueue<(string Token, IReadOnlyList<ChannelCommand> Commands)> _commands = new();
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ChannelOutboundResult>> _scriptedByChat = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ChannelOutboundResult> _stickyByChat = new(StringComparer.Ordinal);
@@ -60,6 +72,7 @@ public sealed class TestTelegramBotApi : ITelegramBotApi
     public IReadOnlyList<(string Token, string ChatId, string Action)> Typing => _typing.ToList();
     public IReadOnlyList<SentTelegramDraft> Drafts => _drafts.ToList();
     public IReadOnlyList<CreatedTelegramTopic> CreatedTopics => _topics.ToList();
+    public IReadOnlyList<SentTelegramFile> SentFiles => _sentFiles.ToList();
     public IReadOnlyList<(string Token, IReadOnlyList<ChannelCommand> Commands)> RegisteredCommands => _commands.ToList();
 
     public void ScriptGetMe(string token, bool ok, TelegramBotInfo? bot = null, string? error = null) =>
@@ -81,6 +94,8 @@ public sealed class TestTelegramBotApi : ITelegramBotApi
         _typing.Clear();
         _drafts.Clear();
         _topics.Clear();
+        _sentFiles.Clear();
+        Files.Clear();
         _commands.Clear();
         _scriptedByChat.Clear();
         _stickyByChat.Clear();
@@ -168,6 +183,24 @@ public sealed class TestTelegramBotApi : ITelegramBotApi
         if (Files.TryGetValue(fileId, out var bytes) && bytes.Length <= maxBytes)
             return Task.FromResult<Stream?>(new MemoryStream(bytes, writable: false));
         return Task.FromResult<Stream?>(null);
+    }
+
+    public async Task<ChannelOutboundResult> SendFileAsync(
+        string token,
+        string chatId,
+        ChannelOutboundFile file,
+        string? replyToMessageId,
+        string? messageThreadId,
+        CancellationToken ct)
+    {
+        if (file.Content.CanSeek)
+            file.Content.Position = 0;
+        using var ms = new MemoryStream();
+        await file.Content.CopyToAsync(ms, ct);
+        var id = Interlocked.Increment(ref _nextMessageId).ToString(CultureInfo.InvariantCulture);
+        _sentFiles.Enqueue(new SentTelegramFile(
+            token, chatId, file.FileName, file.ContentType, ms.ToArray(), file.Caption, replyToMessageId, messageThreadId, id));
+        return new ChannelOutboundResult(ChannelSendOutcome.Sent, id, 200);
     }
 
     public Task SetMyCommandsAsync(string token, IReadOnlyList<ChannelCommand> commands, CancellationToken ct)

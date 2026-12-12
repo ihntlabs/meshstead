@@ -31,6 +31,16 @@ public sealed record SlackPostMessageResponse(
     [property: JsonPropertyName("channel")] string? Channel = null,
     [property: JsonPropertyName("ts")] string? Ts = null);
 
+public sealed record SlackGetUploadUrlResponse(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("error")] string? Error = null,
+    [property: JsonPropertyName("upload_url")] string? UploadUrl = null,
+    [property: JsonPropertyName("file_id")] string? FileId = null);
+
+public sealed record SlackCompleteUploadResponse(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("error")] string? Error = null);
+
 public sealed record SlackUserProfile(
     [property: JsonPropertyName("display_name")] string? DisplayName = null,
     [property: JsonPropertyName("real_name")] string? RealName = null);

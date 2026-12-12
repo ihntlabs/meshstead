@@ -101,4 +101,18 @@ public sealed class DiscordChannel(IDiscordBotApi api) : IMessagingChannel
 
     public Task<Stream?> DownloadAttachmentAsync(string secret, ChannelInboundAttachment attachment, long maxBytes, CancellationToken ct) =>
         api.DownloadAttachmentAsync(attachment.FileIdOrUrl, maxBytes, ct);
+
+    public Task<ChannelOutboundResult> SendFileAsync(
+        string secret,
+        string externalSpaceId,
+        ChannelOutboundFile file,
+        string? replyToExternalMessageId,
+        string? externalThreadId,
+        CancellationToken ct)
+    {
+        if (!DiscordTokenPolicy.TryNormalize(secret, out var token, out var error))
+            return Task.FromResult(new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, null, null, error));
+
+        return api.SendFileAsync(token, externalSpaceId, file, replyToExternalMessageId, ct);
+    }
 }

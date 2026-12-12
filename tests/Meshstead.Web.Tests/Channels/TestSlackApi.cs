@@ -20,11 +20,22 @@ public sealed record UpdatedSlackMessage(
     string Text,
     object[]? Blocks);
 
+public sealed record SentSlackFile(
+    string BotToken,
+    string ChannelId,
+    string FileName,
+    string ContentType,
+    byte[] Bytes,
+    string? Caption,
+    string? ThreadTs,
+    string? FileId);
+
 public sealed class TestSlackApi : ISlackApi
 {
     private long _nextTs = 1733335200;
     private readonly ConcurrentQueue<SentSlackMessage> _sent = new();
     private readonly ConcurrentQueue<UpdatedSlackMessage> _updated = new();
+    private readonly ConcurrentQueue<SentSlackFile> _sentFiles = new();
     private readonly ConcurrentQueue<(string ResponseUrl, string Text, bool Ephemeral)> _responses = new();
     private readonly ConcurrentDictionary<string, ConcurrentQueue<ChannelOutboundResult>> _scriptedByChannel = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ChannelOutboundResult> _stickyByChannel = new(StringComparer.Ordinal);
@@ -35,6 +46,8 @@ public sealed class TestSlackApi : ISlackApi
 
     public IReadOnlyList<SentSlackMessage> Sent => _sent.ToList();
     public IReadOnlyList<UpdatedSlackMessage> Updated => _updated.ToList();
+    public IReadOnlyList<SentSlackFile> SentFiles => _sentFiles.ToList();
+    public ConcurrentDictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
     public IReadOnlyList<(string ResponseUrl, string Text, bool Ephemeral)> Responses => _responses.ToList();
 
     public void ScriptAuthTest(string botToken, bool ok, SlackBotInfo? bot = null, string? error = null) =>
@@ -51,6 +64,8 @@ public sealed class TestSlackApi : ISlackApi
         Interlocked.Exchange(ref _nextTs, 1733335200);
         _sent.Clear();
         _updated.Clear();
+        _sentFiles.Clear();
+        Files.Clear();
         _responses.Clear();
         _scriptedByChannel.Clear();
         _stickyByChannel.Clear();
@@ -111,4 +126,28 @@ public sealed class TestSlackApi : ISlackApi
 
     public Task<string?> GetUserDisplayNameAsync(string botToken, string userId, CancellationToken ct) =>
         Task.FromResult<string?>(null);
+
+    public Task<Stream?> DownloadAttachmentAsync(string botToken, string url, long maxBytes, CancellationToken ct)
+    {
+        if (Files.TryGetValue(url, out var bytes) && bytes.Length <= maxBytes)
+            return Task.FromResult<Stream?>(new MemoryStream(bytes, writable: false));
+        return Task.FromResult<Stream?>(null);
+    }
+
+    public async Task<ChannelOutboundResult> UploadFileAsync(
+        string botToken,
+        string channelId,
+        ChannelOutboundFile file,
+        string? threadTs,
+        CancellationToken ct)
+    {
+        if (file.Content.CanSeek)
+            file.Content.Position = 0;
+        using var ms = new MemoryStream();
+        await file.Content.CopyToAsync(ms, ct);
+        var fileId = $"F{Interlocked.Increment(ref _nextTs).ToString(CultureInfo.InvariantCulture)}";
+        _sentFiles.Enqueue(new SentSlackFile(
+            botToken, channelId, file.FileName, file.ContentType, ms.ToArray(), file.Caption, threadTs, fileId));
+        return new ChannelOutboundResult(ChannelSendOutcome.Sent, fileId, 200);
+    }
 }
