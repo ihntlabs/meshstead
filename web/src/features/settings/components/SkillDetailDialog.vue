@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Download, GitCompare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -23,7 +23,7 @@ import {
   undoSkillChange,
   updateSkillSharing,
 } from '../skillsApi'
-import SkillVersionDiff from './SkillVersionDiff.vue'
+const SkillVersionDiff = defineAsyncComponent(() => import('./SkillVersionDiff.vue'))
 
 type Step = 'read' | 'share' | 'delete' | 'edit' | 'manage-sharing' | 'diff'
 

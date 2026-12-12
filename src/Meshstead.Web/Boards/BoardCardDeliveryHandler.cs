@@ -30,6 +30,7 @@ public static class BoardCardDeliveryHandler
     public static async Task<OutgoingMessages> Handle(
         RequestBoardCardDelivery cmd,
         IDocumentSession session,
+        IOrgSnapshotSource snapshots,
         ConnectionRegistry registry,
         ChannelDirectory channels,
         ChannelSecretStore secretStore,
@@ -71,7 +72,7 @@ public static class BoardCardDeliveryHandler
         if (card is null || card.OrgId != cmd.OrgId || card.BoardId != board.Id)
             return [];
 
-        var orgSnapshot = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(cmd.OrgId), ct);
+        var orgSnapshot = await snapshots.GetAsync(new OrgId(cmd.OrgId), ct);
         if (!BoardStore.CanSee(board, new PersonId(cmd.RecipientPersonId), orgSnapshot))
             return [];
 

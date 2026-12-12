@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Layers } from '@lucide/vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
 import type { KnowledgeDocumentDetail } from '../types'
-import DocumentChunksPanel from './DocumentChunksPanel.vue'
+const DocumentChunksPanel = defineAsyncComponent(() => import('./DocumentChunksPanel.vue'))
 
 const props = defineProps<{
   open: boolean

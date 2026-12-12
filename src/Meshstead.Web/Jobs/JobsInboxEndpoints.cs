@@ -40,8 +40,13 @@ public static class GetJobsInboxEndpoint
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
-        var jobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
-        var inbox = await session.LoadAsync<JobInboxState>(caller.Id, ct);
+        var batch = session.CreateBatchQuery();
+        var jobsTask = JobStore.AddMine(batch, caller.Id, caller.OrgId);
+        var inboxTask = batch.Load<JobInboxState>(caller.Id);
+        await batch.Execute(ct);
+
+        var jobs = JobStore.OrderMine(await jobsTask);
+        var inbox = await inboxTask;
 
         var actionable = jobs
             .SelectMany(job => (job.RecentRuns ?? [])
@@ -107,8 +112,13 @@ public static class GetJobsInboxUnreadEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        var jobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
-        var inbox = await session.LoadAsync<JobInboxState>(caller.Id, ct);
+        var batch = session.CreateBatchQuery();
+        var jobsTask = JobStore.AddMine(batch, caller.Id, caller.OrgId);
+        var inboxTask = batch.Load<JobInboxState>(caller.Id);
+        await batch.Execute(ct);
+
+        var jobs = JobStore.OrderMine(await jobsTask);
+        var inbox = await inboxTask;
         return new JobsInboxUnreadView(JobInbox.CountUnread(jobs, inbox));
     }
 
@@ -123,8 +133,13 @@ public static class MarkJobsInboxReadEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        var jobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
-        var inbox = await session.LoadAsync<JobInboxState>(caller.Id, ct);
+        var batch = session.CreateBatchQuery();
+        var jobsTask = JobStore.AddMine(batch, caller.Id, caller.OrgId);
+        var inboxTask = batch.Load<JobInboxState>(caller.Id);
+        await batch.Execute(ct);
+
+        var jobs = JobStore.OrderMine(await jobsTask);
+        var inbox = await inboxTask;
         return (jobs, inbox);
     }
 

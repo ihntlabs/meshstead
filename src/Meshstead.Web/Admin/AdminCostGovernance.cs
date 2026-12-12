@@ -7,6 +7,7 @@ using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
+using Wolverine.Attributes;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -111,13 +112,14 @@ internal static class CostComputation
         long OutputTokens,
         long CachedInputTokens);
 
-    public static async Task<(CostGovernanceConfig? Config, Dictionary<Guid, string> People, List<CallEntry> Calls)> LoadOrgUsageAsync(
+    public static async Task<(Organization? Org, CostGovernanceConfig? Config, Dictionary<Guid, string> People, List<CallEntry> Calls)> LoadOrgUsageAsync(
         IQuerySession session,
         Guid orgId,
         DateTimeOffset since,
         CancellationToken ct)
     {
         var batch = session.CreateBatchQuery();
+        var orgTask = batch.Load<Organization>(orgId);
         var configTask = batch.Load<CostGovernanceConfig>(orgId);
         var peopleTask = batch.Query<Person>()
             .Where(p => p.OrgId == orgId)
@@ -135,7 +137,7 @@ internal static class CostComputation
 
         var people = (await peopleTask).ToDictionary(p => p.Id, p => p.DisplayName);
         var calls = (await turnCallsTask).Concat(await bgCallsTask).ToList();
-        return (await configTask, people, calls);
+        return (await orgTask, await configTask, people, calls);
     }
 
     public static AdminCostSummaryView BuildSummary(
@@ -290,7 +292,7 @@ public static class GetAdminCostSummaryEndpoint
         var windowStart = todayStart.AddDays(1 - days);
         var since = windowStart < monthStart ? windowStart : monthStart;
 
-        var (config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, caller.OrgId, since, ct);
+        var (_, config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, caller.OrgId, since, ct);
         return CostComputation.BuildSummary(days, now, config, people, calls);
     }
 }
@@ -397,9 +399,10 @@ public static class PutCostGovernanceEndpoint
 
 public static class CheckOrgSpendAlertHandler
 {
+    [Transactional]
     public static async Task<OutgoingMessages> Handle(
         CheckOrgSpendAlert cmd,
-        IDocumentSession session,
+        IQuerySession session,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -417,12 +420,8 @@ public static class CheckOrgSpendAlertHandler
 
         var now = clock.GetUtcNow();
         var monthStart = new DateTimeOffset(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
-        var org = await session.LoadAsync<Organization>(cmd.OrgId, ct);
-        if (org is null)
-            return [];
-
-        var (config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, cmd.OrgId, monthStart, ct);
-        if (config is null || !config.HasAnyCap)
+        var (org, config, people, calls) = await CostComputation.LoadOrgUsageAsync(session, cmd.OrgId, monthStart, ct);
+        if (org is null || config is null || !config.HasAnyCap)
             return [];
 
         var summary = CostComputation.BuildSummary(30, now, config, people, calls);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { BookOpen, Plus, Upload } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { listAgents } from '@/features/admin/api'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { useSession } from '@/features/auth/store'
@@ -11,9 +11,9 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
-import SkillCreateDialog from '../components/SkillCreateDialog.vue'
 import SkillDetailDialog from '../components/SkillDetailDialog.vue'
 import SkillImportDialog from '../components/SkillImportDialog.vue'
+const SkillCreateDialog = defineAsyncComponent(() => import('../components/SkillCreateDialog.vue'))
 import { listSharedSkills, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
 
 const SHARED_SCOPE = '__shared__'

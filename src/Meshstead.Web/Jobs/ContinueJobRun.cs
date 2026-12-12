@@ -67,9 +67,14 @@ public static class ContinueJobRunEndpoint
             sourceMessage = visible.FirstOrDefault();
         }
 
-        var ownedJobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
+        var batch = session.CreateBatchQuery();
+        var ownedJobsTask = JobStore.AddMine(batch, caller.Id, caller.OrgId);
+        var inboxTask = batch.Load<JobInboxState>(caller.Id);
+        await batch.Execute(ct);
+
+        var ownedJobs = JobStore.OrderMine(await ownedJobsTask);
         var activeRunIds = ownedJobs.SelectMany(j => j.RecentRuns ?? []).Select(r => r.RunId).ToHashSet();
-        var inbox = await session.LoadAsync<JobInboxState>(caller.Id, ct);
+        var inbox = await inboxTask;
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var accessibleAgents = await ThreadPosting.AccessibleRoomAgentsAsync(session, room, caller, ct);
 
