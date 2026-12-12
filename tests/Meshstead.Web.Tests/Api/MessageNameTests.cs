@@ -53,6 +53,9 @@ public class MessageNameTests
     [InlineData(typeof(ResumeSubagentRun), "meshstead.subagent.resume.v1")]
     [InlineData(typeof(RequestBoardCardDelivery), "meshstead.boards.card-delivery.v1")]
     [InlineData(typeof(CheckOrgSpendAlert), "meshstead.cost.check-alert.v1")]
+    [InlineData(typeof(SweepExpiredDevicePairingCodes), "meshstead.devices.sweep-expired-codes.v1")]
+    [InlineData(typeof(OrgPersonalDevicesDisabled), "meshstead.devices.org-disabled.v1")]
+    [InlineData(typeof(UserDeviceRevoked), "meshstead.devices.revoked.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

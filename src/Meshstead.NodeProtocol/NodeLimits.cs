@@ -1,0 +1,32 @@
+namespace Meshstead.NodeProtocol;
+
+/// <summary>Protocol constants and size/time limits shared by <c>meshstead-node</c> and <c>NodeHub</c>.</summary>
+public static class NodeLimits
+{
+    public const int ProtocolVersion = 1;
+    public const string TokenPrefix = "msn_";
+    public const string PairingCodePrefix = "MSN-";
+    public const string HubPath = "/hubs/node";
+
+    /// <summary>Maximum SignalR WebSocket frame size accepted on <c>/hubs/node</c> (512 KB).</summary>
+    public const int MaxHubFrameBytes = 512 * 1024;
+
+    /// <summary>Maximum UTF-8 bytes returned from a local file read or output payload (256 KB).</summary>
+    public const int MaxFileReadBytes = 256 * 1024;
+
+    /// <summary>Maximum UTF-8 bytes accepted for a local file write or edit payload (256 KB).</summary>
+    public const int MaxFileWriteBytes = 256 * 1024;
+
+    public const int MaxListEntries = 500;
+    public const int DefaultLinesPerPage = 400;
+    public const int MaxLinesPerPage = 2_000;
+
+    /// <summary>Default local approval timeout (120 seconds, matching MCP elicitation).</summary>
+    public const int DefaultApprovalTimeoutSeconds = 120;
+
+    /// <summary>Reconnect grace window held before hiding <c>device_*</c> tools from prompt cache (60 seconds).</summary>
+    public const int ReconnectGraceSeconds = 60;
+
+    public const int KeepAliveSeconds = 15;
+    public const int MaxDeviceNameLength = 80;
+}

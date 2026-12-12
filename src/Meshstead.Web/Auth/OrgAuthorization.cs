@@ -10,6 +10,7 @@ public static class Policies
 {
     public const string Admin = "admin";
     public const string ApiChat = "api-chat";
+    public const string NodeDevice = "node-device";
 }
 
 /// <summary>The caller must be a person in the org; with <see cref="Role"/> set, they must also hold that role.</summary>
@@ -59,7 +60,13 @@ public static class AuthorizationSetup
                 .AddRequirements(new OrgPersonRequirement(Role: OrgRole.Admin, ApiKeyScope: ApiKeyScopes.Admin)))
             .AddPolicy(Policies.ApiChat, p => p
                 .RequireAuthenticatedUser()
-                .AddRequirements(new OrgPersonRequirement(Role: null, ApiKeyScope: ApiKeyScopes.Chat)));
+                .AddRequirements(new OrgPersonRequirement(Role: null, ApiKeyScope: ApiKeyScopes.Chat)))
+            .AddPolicy(Policies.NodeDevice, p => p
+                .AddAuthenticationSchemes(NodeTokenAuthenticationHandler.SchemeName)
+                .RequireAuthenticatedUser()
+                .RequireClaim(NodeTokenAuthenticationHandler.NodeDeviceIdClaim)
+                .RequireClaim(NodeTokenAuthenticationHandler.NodePersonIdClaim)
+                .RequireClaim(NodeTokenAuthenticationHandler.NodeOrgIdClaim));
         return services;
     }
 }

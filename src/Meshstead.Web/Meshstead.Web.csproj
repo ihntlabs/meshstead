@@ -8,6 +8,7 @@
     <ProjectReference Include="..\Meshstead.Channels.Slack\Meshstead.Channels.Slack.csproj" />
     <ProjectReference Include="..\Meshstead.Channels.Telegram\Meshstead.Channels.Telegram.csproj" />
     <ProjectReference Include="..\Meshstead.Identity\Meshstead.Identity.csproj" />
+    <ProjectReference Include="..\Meshstead.NodeProtocol\Meshstead.NodeProtocol.csproj" />
     <ProjectReference Include="..\Meshstead.Plugins.GitHub\Meshstead.Plugins.GitHub.csproj" />
     <ProjectReference Include="..\Meshstead.Plugins.HomeAssistant\Meshstead.Plugins.HomeAssistant.csproj" />
     <ProjectReference Include="..\Meshstead.Tools\Meshstead.Tools.csproj" />

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Meshstead.Devices;
 
 namespace Meshstead.Subagents;
 
@@ -114,6 +115,7 @@ public static class SubagentDelegationPolicy
             if (!targetSet.Contains(tool)) continue;
             if (requestedSet is not null && !requestedSet.Contains(tool)) continue;
             if (nextDepth >= maxDepth && string.Equals(tool, DelegateTaskToolName, StringComparison.Ordinal)) continue;
+            if (NodeAccess.IsDeviceToolName(tool)) continue;
             if (isToolAllowed is not null && !isToolAllowed(tool)) continue;
             result.Add(tool);
         }

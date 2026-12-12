@@ -1,0 +1,323 @@
+using System.Text;
+using Meshstead.Devices;
+using Meshstead.Node;
+using Meshstead.NodeProtocol;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Secrets;
+using Meshstead.Subagents;
+
+namespace Meshstead.Core.Tests.Devices;
+
+public sealed class NodePolicyAndProtocolTests : IDisposable
+{
+    private readonly string _tempRoot;
+    private readonly string _fakeHome;
+    private readonly string _projectDir;
+    private readonly string _configDir;
+
+    public NodePolicyAndProtocolTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), "meshstead-node-tests-" + Guid.NewGuid().ToString("N")[..8]);
+        _fakeHome = Path.Combine(_tempRoot, "home");
+        _projectDir = Path.Combine(_fakeHome, "src", "my-app");
+        _configDir = Path.Combine(_fakeHome, ".config", "meshstead-node");
+        Directory.CreateDirectory(_projectDir);
+        Directory.CreateDirectory(_configDir);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(_configDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
+    }
+
+    [Fact]
+    public void policy_rejects_filesystem_root_home_and_home_ancestors_as_allowed_roots()
+    {
+        NodePolicy.TryValidateAllowedRoot("/", _fakeHome, out _, out _).ShouldBeFalse();
+        NodePolicy.TryValidateAllowedRoot("~", _fakeHome, out _, out _).ShouldBeFalse();
+        NodePolicy.TryValidateAllowedRoot(_fakeHome, _fakeHome, out _, out _).ShouldBeFalse();
+        NodePolicy.TryValidateAllowedRoot(_tempRoot, _fakeHome, out _, out _).ShouldBeFalse();
+
+        NodePolicy.TryValidateAllowedRoot(_projectDir, _fakeHome, out var canonical, out _).ShouldBeTrue();
+        canonical.ShouldBe(NodePolicy.CanonicalizePath(_projectDir, _fakeHome));
+    }
+
+    [Theory]
+    [InlineData(".ssh/id_ed25519")]
+    [InlineData(".gnupg/secring.gpg")]
+    [InlineData(".aws/credentials")]
+    [InlineData(".kube/config")]
+    [InlineData(".docker/config.json")]
+    [InlineData(".config/gh/hosts.yml")]
+    [InlineData(".config/gcloud/credentials.db")]
+    [InlineData(".azure/accessTokens.json")]
+    [InlineData(".config/meshstead-node/credentials.json")]
+    [InlineData(".config/meshstead-node/policy.json")]
+    [InlineData("src/my-app/.env")]
+    [InlineData("src/my-app/.env.local")]
+    [InlineData("src/my-app/.envrc")]
+    [InlineData("src/my-app/.netrc")]
+    [InlineData("src/my-app/.npmrc")]
+    [InlineData("src/my-app/.pypirc")]
+    public void policy_hard_blocks_credentials_and_env_files_even_with_allow_in_roots(string relPath)
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        var target = Path.Combine(_fakeHome, relPath);
+        policy.EvaluateFile(target, NodeFileOp.Read).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateFile(target, NodeFileOp.Write).Decision.ShouldBe(PolicyDecision.Deny);
+    }
+
+    [Theory]
+    [InlineData("src/my-app/.git/hooks/pre-commit")]
+    [InlineData("src/my-app/.git/config")]
+    [InlineData("src/my-app/.vscode/tasks.json")]
+    [InlineData(".bashrc")]
+    [InlineData(".zshrc")]
+    [InlineData(".config/systemd/user/evil.service")]
+    [InlineData("Library/LaunchAgents/com.evil.plist")]
+    public void policy_blocks_writes_to_hooks_and_persistence_paths_even_in_allowed_roots(string relPath)
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        var target = Path.Combine(_fakeHome, relPath);
+        policy.EvaluateFile(target, NodeFileOp.Write).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateFile(target, NodeFileOp.Read).Decision.ShouldBe(PolicyDecision.Ask);
+    }
+
+    [Fact]
+    public void policy_blocks_symlink_escape_and_safe_file_opener_refuses_symlinks_with_o_nofollow()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var sshDir = Path.Combine(_fakeHome, ".ssh");
+        Directory.CreateDirectory(sshDir);
+        var sshKey = Path.Combine(sshDir, "id_ed25519");
+        File.WriteAllText(sshKey, "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----");
+
+        var escapeLink = Path.Combine(_projectDir, "totally-innocent.txt");
+        File.CreateSymbolicLink(escapeLink, sshKey);
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        // Symlink inside AllowInRoots pointing into ~/.ssh is canonicalized and hard-denied.
+        policy.EvaluateFile(escapeLink, NodeFileOp.Read).Decision.ShouldBe(PolicyDecision.Deny);
+
+        // Even a symlink pointing to an allowed file inside the root is refused by O_NOFOLLOW at open time.
+        var normalFile = Path.Combine(_projectDir, "readme.txt");
+        File.WriteAllText(normalFile, "hello");
+        var localLink = Path.Combine(_projectDir, "readme-link.txt");
+        File.CreateSymbolicLink(localLink, normalFile);
+
+        Should.Throw<UnauthorizedAccessException>(() => SafeFileOpener.OpenReadNoFollow(localLink));
+        Should.Throw<UnauthorizedAccessException>(() => SafeFileOpener.OpenWriteNoFollow(localLink));
+
+        // Regular file opens cleanly.
+        using var fs = SafeFileOpener.OpenReadNoFollow(normalFile);
+        fs.Length.ShouldBe(5);
+    }
+
+    [Fact]
+    public void config_permissions_fail_closed_when_group_or_world_readable()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var policyPath = Path.Combine(_configDir, "policy.json");
+        File.WriteAllText(policyPath, """{"files":"AllowInRoots"}""");
+        File.SetUnixFileMode(policyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.OtherRead);
+
+        NodePolicy.CheckConfigPermissions(policyPath, _configDir).ShouldNotBeNull();
+
+        var storage = new NodeStorage(_configDir, _fakeHome);
+        var loaded = storage.LoadImmutablePolicy(out var warning);
+        warning.ShouldNotBeNull();
+        loaded.FilesPosture.ShouldBe(NodeFilesPosture.Off);
+        loaded.ShellPosture.ShouldBe(NodeShellPosture.Off);
+
+        File.SetUnixFileMode(policyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        NodePolicy.CheckConfigPermissions(policyPath, _configDir).ShouldBeNull();
+    }
+
+    [Fact]
+    public void signalr_framing_splits_record_separated_frames_and_round_trips_messages()
+    {
+        var hello = new NodeHello(1, "0.1.0", "Linux", "Arm64", "devbox", new NodePosture(NodeFilesPosture.Ask, NodeShellPosture.Off, 1), NodeToolNames.Phase1All);
+        var f1 = SignalRFraming.EncodeHello(hello);
+        var f2 = SignalRFraming.EncodeToolStatus(new NodeToolStatusUpdate("t1:c1", "awaiting_approval", "Read file", "abc12345"));
+        var f3 = SignalRFraming.EncodeToolResult(new NodeToolResponse("t1:c1", true, "ok"));
+
+        var combined = new byte[f1.Length + f2.Length + f3.Length - 2];
+        Buffer.BlockCopy(f1, 0, combined, 0, f1.Length);
+        Buffer.BlockCopy(f2, 0, combined, f1.Length, f2.Length);
+        Buffer.BlockCopy(f3, 0, combined, f1.Length + f2.Length, f3.Length - 2);
+
+        var frames = SignalRFraming.SplitFrames(combined, out var remainder);
+        frames.Count.ShouldBe(2);
+        remainder.Length.ShouldBe(f3.Length - 2);
+
+        var env1 = SignalRFraming.ParseEnvelope(frames[0]);
+        env1.ShouldNotBeNull();
+        env1.Target.ShouldBe(NodeHubMethods.Hello);
+        SignalRFraming.TryReadFirstArg(env1, NodeProtocolJsonContext.Default.NodeHello, out var parsedHello).ShouldBeTrue();
+        parsedHello!.Hostname.ShouldBe("devbox");
+    }
+
+    [Fact]
+    public void secret_scrubber_and_core_key_shapes_redact_msn_tokens()
+    {
+        var (rawToken, _, hash) = NodeCrypto.GenerateDeviceToken();
+        NodeCrypto.LooksLikeNodeToken(rawToken).ShouldBeTrue();
+        NodeCrypto.Verify(rawToken, hash).ShouldBeTrue();
+        NodeCrypto.Verify(rawToken + "x", hash).ShouldBeFalse();
+
+        var sample = $"leaked token: {rawToken} end";
+        NodeSecretScrubber.Scrub(sample).ShouldNotContain(rawToken);
+        NodeSecretScrubber.Scrub(sample).ShouldContain(NodeSecretScrubber.Removed);
+
+        KeyShapes.LooksLikeAKey(sample).ShouldBeTrue();
+        var masked = KeyShapes.Mask(sample, out var count);
+        count.ShouldBeGreaterThan(0);
+        masked.ShouldNotContain(rawToken);
+        masked.ShouldContain(SecretForms.Removed);
+    }
+
+    [Fact]
+    public void wall1_node_access_blocks_shared_rooms_unattended_turns_subagents_and_org_killswitch()
+    {
+        var orgId = Guid.NewGuid();
+        var speakerId = Guid.NewGuid();
+        var otherId = Guid.NewGuid();
+        var roomId = Guid.NewGuid();
+
+        var org = new Organization { Id = orgId, Name = "Org", AllowPersonalDevices = true };
+        var speaker = new Person { Id = speakerId, OrgId = orgId, DisplayName = "Alex", Role = OrgRole.Member };
+        var privateRoom = new Room { Id = roomId, OrgId = orgId, Kind = RoomKind.Private, People = [speakerId] };
+        var sharedRoom = new Room { Id = roomId, OrgId = orgId, Kind = RoomKind.Shared, People = [speakerId, otherId] };
+        var device = new UserDevice { Id = Guid.NewGuid(), OrgId = orgId, PersonId = speakerId, Name = "Laptop" };
+
+        var ctx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(roomId),
+            new ThreadId(Guid.NewGuid()),
+            new PersonId(speakerId),
+            new HashSet<PersonId> { new(speakerId) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(speakerId))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        // Happy path: direct 1-on-1 private turn by active speaker.
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, speaker, org, device: device).ShouldBeTrue();
+
+        // Shared room blocked.
+        NodeAccess.IsEligibleTurn(ctx, sharedRoom, speaker, org, device: device).ShouldBeFalse();
+
+        // Multi-person audience blocked.
+        var multiAudience = ctx with { Audience = new HashSet<PersonId> { new(speakerId), new(otherId) } };
+        NodeAccess.IsEligibleTurn(multiAudience, privateRoom, speaker, org, device: device).ShouldBeFalse();
+
+        // Interactive subagent loophole blocked even when InitiatedBy still holds only [Person(speaker)].
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, speaker, org, parentSubagentRunId: Guid.NewGuid(), delegationDepth: 1, device: device).ShouldBeFalse();
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, speaker, org, parentSubagentRunId: null, delegationDepth: 1, device: device).ShouldBeFalse();
+
+        // Unattended initiators blocked (Job, BoardCard, Agent, Process).
+        var jobCtx = ctx with { InitiatedBy = [Initiators.Job(Guid.NewGuid())] };
+        NodeAccess.IsEligibleTurn(jobCtx, privateRoom, speaker, org, device: device).ShouldBeFalse();
+
+        // Disabled speaker blocked.
+        var disabledSpeaker = new Person { Id = speakerId, OrgId = orgId, Role = OrgRole.Member, DisabledAt = DateTimeOffset.UtcNow };
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, disabledSpeaker, org, device: device).ShouldBeFalse();
+
+        // Revoked device blocked.
+        var revokedDevice = new UserDevice { Id = device.Id, OrgId = orgId, PersonId = speakerId, RevokedAt = DateTimeOffset.UtcNow };
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, speaker, org, device: revokedDevice).ShouldBeFalse();
+
+        // Org kill-switch blocked.
+        var disabledOrg = new Organization { Id = orgId, AllowPersonalDevices = false };
+        NodeAccess.IsEligibleTurn(ctx, privateRoom, speaker, disabledOrg, device: device).ShouldBeFalse();
+
+        // SubagentDelegationPolicy strips all device_* tools unconditionally.
+        var intersected = SubagentDelegationPolicy.IntersectTools(
+            ["read_file", "device_status", "device_read_file", "device_write_file"],
+            ["read_file", "device_status", "device_read_file", "device_write_file"],
+            requestedTools: null,
+            nextDepth: 1,
+            maxDepth: 2);
+        intersected.ShouldBe(["read_file"]);
+    }
+
+    [Fact]
+    public async Task file_tool_executor_handles_list_read_edit_write_and_local_ask_approval()
+    {
+        var sampleFile = Path.Combine(_projectDir, "notes.txt");
+        File.WriteAllText(sampleFile, "line 1\nline 2\nline 3\n");
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        var queue = new LocalApprovalQueue();
+        var executor = new NodeFileToolExecutor(policy, queue, "Dev Laptop");
+
+        var statusRes = await executor.ExecuteAsync(new NodeToolRequest("k0", NodeToolNames.Status, "{}", "jules", 30), null, CancellationToken.None);
+        statusRes.Ok.ShouldBeTrue();
+        statusRes.Content.ShouldContain("Dev Laptop");
+        statusRes.Content.ShouldContain("AllowInRoots");
+
+        var listRes = await executor.ExecuteAsync(new NodeToolRequest("k1", NodeToolNames.ListFiles, "{}", "jules", 30), null, CancellationToken.None);
+        listRes.Ok.ShouldBeTrue();
+        listRes.Content.ShouldContain("notes.txt");
+
+        var readRes = await executor.ExecuteAsync(new NodeToolRequest("k2", NodeToolNames.ReadFile, $$"""{"path":"{{sampleFile.Replace("\\", "\\\\")}}","start_line":2,"max_lines":1}""", "jules", 30), null, CancellationToken.None);
+        readRes.Ok.ShouldBeTrue();
+        readRes.Content.ShouldContain("line 2");
+        readRes.Truncated.ShouldBeTrue();
+
+        var editRes = await executor.ExecuteAsync(new NodeToolRequest("k3", NodeToolNames.EditFile, $$"""{"path":"{{sampleFile.Replace("\\", "\\\\")}}","old_text":"line 2","new_text":"line TWO"}""", "jules", 30), null, CancellationToken.None);
+        editRes.Ok.ShouldBeTrue();
+        File.ReadAllText(sampleFile).ShouldContain("line TWO");
+
+        var newFile = Path.Combine(_projectDir, "sub", "hello.txt");
+        var writeRes = await executor.ExecuteAsync(new NodeToolRequest("k4", NodeToolNames.WriteFile, $$"""{"path":"{{newFile.Replace("\\", "\\\\")}}","content":"hi there","create_directories":true}""", "jules", 30), null, CancellationToken.None);
+        writeRes.Ok.ShouldBeTrue();
+        File.ReadAllText(newFile).ShouldBe("hi there");
+
+        // Local Ask flow outside allowed root triggers awaiting_approval and respects AllowOnce decision.
+        var outsideFile = Path.Combine(_fakeHome, "outside.txt");
+        File.WriteAllText(outsideFile, "outside content");
+        var statuses = new List<string>();
+        var readOutsideTask = executor.ExecuteAsync(
+            new NodeToolRequest("k5", NodeToolNames.ReadFile, $$"""{"path":"{{outsideFile.Replace("\\", "\\\\")}}"}""", "jules", 30),
+            update =>
+            {
+                statuses.Add(update.State);
+                if (update.State == "awaiting_approval" && update.ApprovalId is not null)
+                    queue.TryResolve(update.ApprovalId, NodeApprovalDecision.AllowOnce);
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        var outsideRes = await readOutsideTask;
+        outsideRes.Ok.ShouldBeTrue();
+        outsideRes.Content.ShouldContain("outside content");
+        statuses.ShouldContain("awaiting_approval");
+        statuses.ShouldContain("running");
+    }
+}

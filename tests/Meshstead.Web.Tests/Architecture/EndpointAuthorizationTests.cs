@@ -30,6 +30,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         AdminPolicy,
         /// <summary><c>[Authorize(Policy = Policies.ApiChat)]</c>: an active org person, including personal API keys with <c>chat</c> scope.</summary>
         ApiChatPolicy,
+        /// <summary><c>[Authorize(AuthenticationSchemes = "NodeDevice", Policy = Policies.NodeDevice)]</c>: standalone companion node bearer token only.</summary>
+        NodeDevicePolicy,
         /// <summary>The fallback policy: any person in the org. The endpoint answers only for what the caller is in.</summary>
         Member,
         /// <summary>
@@ -472,6 +474,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
         ["* /hubs/chat"] = Audience.Member,
         ["* /hubs/chat/negotiate"] = Audience.Member,
+        // NodeHub uses standalone NodeDevice auth scheme + policy; cookies, members, admins, and msk_ keys are all refused.
+        ["* /hubs/node"] = Audience.NodeDevicePolicy,
+        ["* /hubs/node/negotiate"] = Audience.NodeDevicePolicy,
+
+        // Phase 1 meshstead-node pairing, device management, and admin kill-switch.
+        ["POST /api/me/devices/pair-codes"] = Audience.Member,
+        ["POST /api/node/pair/exchange"] = Audience.Anonymous,
+        ["GET /api/me/devices"] = Audience.Member,
+        ["PATCH /api/me/devices/{deviceId:guid}"] = Audience.InlineGate,
+        ["DELETE /api/me/devices/{deviceId:guid}"] = Audience.InlineGate,
+        ["PUT /api/admin/personal-devices"] = Audience.AdminPolicy,
 
         ["GET /api/admin/onboarding"] = Audience.AdminPolicy,
         ["POST /api/admin/onboarding/dismiss"] = Audience.AdminPolicy,
@@ -523,6 +536,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         var authorize = e.Metadata.GetOrderedMetadata<IAuthorizeData>();
         if (authorize.Any(a => a.Policy == Policies.Admin)) return Audience.AdminPolicy;
         if (authorize.Any(a => a.Policy == Policies.ApiChat)) return Audience.ApiChatPolicy;
+        if (authorize.Any(a => a.Policy == Policies.NodeDevice && a.AuthenticationSchemes == NodeTokenAuthenticationHandler.SchemeName)) return Audience.NodeDevicePolicy;
         if (authorize.Any(a => a.Policy is not null || a.Roles is not null || a.AuthenticationSchemes is not null)) return null;
         return Audience.Member;
     }
@@ -624,8 +638,18 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
             }
 
             await Expect("anonymous", null, 401);
-            await Expect("a stranger", stranger, 403);
-            if (audience == Audience.AdminPolicy) await Expect("a member", member, 403);
+            if (audience == Audience.NodeDevicePolicy)
+            {
+                // Standalone NodeDevice scheme ignores browser/TestAuth/cookie identities and msk_ keys -> 401.
+                await Expect("a stranger", stranger, 401);
+                await Expect("a member", member, 401);
+                await Expect("an admin", admin, 401);
+            }
+            else
+            {
+                await Expect("a stranger", stranger, 403);
+                if (audience == Audience.AdminPolicy) await Expect("a member", member, 403);
+            }
         }
 
         sent.ShouldBeGreaterThan(100, "control: the probe sent its requests");

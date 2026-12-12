@@ -1,0 +1,47 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Meshstead.NodeProtocol;
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = false)]
+[JsonSerializable(typeof(NodePosture))]
+[JsonSerializable(typeof(NodeHello))]
+[JsonSerializable(typeof(NodeToolRequest))]
+[JsonSerializable(typeof(NodeToolStatusUpdate))]
+[JsonSerializable(typeof(NodeToolResponse))]
+[JsonSerializable(typeof(NodeCancelRequest))]
+[JsonSerializable(typeof(NodePairExchangeRequest))]
+[JsonSerializable(typeof(NodePairExchangeResponse))]
+[JsonSerializable(typeof(NodePolicyConfig))]
+[JsonSerializable(typeof(NodeApprovalPrompt))]
+[JsonSerializable(typeof(NodeDaemonStatus))]
+[JsonSerializable(typeof(NodeControlCommand))]
+[JsonSerializable(typeof(NodeControlReply))]
+[JsonSerializable(typeof(DeviceListFilesArgs))]
+[JsonSerializable(typeof(DeviceReadFileArgs))]
+[JsonSerializable(typeof(DeviceEditFileArgs))]
+[JsonSerializable(typeof(DeviceWriteFileArgs))]
+[JsonSerializable(typeof(SignalRHandshakeRequest))]
+[JsonSerializable(typeof(SignalRHandshakeResponse))]
+[JsonSerializable(typeof(SignalRMessageEnvelope))]
+[JsonSerializable(typeof(SignalRHelloInvocation))]
+[JsonSerializable(typeof(SignalRToolStatusInvocation))]
+[JsonSerializable(typeof(SignalRToolResultInvocation))]
+[JsonSerializable(typeof(SignalRPingFrame))]
+public sealed partial class NodeProtocolJsonContext : JsonSerializerContext
+{
+    private static readonly JsonSerializerOptions IndentedOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = true,
+        TypeInfoResolver = Default,
+    };
+
+    public static NodeProtocolJsonContext Indented { get; } = new(IndentedOptions);
+}

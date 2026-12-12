@@ -16,7 +16,20 @@ RUN mkdir -p src/Meshstead.Web && cd web && pnpm build
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props Meshstead.slnx ./
-COPY src/ src/
+COPY src/Meshstead.Abstractions/ src/Meshstead.Abstractions/
+COPY src/Meshstead.Agent/ src/Meshstead.Agent/
+COPY src/Meshstead.Channels.Discord/ src/Meshstead.Channels.Discord/
+COPY src/Meshstead.Channels.Slack/ src/Meshstead.Channels.Slack/
+COPY src/Meshstead.Channels.Telegram/ src/Meshstead.Channels.Telegram/
+COPY src/Meshstead.Core/ src/Meshstead.Core/
+COPY src/Meshstead.Identity/ src/Meshstead.Identity/
+COPY src/Meshstead.Messages/ src/Meshstead.Messages/
+COPY src/Meshstead.NodeProtocol/ src/Meshstead.NodeProtocol/
+COPY src/Meshstead.Plugins.GitHub/ src/Meshstead.Plugins.GitHub/
+COPY src/Meshstead.Plugins.HomeAssistant/ src/Meshstead.Plugins.HomeAssistant/
+COPY src/Meshstead.SandboxProtocol/ src/Meshstead.SandboxProtocol/
+COPY src/Meshstead.Tools/ src/Meshstead.Tools/
+COPY src/Meshstead.Web/ src/Meshstead.Web/
 COPY templates/ templates/
 # Pre-generate Wolverine's handler and endpoint code so production runs in Static mode, without Roslyn.
 RUN cd src/Meshstead.Web && dotnet run -- codegen write

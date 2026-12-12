@@ -97,6 +97,7 @@ describe('the settings space', () => {
     const hrefs = wrapper.get('nav[aria-label="Settings"]').findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toEqual([
       '/settings/account',
+      '/settings/devices',
       '/settings/jobs',
       '/settings/memory',
       '/settings/integrations',
@@ -127,6 +128,7 @@ describe('the settings space', () => {
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
       '/settings/account',
+      '/settings/devices',
       '/settings/jobs',
       '/settings/memory',
       '/settings/integrations',
@@ -137,6 +139,7 @@ describe('the settings space', () => {
     ])
     expect(links.map((a) => a.text())).toEqual([
       'Account & Channels',
+      'Devices',
       'Jobs',
       'Knowledge, Memory & Skills',
       'Integrations & Credentials',

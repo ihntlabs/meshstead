@@ -1,0 +1,66 @@
+using Marten;
+using Meshstead.Devices;
+using Meshstead.Orgs;
+using Wolverine.Http;
+
+namespace Meshstead.Web.Devices;
+
+public sealed record UserDeviceView(
+    Guid Id,
+    string Name,
+    string Slug,
+    string TokenPrefix,
+    string? Os,
+    string? Arch,
+    string? ClientVersion,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastSeenAt,
+    bool Online,
+    bool InGraceWindow,
+    string FilesPosture,
+    string ShellPosture,
+    int AllowedRootCount,
+    DateTimeOffset? ConnectedAt);
+
+public sealed record MyDevicesResponse(
+    bool AllowPersonalDevices,
+    IReadOnlyList<UserDeviceView> Devices);
+
+public static class ListMyDevicesEndpoint
+{
+    [WolverineGet("/api/me/devices")]
+    public static async Task<MyDevicesResponse> Get(
+        [NotBody] Person caller,
+        IQuerySession session,
+        UserDeviceStore devices,
+        NodeConnectionRegistry registry,
+        CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        var allowPersonalDevices = org?.AllowPersonalDevices ?? true;
+        var list = await devices.ListActiveForPersonAsync(caller.OrgId, caller.Id, ct);
+
+        var rows = list.Select(d =>
+        {
+            var live = registry.GetLiveOverlay(d.Id);
+            return new UserDeviceView(
+                d.Id,
+                d.Name,
+                NodeCrypto.ToSlug(d.Name, d.Id),
+                d.TokenPrefix,
+                live?.Os ?? d.Os,
+                live?.Arch ?? d.Arch,
+                live?.ClientVersion ?? d.ClientVersion,
+                d.CreatedAt,
+                d.LastSeenAt,
+                live?.Online ?? false,
+                live?.InGraceWindow ?? false,
+                (live?.FilesPosture ?? NodeBridgeFilesPosture.Off).ToString(),
+                (live?.ShellPosture ?? NodeBridgeShellPosture.Off).ToString(),
+                live?.AllowedRootCount ?? 0,
+                live?.ConnectedAt);
+        }).ToList();
+
+        return new MyDevicesResponse(allowPersonalDevices, rows);
+    }
+}

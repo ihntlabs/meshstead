@@ -139,6 +139,7 @@ public static class NotifySecurityEventHandler
         SecurityAlertKind.PasskeyRemoved => ($"[{orgName}] Passkey removed", "A passkey was removed from your account."),
         SecurityAlertKind.EmailChanged => ($"[{orgName}] Account email updated", "The email address on your account was changed."),
         SecurityAlertKind.RecoveryCompleted => ($"[{orgName}] Account recovery completed", "Your account recovery sign-in was completed."),
+        SecurityAlertKind.DevicePaired => ($"[{orgName}] New personal device paired", "A new meshstead-node companion device was paired to your account. If you did not pair this device, revoke it immediately in Settings → Devices."),
         _ => ($"[{orgName}] Account security update", "A security change occurred on your account."),
     };
 }

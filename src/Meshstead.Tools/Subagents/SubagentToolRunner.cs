@@ -3,6 +3,7 @@ using System.Text.Json;
 using JasperFx;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
@@ -30,6 +31,14 @@ public sealed class SubagentToolRunner(
     {
         var roomScope = Scope.Room(request.Context.Room).ToString();
         var name = request.Call.Tool;
+        if (NodeAccess.IsDeviceToolName(name))
+        {
+            return new SubagentToolExecutionResult(
+                ToolOutcome.Refused,
+                NodeAccess.PrivateRoomOnlyRefusal,
+                roomScope,
+                false);
+        }
         var allowedSet = request.AllowedTools.ToHashSet(StringComparer.Ordinal);
         allowedSet.Add(ArtifactReadTool.Name);
 

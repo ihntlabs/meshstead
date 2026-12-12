@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\src\Meshstead.Channels.Telegram\Meshstead.Channels.Telegram.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Agent\Meshstead.Agent.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Tools\Meshstead.Tools.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.NodeProtocol\Meshstead.NodeProtocol.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Node\Meshstead.Node.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />

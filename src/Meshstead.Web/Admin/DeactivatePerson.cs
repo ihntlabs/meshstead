@@ -2,11 +2,13 @@ using Marten;
 using Meshstead.ApiKeys;
 using Meshstead.Auth;
 using Meshstead.Channels;
+using Meshstead.Devices;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Devices;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -20,7 +22,8 @@ namespace Meshstead.Web.Admin;
 public sealed record DeactivatePersonContext(
     IReadOnlyList<Person> ActivePeople,
     IReadOnlyList<PersonalApiKey> ActiveKeys,
-    IReadOnlyList<Room> SharedRooms);
+    IReadOnlyList<Room> SharedRooms,
+    IReadOnlyList<UserDevice> ActiveDevices);
 
 public static class DeactivatePersonEndpoint
 {
@@ -31,6 +34,7 @@ public static class DeactivatePersonEndpoint
         Guid personId,
         [NotBody] Person caller,
         IQuerySession session,
+        UserDeviceStore devices,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -48,6 +52,7 @@ public static class DeactivatePersonEndpoint
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.People.Contains(target.Id))
             .ToList();
         await batch.Execute(ct);
+        var activeDevices = await devices.ListActiveForDeactivationAsync(caller.OrgId, target.Id, ct);
 
         return (
             WolverineContinue.NoProblems,
@@ -55,7 +60,8 @@ public static class DeactivatePersonEndpoint
             new DeactivatePersonContext(
                 [.. await activePeopleRead],
                 [.. await activeKeysRead],
-                [.. await sharedRoomsRead]));
+                [.. await sharedRoomsRead],
+                activeDevices));
     }
 
     public static ProblemDetails Validate(
@@ -82,6 +88,7 @@ public static class DeactivatePersonEndpoint
         [NotBody] DeactivatePersonContext ctx,
         HttpContext httpContext,
         ConnectionRegistry connections,
+        NodeConnectionRegistry nodeConnections,
         UserManager<MeshsteadUser> users,
         TimeProvider clock)
     {
@@ -98,12 +105,18 @@ public static class DeactivatePersonEndpoint
         [
             MartenOps.Store(person),
             MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
+            MartenOps.DeleteWhere<DevicePairingCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
         ];
         foreach (var key in ctx.ActiveKeys)
         {
             key.RevokedAt = now;
             ops.Add(MartenOps.Store(key));
+        }
+        foreach (var device in ctx.ActiveDevices)
+        {
+            device.RevokedAt = now;
+            ops.Add(MartenOps.Store(device));
         }
 
         var cascade = new OutgoingMessages();
@@ -145,6 +158,12 @@ public static class DeactivatePersonEndpoint
         }
 
         SignIns.CloseChatsOnceSent(httpContext, connections, person.Id);
+        var deactivatedPersonId = person.Id;
+        httpContext.Response.OnCompleted(() =>
+        {
+            nodeConnections.AbortPerson(deactivatedPersonId);
+            return Task.CompletedTask;
+        });
 
         return (ops, cascade);
     }

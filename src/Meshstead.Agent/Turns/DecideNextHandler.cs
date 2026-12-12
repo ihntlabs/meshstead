@@ -5,6 +5,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
+using Meshstead.Devices;
 using Meshstead.ImageGen;
 using Meshstead.MailCalendar;
 using Meshstead.Mcp;
@@ -106,7 +107,8 @@ public static class DecideNextHandler
         INetworkDestinationReader? networkDestinationReader = null,
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
-        TurnDrainCoordinator? drain = null)
+        TurnDrainCoordinator? drain = null,
+        INodeBridge? nodeBridge = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -119,7 +121,7 @@ public static class DecideNextHandler
         {
             await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
                 bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
-                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts);
+                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge);
             return [];
         }
     }
@@ -155,7 +157,8 @@ public static class DecideNextHandler
         IMailCalCapabilityProbe? mailCalProbe = null,
         INetworkDestinationReader? networkDestinationReader = null,
         PromptCacheSettings? cacheSettings = null,
-        IToolOutputArchiver? artifacts = null)
+        IToolOutputArchiver? artifacts = null,
+        INodeBridge? nodeBridge = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -258,6 +261,24 @@ public static class DecideNextHandler
                     : t.Group == ToolGroups.Mail ? mailCal.HasMail
                     : t.Group == ToolGroups.Calendar ? mailCal.HasCalendar
                     : true)
+                .ToList();
+        }
+        // Layer 1 Wall-1 gate for meshstead-node device_* tools: dormant/hidden unless this is the speaker's
+        // direct private 1-on-1 turn AND they have an online (or <60s grace) paired device whose posture is not Off.
+        if (baseTools.Any(t => t.Group == ToolGroups.Device || NodeAccess.IsDeviceToolName(t.Name)))
+        {
+            var nodeEligible = nodeBridge is not null
+                && NodeAccess.IsEligibleTurn(ctx, loaded.Room, loaded.Speaker, orgDoc);
+            var availableDevices = nodeEligible
+                ? nodeBridge!.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value)
+                : [];
+            var hasActiveFilesDevice = availableDevices.Any(d => d.FilesPosture != NodeBridgeFilesPosture.Off);
+            var hasActiveAnyDevice = availableDevices.Any(d =>
+                d.FilesPosture != NodeBridgeFilesPosture.Off || d.ShellPosture != NodeBridgeShellPosture.Off);
+            baseTools = baseTools
+                .Where(t => t.Group != ToolGroups.Device && !NodeAccess.IsDeviceToolName(t.Name)
+                    ? true
+                    : t.Name == "device_status" ? hasActiveAnyDevice : hasActiveFilesDevice)
                 .ToList();
         }
         var agentTools = baseTools.Concat(mcpTicked).ToList();
