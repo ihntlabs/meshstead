@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Plus } from '@lucide/vue'
+import { Plus, Radar } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -16,11 +16,13 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import {
   cancelChatGptSignIn,
   deleteProvider,
+  discoverLocalProviders,
   listProviderSettings,
   pollChatGptSignIn,
   saveProvider,
   startChatGptSignIn,
   testAdminProvider,
+  type DiscoveredLocalRuntime,
   type ProviderSetting,
   type TestProviderResult,
 } from '../api'
@@ -199,8 +201,9 @@ watch(
 const testMutation = useMutation({
   mutationFn: () => {
     const kind = isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible')
+    const canReuseStoredKey = !isNew.value && Boolean(selectedProvider.value?.keySet)
     return testAdminProvider({
-      name: isNew.value ? null : form.value.name.trim(),
+      name: canReuseStoredKey ? form.value.name.trim() : null,
       kind,
       baseUrl: form.value.baseUrl.trim() || null,
       apiKey: form.value.key || null,
@@ -262,6 +265,73 @@ function submit() {
   save.mutate({ name, kind, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
 
+const discoveredRuntimes = shallowRef<DiscoveredLocalRuntime[] | null>(null)
+const customLocalUrl = ref('')
+const discoveryError = ref<string | null>(null)
+
+const discoverMutation = useMutation({
+  mutationFn: (customUrl?: string | null) => discoverLocalProviders(customUrl),
+  onMutate: () => {
+    discoveryError.value = null
+  },
+  onSuccess: (res) => {
+    discoveredRuntimes.value = res.runtimes
+  },
+  onError: (e) => {
+    discoveryError.value = e instanceof ApiError ? e.message : 'Could not probe local providers.'
+  },
+})
+
+function uniqueProviderSlug(base: string) {
+  const existing = new Set(providers.value.map((p) => p.name.toLowerCase()))
+  if (!existing.has(base.toLowerCase())) return base
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${base}-${i}`
+    if (!existing.has(candidate.toLowerCase())) return candidate
+  }
+  return base
+}
+
+function runtimeLabel(kind: DiscoveredLocalRuntime['kind']) {
+  if (kind === 'ollama') return 'Ollama'
+  if (kind === 'lmstudio') return 'LM Studio'
+  return 'Local OpenAI-compatible'
+}
+
+function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
+  if (pending.value) void cancelSignIn()
+  selected.value = null
+  preset.value = runtime.kind === 'ollama' || runtime.kind === 'lmstudio' ? runtime.kind : 'other'
+  form.value = {
+    name: uniqueProviderSlug(runtime.suggestedSlug),
+    baseUrl: runtime.baseUrl,
+    key: '',
+  }
+  testResult.value = null
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('discover') === 'local') {
+    discoverMutation.mutate(null)
+  }
+})
+
+const isTesting = computed(() => testMutation.isPending.value)
+const isRemoving = computed(() => remove.isPending.value)
+const isDiscovering = computed(() => discoverMutation.isPending.value)
+
+function runTest() {
+  testMutation.mutate()
+}
+
+function runDiscover() {
+  discoverMutation.mutate(customLocalUrl.value)
+}
+
+function confirmRemove() {
+  if (confirmingRemoveProvider.value) remove.mutate(confirmingRemoveProvider.value)
+}
+
 function drop() {
   confirmingRemoveProvider.value = form.value.name
 }
@@ -291,6 +361,100 @@ function drop() {
         New provider
       </Button>
     </div>
+
+    <Card data-local-discovery-card class="shadow-soft">
+      <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex flex-col gap-1">
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Radar class="size-4 text-primary" aria-hidden="true" />
+            <span>Local runtimes (Ollama &amp; LM Studio)</span>
+          </CardTitle>
+          <p class="text-sm text-muted-foreground">
+            Automatically detect local models on this machine or a LAN host. Local providers do not require an API key.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-discover-local
+          class="min-h-10 shrink-0 pointer-coarse:min-h-11"
+          :disabled="isDiscovering"
+          @click="runDiscover"
+        >
+          {{ isDiscovering ? 'Detecting…' : 'Detect local Ollama / LM Studio' }}
+        </Button>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-3 pt-0">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Input
+            v-model="customLocalUrl"
+            type="url"
+            data-discover-custom-url
+            placeholder="Optional local LAN address (e.g. http://192.168.1.20:11434)"
+            class="sm:max-w-md"
+          />
+          <span class="text-xs text-muted-foreground">Optional — defaults also check localhost and host.docker.internal.</span>
+        </div>
+
+        <p
+          v-if="discoveryError"
+          data-discover-error
+          role="alert"
+          class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive"
+        >
+          {{ discoveryError }}
+        </p>
+
+        <p
+          v-else-if="discoveredRuntimes !== null && discoveredRuntimes.length === 0"
+          data-discover-empty
+          class="rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-sm text-muted-foreground"
+        >
+          No local Ollama or LM Studio runtime responded on default local ports. Start Ollama/LM Studio or enter its LAN address above.
+        </p>
+
+        <ul v-else-if="discoveredRuntimes && discoveredRuntimes.length > 0" data-discover-results class="flex flex-col gap-2.5">
+          <li
+            v-for="rt in discoveredRuntimes"
+            :key="rt.baseUrl"
+            :data-discovered-runtime="rt.kind"
+            class="flex flex-col gap-2 rounded-xl border border-border bg-card px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-foreground">{{ runtimeLabel(rt.kind) }}</span>
+                <code class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground break-all">{{ rt.baseUrl }}</code>
+                <span class="text-xs text-muted-foreground tabular-nums">
+                  {{ rt.models.length }} {{ rt.models.length === 1 ? 'model' : 'models' }}
+                </span>
+              </div>
+              <div v-if="rt.models.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+                <span
+                  v-for="model in rt.models.slice(0, 6)"
+                  :key="model"
+                  class="rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs text-foreground"
+                >
+                  {{ model }}
+                </span>
+                <span v-if="rt.models.length > 6" class="self-center text-xs text-muted-foreground">
+                  +{{ rt.models.length - 6 }} more
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              data-use-local-runtime
+              class="min-h-9 shrink-0 pointer-coarse:min-h-11"
+              @click="applyDiscoveredRuntime(rt)"
+            >
+              Use this runtime
+            </Button>
+          </li>
+        </ul>
+      </CardContent>
+    </Card>
 
     <Card>
       <CardHeader>
@@ -355,7 +519,7 @@ function drop() {
                 <FieldLabel for="provider-base-url">Address</FieldLabel>
                 <Input id="provider-base-url" v-model="form.baseUrl" type="url" :disabled="locked" required />
                 <FieldDescription v-if="isNew && chosen.group === 'local'">
-                  When running in a container, use the host machine's LAN address (for example <code>http://192.168.1.20:11434/v1</code>) rather than <code>localhost</code>. If the server does not require a key, enter any 8+ characters.
+                  When running in a container, use <code>http://host.docker.internal:11434/v1</code> or the host machine's LAN address (for example <code>http://192.168.1.20:11434/v1</code>) rather than <code>localhost</code>. API key is optional for local providers.
                 </FieldDescription>
               </Field>
             </div>
@@ -379,10 +543,10 @@ function drop() {
                 type="button"
                 variant="outline"
                 size="lg"
-                :disabled="busy || locked || testMutation.isPending.value || (chosen.kind !== 'anthropic' && !form.baseUrl.trim())"
-                @click="testMutation.mutate()"
+                :disabled="busy || locked || isTesting || (chosen.kind !== 'anthropic' && !form.baseUrl.trim())"
+                @click="runTest"
               >
-                {{ testMutation.isPending.value ? 'Testing…' : 'Test connection' }}
+                {{ isTesting ? 'Testing…' : 'Test connection' }}
               </Button>
               <Button v-if="!isNew && !locked" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
             </div>
@@ -408,9 +572,9 @@ function drop() {
       confirm-label="Remove provider"
       confirming-label="Removing…"
       confirm-test-id="confirm-remove-provider"
-      :busy="remove.isPending.value"
+      :busy="isRemoving"
       @update:open="(open) => { if (!open) confirmingRemoveProvider = null }"
-      @confirm="confirmingRemoveProvider && remove.mutate(confirmingRemoveProvider)"
+      @confirm="confirmRemove"
     />
   </AdminPage>
 </template>

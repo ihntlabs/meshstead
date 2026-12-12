@@ -642,3 +642,18 @@ export type AuditLogRow = {
 
 export const listAdminAuditLog = (category: AuditCategory = 'all', limit = 200) =>
   api<AuditLogRow[]>(`/api/admin/audit-log?category=${encodeURIComponent(category)}&limit=${limit}`)
+
+export type DiscoveredLocalRuntime = {
+  kind: 'ollama' | 'lmstudio' | 'openai-compatible'
+  suggestedSlug: string
+  baseUrl: string
+  models: string[]
+}
+export type LocalProviderDiscoveryResponse = {
+  runtimes: DiscoveredLocalRuntime[]
+}
+export const discoverLocalProviders = (customBaseUrl?: string | null) =>
+  api<LocalProviderDiscoveryResponse>('/api/admin/providers/discover-local', {
+    method: 'POST',
+    body: { customBaseUrl: customBaseUrl?.trim() || null },
+  })

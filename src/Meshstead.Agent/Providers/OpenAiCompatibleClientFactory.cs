@@ -53,14 +53,17 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         if (IsChatGpt(p)) return (await ChatGptModelsAsync(p!, ct)).FirstOrDefault(m => m.Slug == model).Window;
         if (p is { Kind: ProviderKinds.Anthropic }) return await AnthropicWindowAsync(p, model, ct);
         // Echo takes any name and has no window; unknown providers are refused elsewhere.
-        if (p is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { } baseUrl, ApiKey: { } key }) return null;
+        if (p is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { } baseUrl }) return null;
+        var key = EffectiveApiKey(p);
+        if (key is null) return null;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ListTimeout);
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + "/models");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            if (!string.IsNullOrWhiteSpace(p.ApiKey))
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", p.ApiKey);
             using var response = await (http ?? SharedHttp).SendAsync(request, timeout.Token);
             if (!response.IsSuccessStatusCode) return null;
             return ContextWindows.FromModelsJson(await response.Content.ReadAsStringAsync(timeout.Token), model);
@@ -189,6 +192,16 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         }
     }
 
+    private const string LocalPlaceholderApiKey = "local";
+
+    private static string? EffectiveApiKey(ResolvedProvider p)
+    {
+        if (!string.IsNullOrWhiteSpace(p.ApiKey)) return p.ApiKey;
+        return p.Kind == ProviderKinds.OpenAiCompatible && LocalProviderDiscovery.IsAllowedLocalProviderUrl(p.BaseUrl)
+            ? LocalPlaceholderApiKey
+            : null;
+    }
+
     private (ApiKeyCredential, OpenAIClientOptions) Connection(ResolvedProvider p)
     {
         var options = new OpenAIClientOptions
@@ -199,7 +212,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
             RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
         };
         if (http is not null) options.Transport = new HttpClientPipelineTransport(http);
-        return (new ApiKeyCredential(p.ApiKey ?? throw Unusable($"Provider '{p.Name}' has no ApiKey.")), options);
+        return (new ApiKeyCredential(EffectiveApiKey(p) ?? throw Unusable($"Provider '{p.Name}' has no ApiKey.")), options);
     }
 
     public async Task<bool> HasProviderAsync(string provider, CancellationToken ct)
@@ -320,14 +333,15 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
 
         if (string.IsNullOrWhiteSpace(baseUrl))
             return new ProviderTestResult(false, 0, "Base URL is required.");
-        if (string.IsNullOrWhiteSpace(apiKey))
+        if (string.IsNullOrWhiteSpace(apiKey) && !LocalProviderDiscovery.IsAllowedLocalProviderUrl(baseUrl))
             return new ProviderTestResult(false, 0, "API key is required.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(ListTimeout);
         try
         {
-            var probe = new ResolvedProvider("test", ProviderKinds.OpenAiCompatible, baseUrl, apiKey, "stored", true, null, KeyUnreadable: false);
+            var probe = new ResolvedProvider("test", ProviderKinds.OpenAiCompatible, baseUrl, string.IsNullOrWhiteSpace(apiKey) ? null : apiKey,
+                "stored", !string.IsNullOrWhiteSpace(apiKey), null, KeyUnreadable: false);
             var (credential, options) = Connection(probe);
             var models = await new OpenAI.Models.OpenAIModelClient(credential, options).GetModelsAsync(timeout.Token);
             return new ProviderTestResult(true, models.Value.Count, null);

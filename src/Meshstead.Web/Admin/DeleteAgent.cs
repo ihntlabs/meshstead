@@ -1,9 +1,14 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Channels;
+using Meshstead.Channels.Discord;
+using Meshstead.Channels.Slack;
+using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Authorization;
@@ -14,7 +19,10 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record AgentSharedRooms(IReadOnlyList<Room> Rooms, IReadOnlySet<string> AgentsWithContainers);
+public sealed record AgentSharedRooms(
+    IReadOnlyList<Room> Rooms,
+    IReadOnlySet<string> AgentsWithContainers,
+    IReadOnlyList<ChannelConfig> Channels);
 
 public static class DeleteAgentEndpoint
 {
@@ -28,9 +36,16 @@ public static class DeleteAgentEndpoint
         if (agent is null || agent.OrgId != caller.OrgId)
             return (Refusals.NotFound(), null, null);
 
-        var rooms = await session.Query<Room>()
+        var batch = session.CreateBatchQuery();
+        var roomsRead = batch.Query<Room>()
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.Agents.Contains(agent.Id))
-            .ToListAsync(ct);
+            .ToList();
+        var channelsRead = batch.Query<ChannelConfig>()
+            .Where(c => c.OrgId == caller.OrgId && c.AgentId == agent.Id)
+            .ToList();
+        await batch.Execute(ct);
+        var rooms = await roomsRead;
+        var channels = await channelsRead;
 
         HashSet<string> withContainers = new(StringComparer.Ordinal);
         if (agent.MachineContainers && rooms.Count > 0)
@@ -47,7 +62,7 @@ public static class DeleteAgentEndpoint
             }
         }
 
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers));
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -84,6 +99,22 @@ public static class DeleteAgentEndpoint
             if (room.Agents.Count == 0 || (agent.MachineContainers && !room.Agents.Any(a => sharedRooms.AgentsWithContainers.Contains(a))))
                 cascade.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
             cascade.Add(LifecycleNotice.RoomChanged(room, room.People));
+        }
+
+        if (sharedRooms.Channels.Count > 0)
+        {
+            var reloaded = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var cfg in sharedRooms.Channels)
+            {
+                ops.Add(MartenOps.Delete(cfg));
+                if (!reloaded.Add(cfg.ChannelId)) continue;
+                if (string.Equals(cfg.ChannelId, TelegramChannel.Id, StringComparison.Ordinal))
+                    cascade.Add(new TelegramPollingConfigChanged());
+                else if (string.Equals(cfg.ChannelId, DiscordChannel.Id, StringComparison.Ordinal))
+                    cascade.Add(new DiscordGatewayConfigChanged());
+                else if (string.Equals(cfg.ChannelId, SlackChannel.Id, StringComparison.Ordinal))
+                    cascade.Add(new SlackSocketConfigChanged());
+            }
         }
 
         return (ops, cascade);

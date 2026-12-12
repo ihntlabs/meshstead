@@ -87,6 +87,7 @@ describe('Wave 2C User & Onboarding UI', () => {
       expect(wrapper.find('[data-onboarding-checklist]').exists()).toBe(true)
       expect(wrapper.get('[data-onboarding-progress]').text()).toContain('1 of 4 core steps complete')
       expect(wrapper.get('[data-onboarding-step="provider"]').attributes('href')).toBe('/admin/providers')
+      expect(wrapper.get('[data-onboarding-detect-local]').attributes('href')).toBe('/admin/agents?tab=providers&discover=local')
       expect(wrapper.get('[data-onboarding-step="agent"]').attributes('href')).toBe('/admin/agents')
       expect(wrapper.get('[data-onboarding-step="invite"]').attributes('href')).toBe('/admin/people')
       expect(wrapper.get('[data-onboarding-step="system-email"]').text()).toContain('Optional: Configure system email')

@@ -36,7 +36,7 @@ public static class PutProviderEndpoint
             return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}' or '{ProviderKinds.Anthropic}'." };
         if (!ValidBaseUrl(cmd))
             return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
-        if (Key(cmd) is null && existing is null)
+        if (Key(cmd) is null && existing is null && !MayBeKeyless(cmd))
             return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
         // A shorter key couldn't be scrubbed from a provider's error, so it could leak into a reason or a log.
         if (Key(cmd) is { Length: < ProviderErrors.MinScrubbedLength })
@@ -61,7 +61,7 @@ public static class PutProviderEndpoint
             return Results.Problem(statusCode: 409, title: $"A provider named {name} already exists.");
         if (existing is not null && existing.Kind != cmd.Kind)
             return Results.Problem(statusCode: 400, title: $"'{name}' is a different kind of provider.");
-        if (Key(cmd) is null && existing is null)
+        if (Key(cmd) is null && existing is null && !MayBeKeyless(cmd))
             return Results.Problem(statusCode: 400, title: "A new provider needs an API key.");
         var provider = existing ?? new StoredProvider { Id = name };
         provider.OrgId = caller.OrgId;
@@ -83,6 +83,9 @@ public static class PutProviderEndpoint
     private static bool ValidBaseUrl(PutProvider cmd) =>
         (cmd.Kind == ProviderKinds.Anthropic && string.IsNullOrWhiteSpace(cmd.BaseUrl))
         || ProviderRules.ValidBaseUrl(cmd.BaseUrl);
+
+    private static bool MayBeKeyless(PutProvider cmd) =>
+        cmd.Kind == ProviderKinds.OpenAiCompatible && LocalProviderDiscovery.IsAllowedLocalProviderUrl(cmd.BaseUrl);
 
     /// <summary>The key to save, or null to keep the current one.</summary>
     private static string? Key(PutProvider cmd) => string.IsNullOrWhiteSpace(cmd.ApiKey) ? null : cmd.ApiKey.Trim();

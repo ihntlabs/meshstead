@@ -91,7 +91,7 @@ public static class ThreadPosting
         return new ThreadPostResult(ThreadPostStatus.Posted, messageId, cascade, queued);
     }
 
-    private static async Task<IReadOnlySet<string>?> AccessibleRoomAgentsAsync(
+    internal static async Task<IReadOnlySet<string>?> AccessibleRoomAgentsAsync(
         IQuerySession session, Room room, Person caller, CancellationToken ct)
     {
         if (caller.Role == OrgRole.Admin || room.Agents.Count == 0) return null;

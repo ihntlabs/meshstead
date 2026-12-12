@@ -26,6 +26,30 @@ public static class RunTurnHandler
         TimeProvider clock,
         Envelope envelope,
         ILogger<RunTurn> logger,
+        CancellationToken ct,
+        TurnDrainCoordinator? drain = null)
+    {
+        IDisposable? drainLease = null;
+        if (drain is not null && !drain.TryEnterStep(out drainLease))
+        {
+            logger.LogInformation("Deferring turn start for thread {ThreadId} because shutdown drain is active.", cmd.ThreadId);
+            return [cmd.DelayedFor(TurnDrainCoordinator.DeferDelay)];
+        }
+
+        using (drainLease)
+            return await ExecuteAsync(cmd, store, snapshots, notifier, writer, settings, clock, envelope, logger, ct);
+    }
+
+    private static async Task<OutgoingMessages> ExecuteAsync(
+        RunTurn cmd,
+        IDocumentStore store,
+        IOrgSnapshotSource snapshots,
+        ITurnNotifier notifier,
+        TurnWriter writer,
+        TurnSettings settings,
+        TimeProvider clock,
+        Envelope envelope,
+        ILogger<RunTurn> logger,
         CancellationToken ct)
     {
         TurnContext ctx;

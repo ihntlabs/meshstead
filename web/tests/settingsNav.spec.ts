@@ -30,8 +30,11 @@ function signIn(role: Role, orgName: string) {
   return pinia
 }
 
-async function mountNav(role: Role, orgName = 'Riverside Workshop', unread: unknown[] = []) {
-  stubApi({ 'GET /api/skills/unread': { status: 200, body: unread } })
+async function mountNav(role: Role, orgName = 'Riverside Workshop', unread: unknown[] = [], jobsUnread = 0) {
+  stubApi({
+    'GET /api/skills/unread': { status: 200, body: unread },
+    'GET /api/jobs/inbox/unread': { status: 200, body: { count: jobsUnread } },
+  })
   const pinia = signIn(role, orgName)
   const router = createRouter({
     history: createMemoryHistory(),
@@ -54,6 +57,7 @@ async function mountSidebar(path: string, role: Role) {
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/skills/unread': { status: 200, body: [] },
+    'GET /api/jobs/inbox/unread': { status: 200, body: { count: 0 } },
   } satisfies Record<string, Route>)
   const router = createAppRouter(createMemoryHistory())
   await router.push(path)
@@ -107,6 +111,13 @@ describe('the settings space', () => {
     await flush()
     await flush()
     expect(nav.get('[data-unread-skills]').text()).toBe('3')
+  })
+
+  it('the_jobs_entry_shows_unread_inbox_count', async () => {
+    const nav = await mountNav('Member', 'Riverside Workshop', [], 4)
+    await flush()
+    await flush()
+    expect(nav.get('[data-unread-jobs]').text()).toBe('4')
   })
 
   it('an_admin_sees_the_consolidated_8_screens_headed_by_org_name', async () => {

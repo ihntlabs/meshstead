@@ -119,9 +119,50 @@ export type Job = {
 /** The person's jobs, whether the org's admin has paused every job, and the tokens one job may use in a day. */
 export type JobRows = { jobsPaused: boolean; dailyTokens: number; jobs: Job[] }
 
+export type JobInboxItem = {
+  jobId: string
+  jobName: string
+  agent: string
+  timeZone: string
+  runId: string
+  startedAt: string
+  endedAt: string
+  outcome: JobOutcome
+  unread: boolean
+  roomId: string | null
+  threadId: string | null
+  messageId: string | null
+  tokensUsed: number
+  error: string | null
+  excerpt: string | null
+}
+
+export type JobsInboxView = {
+  unreadCount: number
+  items: JobInboxItem[]
+}
+
+export type JobsInboxUnreadView = {
+  count: number
+}
+
+export type ContinueJobRunResponse = {
+  roomId: string
+  threadId: string
+}
+
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
 
 export const listJobs = () => api<JobRows>('/api/jobs')
+export const getJobsInbox = () => api<JobsInboxView>('/api/jobs/inbox')
+export const getJobsInboxUnread = () => api<JobsInboxUnreadView>('/api/jobs/inbox/unread')
+export const markJobsInboxRead = (input: { runIds?: string[]; all?: boolean }) =>
+  api<JobsInboxUnreadView>('/api/jobs/inbox/read', { method: 'POST', body: input })
+export const continueJobRun = (jobId: string, runId: string, replyText?: string | null) =>
+  api<ContinueJobRunResponse>(`${job(jobId)}/runs/${encodeURIComponent(runId)}/continue`, {
+    method: 'POST',
+    body: { replyText: replyText ?? null },
+  })
 export const getJob = (id: string) => api<JobDetail>(job(id))
 export const createJob = (input: CreateJobInput) => api<Job>('/api/jobs', { method: 'POST', body: input })
 export const updateJob = (id: string, input: UpdateJobInput) => api<Job>(job(id), { method: 'PUT', body: input })

@@ -523,4 +523,74 @@ describe('JobsPage', () => {
     expect(row.get('[data-job-arrival-pill]').text()).toContain('Webhook: GitHub CI')
     expect(row.find('[data-code-ship]').exists()).toBe(false)
   })
+
+  it('renders_jobs_inbox_filters_marks_read_and_replies_in_chat', async () => {
+    const inboxRoute: Route = {
+      status: 200,
+      body: {
+        unreadCount: 1,
+        items: [
+          {
+            jobId: 'j1',
+            jobName: 'Weekly summary',
+            agent: 'helper',
+            timeZone: 'America/New_York',
+            runId: 'run-1',
+            startedAt: '2030-11-27T11:00:00Z',
+            endedAt: '2030-11-27T11:01:00Z',
+            outcome: 'posted',
+            unread: true,
+            roomId: 'room-1',
+            threadId: 'briefs-1',
+            messageId: 'msg-1',
+            tokensUsed: 420,
+            error: null,
+            excerpt: 'Overnight deploy finished with zero errors.',
+          },
+          {
+            jobId: 'j1',
+            jobName: 'Weekly summary',
+            agent: 'helper',
+            timeZone: 'America/New_York',
+            runId: 'run-0',
+            startedAt: '2030-11-26T11:00:00Z',
+            endedAt: '2030-11-26T11:01:00Z',
+            outcome: 'failed',
+            unread: false,
+            roomId: 'room-1',
+            threadId: 'briefs-1',
+            messageId: null,
+            tokensUsed: 90,
+            error: 'Provider timed out.',
+            excerpt: null,
+          },
+        ],
+      },
+    }
+
+    const { wrapper, router, fetchMock } = await mountPage(rows([job()]), {
+      'GET /api/jobs/inbox': inboxRoute,
+      'POST /api/jobs/inbox/read': { status: 200, body: { count: 0 } },
+      'POST /api/jobs/j1/runs/run-1/continue': { status: 200, body: { roomId: 'room-1', threadId: 'followup-99' } },
+    })
+
+    const inbox = wrapper.get('[data-jobs-inbox]')
+    expect(inbox.get('[data-inbox-unread-count]').text()).toContain('1 unread')
+    expect(inbox.findAll('[data-inbox-item]')).toHaveLength(1)
+    expect(inbox.text()).toContain('Overnight deploy finished with zero errors.')
+
+    // Switching to All reveals previously read runs too.
+    await inbox.get('[data-inbox-filter-all]').trigger('click')
+    expect(inbox.findAll('[data-inbox-item]')).toHaveLength(2)
+    expect(inbox.text()).toContain('Provider timed out.')
+
+    // Clicking Reply in chat calls continue endpoint and navigates straight to the new follow-up thread.
+    await inbox.get('[data-inbox-item="run-1"] [data-inbox-reply]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(fetchMock.mock.calls.some(([url, init]) =>
+      String(url).endsWith('/api/jobs/j1/runs/run-1/continue') && (init?.method ?? 'GET') === 'POST',
+    )).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/rooms/room-1/threads/followup-99')
+  })
 })

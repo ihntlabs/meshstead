@@ -17,6 +17,7 @@ import JobArrivalDialog from '../components/JobArrivalDialog.vue'
 import JobCard from '../components/JobCard.vue'
 import JobDetailDialog from '../components/JobDetailDialog.vue'
 import JobEditorDialog from '../components/JobEditorDialog.vue'
+import JobsInboxSection from '../components/JobsInboxSection.vue'
 import {
   createArrivalJob,
   createJob,
@@ -254,6 +255,8 @@ const error = computed(() => {
     <p v-if="data?.jobsPaused" data-jobs-paused role="status" class="rounded-2xl border bg-card px-4 py-3 text-sm shadow-soft">
       <span class="font-semibold">Jobs are paused for everyone.</span> Nothing runs until an admin turns them back on.
     </p>
+
+    <JobsInboxSection :agent-name="agentName" />
 
     <div class="flex flex-wrap items-center justify-end gap-2">
       <Button type="button" size="sm" data-new-job :disabled="busy" @click="openCreateJob">
