@@ -64,7 +64,7 @@ public static class ListMyDevicesEndpoint
                 (live?.ShellPosture ?? NodeBridgeShellPosture.Off).ToString(),
                 live?.AllowedRootCount ?? 0,
                 live?.ConnectedAt,
-                live?.Paused ?? false);
+                registry.IsPaused(d.Id));
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

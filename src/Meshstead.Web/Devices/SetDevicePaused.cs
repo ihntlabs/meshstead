@@ -31,10 +31,13 @@ public static class SetDevicePausedEndpoint
         SetDevicePausedRequest cmd,
         [NotBody] UserDevice device,
         NodeConnectionRegistry registry,
+        INodeBridge nodeBridge,
         HubNodeApprovalNotifier notifier,
         CancellationToken ct)
     {
         registry.SetPaused(device.Id, cmd.Paused);
+        if (cmd.Paused)
+            await nodeBridge.CancelForDeviceAsync(device.Id, "Device paused by user.", ct);
         await notifier.NotifyDevicesChangedAsync(device.PersonId, ct);
         return new DevicePausedView(device.Id, cmd.Paused);
     }

@@ -681,6 +681,140 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         try { await daemonTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
     }
 
+    [Fact]
+    public async Task pause_persists_across_expired_grace_reconnect_and_immediately_cancels_inflight_exec()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        // 1. Unit-level check on NodeConnectionRegistry: pause survives >60s disconnect + grace prune + reconnect.
+        var manualClock = new ManualRegistryClock(new DateTimeOffset(2026, 12, 12, 18, 0, 0, TimeSpan.Zero));
+        var standaloneRegistry = new NodeConnectionRegistry(manualClock);
+        var devId = Guid.NewGuid();
+        var orgIdLocal = Guid.NewGuid();
+        var personIdLocal = Guid.NewGuid();
+        var deviceDoc = new UserDevice { Id = devId, OrgId = orgIdLocal, PersonId = personIdLocal, Name = "Sleepy Laptop" };
+
+        // Pause while offline, then connect -> remains paused.
+        standaloneRegistry.SetPaused(devId, true);
+        standaloneRegistry.IsPaused(devId).ShouldBeTrue();
+        standaloneRegistry.RegisterConnection(new StubHubContext("conn-1"), deviceDoc);
+        standaloneRegistry.GetAvailableDevices(orgIdLocal, personIdLocal).Single().Paused.ShouldBeTrue();
+
+        // Disconnect and advance past the 60s reconnect grace window so DeviceState is pruned.
+        standaloneRegistry.OnDisconnected("conn-1");
+        manualClock.Advance(TimeSpan.FromSeconds(90));
+        standaloneRegistry.GetAvailableDevices(orgIdLocal, personIdLocal).ShouldBeEmpty();
+        standaloneRegistry.IsPaused(devId).ShouldBeTrue();
+
+        // Reconnect after >60s -> Paused MUST still be preserved!
+        standaloneRegistry.RegisterConnection(new StubHubContext("conn-2"), deviceDoc);
+        standaloneRegistry.GetAvailableDevices(orgIdLocal, personIdLocal).Single().Paused.ShouldBeTrue();
+
+        // 2. End-to-end: pausing an active device immediately cancels an in-flight device_exec & kills its grandchild!
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin);
+
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var paired = await PairDeviceAsync(member, "Pause Cancel Laptop");
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(member))!.OrgId;
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Shell = NodeShellPosture.Allow,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var client = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            policy,
+            new NodeFileToolExecutor(policy, new LocalApprovalQueue(), paired.DeviceName, paired.Token),
+            TestServerWebSocketConnector());
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runTask = Task.Run(() => client.RunOnceAsync(cts.Token, connected));
+        await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitUntilAsync(async () =>
+        {
+            var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+            return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ShellPosture == "Allow") == true;
+        });
+
+        var pidFile = Path.Combine(_projectDir, "pause-grandchild.pid");
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(Guid.NewGuid()),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var callScope = sp.GetRequiredService<ToolCallScope>();
+        callScope.TurnId = privateCtx.Turn.Value;
+        callScope.CallId = "pause-kill";
+        callScope.Budget = TimeSpan.FromSeconds(60);
+
+        var execTool = new DeviceExecTool();
+        var call = new ToolCall("pause-kill", DeviceExecTool.Name, $$"""{"command":"sleep 60 & echo $! > \"{{pidFile}}\"; wait","working_directory":"{{_projectDir.Replace("\\", "\\\\")}}"}""");
+        var invokeTask = execTool.InvokeAsync(call, privateCtx, sp, cts.Token);
+
+        await WaitUntilAsync(() => Task.FromResult(File.Exists(pidFile) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidFile))));
+        var grandchildPid = int.Parse(File.ReadAllText(pidFile).Trim());
+
+        // Pausing immediately cancels the in-flight call & kills the grandchild process group.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Put.Json(new SetDevicePausedRequest(true)).ToUrl($"/api/me/devices/{paired.DeviceId}/paused");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var pausedRes = await invokeTask.WaitAsync(TimeSpan.FromSeconds(10));
+        pausedRes.Outcome.ShouldBe(ToolOutcome.Failed);
+
+        await WaitUntilAsync(() =>
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.GetProcessById(grandchildPid);
+                return Task.FromResult(p.HasExited);
+            }
+            catch
+            {
+                return Task.FromResult(true);
+            }
+        });
+
+        await cts.CancelAsync();
+        try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+    }
+
+    private sealed class ManualRegistryClock(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class StubHubContext(string connectionId) : Microsoft.AspNetCore.SignalR.HubCallerContext
+    {
+        public override string ConnectionId => connectionId;
+        public override string? UserIdentifier => null;
+        public override System.Security.Claims.ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public override void Abort() { }
+    }
+
     private static async Task WaitUntilAsync(Func<Task<bool>> predicate)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(10);

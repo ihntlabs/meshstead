@@ -130,6 +130,21 @@ public sealed class NodeExecRunner(
                 await onStatus(new NodeToolStatusUpdate(request.CallKey, "running", summary)).ConfigureAwait(false);
         }
 
+        // Wall-2 TOCTOU guard: re-verify working_directory after approval wait in case it or an ancestor
+        // was swapped to a symlink pointing into a hard-denied directory (~/.ssh, ~/.config/meshstead-node).
+        if (VerifyWorkingDirNotSwapped(args.WorkingDirectory, eval, request.CallKey) is { } swapped)
+            return swapped;
+
+        if (!Directory.Exists(workingDir))
+        {
+            return new NodeToolResponse(
+                request.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.NotFound,
+                ErrorMessage: $"Working directory does not exist: {workingDir}");
+        }
+
         var requestedTimeout = args.TimeoutSeconds ?? (request.TimeoutSeconds > 0 ? request.TimeoutSeconds : NodeLimits.DefaultExecTimeoutSeconds);
         var serverCap = request.TimeoutSeconds > 0
             ? Math.Min(request.TimeoutSeconds, NodeLimits.MaxExecTimeoutSeconds)
@@ -301,6 +316,40 @@ public sealed class NodeExecRunner(
                 }
             }
         }
+    }
+
+    private NodeToolResponse? VerifyWorkingDirNotSwapped(string? rawWorkingDir, PolicyEvaluation authorizedEval, string callKey)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var reEval = policy.EvaluateShell(rawWorkingDir);
+        if (reEval.Decision == PolicyDecision.Deny
+            || reEval.CanonicalPath is null
+            || authorizedEval.CanonicalPath is null
+            || !string.Equals(reEval.CanonicalPath, authorizedEval.CanonicalPath, comparison))
+        {
+            return new NodeToolResponse(
+                callKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.PathDenied,
+                ErrorMessage: "Working directory changed or escaped local policy between authorization and execution (TOCTOU guard).");
+        }
+
+        var reCanonical = NodePolicy.CanonicalizePath(authorizedEval.CanonicalPath);
+        if (!string.Equals(reCanonical, authorizedEval.CanonicalPath, comparison))
+        {
+            return new NodeToolResponse(
+                callKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.PathDenied,
+                ErrorMessage: "Working directory ancestor became a symlink after authorization (TOCTOU guard).");
+        }
+
+        return null;
     }
 
     private static bool HasSecretsProperty(string? json)

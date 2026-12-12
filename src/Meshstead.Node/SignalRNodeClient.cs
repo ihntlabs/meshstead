@@ -421,14 +421,16 @@ public sealed class SignalRNodeClient
                 ErrorMessage: NodeSecretScrubber.Scrub($"Device tool failed: {ex.Message}", _credentials.Token));
         }
 
-        var delivered = false;
+        // Record completion in the ledger BEFORE checking the live socket so a concurrent reconnect flush
+        // can never miss an undelivered result (NodeConnectionRegistry.CompleteCall is idempotent).
+        _ledger.Complete(req.CallKey, response, delivered: false);
+
         var currentWs = GetCurrentSocket();
         if (currentWs is not null && currentWs.State == WebSocketState.Open)
         {
-            delivered = await TrySendResultAsync(currentWs, response, CancellationToken.None).ConfigureAwait(false);
+            if (await TrySendResultAsync(currentWs, response, CancellationToken.None).ConfigureAwait(false))
+                _ledger.MarkDelivered(req.CallKey);
         }
-
-        _ledger.Complete(req.CallKey, response, delivered);
     }
 
     private async Task TrySendStatusToCurrentSocketAsync(NodeToolStatusUpdate status)

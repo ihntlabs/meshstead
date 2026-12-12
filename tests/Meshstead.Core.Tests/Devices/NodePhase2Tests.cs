@@ -371,6 +371,46 @@ public sealed class NodePhase2Tests : IDisposable
         await nativeCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
     }
 
+    [Fact]
+    public async Task device_exec_toctou_blocks_working_directory_swapped_to_denied_symlink_during_approval()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var sshDir = Path.Combine(_fakeHome, ".ssh");
+        Directory.CreateDirectory(sshDir);
+        var workDir = Path.Combine(_projectDir, "swap-cwd");
+        Directory.CreateDirectory(workDir);
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Shell = NodeShellPosture.Ask,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var queue = new LocalApprovalQueue();
+        var executor = new NodeFileToolExecutor(policy, queue, "Dev Box");
+
+        var argsJson = JsonSerializer.Serialize(
+            new DeviceExecArgs("pwd", workDir, 15),
+            NodeProtocolJsonContext.Default.DeviceExecArgs);
+
+        var res = await executor.ExecuteAsync(
+            new NodeToolRequest("exec-toctou", NodeToolNames.Exec, argsJson, "jules", 30),
+            status =>
+            {
+                if (status.State == "awaiting_approval" && status.ApprovalId is not null)
+                {
+                    Directory.Delete(workDir, recursive: true);
+                    Directory.CreateSymbolicLink(workDir, sshDir);
+                    queue.TryResolve(status.ApprovalId, NodeApprovalDecision.AllowOnce);
+                }
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        res.Ok.ShouldBeFalse();
+        res.ErrorCode.ShouldBe(NodeToolErrorCode.PathDenied);
+    }
+
     private static bool IsProcessAlive(int pid)
     {
         try

@@ -155,4 +155,13 @@ public sealed class NodeBridge(
             await CancelAsync(deviceId, callKey, reason, ct).ConfigureAwait(false);
         }
     }
+
+    public async Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct)
+    {
+        var calls = registry.GetPendingCallsForDevice(deviceId);
+        foreach (var callKey in calls)
+        {
+            await CancelAsync(deviceId, callKey, reason, ct).ConfigureAwait(false);
+        }
+    }
 }

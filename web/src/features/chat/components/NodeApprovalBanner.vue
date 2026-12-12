@@ -42,7 +42,7 @@ const emit = defineEmits<{
         variant="outline"
         size="sm"
         data-node-approval-cancel
-        class="h-8 shrink-0 gap-1 px-2.5 text-xs pointer-coarse:min-h-10"
+        class="h-8 shrink-0 gap-1 px-2.5 text-xs pointer-coarse:min-h-11"
         :disabled="isCancelling(item.callKey)"
         @click="emit('cancel', item)"
       >

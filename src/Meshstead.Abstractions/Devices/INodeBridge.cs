@@ -114,6 +114,9 @@ public interface INodeBridge
 
     /// <summary>Cancels all in-flight paired-device tool calls belonging to a stopped turn.</summary>
     Task CancelForTurnAsync(Guid turnId, string reason, CancellationToken ct);
+
+    /// <summary>Cancels all in-flight tool calls currently running on a specific paired device (e.g. on pause).</summary>
+    Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct);
 }
 
 /// <summary>Default no-op bridge used when no live SignalR host is registered (e.g. unit tests).</summary>
@@ -137,5 +140,8 @@ public sealed class NullNodeBridge : INodeBridge
         Task.CompletedTask;
 
     public Task CancelForTurnAsync(Guid turnId, string reason, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct) =>
         Task.CompletedTask;
 }

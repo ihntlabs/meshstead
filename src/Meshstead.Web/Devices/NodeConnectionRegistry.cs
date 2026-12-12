@@ -74,6 +74,7 @@ public sealed class NodeConnectionRegistry
     private readonly Lock _lock = new();
     private readonly Dictionary<Guid, DeviceState> _devices = new();
     private readonly Dictionary<string, Guid> _byConnection = new(StringComparer.Ordinal);
+    private readonly HashSet<Guid> _pausedDevices = new();
     private readonly ConcurrentDictionary<string, PendingCall> _pendingCalls = new(StringComparer.Ordinal);
 
     public void RegisterConnection(HubCallerContext context, UserDevice device)
@@ -98,6 +99,7 @@ public sealed class NodeConnectionRegistry
                 existing.HubContext = context;
                 existing.ConnectedAt = now;
                 existing.DisconnectedAt = null;
+                existing.Paused = _pausedDevices.Contains(device.Id);
                 existing.DisconnectEpoch++;
                 oldTimer = existing.CallDisconnectTimer;
                 existing.CallDisconnectTimer = null;
@@ -119,6 +121,7 @@ public sealed class NodeConnectionRegistry
                     Arch = device.Arch,
                     ClientVersion = device.ClientVersion,
                     ConnectedAt = now,
+                    Paused = _pausedDevices.Contains(device.Id),
                 };
             }
 
@@ -158,23 +161,24 @@ public sealed class NodeConnectionRegistry
         }
     }
 
-    public bool SetPaused(Guid deviceId, bool paused)
+    public void SetPaused(Guid deviceId, bool paused)
     {
         lock (_lock)
         {
+            if (paused)
+                _pausedDevices.Add(deviceId);
+            else
+                _pausedDevices.Remove(deviceId);
+
             if (_devices.TryGetValue(deviceId, out var state))
-            {
                 state.Paused = paused;
-                return true;
-            }
         }
-        return false;
     }
 
     public bool IsPaused(Guid deviceId)
     {
         lock (_lock)
-            return _devices.TryGetValue(deviceId, out var state) && state.Paused;
+            return _pausedDevices.Contains(deviceId);
     }
 
     /// <summary>
@@ -401,6 +405,17 @@ public sealed class NodeConnectionRegistry
         return list;
     }
 
+    public IReadOnlyList<string> GetPendingCallsForDevice(Guid deviceId)
+    {
+        var list = new List<string>();
+        foreach (var p in _pendingCalls.Values)
+        {
+            if (p.DeviceId == deviceId)
+                list.Add(p.CallKey);
+        }
+        return list;
+    }
+
     public bool TryCancelPendingCall(Guid deviceId, string callKey, string reason)
     {
         if (!_pendingCalls.TryGetValue(callKey, out var pending) || pending.DeviceId != deviceId)
@@ -469,6 +484,7 @@ public sealed class NodeConnectionRegistry
         ITimer? timer = null;
         lock (_lock)
         {
+            _pausedDevices.Remove(deviceId);
             if (_devices.Remove(deviceId, out var state))
             {
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
@@ -492,6 +508,7 @@ public sealed class NodeConnectionRegistry
         {
             foreach (var state in _devices.Values.Where(s => s.PersonId == personId).ToList())
             {
+                _pausedDevices.Remove(state.DeviceId);
                 _devices.Remove(state.DeviceId);
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
                 removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));

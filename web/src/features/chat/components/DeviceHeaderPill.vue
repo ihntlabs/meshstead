@@ -2,7 +2,7 @@
 import { Laptop, Pause, Play, Settings2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listMyDevices, setDevicePaused, type UserDeviceView } from '@/features/settings/devicesApi'
@@ -19,7 +19,7 @@ const props = defineProps<{
 
 const router = useRouter()
 const queryClient = useQueryClient()
-const open = ref(false)
+const open = shallowRef(false)
 const isDesktop = useMediaQuery('(min-width: 640px)')
 
 const devicesQuery = useQuery({
@@ -53,7 +53,7 @@ const pillLabel = computed(() => {
 
 const dotClass = computed(() => (allPaused.value || anyReconnecting.value ? 'bg-status-warning' : 'bg-status-success'))
 
-const togglingIds = ref(new Set<string>())
+const togglingIds = shallowRef<ReadonlySet<string>>(new Set())
 const pauseMutation = useMutation({
   mutationFn: ({ id, paused }: { id: string; paused: boolean }) => setDevicePaused(id, paused),
   onMutate: ({ id }) => {
@@ -103,7 +103,7 @@ function postureSummary(device: UserDeviceView): string {
         <button
           type="button"
           data-device-header-pill
-          class="inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+          class="inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11"
           :aria-label="`Paired device: ${pillLabel}`"
         >
           <span :class="['size-1.5 shrink-0 rounded-full', dotClass]" aria-hidden="true" />
@@ -147,7 +147,7 @@ function postureSummary(device: UserDeviceView): string {
                   :variant="device.paused ? 'default' : 'outline'"
                   size="sm"
                   data-device-pause-toggle
-                  class="h-7 shrink-0 gap-1 px-2 text-xs"
+                  class="h-7 shrink-0 gap-1 px-2 text-xs pointer-coarse:min-h-11"
                   :disabled="togglingIds.has(device.id)"
                   @click="toggleDevicePause(device)"
                 >
@@ -160,7 +160,7 @@ function postureSummary(device: UserDeviceView): string {
           </ul>
           <div class="flex items-center justify-between border-t pt-2">
             <span class="text-[0.72rem] text-muted-foreground">Pausing blocks local tools immediately.</span>
-            <Button type="button" variant="ghost" size="sm" class="h-7 gap-1 px-2 text-xs" @click="openSettings">
+            <Button type="button" variant="ghost" size="sm" class="h-7 gap-1 px-2 text-xs pointer-coarse:min-h-11" @click="openSettings">
               <Settings2 class="size-3.5" aria-hidden="true" />
               Manage
             </Button>
@@ -173,7 +173,7 @@ function postureSummary(device: UserDeviceView): string {
       <button
         type="button"
         data-device-header-pill
-        class="inline-flex min-h-8 max-w-[7.25rem] shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2 py-1 text-xs font-medium text-foreground transition-colors active:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        class="inline-flex min-h-8 max-w-[7.25rem] shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2 py-1 text-xs font-medium text-foreground transition-colors active:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11"
         :aria-label="`Paired device: ${pillLabel}`"
         @click="open = true"
       >
