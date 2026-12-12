@@ -2,6 +2,7 @@ import { useLocalStorage } from '@vueuse/core'
 import { defineStore, storeToRefs } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { cancelNodeCall, listPendingNodeApprovals, type NodeApprovalBanner } from '@/features/settings/devicesApi'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { queryClient } from '@/shared/query/client'
@@ -115,6 +116,8 @@ export const useChat = defineStore('chat', () => {
   const mcpElicitations = shallowRef<McpElicitation[]>([])
   const pendingMcpElicitations = ref(new Set<string>())
   const mcpElicitationErrors = ref<Record<string, string>>({})
+  const nodeApprovals = shallowRef<NodeApprovalBanner[]>([])
+  const cancellingNodeCalls = shallowRef<ReadonlySet<string>>(new Set())
   const checkpoints = shallowRef<Checkpoint[]>([])
   const subagentRuns = shallowRef<SubagentRunActivity[]>([])
   const backgroundProcesses = shallowRef<BackgroundProcessActivity[]>([])
@@ -522,6 +525,38 @@ export const useChat = defineStore('chat', () => {
   const isVaultPending = (id: string) => pendingVaultRequests.value.has(id)
   const vaultError = (id: string) => vaultErrors.value[id] ?? null
   const isMcpElicitationPending = (id: string) => pendingMcpElicitations.value.has(id)
+  const isNodeCallCancelling = (callKey: string) => cancellingNodeCalls.value.has(callKey)
+
+  function onNodeApprovalStatus(banner: NodeApprovalBanner) {
+    if (banner.threadId !== currentThreadId.value) return
+    if (banner.state === 'awaiting_approval') {
+      const idx = nodeApprovals.value.findIndex((b) => b.callKey === banner.callKey)
+      if (idx >= 0) {
+        const next = [...nodeApprovals.value]
+        next[idx] = banner
+        nodeApprovals.value = next
+      } else {
+        nodeApprovals.value = [...nodeApprovals.value, banner]
+      }
+      return
+    }
+    if (nodeApprovals.value.some((b) => b.callKey === banner.callKey)) {
+      nodeApprovals.value = nodeApprovals.value.filter((b) => b.callKey !== banner.callKey)
+    }
+  }
+
+  async function cancelNodeApproval(banner: NodeApprovalBanner) {
+    if (cancellingNodeCalls.value.has(banner.callKey)) return
+    cancellingNodeCalls.value = new Set([...cancellingNodeCalls.value, banner.callKey])
+    try {
+      await cancelNodeCall(banner.deviceId, banner.callKey)
+      nodeApprovals.value = nodeApprovals.value.filter((b) => b.callKey !== banner.callKey)
+    } finally {
+      const next = new Set(cancellingNodeCalls.value)
+      next.delete(banner.callKey)
+      cancellingNodeCalls.value = next
+    }
+  }
   const mcpElicitationError = (id: string) => mcpElicitationErrors.value[id] ?? null
   const isPending = (a: Approval) => pendingApprovals.value.has(`${a.turnId}:${a.callId}`)
 
@@ -827,6 +862,7 @@ export const useChat = defineStore('chat', () => {
         vaultRequestUpdated: onVaultRequest as (p: never) => void,
         mcpElicitationRequested: onMcpElicitation as (p: never) => void,
         mcpElicitationUpdated: onMcpElicitation as (p: never) => void,
+        nodeApprovalStatus: onNodeApprovalStatus as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
         threadDeleted: onThreadDeleted as (p: never) => void,
@@ -881,6 +917,8 @@ export const useChat = defineStore('chat', () => {
       mcpElicitations.value = []
       pendingMcpElicitations.value.clear()
       mcpElicitationErrors.value = {}
+      nodeApprovals.value = []
+      cancellingNodeCalls.value = new Set()
       checkpoints.value = []
       subagentRuns.value = []
       backgroundProcesses.value = []
@@ -922,6 +960,12 @@ export const useChat = defineStore('chat', () => {
       if (vaults && currentThreadId.value === threadId) vaultRequests.value = vaults
       const elicitations = await chatApi.listMcpElicitations(threadId).catch(() => null)
       if (Array.isArray(elicitations) && currentThreadId.value === threadId) mcpElicitations.value = elicitations
+      if (dir.currentRoom?.kind === 'Private') {
+        const pendingNodes = await listPendingNodeApprovals(threadId).catch(() => null)
+        if (Array.isArray(pendingNodes) && currentThreadId.value === threadId) {
+          nodeApprovals.value = pendingNodes.filter((b) => b.state === 'awaiting_approval')
+        }
+      }
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
@@ -1060,6 +1104,8 @@ export const useChat = defineStore('chat', () => {
     mcpElicitations.value = []
     pendingMcpElicitations.value.clear()
     mcpElicitationErrors.value = {}
+    nodeApprovals.value = []
+    cancellingNodeCalls.value = new Set()
     checkpoints.value = []
     subagentRuns.value = []
     backgroundProcesses.value = []
@@ -1190,6 +1236,10 @@ export const useChat = defineStore('chat', () => {
     mcpElicitationError,
     onMcpElicitation,
     respondMcpElicitation,
+    nodeApprovals,
+    isNodeCallCancelling,
+    onNodeApprovalStatus,
+    cancelNodeApproval,
     checkpoints,
     undoError,
     undoBusy,

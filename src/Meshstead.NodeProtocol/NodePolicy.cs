@@ -67,6 +67,8 @@ public sealed class NodePolicy
     private readonly IReadOnlyList<string> _hardDenyPrefixes;
     private readonly IReadOnlyList<string> _writeDenyPrefixes;
     private readonly IReadOnlyList<string> _extraAskPrefixes;
+    private readonly IReadOnlySet<string> _allowedEnv;
+    private readonly bool _nativePrompts;
     private readonly int _approvalTimeoutSeconds;
 
     private NodePolicy(
@@ -78,6 +80,8 @@ public sealed class NodePolicy
         IReadOnlyList<string> hardDenyPrefixes,
         IReadOnlyList<string> writeDenyPrefixes,
         IReadOnlyList<string> extraAskPrefixes,
+        IReadOnlySet<string> allowedEnv,
+        bool nativePrompts,
         int approvalTimeoutSeconds)
     {
         _filesPosture = filesPosture;
@@ -88,12 +92,16 @@ public sealed class NodePolicy
         _hardDenyPrefixes = hardDenyPrefixes;
         _writeDenyPrefixes = writeDenyPrefixes;
         _extraAskPrefixes = extraAskPrefixes;
+        _allowedEnv = allowedEnv;
+        _nativePrompts = nativePrompts;
         _approvalTimeoutSeconds = approvalTimeoutSeconds;
     }
 
     public NodeFilesPosture FilesPosture => _filesPosture;
     public NodeShellPosture ShellPosture => _shellPosture;
     public IReadOnlyList<string> AllowedRoots => _allowedRoots;
+    public IReadOnlySet<string> AllowedEnv => _allowedEnv;
+    public bool NativePrompts => _nativePrompts;
     public int ApprovalTimeoutSeconds => _approvalTimeoutSeconds;
 
     public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count);
@@ -214,6 +222,15 @@ public sealed class NodePolicy
                 extraAsk.Add(CanonicalizePath(expanded, canonicalHome));
         }
 
+        var allowedEnv = new HashSet<string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var envName in config.AllowedEnv ?? [])
+        {
+            var trimmed = envName?.Trim();
+            if (!string.IsNullOrEmpty(trimmed) && !NodeEnvironmentFilter.IsHardBlocked(trimmed))
+                allowedEnv.Add(trimmed);
+        }
+
         var timeout = Math.Clamp(
             config.ApprovalTimeoutSeconds <= 0 ? NodeLimits.DefaultApprovalTimeoutSeconds : config.ApprovalTimeoutSeconds,
             15,
@@ -228,6 +245,8 @@ public sealed class NodePolicy
             hardDeny,
             writeDeny,
             extraAsk,
+            allowedEnv,
+            config.NativePrompts,
             timeout);
     }
 
@@ -306,6 +325,56 @@ public sealed class NodePolicy
 
         // NodeFilesPosture.Ask
         return new PolicyEvaluation(PolicyDecision.Ask, canonical, "Local policy (files: Ask) requires explicit approval.");
+    }
+
+    /// <summary>
+    /// Evaluates whether a local <c>device_exec</c> command may run, resolving and checking any requested
+    /// <paramref name="workingDirectory"/> against hard-denied credential/config prefixes.
+    /// </summary>
+    public PolicyEvaluation EvaluateShell(string? workingDirectory)
+    {
+        if (_shellPosture == NodeShellPosture.Off)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, "Local shell execution is disabled by policy (shell: Off).");
+
+        string resolvedDir;
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            resolvedDir = _allowedRoots.Count == 1 ? _allowedRoots[0] : _homeDir;
+        }
+        else
+        {
+            if (workingDirectory.IndexOf('\0') >= 0)
+                return new PolicyEvaluation(PolicyDecision.Deny, null, "Working directory contains invalid NUL character.");
+
+            var expanded = ExpandHome(workingDirectory.Trim(), _homeDir);
+            if (!Path.IsPathFullyQualified(expanded))
+            {
+                if (_allowedRoots.Count == 1)
+                    expanded = Path.Combine(_allowedRoots[0], expanded);
+                else
+                    return new PolicyEvaluation(PolicyDecision.Deny, null, "Working directory must be absolute (or start with ~/) when zero or multiple allowed roots are configured.");
+            }
+
+            try
+            {
+                resolvedDir = CanonicalizePath(expanded, _homeDir);
+            }
+            catch (Exception ex)
+            {
+                return new PolicyEvaluation(PolicyDecision.Deny, null, $"Working directory could not be resolved safely: {ex.Message}");
+            }
+
+            foreach (var denied in _hardDenyPrefixes)
+            {
+                if (IsUnderPrefix(resolvedDir, denied))
+                    return new PolicyEvaluation(PolicyDecision.Deny, resolvedDir, "Running commands inside protected credential or node-config directories is blocked by local policy.");
+            }
+        }
+
+        if (_shellPosture == NodeShellPosture.Allow)
+            return new PolicyEvaluation(PolicyDecision.Allow, resolvedDir, "Allowed by local policy (shell: Allow).");
+
+        return new PolicyEvaluation(PolicyDecision.Ask, resolvedDir, "Local policy (shell: Ask) requires explicit approval.");
     }
 
     private static bool IsAlwaysDeniedFileName(string fileName)

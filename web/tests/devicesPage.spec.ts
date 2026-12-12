@@ -91,11 +91,20 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
           command: 'meshstead-node pair https://meshstead.local --code MSN-ABCD-EFGH',
         },
       },
+      'PUT /api/me/devices/d1/paused': {
+        status: 200,
+        body: { id: 'd1', paused: true },
+      },
     })
 
     expect(wrapper.text()).toContain('Work Laptop')
     expect(wrapper.text()).toContain('Online')
     expect(wrapper.get('[data-device-posture]').text()).toContain('Files: Allow in roots (2 allowed roots)')
+    expect(wrapper.get('[data-device-posture]').text()).toContain('Shell: Off')
+
+    await wrapper.get('[data-toggle-pause-device]').trigger('click')
+    await flush()
+    expect(calls).toContain('PUT /api/me/devices/d1/paused')
 
     await wrapper.get('form').trigger('submit')
     await flush()

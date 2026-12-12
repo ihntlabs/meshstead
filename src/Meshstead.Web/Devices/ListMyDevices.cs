@@ -20,7 +20,8 @@ public sealed record UserDeviceView(
     string FilesPosture,
     string ShellPosture,
     int AllowedRootCount,
-    DateTimeOffset? ConnectedAt);
+    DateTimeOffset? ConnectedAt,
+    bool Paused = false);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -62,7 +63,8 @@ public static class ListMyDevicesEndpoint
                 (live?.FilesPosture ?? NodeBridgeFilesPosture.Off).ToString(),
                 (live?.ShellPosture ?? NodeBridgeShellPosture.Off).ToString(),
                 live?.AllowedRootCount ?? 0,
-                live?.ConnectedAt);
+                live?.ConnectedAt,
+                live?.Paused ?? false);
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

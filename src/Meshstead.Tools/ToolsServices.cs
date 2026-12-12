@@ -277,13 +277,15 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardCommentTool>();
         services.AddSingleton<ITool, CardDispatchTool>();
 
-        // Local companion device tools (meshstead-node Phase 1): dormant/hidden until private room + online paired device.
+        // Local companion device tools (meshstead-node): dormant/hidden until private room + online non-paused paired device.
         services.TryAddSingleton<INodeBridge>(NullNodeBridge.Instance);
+        services.TryAddSingleton<INodeApprovalNotifier>(NullNodeApprovalNotifier.Instance);
         services.AddSingleton<ITool, DeviceStatusTool>();
         services.AddSingleton<ITool, DeviceListFilesTool>();
         services.AddSingleton<ITool, DeviceReadFileTool>();
         services.AddSingleton<ITool, DeviceEditFileTool>();
         services.AddSingleton<ITool, DeviceWriteFileTool>();
+        services.AddSingleton<ITool, DeviceExecTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();

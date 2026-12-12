@@ -9,7 +9,7 @@ namespace Meshstead.Web.Devices;
 
 /// <summary>
 /// Server-side <see cref="INodeBridge"/> implementation over <see cref="NodeHub"/> and <see cref="NodeConnectionRegistry"/>.
-/// Re-verifies the canonical Wall-1 <see cref="NodeAccess.IsEligibleTurn"/> gate, org kill-switch, and
+/// Re-verifies the canonical Wall-1 <see cref="NodeAccess.IsEligibleTurn"/> gate, org kill-switch, pause state, and
 /// device ownership/revocation immediately before dispatching any call over the WebSocket.
 /// </summary>
 public sealed class NodeBridge(
@@ -27,6 +27,8 @@ public sealed class NodeBridge(
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
         CancellationToken ct)
     {
+        string deviceName;
+
         // Layer 3 Wall-1 enforcement right before hub send: verify room, speaker, org, subagent depth, and device in one batch.
         await using (var query = store.QuerySession())
         {
@@ -63,6 +65,17 @@ public sealed class NodeBridge(
             {
                 return new NodeBridgeCallResult(false, "", "NotEligibleTurn", NodeAccess.PrivateRoomOnlyRefusal);
             }
+
+            deviceName = device.Name;
+        }
+
+        if (registry.IsPaused(request.DeviceId))
+        {
+            return new NodeBridgeCallResult(
+                false,
+                "",
+                "Paused",
+                $"Device '{deviceName}' is currently paused. Resume it in the chat header or Settings → Devices to use local tools.");
         }
 
         if (!registry.TryGetLiveConnectionId(request.DeviceId, out var connectionId))
@@ -75,7 +88,18 @@ public sealed class NodeBridge(
             connectionId = reconnected;
         }
 
-        var pending = registry.RegisterPendingCall(request.DeviceId, request.CallKey, onStatus);
+        var pending = registry.RegisterPendingCall(
+            request.DeviceId,
+            request.Turn.Org.Value,
+            request.Turn.Speaker.Value,
+            request.Turn.Thread.Value,
+            request.Turn.Turn.Value,
+            request.Turn.Room.Value,
+            deviceName,
+            request.Tool,
+            request.CallKey,
+            onStatus);
+
         try
         {
             var wireReq = new NodeToolRequest(
@@ -83,7 +107,8 @@ public sealed class NodeBridge(
                 request.Tool,
                 request.ArgumentsJson,
                 request.AgentName,
-                request.TimeoutSeconds);
+                request.TimeoutSeconds,
+                request.DangerWarnings);
 
             await hub.Clients.Client(connectionId)
                 .SendAsync(NodeHubMethods.ExecuteTool, wireReq, ct)
@@ -105,18 +130,29 @@ public sealed class NodeBridge(
 
     public async Task CancelAsync(Guid deviceId, string callKey, string reason, CancellationToken ct)
     {
-        if (!registry.TryGetLiveConnectionId(deviceId, out var connectionId))
-            return;
-
-        try
+        if (registry.TryGetLiveConnectionId(deviceId, out var connectionId))
         {
-            await hub.Clients.Client(connectionId)
-                .SendAsync(NodeHubMethods.CancelTool, new NodeCancelRequest(callKey, reason), ct)
-                .ConfigureAwait(false);
+            try
+            {
+                await hub.Clients.Client(connectionId)
+                    .SendAsync(NodeHubMethods.CancelTool, new NodeCancelRequest(callKey, reason), ct)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort cancellation on disconnected socket.
+            }
         }
-        catch
+
+        registry.TryCancelPendingCall(deviceId, callKey, reason);
+    }
+
+    public async Task CancelForTurnAsync(Guid turnId, string reason, CancellationToken ct)
+    {
+        var calls = registry.GetPendingCallsForTurn(turnId);
+        foreach (var (deviceId, callKey) in calls)
         {
-            // Best-effort cancellation on disconnected socket.
+            await CancelAsync(deviceId, callKey, reason, ct).ConfigureAwait(false);
         }
     }
 }

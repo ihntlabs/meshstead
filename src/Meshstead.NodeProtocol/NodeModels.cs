@@ -35,6 +35,9 @@ public enum NodeToolErrorCode
     InvalidArgs = 11,
     Cancelled = 12,
     InternalError = 13,
+    TimedOut = 14,
+    ProcessFailed = 15,
+    Paused = 16,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<NodeApprovalDecision>))]
@@ -66,7 +69,8 @@ public sealed record NodeToolRequest(
     string Tool,
     string ArgumentsJson,
     string? AgentName,
-    int TimeoutSeconds);
+    int TimeoutSeconds,
+    IReadOnlyList<string>? DangerWarnings = null);
 
 /// <summary>Interim execution update sent from the device back to <c>NodeHub</c> (e.g. awaiting local approval).</summary>
 public sealed record NodeToolStatusUpdate(
@@ -111,6 +115,8 @@ public sealed class NodePolicyConfig
     public List<string> AllowInRoots { get; set; } = [];
     public List<string> ExtraDenyPaths { get; set; } = [];
     public List<string> ExtraAskPaths { get; set; } = [];
+    public List<string> AllowedEnv { get; set; } = [];
+    public bool NativePrompts { get; set; } = true;
     public int ApprovalTimeoutSeconds { get; set; } = NodeLimits.DefaultApprovalTimeoutSeconds;
 }
 
@@ -176,7 +182,16 @@ public sealed record DeviceWriteFileArgs(
     [property: JsonPropertyName("content")] string Content,
     [property: JsonPropertyName("create_directories")] bool CreateDirectories = false);
 
-/// <summary>Tool names for Phase 1 device tools.</summary>
+/// <summary>
+/// Arguments for <c>device_exec</c>. Deliberately omits any <c>secrets</c> property so server Vault /
+/// UserSecret credentials never cross <c>/hubs/node</c>.
+/// </summary>
+public sealed record DeviceExecArgs(
+    [property: JsonPropertyName("command")] string Command,
+    [property: JsonPropertyName("working_directory")] string? WorkingDirectory = null,
+    [property: JsonPropertyName("timeout_seconds")] int? TimeoutSeconds = null);
+
+/// <summary>Tool names for paired device tools.</summary>
 public static class NodeToolNames
 {
     public const string Status = "device_status";
@@ -184,6 +199,7 @@ public static class NodeToolNames
     public const string ReadFile = "device_read_file";
     public const string EditFile = "device_edit_file";
     public const string WriteFile = "device_write_file";
+    public const string Exec = "device_exec";
 
     public static readonly string[] Phase1All =
     [
@@ -192,6 +208,16 @@ public static class NodeToolNames
         ReadFile,
         EditFile,
         WriteFile,
+    ];
+
+    public static readonly string[] Phase2All =
+    [
+        Status,
+        ListFiles,
+        ReadFile,
+        EditFile,
+        WriteFile,
+        Exec,
     ];
 }
 

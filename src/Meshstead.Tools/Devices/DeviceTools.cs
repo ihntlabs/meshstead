@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Devices;
@@ -8,14 +10,25 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools.Devices;
 
+internal enum DeviceCapabilityRequirement
+{
+    None = 0,
+    Files = 1,
+    Shell = 2,
+}
+
 /// <summary>
-/// Shared Wall-1 eligibility gate, device resolution, and <see cref="PauseableBudget"/> /
-/// <see cref="ITurnLeaseExtender"/> coordination during local <c>Ask</c> approval waits for all <c>device_*</c> tools.
+/// Shared Wall-1 eligibility gate, device resolution, pause check, <see cref="PauseableBudget"/> /
+/// <see cref="ITurnLeaseExtender"/> coordination, and <see cref="INodeApprovalNotifier"/> live banner
+/// broadcasting during local <c>Ask</c> approval waits for all <c>device_*</c> tools.
 /// </summary>
 internal static class DeviceToolRunner
 {
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan WriteTimeout = ToolLimits.Ordinary;
+    public static readonly TimeSpan ExecTimeout = ToolRegistry.MaxTimeout;
+    public const int MaxExecCommandBytes = 32 * 1024;
+    public const int MaxExecTimeoutSeconds = 600;
     private static readonly TimeSpan LocalApprovalWindow = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxTotalExecution = TimeSpan.FromSeconds(630);
@@ -26,7 +39,7 @@ internal static class DeviceToolRunner
         ToolCall call,
         TurnContext ctx,
         IServiceProvider services,
-        bool requiresFilesEnabled,
+        DeviceCapabilityRequirement requirement,
         CancellationToken ct)
     {
         var callScope = services.GetService<ToolCallScope>();
@@ -115,8 +128,14 @@ internal static class DeviceToolRunner
             return (null, $"Multiple paired devices are online ({names}). Specify \"device\" with the device slug or ID.");
         }
 
-        if (requiresFilesEnabled && chosen.FilesPosture == NodeBridgeFilesPosture.Off)
+        if (chosen.Paused)
+            return (null, $"Device '{chosen.Name}' is currently paused. Resume it in the chat header or Settings → Devices to use local tools.");
+
+        if (requirement == DeviceCapabilityRequirement.Files && chosen.FilesPosture == NodeBridgeFilesPosture.Off)
             return (null, $"Local file access is disabled on '{chosen.Name}' (policy files: Off).");
+
+        if (requirement == DeviceCapabilityRequirement.Shell && chosen.ShellPosture == NodeBridgeShellPosture.Off)
+            return (null, $"Local shell execution is disabled on '{chosen.Name}' (policy shell: Off).");
 
         return (new ResolvedDeviceCall(chosen, call.ArgumentsJson), null);
     }
@@ -125,15 +144,17 @@ internal static class DeviceToolRunner
         ToolCall call,
         TurnContext ctx,
         IServiceProvider services,
-        bool requiresFilesEnabled,
-        CancellationToken ct)
+        DeviceCapabilityRequirement requirement,
+        CancellationToken ct,
+        IReadOnlyList<string>? dangerWarnings = null)
     {
         var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
-        var (resolved, error) = await PrepareAsync(call, ctx, services, requiresFilesEnabled, ct).ConfigureAwait(false);
+        var (resolved, error) = await PrepareAsync(call, ctx, services, requirement, ct).ConfigureAwait(false);
         if (error is not null || resolved is null)
             return ToolResult.Fail(error ?? NodeAccess.PrivateRoomOnlyRefusal, visibility);
 
         var bridge = services.GetService<INodeBridge>() ?? NullNodeBridge.Instance;
+        var approvalNotifier = services.GetService<INodeApprovalNotifier>() ?? NullNodeApprovalNotifier.Instance;
         var callScope = services.GetService<ToolCallScope>();
         var leaseExtender = services.GetService<ITurnLeaseExtender>();
         var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -145,6 +166,9 @@ internal static class DeviceToolRunner
 
         IDisposable? suspendedBudget = null;
         var budgetLock = new object();
+        var emittedAwaiting = 0;
+        var lastSummary = $"Run {call.Tool}";
+        string? lastApprovalId = null;
 
         void ResumeIfSuspended()
         {
@@ -161,6 +185,10 @@ internal static class DeviceToolRunner
         {
             if (string.Equals(status.State, "awaiting_approval", StringComparison.OrdinalIgnoreCase))
             {
+                if (!string.IsNullOrWhiteSpace(status.Summary))
+                    lastSummary = status.Summary;
+                lastApprovalId = status.ApprovalId;
+
                 if (callScope is not null)
                 {
                     var totalSuspended = callScope.TotalSuspended;
@@ -181,10 +209,41 @@ internal static class DeviceToolRunner
                         }
                     }
                 }
+
+                Volatile.Write(ref emittedAwaiting, 1);
+                await approvalNotifier.NotifyAsync(new NodeApprovalBanner(
+                    ctx.Thread.Value,
+                    turnId,
+                    ctx.Room.Value,
+                    ctx.Org.Value,
+                    ctx.Speaker.Value,
+                    resolved.Device.DeviceId,
+                    resolved.Device.Name,
+                    callKey,
+                    call.Tool,
+                    lastSummary,
+                    "awaiting_approval",
+                    lastApprovalId), CancellationToken.None).ConfigureAwait(false);
             }
             else if (string.Equals(status.State, "running", StringComparison.OrdinalIgnoreCase))
             {
                 ResumeIfSuspended();
+                if (Interlocked.Exchange(ref emittedAwaiting, 0) != 0)
+                {
+                    await approvalNotifier.NotifyAsync(new NodeApprovalBanner(
+                        ctx.Thread.Value,
+                        turnId,
+                        ctx.Room.Value,
+                        ctx.Org.Value,
+                        ctx.Speaker.Value,
+                        resolved.Device.DeviceId,
+                        resolved.Device.Name,
+                        callKey,
+                        call.Tool,
+                        lastSummary,
+                        "running",
+                        lastApprovalId), CancellationToken.None).ConfigureAwait(false);
+                }
             }
         }
 
@@ -199,7 +258,8 @@ internal static class DeviceToolRunner
                 ctx.Agent.Value,
                 (int)Math.Ceiling(budget.TotalSeconds),
                 callScope?.ParentSubagentRunId,
-                callScope?.DelegationDepth ?? 0);
+                callScope?.DelegationDepth ?? 0,
+                dangerWarnings);
 
             var result = await bridge.InvokeAsync(req, OnStatusAsync, ct).ConfigureAwait(false);
             if (!result.Ok)
@@ -210,10 +270,30 @@ internal static class DeviceToolRunner
         finally
         {
             ResumeIfSuspended();
+            if (Interlocked.Exchange(ref emittedAwaiting, 0) != 0)
+            {
+                try
+                {
+                    await approvalNotifier.NotifyAsync(new NodeApprovalBanner(
+                        ctx.Thread.Value,
+                        turnId,
+                        ctx.Room.Value,
+                        ctx.Org.Value,
+                        ctx.Speaker.Value,
+                        resolved.Device.DeviceId,
+                        resolved.Device.Name,
+                        callKey,
+                        call.Tool,
+                        lastSummary,
+                        "completed",
+                        lastApprovalId), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
+            }
         }
     }
 
-    private static bool HoldsRedactionMarker(string? text) =>
+    internal static bool HoldsRedactionMarker(string? text) =>
         !string.IsNullOrEmpty(text)
         && (WriteFileTool.HoldsHidden(text)
             || text.Contains("[output not checked]", StringComparison.Ordinal));
@@ -237,12 +317,12 @@ public sealed class DeviceStatusTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, requiresFilesEnabled: false, ct).ConfigureAwait(false);
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.None, ct).ConfigureAwait(false);
         return error is not null ? ApprovalNeed.Fails(error) : null;
     }
 
     public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        DeviceToolRunner.InvokeAsync(call, ctx, services, requiresFilesEnabled: false, ct);
+        DeviceToolRunner.InvokeAsync(call, ctx, services, DeviceCapabilityRequirement.None, ct);
 }
 
 /// <summary><c>device_list_files</c>: lists files and subdirectories on a paired local device subject to local <c>policy.json</c>.</summary>
@@ -263,12 +343,12 @@ public sealed class DeviceListFilesTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, requiresFilesEnabled: true, ct).ConfigureAwait(false);
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct).ConfigureAwait(false);
         return error is not null ? ApprovalNeed.Fails(error) : null;
     }
 
     public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        DeviceToolRunner.InvokeAsync(call, ctx, services, requiresFilesEnabled: true, ct);
+        DeviceToolRunner.InvokeAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct);
 }
 
 /// <summary><c>device_read_file</c>: reads paged UTF-8 text lines from a file on a paired local device subject to local <c>policy.json</c>.</summary>
@@ -289,12 +369,12 @@ public sealed class DeviceReadFileTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, requiresFilesEnabled: true, ct).ConfigureAwait(false);
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct).ConfigureAwait(false);
         return error is not null ? ApprovalNeed.Fails(error) : null;
     }
 
     public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        DeviceToolRunner.InvokeAsync(call, ctx, services, requiresFilesEnabled: true, ct);
+        DeviceToolRunner.InvokeAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct);
 }
 
 /// <summary><c>device_edit_file</c>: exact search-and-replace edit on a paired local device subject to local <c>policy.json</c>.</summary>
@@ -315,12 +395,12 @@ public sealed class DeviceEditFileTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, requiresFilesEnabled: true, ct).ConfigureAwait(false);
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct).ConfigureAwait(false);
         return error is not null ? ApprovalNeed.Fails(error) : null;
     }
 
     public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        DeviceToolRunner.InvokeAsync(call, ctx, services, requiresFilesEnabled: true, ct);
+        DeviceToolRunner.InvokeAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct);
 }
 
 /// <summary><c>device_write_file</c>: writes a UTF-8 text file on a paired local device subject to local <c>policy.json</c>.</summary>
@@ -341,10 +421,157 @@ public sealed class DeviceWriteFileTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, requiresFilesEnabled: true, ct).ConfigureAwait(false);
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct).ConfigureAwait(false);
         return error is not null ? ApprovalNeed.Fails(error) : null;
     }
 
     public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        DeviceToolRunner.InvokeAsync(call, ctx, services, requiresFilesEnabled: true, ct);
+        DeviceToolRunner.InvokeAsync(call, ctx, services, DeviceCapabilityRequirement.Files, ct);
+}
+
+/// <summary>
+/// <c>device_exec</c>: runs a shell command on the user's paired local device via <c>ToolSends.LongQueue</c> (<c>630s</c> max).
+/// Strictly omits any <c>secrets</c> property. Implements the role-split single-prompt model:
+/// when local <c>shell</c> posture is <c>Allow</c>, <see cref="DangerousCommands.Check"/> raises a standard server
+/// Approval Card (preserving <see cref="ApprovalAuthority.YoloHardlineKeys"/>); when <c>Ask</c>, skips the server
+/// card and prompts once locally while suspending budget and broadcasting a live chat status banner.
+/// </summary>
+public sealed class DeviceExecTool : ITool
+{
+    public const string Name = "device_exec";
+
+    // Strictly NO "secrets" property — server Vault / UserSecret values never cross /hubs/node.
+    private const string Schema =
+        """{"type":"object","properties":{"command":{"type":"string","description":"The shell command to run on the paired local device."},"working_directory":{"type":"string","description":"Optional working directory on the paired device (absolute or ~/...)."},"timeout_seconds":{"type":"integer","minimum":1,"maximum":600,"description":"Optional timeout in seconds (1 to 600)."},"device":{"type":"string","description":"Optional paired device slug or ID. Required only when multiple devices are online."}},"required":["command"]}""";
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Runs a shell command on the user's paired local device under its local policy.json, clean environment allowlist, process-group timeout teardown, and 256 KB output cap. Available only in a private 1-on-1 chat when local shell policy is Ask or Allow.",
+        Schema,
+        ToolEffect.Write,
+        DeviceToolRunner.ExecTimeout,
+        Group: ToolGroups.Device);
+
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var (resolved, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Shell, ct).ConfigureAwait(false);
+        if (error is not null || resolved is null)
+            return ApprovalNeed.Fails(error ?? NodeAccess.PrivateRoomOnlyRefusal);
+
+        if (!TryReadArgs(call.ArgumentsJson, out var command, out var findings, out var argError))
+            return ApprovalNeed.Fails(argError);
+
+        // Role-split single-prompt UX:
+        // - shell: Allow -> DangerousCommands triggers standard server Approval Card (preserving YoloHardlineKeys).
+        // - shell: Ask   -> skip server card (zero double-prompt); user approves once locally with warnings shown.
+        if (resolved.Device.ShellPosture == NodeBridgeShellPosture.Allow && findings.Count > 0)
+            return CommandRun.Need(ctx, findings, command, "any local device command");
+
+        return null;
+    }
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
+        if (!TryReadArgs(call.ArgumentsJson, out _, out var findings, out var argError))
+            return ToolResult.Fail(argError, visibility);
+
+        IReadOnlyList<string>? warnings = findings.Count > 0
+            ? findings.Select(f => f.Reason).ToList()
+            : null;
+
+        return await DeviceToolRunner.InvokeAsync(
+            call,
+            ctx,
+            services,
+            DeviceCapabilityRequirement.Shell,
+            ct,
+            dangerWarnings: warnings).ConfigureAwait(false);
+    }
+
+    private static bool TryReadArgs(
+        string? argumentsJson,
+        out string command,
+        out IReadOnlyList<DangerFinding> findings,
+        out string error)
+    {
+        command = "";
+        findings = [];
+        error = "";
+
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            error = "Give the command to run in \"command\".";
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(argumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = "The arguments must be a JSON object.";
+                return false;
+            }
+
+            // Strictly refuse any "secrets" property on device_exec.
+            if (doc.RootElement.TryGetProperty("secrets", out var secretsEl) && secretsEl.ValueKind != JsonValueKind.Null)
+            {
+                error = "device_exec does not accept a \"secrets\" parameter; server secrets never cross to local devices.";
+                return false;
+            }
+
+            if (!doc.RootElement.TryGetProperty("command", out var cmdEl)
+                || cmdEl.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(cmdEl.GetString()))
+            {
+                error = "Give the command to run in \"command\".";
+                return false;
+            }
+
+            var text = cmdEl.GetString()!;
+            if (DeviceToolRunner.HoldsRedactionMarker(text))
+            {
+                error = WriteFileTool.MaskedContent;
+                return false;
+            }
+
+            if (Encoding.UTF8.GetByteCount(text) > DeviceToolRunner.MaxExecCommandBytes)
+            {
+                error = string.Create(CultureInfo.InvariantCulture, $"The command is over {DeviceToolRunner.MaxExecCommandBytes:N0} bytes.");
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("working_directory", out var cwdEl)
+                && cwdEl.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+            {
+                error = "\"working_directory\" must be a string path.";
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("timeout_seconds", out var timeoutEl)
+                && timeoutEl.ValueKind != JsonValueKind.Null)
+            {
+                if (timeoutEl.ValueKind != JsonValueKind.Number
+                    || !timeoutEl.TryGetInt32(out var secs)
+                    || secs < 1
+                    || secs > DeviceToolRunner.MaxExecTimeoutSeconds)
+                {
+                    error = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"\"timeout_seconds\" must be from 1 to {DeviceToolRunner.MaxExecTimeoutSeconds}.");
+                    return false;
+                }
+            }
+
+            command = text;
+            findings = DangerousCommands.Check(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            error = "The arguments were not valid JSON.";
+            return false;
+        }
+    }
 }

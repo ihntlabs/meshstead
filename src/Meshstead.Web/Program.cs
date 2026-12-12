@@ -232,6 +232,8 @@ builder.Services.AddSignalR()
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddScoped<Meshstead.Devices.UserDeviceStore>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
+builder.Services.AddSingleton<Meshstead.Web.Devices.HubNodeApprovalNotifier>();
+builder.Services.AddSingleton<Meshstead.Devices.INodeApprovalNotifier>(sp => sp.GetRequiredService<Meshstead.Web.Devices.HubNodeApprovalNotifier>());
 builder.Services.AddSingleton<Meshstead.Devices.INodeBridge, Meshstead.Web.Devices.NodeBridge>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();

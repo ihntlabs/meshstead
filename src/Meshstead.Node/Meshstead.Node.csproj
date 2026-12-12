@@ -7,6 +7,7 @@
     <RootNamespace>Meshstead.Node</RootNamespace>
     <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <StripSymbols>true</StripSymbols>

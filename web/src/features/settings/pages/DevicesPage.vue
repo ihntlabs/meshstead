@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, Laptop, Pencil, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
 import { useId } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { Badge } from '@/shared/ui/badge'
@@ -30,6 +30,7 @@ const {
   generatePairCode,
   saveRename,
   confirmRevoke,
+  togglePause,
   startRename,
   submitRename,
   copyCommand,
@@ -49,18 +50,24 @@ function formatDateTime(iso: string | null) {
 }
 
 function statusLabel(d: UserDeviceView): string {
+  if (d.paused && (d.online || d.inGraceWindow)) return 'Paused'
   if (d.online) return 'Online'
   if (d.inGraceWindow) return 'Reconnecting'
   return 'Offline'
 }
 
 function postureSummary(d: UserDeviceView): string {
-  if (d.filesPosture === 'AllowInRoots') {
-    const roots = d.allowedRootCount === 1 ? '1 allowed root' : `${d.allowedRootCount} allowed roots`
-    return `Files: Allow in roots (${roots})`
-  }
-  if (d.filesPosture === 'Ask') return 'Files: Ask locally'
-  return 'Files: Off'
+  const files = d.filesPosture === 'AllowInRoots'
+    ? `Files: Allow in roots (${d.allowedRootCount === 1 ? '1 allowed root' : `${d.allowedRootCount} allowed roots`})`
+    : d.filesPosture === 'Ask'
+      ? 'Files: Ask locally'
+      : 'Files: Off'
+  const shell = d.shellPosture === 'Allow'
+    ? 'Shell: Allow'
+    : d.shellPosture === 'Ask'
+      ? 'Shell: Ask locally'
+      : 'Shell: Off'
+  return `${files} · ${shell}`
 }
 </script>
 
@@ -222,17 +229,25 @@ function postureSummary(d: UserDeviceView): string {
                   aria-hidden="true"
                   :class="[
                     'inline-block size-2.5 shrink-0 rounded-full',
-                    device.online
-                      ? 'bg-status-success'
-                      : device.inGraceWindow
-                        ? 'bg-status-warning'
-                        : 'bg-muted-foreground/40',
+                    device.paused && (device.online || device.inGraceWindow)
+                      ? 'bg-status-warning'
+                      : device.online
+                        ? 'bg-status-success'
+                        : device.inGraceWindow
+                          ? 'bg-status-warning'
+                          : 'bg-muted-foreground/40',
                   ]"
                 />
                 <span class="font-semibold text-foreground break-words">{{ device.name }}</span>
                 <Badge
                   variant="outline"
-                  :class="device.online ? 'border-status-success/40 text-status-success' : 'text-muted-foreground'"
+                  :class="
+                    device.paused && (device.online || device.inGraceWindow)
+                      ? 'border-status-warning/40 text-status-warning'
+                      : device.online
+                        ? 'border-status-success/40 text-status-success'
+                        : 'text-muted-foreground'
+                  "
                 >
                   {{ statusLabel(device) }}
                 </Badge>
@@ -248,6 +263,20 @@ function postureSummary(d: UserDeviceView): string {
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
+              <Button
+                v-if="device.online || device.inGraceWindow"
+                type="button"
+                :variant="device.paused ? 'default' : 'outline'"
+                size="sm"
+                data-toggle-pause-device
+                class="pointer-coarse:min-h-11"
+                :disabled="togglePause.isPending.value"
+                @click="togglePause.mutate({ id: device.id, paused: !device.paused })"
+              >
+                <Play v-if="device.paused" data-icon="inline-start" />
+                <Pause v-else data-icon="inline-start" />
+                {{ device.paused ? 'Resume' : 'Pause' }}
+              </Button>
               <Button
                 type="button"
                 variant="outline"

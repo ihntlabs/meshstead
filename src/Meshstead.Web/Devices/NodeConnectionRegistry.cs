@@ -7,12 +7,28 @@ namespace Meshstead.Web.Devices;
 
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
-/// so brief Wi-Fi/SignalR blips do not bust Anthropic prompt caches, tracks in-flight tool call
-/// completions, and supports immediate socket teardown on revoke, deactivation, or org kill-switch.
+/// so brief Wi-Fi/SignalR blips do not bust Anthropic prompt caches, holds a 15-second mid-call
+/// reconnect grace window for in-flight tool calls so buffered results deliver cleanly on reconnect,
+/// tracks per-device pause state and active local-approval banners, and supports immediate socket
+/// teardown on revoke, deactivation, or org kill-switch.
 /// </summary>
-public sealed class NodeConnectionRegistry(TimeProvider clock)
+public sealed class NodeConnectionRegistry
 {
     public static readonly TimeSpan ReconnectGrace = TimeSpan.FromSeconds(NodeLimits.ReconnectGraceSeconds);
+    public static readonly TimeSpan DefaultCallReconnectGrace = TimeSpan.FromSeconds(NodeLimits.ExecReconnectGraceSeconds);
+
+    private readonly TimeProvider _clock;
+    private readonly TimeSpan _callReconnectGrace;
+
+    public NodeConnectionRegistry(TimeProvider clock) : this(clock, DefaultCallReconnectGrace)
+    {
+    }
+
+    internal NodeConnectionRegistry(TimeProvider clock, TimeSpan callReconnectGrace)
+    {
+        _clock = clock;
+        _callReconnectGrace = callReconnectGrace;
+    }
 
     private sealed class DeviceState
     {
@@ -26,20 +42,33 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
         public NodeFilesPosture FilesPosture { get; set; } = NodeFilesPosture.Off;
         public NodeShellPosture ShellPosture { get; set; } = NodeShellPosture.Off;
         public int AllowedRootCount { get; set; }
+        public bool Paused { get; set; }
         public string? Os { get; set; }
         public string? Arch { get; set; }
         public string? ClientVersion { get; set; }
         public DateTimeOffset? ConnectedAt { get; set; }
         public DateTimeOffset? DisconnectedAt { get; set; }
         public TaskCompletionSource<string>? ReconnectWaiter { get; set; }
+        public long DisconnectEpoch { get; set; }
+        public ITimer? CallDisconnectTimer { get; set; }
     }
 
     public sealed class PendingCall
     {
         public required Guid DeviceId { get; init; }
+        public required Guid OrgId { get; init; }
+        public required Guid PersonId { get; init; }
+        public required Guid ThreadId { get; init; }
+        public required Guid TurnId { get; init; }
+        public required Guid RoomId { get; init; }
+        public required string DeviceName { get; init; }
+        public required string Tool { get; init; }
         public required string CallKey { get; init; }
         public required TaskCompletionSource<NodeBridgeCallResult> Tcs { get; init; }
         public Func<NodeBridgeStatusUpdate, Task>? OnStatus { get; init; }
+        public volatile string? CurrentState;
+        public volatile string? CurrentSummary;
+        public volatile string? CurrentApprovalId;
     }
 
     private readonly Lock _lock = new();
@@ -51,7 +80,8 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
     {
         HubCallerContext? superseded = null;
         TaskCompletionSource<string>? waiter = null;
-        var now = clock.GetUtcNow();
+        ITimer? oldTimer = null;
+        var now = _clock.GetUtcNow();
 
         lock (_lock)
         {
@@ -68,6 +98,9 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
                 existing.HubContext = context;
                 existing.ConnectedAt = now;
                 existing.DisconnectedAt = null;
+                existing.DisconnectEpoch++;
+                oldTimer = existing.CallDisconnectTimer;
+                existing.CallDisconnectTimer = null;
                 waiter = existing.ReconnectWaiter;
                 existing.ReconnectWaiter = null;
             }
@@ -92,22 +125,24 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
             _byConnection[context.ConnectionId] = device.Id;
         }
 
+        oldTimer?.Dispose();
         waiter?.TrySetResult(context.ConnectionId);
         superseded?.Abort();
     }
 
-    public void RecordHello(string connectionId, NodeHello hello)
+    public Guid? RecordHello(string connectionId, NodeHello hello)
     {
         lock (_lock)
         {
-            if (!_byConnection.TryGetValue(connectionId, out var deviceId)) return;
-            if (!_devices.TryGetValue(deviceId, out var state)) return;
+            if (!_byConnection.TryGetValue(connectionId, out var deviceId)) return null;
+            if (!_devices.TryGetValue(deviceId, out var state)) return null;
             state.FilesPosture = hello.Posture.Files;
             state.ShellPosture = hello.Posture.Shell;
             state.AllowedRootCount = hello.Posture.AllowedRootCount;
             state.Os = hello.Os;
             state.Arch = hello.Arch;
             state.ClientVersion = hello.ClientVersion;
+            return state.PersonId;
         }
     }
 
@@ -123,24 +158,104 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
         }
     }
 
-    public void OnDisconnected(string connectionId)
+    public bool SetPaused(Guid deviceId, bool paused)
     {
-        Guid? disconnectedDevice = null;
-        var now = clock.GetUtcNow();
         lock (_lock)
         {
-            if (!_byConnection.Remove(connectionId, out var deviceId)) return;
-            if (!_devices.TryGetValue(deviceId, out var state)) return;
-            if (state.ConnectionId != connectionId) return;
+            if (_devices.TryGetValue(deviceId, out var state))
+            {
+                state.Paused = paused;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool IsPaused(Guid deviceId)
+    {
+        lock (_lock)
+            return _devices.TryGetValue(deviceId, out var state) && state.Paused;
+    }
+
+    /// <summary>
+    /// Handles a WebSocket disconnect on <c>/hubs/node</c>. Holds in-flight tool calls alive for
+    /// <see cref="DefaultCallReconnectGrace"/> (15s) so a quick reconnect can deliver buffered results
+    /// without auto-retrying mutating tools; after 15s, fails any still-pending calls.
+    /// Returns the disconnected device's <c>PersonId</c> if a live connection transitioned offline.
+    /// </summary>
+    public Guid? OnDisconnected(string connectionId)
+    {
+        Guid? personId = null;
+        Guid disconnectedDevice = Guid.Empty;
+        long epoch = 0;
+        ITimer? oldTimer = null;
+        var now = _clock.GetUtcNow();
+        var hasPendingCalls = false;
+
+        lock (_lock)
+        {
+            if (!_byConnection.Remove(connectionId, out var deviceId)) return null;
+            if (!_devices.TryGetValue(deviceId, out var state)) return null;
+            if (state.ConnectionId != connectionId) return null;
 
             state.ConnectionId = null;
             state.HubContext = null;
             state.DisconnectedAt = now;
+            state.DisconnectEpoch++;
+            epoch = state.DisconnectEpoch;
+            oldTimer = state.CallDisconnectTimer;
+            state.CallDisconnectTimer = null;
             disconnectedDevice = deviceId;
+            personId = state.PersonId;
+
+            foreach (var p in _pendingCalls.Values)
+            {
+                if (p.DeviceId == deviceId)
+                {
+                    hasPendingCalls = true;
+                    break;
+                }
+            }
+
+            if (hasPendingCalls)
+            {
+                state.CallDisconnectTimer = _clock.CreateTimer(
+                    _ => OnCallReconnectGraceExpired(disconnectedDevice, epoch),
+                    state: null,
+                    dueTime: _callReconnectGrace,
+                    period: Timeout.InfiniteTimeSpan);
+            }
         }
 
-        if (disconnectedDevice is { } id)
-            FailCallsForDevice(id, "DeviceDisconnected", "The paired device disconnected before returning a result.");
+        oldTimer?.Dispose();
+        return personId;
+    }
+
+    private void OnCallReconnectGraceExpired(Guid deviceId, long expectedEpoch)
+    {
+        ITimer? timerToDispose = null;
+        var stillDisconnected = false;
+
+        lock (_lock)
+        {
+            if (_devices.TryGetValue(deviceId, out var state)
+                && state.ConnectionId is null
+                && state.DisconnectEpoch == expectedEpoch)
+            {
+                stillDisconnected = true;
+                timerToDispose = state.CallDisconnectTimer;
+                state.CallDisconnectTimer = null;
+            }
+        }
+
+        timerToDispose?.Dispose();
+        if (stillDisconnected)
+        {
+            FailCallsForDevice(
+                deviceId,
+                "DeviceDisconnected",
+                $"The paired device stayed disconnected for more than {(int)_callReconnectGrace.TotalSeconds}s; the command was cancelled and its outcome is uncertain.");
+        }
     }
 
     public bool TryGetLiveConnectionId(Guid deviceId, out string connectionId)
@@ -166,14 +281,14 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
                 return null;
             if (state.ConnectionId is { } conn)
                 return conn;
-            if (state.DisconnectedAt is not { } disc || clock.GetUtcNow() - disc > ReconnectGrace)
+            if (state.DisconnectedAt is not { } disc || _clock.GetUtcNow() - disc > ReconnectGrace)
                 return null;
             waiter = state.ReconnectWaiter ??= new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         try
         {
-            return await waiter.Task.WaitAsync(wait, clock, ct).ConfigureAwait(false);
+            return await waiter.Task.WaitAsync(wait, _clock, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
@@ -187,7 +302,7 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
 
     public IReadOnlyList<NodeBridgeDevice> GetAvailableDevices(Guid orgId, Guid personId)
     {
-        var now = clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
         var list = new List<NodeBridgeDevice>();
         lock (_lock)
         {
@@ -206,7 +321,7 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
 
     public NodeBridgeDevice? GetLiveOverlay(Guid deviceId)
     {
-        var now = clock.GetUtcNow();
+        var now = _clock.GetUtcNow();
         lock (_lock)
         {
             if (!_devices.TryGetValue(deviceId, out var s)) return null;
@@ -217,11 +332,28 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
         }
     }
 
-    public PendingCall RegisterPendingCall(Guid deviceId, string callKey, Func<NodeBridgeStatusUpdate, Task>? onStatus)
+    public PendingCall RegisterPendingCall(
+        Guid deviceId,
+        Guid orgId,
+        Guid personId,
+        Guid threadId,
+        Guid turnId,
+        Guid roomId,
+        string deviceName,
+        string tool,
+        string callKey,
+        Func<NodeBridgeStatusUpdate, Task>? onStatus)
     {
         var pending = new PendingCall
         {
             DeviceId = deviceId,
+            OrgId = orgId,
+            PersonId = personId,
+            ThreadId = threadId,
+            TurnId = turnId,
+            RoomId = roomId,
+            DeviceName = deviceName,
+            Tool = tool,
             CallKey = callKey,
             Tcs = new TaskCompletionSource<NodeBridgeCallResult>(TaskCreationOptions.RunContinuationsAsynchronously),
             OnStatus = onStatus,
@@ -233,20 +365,82 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
 
     public void RemovePendingCall(string callKey) => _pendingCalls.TryRemove(callKey, out _);
 
+    public IReadOnlyList<NodeApprovalBanner> ListAwaitingApprovals(Guid orgId, Guid personId, Guid? threadId = null)
+    {
+        var list = new List<NodeApprovalBanner>();
+        foreach (var p in _pendingCalls.Values)
+        {
+            if (p.OrgId != orgId || p.PersonId != personId) continue;
+            if (threadId is { } tid && p.ThreadId != tid) continue;
+            if (!string.Equals(p.CurrentState, "awaiting_approval", StringComparison.OrdinalIgnoreCase)) continue;
+            list.Add(new NodeApprovalBanner(
+                p.ThreadId,
+                p.TurnId,
+                p.RoomId,
+                p.OrgId,
+                p.PersonId,
+                p.DeviceId,
+                p.DeviceName,
+                p.CallKey,
+                p.Tool,
+                p.CurrentSummary ?? $"Run {p.Tool}",
+                "awaiting_approval",
+                p.CurrentApprovalId));
+        }
+        return list;
+    }
+
+    public IReadOnlyList<(Guid DeviceId, string CallKey)> GetPendingCallsForTurn(Guid turnId)
+    {
+        var list = new List<(Guid, string)>();
+        foreach (var p in _pendingCalls.Values)
+        {
+            if (p.TurnId == turnId)
+                list.Add((p.DeviceId, p.CallKey));
+        }
+        return list;
+    }
+
+    public bool TryCancelPendingCall(Guid deviceId, string callKey, string reason)
+    {
+        if (!_pendingCalls.TryGetValue(callKey, out var pending) || pending.DeviceId != deviceId)
+            return false;
+
+        if (_pendingCalls.TryRemove(callKey, out _))
+        {
+            pending.CurrentState = "cancelled";
+            pending.Tcs.TrySetResult(new NodeBridgeCallResult(
+                Ok: false,
+                Content: "",
+                ErrorCode: "Cancelled",
+                ErrorMessage: string.IsNullOrWhiteSpace(reason) ? "Cancelled by user." : reason));
+            return true;
+        }
+        return false;
+    }
+
     public async Task ReportStatusAsync(string connectionId, NodeToolStatusUpdate update)
     {
         if (!TryGetDeviceForConnection(connectionId, out var deviceId)) return;
         if (_pendingCalls.TryGetValue(update.CallKey, out var pending)
-            && pending.DeviceId == deviceId
-            && pending.OnStatus is { } callback)
+            && pending.DeviceId == deviceId)
         {
-            try
+            pending.CurrentState = update.State;
+            if (!string.IsNullOrWhiteSpace(update.Summary))
+                pending.CurrentSummary = update.Summary;
+            if (!string.IsNullOrWhiteSpace(update.ApprovalId))
+                pending.CurrentApprovalId = update.ApprovalId;
+
+            if (pending.OnStatus is { } callback)
             {
-                await callback(new NodeBridgeStatusUpdate(update.CallKey, update.State, update.Summary, update.ApprovalId)).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Status callback errors must not break hub dispatch.
+                try
+                {
+                    await callback(new NodeBridgeStatusUpdate(update.CallKey, update.State, update.Summary, update.ApprovalId)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Status callback errors must not break hub dispatch.
+                }
             }
         }
     }
@@ -257,6 +451,7 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
         if (_pendingCalls.TryGetValue(response.CallKey, out var pending) && pending.DeviceId == deviceId)
         {
             _pendingCalls.TryRemove(response.CallKey, out _);
+            pending.CurrentState = "completed";
             pending.Tcs.TrySetResult(new NodeBridgeCallResult(
                 response.Ok,
                 response.Content,
@@ -271,6 +466,7 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
     {
         HubCallerContext? ctx = null;
         TaskCompletionSource<string>? waiter = null;
+        ITimer? timer = null;
         lock (_lock)
         {
             if (_devices.Remove(deviceId, out var state))
@@ -278,8 +474,11 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
                 ctx = state.HubContext;
                 waiter = state.ReconnectWaiter;
+                timer = state.CallDisconnectTimer;
+                state.CallDisconnectTimer = null;
             }
         }
+        timer?.Dispose();
         waiter?.TrySetCanceled();
         FailCallsForDevice(deviceId, "DeviceRevoked", "The paired device was revoked.");
         ctx?.Abort();
@@ -288,18 +487,20 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
     /// <summary>Immediately aborts all devices belonging to a deactivated person.</summary>
     public void AbortPerson(Guid personId)
     {
-        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter)> removed = [];
+        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
         lock (_lock)
         {
             foreach (var state in _devices.Values.Where(s => s.PersonId == personId).ToList())
             {
                 _devices.Remove(state.DeviceId);
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
-                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter));
+                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));
+                state.CallDisconnectTimer = null;
             }
         }
-        foreach (var (id, ctx, waiter) in removed)
+        foreach (var (id, ctx, waiter, timer) in removed)
         {
+            timer?.Dispose();
             waiter?.TrySetCanceled();
             FailCallsForDevice(id, "AccountDeactivated", "Your account was deactivated.");
             ctx?.Abort();
@@ -309,18 +510,20 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
     /// <summary>Immediately aborts all devices in an org when <c>Organization.AllowPersonalDevices</c> is turned off.</summary>
     public void AbortOrg(Guid orgId)
     {
-        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter)> removed = [];
+        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
         lock (_lock)
         {
             foreach (var state in _devices.Values.Where(s => s.OrgId == orgId).ToList())
             {
                 _devices.Remove(state.DeviceId);
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
-                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter));
+                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));
+                state.CallDisconnectTimer = null;
             }
         }
-        foreach (var (id, ctx, waiter) in removed)
+        foreach (var (id, ctx, waiter, timer) in removed)
         {
+            timer?.Dispose();
             waiter?.TrySetCanceled();
             FailCallsForDevice(id, "OrgDisabled", NodeAccess.OrgDisabledRefusal);
             ctx?.Abort();
@@ -346,7 +549,11 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
     private void PruneExpiredGraceLocked(DateTimeOffset now)
     {
         foreach (var state in _devices.Values.Where(s => s.ConnectionId is null && s.DisconnectedAt is { } d && now - d > ReconnectGrace).ToList())
+        {
+            state.CallDisconnectTimer?.Dispose();
+            state.CallDisconnectTimer = null;
             _devices.Remove(state.DeviceId);
+        }
     }
 
     private static NodeBridgeDevice ToSnapshot(DeviceState s, bool online, bool inGrace) => new(
@@ -364,5 +571,6 @@ public sealed class NodeConnectionRegistry(TimeProvider clock)
         s.Arch,
         s.ClientVersion,
         s.ConnectedAt,
-        s.DisconnectedAt);
+        s.DisconnectedAt,
+        s.Paused);
 }

@@ -65,8 +65,10 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         created.Code.ShouldStartWith("MSN-");
         created.Command.ShouldContain("--code " + created.Code);
 
+        var clientIp = TestAddresses.Next();
         var exchangeRes = await f.Host.Scenario(s =>
         {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
             s.Post.Json(new NodePairExchangeRequest(created.Code, name, "Linux", "Arm64", "0.1.0-test"))
                 .ToUrl("/api/node/pair/exchange");
             s.StatusCodeShouldBe(200);
@@ -78,6 +80,7 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         // Single-use code cannot be replayed.
         await f.Host.Scenario(s =>
         {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
             s.Post.Json(new NodePairExchangeRequest(created.Code, name))
                 .ToUrl("/api/node/pair/exchange");
             s.StatusCodeShouldBe(401);
@@ -339,6 +342,343 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
         var audits = await q.Query<OrgAudit>().Where(a => a.Kind == OrgAuditKind.PersonalDevicesToggled).ToListAsync();
         audits.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task device_exec_role_split_allow_triggers_server_danger_card_and_ask_uses_banner_and_cancel()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var other = (await f.AddPersonAsync(admin, "Other")).PersonId;
+        await f.CreateAgentAsync(admin);
+
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var paired = await PairDeviceAsync(member, "Exec Laptop");
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(member))!.OrgId;
+
+        var threadId = Guid.NewGuid();
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(threadId),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        // ---- Case 1: shell: Allow ----
+        var allowPolicy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            Shell = NodeShellPosture.Allow,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var allowClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            allowPolicy,
+            new NodeFileToolExecutor(allowPolicy, new LocalApprovalQueue(), paired.DeviceName, paired.Token),
+            TestServerWebSocketConnector());
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runTask = Task.Run(() => allowClient.RunOnceAsync(cts.Token, connected));
+            await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitUntilAsync(async () =>
+            {
+                var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+                return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ShellPosture == "Allow") == true;
+            });
+
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var sp = scope.ServiceProvider;
+            var callScope = sp.GetRequiredService<ToolCallScope>();
+            callScope.TurnId = privateCtx.Turn.Value;
+            callScope.CallId = "e1";
+            callScope.Budget = TimeSpan.FromSeconds(60);
+
+            var execTool = new DeviceExecTool();
+
+            // Safe command under shell: Allow -> no server card, runs end-to-end!
+            var safeCall = new ToolCall("e1", DeviceExecTool.Name, $$"""{"command":"echo phase2-ok","working_directory":"{{_projectDir.Replace("\\", "\\\\")}}"}""");
+            (await execTool.ApprovalNeededAsync(safeCall, privateCtx, sp, cts.Token)).ShouldBeNull();
+            var safeRes = await execTool.InvokeAsync(safeCall, privateCtx, sp, cts.Token);
+            safeRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            safeRes.Content.ShouldContain("Exit code: 0");
+            safeRes.Content.ShouldContain("phase2-ok");
+
+            // Dangerous command under shell: Allow -> triggers standard server Approval Card with YoloHardlineKeys preserved!
+            var dangerCall = new ToolCall("e2", DeviceExecTool.Name, """{"command":"git push --force origin main"}""");
+            var dangerNeed = await execTool.ApprovalNeededAsync(dangerCall, privateCtx, sp, cts.Token);
+            dangerNeed.ShouldNotBeNull();
+            dangerNeed.Failure.ShouldBeNull();
+            dangerNeed.TurnKey.ShouldBe("danger:force-push");
+            ApprovalAuthority.YoloHardlineKeys.ShouldContain(dangerNeed.TurnKey!);
+
+            // Passing "secrets" property is strictly refused.
+            var secretsCall = new ToolCall("e3", DeviceExecTool.Name, """{"command":"echo hi","secrets":["MY_SECRET"]}""");
+            var secretsNeed = await execTool.ApprovalNeededAsync(secretsCall, privateCtx, sp, cts.Token);
+            secretsNeed.ShouldNotBeNull();
+            secretsNeed.Failure.ShouldNotBeNull();
+
+            // Pause / Resume toggle: non-owner gets 404, owner pauses and blocks tool calls until resumed.
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(other);
+                s.Put.Json(new SetDevicePausedRequest(true)).ToUrl($"/api/me/devices/{paired.DeviceId}/paused");
+                s.StatusCodeShouldBe(404);
+            });
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(member);
+                s.Put.Json(new SetDevicePausedRequest(true)).ToUrl($"/api/me/devices/{paired.DeviceId}/paused");
+                s.StatusCodeShouldBe(200);
+            });
+            var pausedNeed = await execTool.ApprovalNeededAsync(safeCall, privateCtx, sp, cts.Token);
+            pausedNeed.ShouldNotBeNull();
+            pausedNeed.Failure!.ShouldContain("paused");
+
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(member);
+                s.Put.Json(new SetDevicePausedRequest(false)).ToUrl($"/api/me/devices/{paired.DeviceId}/paused");
+                s.StatusCodeShouldBe(200);
+            });
+
+            // Cancel in-flight process group via POST /api/me/devices/{id}/calls/cancel.
+            if (!OperatingSystem.IsWindows())
+            {
+                var pidFile = Path.Combine(_projectDir, "it-grandchild.pid");
+                callScope.CallId = "e-kill";
+                var killCallKey = $"{privateCtx.Turn.Value:N}:e-kill";
+                var longCall = new ToolCall("e-kill", DeviceExecTool.Name, $$"""{"command":"sleep 60 & echo $! > \"{{pidFile}}\"; wait","working_directory":"{{_projectDir.Replace("\\", "\\\\")}}"}""");
+                var invokeTask = execTool.InvokeAsync(longCall, privateCtx, sp, cts.Token);
+
+                await WaitUntilAsync(() => Task.FromResult(File.Exists(pidFile) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidFile))));
+                var grandchildPid = int.Parse(File.ReadAllText(pidFile).Trim());
+
+                // Non-owner cannot cancel (404).
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(other);
+                    s.Post.Json(new CancelNodeCallRequest(killCallKey)).ToUrl($"/api/me/devices/{paired.DeviceId}/calls/cancel");
+                    s.StatusCodeShouldBe(404);
+                });
+
+                // Owner cancels -> sends NodeCancel over NodeHub and kills process group!
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(member);
+                    s.Post.Json(new CancelNodeCallRequest(killCallKey)).ToUrl($"/api/me/devices/{paired.DeviceId}/calls/cancel");
+                    s.StatusCodeShouldBe(204);
+                });
+
+                var cancelledRes = await invokeTask.WaitAsync(TimeSpan.FromSeconds(10));
+                cancelledRes.Outcome.ShouldBe(ToolOutcome.Failed);
+
+                await WaitUntilAsync(() =>
+                {
+                    try
+                    {
+                        using var p = System.Diagnostics.Process.GetProcessById(grandchildPid);
+                        return Task.FromResult(p.HasExited);
+                    }
+                    catch
+                    {
+                        return Task.FromResult(true);
+                    }
+                });
+            }
+
+            await cts.CancelAsync();
+            try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
+
+        // ---- Case 2: shell: Ask -> skips server card, surfaces pending approval banner, cancels cleanly ----
+        var askPolicy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.Ask,
+            Shell = NodeShellPosture.Ask,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var askApprovals = new LocalApprovalQueue();
+        var askClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            askPolicy,
+            new NodeFileToolExecutor(askPolicy, askApprovals, paired.DeviceName, paired.Token),
+            TestServerWebSocketConnector());
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runTask = Task.Run(() => askClient.RunOnceAsync(cts.Token, connected));
+            await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitUntilAsync(async () =>
+            {
+                var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+                return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ShellPosture == "Ask") == true;
+            });
+
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var sp = scope.ServiceProvider;
+            var callScope = sp.GetRequiredService<ToolCallScope>();
+            callScope.TurnId = privateCtx.Turn.Value;
+            callScope.CallId = "e-ask";
+            callScope.Budget = TimeSpan.FromSeconds(60);
+
+            var execTool = new DeviceExecTool();
+            // Even a dangerous command under shell: Ask skips the server approval card (single local prompt)!
+            var askCall = new ToolCall("e-ask", DeviceExecTool.Name, $$"""{"command":"git push --force origin main","working_directory":"{{_projectDir.Replace("\\", "\\\\")}}"}""");
+            (await execTool.ApprovalNeededAsync(askCall, privateCtx, sp, cts.Token)).ShouldBeNull();
+
+            var askCallKey = $"{privateCtx.Turn.Value:N}:e-ask";
+            var invokeTask = execTool.InvokeAsync(askCall, privateCtx, sp, cts.Token);
+
+            // Pending-approvals endpoint surfaces the live banner for the owner's thread.
+            await WaitUntilAsync(async () =>
+            {
+                var res = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(member);
+                    s.Get.Url($"/api/me/devices/pending-approvals?threadId={threadId}");
+                    s.StatusCodeShouldBe(200);
+                });
+                var list = res.ReadAsJson<List<NodeApprovalBannerView>>();
+                return list?.Any(b => b.CallKey == askCallKey && b.DeviceName == paired.DeviceName && b.State == "awaiting_approval") == true;
+            });
+
+            // Local approval prompt should include the danger warning forwarded from server.
+            askApprovals.ListPending().ShouldContain(p => p.Detail != null && p.Detail.Contains("overwrites history", StringComparison.OrdinalIgnoreCase));
+
+            // Cancel via chat banner Cancel action.
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(member);
+                s.Post.Json(new CancelNodeCallRequest(askCallKey)).ToUrl($"/api/me/devices/{paired.DeviceId}/calls/cancel");
+                s.StatusCodeShouldBe(204);
+            });
+
+            var resAfterCancel = await invokeTask.WaitAsync(TimeSpan.FromSeconds(10));
+            resAfterCancel.Outcome.ShouldBe(ToolOutcome.Failed);
+
+            // Banner clears cleanly.
+            var remaining = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(member);
+                s.Get.Url($"/api/me/devices/pending-approvals?threadId={threadId}");
+                s.StatusCodeShouldBe(200);
+            });
+            remaining.ReadAsJson<List<NodeApprovalBannerView>>()!.ShouldBeEmpty();
+
+            await cts.CancelAsync();
+            try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task mid_command_websocket_drop_within_15s_grace_delivers_buffered_result_without_reexecuting()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin);
+
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var paired = await PairDeviceAsync(member, "Reconnect Laptop");
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(member))!.OrgId;
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Shell = NodeShellPosture.Allow,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        WebSocket? firstSocket = null;
+        var connectCount = 0;
+        var connector = new NodeWebSocketConnector(async (uri, token, ct) =>
+        {
+            var wsClient = f.Host.Server.CreateWebSocketClient();
+            wsClient.ConfigureRequest = req => req.Headers.Authorization = "Bearer " + token;
+            var ws = await wsClient.ConnectAsync(uri, ct);
+            if (Interlocked.Increment(ref connectCount) == 1)
+                firstSocket = ws;
+            return ws;
+        });
+
+        var client = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            policy,
+            new NodeFileToolExecutor(policy, new LocalApprovalQueue(), paired.DeviceName, paired.Token),
+            connector);
+
+        using var daemonCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var daemonTask = Task.Run(() => client.RunForeverAsync(daemonCts.Token));
+
+        await WaitUntilAsync(async () =>
+        {
+            var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+            return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ShellPosture == "Allow") == true;
+        });
+
+        var gateFile = Path.Combine(_projectDir, "release.gate");
+        var startedFile = Path.Combine(_projectDir, "started.flag");
+        var counterFile = Path.Combine(_projectDir, "run.count");
+        var cmd = $"echo x >> \"{counterFile}\"; touch \"{startedFile}\"; while [ ! -f \"{gateFile}\" ]; do sleep 0.05; done; echo buffered-ok";
+
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(Guid.NewGuid()),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        var callScope = sp.GetRequiredService<ToolCallScope>();
+        callScope.TurnId = privateCtx.Turn.Value;
+        callScope.CallId = "reconn-1";
+        callScope.Budget = TimeSpan.FromSeconds(60);
+
+        var execTool = new DeviceExecTool();
+        var call = new ToolCall("reconn-1", DeviceExecTool.Name, $$"""{"command":"{{cmd.Replace("\"", "\\\"")}}","working_directory":"{{_projectDir.Replace("\\", "\\\\")}}"}""");
+        var invokeTask = execTool.InvokeAsync(call, privateCtx, sp, daemonCts.Token);
+
+        // Wait until the command is actively running on the node, then abort the WebSocket!
+        await WaitUntilAsync(() => Task.FromResult(File.Exists(startedFile)));
+        firstSocket.ShouldNotBeNull();
+        firstSocket!.Abort();
+
+        // Let the command complete while the WebSocket is down, then wait for automatic reconnect (<15s) to flush the buffered result.
+        await File.WriteAllTextAsync(gateFile, "go");
+
+        var result = await invokeTask.WaitAsync(TimeSpan.FromSeconds(12));
+        result.Outcome.ShouldBe(ToolOutcome.Succeeded, result.Content);
+        result.Content.ShouldContain("buffered-ok");
+        Volatile.Read(ref connectCount).ShouldBeGreaterThanOrEqualTo(2);
+
+        // Repeating the exact same CallKey replays from the 15-minute NodeCallLedger without re-executing!
+        var replay = await execTool.InvokeAsync(call, privateCtx, sp, daemonCts.Token);
+        replay.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        replay.Content.ShouldContain("buffered-ok");
+
+        var lines = (await File.ReadAllLinesAsync(counterFile)).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        lines.Count.ShouldBe(1, "Mutating device_exec call must execute strictly once across reconnect and CallKey replay.");
+
+        await daemonCts.CancelAsync();
+        try { await daemonTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> predicate)

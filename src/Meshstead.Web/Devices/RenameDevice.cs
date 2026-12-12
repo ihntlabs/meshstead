@@ -37,11 +37,15 @@ public static class RenameDeviceEndpoint
     public static (RenamedDeviceView, Update<UserDevice>) Patch(
         RenameDeviceRequest cmd,
         [NotBody] UserDevice device,
-        NodeConnectionRegistry registry)
+        HttpContext httpContext,
+        NodeConnectionRegistry registry,
+        HubNodeApprovalNotifier notifier)
     {
         var trimmed = cmd.Name.Trim();
         device.Name = trimmed;
         registry.UpdateDeviceName(device.Id, trimmed);
+        var personId = device.PersonId;
+        httpContext.Response.OnCompleted(() => notifier.NotifyDevicesChangedAsync(personId, CancellationToken.None));
         return (new RenamedDeviceView(device.Id, trimmed, NodeCrypto.ToSlug(trimmed, device.Id)), Storage.Update(device));
     }
 }

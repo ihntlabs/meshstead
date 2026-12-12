@@ -16,6 +16,7 @@ namespace Meshstead.Web.Devices;
 [Authorize(AuthenticationSchemes = NodeTokenAuthenticationHandler.SchemeName, Policy = Policies.NodeDevice)]
 public sealed class NodeHub(
     NodeConnectionRegistry registry,
+    HubNodeApprovalNotifier chatNotifier,
     IDocumentStore store,
     TimeProvider clock,
     ILogger<NodeHub> logger) : Hub
@@ -53,12 +54,15 @@ public sealed class NodeHub(
 
         registry.RegisterConnection(Context, device);
         logger.LogInformation("Paired device {DeviceId} connected to /hubs/node.", deviceId);
+        await chatNotifier.NotifyDevicesChangedAsync(personId, Context.ConnectionAborted);
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        registry.OnDisconnected(Context.ConnectionId);
+        var personId = registry.OnDisconnected(Context.ConnectionId);
+        if (personId is { } pid)
+            await chatNotifier.NotifyDevicesChangedAsync(pid, CancellationToken.None);
         await base.OnDisconnectedAsync(exception);
     }
 
@@ -71,7 +75,9 @@ public sealed class NodeHub(
             return;
         }
 
-        registry.RecordHello(Context.ConnectionId, hello);
+        var personId = registry.RecordHello(Context.ConnectionId, hello);
+        if (personId is { } pid)
+            await chatNotifier.NotifyDevicesChangedAsync(pid, Context.ConnectionAborted);
 
         if (TryGetClaims(out var deviceId, out _, out _))
         {
