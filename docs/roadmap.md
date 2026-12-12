@@ -34,16 +34,13 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 - **Unattended Guardrails & Inbound Webhooks *(Wave 3)*:** Hardened unattended code-ship guard floor blocking Git pushes to default/protected branches, PR merges, releases, and repo-write API calls during scheduled jobs, Kanban dispatches, and webhook runs by default (even with job `yolo` enabled, unless explicitly opted in); plus org-scoped inbound webhook triggers (`POST /api/webhooks/{slug}`) with timestamped HMAC signature verification, replay protection, and native GitHub/Linear payload validation routing directly into Arrival Jobs.
 - **Prompt-Cache Lifecycle, Tiered TTL & Live HUD *(Wave 3B)*:** Per-thread prompt-cache TTL tracking (interactive 1h system+tools / 5m messages vs. background 5m tiers on default `api.anthropic.com`, with custom `baseUrl` safe fallback to 5m), `Retry-After` parsing across providers, and a live countdown HUD pill in the chat header.
 - **Compaction Archival & Durable Subagents *(Wave 3B)*:** Sibling subagent prefix-cache sharing, byte-for-byte archival of compacted tool outputs to `ArtifactStore` with recall pointers, Wolverine/Marten-persisted `delegate_task` checkpoints for crash/rate-limit resumption, and a compact active-branch/PR status HUD for Git worktree subagents.
+- **Jobs Inbox & Zero-Downtime Ops *(Wave 3C)*:** Unread **Jobs Inbox** for completed scheduled runs with one-click reply-to-continue into interactive chat, live hot-reload for Telegram/Discord/Slack channel configurations without restarting `core`, graceful in-flight turn draining on shutdown (`TurnDrainCoordinator`), and SSRF-guarded local Ollama/LM Studio model discovery (including keyless local `openai-compatible` providers) during onboarding and provider setup.
+- **Memory, Knowledge & Skills Polish *(Wave 3C)*:** People Cards surfaced in the Memory UI, learned-memory export/import toggle in `MemoryPortability`, Skill create form + unified version diff viewer, and Knowledge chunk/embedding-status viewer with SSRF-guarded URL clipper.
+- **Touch Boards, Storage & Admin Cost Governance *(Wave 3C)*:** Touch-friendly Boards drag/reorder + explicit Move sheet and human assignee/comment notifications, Admin Cost Governance (model dollar estimates, per-user attribution, spend caps/alerts, and unified Audit Log UI), optional S3-compatible `IArtifactFileStore` (SigV4 `HttpClient` opt-in while preserving `/data/artifacts` as zero-config default), and inbound/outbound Telegram, Discord, and Slack channel media (photos, PDFs, and agent-generated files).
 
 ---
 
 ## Planned / Up Next
-
-### Wave 3 — Power Features, Runtime Durability, MCP & Cost Governance
-
-- **Jobs Inbox & Zero-Downtime Ops Polish:** Unread **Jobs Inbox** for completed scheduled runs with one-click reply-to-continue into interactive chat, live hot-reload for newly configured Telegram/Discord/Slack channels without restarting `core`, graceful in-flight turn draining on shutdown, and automatic local Ollama/LM Studio model discovery during Day-0 onboarding.
-- **Memory, Knowledge & Skills Polish:** Surface People Cards in UI, learned-memory export toggle, Skill create form + version diff viewer, Knowledge chunk/embedding-status viewer & URL clipper.
-- **Channel Media, Touch Boards, Storage & Cost Governance:** Channel media (inbound photos/PDFs, outbound agent images/files on Telegram/Discord/Slack), optional S3-compatible `IArtifactFileStore` (MinIO, Cloudflare R2, Backblaze B2, Garage, AWS S3 — opt-in via config, keeping local `/data/artifacts` as the zero-config default and server-proxied authorized reads), touch-friendly Boards drag/reorder + human assignee/comment notifications, and Admin Cost Governance (dollar cost estimates, per-user attribution, spend caps/alerts, Audit log UI).
 
 ### Wave 4 — Local Device Bridge, Enterprise Scale & Ecosystem Expansion
 
