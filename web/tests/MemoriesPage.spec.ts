@@ -266,4 +266,70 @@ describe('Memory portability UI', () => {
     expect(wrapper.emitted('imported')).toBeTruthy()
     expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
   })
+
+  it('switches to People cards view, displays facts with source links, and forgets a fact', async () => {
+    const { wrapper, stub } = await mountPage([truck], {
+      'GET /api/me/people-cards': {
+        status: 200,
+        body: [
+          {
+            personId: 'p-self',
+            displayName: 'Jeff',
+            isSelf: true,
+            facts: [privateLearned],
+          },
+          {
+            personId: 'p-amanda',
+            displayName: 'Amanda',
+            isSelf: false,
+            facts: [roomLearned],
+          },
+        ],
+      },
+      'DELETE /api/me/learned/l1': { status: 204, body: undefined },
+    })
+
+    await wrapper.get('[data-view-people]').trigger('click')
+    await flush()
+
+    const cards = wrapper.findAll('[data-person-card]')
+    expect(cards.length).toBe(2)
+    expect(cards[0]!.text()).toContain('Jeff')
+    expect(cards[0]!.text()).toContain('You')
+    expect(cards[0]!.text()).toContain('Ella starts college in August.')
+    expect(cards[0]!.find('a').attributes('href')).toBe('/rooms/r-priv/threads/t-priv')
+
+    expect(cards[1]!.text()).toContain('Amanda')
+    expect(cards[1]!.text()).toContain('Team deploys on Tuesdays.')
+
+    await cards[0]!.get('[data-forget-card-fact]').trigger('click')
+    await flush()
+    expect(stub.calls).not.toContain('DELETE /api/me/learned/l1')
+    document.querySelector<HTMLElement>('[data-confirm]')!.click()
+    await flush()
+    expect(stub.calls).toContain('DELETE /api/me/learned/l1')
+  })
+
+  it('toggles includeLearned on Export JSON and Markdown download URLs', async () => {
+    const { wrapper } = await mountPage([truck])
+
+    await wrapper.get('[data-export-menu]').trigger('keydown', { key: 'Enter' })
+    await flush()
+
+    const jsonBefore = document.querySelector<HTMLAnchorElement>('[data-export-json]')
+    const mdBefore = document.querySelector<HTMLAnchorElement>('[data-export-markdown]')
+    expect(jsonBefore?.getAttribute('href')).toBe('/api/me/memories/export?format=json')
+    expect(mdBefore?.getAttribute('href')).toBe('/api/me/memories/export?format=markdown')
+
+    const toggle = document.querySelector<HTMLElement>('[data-export-include-learned]')!
+    toggle.click()
+    await flush()
+
+    expect(document.querySelector<HTMLAnchorElement>('[data-export-json]')?.getAttribute('href')).toBe(
+      '/api/me/memories/export?format=json&includeLearned=true',
+    )
+    expect(document.querySelector<HTMLAnchorElement>('[data-export-markdown]')?.getAttribute('href')).toBe(
+      '/api/me/memories/export?format=markdown&includeLearned=true',
+    )
+  })
 })

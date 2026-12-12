@@ -205,6 +205,58 @@ public class MemoryPortabilityTests(MeshsteadFixture f) : IAsyncLifetime
         });
     }
 
+    [Fact]
+    public async Task json_export_with_learned_round_trips_with_include_learned_toggle()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await SeedMemoryAsync(org, fam.Jeff, "Pinned note", "jules", allAgents: true);
+        var pjMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I prefer dark roast.");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory
+            {
+                Id = Guid.NewGuid(),
+                OrgId = org,
+                Agent = "jules",
+                Home = $"person:{fam.Jeff}",
+                ThreadId = fam.PJThread,
+                Text = "Jeff prefers dark roast.",
+                Sources = [pjMsg],
+                About = fam.Jeff,
+                At = f.Clock.GetUtcNow(),
+            });
+            await s.SaveChangesAsync();
+        }
+
+        var exportedJson = (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/me/memories/export?format=json&includeLearned=true");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsText();
+
+        // Preview as Amanda with IncludeLearned = true parses both pinned + learned items.
+        var withLearned = (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Json(new MemoryImportRequest(exportedJson, "json", AllAgents: true, IncludeLearned: true))
+                .ToUrl("/api/me/memories/import/preview");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJson<MemoryImportPreviewView>()!;
+        withLearned.Items.Select(i => i.Text).ShouldBe(["Pinned note", "Jeff prefers dark roast."]);
+
+        // Preview as Amanda with IncludeLearned = false skips learnedMemories.
+        var withoutLearned = (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Json(new MemoryImportRequest(exportedJson, "json", AllAgents: true, IncludeLearned: false))
+                .ToUrl("/api/me/memories/import/preview");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJson<MemoryImportPreviewView>()!;
+        withoutLearned.Items.Select(i => i.Text).ShouldBe(["Pinned note"]);
+    }
+
     private async Task SeedMemoryAsync(Guid orgId, Guid personId, string text, string agent, bool allAgents)
     {
         await using var s = f.Host.DocumentStore().LightweightSession();

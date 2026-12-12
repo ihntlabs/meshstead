@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BookOpen, Upload } from '@lucide/vue'
+import { BookOpen, Plus, Upload } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { listAgents } from '@/features/admin/api'
@@ -11,6 +11,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
+import SkillCreateDialog from '../components/SkillCreateDialog.vue'
 import SkillDetailDialog from '../components/SkillDetailDialog.vue'
 import SkillImportDialog from '../components/SkillImportDialog.vue'
 import { listSharedSkills, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
@@ -67,6 +68,7 @@ const act = useMutation({
 
 const openId = ref<string | null>(null)
 const openInitialStep = ref<'read' | 'share'>('read')
+const createOpen = ref(false)
 const importOpen = ref(false)
 
 function show(id: string) {
@@ -153,10 +155,16 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <option v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</option>
         </select>
       </label>
-      <Button variant="outline" size="sm" data-import-open :disabled="!agent || (isSharedScope && !isAdmin)" @click="importOpen = true">
-        <Upload class="mr-1.5 size-4" />
-        Import skill
-      </Button>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button size="sm" class="min-h-9 pointer-coarse:min-h-11" data-create-skill-open :disabled="!agent || (isSharedScope && !isAdmin)" @click="createOpen = true">
+          <Plus class="mr-1.5 size-4" />
+          New skill
+        </Button>
+        <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-import-open :disabled="!agent || (isSharedScope && !isAdmin)" @click="importOpen = true">
+          <Upload class="mr-1.5 size-4" />
+          Import skill
+        </Button>
+      </div>
     </div>
 
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
@@ -219,6 +227,15 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
       :is-admin="isAdmin"
       @select-id="(id) => { openInitialStep = 'read'; openId = id }"
       @close="close"
+    />
+
+    <SkillCreateDialog
+      :open="createOpen"
+      :agent="agent"
+      :agent-name="agentName"
+      :agents="agents.data.value ?? []"
+      :is-admin="isAdmin"
+      @update:open="(v) => { createOpen = v }"
     />
 
     <SkillImportDialog

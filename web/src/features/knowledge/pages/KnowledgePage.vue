@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderSync, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
+import { FolderSync, Globe, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
 import { computed, nextTick, shallowRef, useId, useTemplateRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -11,6 +11,7 @@ import { Input } from '@/shared/ui/input'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
 import DocumentViewerModal from '../components/DocumentViewerModal.vue'
 import UploadDropzone from '../components/UploadDropzone.vue'
+import UrlClipperDialog from '../components/UrlClipperDialog.vue'
 import { useKnowledge } from '../composables/useKnowledge'
 
 const fieldId = useId()
@@ -59,6 +60,11 @@ const {
   savingDoc,
   onSaveDoc,
   onDeleteDoc,
+  clipDialogOpen,
+  clipError,
+  clippingUrl,
+  openClipDialog,
+  onClipUrl,
   navigateWikilink,
   filterByTag,
   uploadResult,
@@ -228,10 +234,16 @@ async function openSyncSection() {
             <div class="flex flex-wrap items-center gap-2">
               <Input v-model="prefixFilter" placeholder="Filter by path prefix…" class="min-w-0 flex-1 sm:max-w-xs" />
               <Input v-model="tagFilter" placeholder="Filter by #tag…" class="min-w-0 flex-1 sm:max-w-[180px]" />
-              <Button v-if="selectedCollection.canManage" size="sm" variant="outline" class="ml-auto shrink-0" @click="openNewDocument">
-                <Plus class="mr-1 size-3.5" />
-                New note
-              </Button>
+              <div v-if="selectedCollection.canManage" class="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" class="min-h-9 pointer-coarse:min-h-11" data-clip-url-btn @click="openClipDialog">
+                  <Globe class="mr-1.5 size-3.5" />
+                  Clip URL
+                </Button>
+                <Button size="sm" variant="outline" class="min-h-9 pointer-coarse:min-h-11" @click="openNewDocument">
+                  <Plus class="mr-1 size-3.5" />
+                  New note
+                </Button>
+              </div>
             </div>
 
             <div v-if="documents.length === 0" class="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
@@ -437,15 +449,24 @@ async function openSyncSection() {
 
     <DocumentViewerModal
       v-model:open="docModalOpen"
+      :collection-id="selectedId"
       :document="activeDoc"
       :is-new="docIsNew"
       :can-manage="selectedCollection?.canManage ?? false"
+      :embeddings-enabled="embeddingsEnabled"
       :saving="savingDoc"
       :error="docError"
       @save="onSaveDoc"
       @delete="onDeleteDoc"
       @navigate-wikilink="navigateWikilink"
       @filter-tag="filterByTag"
+    />
+
+    <UrlClipperDialog
+      v-model:open="clipDialogOpen"
+      :clipping="clippingUrl"
+      :error="clipError"
+      @clip="onClipUrl"
     />
 
     <ConfirmDialog

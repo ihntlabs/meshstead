@@ -4,6 +4,7 @@ import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import {
+  clipUrlToCollection,
   createCollection,
   deleteCollection,
   deleteDocument,
@@ -21,6 +22,7 @@ import {
 } from '../api'
 import { syncFolderToCollection, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import type {
+  ClipKnowledgeUrlInput,
   CreateKnowledgeCollectionInput,
   KnowledgeCollectionView,
   KnowledgeDocumentSummary,
@@ -185,6 +187,32 @@ export function useKnowledge() {
     },
   })
   const onDeleteDoc = (path: string) => deleteDocMutation.mutate(path)
+
+  // URL clipper dialog
+  const clipDialogOpen = ref(false)
+  const clipError = ref<string | null>(null)
+
+  function openClipDialog() {
+    clipError.value = null
+    clipDialogOpen.value = true
+  }
+
+  const clipUrlMutation = useMutation({
+    mutationFn: (payload: ClipKnowledgeUrlInput) => clipUrlToCollection(selectedId.value!, payload),
+    onSuccess: async (saved) => {
+      clipError.value = null
+      clipDialogOpen.value = false
+      if (selectedId.value) {
+        queryClient.setQueryData(keys.knowledge.documentContent(selectedId.value, saved.path), saved)
+      }
+      await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
+    },
+    onError: (err) => {
+      clipError.value = err instanceof ApiError ? err.message : 'Failed to clip URL.'
+    },
+  })
+  const clippingUrl = computed(() => clipUrlMutation.isPending.value)
+  const onClipUrl = (payload: ClipKnowledgeUrlInput) => clipUrlMutation.mutate(payload)
 
   function navigateWikilink(target: string) {
     if (!selectedId.value) return
@@ -397,6 +425,11 @@ export function useKnowledge() {
     savingDoc,
     onSaveDoc,
     onDeleteDoc,
+    clipDialogOpen,
+    clipError,
+    clippingUrl,
+    openClipDialog,
+    onClipUrl,
     navigateWikilink,
     filterByTag,
     uploadResult,

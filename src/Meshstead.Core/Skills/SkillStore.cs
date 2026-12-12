@@ -1001,6 +1001,87 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
+    /// Pure decision for creating a brand-new skill from structured input: creates a live skill
+    /// (<see cref="SkillChangeKind.Created"/>, <see cref="SkillAuthor.Person"/>) when no live skill holds the name,
+    /// and returns <see cref="SkillActAnswer.Conflict"/> (HTTP 409) if a live skill already exists in that reach.
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Create(
+        AgentId agent,
+        SkillActTarget target,
+        SkillActReads reads,
+        SkillPack pack,
+        Person by,
+        DateTimeOffset now,
+        bool explicitAssignment = false,
+        bool allAgents = false,
+        IReadOnlyList<string>? sharedAgents = null)
+    {
+        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Library;
+        var reachText = reach.ToString();
+        var ownerAgent = reach.Kind == SkillReachKind.Library ? "" : agent.Value;
+
+        if (reach.Kind == SkillReachKind.Library && explicitAssignment && !allAgents && sharedAgents is not null && target.Agents is { } orgAgents)
+        {
+            var valid = orgAgents.Where(a => a.OrgId == by.OrgId).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+            if (NormalizeAgents(sharedAgents).Any(id => !valid.Contains(id)))
+                return (SkillActAnswer.Invalid("One or more selected agents do not belong to this organization."), null);
+        }
+
+        if (reads.Holder is { } held)
+        {
+            if (!SkillReach.Visible(held, new PersonId(by.Id), target.Org!, target.Agents))
+                return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Library ? SkillCopy.SharedNameHidden : SkillCopy.NameUnusable(pack.Name)), null);
+
+            return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Library
+                ? $"A shared skill named '{pack.Name}' already exists."
+                : $"A skill named '{pack.Name}' already exists in this conversation."), null);
+        }
+
+        if (reads.Count >= SkillLimits.MaxSkills)
+            return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Library ? SkillCopy.TooManyShared : SkillCopy.TooManySkills), null);
+
+        var initialAllAgents = reach.Kind == SkillReachKind.Library && explicitAssignment && allAgents;
+        List<string> initialSharedAgents = reach.Kind == SkillReachKind.Library
+            ? (explicitAssignment
+                ? (allAgents ? [] : NormalizeAgents(sharedAgents))
+                : (string.IsNullOrEmpty(agent.Value) ? [] : [agent.Value]))
+            : [];
+
+        var head = new Skill
+        {
+            Id = Guid.NewGuid(),
+            OrgId = by.OrgId,
+            Agent = ownerAgent,
+            Reach = reachText,
+            PrivateTo = target.Room?.Kind == RoomKind.Private ? target.Room.People.FirstOrDefault() : null,
+            AllAgents = initialAllAgents,
+            SharedAgents = initialSharedAgents,
+            Imported = false,
+            Dropped = [],
+            CreatedAt = now,
+        };
+        var version = new SkillVersion
+        {
+            Id = Guid.NewGuid(),
+            SkillId = head.Id,
+            OrgId = head.OrgId,
+            Agent = head.Agent,
+            Reach = head.Reach,
+            Number = 1,
+            Kind = SkillChangeKind.Created,
+            By = SkillAuthor.Person,
+            Person = by.Id,
+            At = now,
+            Name = pack.Name,
+            Description = pack.Description,
+            Body = pack.Body,
+            Files = [.. pack.Files],
+        };
+        Stamp(head, version, removed: false, now);
+        return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = true, Version = version });
+    }
+
+    /// <summary>
     /// What <paramref name="viewer"/> may read of <paramref name="agent"/>'s recent skill changes as of <paramref name="now"/>: every change
     /// of the last <see cref="DigestDays"/> days to a skill they would see (<see cref="SkillReach.VisibleIfLive"/>, so a removal stays listed,
     /// with its Undo, to whoever may undo it), newest first, at most <see cref="DigestChanges"/>; and the reviewed live skills of a room

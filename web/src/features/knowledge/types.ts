@@ -161,3 +161,35 @@ export type TriggerKnowledgeSyncResponse = {
 export type ReembedKnowledgeResponse = {
   queued: number
 }
+
+export type KnowledgeChunkStatus = 'embedded' | 'stale' | 'missing'
+
+export type KnowledgeChunkView = {
+  id: string
+  chunkIndex: number
+  headingPath: string
+  tags: string[]
+  text: string
+  charCount: number
+  status: KnowledgeChunkStatus
+  embeddingKey: string | null
+  dimensions: number
+}
+
+export type KnowledgeDocumentChunksView = {
+  documentId: string
+  path: string
+  embeddingsConfigured: boolean
+  activeEmbeddingKey: string | null
+  totalChunks: number
+  embeddedChunks: number
+  staleChunks: number
+  chunks: KnowledgeChunkView[]
+}
+
+export type ClipKnowledgeUrlInput = {
+  url: string
+  path?: string
+  title?: string
+  tags?: string[]
+}

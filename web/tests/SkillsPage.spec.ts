@@ -568,4 +568,107 @@ describe('SkillsPage grouping, sharing & library import', () => {
     const form = importCall![1]!.body as FormData
     expect(form.get('allAgents')).toBe('true')
   })
+
+  it('creates a new skill via SkillCreateDialog and compares versions in SkillVersionDiff', async () => {
+    const createdBodies: unknown[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/agents') {
+        return jsonResponse([{ id: 'jules', displayName: 'Jules' }])
+      }
+      if (url === '/api/rooms') {
+        return jsonResponse([{ id: 'r1', name: 'General', agents: ['jules'], archivedAt: null }])
+      }
+      if (url === '/api/agents/jules/skills') {
+        if (init?.method === 'POST') {
+          createdBodies.push(JSON.parse(String(init.body)))
+          return jsonResponse({ skillId: 'sk-created', name: 'release-check', version: 1 })
+        }
+        return jsonResponse({ skills: [row], hiddenCount: 0, bundled: [] })
+      }
+      if (url === '/api/skills/shared') {
+        if (init?.method === 'POST') {
+          createdBodies.push(JSON.parse(String(init.body)))
+          return jsonResponse({ skillId: 'sk-shared-created', name: 'org-guide', version: 1 })
+        }
+        return jsonResponse({ skills: [], hiddenCount: 0, bundled: [] })
+      }
+      if (url.startsWith('/api/agents/jules/skills/changes')) {
+        return jsonResponse({ changes: [], ready: [], unread: 0, newest: null })
+      }
+      if (url === '/api/skills/s1') {
+        return jsonResponse({
+          row,
+          body: 'Line 1\nLine 2 updated',
+          files: [{ path: 'run.sh', bytes: 14 }],
+          history: [
+            { changeId: 'c2', kind: 'Edited', by: 'Person', personName: 'Jeff', at: row.lastChangeAt, number: 2, undone: false, canUndo: true },
+            { changeId: 'c1', kind: 'Created', by: 'Person', personName: 'Jeff', at: row.lastChangeAt, number: 1, undone: false, canUndo: false },
+          ],
+        })
+      }
+      if (url === '/api/skills/s1/versions/1') {
+        return jsonResponse({
+          number: 1,
+          name: 'deploy-notes',
+          description: 'Old description',
+          body: 'Line 1\nLine 2 old',
+          files: [{ path: 'run.sh', text: 'echo v1' }],
+        })
+      }
+      if (url === '/api/skills/s1/versions/2') {
+        return jsonResponse({
+          number: 2,
+          name: 'deploy-notes',
+          description: 'New description',
+          body: 'Line 1\nLine 2 updated',
+          files: [{ path: 'run.sh', text: 'echo v2' }],
+        })
+      }
+      return jsonResponse({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSkills('Admin')
+    await flushPromises()
+
+    // Create a shared skill via New skill button
+    await wrapper.get('[data-create-skill-open]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-create-name]').setValue('org-guide')
+    await wrapper.get('[data-create-description]').setValue('Org guidelines')
+    await wrapper.get('[data-create-body]').setValue('1. Check tests.')
+    await wrapper.get('[data-create-add-file]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-create-file-path]').setValue('references/note.md')
+    await wrapper.get('[data-create-file-text]').setValue('Hello ref')
+    await wrapper.get('[data-create-submit]').element.closest('form')!.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    expect(createdBodies.length).toBe(1)
+    expect(createdBodies[0]).toMatchObject({
+      name: 'org-guide',
+      description: 'Org guidelines',
+      body: '1. Check tests.',
+      files: [{ path: 'references/note.md', text: 'Hello ref' }],
+      sharedAgents: ['jules'],
+    })
+
+    // Open skill detail and compare versions v1 vs v2
+    await wrapper.get('[data-skill] button').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-compare-version]').trigger('click')
+    await flushPromises()
+
+    const diff = wrapper.get('[data-version-diff]')
+    expect(diff.text()).toContain('Old description')
+    expect(diff.text()).toContain('New description')
+    expect(diff.text()).toContain('Line 2 old')
+    expect(diff.text()).toContain('Line 2 updated')
+    expect(diff.text()).toContain('run.sh')
+    expect(diff.text()).toContain('echo v1')
+    expect(diff.text()).toContain('echo v2')
+  })
 })
