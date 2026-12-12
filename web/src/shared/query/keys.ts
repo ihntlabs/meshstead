@@ -207,6 +207,8 @@ export const keys = {
     root: () => ['memories'] as const,
     /** One filtered list of what agents know (notes and learned facts), page by page. */
     known: (filter: { q?: string; agent?: string; from?: string }) => ['memories', 'known', filter] as const,
+    /** Learned facts grouped by person (People Cards), optionally filtered by agent. */
+    peopleCards: (agent?: string) => ['memories', 'people-cards', agent ?? null] as const,
     /** What was remembered in one chat, for its lines there. Under `root`, so a flip in Settings refreshes them. */
     remembered: (threadId: string) => ['memories', 'remembered', threadId] as const,
   },
@@ -291,6 +293,9 @@ export const keys = {
     /** Full content of one document by path. */
     documentContent: (collectionId: string, path: string) =>
       ['knowledge', 'document', collectionId, path] as const,
+    /** Chunk and embedding status breakdown for one document by path. */
+    documentChunks: (collectionId: string, path: string) =>
+      ['knowledge', 'document-chunks', collectionId, path] as const,
   },
   embeddings: {
     /** Org-wide embedding model configuration. */

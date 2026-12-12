@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download } from '@lucide/vue'
+import { Download, GitCompare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import type { AgentSummary } from '@/features/chat/types'
@@ -23,8 +23,9 @@ import {
   undoSkillChange,
   updateSkillSharing,
 } from '../skillsApi'
+import SkillVersionDiff from './SkillVersionDiff.vue'
 
-type Step = 'read' | 'share' | 'delete' | 'edit' | 'manage-sharing'
+type Step = 'read' | 'share' | 'delete' | 'edit' | 'manage-sharing' | 'diff'
 
 const props = withDefaults(
   defineProps<{
@@ -61,6 +62,10 @@ const shareInitialized = ref(false)
 const manageAllAgents = ref(true)
 const manageSharedAgents = ref<string[]>([])
 const manageSharingRevision = ref(0)
+
+// Version diff state
+const diffBase = ref(1)
+const diffCompare = ref(2)
 
 const open = useQuery({
   queryKey: computed(() => keys.skills.one(props.openId ?? '')),
@@ -179,6 +184,32 @@ function openShare() {
   step.value = 'share'
 }
 
+const availableVersions = computed<number[]>(() => {
+  const s = shown.value
+  if (!s) return []
+  const set = new Set<number>()
+  for (const c of s.history) {
+    if (c.kind !== 'Deleted' && c.number > 0) set.add(c.number)
+  }
+  if (s.row.version > 0) set.add(s.row.version)
+  return [...set].sort((a, b) => a - b)
+})
+
+function openDiff(targetVersion?: number) {
+  const versions = availableVersions.value
+  if (versions.length < 2) return
+  const chosen = targetVersion && versions.includes(targetVersion) ? targetVersion : versions[versions.length - 1]!
+  const idx = versions.indexOf(chosen)
+  if (idx > 0) {
+    diffBase.value = versions[idx - 1]!
+    diffCompare.value = chosen
+  } else {
+    diffBase.value = versions[0]!
+    diffCompare.value = versions[versions.length - 1]!
+  }
+  act.reset()
+  step.value = 'diff'
+}
 function openManageSharing() {
   act.reset()
   const row = shown.value?.row
@@ -237,6 +268,8 @@ const title = computed(() => {
       return 'Delete this skill?'
     case 'edit':
       return `Edit ${draft.value?.was.name}`
+    case 'diff':
+      return `Compare versions of ${shown.value?.row.name ?? 'skill'}`
     default:
       return shown.value?.row.name ?? 'Skill'
   }
@@ -260,6 +293,8 @@ const describes = computed(() => {
       return 'Removes this skill and its history. This cannot be undone.'
     case 'edit':
       return 'Changes take effect the next time the agent reads this skill. You can undo edits.'
+    case 'diff':
+      return 'Inspect changes across description, instructions, and attached files between saved versions.'
     default:
       return shown.value?.row.description
   }
@@ -316,9 +351,22 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
           <li v-for="file in shown.files" :key="file.path">{{ file.path }} · {{ file.bytes }} bytes</li>
         </ul>
         <ul class="flex flex-col gap-2">
-          <li v-for="c in shown.history" :key="c.changeId" data-change class="flex items-center justify-between gap-3 text-sm">
-            <span>{{ c.kind }} by {{ who(c) }} · {{ date(c.at) }}{{ c.undone ? ' · undone' : '' }}</span>
-            <Button v-if="undoable(c, shown.history)" variant="outline" size="sm" data-undo :disabled="act.isPending.value" @click="act.mutate({ run: () => undoSkillChange(c.changeId) })">Undo</Button>
+          <li v-for="c in shown.history" :key="c.changeId" data-change class="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span class="min-w-0 break-words">v{{ c.number }} · {{ c.kind }} by {{ who(c) }} · {{ date(c.at) }}{{ c.undone ? ' · undone' : '' }}</span>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <Button
+                v-if="availableVersions.length >= 2 && c.kind !== 'Deleted'"
+                variant="outline"
+                size="sm"
+                class="min-h-8 pointer-coarse:min-h-11"
+                data-compare-version
+                @click="openDiff(c.number)"
+              >
+                <GitCompare class="mr-1 size-3.5" />
+                Compare
+              </Button>
+              <Button v-if="undoable(c, shown.history)" variant="outline" size="sm" class="min-h-8 pointer-coarse:min-h-11" data-undo :disabled="act.isPending.value" @click="act.mutate({ run: () => undoSkillChange(c.changeId) })">Undo</Button>
+            </div>
           </li>
         </ul>
         <DialogFooter class="flex-wrap gap-2">
@@ -462,6 +510,18 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
           >
             Save
           </Button>
+        </DialogFooter>
+      </template>
+
+      <template v-else-if="shown && step === 'diff'">
+        <SkillVersionDiff
+          :skill-id="shown.row.id"
+          :versions="availableVersions"
+          :initial-base="diffBase"
+          :initial-compare="diffCompare"
+        />
+        <DialogFooter>
+          <Button type="button" variant="outline" data-diff-back @click="step = 'read'">Back</Button>
         </DialogFooter>
       </template>
 

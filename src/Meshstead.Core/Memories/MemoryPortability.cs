@@ -77,34 +77,34 @@ public static partial class MemoryImportParser
         }
     }
 
-    public static IReadOnlyList<MemoryImportCandidate> Parse(string? content, string? format = null)
+    public static IReadOnlyList<MemoryImportCandidate> Parse(string? content, string? format = null, bool includeLearned = true)
     {
         if (!TryParseFormat(format, out var parsedFormat))
             throw new FormatException($"Unsupported memory import format '{format}'.");
-        return Parse(content, parsedFormat);
+        return Parse(content, parsedFormat, includeLearned);
     }
 
-    public static IReadOnlyList<MemoryImportCandidate> Parse(string? content, MemoryImportFormat format)
+    public static IReadOnlyList<MemoryImportCandidate> Parse(string? content, MemoryImportFormat format, bool includeLearned = true)
     {
         if (string.IsNullOrWhiteSpace(content)) return [];
 
         return format switch
         {
-            MemoryImportFormat.Json => ParseJson(content),
+            MemoryImportFormat.Json => ParseJson(content, includeLearned),
             MemoryImportFormat.Markdown or MemoryImportFormat.Text => ParseLines(content),
-            MemoryImportFormat.Auto => ParseAuto(content),
+            MemoryImportFormat.Auto => ParseAuto(content, includeLearned),
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
         };
     }
 
-    private static IReadOnlyList<MemoryImportCandidate> ParseAuto(string content)
+    private static IReadOnlyList<MemoryImportCandidate> ParseAuto(string content, bool includeLearned)
     {
         var trimmed = content.TrimStart();
         if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
         {
             try
             {
-                return ParseJson(trimmed);
+                return ParseJson(trimmed, includeLearned);
             }
             catch (JsonException)
             {
@@ -115,31 +115,38 @@ public static partial class MemoryImportParser
         return ParseLines(content);
     }
 
-    private static IReadOnlyList<MemoryImportCandidate> ParseJson(string content)
+    private static IReadOnlyList<MemoryImportCandidate> ParseJson(string content, bool includeLearned)
     {
         using var doc = JsonDocument.Parse(content);
         var root = doc.RootElement;
+        var results = new List<MemoryImportCandidate>();
 
-        JsonElement arrayElement;
         if (root.ValueKind == JsonValueKind.Array)
         {
-            arrayElement = root;
-        }
-        else if (root.ValueKind == JsonValueKind.Object)
-        {
-            if (TryGetPropertyIgnoreCase(root, "memories", out var memoriesProp) && memoriesProp.ValueKind == JsonValueKind.Array)
-                arrayElement = memoriesProp;
-            else if (TryGetPropertyIgnoreCase(root, "items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array)
-                arrayElement = itemsProp;
-            else
-                return [];
-        }
-        else
-        {
-            return [];
+            ParseJsonArray(root, results);
+            return results;
         }
 
-        var results = new List<MemoryImportCandidate>();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            if (TryGetPropertyIgnoreCase(root, "memories", out var memoriesProp) && memoriesProp.ValueKind == JsonValueKind.Array)
+                ParseJsonArray(memoriesProp, results);
+            else if (TryGetPropertyIgnoreCase(root, "items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Array)
+                ParseJsonArray(itemsProp, results);
+
+            if (includeLearned
+                && TryGetPropertyIgnoreCase(root, "learnedMemories", out var learnedProp)
+                && learnedProp.ValueKind == JsonValueKind.Array)
+            {
+                ParseJsonArray(learnedProp, results);
+            }
+        }
+
+        return results;
+    }
+
+    private static void ParseJsonArray(JsonElement arrayElement, List<MemoryImportCandidate> results)
+    {
         foreach (var item in arrayElement.EnumerateArray())
         {
             if (item.ValueKind == JsonValueKind.String)
@@ -161,8 +168,6 @@ public static partial class MemoryImportParser
                 results.Add(new MemoryImportCandidate(line, string.IsNullOrWhiteSpace(agent) ? null : agent.Trim(), allAgents));
             }
         }
-
-        return results;
     }
 
     private static IReadOnlyList<MemoryImportCandidate> ParseLines(string content)

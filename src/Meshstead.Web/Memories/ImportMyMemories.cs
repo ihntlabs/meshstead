@@ -17,7 +17,8 @@ public sealed record MemoryImportRequest(
     string? Content,
     string? Format = null,
     bool AllAgents = true,
-    string? AgentId = null);
+    string? AgentId = null,
+    bool IncludeLearned = true);
 
 public sealed record MemoryImportPreviewView(
     int TotalCount,
@@ -91,7 +92,7 @@ internal static class MemoryImportValidation
             && request is not null
             && ValidateRequest(request, caller, activeAgents, callerGroups) == WolverineContinue.NoProblems)
         {
-            var candidates = MemoryImportParser.Parse(request.Content, request.Format);
+            var candidates = MemoryImportParser.Parse(request.Content, request.Format, request.IncludeLearned);
             var plan = MemoryImportPlanner.Plan(candidates, existing, request.AllAgents, request.AgentId);
             scrubbed = new Dictionary<string, string?>(plan.ToAdd.Count, StringComparer.Ordinal);
             foreach (var item in plan.ToAdd)
@@ -123,7 +124,7 @@ internal static class MemoryImportValidation
         {
             try
             {
-                _ = MemoryImportParser.Parse(request.Content, MemoryImportFormat.Json);
+                _ = MemoryImportParser.Parse(request.Content, MemoryImportFormat.Json, request.IncludeLearned);
             }
             catch (JsonException)
             {
@@ -169,7 +170,7 @@ public static class PreviewImportMyMemoriesEndpoint
         MemoryImportRequest request,
         [NotBody] MemoryImportContext context)
     {
-        var candidates = MemoryImportParser.Parse(request.Content, request.Format);
+        var candidates = MemoryImportParser.Parse(request.Content, request.Format, request.IncludeLearned);
         var plan = MemoryImportPlanner.Plan(candidates, context.ExistingMemories, request.AllAgents, request.AgentId);
         var items = plan.Items.Take(MemoryImportValidation.MaxPreviewItems).ToList();
         return new MemoryImportPreviewView(
@@ -209,7 +210,7 @@ public static class ImportMyMemoriesEndpoint
         [NotBody] MemoryImportContext context,
         TimeProvider clock)
     {
-        var candidates = MemoryImportParser.Parse(request.Content, request.Format);
+        var candidates = MemoryImportParser.Parse(request.Content, request.Format, request.IncludeLearned);
         var plan = MemoryImportPlanner.Plan(candidates, context.ExistingMemories, request.AllAgents, request.AgentId);
 
         var scope = Scope.Person(new PersonId(caller.Id)).ToString();

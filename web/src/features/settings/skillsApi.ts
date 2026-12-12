@@ -61,6 +61,26 @@ export type SkillEdit = { version: number; description?: string; body?: string; 
 
 export type SkillImported = { skillId: string; name: string; version: number; dropped: string[] }
 
+export type SkillCreated = { skillId: string; name: string; version: number }
+
+export type CreateSkillRequest = {
+  name: string
+  description: string
+  body: string
+  files?: { path: string; text: string }[]
+  scope?: 'library' | 'room'
+  roomId?: string
+}
+
+export type CreateSharedSkillRequest = {
+  name: string
+  description: string
+  body: string
+  files?: { path: string; text: string }[]
+  allAgents: boolean
+  sharedAgents?: string[]
+}
+
 export type ShareSkillRequest = {
   version: number
   expectedTargetVersion?: number | null
@@ -156,3 +176,7 @@ export const updateSkillSharing = (id: string, body: UpdateSkillSharingRequest) 
   api<UpdateSkillSharingResponse>(`${skill(id)}/sharing`, { method: 'PUT', body })
 export const editSkill = (id: string, edit: SkillEdit) => api(skill(id), { method: 'PUT', body: edit })
 export const deleteSkill = (id: string) => api(skill(id), { method: 'DELETE' })
+export const createSkill = (agent: string, body: CreateSkillRequest) =>
+  api<SkillCreated>(`/api/agents/${encodeURIComponent(agent)}/skills`, { method: 'POST', body })
+export const createSharedSkill = (body: CreateSharedSkillRequest) =>
+  api<SkillCreated>('/api/skills/shared', { method: 'POST', body })

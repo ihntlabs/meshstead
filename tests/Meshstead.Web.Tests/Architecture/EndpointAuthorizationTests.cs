@@ -478,6 +478,14 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/me/email-digest"] = Audience.Member,
         ["POST /api/auth/email/verify"] = Audience.Anonymous,
         ["POST /api/auth/recovery/request"] = Audience.Anonymous,
+
+        // Slice 2: Memory People Cards, Skill creation, Knowledge chunks/reembed & URL clipper.
+        ["GET /api/me/people-cards"] = Audience.Member,
+        ["POST /api/agents/{agentId}/skills"] = Audience.InlineGate,
+        ["POST /api/skills/shared"] = Audience.InlineGate,
+        ["GET /api/knowledge/collections/{id}/documents/chunks"] = Audience.InlineGate,
+        ["POST /api/knowledge/collections/{id}/documents/reembed"] = Audience.InlineGate,
+        ["POST /api/knowledge/collections/{id}/clip-url"] = Audience.InlineGate,
     };
 
     /// <summary>One route as the app maps it, and the audience its metadata gives it (null for an authorization this test does not know).</summary>

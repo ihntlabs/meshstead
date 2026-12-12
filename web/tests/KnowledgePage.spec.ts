@@ -321,4 +321,227 @@ describe('KnowledgePage', () => {
 
     wrapper.unmount()
   })
+
+  it('displays document chunks & embedding status, triggers document re-embed, and clips a URL', async () => {
+    const colId = '11111111-1111-1111-1111-111111111111'
+    const clippedPayloads: unknown[] = []
+    let reembedCalled = false
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url === '/api/knowledge/capabilities') {
+          return new Response(
+            JSON.stringify({
+              directorySyncEnabled: false,
+              embeddingsEnabled: true,
+              embeddingsProvider: 'ollama',
+              embeddingsModel: 'nomic-embed-text',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url === '/api/knowledge/collections') {
+          return new Response(
+            JSON.stringify([
+              {
+                id: colId,
+                slug: 'notes',
+                name: 'Notes',
+                description: '',
+                scopeKind: 'Personal',
+                ownerPersonId: 'u1',
+                groupIds: [],
+                canManage: true,
+                documentCount: 1,
+                chunkCount: 2,
+                totalBytes: 512,
+                source: {
+                  kind: 'manual',
+                  hasAuthToken: false,
+                  hasWebhookSecret: false,
+                  ignoreGlobs: [],
+                  syncIntervalMinutes: 15,
+                },
+                createdAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes(`/api/knowledge/collections/${colId}/documents/content`)) {
+          return new Response(
+            JSON.stringify({
+              id: 'doc1',
+              collectionId: colId,
+              path: 'notes/intro.md',
+              title: 'Intro',
+              sourceUrl: 'https://example.com/intro',
+              contentType: 'text/markdown',
+              content: '# Intro\nHello world',
+              contentHash: 'abc',
+              tags: ['guide'],
+              aliases: [],
+              links: [],
+              byteCount: 20,
+              chunkCount: 2,
+              updatedAt: '2026-01-01T00:00:00Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes(`/api/knowledge/collections/${colId}/documents/chunks`)) {
+          return new Response(
+            JSON.stringify({
+              documentId: 'doc1',
+              path: 'notes/intro.md',
+              embeddingsConfigured: true,
+              activeEmbeddingKey: 'ollama/nomic-embed-text/768',
+              totalChunks: 2,
+              embeddedChunks: 1,
+              staleChunks: 1,
+              chunks: [
+                {
+                  id: 'ch1',
+                  chunkIndex: 0,
+                  headingPath: 'Intro',
+                  tags: ['guide'],
+                  text: 'Chunk one text',
+                  charCount: 14,
+                  status: 'embedded',
+                  embeddingKey: 'ollama/nomic-embed-text/768',
+                  dimensions: 768,
+                },
+                {
+                  id: 'ch2',
+                  chunkIndex: 1,
+                  headingPath: 'Intro > Details',
+                  tags: [],
+                  text: 'Chunk two text',
+                  charCount: 14,
+                  status: 'stale',
+                  embeddingKey: 'openai/text-embedding-3-small/1536',
+                  dimensions: 1536,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes(`/api/knowledge/collections/${colId}/documents/reembed`) && method === 'POST') {
+          reembedCalled = true
+          return new Response(JSON.stringify({ queued: 1 }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (url === `/api/knowledge/collections/${colId}/clip-url` && method === 'POST') {
+          clippedPayloads.push(JSON.parse(String(init?.body)))
+          return new Response(
+            JSON.stringify({
+              id: 'doc2',
+              collectionId: colId,
+              path: 'clips/article.md',
+              title: 'Article',
+              sourceUrl: 'https://example.com/article',
+              contentType: 'text/markdown',
+              content: '# Article\nBody',
+              contentHash: 'def',
+              tags: ['web'],
+              aliases: [],
+              links: [],
+              byteCount: 14,
+              chunkCount: 1,
+              updatedAt: '2026-01-01T00:00:00Z',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.startsWith(`/api/knowledge/collections/${colId}/documents`)) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 'doc1',
+                collectionId: colId,
+                path: 'notes/intro.md',
+                title: 'Intro',
+                sourceUrl: 'https://example.com/intro',
+                contentType: 'text/markdown',
+                tags: ['guide'],
+                aliases: [],
+                links: [],
+                byteCount: 20,
+                chunkCount: 2,
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = mount(KnowledgePage, {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: qc }]],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    // Open document viewer and switch to Chunks & Embeddings tab
+    const docBtn = wrapper.findAll('button').find((b) => b.text().includes('Intro'))!
+    await docBtn.trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    const chunksTab = document.body.querySelector<HTMLButtonElement>('[data-doc-chunks-tab]')!
+    chunksTab.click()
+    await flushPromises()
+    await flushPromises()
+
+    const panel = document.body.querySelector('[data-doc-chunks-panel]')!
+    expect(panel.textContent).toContain('2 chunks')
+    expect(panel.textContent).toContain('1 embedded')
+    expect(panel.textContent).toContain('1 stale')
+    expect(panel.textContent).toContain('ollama/nomic-embed-text/768')
+    expect(panel.textContent).toContain('Chunk one text')
+    expect(panel.textContent).toContain('Chunk two text')
+
+    const reembedBtn = document.body.querySelector<HTMLButtonElement>('[data-reembed-document]')!
+    reembedBtn.click()
+    await flushPromises()
+    expect(reembedCalled).toBe(true)
+
+    // Close document viewer and open URL clipper
+    const closeBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Close')!
+    closeBtn.click()
+    await flushPromises()
+
+    await wrapper.get('[data-clip-url-btn]').trigger('click')
+    await flushPromises()
+
+    const urlInput = document.body.querySelector<HTMLInputElement>('[data-clip-url-input]')!
+    urlInput.value = 'https://example.com/article'
+    urlInput.dispatchEvent(new Event('input'))
+    const tagsInput = document.body.querySelector<HTMLInputElement>('[data-clip-tags-input]')!
+    tagsInput.value = 'web, #docs'
+    tagsInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    const clipForm = document.body.querySelector<HTMLButtonElement>('[data-clip-submit]')!.closest('form')!
+    clipForm.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    expect(clippedPayloads.length).toBe(1)
+    expect(clippedPayloads[0]).toEqual({
+      url: 'https://example.com/article',
+      tags: ['web', 'docs'],
+    })
+
+    wrapper.unmount()
+  })
 })

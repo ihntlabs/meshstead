@@ -150,7 +150,8 @@ public class MemoryPortabilityTests
             doc.RootElement.GetProperty("memories").GetArrayLength().ShouldBe(2);
             doc.RootElement.GetProperty("learnedMemories").GetArrayLength().ShouldBe(1);
         }
-        MemoryImportParser.Parse(json, "json").Select(c => c.Text).ShouldBe(["Shared fact", "Scout-only fact"]);
+        MemoryImportParser.Parse(json, "json").Select(c => c.Text).ShouldBe(["Shared fact", "Scout-only fact", "Learned fact"]);
+        MemoryImportParser.Parse(json, "json", includeLearned: false).Select(c => c.Text).ShouldBe(["Shared fact", "Scout-only fact"]);
 
         var md = MemoryExporter.ToMarkdown(memories, at, learned, new Dictionary<string, string> { ["scout"] = "Scout" });
         md.ShouldContain("## All Agents");

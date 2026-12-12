@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Layers } from '@lucide/vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -7,12 +8,15 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
 import type { KnowledgeDocumentDetail } from '../types'
+import DocumentChunksPanel from './DocumentChunksPanel.vue'
 
 const props = defineProps<{
   open: boolean
+  collectionId?: string | null
   document: KnowledgeDocumentDetail | null
   isNew?: boolean
   canManage: boolean
+  embeddingsEnabled?: boolean
   saving?: boolean
   error?: string | null
 }>()
@@ -25,6 +29,7 @@ const emit = defineEmits<{
   filterTag: [tag: string]
 }>()
 
+const activeTab = ref<'content' | 'chunks'>('content')
 const editing = ref(false)
 const pathInput = ref('')
 const titleInput = ref('')
@@ -32,26 +37,42 @@ const contentInput = ref('')
 const confirmingDeleteDoc = shallowRef(false)
 
 watch(
-  () => [props.open, props.document, props.isNew] as const,
-  ([open, doc, isNew]) => {
+  () => [props.open, props.document?.path ?? null, props.isNew] as const,
+  ([open, , isNew]) => {
     if (!open) {
       confirmingDeleteDoc.value = false
+      activeTab.value = 'content'
       return
     }
     if (isNew) {
+      activeTab.value = 'content'
       editing.value = true
       pathInput.value = ''
       titleInput.value = ''
       contentInput.value = ''
-    } else if (doc) {
+    } else if (props.document) {
+      activeTab.value = 'content'
       editing.value = false
+      pathInput.value = props.document.path
+      titleInput.value = props.document.title
+      contentInput.value = props.document.content
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.document,
+  (doc) => {
+    if (doc && !editing.value) {
       pathInput.value = doc.path
       titleInput.value = doc.title
       contentInput.value = doc.content
     }
   },
-  { immediate: true },
 )
+
+const effectiveCollectionId = computed(() => props.collectionId || props.document?.collectionId || '')
 
 type ContentSegment = { kind: 'text'; value: string } | { kind: 'wikilink'; raw: string; target: string; label: string }
 
@@ -95,47 +116,96 @@ function submit() {
       </DialogHeader>
 
       <div v-if="!isNew && document && !editing" class="grid gap-3 py-1">
-        <div v-if="document.tags.length > 0 || document.aliases.length > 0" class="flex flex-wrap items-center gap-1.5">
-          <button
-            v-for="tag in document.tags"
-            :key="tag"
-            type="button"
-            class="cursor-pointer"
-            @click="emit('filterTag', tag)"
-          >
-            <Badge variant="secondary">#{{ tag }}</Badge>
-          </button>
-          <span v-if="document.aliases.length > 0" class="text-xs text-muted-foreground">
-            Aliases: {{ document.aliases.join(', ') }}
-          </span>
-        </div>
-
-        <div class="max-h-[55vh] overflow-y-auto rounded-lg border bg-muted/20 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
-          <template v-for="(seg, idx) in segments" :key="idx">
-            <template v-if="seg.kind === 'text'">{{ seg.value }}</template>
-            <button
-              v-else
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1 rounded-xl border bg-muted/40 p-1" role="tablist" aria-label="Document view">
+            <Button
               type="button"
-              class="inline cursor-pointer rounded bg-primary/10 px-1 font-medium text-primary underline decoration-dotted hover:bg-primary/20"
-              @click="emit('navigateWikilink', seg.target)"
+              size="sm"
+              role="tab"
+              :aria-selected="activeTab === 'content'"
+              :variant="activeTab === 'content' ? 'default' : 'ghost'"
+              class="min-h-8 pointer-coarse:min-h-11"
+              data-doc-content-tab
+              @click="activeTab = 'content'"
             >
-              [[{{ seg.label }}]]
-            </button>
-          </template>
+              Content
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              role="tab"
+              :aria-selected="activeTab === 'chunks'"
+              :variant="activeTab === 'chunks' ? 'default' : 'ghost'"
+              class="min-h-8 pointer-coarse:min-h-11"
+              data-doc-chunks-tab
+              @click="activeTab = 'chunks'"
+            >
+              <Layers class="mr-1.5 size-3.5" />
+              Chunks &amp; Embeddings
+            </Button>
+          </div>
+
+          <a
+            v-if="document.sourceUrl"
+            :href="document.sourceUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="max-w-full truncate text-xs text-muted-foreground underline hover:text-foreground"
+          >
+            {{ document.sourceUrl }}
+          </a>
         </div>
 
-        <div v-if="document.links.length > 0" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span>Wikilinks:</span>
-          <button
-            v-for="link in document.links"
-            :key="link"
-            type="button"
-            class="cursor-pointer rounded border px-1.5 py-0.5 hover:bg-muted"
-            @click="emit('navigateWikilink', link)"
-          >
-            [[{{ link }}]]
-          </button>
-        </div>
+        <template v-if="activeTab === 'content'">
+          <div v-if="document.tags.length > 0 || document.aliases.length > 0" class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="tag in document.tags"
+              :key="tag"
+              type="button"
+              class="cursor-pointer"
+              @click="emit('filterTag', tag)"
+            >
+              <Badge variant="secondary">#{{ tag }}</Badge>
+            </button>
+            <span v-if="document.aliases.length > 0" class="text-xs text-muted-foreground">
+              Aliases: {{ document.aliases.join(', ') }}
+            </span>
+          </div>
+
+          <div class="max-h-[55vh] overflow-y-auto rounded-lg border bg-muted/20 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+            <template v-for="(seg, idx) in segments" :key="idx">
+              <template v-if="seg.kind === 'text'">{{ seg.value }}</template>
+              <button
+                v-else
+                type="button"
+                class="inline cursor-pointer rounded bg-primary/10 px-1 font-medium text-primary underline decoration-dotted hover:bg-primary/20"
+                @click="emit('navigateWikilink', seg.target)"
+              >
+                [[{{ seg.label }}]]
+              </button>
+            </template>
+          </div>
+
+          <div v-if="document.links.length > 0" class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span>Wikilinks:</span>
+            <button
+              v-for="link in document.links"
+              :key="link"
+              type="button"
+              class="cursor-pointer rounded border px-1.5 py-0.5 hover:bg-muted"
+              @click="emit('navigateWikilink', link)"
+            >
+              [[{{ link }}]]
+            </button>
+          </div>
+        </template>
+
+        <DocumentChunksPanel
+          v-else-if="effectiveCollectionId"
+          :collection-id="effectiveCollectionId"
+          :path="document.path"
+          :can-manage="canManage"
+        />
       </div>
 
       <form v-else class="grid gap-3 py-1" @submit.prevent="submit">

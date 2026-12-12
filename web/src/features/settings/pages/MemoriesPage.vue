@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Brain, ChevronDown, Download, Upload } from '@lucide/vue'
+import { Brain, ChevronDown, Download, Upload, Users } from '@lucide/vue'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
 import { computed, ref } from 'vue'
@@ -12,12 +12,29 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { editMemory, exportMemoriesUrl, forgetLearned, forgetMemory, type KnownItem, listKnown, shareMemory } from '../memoriesApi'
+import {
+  editMemory,
+  exportMemoriesUrl,
+  forgetLearned,
+  forgetMemory,
+  type KnownItem,
+  type LearnedFrom,
+  listKnown,
+  listPeopleCards,
+  shareMemory,
+} from '../memoriesApi'
 import MemoryImportDialog from '../components/MemoryImportDialog.vue'
 
 const ALL = 'all'
@@ -26,13 +43,16 @@ const queryClient = useQueryClient()
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const agentName = (id: string) => agents.data.value?.find((a) => a.id === id)?.displayName ?? id
 
+const view = ref<'all' | 'people'>('all')
+const exportIncludeLearned = ref(false)
 const search = ref('')
 const searched = refDebounced(search, 300)
 const agent = ref(ALL)
 const from = ref(ALL)
+const selectedAgent = computed(() => (agent.value === ALL ? undefined : agent.value))
 const filter = computed(() => ({
   q: searched.value.trim() || undefined,
-  agent: agent.value === ALL ? undefined : agent.value,
+  agent: selectedAgent.value,
   from: from.value === ALL ? undefined : from.value,
 }))
 
@@ -44,6 +64,33 @@ const known = useInfiniteQuery({
 })
 const items = computed(() => known.data.value?.pages.flatMap((p) => p.items) ?? [])
 
+const peopleCardsQuery = useQuery({
+  queryKey: computed(() => keys.memories.peopleCards(selectedAgent.value)),
+  queryFn: () => listPeopleCards(selectedAgent.value),
+  enabled: computed(() => view.value === 'people'),
+})
+
+const filteredPeopleCards = computed(() => {
+  const cards = peopleCardsQuery.data.value ?? []
+  const q = searched.value.trim().toLowerCase()
+  if (!q) return cards
+  return cards
+    .map((card) => {
+      if (card.displayName.toLowerCase().includes(q)) return card
+      const matchingFacts = card.facts.filter((f) => f.text.toLowerCase().includes(q))
+      return matchingFacts.length > 0 ? { ...card, facts: matchingFacts } : null
+    })
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+})
+
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || '?'
+
 /** The rooms seen so far, for the where filter: the list itself says where things came from. */
 const rooms = computed(() => {
   const seen = new Map<string, string>()
@@ -53,8 +100,9 @@ const rooms = computed(() => {
 const agentChoices = computed(() => agents.data.value ?? [])
 
 const who = (m: KnownItem) => (m.allAgents ? 'All my agents' : m.agent ? `Only ${agentName(m.agent)}` : 'No agent')
-const fromText = (m: KnownItem) =>
-  m.from?.kind === 'private' ? 'From your private chat' : `From ${m.from?.roomName ?? ''}`
+const fromLabel = (source: LearnedFrom | null) =>
+  source?.kind === 'private' ? 'From your private chat' : `From ${source?.roomName ?? ''}`
+const fromText = (m: KnownItem) => fromLabel(m.from)
 
 const editing = ref<{ id: string; text: string } | null>(null)
 const forgetting = ref<{ kind: 'note' | 'learned'; id: string; text: string } | null>(null)
@@ -82,7 +130,7 @@ const forget = useMutation({
 })
 
 const error = computed(() => {
-  const e = save.error.value ?? share.error.value ?? forget.error.value ?? known.error.value
+  const e = save.error.value ?? share.error.value ?? forget.error.value ?? known.error.value ?? peopleCardsQuery.error.value
   if (!e) return null
   return e instanceof ApiError ? e.message : 'Something went wrong. Try again.'
 })
@@ -97,32 +145,78 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
-    <div class="flex flex-wrap items-center justify-end gap-2">
-      <Button type="button" variant="outline" size="sm" data-open-import @click="importOpen = true">
-        <Upload class="mr-1.5 size-4" />
-        Import
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <Button type="button" variant="outline" size="sm" data-export-menu>
-            <Download class="mr-1.5 size-4" />
-            Export
-            <ChevronDown class="ml-1 size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem as-child>
-            <a :href="exportMemoriesUrl('json')" download="meshstead-memories.json" data-export-json>Export as JSON</a>
-          </DropdownMenuItem>
-          <DropdownMenuItem as-child>
-            <a :href="exportMemoriesUrl('markdown')" download="meshstead-memories.md" data-export-markdown>Export as Markdown</a>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1 rounded-xl border bg-muted/40 p-1" role="tablist" aria-label="Memory view">
+        <Button
+          type="button"
+          size="sm"
+          role="tab"
+          :aria-selected="view === 'all'"
+          :variant="view === 'all' ? 'default' : 'ghost'"
+          class="min-h-8 pointer-coarse:min-h-11"
+          data-view-all
+          @click="view = 'all'"
+        >
+          All memories
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          role="tab"
+          :aria-selected="view === 'people'"
+          :variant="view === 'people' ? 'default' : 'ghost'"
+          class="min-h-8 pointer-coarse:min-h-11"
+          data-view-people
+          @click="view = 'people'"
+        >
+          <Users class="mr-1.5 size-4" />
+          People cards
+        </Button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-open-import @click="importOpen = true">
+          <Upload class="mr-1.5 size-4" />
+          Import
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button type="button" variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-export-menu>
+              <Download class="mr-1.5 size-4" />
+              Export
+              <ChevronDown class="ml-1 size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="max-w-[calc(100vw-2rem)]">
+            <DropdownMenuCheckboxItem
+              v-model="exportIncludeLearned"
+              data-export-include-learned
+              @select.prevent
+            >
+              Include learned memories
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem as-child>
+              <a :href="exportMemoriesUrl('json', exportIncludeLearned)" download="meshstead-memories.json" data-export-json>Export as JSON</a>
+            </DropdownMenuItem>
+            <DropdownMenuItem as-child>
+              <a :href="exportMemoriesUrl('markdown', exportIncludeLearned)" download="meshstead-memories.md" data-export-markdown>Export as Markdown</a>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">
-      <Input v-model="search" data-search type="search" class="min-w-0 flex-1" placeholder="Search memory…" aria-label="Search memory" maxlength="200" />
+      <Input
+        v-model="search"
+        data-search
+        type="search"
+        class="min-w-0 flex-1"
+        :placeholder="view === 'people' ? 'Search people or facts…' : 'Search memory…'"
+        aria-label="Search memory"
+        maxlength="200"
+      />
       <Select v-model="agent">
         <SelectTrigger data-agent-filter class="sm:w-44" aria-label="Agent"><SelectValue /></SelectTrigger>
         <SelectContent>
@@ -132,7 +226,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
           </SelectGroup>
         </SelectContent>
       </Select>
-      <Select v-model="from">
+      <Select v-if="view === 'all'" v-model="from">
         <SelectTrigger data-from-filter class="sm:w-44" aria-label="Where"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectGroup>
@@ -144,6 +238,80 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
       </Select>
     </div>
 
+    <template v-if="view === 'people'">
+      <div v-if="peopleCardsQuery.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading people cards">
+        <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
+      </div>
+
+      <Empty v-else-if="!filteredPeopleCards.length" data-people-cards-empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><Users /></EmptyMedia>
+          <EmptyTitle>{{ searched.trim() || selectedAgent ? 'No matching people cards' : 'No people cards yet' }}</EmptyTitle>
+          <EmptyDescription>
+            {{ searched.trim() || selectedAgent ? 'Try a different search query or agent filter.' : 'Facts agents learn about you and people in your rooms appear grouped here.' }}
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+
+      <div v-else data-people-cards class="grid gap-4 md:grid-cols-2">
+        <section
+          v-for="card in filteredPeopleCards"
+          :key="card.personId"
+          data-person-card
+          class="flex min-w-0 flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <span
+                class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary"
+                aria-hidden="true"
+              >
+                {{ initials(card.displayName) }}
+              </span>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <h3 class="truncate text-[0.9375rem] font-semibold text-foreground">{{ card.displayName }}</h3>
+                  <Badge v-if="card.isSelf" variant="secondary" class="text-[11px]">You</Badge>
+                </div>
+                <p class="text-xs text-muted-foreground">
+                  {{ card.facts.length }} {{ card.facts.length === 1 ? 'fact' : 'facts' }}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <ul class="flex flex-col gap-2.5 border-t pt-3">
+            <li
+              v-for="fact in card.facts"
+              :key="fact.id"
+              data-person-card-fact
+              class="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3 sm:flex-row sm:items-start sm:justify-between"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="text-sm break-words text-foreground">{{ fact.text }}</p>
+                <p class="mt-1 text-xs text-muted-foreground">
+                  {{ agentName(fact.agent) }} · {{ date(fact.at) }} ·
+                  <RouterLink :to="`/rooms/${fact.from.roomId}/threads/${fact.from.threadId}`" class="underline hover:text-foreground">
+                    {{ fromLabel(fact.from) }}
+                  </RouterLink>
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                class="min-h-8 shrink-0 self-start pointer-coarse:min-h-11"
+                data-forget-card-fact
+                @click="forgetting = { kind: 'learned', id: fact.id, text: fact.text }"
+              >
+                Forget
+              </Button>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </template>
+
+    <template v-else>
     <div v-if="known.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading memory">
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>
@@ -202,6 +370,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     </ul>
 
     <Button v-if="known.hasNextPage.value" data-more variant="outline" class="self-start" :disabled="known.isFetching.value" @click="known.fetchNextPage()">Show more</Button>
+    </template>
 
     <Dialog :open="forgetting !== null" @update:open="(open) => { if (!open) forgetting = null }">
       <DialogContent>

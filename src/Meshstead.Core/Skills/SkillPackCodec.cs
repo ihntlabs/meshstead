@@ -97,6 +97,41 @@ public static class SkillPackCodec
         return SkillPackResult<SkillPack>.Success(new SkillPack(name!, description!.Trim(), trimmedBody, [], dropped));
     }
 
+    /// <summary>Validates structured fields (name, description, body, optional files) into a <see cref="SkillPack"/>.</summary>
+    public static SkillPackResult<SkillPack> BuildPack(
+        string? name,
+        string? description,
+        string? body,
+        IReadOnlyList<SkillFile>? files)
+    {
+        var trimmedName = name?.Trim() ?? "";
+        if (SkillStore.NameRefusal(trimmedName) is { } nameErr)
+            return SkillPackResult<SkillPack>.Fail(nameErr);
+
+        var trimmedDesc = description?.Trim() ?? "";
+        if (SkillStore.DescriptionRefusal(trimmedDesc) is { } descErr)
+            return SkillPackResult<SkillPack>.Fail(descErr);
+
+        if (body is null)
+            return SkillPackResult<SkillPack>.Fail("Skill instructions cannot be empty.");
+
+        if (body.Contains('\0'))
+            return SkillPackResult<SkillPack>.Fail(SkillCopy.FileIsText);
+
+        var normalizedBody = body.Replace("\r\n", "\n", StringComparison.Ordinal).TrimStart('\n');
+        if (string.IsNullOrWhiteSpace(normalizedBody))
+            return SkillPackResult<SkillPack>.Fail("Skill instructions cannot be empty.");
+
+        if (StrictUtf8.GetByteCount(normalizedBody) > SkillLimits.MaxBodyBytes)
+            return SkillPackResult<SkillPack>.Fail(SkillCopy.BodyTooLong);
+
+        var filesResult = ValidateFiles(files);
+        if (!filesResult.Ok)
+            return SkillPackResult<SkillPack>.Fail(filesResult.Error!);
+
+        return SkillPackResult<SkillPack>.Success(new SkillPack(trimmedName, trimmedDesc, normalizedBody, filesResult.Value!, []));
+    }
+
     /// <summary>Serializes a skill to standard <c>agentskills.io</c> <c>SKILL.md</c> format.</summary>
     public static string SerializeMarkdown(string name, string description, string body)
     {

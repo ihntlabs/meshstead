@@ -23,6 +23,21 @@ export const listLearned = () => api<LearnedMemory[]>('/api/me/learned')
 
 export const forgetLearned = (id: string) => api(`/api/me/learned/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
+/** Visible learned facts grouped by the person they are about. */
+export type PersonCard = {
+  personId: string
+  displayName: string
+  isSelf: boolean
+  facts: LearnedMemory[]
+}
+
+export const listPeopleCards = (agent?: string) => {
+  const query = new URLSearchParams()
+  if (agent) query.set('agent', agent)
+  const text = query.toString()
+  return api<PersonCard[]>(`/api/me/people-cards${text ? `?${text}` : ''}`)
+}
+
 /** One thing agents know: a pinned note, or a learned fact with where it came from. */
 export type KnownItem = { kind: 'note' | 'learned'; id: string; text: string; agent: string; allAgents: boolean; at: string; from: LearnedFrom | null }
 export type KnownPage = { items: KnownItem[]; next: string | null }
@@ -47,6 +62,7 @@ export type MemoryImportRequest = {
   format?: MemoryImportFormat
   allAgents: boolean
   agentId?: string | null
+  includeLearned?: boolean
 }
 
 export type MemoryImportPreviewItem = {

@@ -1,5 +1,6 @@
 import { ApiError, api } from '@/shared/api/client'
 import type {
+  ClipKnowledgeUrlInput,
   CreateKnowledgeCollectionInput,
   DeltaSyncApplyInput,
   DeltaSyncApplyResponse,
@@ -7,6 +8,7 @@ import type {
   DeltaSyncPlanResponse,
   KnowledgeCapabilities,
   KnowledgeCollectionView,
+  KnowledgeDocumentChunksView,
   KnowledgeDocumentDetail,
   KnowledgeDocumentSummary,
   KnowledgeSearchResponse,
@@ -46,6 +48,23 @@ export const getDocumentContent = (collectionId: string, path: string) =>
   api<KnowledgeDocumentDetail>(
     `/api/knowledge/collections/${encodeURIComponent(collectionId)}/documents/content?path=${encodeURIComponent(path)}`,
   )
+
+export const getDocumentChunks = (collectionId: string, path: string) =>
+  api<KnowledgeDocumentChunksView>(
+    `/api/knowledge/collections/${encodeURIComponent(collectionId)}/documents/chunks?path=${encodeURIComponent(path)}`,
+  )
+
+export const reembedDocument = (collectionId: string, path: string) =>
+  api<ReembedKnowledgeResponse>(
+    `/api/knowledge/collections/${encodeURIComponent(collectionId)}/documents/reembed?path=${encodeURIComponent(path)}`,
+    { method: 'POST' },
+  )
+
+export const clipUrlToCollection = (collectionId: string, input: ClipKnowledgeUrlInput) =>
+  api<KnowledgeDocumentDetail>(`/api/knowledge/collections/${encodeURIComponent(collectionId)}/clip-url`, {
+    method: 'POST',
+    body: input,
+  })
 
 export const upsertDocument = (collectionId: string, input: UpsertKnowledgeDocumentInput) =>
   api<KnowledgeDocumentDetail>(`/api/knowledge/collections/${encodeURIComponent(collectionId)}/documents`, {

@@ -7,6 +7,7 @@ import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
@@ -33,6 +34,7 @@ const content = ref('')
 const format = ref<MemoryImportFormat>('auto')
 const scopeMode = ref<'all' | 'one'>('all')
 const agentId = ref('')
+const includeLearned = ref(true)
 const dragging = ref(false)
 const fileError = ref<string | null>(null)
 const preview = ref<MemoryImportPreview | null>(null)
@@ -45,6 +47,7 @@ watch(
       step.value = 'input'
       fileError.value = null
       preview.value = null
+      includeLearned.value = true
       previewMutation.reset()
       importMutation.reset()
       if (!agentId.value && props.agents.length > 0) {
@@ -67,6 +70,7 @@ const previewMutation = useMutation({
       format: format.value,
       allAgents: scopeMode.value === 'all',
       agentId: scopeMode.value === 'one' ? agentId.value : null,
+      includeLearned: includeLearned.value,
     }),
   onSuccess: (data) => {
     preview.value = data
@@ -81,6 +85,7 @@ const importMutation = useMutation({
       format: format.value,
       allAgents: scopeMode.value === 'all',
       agentId: scopeMode.value === 'one' ? agentId.value : null,
+      includeLearned: includeLearned.value,
     }),
   onSuccess: (data) => {
     toast.success(`Imported ${data.addedCount} ${data.addedCount === 1 ? 'memory' : 'memories'}.`)
@@ -235,6 +240,11 @@ function onDrop(event: DragEvent) {
             </SelectContent>
           </Select>
         </div>
+
+        <label class="flex min-h-9 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-11" data-import-include-learned>
+          <Checkbox :model-value="includeLearned" @update:model-value="(v) => { includeLearned = v === true }" />
+          Include learned memories from JSON exports
+        </label>
 
         <p class="text-xs text-muted-foreground">
           Tip: For large historical archives, upload documents to a Personal Knowledge Collection instead of pinning every line.
