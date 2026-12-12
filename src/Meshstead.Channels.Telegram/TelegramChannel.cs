@@ -68,4 +68,13 @@ public sealed class TelegramChannel(ITelegramBotApi api) : IMessagingChannel
 
     public Task<Stream?> DownloadAttachmentAsync(string secret, ChannelInboundAttachment attachment, long maxBytes, CancellationToken ct) =>
         api.DownloadFileAsync(secret, attachment.FileIdOrUrl, maxBytes, ct);
+
+    public Task<ChannelOutboundResult> SendFileAsync(
+        string secret,
+        string externalSpaceId,
+        ChannelOutboundFile file,
+        string? replyToExternalMessageId,
+        string? externalThreadId,
+        CancellationToken ct) =>
+        api.SendFileAsync(secret, externalSpaceId, file, replyToExternalMessageId, externalThreadId, ct);
 }

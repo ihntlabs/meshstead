@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -395,6 +396,88 @@ public sealed partial class TelegramBotApiClient(Func<HttpClient> clientFactory)
         {
             return null;
         }
+    }
+
+    public async Task<ChannelOutboundResult> SendFileAsync(
+        string token,
+        string chatId,
+        ChannelOutboundFile file,
+        string? replyToMessageId,
+        string? messageThreadId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var normalizedMime = NormalizeMime(file.ContentType);
+            var isPhoto = normalizedMime is "image/png" or "image/jpeg" or "image/gif" or "image/webp";
+            var method = isPhoto ? "sendPhoto" : "sendDocument";
+            var fieldName = isPhoto ? "photo" : "document";
+            var safeFileName = SanitizeFileName(file.FileName, isPhoto ? "image.png" : "file");
+
+            if (file.Content.CanSeek)
+                file.Content.Position = 0;
+
+            using var client = CreateClient(TimeSpan.FromSeconds(60));
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(chatId), "chat_id");
+
+            if (TryParseLong(messageThreadId) is { } tid)
+                form.Add(new StringContent(tid.ToString(CultureInfo.InvariantCulture)), "message_thread_id");
+
+            if (TryParseLong(replyToMessageId) is { } rid)
+                form.Add(new StringContent(rid.ToString(CultureInfo.InvariantCulture)), "reply_to_message_id");
+
+            if (!string.IsNullOrWhiteSpace(file.Caption))
+            {
+                var caption = file.Caption.Trim();
+                if (caption.Length > 1024)
+                    caption = caption[..1024];
+                form.Add(new StringContent(caption), "caption");
+            }
+
+            var streamContent = new StreamContent(file.Content);
+            streamContent.Headers.ContentType = MediaTypeHeaderValue.TryParse(normalizedMime, out var mediaType)
+                ? mediaType
+                : new MediaTypeHeaderValue("application/octet-stream");
+            form.Add(streamContent, fieldName, safeFileName);
+
+            using var response = await client.PostAsync(MethodUri(token, method), form, ct);
+            var envelope = await TryReadEnvelope<TelegramSentMessage>(response, ct);
+            if (response.IsSuccessStatusCode && envelope is { Ok: true, Result: { } sent })
+            {
+                return new ChannelOutboundResult(
+                    ChannelSendOutcome.Sent,
+                    sent.MessageId.ToString(CultureInfo.InvariantCulture),
+                    (int)response.StatusCode);
+            }
+
+            return MapFailure((int)response.StatusCode, envelope?.Description);
+        }
+        catch (HttpRequestException ex)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, ex.GetType().Name);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ChannelOutboundResult(ChannelSendOutcome.TransientFailure, null, null, "Timeout");
+        }
+    }
+
+    private static string NormalizeMime(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+            return "application/octet-stream";
+        var semi = contentType.IndexOf(';');
+        var bare = (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
+        return bare.Length > 0 ? bare : "application/octet-stream";
+    }
+
+    private static string SanitizeFileName(string? fileName, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return fallback;
+        var cleaned = new string(fileName.Trim().Where(c => c is not ('"' or '\\' or '/' or '\r' or '\n') && !char.IsControl(c)).ToArray());
+        return cleaned.Length > 0 ? cleaned : fallback;
     }
 
     private sealed record SendMessagePayload(

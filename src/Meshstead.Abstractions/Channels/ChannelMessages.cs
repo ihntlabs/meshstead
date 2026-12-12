@@ -19,6 +19,13 @@ public sealed record ChannelOutboundMessage(
     bool OmitHeader = false,
     bool OmitUrl = false);
 
+/// <summary>Channel-agnostic outbound file/media payload handed to an <see cref="IMessagingChannel"/> adapter.</summary>
+public sealed record ChannelOutboundFile(
+    string FileName,
+    string ContentType,
+    Stream Content,
+    string? Caption = null);
+
 /// <summary>Outcome returned by an <see cref="IMessagingChannel"/> after sending an outbound message.</summary>
 public sealed record ChannelOutboundResult(
     ChannelSendOutcome Outcome,

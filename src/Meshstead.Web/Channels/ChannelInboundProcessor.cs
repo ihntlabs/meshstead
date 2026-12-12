@@ -2,6 +2,7 @@ using System.Globalization;
 using Marten;
 using Meshstead.Addressing;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Orgs;
@@ -34,7 +35,9 @@ public sealed class ChannelInboundProcessor(
     EngagementSettings engagement,
     TimeProvider clock,
     ILogger<ChannelInboundProcessor> logger,
-    VoiceService? voiceService = null) : IChannelInboundSink
+    VoiceService? voiceService = null,
+    IArtifactFileStore? artifactFiles = null,
+    ArtifactSettings? artifactSettings = null) : IChannelInboundSink
 {
     public async Task HandleMessageAsync(ChannelInboundMessage msg, CancellationToken ct)
     {
@@ -121,9 +124,15 @@ public sealed class ChannelInboundProcessor(
             return;
         }
 
-        // 3.5. Optional voice note transcription (Telegram voice/audio & Discord audio attachments).
+        // 3.5. Optional voice note transcription (Telegram voice/audio & Discord/Slack audio attachments)
+        // and inbound media attachments (photos, PDFs, allow-listed text/docs).
         var (resolvedText, audioHandledError) = await ResolveInboundTextAsync(msg, channel, active.Secret, account.OrgId, ct);
-        if (string.IsNullOrWhiteSpace(resolvedText))
+        var mediaAttachments = msg.Attachments?
+            .Where(a => !string.Equals(a.Kind, "audio", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var hasMedia = mediaAttachments is { Count: > 0 };
+
+        if (string.IsNullOrWhiteSpace(resolvedText) && !hasMedia)
         {
             if (audioHandledError is not null)
                 await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead", audioHandledError, msg.ExternalMessageId, ct);
@@ -137,6 +146,31 @@ public sealed class ChannelInboundProcessor(
 
         var (room, threadId, agentId, topicLink, switchedAgentId) = target.Value;
         var now = clock.GetUtcNow();
+
+        // 4.5. Download, store, and magic-byte validate inbound photos/PDFs/documents as draft ChatAttachments.
+        IReadOnlyList<string>? attachmentIds = null;
+        if (hasMedia)
+        {
+            var (ingestedIds, _) = await IngestInboundMediaAsync(
+                channel, active.Secret, room, threadId, person, mediaAttachments!, now, ct);
+
+            if (ingestedIds.Count == 0 && string.IsNullOrWhiteSpace(resolvedText))
+            {
+                await SendReplyTextAsync(
+                    channel,
+                    active.Secret,
+                    msg.ExternalSpaceId,
+                    msg.ExternalThreadId,
+                    "Meshstead",
+                    "Sorry, that attachment could not be uploaded (unsupported file type or over the size limit). Supported types include PNG, JPEG, GIF, WebP, PDF, and plain text/Markdown/CSV/JSON files.",
+                    msg.ExternalMessageId,
+                    ct);
+                return;
+            }
+
+            if (ingestedIds.Count > 0)
+                attachmentIds = ingestedIds;
+        }
 
         // 5. Commit inbound link, account conversation window, and MessagePosted + RunTurn/BroadcastMessage atomically.
         var queuedTurns = 0;
@@ -175,10 +209,35 @@ public sealed class ChannelInboundProcessor(
             trackedAccount.LastInboundAt = now;
             session.Store(trackedAccount);
 
-            var (postedId, cascade, turns) = await ThreadPosting.PostAsync(
-                session, room, threadId, person, resolvedText, clock, engagement, ct);
-            if (postedId is null)
-                return false;
+            Guid? postedId;
+            OutgoingMessages cascade;
+            int turns;
+            if (attachmentIds is { Count: > 0 })
+            {
+                var postResult = await ThreadPosting.PostWithAttachmentsAsync(
+                    session,
+                    room,
+                    threadId,
+                    person,
+                    resolvedText,
+                    attachmentIds,
+                    new MartenOrgSnapshotSource(session),
+                    clock,
+                    engagement,
+                    ct);
+                if (postResult.Status != ThreadPostStatus.Posted || postResult.MessageId is null)
+                    return false;
+                postedId = postResult.MessageId;
+                cascade = postResult.Cascade;
+                turns = postResult.QueuedTurns;
+            }
+            else
+            {
+                (postedId, cascade, turns) = await ThreadPosting.PostAsync(
+                    session, room, threadId, person, resolvedText, clock, engagement, ct);
+                if (postedId is null)
+                    return false;
+            }
 
             queuedTurns = turns;
             session.Insert(new ChannelMessageLink
@@ -204,6 +263,9 @@ public sealed class ChannelInboundProcessor(
 
         if (!committed)
         {
+            if (attachmentIds is { Count: > 0 })
+                await CleanupUnclaimedDraftsAsync(threadId, attachmentIds, ct);
+
             await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That conversation is no longer open. Send /new to start a fresh one.",
                 msg.ExternalMessageId, ct);
@@ -1605,6 +1667,186 @@ public sealed class ChannelInboundProcessor(
         var voiceText = string.Join("\n", transcripts.Select(t => $"[Voice note]: {t}"));
         var combined = string.IsNullOrEmpty(baseText) ? voiceText : $"{baseText}\n\n{voiceText}";
         return (combined, null);
+    }
+
+    private async Task<(IReadOnlyList<string> AttachmentIds, int RejectedCount)> IngestInboundMediaAsync(
+        IMessagingChannel channel,
+        string secret,
+        Room room,
+        Guid threadId,
+        Person person,
+        IReadOnlyList<ChannelInboundAttachment> mediaAttachments,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (artifactFiles is null || artifactSettings is null || mediaAttachments.Count == 0)
+            return ([], mediaAttachments.Count);
+
+        await using var session = store.LightweightSession();
+        var orgSnapshot = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(room.OrgId), ct);
+        if (!AttachmentAuthority.CanUpload(new PersonId(person.Id), room, orgSnapshot))
+            return ([], mediaAttachments.Count);
+
+        var chatArtifacts = new ChatArtifactStore(session);
+        var (_, artifactBytes) = await chatArtifacts.UsageAsync(threadId, Guid.Empty, ct);
+        var attachmentBytes = await session.Query<ChatAttachment>()
+            .Where(a => a.ThreadId == threadId)
+            .SumAsync(a => a.Size, ct);
+        var remaining = artifactSettings.MaxThreadBytes - (artifactBytes + attachmentBytes);
+
+        var accepted = new List<ChatAttachment>();
+        var rejected = 0;
+
+        foreach (var att in mediaAttachments.Take(artifactSettings.MaxAttachmentsPerMessage))
+        {
+            var maxAllowed = Math.Min(artifactSettings.MaxUploadBytes, remaining);
+            if (maxAllowed <= 0)
+            {
+                rejected++;
+                continue;
+            }
+
+            if (att.SizeBytes is { } declared && declared > maxAllowed)
+            {
+                logger.LogWarning(
+                    "Skipping inbound channel attachment {FileName} ({SizeBytes} bytes) exceeding limit {MaxBytes}.",
+                    att.FileName, declared, maxAllowed);
+                rejected++;
+                continue;
+            }
+
+            string? attachmentId = null;
+            try
+            {
+                await using var downloadStream = await channel.DownloadAttachmentAsync(secret, att, maxAllowed, ct);
+                if (downloadStream is null)
+                {
+                    rejected++;
+                    continue;
+                }
+
+                attachmentId = ArtifactIds.New();
+                var stored = await artifactFiles.WriteAsync(threadId, attachmentId, downloadStream, maxAllowed, ct);
+                if (stored is null)
+                {
+                    rejected++;
+                    continue;
+                }
+
+                ValidatedAttachment? validated;
+                string? validationError;
+                await using (var readBack = await artifactFiles.OpenReadAsync(threadId, attachmentId, ct))
+                {
+                    if (readBack is null)
+                    {
+                        await DeleteArtifactQuietlyAsync(artifactFiles, threadId, attachmentId);
+                        rejected++;
+                        continue;
+                    }
+
+                    (validated, validationError) = await ChatAttachmentPolicy.ValidateAsync(
+                        readBack, att.ContentType, att.FileName, stored.Size, ct);
+                }
+
+                if (validated is null)
+                {
+                    logger.LogInformation(
+                        "Rejected inbound channel attachment {FileName} on {ChannelId}: {Reason}",
+                        att.FileName, channel.ChannelId, validationError ?? "Unsupported file type");
+                    await DeleteArtifactQuietlyAsync(artifactFiles, threadId, attachmentId);
+                    rejected++;
+                    continue;
+                }
+
+                var cleanName = ArtifactTitles.Clean(att.FileName, "attachment");
+                var extension = ArtifactFileNames.Extension(att.FileName ?? "");
+                accepted.Add(new ChatAttachment
+                {
+                    Id = attachmentId,
+                    ThreadId = threadId,
+                    RoomId = room.Id,
+                    OrgId = room.OrgId,
+                    UploadedBy = person.Id,
+                    MessageId = null,
+                    FileName = cleanName,
+                    FileExtension = extension,
+                    MediaType = validated.MediaType,
+                    Kind = validated.Kind,
+                    Size = stored.Size,
+                    Sha256 = stored.Sha256,
+                    Scope = Scope.Room(new RoomId(room.Id)).ToString(),
+                    CreatedAt = now,
+                });
+                remaining -= stored.Size;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                if (attachmentId is not null)
+                    await DeleteArtifactQuietlyAsync(artifactFiles, threadId, attachmentId);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Unexpected error ingesting inbound channel attachment {FileName} on {ChannelId}.", att.FileName, channel.ChannelId);
+                if (attachmentId is not null)
+                    await DeleteArtifactQuietlyAsync(artifactFiles, threadId, attachmentId);
+                rejected++;
+            }
+        }
+
+        if (accepted.Count > 0)
+        {
+            try
+            {
+                foreach (var item in accepted)
+                    session.Insert(item);
+                await session.SaveChangesAsync(ct);
+            }
+            catch
+            {
+                foreach (var item in accepted)
+                    await DeleteArtifactQuietlyAsync(artifactFiles, threadId, item.Id);
+                throw;
+            }
+        }
+
+        return (accepted.Select(a => a.Id).ToList(), rejected);
+    }
+
+    private async Task CleanupUnclaimedDraftsAsync(Guid threadId, IReadOnlyList<string> attachmentIds, CancellationToken ct)
+    {
+        if (artifactFiles is null || attachmentIds.Count == 0)
+            return;
+
+        try
+        {
+            await using var session = store.LightweightSession();
+            var loaded = await session.LoadManyAsync<ChatAttachment>(ct, attachmentIds);
+            var toDelete = loaded.Where(a => a.ThreadId == threadId && a.MessageId is null).ToList();
+            foreach (var item in toDelete)
+                session.Delete(item);
+            if (toDelete.Count > 0)
+                await session.SaveChangesAsync(ct);
+
+            foreach (var item in toDelete)
+                await DeleteArtifactQuietlyAsync(artifactFiles, threadId, item.Id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not clean up unclaimed inbound draft attachments in thread {ThreadId}.", threadId);
+        }
+    }
+
+    private async Task DeleteArtifactQuietlyAsync(IArtifactFileStore files, Guid threadId, string attachmentId)
+    {
+        try
+        {
+            await files.DeleteAsync(threadId, attachmentId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not delete rejected inbound attachment {AttachmentId} in thread {ThreadId}.", attachmentId, threadId);
+        }
     }
 
     private static (ChannelConfig Config, string Secret) PickBot(

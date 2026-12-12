@@ -115,9 +115,39 @@ artifactSettings.MaxUploadBytes = artifactSection["MaxUploadBytes"] is { Length:
 artifactSettings.MaxAttachmentsPerMessage = artifactSection.GetValue("MaxAttachmentsPerMessage", artifactSettings.MaxAttachmentsPerMessage);
 artifactSettings.MaxPromptAttachmentBytes = artifactSection.GetValue("MaxPromptAttachmentBytes", artifactSettings.MaxPromptAttachmentBytes);
 artifactSettings.MaxPromptAttachments = artifactSection.GetValue("MaxPromptAttachments", artifactSettings.MaxPromptAttachments);
+var artifactS3Section = artifactSection.GetSection("S3");
+artifactSettings.S3.Endpoint = artifactS3Section.GetValue<string?>("Endpoint");
+artifactSettings.S3.Bucket = artifactS3Section.GetValue<string?>("Bucket");
+artifactSettings.S3.Region = artifactS3Section.GetValue<string?>("Region") is { Length: > 0 } s3Region
+    ? s3Region
+    : artifactSettings.S3.Region;
+artifactSettings.S3.AccessKeyId = artifactS3Section.GetValue<string?>("AccessKeyId");
+artifactSettings.S3.SecretAccessKey = artifactS3Section.GetValue<string?>("SecretAccessKey");
+artifactSettings.S3.KeyPrefix = artifactS3Section["KeyPrefix"] is not null
+    ? artifactS3Section["KeyPrefix"]!
+    : artifactSettings.S3.KeyPrefix;
+artifactSettings.S3.ForcePathStyle = artifactS3Section.GetValue("ForcePathStyle", artifactSettings.S3.ForcePathStyle);
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
-builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
+if (artifactSettings.IsS3Configured)
+{
+    builder.Services.AddHttpClient("s3-artifacts")
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        })
+        .RemoveAllLoggers();
+    builder.Services.AddSingleton<IArtifactFileStore>(sp => new Meshstead.Artifacts.S3.S3ArtifactFileStore(
+        artifactSettings,
+        () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("s3-artifacts"),
+        sp.GetRequiredService<TimeProvider>()));
+    builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Artifacts.S3.S3ArtifactKnownSecrets>();
+}
+else
+{
+    builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
+}
 // How long backups keep a deleted chat: the delete dialog says it, and dead letters expire after it too.
 var backupSettings = BackupSettings.Read(builder.Configuration);
 builder.Services.AddSingleton(backupSettings);

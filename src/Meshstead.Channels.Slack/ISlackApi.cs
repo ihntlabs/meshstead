@@ -23,4 +23,16 @@ public interface ISlackApi
     Task<string?> GetUserDisplayNameAsync(string botToken, string userId, CancellationToken ct);
     Task<Stream?> DownloadAttachmentAsync(string botToken, string url, long maxBytes, CancellationToken ct) =>
         Task.FromResult<Stream?>(null);
+
+    Task<ChannelOutboundResult> UploadFileAsync(
+        string botToken,
+        string channelId,
+        ChannelOutboundFile file,
+        string? threadTs,
+        CancellationToken ct) =>
+        Task.FromResult(new ChannelOutboundResult(
+            ChannelSendOutcome.PermanentFailure,
+            null,
+            null,
+            "File sending is not supported."));
 }

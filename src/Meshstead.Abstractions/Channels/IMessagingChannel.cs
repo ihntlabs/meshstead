@@ -20,4 +20,17 @@ public interface IMessagingChannel : IDeliveryChannel
 
     Task<Stream?> DownloadAttachmentAsync(string secret, ChannelInboundAttachment attachment, long maxBytes, CancellationToken ct) =>
         Task.FromResult<Stream?>(null);
+
+    Task<ChannelOutboundResult> SendFileAsync(
+        string secret,
+        string externalSpaceId,
+        ChannelOutboundFile file,
+        string? replyToExternalMessageId,
+        string? externalThreadId,
+        CancellationToken ct) =>
+        Task.FromResult(new ChannelOutboundResult(
+            ChannelSendOutcome.PermanentFailure,
+            null,
+            null,
+            "File sending is not supported by this channel."));
 }

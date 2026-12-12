@@ -1,6 +1,7 @@
 using JasperFx.Core;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Messages;
@@ -30,6 +31,9 @@ public static class SendChannelDeliveryHandler
         IDocumentSession session,
         ChannelDirectory channels,
         ChannelSecretStore secretStore,
+        ChatArtifactStore chatArtifacts,
+        IArtifactFileStore artifactFiles,
+        ArtifactSettings artifactSettings,
         PublicUrl publicUrl,
         TimeProvider clock,
         ILoggerFactory loggerFactory,
@@ -236,6 +240,28 @@ public static class SendChannelDeliveryHandler
                         CreatedAt = now,
                     });
                 }
+
+                if (delivery.Kind is DeliveryKind.AgentReply or DeliveryKind.JobPost && delivery.TurnId is { } replyTurnId)
+                {
+                    await SendTurnArtifactsAsync(
+                        channel,
+                        bot,
+                        account,
+                        delivery,
+                        replyTurnId,
+                        agentId,
+                        orgSnapshot,
+                        result.ExternalMessageId,
+                        topicLink?.ExternalThreadId,
+                        session,
+                        chatArtifacts,
+                        artifactFiles,
+                        artifactSettings,
+                        now,
+                        logger,
+                        ct);
+                }
+
                 return new RecordDeliveryChannelStatus(delivery.Id, account.ChannelId, ChannelDeliveryState.Sent, now);
 
             case ChannelSendOutcome.Unreachable:
@@ -269,6 +295,107 @@ public static class SendChannelDeliveryHandler
 
             default:
                 return null;
+        }
+    }
+
+    private static async Task SendTurnArtifactsAsync(
+        IMessagingChannel channel,
+        (ChannelConfig Config, string Secret, bool IsDedicatedAgentBot) bot,
+        ChannelAccount account,
+        Meshstead.Delivery.Delivery delivery,
+        Guid turnId,
+        string? agentId,
+        OrgSnapshot orgSnapshot,
+        string? replyToExternalMessageId,
+        string? externalThreadId,
+        IDocumentSession session,
+        ChatArtifactStore chatArtifacts,
+        IArtifactFileStore artifactFiles,
+        ArtifactSettings artifactSettings,
+        DateTimeOffset now,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var visible = await chatArtifacts.ListForViewerAsync(
+            delivery.ThreadId,
+            new PersonId(delivery.PersonId),
+            orgSnapshot,
+            ct);
+
+        var turnArtifacts = visible.Where(a => a.TurnId == turnId).ToList();
+        if (turnArtifacts.Count == 0)
+            return;
+
+        foreach (var artifact in turnArtifacts)
+        {
+            if (artifact.Size <= 0 || artifact.Size > artifactSettings.MaxUploadBytes)
+            {
+                logger.LogDebug(
+                    "Skipping outbound channel artifact {ArtifactId} ({Size} bytes) outside upload limit {MaxUploadBytes}.",
+                    artifact.Id, artifact.Size, artifactSettings.MaxUploadBytes);
+                continue;
+            }
+
+            try
+            {
+                await using var stream = await artifactFiles.OpenReadAsync(delivery.ThreadId, artifact.Id, ct);
+                if (stream is null)
+                    continue;
+
+                var fileName = ArtifactFileNames.DownloadName(
+                    string.IsNullOrWhiteSpace(artifact.Title) ? "file" : artifact.Title,
+                    artifact.FileExtension);
+                var contentType = string.IsNullOrWhiteSpace(artifact.MediaType)
+                    ? "application/octet-stream"
+                    : artifact.MediaType;
+                var caption = string.IsNullOrWhiteSpace(artifact.Title) ? null : artifact.Title;
+
+                var fileResult = await channel.SendFileAsync(
+                    bot.Secret,
+                    account.ExternalSpaceId,
+                    new ChannelOutboundFile(fileName, contentType, stream, caption),
+                    replyToExternalMessageId,
+                    externalThreadId,
+                    ct);
+
+                if (fileResult.Outcome == ChannelSendOutcome.Sent && !string.IsNullOrEmpty(fileResult.ExternalMessageId))
+                {
+                    var spaceKey = bot.IsDedicatedAgentBot
+                        ? $"{bot.Config.BotKey}:{account.ExternalSpaceId}"
+                        : account.ExternalSpaceId;
+                    session.Store(new ChannelMessageLink
+                    {
+                        Id = ChannelIds.MessageLinkId(account.ChannelId, spaceKey, fileResult.ExternalMessageId),
+                        OrgId = delivery.OrgId,
+                        PersonId = delivery.PersonId,
+                        ChannelId = account.ChannelId,
+                        ExternalSpaceId = account.ExternalSpaceId,
+                        ExternalMessageId = fileResult.ExternalMessageId,
+                        RoomId = delivery.RoomId,
+                        ThreadId = delivery.ThreadId,
+                        AgentId = agentId,
+                        Direction = ChannelMessageDirection.Outbound,
+                        CreatedAt = now,
+                    });
+                }
+                else if (fileResult.Outcome != ChannelSendOutcome.Sent)
+                {
+                    logger.LogWarning(
+                        "Failed to send outbound artifact {ArtifactId} on {ChannelId}: {Outcome} ({Reason}).",
+                        artifact.Id, account.ChannelId, fileResult.Outcome, fileResult.Reason);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Unexpected error sending outbound artifact {ArtifactId} on {ChannelId}.",
+                    artifact.Id, account.ChannelId);
+            }
         }
     }
 
