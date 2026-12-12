@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Kanban, Plus, Search, Settings, Trash2 } from '@lucide/vue'
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
@@ -30,6 +30,7 @@ import {
 const route = useRoute()
 const router = useRouter()
 const routeBoardId = computed(() => (typeof route.params.boardId === 'string' ? route.params.boardId : undefined))
+const columnsStrip = useTemplateRef<HTMLElement>('columnsStrip')
 
 const {
   boards,
@@ -62,12 +63,24 @@ const createCardOpen = shallowRef(false)
 const boardSettingsOpen = shallowRef(false)
 const createCardColumn = shallowRef<CardColumn>('Backlog')
 const selectedCardId = shallowRef<string | null>(null)
+const activeMobileColumn = shallowRef<CardColumn>('Backlog')
 const confirmingArchiveBoard = shallowRef<{ id: string; name: string } | null>(null)
 
 const selectedCard = computed<WorkCard | null>(() => {
   if (!selectedCardId.value) return null
   return detailQuery.data.value?.cards.find((c) => c.id === selectedCardId.value) ?? null
 })
+
+// Support notification deep-links like /boards/:boardId?card=:cardId
+watch(
+  [() => route.query.card, () => detailQuery.data.value?.cards],
+  ([cardParam, cards]) => {
+    if (typeof cardParam === 'string' && cards?.some((c) => c.id === cardParam)) {
+      selectedCardId.value = cardParam
+    }
+  },
+  { immediate: true },
+)
 
 function selectBoard(boardId: string) {
   selectedBoardId.value = boardId
@@ -77,6 +90,12 @@ function selectBoard(boardId: string) {
 function openCreateCard(column: CardColumn) {
   createCardColumn.value = column
   createCardOpen.value = true
+}
+
+function jumpToColumn(column: CardColumn) {
+  activeMobileColumn.value = column
+  const el = columnsStrip.value?.querySelector<HTMLElement>(`[data-board-column="${column}"]`)
+  el?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' })
 }
 
 async function handleCreateBoard(payload: CreateBoardInput) {
@@ -111,11 +130,27 @@ async function handleCreateCard(payload: CreateCardInput) {
   }
 }
 
-function handleDropCard(cardId: string, column: CardColumn) {
+function handleDropCard(cardId: string, column: CardColumn, rawPosition?: number) {
   if (!selectedBoardId.value) return
   const current = detailQuery.data.value?.cards.find((c) => c.id === cardId)
-  if (!current || current.column === column) return
-  moveCardMutation.mutate({ boardId: selectedBoardId.value, cardId, input: { column } })
+  if (!current) return
+
+  let position = rawPosition
+  if (current.column === column) {
+    const siblings = cardsByColumn.value[column]
+    const currentIndex = siblings.findIndex((c) => c.id === cardId)
+    if (currentIndex === -1 || rawPosition === undefined) return
+    const adjusted = rawPosition > currentIndex ? rawPosition - 1 : rawPosition
+    if (adjusted === currentIndex) return
+    position = adjusted
+  }
+
+  moveCardMutation.mutate({ boardId: selectedBoardId.value, cardId, input: { column, position } })
+}
+
+function handleMoveCard(cardId: string, column: CardColumn, position?: number, reason?: string | null) {
+  if (!selectedBoardId.value) return
+  moveCardMutation.mutate({ boardId: selectedBoardId.value, cardId, input: { column, position, reason } })
 }
 
 async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
@@ -144,7 +179,7 @@ async function handleDeleteCard(cardId: string) {
   <AppShell>
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <header class="flex flex-col gap-3 border-b bg-background px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-6 lg:pt-5">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <NavButton />
             <div>
@@ -153,11 +188,11 @@ async function handleDeleteCard(cardId: string) {
             </div>
           </div>
           <div class="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" data-new-board @click="createBoardOpen = true">
+            <Button type="button" variant="outline" size="sm" class="pointer-coarse:min-h-11" data-new-board @click="createBoardOpen = true">
               <Plus class="mr-1.5 size-4" />
               New board
             </Button>
-            <Button v-if="activeBoard" type="button" size="sm" data-new-card @click="openCreateCard('Backlog')">
+            <Button v-if="activeBoard" type="button" size="sm" class="pointer-coarse:min-h-11" data-new-card @click="openCreateCard('Backlog')">
               <Plus class="mr-1.5 size-4" />
               New card
             </Button>
@@ -171,6 +206,7 @@ async function handleDeleteCard(cardId: string) {
               :key="board.id"
               type="button"
               size="sm"
+              class="pointer-coarse:min-h-11"
               :variant="board.id === selectedBoardId ? 'secondary' : 'ghost'"
               @click="selectBoard(board.id)"
             >
@@ -180,7 +216,7 @@ async function handleDeleteCard(cardId: string) {
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <div class="relative w-44">
+            <div class="relative w-44 max-w-full">
               <Search class="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
               <Input v-model="searchQuery" class="h-9 pl-8 text-sm" placeholder="Filter cards..." />
             </div>
@@ -207,7 +243,7 @@ async function handleDeleteCard(cardId: string) {
               type="button"
               variant="outline"
               size="icon"
-              class="size-9"
+              class="size-9 pointer-coarse:size-11"
               aria-label="Board settings"
               data-board-settings-button
               :disabled="busy"
@@ -220,7 +256,7 @@ async function handleDeleteCard(cardId: string) {
               type="button"
               variant="ghost"
               size="icon"
-              class="size-9 text-muted-foreground hover:text-destructive"
+              class="size-9 text-muted-foreground hover:text-destructive pointer-coarse:size-11"
               aria-label="Archive board"
               data-archive-board
               :disabled="busy"
@@ -230,13 +266,34 @@ async function handleDeleteCard(cardId: string) {
             </Button>
           </div>
         </div>
+
+        <nav
+          v-if="activeBoard"
+          data-mobile-column-nav
+          aria-label="Jump to board column"
+          class="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 sm:hidden"
+        >
+          <Button
+            v-for="col in CARD_COLUMNS"
+            :key="col.id"
+            type="button"
+            size="sm"
+            :variant="activeMobileColumn === col.id ? 'secondary' : 'outline'"
+            :data-jump-column="col.id"
+            class="min-h-9 shrink-0 rounded-pill px-3 text-xs pointer-coarse:min-h-11"
+            @click="jumpToColumn(col.id)"
+          >
+            {{ col.label }}
+            <span class="ml-1.5 text-muted-foreground tabular-nums">{{ cardsByColumn[col.id].length }}</span>
+          </Button>
+        </nav>
       </header>
 
       <p v-if="errorMessage" role="alert" class="mx-6 mt-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm font-semibold text-destructive">
         {{ errorMessage }}
       </p>
 
-      <div class="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+      <div ref="columnsStrip" class="min-h-0 flex-1 snap-x snap-mandatory overflow-auto p-4 sm:snap-none sm:p-6">
         <div v-if="boardsQuery.isPending.value" class="flex gap-4">
           <Skeleton v-for="n in 4" :key="n" class="h-64 w-72 shrink-0 rounded-2xl" />
         </div>
@@ -265,9 +322,11 @@ async function handleDeleteCard(cardId: string) {
             :label="col.label"
             :description="col.description"
             :cards="cardsByColumn[col.id]"
+            :busy="busy"
             @add-card="openCreateCard"
             @select-card="selectedCardId = $event.id"
             @drop-card="handleDropCard"
+            @move-card="handleMoveCard"
           />
         </div>
       </div>

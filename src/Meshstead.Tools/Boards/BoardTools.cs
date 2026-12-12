@@ -4,7 +4,9 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Boards;
+using Meshstead.Delivery;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Subagents;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
@@ -61,6 +63,71 @@ internal static class BoardToolSupport
             || (card.Column == CardColumn.InReview && !string.IsNullOrWhiteSpace(board.ReviewerAgentId)))
         {
             await bus.PublishAsync(new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: false));
+        }
+    }
+
+    public static async Task PublishHumanAssignedDeliveryAsync(
+        IServiceProvider services,
+        WorkBoard board,
+        WorkCard card,
+        CardActor actor,
+        DateTimeOffset now)
+    {
+        if (!BoardStore.TryParsePersonAssignee(card.Assignee, out var recipientPersonId))
+            return;
+        if (services.GetService<IMessageBus>() is not { } bus)
+            return;
+
+        await bus.PublishAsync(new RequestBoardCardDelivery(
+            card.OrgId,
+            board.Id,
+            card.Id,
+            recipientPersonId,
+            actor.Id,
+            actor.DisplayName,
+            DeliveryKind.BoardCardAssigned,
+            $"board-assign:{card.Id:N}:{now.ToUnixTimeMilliseconds()}:{recipientPersonId:N}",
+            card.Title,
+            card.Number,
+            $"{board.Name}: {card.Title}"));
+    }
+
+    public static async Task PublishHumanCommentDeliveriesAsync(
+        IServiceProvider services,
+        IDocumentSession session,
+        WorkBoard board,
+        WorkCard card,
+        CardComment comment,
+        CardActor actor,
+        CancellationToken ct)
+    {
+        if (services.GetService<IMessageBus>() is not { } bus)
+            return;
+
+        var recipients = new HashSet<Guid>();
+        if (BoardStore.TryParsePersonAssignee(card.Assignee, out var assigneePersonId))
+            recipients.Add(assigneePersonId);
+
+        var orgPeople = await session.Query<Person>()
+            .Where(p => p.OrgId == card.OrgId && p.DisabledAt == null)
+            .ToListAsync(ct);
+        foreach (var mentionedPid in BoardStore.FindMentionedPeople(comment.Body, orgPeople))
+            recipients.Add(mentionedPid);
+
+        foreach (var recipientPid in recipients)
+        {
+            await bus.PublishAsync(new RequestBoardCardDelivery(
+                card.OrgId,
+                board.Id,
+                card.Id,
+                recipientPid,
+                actor.Id,
+                actor.DisplayName,
+                DeliveryKind.BoardCardCommented,
+                $"board-comment:{card.Id:N}:{comment.Id:N}:{recipientPid:N}",
+                card.Title,
+                card.Number,
+                comment.Body));
         }
     }
 
@@ -472,6 +539,7 @@ public sealed class CardCreateTool : ITool
             return ToolResult.Fail(created.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCreated, created.Value!.Id, ct);
+        await BoardToolSupport.PublishHumanAssignedDeliveryAsync(services, board, created.Value!, actor, now);
         if (dispatch)
         {
             var dispatchErr = await BoardToolSupport.TryDispatchCardAsync(services, board, created.Value!, ctx, ct);
@@ -718,6 +786,7 @@ public sealed class CardAssignTool : ITool
         var (assignee, assigneeErr) = await store.ResolveAssigneeAsync(ctx.Org.Value, assigneeRaw, assigneeKind, ct);
         if (assigneeErr is not null) return ToolResult.Fail(assigneeErr, vis);
 
+        var previousAssignee = cardRes.Value.Assignee;
         var actor = await BoardToolSupport.ActorAsync(ctx, services, ct);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var updated = await store.AssignCardAsync(cardRes.Value.Id, assignee, actor, now, ct);
@@ -726,6 +795,8 @@ public sealed class CardAssignTool : ITool
             return ToolResult.Fail(updated.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardAssigned, updated.Value!.Id, ct);
+        if (!BoardStore.IsSameAssignee(previousAssignee, assignee))
+            await BoardToolSupport.PublishHumanAssignedDeliveryAsync(services, board, updated.Value!, actor, now);
         await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, updated.Value!, ctx);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
@@ -787,6 +858,8 @@ public sealed class CardCommentTool : ITool
             return ToolResult.Fail(updated.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCommented, updated.Value!.Id, ct);
+        if (updated.Value!.Comments.Count > 0)
+            await BoardToolSupport.PublishHumanCommentDeliveriesAsync(services, session, board, updated.Value!, updated.Value!.Comments[^1], actor, ct);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
 }

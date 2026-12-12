@@ -52,6 +52,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/channels', redirect: '/settings/account?tab=org-channels', meta: { admin: true } },
       { path: '/admin/providers', redirect: '/admin/agents?tab=providers', meta: { admin: true } },
       { path: '/admin/rooms', redirect: '/admin/people?tab=rooms', meta: { admin: true } },
+      { path: '/admin/audit', redirect: '/admin/people?tab=audit', meta: { admin: true } },
       { path: '/admin/usage', redirect: '/admin/agents?tab=usage', meta: { admin: true } },
       { path: '/admin/sandbox', redirect: '/settings/workspace?tab=sandbox', meta: { admin: true } },
       { path: '/admin/integrations', redirect: '/settings/integrations?tab=plugins', meta: { admin: true } },

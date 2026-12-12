@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Boards;
+using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
@@ -124,6 +125,21 @@ public static class CreateCardEndpoint
             && (prepared.Card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(prepared.Board.CoordinatorAgentId)))
         {
             cascade.Add(new DispatchCard(prepared.Card.Id, prepared.Board.Id, caller.Id, Manual: false));
+        }
+        if (BoardStore.TryParsePersonAssignee(prepared.Card.Assignee, out var assigneePersonId) && assigneePersonId != caller.Id)
+        {
+            cascade.Add(new RequestBoardCardDelivery(
+                prepared.Card.OrgId,
+                prepared.Board.Id,
+                prepared.Card.Id,
+                assigneePersonId,
+                caller.Id.ToString(),
+                caller.DisplayName,
+                DeliveryKind.BoardCardAssigned,
+                $"board-assign:{prepared.Card.Id:N}:{prepared.Card.CreatedAt.ToUnixTimeMilliseconds()}:{assigneePersonId:N}",
+                prepared.Card.Title,
+                prepared.Card.Number,
+                $"{prepared.Board.Name}: {prepared.Card.Title}"));
         }
         return (new CardCreatedResponse(WorkCardView.Of(prepared.Card)), cascade);
     }

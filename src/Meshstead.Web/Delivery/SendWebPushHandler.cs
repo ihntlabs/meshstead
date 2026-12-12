@@ -1,8 +1,10 @@
 using JasperFx.Core;
 using Marten;
+using Meshstead.Boards;
 using Meshstead.Delivery;
 using Meshstead.Identity;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -57,10 +59,23 @@ public static class SendWebPushHandler
             return null;
         }
 
-        // Re-verify live room membership in case the person lost access while a retry was waiting.
-        var room = await session.LoadAsync<Room>(delivery.RoomId, ct);
-        if (room is null || room.Gone || !room.People.Contains(delivery.PersonId))
-            return null;
+        if (delivery.BoardId is { } boardId)
+        {
+            // Re-verify live board visibility in case access changed while a retry was waiting.
+            var board = await session.LoadAsync<WorkBoard>(boardId, ct);
+            if (board is null || board.Archived || board.OrgId != delivery.OrgId)
+                return null;
+            var orgSnapshot = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(delivery.OrgId), ct);
+            if (!BoardStore.CanSee(board, new PersonId(delivery.PersonId), orgSnapshot))
+                return null;
+        }
+        else
+        {
+            // Re-verify live room membership in case the person lost access while a retry was waiting.
+            var room = await session.LoadAsync<Room>(delivery.RoomId, ct);
+            if (room is null || room.Gone || !room.People.Contains(delivery.PersonId))
+                return null;
+        }
 
         var payload = new WebPushPayload(
             delivery.Title,

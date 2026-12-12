@@ -16,6 +16,10 @@ public sealed class ProviderCallRecord
     public Guid OrgId { get; set; }
     public Guid ThreadId { get; set; }
     public Guid TurnId { get; set; }
+    /// <summary>The person whose turn triggered the call, when known (null for unattributed/system turns).</summary>
+    public Guid? PersonId { get; set; }
+    /// <summary>True once <see cref="PersonId"/> has been resolved from <see cref="TurnRecord"/> (inline or via startup backfill).</summary>
+    public bool PersonResolved { get; set; }
     public string Agent { get; set; } = "";
     /// <summary>Why the call was made: "turn" or "compaction".</summary>
     public string Purpose { get; set; } = "";
@@ -57,7 +61,8 @@ public sealed partial class ProviderCallRecordProjection : EventProjection
         if (e.Data.Usage is { } usage)
         {
             var orgId = (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
-            ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, e.Data.Agent, "turn", usage, e.Data.At));
+            var personId = await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, personId, e.Data.Agent, "turn", usage, e.Data.At));
         }
     }
 
@@ -66,16 +71,26 @@ public sealed partial class ProviderCallRecordProjection : EventProjection
         if (e.Data.Usage is { } usage)
         {
             var orgId = (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
-            ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, e.Data.Agent, "compaction", usage, e.Data.At));
+            var personId = await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, personId, e.Data.Agent, "compaction", usage, e.Data.At));
         }
     }
 
-    private static ProviderCallRecord Record(Guid id, Guid orgId, Guid threadId, Guid turnId, string agent, string purpose, TokenUsage usage, DateTimeOffset at) => new()
+    private static async Task<Guid?> ResolveSpeakerAsync(IDocumentOperations ops, Guid turnId)
+    {
+        if (turnId == Guid.Empty) return null;
+        var turn = await ops.LoadAsync<TurnRecord>(turnId);
+        return turn?.Speaker is { } s && s != Guid.Empty ? s : null;
+    }
+
+    private static ProviderCallRecord Record(Guid id, Guid orgId, Guid threadId, Guid turnId, Guid? personId, string agent, string purpose, TokenUsage usage, DateTimeOffset at) => new()
     {
         Id = id,
         OrgId = orgId,
         ThreadId = threadId,
         TurnId = turnId,
+        PersonId = personId,
+        PersonResolved = true,
         Agent = agent,
         Purpose = purpose,
         Provider = usage.Provider,

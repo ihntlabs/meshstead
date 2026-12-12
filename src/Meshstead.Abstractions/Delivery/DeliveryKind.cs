@@ -17,6 +17,10 @@ public enum DeliveryKind
     PersonMention,
     /// <summary>A person posted a message in a shared or direct room without @mentioning the recipient.</summary>
     PersonMessage,
+    /// <summary>A Kanban work card was assigned to the recipient.</summary>
+    BoardCardAssigned,
+    /// <summary>A comment was added to a Kanban card assigned to or mentioning the recipient.</summary>
+    BoardCardCommented,
 }
 
 /// <summary>How delivery progressed on a single outbound channel.</summary>

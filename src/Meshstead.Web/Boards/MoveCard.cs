@@ -5,7 +5,7 @@ using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
-using Wolverine.Persistence;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Boards;
 
@@ -13,18 +13,28 @@ public sealed record MoveCard(CardColumn Column, int? Position = null, string? R
 
 public static class MoveCardEndpoint
 {
-    public sealed record LoadedMove(WorkBoard Board, WorkCard Card);
+    public sealed record LoadedMove(WorkBoard Board, WorkCard Card, IReadOnlyList<WorkCard> TargetSiblings);
 
     public static async Task<(ProblemDetails, LoadedMove?)> LoadAsync(
         Guid boardId,
         Guid cardId,
+        MoveCard cmd,
         [NotBody] Person caller,
         IQuerySession session,
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
         var (problem, board, card) = await BoardAccess.LoadCardAsync(boardId, cardId, caller, session, snapshots, ct);
-        return board is null || card is null ? (problem, null) : (WolverineContinue.NoProblems, new LoadedMove(board, card));
+        if (board is null || card is null)
+            return (problem, null);
+
+        IReadOnlyList<WorkCard> siblings = cmd is not null && Enum.IsDefined(cmd.Column)
+            ? await session.Query<WorkCard>()
+                .Where(c => c.BoardId == board.Id && c.Column == cmd.Column && c.Id != card.Id)
+                .ToListAsync(ct)
+            : [];
+
+        return (WolverineContinue.NoProblems, new LoadedMove(board, card, siblings));
     }
 
     public static ProblemDetails Validate(
@@ -47,7 +57,7 @@ public static class MoveCardEndpoint
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards/{cardId:guid}/move")]
-    public static (WorkCardView, Update<WorkCard>, OutgoingMessages) Post(
+    public static (WorkCardView, IEnumerable<IMartenOp>, OutgoingMessages) Post(
         Guid boardId,
         Guid cardId,
         MoveCard cmd,
@@ -56,6 +66,9 @@ public static class MoveCardEndpoint
     {
         var card = loaded.Card;
         var board = loaded.Board;
+        var changedCards = BoardStore.ReorderColumnCards(card, loaded.TargetSiblings, cmd.Position);
+        var ops = changedCards.Select(c => (IMartenOp)MartenOps.Update(c)).ToList();
+
         var cascade = new OutgoingMessages
         {
             new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardMoved, card.Id),
@@ -72,6 +85,6 @@ public static class MoveCardEndpoint
             cascade.Add(new DispatchCard(card.Id, card.BoardId, caller.Id, Manual: false));
         }
 
-        return (WorkCardView.Of(card), Storage.Update(card), cascade);
+        return (WorkCardView.Of(card), ops, cascade);
     }
 }
