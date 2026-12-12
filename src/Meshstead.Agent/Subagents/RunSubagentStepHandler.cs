@@ -5,6 +5,7 @@ using JasperFx;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Devices;
 using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -169,7 +170,7 @@ public static class RunSubagentStepHandler
             if (!atLimit)
             {
                 var requestedNames = allowedSet.Append("artifact_read").Distinct(StringComparer.Ordinal);
-                offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name)));
+                offered.AddRange(catalog.For(requestedNames).Where(t => ToolAllowed(t.Name) && !NodeAccess.IsDeviceToolName(t.Name)));
                 foreach (var server in mcpServers)
                 {
                     if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth)

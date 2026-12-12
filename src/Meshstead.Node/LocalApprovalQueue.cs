@@ -1,0 +1,267 @@
+using System.Collections.Concurrent;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Meshstead.NodeProtocol;
+
+namespace Meshstead.Node;
+
+public interface ILocalApprovalBroker
+{
+    Task<NodeApprovalDecision> RequestApprovalAsync(
+        string callKey,
+        string tool,
+        string summary,
+        string? path,
+        string? detail,
+        string? agentName,
+        TimeSpan timeout,
+        Func<NodeApprovalPrompt, Task>? onPrompted,
+        CancellationToken ct);
+}
+
+/// <summary>
+/// In-memory local approval queue for <c>meshstead-node run</c>, addressable from
+/// <c>meshstead-node approve</c> and <c>meshstead-node status</c> over an owner-only Unix domain socket.
+/// </summary>
+public sealed class LocalApprovalQueue(TimeProvider? clock = null) : ILocalApprovalBroker
+{
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    private sealed class PendingEntry(NodeApprovalPrompt prompt, TaskCompletionSource<NodeApprovalDecision> tcs)
+    {
+        public NodeApprovalPrompt Prompt { get; } = prompt;
+        public TaskCompletionSource<NodeApprovalDecision> Tcs { get; } = tcs;
+        public int Resolved;
+    }
+
+    private readonly ConcurrentDictionary<string, PendingEntry> _pending = new(StringComparer.Ordinal);
+
+    public int PendingCount => _pending.Count;
+
+    public IReadOnlyList<NodeApprovalPrompt> ListPending() =>
+        _pending.Values
+            .Where(e => Volatile.Read(ref e.Resolved) == 0)
+            .Select(e => e.Prompt)
+            .OrderBy(p => p.CreatedAt)
+            .ToList();
+
+    public bool TryResolve(string approvalId, NodeApprovalDecision decision)
+    {
+        if (!_pending.TryGetValue(approvalId, out var entry))
+            return false;
+        if (Interlocked.Exchange(ref entry.Resolved, 1) != 0)
+            return false;
+        _pending.TryRemove(approvalId, out _);
+        return entry.Tcs.TrySetResult(decision);
+    }
+
+    public bool TryResolveNext(NodeApprovalDecision decision, out string? resolvedId)
+    {
+        resolvedId = null;
+        var next = ListPending().FirstOrDefault();
+        if (next is null) return false;
+        if (!TryResolve(next.ApprovalId, decision)) return false;
+        resolvedId = next.ApprovalId;
+        return true;
+    }
+
+    public async Task<NodeApprovalDecision> RequestApprovalAsync(
+        string callKey,
+        string tool,
+        string summary,
+        string? path,
+        string? detail,
+        string? agentName,
+        TimeSpan timeout,
+        Func<NodeApprovalPrompt, Task>? onPrompted,
+        CancellationToken ct)
+    {
+        var now = _clock.GetUtcNow();
+        var id = Guid.NewGuid().ToString("N")[..8];
+        var prompt = new NodeApprovalPrompt(id, callKey, tool, summary, path, detail, agentName, now, now + timeout);
+        var tcs = new TaskCompletionSource<NodeApprovalDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entry = new PendingEntry(prompt, tcs);
+        _pending[id] = entry;
+
+        if (onPrompted is not null)
+            await onPrompted(prompt).ConfigureAwait(false);
+
+        using var timeoutCts = new CancellationTokenSource(timeout, _clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        using var reg = linked.Token.Register(() =>
+        {
+            if (Interlocked.Exchange(ref entry.Resolved, 1) == 0)
+            {
+                _pending.TryRemove(id, out _);
+                if (ct.IsCancellationRequested)
+                    tcs.TrySetCanceled(ct);
+                else
+                    tcs.TrySetResult(NodeApprovalDecision.Deny);
+            }
+        });
+
+        try
+        {
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            _pending.TryRemove(id, out _);
+        }
+    }
+}
+
+/// <summary>
+/// Owner-only Unix domain socket IPC server (<c>0600</c>) enabling <c>meshstead-node status</c>
+/// and <c>meshstead-node approve</c> to interact with a running <c>meshstead-node run</c> process.
+/// </summary>
+public sealed class LocalControlServer : IAsyncDisposable
+{
+    private readonly string _socketPath;
+    private readonly Func<NodeDaemonStatus> _getStatus;
+    private readonly LocalApprovalQueue _approvals;
+    private Socket? _listener;
+    private CancellationTokenSource? _cts;
+    private Task? _acceptLoop;
+
+    public LocalControlServer(string socketPath, Func<NodeDaemonStatus> getStatus, LocalApprovalQueue approvals)
+    {
+        _socketPath = socketPath;
+        _getStatus = getStatus;
+        _approvals = approvals;
+    }
+
+    public void Start()
+    {
+        if (File.Exists(_socketPath))
+        {
+            try { File.Delete(_socketPath); } catch { }
+        }
+
+        _listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        _listener.Bind(new UnixDomainSocketEndPoint(_socketPath));
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(_socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        _listener.Listen(8);
+
+        _cts = new CancellationTokenSource();
+        _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && _listener is not null)
+        {
+            Socket client;
+            try
+            {
+                client = await _listener.AcceptAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                break;
+            }
+
+            _ = Task.Run(() => HandleClientAsync(client, ct), CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientAsync(Socket client, CancellationToken ct)
+    {
+        using (client)
+        {
+            try
+            {
+                await using var stream = new NetworkStream(client, ownsSocket: false);
+                using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                await using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+
+                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(line)) return;
+
+                var cmd = JsonSerializer.Deserialize(line, NodeProtocolJsonContext.Default.NodeControlCommand);
+                var reply = Dispatch(cmd);
+                var replyJson = JsonSerializer.Serialize(reply, NodeProtocolJsonContext.Default.NodeControlReply);
+                await writer.WriteLineAsync(replyJson.AsMemory(), ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore malformed or disconnected local IPC peer.
+            }
+        }
+    }
+
+    private NodeControlReply Dispatch(NodeControlCommand? cmd)
+    {
+        if (cmd is null)
+            return new NodeControlReply(false, "Invalid control command.");
+
+        return cmd.Action switch
+        {
+            "status" => new NodeControlReply(true, Status: _getStatus(), PendingApprovals: _approvals.ListPending()),
+            "list-approvals" => new NodeControlReply(true, PendingApprovals: _approvals.ListPending()),
+            "decide" => Decide(cmd),
+            _ => new NodeControlReply(false, $"Unknown action '{cmd.Action}'."),
+        };
+    }
+
+    private NodeControlReply Decide(NodeControlCommand cmd)
+    {
+        var decision = cmd.Decision ?? NodeApprovalDecision.AllowOnce;
+        if (string.IsNullOrWhiteSpace(cmd.ApprovalId))
+        {
+            return _approvals.TryResolveNext(decision, out var id)
+                ? new NodeControlReply(true, $"Approval {id}: {decision}.")
+                : new NodeControlReply(false, "No pending approvals.");
+        }
+
+        return _approvals.TryResolve(cmd.ApprovalId, decision)
+            ? new NodeControlReply(true, $"Approval {cmd.ApprovalId}: {decision}.")
+            : new NodeControlReply(false, $"No pending approval with id '{cmd.ApprovalId}'.");
+    }
+
+    public static async Task<NodeControlReply?> SendCommandAsync(string socketPath, NodeControlCommand cmd, CancellationToken ct = default)
+    {
+        if (!File.Exists(socketPath))
+            return null;
+
+        try
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), ct).ConfigureAwait(false);
+            await using var stream = new NetworkStream(socket, ownsSocket: false);
+            await using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+
+            var line = JsonSerializer.Serialize(cmd, NodeProtocolJsonContext.Default.NodeControlCommand);
+            await writer.WriteLineAsync(line.AsMemory(), ct).ConfigureAwait(false);
+            var replyLine = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(replyLine)) return null;
+            return JsonSerializer.Deserialize(replyLine, NodeProtocolJsonContext.Default.NodeControlReply);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is not null)
+        {
+            await _cts.CancelAsync().ConfigureAwait(false);
+            _cts.Dispose();
+        }
+        try { _listener?.Dispose(); } catch { }
+        if (_acceptLoop is not null)
+        {
+            try { await _acceptLoop.ConfigureAwait(false); } catch { }
+        }
+        try { if (File.Exists(_socketPath)) File.Delete(_socketPath); } catch { }
+    }
+}

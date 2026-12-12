@@ -10,6 +10,7 @@ public enum SecurityAlertKind
     PasskeyRemoved = 3,
     EmailChanged = 4,
     RecoveryCompleted = 5,
+    DevicePaired = 6,
 }
 
 [MessageIdentity("meshstead.system-email.send.v1")]

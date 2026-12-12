@@ -1,5 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Connections;
+using Meshstead.Devices;
 using Meshstead.MailCalendar;
 using Meshstead.Rooms;
 using Meshstead.Jobs;
@@ -83,6 +84,10 @@ public class ReadPathTests
             "Knowledge documents are read only through KnowledgeStore, which enforces collection visibility."),
         new(typeof(Meshstead.Knowledge.KnowledgeChunk), typeof(Meshstead.Knowledge.KnowledgeStore), StoreReads.AnyRead,
             "Knowledge chunks are read only through KnowledgeStore, which enforces collection visibility."),
+        new(typeof(UserDevice), typeof(UserDeviceStore), StoreReads.AnyRead,
+            "Paired companion devices are read only through UserDeviceStore, which enforces org, owner, and revocation scoping."),
+        new(typeof(DevicePairingCode), typeof(UserDeviceStore), StoreReads.AnyRead,
+            "Device pairing codes are read only through UserDeviceStore, which enforces hash lookup and one-time consumption."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -102,7 +107,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

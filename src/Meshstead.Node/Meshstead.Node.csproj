@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional single-binary local companion CLI (meshstead-node) that connects outbound over WebSocket to /hubs/node.
+       NativeAOT when published with a RuntimeIdentifier; references ONLY Meshstead.NodeProtocol and zero NuGet packages.
+       Guarded by LayoutTests and NodeLayoutTests. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Meshstead.Node</RootNamespace>
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.NodeProtocol\Meshstead.NodeProtocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Core.Tests" />
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+  </ItemGroup>
+</Project>

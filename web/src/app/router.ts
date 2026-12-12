@@ -31,6 +31,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/lists/:listId', name: 'list-detail', component: ListsPage, meta: { title: 'Lists' } },
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
       { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue'), meta: { title: 'Account & Channels' } },
+      { path: '/settings/devices', name: 'settings-devices', component: () => import('@/features/settings/pages/DevicesPage.vue'), meta: { title: 'Devices' } },
       { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue'), meta: { title: 'Jobs' } },
       { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemorySkillsPage.vue'), meta: { title: 'Knowledge, Memory & Skills' } },
       { path: '/settings/integrations', name: 'settings-integrations', component: () => import('@/features/settings/pages/IntegrationsCredentialsPage.vue'), meta: { title: 'Integrations & Credentials' } },

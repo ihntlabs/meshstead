@@ -10,6 +10,8 @@
     <Project Path="src/Meshstead.GuestProtocol/Meshstead.GuestProtocol.csproj" />
     <Project Path="src/Meshstead.Identity/Meshstead.Identity.csproj" />
     <Project Path="src/Meshstead.Messages/Meshstead.Messages.csproj" />
+    <Project Path="src/Meshstead.Node/Meshstead.Node.csproj" />
+    <Project Path="src/Meshstead.NodeProtocol/Meshstead.NodeProtocol.csproj" />
     <Project Path="src/Meshstead.Plugins.GitHub/Meshstead.Plugins.GitHub.csproj" />
     <Project Path="src/Meshstead.Plugins.HomeAssistant/Meshstead.Plugins.HomeAssistant.csproj" />
     <Project Path="src/Meshstead.Sandbox/Meshstead.Sandbox.csproj" />

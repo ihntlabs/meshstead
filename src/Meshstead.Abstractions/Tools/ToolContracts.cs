@@ -16,6 +16,7 @@ public sealed record ToolDefinition(string Name, string Description, string Para
 public static class ToolGroups
 {
     public const string Workspace = "Workspace";
+    public const string Device = "Device";
     public const string Web = "Web";
     public const string Media = "Media";
     public const string Memory = "Memory";

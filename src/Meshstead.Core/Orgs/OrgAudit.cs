@@ -20,6 +20,7 @@ public enum OrgAuditKind
     SystemEmailUpdated = 10,
     OAuthClientsUpdated = 11,
     CostGovernanceUpdated = 12,
+    PersonalDevicesToggled = 13,
 }
 
 /// <summary>

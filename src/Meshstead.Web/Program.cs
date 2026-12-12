@@ -223,8 +223,16 @@ builder.Services.AddSingleton(_ =>
 // The one job setting: the most tokens one job may spend on a day in its owner's zone.
 builder.Services.AddSingleton(_ => JobConfiguration.Read(builder.Configuration));
 builder.Services.AddSignalR()
-    .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+    .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+    .AddHubOptions<Meshstead.Web.Devices.NodeHub>(o =>
+    {
+        o.KeepAliveInterval = TimeSpan.FromSeconds(Meshstead.NodeProtocol.NodeLimits.KeepAliveSeconds);
+        o.MaximumReceiveMessageSize = Meshstead.NodeProtocol.NodeLimits.MaxHubFrameBytes;
+    });
 builder.Services.AddSingleton<ConnectionRegistry>();
+builder.Services.AddScoped<Meshstead.Devices.UserDeviceStore>();
+builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
+builder.Services.AddSingleton<Meshstead.Devices.INodeBridge, Meshstead.Web.Devices.NodeBridge>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ChannelTurnNotifier>();
@@ -648,6 +656,16 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
         opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
         opts.Schema.For<ChannelLinkCode>().Index(c => c.PersonId).UseOptimisticConcurrency(true);
+        // Personal companion devices (meshstead-node): looked up by token hash on NodeDevice auth and listed by person/org.
+        opts.Schema.For<Meshstead.Devices.UserDevice>()
+            .UniqueIndex(d => d.TokenHash)
+            .Index(d => d.PersonId)
+            .Index(d => d.OrgId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Devices.DevicePairingCode>()
+            .Index(c => c.PersonId)
+            .Index(c => c.ExpiresAt)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<ChannelMessageLink>().Index(l => l.ThreadId);
         opts.Schema.For<ChannelTopicLink>().Index(t => new { t.ChannelId, t.BotKey, t.ExternalSpaceId, t.ExternalThreadId }, i => i.Name = "idx_channel_topic_lookup");
         opts.Schema.For<ChannelApprovalAction>().Index(a => a.ExpiresAt);
@@ -814,6 +832,7 @@ builder.Host.UseWolverine(opts =>
     // going takes the rest.
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredWebhooks.ScheduleName, "0 * * * *", occurrence => new SweepExpiredWebhooks(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepExpiredDevicePairingCodes.ScheduleName, "0 * * * *", occurrence => new SweepExpiredDevicePairingCodes(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
@@ -864,6 +883,8 @@ builder.Host.UseWolverine(opts =>
     // revoked credential is cut behind no tool call. Checked on the live runtime by
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
+    opts.PublishMessage<OrgPersonalDevicesDisabled>().ToLocalQueue(OrgPersonalDevicesDisabled.Queue);
+    opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SendWebPush>().ToLocalQueue(DeliveryQueues.Queue);
@@ -1003,6 +1024,12 @@ app.MapWolverineEndpoints(opts =>
     opts.AddMiddleware(typeof(CallerMiddleware), CallerMiddleware.AppliesTo);
 });
 app.MapHub<ChatHub>("/hubs/chat");
+app.MapHub<Meshstead.Web.Devices.NodeHub>(Meshstead.NodeProtocol.NodeLimits.HubPath, o =>
+{
+    o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets;
+    o.ApplicationMaxBufferSize = Meshstead.NodeProtocol.NodeLimits.MaxHubFrameBytes;
+    o.TransportMaxBufferSize = Meshstead.NodeProtocol.NodeLimits.MaxHubFrameBytes;
+});
 
 // Client-side routes get index.html. Never /api, /hubs, or /v1 (those 404 or 401), and never a missing
 // file (nonfile excludes paths with an extension, so a missing asset stays a 404).

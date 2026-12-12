@@ -76,6 +76,12 @@ export const keys = {
     /** The signed-in person's active personal API keys. */
     mine: () => ['api-keys', 'mine'] as const,
   },
+  devices: {
+    /** Every paired companion device (meshstead-node) query. */
+    root: () => ['devices'] as const,
+    /** The signed-in person's paired companion devices and org toggle posture. */
+    mine: () => ['devices', 'mine'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

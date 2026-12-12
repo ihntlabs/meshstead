@@ -63,6 +63,12 @@ public sealed record LoadedTurn(
 
     /// <summary>The thread document as loaded for this step.</summary>
     public ConversationThread? Thread { get; init; }
+
+    /// <summary>The room document as loaded for this step.</summary>
+    public Room? Room { get; init; }
+
+    /// <summary>The speaker document as loaded for this step.</summary>
+    public Person? Speaker { get; init; }
 }
 
 /// <summary>
@@ -223,6 +229,8 @@ public static class TurnLoader
             Organization = organization,
             McpServers = mcpServers,
             Thread = chat,
+            Room = room,
+            Speaker = speakerDoc,
         };
     }
 

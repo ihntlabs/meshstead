@@ -40,6 +40,12 @@ public sealed class Organization
     public List<string> DisabledPlugins { get; set; } = [];
     public DateTimeOffset? OnboardingDismissedAt { get; set; }
 
+    /// <summary>
+    /// Whether members may pair and connect personal <c>meshstead-node</c> companion devices.
+    /// Defaults to <c>true</c> (zero-config out of the box); admins can toggle this as an org-wide kill-switch.
+    /// </summary>
+    public bool AllowPersonalDevices { get; set; } = true;
+
     /// <summary>True when <paramref name="pluginId"/> is null/empty or not present in <see cref="DisabledPlugins"/>.</summary>
     public bool IsPluginEnabled(string? pluginId) =>
         string.IsNullOrEmpty(pluginId)

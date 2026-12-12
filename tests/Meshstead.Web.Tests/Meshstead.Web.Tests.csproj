@@ -32,6 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Web\Meshstead.Web.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Node\Meshstead.Node.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />

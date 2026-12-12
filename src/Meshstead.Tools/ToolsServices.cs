@@ -1,10 +1,12 @@
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Connections;
+using Meshstead.Devices;
 using Meshstead.MailCalendar;
 using Meshstead.Plugins;
 using Meshstead.Subagents;
 using Meshstead.Tools.Boards;
+using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
 using Meshstead.Tools.Webhooks;
 using Meshstead.Tools.Subagents;
@@ -274,6 +276,14 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardAssignTool>();
         services.AddSingleton<ITool, CardCommentTool>();
         services.AddSingleton<ITool, CardDispatchTool>();
+
+        // Local companion device tools (meshstead-node Phase 1): dormant/hidden until private room + online paired device.
+        services.TryAddSingleton<INodeBridge>(NullNodeBridge.Instance);
+        services.AddSingleton<ITool, DeviceStatusTool>();
+        services.AddSingleton<ITool, DeviceListFilesTool>();
+        services.AddSingleton<ITool, DeviceReadFileTool>();
+        services.AddSingleton<ITool, DeviceEditFileTool>();
+        services.AddSingleton<ITool, DeviceWriteFileTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();

@@ -94,6 +94,8 @@ public static partial class KeyShapes
           | AIza[0-9A-Za-z_-]{35}
           | glpat-[A-Za-z0-9_-]{20,}
           | hf_[A-Za-z0-9]{30,}
+          | msn_[A-Za-z0-9_-]{32,}
+          | msk_[A-Za-z0-9_-]{20,}
           | eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.
         )
         """, RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant)]
@@ -232,6 +234,8 @@ public static partial class KeyShapes
         + "|(?<v>ya29\\.[0-9A-Za-z_-]{20,})"
         + "|(?<v>glpat-[A-Za-z0-9_-]{20,})"
         + "|(?<v>hf_[A-Za-z0-9]{30,})"
+        + "|(?<v>msn_[A-Za-z0-9_-]{32,})"
+        + "|(?<v>msk_[A-Za-z0-9_-]{20,})"
         + "|(?<v>[rs]k_(?:live|test)_[A-Za-z0-9]{16,})"
         + "|(?<v>npm_[A-Za-z0-9]{36})"
         + "|(?<v>AGE-SECRET-KEY-1[0-9A-Z]{20,})"

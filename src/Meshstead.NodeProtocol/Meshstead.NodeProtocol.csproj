@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Wire protocol, SignalR JSON Hub framing, local Wall-2 path policy engine, and secret scrubber shared
+       between Meshstead.Node (NativeAOT companion CLI) and Meshstead.Web (NodeHub).
+       Zero project or package references; AOT-compatible. Guarded by LayoutTests and NodeLayoutTests. -->
+  <PropertyGroup>
+    <RootNamespace>Meshstead.NodeProtocol</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Core.Tests" />
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+  </ItemGroup>
+</Project>

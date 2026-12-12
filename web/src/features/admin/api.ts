@@ -512,10 +512,15 @@ export const testSystemEmail = (toEmail?: string | null) =>
     body: { toEmail: toEmail ?? null },
   })
 
-export type OrgSettingsView = { id: string; name: string }
+export type OrgSettingsView = { id: string; name: string; allowPersonalDevices?: boolean }
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
 export const renameAdminOrg = (name: string) =>
   api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
+export const setAdminPersonalDevices = (allowPersonalDevices: boolean) =>
+  api<{ allowPersonalDevices: boolean }>('/api/admin/personal-devices', {
+    method: 'PUT',
+    body: { allowPersonalDevices },
+  })
 
 export type OnboardingChecklistView = {
   dismissed: boolean

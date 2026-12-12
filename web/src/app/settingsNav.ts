@@ -1,4 +1,4 @@
-import { Brain, CalendarClock, Globe, Plug, ShieldCheck, Sparkles, UserCog, Users } from '@lucide/vue'
+import { Brain, CalendarClock, Globe, Laptop, Plug, ShieldCheck, Sparkles, UserCog, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 
 export type SettingsLink = { to: string; label: string; icon: Component }
@@ -6,6 +6,7 @@ export type SettingsLink = { to: string; label: string; icon: Component }
 /** Settings that belong to the signed-in person (with admin tabs unlocked on the same coherent screens when signed in as Admin). */
 export const personalLinks: SettingsLink[] = [
   { to: '/settings/account', label: 'Account & Channels', icon: UserCog },
+  { to: '/settings/devices', label: 'Devices', icon: Laptop },
   { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
   { to: '/settings/memory', label: 'Knowledge, Memory & Skills', icon: Brain },
   { to: '/settings/integrations', label: 'Integrations & Credentials', icon: Plug },

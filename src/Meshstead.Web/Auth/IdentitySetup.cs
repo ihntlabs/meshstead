@@ -35,6 +35,8 @@ public static class IdentitySetup
                 };
             })
             .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, _ => { })
+            // Standalone non-default scheme for /hubs/node companion devices; deliberately excluded from ForwardDefaultSelector.
+            .AddScheme<AuthenticationSchemeOptions, NodeTokenAuthenticationHandler>(NodeTokenAuthenticationHandler.SchemeName, _ => { })
             .AddIdentityCookies();
 
         services.AddIdentityCore<MeshsteadUser>(o =>

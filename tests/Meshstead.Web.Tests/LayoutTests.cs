@@ -9,6 +9,8 @@ public class LayoutTests
     [InlineData("Meshstead.Sandbox.MicroVm")]
     [InlineData("Meshstead.GuestProtocol")]
     [InlineData("Meshstead.SandboxProtocol")]
+    [InlineData("Meshstead.NodeProtocol")]
+    [InlineData("Meshstead.Node")]
     public void the_sandbox_has_no_way_to_the_database(string project)
     {
         var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
