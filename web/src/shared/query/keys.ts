@@ -151,6 +151,10 @@ export const keys = {
     root: () => ['usage'] as const,
     /** The token counts for the last 30 days. */
     all: () => ['usage', 'all'] as const,
+    /** Estimated USD cost breakdown and active spend cap alerts. */
+    costSummary: (days = 30) => ['usage', 'cost-summary', days] as const,
+    /** Configured spend caps, alert threshold, and custom model rate overrides. */
+    costGovernance: () => ['usage', 'cost-governance'] as const,
   },
   sandbox: {
     /** Every sandbox query. */
@@ -343,5 +347,11 @@ export const keys = {
     admin: () => ['webhooks', 'admin'] as const,
     /** Enabled org webhooks available to members when configuring Arrival Jobs. */
     available: () => ['webhooks', 'available'] as const,
+  },
+  adminAudit: {
+    /** Every unified admin audit log query. */
+    root: () => ['admin', 'audit'] as const,
+    /** Unified organization, room, agent, and network audit events. */
+    list: (category = 'all', limit = 200) => ['admin', 'audit', 'list', category, limit] as const,
   },
 }

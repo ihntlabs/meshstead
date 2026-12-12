@@ -79,6 +79,18 @@ public static partial class DeliveryText
         return sender;
     }
 
+    public static string BoardCardAssignedTitle(string? actorName, int cardNumber)
+    {
+        var actor = string.IsNullOrWhiteSpace(actorName) ? "Someone" : actorName.Trim();
+        return $"{actor} assigned you card #{cardNumber}";
+    }
+
+    public static string BoardCardCommentedTitle(string? actorName, int cardNumber)
+    {
+        var actor = string.IsNullOrWhiteSpace(actorName) ? "Someone" : actorName.Trim();
+        return $"{actor} commented on card #{cardNumber}";
+    }
+
     [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]+\)")]
     private static partial Regex MarkdownLinkRegex();
 

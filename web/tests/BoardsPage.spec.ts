@@ -787,4 +787,93 @@ describe('BoardsPage', () => {
 
     expect(colSelect.value).toBe('InProgress')
   })
+
+  it('supports touch move sheet for intra-column reorder and cross-column move to Blocked with reason', async () => {
+    const cardA = sampleCard({ id: 'aaaaaaaa-0000-0000-0000-000000000001', number: 1, title: 'First card', column: 'Ready', position: 0 })
+    const cardB = sampleCard({ id: 'bbbbbbbb-0000-0000-0000-000000000002', number: 2, title: 'Second card', column: 'Ready', position: 1 })
+    const moveRequests: Array<{ cardId: string; body: Record<string, unknown> }> = []
+    let cards = [cardA, cardB]
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': {
+        status: 200,
+        body: {
+          boards: [{
+            id: boardId,
+            name: 'Engineering',
+            description: 'Main sprint board',
+            scope: 'org:o1',
+            roomId: null,
+            columnCounts: { Backlog: 0, Ready: 2, InProgress: 0, InReview: 0, Blocked: 0, Done: 0 },
+            totalCards: 2,
+            settings: defaultSettings,
+            createdAt: '2026-12-03T20:00:00Z',
+            updatedAt: '2026-12-03T20:05:00Z',
+          }],
+          assignees: [{ kind: 'Person', id: 'p1', displayName: 'Jeff' }],
+          sharedRooms: [],
+        } satisfies BoardListResponse,
+      },
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: 'Main sprint board',
+          scope: 'org:o1',
+          roomId: null,
+          cards,
+          assignees: [{ kind: 'Person', id: 'p1', displayName: 'Jeff' }],
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        } satisfies BoardDetail,
+      }),
+      [`POST /api/boards/${boardId}/cards/${cardB.id}/move`]: () => {
+        moveRequests.push({ cardId: cardB.id, body: { column: 'Ready', position: 0 } })
+        cards = [{ ...cardB, position: 0 }, { ...cardA, position: 1 }]
+        return { status: 200, body: { ...cardB, position: 0 } }
+      },
+      [`POST /api/boards/${boardId}/cards/${cardA.id}/move`]: () => {
+        moveRequests.push({ cardId: cardA.id, body: { column: 'Blocked', reason: 'Waiting on API' } })
+        cards = [{ ...cardB, position: 0 }, { ...cardA, column: 'Blocked', position: 0, blockedReason: 'Waiting on API' }]
+        return { status: 200, body: { ...cardA, column: 'Blocked', position: 0, blockedReason: 'Waiting on API' } }
+      },
+    })
+
+    // Mobile column jumper pills exist
+    expect(wrapper.find('[data-mobile-column-nav]').exists()).toBe(true)
+
+    // Click Move on cardB (index 1) -> does NOT open card detail modal, opens touch Move sheet
+    await wrapper.get(`[data-card-move-trigger="${cardB.id}"]`).trigger('click')
+    await flush()
+    expect(document.body.querySelector('#detail-title')).toBeNull()
+    expect(document.body.querySelector('[data-card-move-menu]')).not.toBeNull()
+
+    const moveUpBtn = document.body.querySelector('[data-move-up]') as HTMLButtonElement
+    expect(moveUpBtn.disabled).toBe(false)
+    moveUpBtn.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(moveRequests).toHaveLength(1)
+    expect(moveRequests[0]!.cardId).toBe(cardB.id)
+
+    // Move cardA to Blocked with a blocker reason
+    await wrapper.get(`[data-card-move-trigger="${cardA.id}"]`).trigger('click')
+    await flush()
+    const toBlocked = document.body.querySelector('[data-move-to-column="Blocked"]') as HTMLButtonElement
+    toBlocked.click()
+    await flush()
+
+    const reasonInput = document.body.querySelector('[data-move-blocked-reason]') as HTMLInputElement
+    expect(reasonInput).not.toBeNull()
+    reasonInput.value = 'Waiting on API'
+    reasonInput.dispatchEvent(new Event('input'))
+    await flush()
+    const confirmBlocked = document.body.querySelector('[data-confirm-move-blocked]') as HTMLButtonElement
+    confirmBlocked.closest('form')!.dispatchEvent(new Event('submit'))
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(moveRequests).toHaveLength(2)
+    expect(wrapper.get('[data-board-column="Blocked"]').text()).toContain('Waiting on API')
+  })
 })

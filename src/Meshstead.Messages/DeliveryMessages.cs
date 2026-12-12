@@ -50,3 +50,30 @@ public sealed record RecordDeliveryChannelStatus(
     ChannelDeliveryState State,
     DateTimeOffset At,
     string? Error = null);
+
+/// <summary>
+/// Emitted when a Kanban card is assigned to a human person or commented on with a human assignee / @mentioned person.
+/// </summary>
+[MessageIdentity("meshstead.boards.card-delivery.v1")]
+public sealed record RequestBoardCardDelivery(
+    Guid OrgId,
+    Guid BoardId,
+    Guid CardId,
+    Guid RecipientPersonId,
+    string? ActorId,
+    string ActorName,
+    DeliveryKind Kind,
+    string SourceKey,
+    string CardTitle,
+    int CardNumber,
+    string PreviewText);
+
+/// <summary>
+/// Checks configured organization and per-person spend caps and sends operational alerts when thresholds are crossed.
+/// When <see cref="OrgId"/> is <see cref="Guid.Empty"/>, sweeps every org with a configured spend cap.
+/// </summary>
+[MessageIdentity("meshstead.cost.check-alert.v1")]
+public sealed record CheckOrgSpendAlert(Guid OrgId)
+{
+    public const string ScheduleName = "CheckOrgSpendAlert";
+}

@@ -538,3 +538,107 @@ export type TestProviderInput = {
 export type TestProviderResult = { ok: boolean; modelCount: number; error?: string | null }
 export const testAdminProvider = (input: TestProviderInput) =>
   api<TestProviderResult>('/api/admin/providers/test', { method: 'POST', body: input })
+
+export type ModelCostRow = {
+  provider: string
+  model: string
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  estimatedUsd: number
+  rateSource: 'override' | 'catalog' | 'free' | 'unpriced'
+  inputPerMillionUsd: number | null
+  cachedInputPerMillionUsd: number | null
+  outputPerMillionUsd: number | null
+}
+
+export type PersonCostRow = {
+  personId: string | null
+  ownerName: string
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  estimatedUsd: number
+}
+
+export type DayCostRow = {
+  day: string
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  estimatedUsd: number
+}
+
+export type SpendCapAlertRow = {
+  scope: 'org_daily' | 'org_monthly' | 'person_monthly'
+  tier: 'threshold' | 'exceeded'
+  personId: string | null
+  ownerName: string | null
+  currentUsd: number
+  capUsd: number
+  percentUsed: number
+}
+
+export type AdminCostSummary = {
+  days: number
+  todayUsd: number
+  monthToDateUsd: number
+  windowUsd: number
+  byModel: ModelCostRow[]
+  byPerson: PersonCostRow[]
+  byDay: DayCostRow[]
+  activeAlerts: SpendCapAlertRow[]
+}
+
+export type ModelPriceOverride = {
+  provider: string
+  model: string
+  inputPerMillionUsd: number
+  cachedInputPerMillionUsd: number
+  outputPerMillionUsd: number
+}
+
+export type CostGovernance = {
+  dailyOrgCapUsd: number | null
+  monthlyOrgCapUsd: number | null
+  monthlyPerPersonCapUsd: number | null
+  alertThresholdPercent: number
+  overrides: ModelPriceOverride[]
+  updatedAt: string | null
+  updatedBy: string | null
+}
+
+export type PutCostGovernanceInput = {
+  dailyOrgCapUsd: number | null
+  monthlyOrgCapUsd: number | null
+  monthlyPerPersonCapUsd: number | null
+  alertThresholdPercent: number
+  overrides: ModelPriceOverride[]
+}
+
+export const getAdminCostSummary = (days = 30) => api<AdminCostSummary>(`/api/admin/cost-summary?days=${days}`)
+export const getCostGovernance = () => api<CostGovernance>('/api/admin/cost-governance')
+export const saveCostGovernance = (input: PutCostGovernanceInput) =>
+  api<CostGovernance>('/api/admin/cost-governance', { method: 'PUT', body: input })
+
+export type AuditCategory = 'all' | 'org' | 'room' | 'agent' | 'network'
+
+export type AuditLogRow = {
+  id: string
+  category: Exclude<AuditCategory, 'all'>
+  kind: string
+  actor: string
+  subject: string | null
+  roomId: string | null
+  jobId: string | null
+  agentId: string | null
+  host: string | null
+  port: number | null
+  at: string
+}
+
+export const listAdminAuditLog = (category: AuditCategory = 'all', limit = 200) =>
+  api<AuditLogRow[]>(`/api/admin/audit-log?category=${encodeURIComponent(category)}&limit=${limit}`)

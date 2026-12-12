@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Boards;
+using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
@@ -13,7 +14,7 @@ public sealed record CommentCard(string Body, bool NotifyAssignee = true);
 
 public static class CommentCardEndpoint
 {
-    public sealed record LoadedComment(WorkBoard Board, WorkCard Card);
+    public sealed record LoadedComment(WorkBoard Board, WorkCard Card, IReadOnlyList<Person> OrgPeople);
 
     public static async Task<(ProblemDetails, LoadedComment?)> LoadAsync(
         Guid boardId,
@@ -24,7 +25,14 @@ public static class CommentCardEndpoint
         CancellationToken ct)
     {
         var (problem, board, card) = await BoardAccess.LoadCardAsync(boardId, cardId, caller, session, snapshots, ct);
-        return board is null || card is null ? (problem, null) : (WolverineContinue.NoProblems, new LoadedComment(board, card));
+        if (board is null || card is null)
+            return (problem, null);
+
+        var orgPeople = await session.Query<Person>()
+            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null)
+            .ToListAsync(ct);
+
+        return (WolverineContinue.NoProblems, new LoadedComment(board, card, orgPeople));
     }
 
     public static ProblemDetails Validate(
@@ -54,6 +62,7 @@ public static class CommentCardEndpoint
     {
         var card = loaded.Card;
         var board = loaded.Board;
+        var comment = card.Comments[^1];
         var cascade = new OutgoingMessages
         {
             new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardCommented, card.Id),
@@ -62,9 +71,35 @@ public static class CommentCardEndpoint
             && card.Column != CardColumn.Done
             && (card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(board.CoordinatorAgentId)))
         {
-            var comment = card.Comments[^1];
             cascade.Add(new CardCommentAdded(card.Id, board.Id, caller.Id, caller.DisplayName, comment.Id, comment.Body));
         }
+
+        var recipients = new HashSet<Guid>();
+        if (cmd.NotifyAssignee
+            && BoardStore.TryParsePersonAssignee(card.Assignee, out var assigneePid)
+            && assigneePid != caller.Id)
+        {
+            recipients.Add(assigneePid);
+        }
+        foreach (var mentionedPid in BoardStore.FindMentionedPeople(comment.Body, loaded.OrgPeople, excludePersonId: caller.Id))
+            recipients.Add(mentionedPid);
+
+        foreach (var recipientPid in recipients)
+        {
+            cascade.Add(new RequestBoardCardDelivery(
+                card.OrgId,
+                board.Id,
+                card.Id,
+                recipientPid,
+                caller.Id.ToString(),
+                caller.DisplayName,
+                DeliveryKind.BoardCardCommented,
+                $"board-comment:{card.Id:N}:{comment.Id:N}:{recipientPid:N}",
+                card.Title,
+                card.Number,
+                comment.Body));
+        }
+
         return (WorkCardView.Of(card), Storage.Update(card), cascade);
     }
 }

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
@@ -409,8 +410,37 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
     public Task<BoardResult<WorkCard>> UpdateCardAsync(Guid cardId, CardUpdateSpec spec, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
         MutateCardAsync(cardId, card => ApplyUpdate(card, spec, actor, now), ct);
 
-    public Task<BoardResult<WorkCard>> MoveCardAsync(Guid cardId, CardColumn column, int? position, string? reason, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
-        MutateCardAsync(cardId, card => ApplyMove(card, column, position, reason, actor, now), ct);
+    public async Task<BoardResult<WorkCard>> MoveCardAsync(Guid cardId, CardColumn column, int? position, string? reason, CardActor actor, DateTimeOffset now, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var card = await session.LoadAsync<WorkCard>(cardId, ct);
+            if (card is null) return BoardResult<WorkCard>.Fail("Card not found.");
+
+            var err = ApplyMove(card, column, position, reason, actor, now);
+            if (err is not null) return BoardResult<WorkCard>.Fail(err);
+
+            var siblings = await session.Query<WorkCard>()
+                .Where(c => c.BoardId == card.BoardId && c.Column == column && c.Id != card.Id)
+                .ToListAsync(ct);
+
+            var changed = ReorderColumnCards(card, siblings, position);
+            foreach (var updated in changed)
+                session.Update(updated);
+
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<WorkCard>.Success(card);
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<WorkCard>.Fail("Card was busy with concurrent updates; try again.");
+            }
+        }
+    }
 
     public Task<BoardResult<WorkCard>> AssignCardAsync(Guid cardId, CardAssignee? assignee, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
         MutateCardAsync(cardId, card =>
@@ -507,6 +537,113 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         card.RecordAudit("moved", actor, summary, now);
         return null;
     }
+
+    /// <summary>
+    /// Inserts <paramref name="movedCard"/> at clamped <paramref name="position"/> (or end of column when null) among
+    /// <paramref name="targetColumnCards"/> and renumbers positions <c>0..N-1</c>. Returns all cards whose position
+    /// changed (always including <paramref name="movedCard"/>).
+    /// </summary>
+    public static List<WorkCard> ReorderColumnCards(WorkCard movedCard, IEnumerable<WorkCard> targetColumnCards, int? position)
+    {
+        var ordered = targetColumnCards
+            .Where(c => c.Id != movedCard.Id)
+            .OrderBy(c => c.Position)
+            .ThenBy(c => c.Number)
+            .ThenBy(c => c.Id)
+            .ToList();
+
+        var insertAt = position is { } pos
+            ? Math.Clamp(pos, 0, ordered.Count)
+            : ordered.Count;
+        ordered.Insert(insertAt, movedCard);
+
+        var changed = new List<WorkCard>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var item = ordered[i];
+            if (item.Id == movedCard.Id)
+            {
+                item.Position = i;
+                changed.Add(item);
+            }
+            else if (item.Position != i)
+            {
+                item.Position = i;
+                changed.Add(item);
+            }
+        }
+
+        return changed;
+    }
+
+    public static bool TryParsePersonAssignee(CardAssignee? assignee, out Guid personId)
+    {
+        personId = Guid.Empty;
+        return assignee is { Kind: AssigneeKind.Person } && Guid.TryParse(assignee.Id, out personId) && personId != Guid.Empty;
+    }
+
+    public static bool IsSameAssignee(CardAssignee? a, CardAssignee? b)
+    {
+        if (a is null && b is null) return true;
+        if (a is null || b is null) return false;
+        return a.Kind == b.Kind && string.Equals(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Finds active organization people explicitly <c>@mentioned</c> in <paramref name="text"/>
+    /// (by full display name or unambiguous first word), ignoring fenced and inline code spans.
+    /// </summary>
+    public static IReadOnlyList<Guid> FindMentionedPeople(string text, IReadOnlyList<Person> orgPeople, Guid? excludePersonId = null)
+    {
+        if (string.IsNullOrWhiteSpace(text) || orgPeople.Count == 0)
+            return [];
+
+        var stripped = Regex.Replace(text, @"```[\s\S]*?```|~~~[\s\S]*?~~~", " ");
+        stripped = Regex.Replace(stripped, @"`[^`]*`", " ");
+
+        var active = orgPeople
+            .Where(p => p.DisabledAt is null && !string.IsNullOrWhiteSpace(p.DisplayName))
+            .ToList();
+        if (active.Count == 0)
+            return [];
+
+        static string FirstWord(string name) =>
+            name.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+
+        var firstWordCounts = active
+            .GroupBy(p => FirstWord(p.DisplayName), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var mentioned = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        foreach (var person in active)
+        {
+            if (excludePersonId is { } ex && person.Id == ex)
+                continue;
+
+            var name = person.DisplayName.Trim();
+            var matched = HasAtMention(stripped, name);
+            if (!matched)
+            {
+                var first = FirstWord(name);
+                if (first.Length > 0
+                    && first.Length < name.Length
+                    && firstWordCounts.TryGetValue(first, out var count)
+                    && count == 1)
+                {
+                    matched = HasAtMention(stripped, first);
+                }
+            }
+
+            if (matched && seen.Add(person.Id))
+                mentioned.Add(person.Id);
+        }
+
+        return mentioned;
+    }
+
+    private static bool HasAtMention(string text, string token) =>
+        Regex.IsMatch(text, $@"(?<![\w@./-])@{Regex.Escape(token)}(?![\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static void ApplyAssign(WorkCard card, CardAssignee? assignee, CardActor actor, DateTimeOffset now)
     {

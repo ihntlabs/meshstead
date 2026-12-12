@@ -228,6 +228,10 @@ public class AdminAnswerTests
             "The operational connection or authentication error returned when an admin tests an LLM provider, scrubbed of API keys and never carrying user chat or job content."),
         new("TestSystemEmailResult", "Error", ["POST /api/admin/system-email/test"],
             "The operational SMTP connection or delivery error returned when an admin sends a test email, scrubbed of passwords and never carrying user chat or job content."),
+        new("PersonCostRow", "OwnerName", ["GET /api/admin/cost-summary"],
+            "The display name of the org person (or \"System / background\" when unattributed) for per-member cost attribution under decision 5; carries no chat, room, or job content."),
+        new("SpendCapAlertRow", "OwnerName", ["GET /api/admin/cost-summary"],
+            "The display name of the org person whose monthly spend cap alert triggered (null for org-wide caps) under decision 5; carries no chat, room, or job content."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);

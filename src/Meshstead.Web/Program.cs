@@ -505,8 +505,9 @@ builder.Services.AddMarten(sp =>
         // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
-        opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
+        opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
         opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
+        opts.Schema.For<CostGovernanceConfig>().Identity(c => c.OrgId).UseOptimisticConcurrency(true);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
@@ -798,6 +799,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(CheckOrgSpendAlert.ScheduleName, "*/15 * * * *", _ => new CheckOrgSpendAlert(Guid.Empty)).SkipWhileRunning();
     var knowledgePollSeconds = builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section)
         .GetValue(nameof(Meshstead.Knowledge.KnowledgeSyncOptions.PollIntervalSeconds), 60);
     opts.Schedules.ScheduleRecurring(
@@ -852,6 +854,8 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<SendAdminOperationalAlert>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SweepOfflineEmailDigests>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SendPersonOfflineDigest>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<RequestBoardCardDelivery>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<CheckOrgSpendAlert>().ToLocalQueue(DeliveryQueues.Queue);
     opts.LocalQueue(DeliveryQueues.Queue).UseDurableInbox().MaximumParallelMessages(4);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets

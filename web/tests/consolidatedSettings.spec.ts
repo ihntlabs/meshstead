@@ -157,13 +157,17 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/people': { status: 200, body: [] },
       'GET /api/admin/rooms': { status: 200, body: [] },
     })
-    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on', 'Org', 'System email'])
+    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on', 'Org', 'System email', 'Audit log'])
     expect(people.wrapper.text()).toContain('New room')
 
     const agents = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=usage', 'Admin', {
       'GET /api/admin/providers': { status: 200, body: [] },
       'GET /api/admin/provider-settings': { status: 200, body: [] },
-      'GET /api/admin/usage': { status: 200, body: { days: 30, totals: { inputTokens: 0, outputTokens: 0, turns: 0 }, byDay: [], byModel: [], byAgent: [] } },
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: { days: 30, todayUsd: 0, monthToDateUsd: 0, windowUsd: 0, byModel: [], byPerson: [], byDay: [], activeAlerts: [] } },
+      'GET /api/admin/cost-governance': { status: 200, body: { dailyOrgCapUsd: null, monthlyOrgCapUsd: null, monthlyPerPersonCapUsd: null, alertThresholdPercent: 80, overrides: [], updatedAt: null, updatedBy: null } },
+      'GET /api/jobs': { status: 200, body: { jobsPaused: false, dailyTokens: 100000, jobs: [] } },
+      'GET /api/admin/jobs': { status: 200, body: [] },
     })
     expect(agents.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Agents', 'Providers', 'Capabilities', 'Usage'])
 

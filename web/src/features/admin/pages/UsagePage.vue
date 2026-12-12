@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, CalendarClock } from '@lucide/vue'
+import { Activity, AlertTriangle, CalendarClock, DollarSign } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
 import { toast } from 'vue-sonner'
@@ -13,12 +13,28 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Badge } from '@/shared/ui/badge'
 import { lastRunLine, nextRunLine, statePill } from '@/features/settings/jobWords'
-import { type AdminJob, listAdminJobs, listAgents, listUsage, pauseAdminJob, type UsageRow } from '../api'
+import {
+  type AdminJob,
+  getAdminCostSummary,
+  listAdminJobs,
+  listAgents,
+  listUsage,
+  pauseAdminJob,
+  type SpendCapAlertRow,
+  type UsageRow,
+} from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import CostGovernanceCard from '../components/CostGovernanceCard.vue'
 
 // The server's answer. When a refetch fails, the stale table stays and the error line above it says why.
 const usage = useQuery({ queryKey: keys.usage.all(), queryFn: () => listUsage() })
 const data = computed(() => usage.data.value)
+
+const costSummary = useQuery({
+  queryKey: keys.usage.costSummary(30),
+  queryFn: () => getAdminCostSummary(30),
+})
+const costs = computed(() => costSummary.data.value)
 
 // The org's switch for scheduled jobs. Its state is read from the same list the Jobs page reads, and saved as soon as it is changed;
 // the box shows the server's answer, so a failed save puts it back.
@@ -41,10 +57,6 @@ const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === i
 /** What the next-run column says, in the owner's Jobs page's own words (`jobWords.ts`); a dash for a job that is paused or done. */
 const nextRun = (j: AdminJob) => (j.state === 'on' ? nextRunLine(j, jobsPaused.value, Date.now(), false) : null) ?? '—'
 
-// Pause one job. No confirm: a pause only narrows, and its owner can undo it. Whatever the answer, the list is read again so the row
-// shows what is true now; a refusal is most likely a run claimed in the same moment, or a job already paused or gone. The success says
-// only "Paused.": whether the owner was told (not for the admin's own job, nor when the owner has left their private chat) is the
-// server's to know, not this page's.
 const pause = useMutation({
   mutationFn: (j: AdminJob) => pauseAdminJob(j.id),
   onSuccess: () => toast.success('Paused.'),
@@ -59,14 +71,146 @@ const pause = useMutation({
 const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'Could not load usage data.') : null))
 
 const fmt = (n: number) => n.toLocaleString('en-US')
+const fmtUsd = (n: number) =>
+  n > 0 && n < 0.01
+    ? `$${n.toFixed(4)}`
+    : n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((sum, row) => sum + pick(row), 0)
+
+function alertLabel(alert: SpendCapAlertRow): string {
+  const scopeText =
+    alert.scope === 'org_daily'
+      ? 'Daily organization spend'
+      : alert.scope === 'org_monthly'
+        ? 'Monthly organization spend'
+        : `Monthly spend for ${alert.ownerName ?? 'member'}`
+  const statusText = alert.tier === 'exceeded' ? 'exceeded cap' : `reached ${alert.percentUsed.toFixed(0)}% of cap`
+  return `${scopeText} ${statusText}: ${fmtUsd(alert.currentUsd)} / ${fmtUsd(alert.capUsd)}`
+}
 </script>
 
 <template>
-  <AdminPage title="Usage" description="Tokens your agents used in the last 30 days, by day and model.">
+  <AdminPage title="Usage" description="Estimated LLM spend, governance caps, and token usage in the last 30 days.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+
+    <div v-if="costs?.activeAlerts.length" data-spend-alerts class="flex flex-col gap-2">
+      <div
+        v-for="(alert, i) in costs.activeAlerts"
+        :key="`${alert.scope}-${alert.personId ?? 'org'}-${i}`"
+        role="alert"
+        :class="
+          alert.tier === 'exceeded'
+            ? 'flex items-center gap-2.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive'
+            : 'flex items-center gap-2.5 rounded-2xl border border-status-warning/40 bg-status-warning/10 px-4 py-3 text-sm font-semibold text-status-warning'
+        "
+      >
+        <AlertTriangle class="size-4 shrink-0" />
+        <span>{{ alertLabel(alert) }}</span>
+      </div>
+    </div>
+
+    <div v-if="costs" data-cost-summary class="grid gap-3 sm:grid-cols-3">
+      <Card>
+        <CardHeader class="pb-2">
+          <CardDescription class="flex items-center gap-1.5 text-xs font-medium">
+            <DollarSign class="size-3.5 text-muted-foreground" />
+            Estimated today (UTC)
+          </CardDescription>
+          <CardTitle data-cost-today class="text-2xl tabular-nums">{{ fmtUsd(costs.todayUsd) }}</CardTitle>
+        </CardHeader>
+      </Card>
+      <Card>
+        <CardHeader class="pb-2">
+          <CardDescription class="flex items-center gap-1.5 text-xs font-medium">
+            <DollarSign class="size-3.5 text-muted-foreground" />
+            Month-to-date (UTC)
+          </CardDescription>
+          <CardTitle data-cost-mtd class="text-2xl tabular-nums">{{ fmtUsd(costs.monthToDateUsd) }}</CardTitle>
+        </CardHeader>
+      </Card>
+      <Card>
+        <CardHeader class="pb-2">
+          <CardDescription class="flex items-center gap-1.5 text-xs font-medium">
+            <DollarSign class="size-3.5 text-muted-foreground" />
+            Last {{ costs.days }} days
+          </CardDescription>
+          <CardTitle data-cost-window class="text-2xl tabular-nums">{{ fmtUsd(costs.windowUsd) }}</CardTitle>
+        </CardHeader>
+      </Card>
+    </div>
+
+    <CostGovernanceCard />
+
+    <Card v-if="costs?.byModel.length" data-cost-by-model>
+      <CardHeader>
+        <CardTitle>Estimated cost by model</CardTitle>
+        <CardDescription>Token counts and estimated USD spend per provider and model over the last {{ costs.days }} days.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Estimated cost by model">
+          <table class="w-full min-w-[38rem] border-collapse text-sm tabular-nums">
+            <thead>
+              <tr class="border-b bg-muted/60 text-left text-muted-foreground">
+                <th scope="col" class="px-4 py-2.5 font-semibold">Provider / Model</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">Pricing</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Calls</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Input</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Output</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Est. USD</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in costs.byModel" :key="`${row.provider}/${row.model}`" data-model-cost-row class="border-b transition-colors hover:bg-muted/40">
+                <td class="px-4 py-2.5 font-semibold">{{ row.provider }} / {{ row.model }}</td>
+                <td class="px-4 py-2.5">
+                  <Badge :variant="row.rateSource === 'unpriced' ? 'outline' : 'secondary'">
+                    {{ row.rateSource }}
+                  </Badge>
+                </td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.calls) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.inputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.outputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right font-semibold">{{ fmtUsd(row.estimatedUsd) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+
+    <Card v-if="costs?.byPerson.length" data-cost-by-person>
+      <CardHeader>
+        <CardTitle>Estimated cost by member</CardTitle>
+        <CardDescription>Per-member attribution over the last {{ costs.days }} days (background tasks appear under System / background).</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Estimated cost by member">
+          <table class="w-full min-w-[34rem] border-collapse text-sm tabular-nums">
+            <thead>
+              <tr class="border-b bg-muted/60 text-left text-muted-foreground">
+                <th scope="col" class="px-4 py-2.5 font-semibold">Member</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Calls</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Input</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Output</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Est. USD</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in costs.byPerson" :key="row.personId ?? 'system'" data-person-cost-row class="border-b transition-colors hover:bg-muted/40">
+                <td class="px-4 py-2.5 font-semibold">{{ row.ownerName }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.calls) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.inputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.outputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right font-semibold">{{ fmtUsd(row.estimatedUsd) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+
     <!-- The switch never just goes missing: when it cannot be read, its place says so and offers another try. -->
     <p v-if="jobsQuery.error.value && !jobsQuery.data.value" data-jobs-switch-error role="alert" class="flex flex-wrap items-center gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       The setting for scheduled jobs could not be loaded.

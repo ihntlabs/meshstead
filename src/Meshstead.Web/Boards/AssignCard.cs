@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Boards;
+using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
@@ -46,7 +47,9 @@ public static class AssignCardEndpoint
         [NotBody] PreparedAssign prepared,
         TimeProvider clock)
     {
-        BoardStore.ApplyAssign(prepared.Card, prepared.Assignee, CardActor.Person(caller.Id, caller.DisplayName), clock.GetUtcNow());
+        var previousAssignee = prepared.Card.Assignee;
+        var now = clock.GetUtcNow();
+        BoardStore.ApplyAssign(prepared.Card, prepared.Assignee, CardActor.Person(caller.Id, caller.DisplayName), now);
         var cascade = new OutgoingMessages
         {
             new BoardChangedNotice(prepared.Card.OrgId, prepared.Card.BoardId, BoardChangeKinds.CardAssigned, prepared.Card.Id),
@@ -56,6 +59,23 @@ public static class AssignCardEndpoint
             && prepared.Card.Assignee?.Kind == AssigneeKind.Agent)
         {
             cascade.Add(new DispatchCard(prepared.Card.Id, prepared.Card.BoardId, caller.Id, Manual: false));
+        }
+        if (!BoardStore.IsSameAssignee(previousAssignee, prepared.Assignee)
+            && BoardStore.TryParsePersonAssignee(prepared.Assignee, out var assigneePersonId)
+            && assigneePersonId != caller.Id)
+        {
+            cascade.Add(new RequestBoardCardDelivery(
+                prepared.Card.OrgId,
+                prepared.Board.Id,
+                prepared.Card.Id,
+                assigneePersonId,
+                caller.Id.ToString(),
+                caller.DisplayName,
+                DeliveryKind.BoardCardAssigned,
+                $"board-assign:{prepared.Card.Id:N}:{now.ToUnixTimeMilliseconds()}:{assigneePersonId:N}",
+                prepared.Card.Title,
+                prepared.Card.Number,
+                $"{prepared.Board.Name}: {prepared.Card.Title}"));
         }
         return (WorkCardView.Of(prepared.Card), Storage.Update(prepared.Card), cascade);
     }

@@ -14,6 +14,7 @@ public sealed class Delivery
     public Guid PersonId { get; set; }
     public Guid RoomId { get; set; }
     public Guid ThreadId { get; set; }
+    public Guid? BoardId { get; set; }
     public string SourceKey { get; set; } = "";
     public DeliveryKind Kind { get; set; }
     public string Title { get; set; } = "";

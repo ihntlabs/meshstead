@@ -24,9 +24,32 @@ const adminJob = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+const emptyCostSummary = () => ({
+  days: 30,
+  todayUsd: 0,
+  monthToDateUsd: 0,
+  windowUsd: 0,
+  byModel: [],
+  byPerson: [],
+  byDay: [],
+  activeAlerts: [],
+})
+
+const defaultCostGovernance = () => ({
+  dailyOrgCapUsd: null,
+  monthlyOrgCapUsd: null,
+  monthlyPerPersonCapUsd: null,
+  alertThresholdPercent: 80,
+  overrides: [],
+  updatedAt: null,
+  updatedBy: null,
+})
+
 async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }, adminJobs: unknown[] = [], extra: Record<string, Route> = {}) {
   const stub = stubApi({
     'GET /api/admin/usage': { status: 200, body: rows },
+    'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+    'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
     // The admin's switch for scheduled jobs reads the org's state from the jobs list.
     'GET /api/jobs': { status: 200, body: jobRows(jobsPaused) },
     'PUT /api/admin/jobs-paused': put,
@@ -80,6 +103,8 @@ describe('UsagePage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/usage': { status: 500, body: { title: 'The counts could not be read.' } },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
       'GET /api/jobs': { status: 200, body: jobRows(false) },
       'GET /api/admin/jobs': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
@@ -141,6 +166,8 @@ describe('UsagePage', () => {
     let attempts = 0
     const stub = stubApi({
       'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
       'GET /api/jobs': { status: 500, body: { title: 'The jobs could not be read.' } },
       'GET /api/admin/jobs': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
@@ -223,6 +250,8 @@ describe('UsagePage', () => {
   it('a failed read of the jobs says so and offers to try again', async () => {
     const routes: Record<string, Route> = {
       'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
       'GET /api/jobs': { status: 200, body: jobRows(false) },
       'GET /api/admin/jobs': { status: 500, body: { title: 'Broke.' } },
       'GET /api/rooms': { status: 200, body: [] },
@@ -273,6 +302,8 @@ describe('UsagePage', () => {
   it('a failed re-read of the jobs says so and leaves the older list on screen', async () => {
     const routes: Record<string, Route> = {
       'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
       'GET /api/jobs': { status: 200, body: jobRows(false) },
       'GET /api/admin/jobs': { status: 200, body: [adminJob()] },
       'PUT /api/admin/jobs-paused': { status: 204 },
@@ -316,6 +347,8 @@ describe('UsagePage', () => {
     vi.spyOn(toast, 'success').mockImplementation(() => '')
     const { calls, release } = stubApiDeferred({
       'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/admin/cost-summary': { status: 200, body: emptyCostSummary() },
+      'GET /api/admin/cost-governance': { status: 200, body: defaultCostGovernance() },
       'GET /api/jobs': { status: 200, body: jobRows(false) },
       'GET /api/admin/jobs': { status: 200, body: [adminJob(), adminJob({ id: 'j2', ownerName: 'Member B' })] },
       'GET /api/rooms': { status: 200, body: [] },
@@ -381,5 +414,94 @@ describe('UsagePage', () => {
 
     expect(error).toHaveBeenCalledWith('Job no longer exists.')
     expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
+  })
+
+  it('renders cost summary KPIs, active spend cap alerts, model/member breakdowns, and saves cost governance', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { wrapper, fetchMock } = await mountPage([], false, { status: 204 }, [], {
+      'GET /api/admin/cost-summary': {
+        status: 200,
+        body: {
+          days: 30,
+          todayUsd: 4.25,
+          monthToDateUsd: 28.5,
+          windowUsd: 31.75,
+          byModel: [
+            {
+              provider: 'anthropic',
+              model: 'claude-sonnet-4',
+              calls: 12,
+              inputTokens: 500_000,
+              outputTokens: 100_000,
+              cachedInputTokens: 200_000,
+              estimatedUsd: 2.46,
+              rateSource: 'catalog',
+              inputPerMillionUsd: 3,
+              cachedInputPerMillionUsd: 0.3,
+              outputPerMillionUsd: 15,
+            },
+          ],
+          byPerson: [
+            {
+              personId: 'p1',
+              ownerName: 'Jeff',
+              calls: 12,
+              inputTokens: 500_000,
+              outputTokens: 100_000,
+              cachedInputTokens: 200_000,
+              estimatedUsd: 2.46,
+            },
+          ],
+          byDay: [],
+          activeAlerts: [
+            {
+              scope: 'org_daily',
+              tier: 'exceeded',
+              personId: null,
+              ownerName: null,
+              currentUsd: 4.25,
+              capUsd: 4.0,
+              percentUsed: 106.3,
+            },
+          ],
+        },
+      },
+      'PUT /api/admin/cost-governance': {
+        status: 200,
+        body: {
+          dailyOrgCapUsd: 10,
+          monthlyOrgCapUsd: 100,
+          monthlyPerPersonCapUsd: 25,
+          alertThresholdPercent: 85,
+          overrides: [],
+          updatedAt: '2026-12-10T00:00:00Z',
+          updatedBy: 'p1',
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-cost-today]').text()).toBe('$4.25')
+    expect(wrapper.get('[data-cost-mtd]').text()).toBe('$28.50')
+    expect(wrapper.get('[data-cost-window]').text()).toBe('$31.75')
+    expect(wrapper.get('[data-spend-alerts]').text()).toContain('Daily organization spend exceeded cap')
+    expect(wrapper.get('[data-cost-by-model]').text()).toContain('anthropic / claude-sonnet-4')
+    expect(wrapper.get('[data-cost-by-person]').text()).toContain('Jeff')
+
+    await wrapper.get('[data-cap-daily]').setValue('10')
+    await wrapper.get('[data-cap-monthly]').setValue('100')
+    await wrapper.get('[data-cap-person]').setValue('25')
+    await wrapper.get('[data-cap-threshold]').setValue('85')
+    await wrapper.get('[data-cost-governance-card] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([url, init]) => init?.method === 'PUT' && String(url).endsWith('/api/admin/cost-governance'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      dailyOrgCapUsd: 10,
+      monthlyOrgCapUsd: 100,
+      monthlyPerPersonCapUsd: 25,
+      alertThresholdPercent: 85,
+      overrides: [],
+    })
   })
 })

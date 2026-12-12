@@ -6,8 +6,9 @@ using Meshstead.Rooms;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// Idempotent startup backfill for <see cref="ProviderCallRecord.OrgId"/> and migration of legacy
-/// non-event-sourced records (<c>"memory learning"</c>, <c>"skill review"</c>) into <see cref="BackgroundProviderCallRecord"/>.
+/// Idempotent startup backfill for <see cref="ProviderCallRecord.OrgId"/>, <see cref="ProviderCallRecord.PersonId"/>,
+/// and migration of legacy non-event-sourced records (<c>"memory learning"</c>, <c>"skill review"</c>) into
+/// <see cref="BackgroundProviderCallRecord"/>.
 /// </summary>
 public sealed class ProviderCallRecordInitialData : IInitialData
 {
@@ -20,8 +21,11 @@ public sealed class ProviderCallRecordInitialData : IInitialData
         var legacyBg = await session.Query<ProviderCallRecord>()
             .Where(c => c.Purpose == "memory learning" || c.Purpose == "skill review")
             .ToListAsync(ct);
+        var missingPerson = await session.Query<ProviderCallRecord>()
+            .Where(c => !c.PersonResolved)
+            .ToListAsync(ct);
 
-        if (missingOrg.Count == 0 && legacyBg.Count == 0)
+        if (missingOrg.Count == 0 && legacyBg.Count == 0 && missingPerson.Count == 0)
             return;
 
         var threadIds = missingOrg.Concat(legacyBg).Select(c => c.ThreadId).Where(id => id != Guid.Empty).Distinct().ToArray();
@@ -61,6 +65,7 @@ public sealed class ProviderCallRecordInitialData : IInitialData
             session.Delete<ProviderCallRecord>(record.Id);
         }
 
+        var toStore = new Dictionary<Guid, ProviderCallRecord>();
         foreach (var record in missingOrg)
         {
             if (legacyIds.Contains(record.Id)) continue;
@@ -68,9 +73,32 @@ public sealed class ProviderCallRecordInitialData : IInitialData
             if (orgId != Guid.Empty)
             {
                 record.OrgId = orgId;
-                session.Store(record);
+                toStore[record.Id] = record;
             }
         }
+
+        var turnIds = missingPerson
+            .Where(c => !legacyIds.Contains(c.Id) && c.TurnId != Guid.Empty)
+            .Select(c => c.TurnId)
+            .Distinct()
+            .ToArray();
+        var turns = turnIds.Length > 0
+            ? (await session.LoadManyAsync<TurnRecord>(ct, turnIds)).ToDictionary(t => t.Id, t => t.Speaker)
+            : new Dictionary<Guid, Guid>();
+
+        foreach (var record in missingPerson)
+        {
+            if (legacyIds.Contains(record.Id)) continue;
+            var target = toStore.TryGetValue(record.Id, out var existing) ? existing : record;
+            target.PersonId = target.TurnId != Guid.Empty && turns.TryGetValue(target.TurnId, out var speaker) && speaker != Guid.Empty
+                ? speaker
+                : null;
+            target.PersonResolved = true;
+            toStore[target.Id] = target;
+        }
+
+        foreach (var record in toStore.Values)
+            session.Store(record);
 
         await session.SaveChangesAsync(ct);
     }

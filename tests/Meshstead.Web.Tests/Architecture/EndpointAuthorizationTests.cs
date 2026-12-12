@@ -153,6 +153,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/admin/people/{personId}/role"] = Audience.AdminPolicy,
         ["POST /api/admin/people/{personId}/deactivate"] = Audience.AdminPolicy,
         ["POST /api/admin/people/{personId}/reactivate"] = Audience.AdminPolicy,
+        // Slice 3: Admin Cost Governance & unified Audit Log
+        ["GET /api/admin/cost-summary"] = Audience.AdminPolicy,
+        ["GET /api/admin/cost-governance"] = Audience.AdminPolicy,
+        ["PUT /api/admin/cost-governance"] = Audience.AdminPolicy,
+        ["GET /api/admin/audit-log"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,
