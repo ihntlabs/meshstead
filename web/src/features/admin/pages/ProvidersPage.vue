@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Plus, Radar } from '@lucide/vue'
+import { Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -16,7 +16,6 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import {
   cancelChatGptSignIn,
   deleteProvider,
-  discoverLocalProviders,
   listProviderSettings,
   pollChatGptSignIn,
   saveProvider,
@@ -27,6 +26,7 @@ import {
   type TestProviderResult,
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import LocalProviderDiscoveryCard from '../components/LocalProviderDiscoveryCard.vue'
 import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
 
 const queryClient = useQueryClient()
@@ -265,23 +265,6 @@ function submit() {
   save.mutate({ name, kind, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
 
-const discoveredRuntimes = shallowRef<DiscoveredLocalRuntime[] | null>(null)
-const customLocalUrl = ref('')
-const discoveryError = ref<string | null>(null)
-
-const discoverMutation = useMutation({
-  mutationFn: (customUrl?: string | null) => discoverLocalProviders(customUrl),
-  onMutate: () => {
-    discoveryError.value = null
-  },
-  onSuccess: (res) => {
-    discoveredRuntimes.value = res.runtimes
-  },
-  onError: (e) => {
-    discoveryError.value = e instanceof ApiError ? e.message : 'Could not probe local providers.'
-  },
-})
-
 function uniqueProviderSlug(base: string) {
   const existing = new Set(providers.value.map((p) => p.name.toLowerCase()))
   if (!existing.has(base.toLowerCase())) return base
@@ -290,12 +273,6 @@ function uniqueProviderSlug(base: string) {
     if (!existing.has(candidate.toLowerCase())) return candidate
   }
   return base
-}
-
-function runtimeLabel(kind: DiscoveredLocalRuntime['kind']) {
-  if (kind === 'ollama') return 'Ollama'
-  if (kind === 'lmstudio') return 'LM Studio'
-  return 'Local OpenAI-compatible'
 }
 
 function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
@@ -310,22 +287,11 @@ function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
   testResult.value = null
 }
 
-onMounted(() => {
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('discover') === 'local') {
-    discoverMutation.mutate(null)
-  }
-})
-
 const isTesting = computed(() => testMutation.isPending.value)
 const isRemoving = computed(() => remove.isPending.value)
-const isDiscovering = computed(() => discoverMutation.isPending.value)
 
 function runTest() {
   testMutation.mutate()
-}
-
-function runDiscover() {
-  discoverMutation.mutate(customLocalUrl.value)
 }
 
 function confirmRemove() {
@@ -362,99 +328,7 @@ function drop() {
       </Button>
     </div>
 
-    <Card data-local-discovery-card class="shadow-soft">
-      <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex flex-col gap-1">
-          <CardTitle class="flex items-center gap-2 text-base">
-            <Radar class="size-4 text-primary" aria-hidden="true" />
-            <span>Local runtimes (Ollama &amp; LM Studio)</span>
-          </CardTitle>
-          <p class="text-sm text-muted-foreground">
-            Automatically detect local models on this machine or a LAN host. Local providers do not require an API key.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-discover-local
-          class="min-h-10 shrink-0 pointer-coarse:min-h-11"
-          :disabled="isDiscovering"
-          @click="runDiscover"
-        >
-          {{ isDiscovering ? 'Detecting…' : 'Detect local Ollama / LM Studio' }}
-        </Button>
-      </CardHeader>
-      <CardContent class="flex flex-col gap-3 pt-0">
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Input
-            v-model="customLocalUrl"
-            type="url"
-            data-discover-custom-url
-            placeholder="Optional local LAN address (e.g. http://192.168.1.20:11434)"
-            class="sm:max-w-md"
-          />
-          <span class="text-xs text-muted-foreground">Optional — defaults also check localhost and host.docker.internal.</span>
-        </div>
-
-        <p
-          v-if="discoveryError"
-          data-discover-error
-          role="alert"
-          class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-semibold text-destructive"
-        >
-          {{ discoveryError }}
-        </p>
-
-        <p
-          v-else-if="discoveredRuntimes !== null && discoveredRuntimes.length === 0"
-          data-discover-empty
-          class="rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-sm text-muted-foreground"
-        >
-          No local Ollama or LM Studio runtime responded on default local ports. Start Ollama/LM Studio or enter its LAN address above.
-        </p>
-
-        <ul v-else-if="discoveredRuntimes && discoveredRuntimes.length > 0" data-discover-results class="flex flex-col gap-2.5">
-          <li
-            v-for="rt in discoveredRuntimes"
-            :key="rt.baseUrl"
-            :data-discovered-runtime="rt.kind"
-            class="flex flex-col gap-2 rounded-xl border border-border bg-card px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold text-foreground">{{ runtimeLabel(rt.kind) }}</span>
-                <code class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground break-all">{{ rt.baseUrl }}</code>
-                <span class="text-xs text-muted-foreground tabular-nums">
-                  {{ rt.models.length }} {{ rt.models.length === 1 ? 'model' : 'models' }}
-                </span>
-              </div>
-              <div v-if="rt.models.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
-                <span
-                  v-for="model in rt.models.slice(0, 6)"
-                  :key="model"
-                  class="rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs text-foreground"
-                >
-                  {{ model }}
-                </span>
-                <span v-if="rt.models.length > 6" class="self-center text-xs text-muted-foreground">
-                  +{{ rt.models.length - 6 }} more
-                </span>
-              </div>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              data-use-local-runtime
-              class="min-h-9 shrink-0 pointer-coarse:min-h-11"
-              @click="applyDiscoveredRuntime(rt)"
-            >
-              Use this runtime
-            </Button>
-          </li>
-        </ul>
-      </CardContent>
-    </Card>
+    <LocalProviderDiscoveryCard @select="applyDiscoveredRuntime" />
 
     <Card>
       <CardHeader>

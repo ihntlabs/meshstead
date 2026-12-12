@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FolderSync, Globe, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
-import { computed, nextTick, shallowRef, useId, useTemplateRef } from 'vue'
+import { computed, defineAsyncComponent, nextTick, shallowRef, useId, useTemplateRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
@@ -11,8 +11,9 @@ import { Input } from '@/shared/ui/input'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
 import DocumentViewerModal from '../components/DocumentViewerModal.vue'
 import UploadDropzone from '../components/UploadDropzone.vue'
-import UrlClipperDialog from '../components/UrlClipperDialog.vue'
 import { useKnowledge } from '../composables/useKnowledge'
+
+const UrlClipperDialog = defineAsyncComponent(() => import('../components/UrlClipperDialog.vue'))
 
 const fieldId = useId()
 const syncSectionEl = useTemplateRef<HTMLDetailsElement>('syncSectionEl')

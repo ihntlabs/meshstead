@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Services.BatchQuerying;
 
 namespace Meshstead.Jobs;
 
@@ -89,6 +90,14 @@ public static class JobStore
                 .OrderBy(j => j.NextRunAt)
                 .Take(TakeCount);
     }
+
+    /// <summary>Queues an owner's jobs in a Marten batch query. Order with <see cref="OrderMine"/> after executing.</summary>
+    public static Task<IReadOnlyList<Job>> AddMine(IBatchedQuery batch, Guid owner, Guid org) =>
+        batch.Query<Job>().Where(j => j.Owner == owner && j.OrgId == org).ToList();
+
+    /// <summary>Orders jobs by name (ordinal) then id, matching <see cref="MineAsync"/>.</summary>
+    public static IReadOnlyList<Job> OrderMine(IEnumerable<Job> jobs) =>
+        [.. jobs.OrderBy(j => j.Name, StringComparer.Ordinal).ThenBy(j => j.Id)];
 
     internal static IQueryable<Job> MineQuery(IQuerySession session, Guid owner, Guid org) =>
         session.Query<Job>().Where(j => j.Owner == owner && j.OrgId == org);

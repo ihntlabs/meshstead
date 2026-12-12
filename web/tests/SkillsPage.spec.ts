@@ -660,6 +660,7 @@ describe('SkillsPage grouping, sharing & library import', () => {
     await flushPromises()
 
     await wrapper.get('[data-compare-version]').trigger('click')
+    await vi.dynamicImportSettled()
     await flushPromises()
 
     const diff = wrapper.get('[data-version-diff]')

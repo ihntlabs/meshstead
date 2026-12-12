@@ -500,6 +500,7 @@ describe('KnowledgePage', () => {
 
     const chunksTab = document.body.querySelector<HTMLButtonElement>('[data-doc-chunks-tab]')!
     chunksTab.click()
+    await vi.dynamicImportSettled()
     await flushPromises()
     await flushPromises()
 

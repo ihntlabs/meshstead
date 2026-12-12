@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Globe } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
@@ -17,6 +17,7 @@ const emit = defineEmits<{
   clip: [payload: ClipKnowledgeUrlInput]
 }>()
 
+const fieldId = useId()
 const urlInput = ref('')
 const titleInput = ref('')
 const pathInput = ref('')
@@ -70,9 +71,9 @@ function submit() {
 
       <form class="grid gap-3.5 py-1" @submit.prevent="submit">
         <div class="grid gap-1.5">
-          <label for="clip-url" class="text-sm font-medium">Page URL</label>
+          <label :for="`${fieldId}-url`" class="text-sm font-medium">Page URL</label>
           <Input
-            id="clip-url"
+            :id="`${fieldId}-url`"
             v-model="urlInput"
             data-clip-url-input
             type="url"
@@ -82,9 +83,9 @@ function submit() {
         </div>
 
         <div class="grid gap-1.5">
-          <label for="clip-title" class="text-sm font-medium">Title (optional)</label>
+          <label :for="`${fieldId}-title`" class="text-sm font-medium">Title (optional)</label>
           <Input
-            id="clip-title"
+            :id="`${fieldId}-title`"
             v-model="titleInput"
             data-clip-title-input
             maxlength="200"
@@ -93,9 +94,9 @@ function submit() {
         </div>
 
         <div class="grid gap-1.5">
-          <label for="clip-path" class="text-sm font-medium">Path (optional)</label>
+          <label :for="`${fieldId}-path`" class="text-sm font-medium">Path (optional)</label>
           <Input
-            id="clip-path"
+            :id="`${fieldId}-path`"
             v-model="pathInput"
             data-clip-path-input
             class="font-mono text-xs"
@@ -105,9 +106,9 @@ function submit() {
         </div>
 
         <div class="grid gap-1.5">
-          <label for="clip-tags" class="text-sm font-medium">Tags (optional, comma-separated)</label>
+          <label :for="`${fieldId}-tags`" class="text-sm font-medium">Tags (optional, comma-separated)</label>
           <Input
-            id="clip-tags"
+            :id="`${fieldId}-tags`"
             v-model="tagsInput"
             data-clip-tags-input
             placeholder="docs, reference"

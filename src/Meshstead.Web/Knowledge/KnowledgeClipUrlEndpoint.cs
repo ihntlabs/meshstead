@@ -28,7 +28,8 @@ public static class ClipUrlToKnowledgeEndpoint
         string NormalizedPath,
         string Title,
         string SourceUrl,
-        string Markdown);
+        string Markdown,
+        KnowledgeDocument? Existing);
 
     public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
         Guid id,
@@ -44,6 +45,8 @@ public static class ClipUrlToKnowledgeEndpoint
     public static async Task<(ProblemDetails, ClippedPage?)> ValidateAsync(
         ClipKnowledgeUrlRequest req,
         [NotBody] KnowledgeCollection col,
+        [NotBody] Person caller,
+        KnowledgeStore knowledge,
         WebFetchTool webFetch,
         IEnumerable<IKnownSecrets> secrets,
         TimeProvider clock,
@@ -109,7 +112,8 @@ public static class ClipUrlToKnowledgeEndpoint
         if (Encoding.UTF8.GetByteCount(markdown) > KnowledgeDocument.MaxContentBytes)
             return (Refusals.BadRequest($"Clipped document exceeds the {KnowledgeDocument.MaxContentBytes / (1024 * 1024)} MB limit."), null);
 
-        return (WolverineContinue.NoProblems, new ClippedPage(finalPath, title, normalizedUrl, markdown));
+        var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, finalPath, ct);
+        return (WolverineContinue.NoProblems, new ClippedPage(finalPath, title, normalizedUrl, markdown, existing));
     }
 
     [WolverinePost("/api/knowledge/collections/{id}/clip-url")]
@@ -124,7 +128,6 @@ public static class ClipUrlToKnowledgeEndpoint
         TimeProvider clock,
         CancellationToken ct)
     {
-        var existing = await knowledge.GetDocumentByPathAsync(caller.OrgId, col.Id, clipped.NormalizedPath, ct);
         var (doc, drafts) = KnowledgeIngestion.PrepareDocument(
             caller.OrgId,
             col.Id,
@@ -134,7 +137,7 @@ public static class ClipUrlToKnowledgeEndpoint
             "text/markdown",
             clipped.SourceUrl,
             caller.Id,
-            existing);
+            clipped.Existing);
 
         var now = clock.GetUtcNow();
         await knowledge.UpsertDocumentAsync(session, doc, drafts, now, ct);

@@ -33,12 +33,13 @@ public sealed record KnowledgeDocumentChunksView(
 
 public static class GetKnowledgeDocumentChunksEndpoint
 {
-    public static async Task<(ProblemDetails, KnowledgeDocument?)> LoadAsync(
+    public static async Task<(ProblemDetails, KnowledgeDocumentChunksView?)> LoadAsync(
         Guid id,
         string path,
         [NotBody] Person caller,
         KnowledgeStore knowledge,
         IOrgSnapshotSource snapshots,
+        DynamicEmbedder? embedder,
         CancellationToken ct)
     {
         var (problem, col, _) = await KnowledgeAccess.LoadReadableAsync(id, caller, knowledge, snapshots, ct);
@@ -51,19 +52,6 @@ public static class GetKnowledgeDocumentChunksEndpoint
         if (doc is null)
             return (Refusals.NotFound(), null);
 
-        return (WolverineContinue.NoProblems, doc);
-    }
-
-    [NonTransactional]
-    [WolverineGet("/api/knowledge/collections/{id}/documents/chunks")]
-    public static async Task<KnowledgeDocumentChunksView> Get(
-        Guid id,
-        [NotBody] KnowledgeDocument doc,
-        [NotBody] Person caller,
-        KnowledgeStore knowledge,
-        DynamicEmbedder? embedder,
-        CancellationToken ct)
-    {
         var chunks = await knowledge.GetChunksForDocumentAsync(caller.OrgId, doc.Id, ct);
         var status = embedder is not null
             ? await embedder.ResolveStatusAsync(caller.OrgId, ct)
@@ -119,7 +107,7 @@ public static class GetKnowledgeDocumentChunksEndpoint
                 dims));
         }
 
-        return new KnowledgeDocumentChunksView(
+        var view = new KnowledgeDocumentChunksView(
             doc.Id,
             doc.Path,
             status.Enabled,
@@ -128,7 +116,15 @@ public static class GetKnowledgeDocumentChunksEndpoint
             embeddedCount,
             staleCount,
             views);
+
+        return (WolverineContinue.NoProblems, view);
     }
+
+    [NonTransactional]
+    [WolverineGet("/api/knowledge/collections/{id}/documents/chunks")]
+    public static KnowledgeDocumentChunksView Get(
+        Guid id,
+        [NotBody] KnowledgeDocumentChunksView view) => view;
 
     private static bool MatchesActiveModel(string embeddingKey, string activePrefix) =>
         string.Equals(embeddingKey, activePrefix, StringComparison.Ordinal)
