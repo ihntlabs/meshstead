@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Meshstead.Channels;
 using Meshstead.Channels.Slack;
 using Microsoft.Extensions.Configuration;
@@ -22,7 +24,6 @@ public sealed class SlackSocketSignal
 {
     private readonly object _gate = new();
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private CancellationTokenSource _cycleCts = new();
     private long _generation;
     private readonly ConcurrentDictionary<Guid, bool> _runningBots = new();
 
@@ -49,16 +50,6 @@ public sealed class SlackSocketSignal
         }
     }
 
-    public CancellationToken BeginCycle(CancellationToken stoppingToken)
-    {
-        lock (_gate)
-        {
-            _cycleCts.Dispose();
-            _cycleCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            return _cycleCts.Token;
-        }
-    }
-
     public Task WaitForSignalAsync(long sinceGeneration, TimeSpan timeout, CancellationToken ct)
     {
         Task wakeTask;
@@ -78,21 +69,13 @@ public sealed class SlackSocketSignal
             _generation++;
             _wake.TrySetResult();
             _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            try
-            {
-                _cycleCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Ignore race with worker disposal.
-            }
         }
     }
 }
 
 /// <summary>
-/// Background worker managing one concurrent Slack Socket Mode WebSocket session per enabled Slack bot
-/// (org-wide bot + optional per-agent bots).
+/// Background worker managing one independently supervised Slack Socket Mode WebSocket session per enabled Slack bot
+/// (org-wide bot + optional per-agent bots), hot-reloading added/updated/deleted bots without interrupting unchanged bots.
 /// </summary>
 public sealed class SlackSocketService(
     ISlackApi api,
@@ -104,56 +87,148 @@ public sealed class SlackSocketService(
     IConfiguration configuration,
     ILogger<SlackSocketService> logger) : BackgroundService
 {
+    private sealed record SupervisedBot(Task Task, CancellationTokenSource Cts, string SecretFingerprint);
+
     private readonly ConcurrentDictionary<string, string> _userDisplayCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, SupervisedBot> _supervised = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!configuration.GetValue("Meshstead:Channels:Slack:SocketEnabled", true))
             return;
 
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            var attemptGen = signal.Generation;
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                var active = await secretStore.ListActiveWithAppSecretAsync(SlackChannel.Id, stoppingToken);
-                signal.PruneStoppedBots(active.Select(x => x.Config.Id).ToHashSet());
-
-                if (active.Count == 0)
+                var attemptGen = signal.Generation;
+                try
                 {
+                    await ReconcileAsync(stoppingToken);
                     await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(30), stoppingToken);
-                    continue;
                 }
-
-                var cycleCt = signal.BeginCycle(stoppingToken);
-                var tasks = active.Select(item => RunSingleBotAsync(item.Config, item.BotToken, item.AppToken, cycleCt)).ToArray();
-                await Task.WhenAll(tasks);
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Slack Socket Mode coordinator error; retrying in 5s.");
+                    await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(5), stoppingToken);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (OperationCanceledException)
-            {
-                // Config changed via SlackSocketSignal; reload active bots immediately.
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Slack Socket Mode coordinator error; waiting before restart.");
-                await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(5), stoppingToken);
-            }
+        }
+        finally
+        {
+            await StopAllBotsAsync();
         }
     }
 
-    private async Task RunSingleBotAsync(ChannelConfig cfg, string botToken, string appToken, CancellationToken cycleCt)
+    private async Task ReconcileAsync(CancellationToken stoppingToken)
     {
-        var backoffSeconds = 2;
+        var active = await secretStore.ListActiveWithAppSecretAsync(SlackChannel.Id, stoppingToken);
+        var desired = active.ToDictionary(
+            x => x.Config.Id,
+            x => (x.Config, x.BotToken, x.AppToken, Fingerprint: Fingerprint(x.Config, x.BotToken, x.AppToken)));
 
-        while (!cycleCt.IsCancellationRequested)
+        var toStop = new List<(Guid Id, SupervisedBot Bot, bool Removed)>();
+        foreach (var (id, bot) in _supervised)
+        {
+            if (!desired.TryGetValue(id, out var target))
+                toStop.Add((id, bot, Removed: true));
+            else if (!string.Equals(bot.SecretFingerprint, target.Fingerprint, StringComparison.Ordinal) || bot.Task.IsCompleted)
+                toStop.Add((id, bot, Removed: false));
+        }
+
+        foreach (var (id, bot, removed) in toStop)
+        {
+            _supervised.Remove(id);
+            await StopBotAsync(id, bot, stoppingToken);
+            if (removed)
+                logger.LogInformation("Slack bot {ConfigId} stopped and removed from supervision.", id);
+            else
+                logger.LogInformation("Slack bot {ConfigId} stopped for live config reload.", id);
+        }
+
+        signal.PruneStoppedBots(desired.Keys.ToHashSet());
+
+        foreach (var (id, (cfg, botToken, appToken, fingerprint)) in desired)
+        {
+            if (_supervised.ContainsKey(id)) continue;
+
+            var botCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var task = RunSingleBotAsync(cfg, botToken, appToken, botCts.Token);
+            _supervised[id] = new SupervisedBot(task, botCts, fingerprint);
+            logger.LogInformation("Slack bot {ConfigId} ({BotKey}) started.", id, cfg.BotKey);
+        }
+    }
+
+    private async Task StopBotAsync(Guid configId, SupervisedBot bot, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await bot.Cts.CancelAsync();
+            await bot.Task.WaitAsync(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on cancellation.
+        }
+        catch (TimeoutException)
+        {
+            logger.LogWarning("Timed out waiting for Slack bot {ConfigId} to stop during hot-reload.", configId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Slack bot {ConfigId} ended with an error while stopping.", configId);
+        }
+        finally
+        {
+            bot.Cts.Dispose();
+            signal.SetRunning(configId, false);
+        }
+    }
+
+    private async Task StopAllBotsAsync()
+    {
+        foreach (var (_, bot) in _supervised)
+        {
+            try { await bot.Cts.CancelAsync(); } catch (ObjectDisposedException) { }
+        }
+
+        foreach (var (id, bot) in _supervised)
         {
             try
             {
-                var socketUrl = await api.OpenSocketConnectionAsync(appToken, cycleCt);
+                await bot.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception)
+            {
+                // Ignore shutdown cancellation/timeout errors.
+            }
+            finally
+            {
+                bot.Cts.Dispose();
+                signal.SetRunning(id, false);
+            }
+        }
+
+        _supervised.Clear();
+        signal.PruneStoppedBots(new HashSet<Guid>());
+    }
+
+    private static string Fingerprint(ChannelConfig cfg, string botToken, string appToken) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{botToken}\0{appToken}\0{cfg.AgentId}\0{cfg.BotId}")));
+
+    private async Task RunSingleBotAsync(ChannelConfig cfg, string botToken, string appToken, CancellationToken botCt)
+    {
+        var backoffSeconds = 2;
+
+        while (!botCt.IsCancellationRequested)
+        {
+            try
+            {
+                var socketUrl = await api.OpenSocketConnectionAsync(appToken, botCt);
 
                 await socket.RunSessionAsync(
                     socketUrl,
@@ -176,7 +251,7 @@ public sealed class SlackSocketService(
                             && inboundMsg is not null
                             && inboundMsg.IsDirectMessage)
                         {
-                            DispatchMessage(inboundMsg, botToken, cfg.Id, cycleCt);
+                            DispatchMessage(inboundMsg, botToken, cfg.Id, botCt);
                         }
                         return Task.CompletedTask;
                     },
@@ -185,7 +260,7 @@ public sealed class SlackSocketService(
                         if (SlackEventParser.TryParseBlockAction(interaction, clock.GetUtcNow(), out var inboundAction, cfg.AgentId)
                             && inboundAction is not null)
                         {
-                            DispatchAction(inboundAction, cfg.Id, cycleCt);
+                            DispatchAction(inboundAction, cfg.Id, botCt);
                         }
                         return Task.CompletedTask;
                     },
@@ -195,13 +270,13 @@ public sealed class SlackSocketService(
                             && slashMsg is not null
                             && slashMsg.IsDirectMessage)
                         {
-                            DispatchSlashCommand(slashMsg, cfg.Id, cycleCt);
+                            DispatchSlashCommand(slashMsg, cfg.Id, botCt);
                         }
                         return Task.CompletedTask;
                     },
-                    cycleCt);
+                    botCt);
             }
-            catch (OperationCanceledException) when (cycleCt.IsCancellationRequested)
+            catch (OperationCanceledException) when (botCt.IsCancellationRequested)
             {
                 break;
             }
@@ -209,13 +284,27 @@ public sealed class SlackSocketService(
             {
                 signal.SetRunning(cfg.Id, false);
                 logger.LogWarning(ex, "Slack Socket Mode non-recoverable error for bot {ConfigId}; pausing 60s.", cfg.Id);
-                await Task.Delay(TimeSpan.FromSeconds(60), cycleCt);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(60), botCt);
+                }
+                catch (OperationCanceledException) when (botCt.IsCancellationRequested)
+                {
+                    break;
+                }
             }
             catch (Exception ex)
             {
                 signal.SetRunning(cfg.Id, false);
                 logger.LogWarning(ex, "Slack Socket Mode error for bot {ConfigId}; retrying in {DelaySeconds}s.", cfg.Id, backoffSeconds);
-                await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), cycleCt);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), botCt);
+                }
+                catch (OperationCanceledException) when (botCt.IsCancellationRequested)
+                {
+                    break;
+                }
                 backoffSeconds = Math.Min(60, backoffSeconds * 2);
             }
         }

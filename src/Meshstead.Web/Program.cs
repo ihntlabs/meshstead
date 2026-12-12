@@ -94,6 +94,14 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
+var turnDrainTimeoutSeconds = Math.Clamp(
+    builder.Configuration.GetValue("Meshstead:Turns:DrainTimeoutSeconds", TurnDrainCoordinator.DefaultDrainTimeoutSeconds),
+    TurnDrainCoordinator.MinDrainTimeoutSeconds,
+    TurnDrainCoordinator.MaxDrainTimeoutSeconds);
+var turnDrainTimeout = TimeSpan.FromSeconds(turnDrainTimeoutSeconds);
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = turnDrainTimeout + TimeSpan.FromSeconds(5));
+builder.Services.AddSingleton(sp => new TurnDrainCoordinator(turnDrainTimeout, sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddHostedService<Meshstead.Web.Turns.TurnDrainHostedService>();
 var subagentSettings = TurnConfiguration.ReadSubagents(builder.Configuration);
 builder.Services.AddSingleton(subagentSettings);
 builder.Services.AddSingleton(TurnConfiguration.ReadPromptCache(builder.Configuration));
@@ -334,6 +342,16 @@ builder.Services.AddSingleton<OpenAiCompatibleClientFactory>(sp => new OpenAiCom
     accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => sp.GetRequiredService<OpenAiCompatibleClientFactory>());
 builder.Services.AddSingleton<IProviderConnectionTester>(sp => sp.GetRequiredService<OpenAiCompatibleClientFactory>());
+builder.Services.AddHttpClient(LocalProviderDiscovery.HttpClientName, client => client.Timeout = LocalProviderDiscovery.ProbeTimeout)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton(sp => new LocalProviderDiscovery(
+    () => sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalProviderDiscovery.HttpClientName)));
 builder.Services.AddSingleton<Meshstead.Tools.SystemMail.ISystemEmailSender, Meshstead.Tools.SystemMail.SmtpSystemEmailSender>();
 builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
     new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(
@@ -597,6 +615,7 @@ builder.Services.AddMarten(sp =>
         // A person's jobs failing for a reason not their own (JobFailures): one row per owner and cause, every write version-checked, so
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
+        opts.Schema.For<JobInboxState>().Index(s => s.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Subagents.SubagentRun>()
             .Index(r => r.ParentThreadId)

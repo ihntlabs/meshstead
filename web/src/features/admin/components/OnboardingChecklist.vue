@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckCircle2, Circle, X } from '@lucide/vue'
+import { CheckCircle2, Circle, Radar, X } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -122,6 +122,22 @@ const dismissMutation = useMutation({
               {{ step.label }}
             </span>
           </RouterLink>
+          <div
+            v-if="step.key === 'provider' && !step.done"
+            class="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground"
+          >
+            <span class="inline-flex items-center gap-1.5">
+              <Radar class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>Running Ollama or LM Studio locally?</span>
+            </span>
+            <RouterLink
+              to="/admin/agents?tab=providers&discover=local"
+              data-onboarding-detect-local
+              class="inline-flex min-h-8 items-center font-medium text-primary underline underline-offset-2 pointer-coarse:min-h-10"
+            >
+              Detect local models
+            </RouterLink>
+          </div>
         </li>
       </ul>
     </CardContent>

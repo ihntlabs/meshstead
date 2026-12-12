@@ -74,7 +74,57 @@ public static class DecideNextHandler
     /// <summary>Why a step is summarised before its call: recorded on the retry event that renews its lease.</summary>
     public const string NearTheWindow = "context: the conversation is near this model's window; summarizing it first";
 
-    public static async Task Handle(
+    public static async Task<OutgoingMessages> Handle(
+        DecideNext cmd,
+        IDocumentStore store,
+        IOrgSnapshotSource snapshots,
+        IConversationReader reader,
+        IAgentChatClientFactory providers,
+        IToolCatalog catalog,
+        ITurnNotifier notifier,
+        TurnWriter writer,
+        TurnSettings settings,
+        CompactionSettings compaction,
+        ContextWindows windows,
+        IEnumerable<IKnownSecrets> secrets,
+        IBundledSkills bundled,
+        IEmbedder embedder,
+        TurnQueryEmbeddings queryEmbeddings,
+        TimeProvider clock,
+        Envelope envelope,
+        ILogger<DecideNext> logger,
+        CancellationToken ct,
+        ChatGptAccounts? accounts = null,
+        ISandboxShape? shape = null,
+        ProviderSkips? skips = null,
+        IPluginCatalog? plugins = null,
+        IWorkspaceInstructionReader? workspaceInstructions = null,
+        IArtifactFileStore? artifactFiles = null,
+        ArtifactSettings? artifactSettings = null,
+        IExternalMemoryProvider? externalMemory = null,
+        IMailCalCapabilityProbe? mailCalProbe = null,
+        INetworkDestinationReader? networkDestinationReader = null,
+        PromptCacheSettings? cacheSettings = null,
+        IToolOutputArchiver? artifacts = null,
+        TurnDrainCoordinator? drain = null)
+    {
+        IDisposable? drainLease = null;
+        if (drain is not null && !drain.TryEnterStep(out drainLease))
+        {
+            logger.LogInformation("Deferring step {Step} of turn {TurnId} because shutdown drain is active.", cmd.Step, cmd.TurnId);
+            return [cmd.DelayedFor(TurnDrainCoordinator.DeferDelay)];
+        }
+
+        using (drainLease)
+        {
+            await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
+                bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
+                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts);
+            return [];
+        }
+    }
+
+    private static async Task ExecuteAsync(
         DecideNext cmd,
         IDocumentStore store,
         IOrgSnapshotSource snapshots,

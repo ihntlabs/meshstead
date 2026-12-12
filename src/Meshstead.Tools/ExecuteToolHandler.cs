@@ -7,6 +7,7 @@ using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Secrets;
 using Meshstead.Tools.Mcp;
+using Meshstead.Turns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -39,8 +40,9 @@ public static class ExecuteToolHandler
     };
 
     public static async Task<object?> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
-        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
+        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct, TurnDrainCoordinator? drain = null)
     {
+        using var _ = drain?.EnterActive();
         return await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
     }
 

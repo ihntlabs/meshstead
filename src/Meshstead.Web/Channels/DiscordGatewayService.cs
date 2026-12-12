@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Microsoft.Extensions.Configuration;
@@ -22,7 +24,6 @@ public sealed class DiscordGatewaySignal
 {
     private readonly object _gate = new();
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private CancellationTokenSource _cycleCts = new();
     private long _generation;
     private readonly ConcurrentDictionary<Guid, bool> _runningBots = new();
 
@@ -49,16 +50,6 @@ public sealed class DiscordGatewaySignal
         }
     }
 
-    public CancellationToken BeginCycle(CancellationToken stoppingToken)
-    {
-        lock (_gate)
-        {
-            _cycleCts.Dispose();
-            _cycleCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            return _cycleCts.Token;
-        }
-    }
-
     public Task WaitForSignalAsync(long sinceGeneration, TimeSpan timeout, CancellationToken ct)
     {
         Task wakeTask;
@@ -78,21 +69,13 @@ public sealed class DiscordGatewaySignal
             _generation++;
             _wake.TrySetResult();
             _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            try
-            {
-                _cycleCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Ignore race with worker disposal.
-            }
         }
     }
 }
 
 /// <summary>
-/// Background worker managing one concurrent Discord Gateway v10 WebSocket session per enabled Discord bot
-/// (org-wide bot + optional per-agent bots).
+/// Background worker managing one independently supervised Discord Gateway v10 WebSocket session per enabled Discord bot
+/// (org-wide bot + optional per-agent bots), hot-reloading added/updated/deleted bots without interrupting unchanged bots.
 /// </summary>
 public sealed class DiscordGatewayService(
     IDiscordBotApi api,
@@ -128,59 +111,151 @@ public sealed class DiscordGatewayService(
         new("help", "Show available commands"),
     ];
 
+    private sealed record SupervisedBot(Task Task, CancellationTokenSource Cts, string SecretFingerprint);
+
     private readonly ConcurrentDictionary<Guid, DiscordGatewaySessionState> _sessionsByConfig = new();
     private readonly ConcurrentDictionary<Guid, string> _commandsSyncedToken = new();
+    private readonly Dictionary<Guid, SupervisedBot> _supervised = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!configuration.GetValue("Meshstead:Channels:Discord:GatewayEnabled", true))
             return;
 
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            var attemptGen = signal.Generation;
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                var active = await secretStore.ListActiveAsync(DiscordChannel.Id, stoppingToken);
-                signal.PruneStoppedBots(active.Select(x => x.Config.Id).ToHashSet());
-
-                if (active.Count == 0)
+                var attemptGen = signal.Generation;
+                try
                 {
+                    await ReconcileAsync(stoppingToken);
                     await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(30), stoppingToken);
-                    continue;
                 }
-
-                var cycleCt = signal.BeginCycle(stoppingToken);
-                var tasks = active.Select(item => RunSingleBotAsync(item.Config, item.Secret, cycleCt)).ToArray();
-                await Task.WhenAll(tasks);
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Discord Gateway coordinator error; retrying in 5s.");
+                    await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(5), stoppingToken);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (OperationCanceledException)
-            {
-                // Config changed via DiscordGatewaySignal; reload active bots immediately.
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Discord Gateway coordinator error; waiting before restart.");
-                await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(5), stoppingToken);
-            }
+        }
+        finally
+        {
+            await StopAllBotsAsync();
         }
     }
 
-    private async Task RunSingleBotAsync(ChannelConfig cfg, string token, CancellationToken cycleCt)
+    private async Task ReconcileAsync(CancellationToken stoppingToken)
+    {
+        var active = await secretStore.ListActiveAsync(DiscordChannel.Id, stoppingToken);
+        var desired = active.ToDictionary(x => x.Config.Id, x => (x.Config, x.Secret, Fingerprint: Fingerprint(x.Config, x.Secret)));
+
+        var toStop = new List<(Guid Id, SupervisedBot Bot, bool Removed)>();
+        foreach (var (id, bot) in _supervised)
+        {
+            if (!desired.TryGetValue(id, out var target))
+                toStop.Add((id, bot, Removed: true));
+            else if (!string.Equals(bot.SecretFingerprint, target.Fingerprint, StringComparison.Ordinal) || bot.Task.IsCompleted)
+                toStop.Add((id, bot, Removed: false));
+        }
+
+        foreach (var (id, bot, removed) in toStop)
+        {
+            _supervised.Remove(id);
+            await StopBotAsync(id, bot, stoppingToken);
+            _sessionsByConfig.TryRemove(id, out _);
+            _commandsSyncedToken.TryRemove(id, out _);
+            if (removed)
+                logger.LogInformation("Discord bot {ConfigId} stopped and removed from supervision.", id);
+            else
+                logger.LogInformation("Discord bot {ConfigId} stopped for live config reload.", id);
+        }
+
+        signal.PruneStoppedBots(desired.Keys.ToHashSet());
+
+        foreach (var (id, (cfg, secret, fingerprint)) in desired)
+        {
+            if (_supervised.ContainsKey(id)) continue;
+
+            var botCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var task = RunSingleBotAsync(cfg, secret, botCts.Token);
+            _supervised[id] = new SupervisedBot(task, botCts, fingerprint);
+            logger.LogInformation("Discord bot {ConfigId} ({BotKey}) started.", id, cfg.BotKey);
+        }
+    }
+
+    private async Task StopBotAsync(Guid configId, SupervisedBot bot, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await bot.Cts.CancelAsync();
+            await bot.Task.WaitAsync(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on cancellation.
+        }
+        catch (TimeoutException)
+        {
+            logger.LogWarning("Timed out waiting for Discord bot {ConfigId} to stop during hot-reload.", configId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Discord bot {ConfigId} ended with an error while stopping.", configId);
+        }
+        finally
+        {
+            bot.Cts.Dispose();
+            signal.SetRunning(configId, false);
+        }
+    }
+
+    private async Task StopAllBotsAsync()
+    {
+        foreach (var (_, bot) in _supervised)
+        {
+            try { await bot.Cts.CancelAsync(); } catch (ObjectDisposedException) { }
+        }
+
+        foreach (var (id, bot) in _supervised)
+        {
+            try
+            {
+                await bot.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception)
+            {
+                // Ignore shutdown cancellation/timeout errors.
+            }
+            finally
+            {
+                bot.Cts.Dispose();
+                signal.SetRunning(id, false);
+            }
+        }
+
+        _supervised.Clear();
+        signal.PruneStoppedBots(new HashSet<Guid>());
+    }
+
+    private static string Fingerprint(ChannelConfig cfg, string secret) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{secret}\0{cfg.AgentId}\0{cfg.BotId}")));
+
+    private async Task RunSingleBotAsync(ChannelConfig cfg, string token, CancellationToken botCt)
     {
         var backoffSeconds = 2;
         var sessionState = _sessionsByConfig.GetOrAdd(cfg.Id, _ => new DiscordGatewaySessionState());
         string? cachedGatewayUrl = null;
 
-        while (!cycleCt.IsCancellationRequested)
+        while (!botCt.IsCancellationRequested)
         {
             try
             {
-                cachedGatewayUrl ??= await api.GetGatewayUrlAsync(token, cycleCt);
+                cachedGatewayUrl ??= await api.GetGatewayUrlAsync(token, botCt);
 
                 await gateway.RunSessionAsync(
                     token,
@@ -197,7 +272,7 @@ public sealed class DiscordGatewayService(
                                 || !string.Equals(prevToken, token, StringComparison.Ordinal)))
                         {
                             var commands = string.IsNullOrEmpty(cfg.AgentId) ? OrgCommands : AgentCommands;
-                            await api.RegisterGlobalCommandsAsync(token, appId, commands, cycleCt);
+                            await api.RegisterGlobalCommandsAsync(token, appId, commands, botCt);
                             _commandsSyncedToken[cfg.Id] = token;
                         }
                     },
@@ -209,7 +284,7 @@ public sealed class DiscordGatewayService(
                         if (DiscordEventParser.TryParseMessage(msg, clock.GetUtcNow(), out var inboundMsg, cfg.AgentId)
                             && inboundMsg is not null)
                         {
-                            DispatchMessage(inboundMsg, cfg.Id, cycleCt);
+                            DispatchMessage(inboundMsg, cfg.Id, botCt);
                         }
                         return Task.CompletedTask;
                     },
@@ -219,19 +294,19 @@ public sealed class DiscordGatewayService(
                             && DiscordEventParser.TryParseButtonAction(interaction, clock.GetUtcNow(), out var inboundAction, cfg.AgentId)
                             && inboundAction is not null)
                         {
-                            DispatchAction(inboundAction, cfg.Id, cycleCt);
+                            DispatchAction(inboundAction, cfg.Id, botCt);
                         }
                         else if (interaction.Type == DiscordEventParser.InteractionTypeApplicationCommand
                             && DiscordEventParser.TryParseSlashCommand(interaction, clock.GetUtcNow(), out var slashMsg, cfg.AgentId)
                             && slashMsg is not null)
                         {
-                            DispatchSlashCommand(interaction, slashMsg, cfg.Id, cycleCt);
+                            DispatchSlashCommand(interaction, slashMsg, cfg.Id, botCt);
                         }
                         return Task.CompletedTask;
                     },
-                    cycleCt);
+                    botCt);
             }
-            catch (OperationCanceledException) when (cycleCt.IsCancellationRequested)
+            catch (OperationCanceledException) when (botCt.IsCancellationRequested)
             {
                 break;
             }
@@ -241,13 +316,27 @@ public sealed class DiscordGatewayService(
                 sessionState.Reset();
                 cachedGatewayUrl = null;
                 logger.LogWarning(ex, "Discord Gateway non-recoverable error for bot {ConfigId}; pausing 60s.", cfg.Id);
-                await Task.Delay(TimeSpan.FromSeconds(60), cycleCt);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(60), botCt);
+                }
+                catch (OperationCanceledException) when (botCt.IsCancellationRequested)
+                {
+                    break;
+                }
             }
             catch (Exception ex)
             {
                 signal.SetRunning(cfg.Id, false);
                 logger.LogWarning(ex, "Discord Gateway error for bot {ConfigId}; retrying in {DelaySeconds}s.", cfg.Id, backoffSeconds);
-                await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), cycleCt);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), botCt);
+                }
+                catch (OperationCanceledException) when (botCt.IsCancellationRequested)
+                {
+                    break;
+                }
                 backoffSeconds = Math.Min(60, backoffSeconds * 2);
             }
         }

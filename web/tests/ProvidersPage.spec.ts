@@ -375,4 +375,55 @@ describe('ProvidersPage', () => {
       apiKey: null,
     })
   })
+
+  it('discovers_local_runtimes_and_fills_keyless_provider_form', async () => {
+    const stub = stubApi({
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+      'POST /api/admin/providers/discover-local': {
+        status: 200,
+        body: {
+          runtimes: [
+            {
+              kind: 'ollama',
+              suggestedSlug: 'ollama',
+              baseUrl: 'http://localhost:11434/v1',
+              models: ['llama3.2:latest', 'qwen2.5:14b'],
+            },
+          ],
+        },
+      },
+      'PUT /api/admin/providers/ollama': { status: 204 },
+      'GET /api/admin/providers': { status: 200, body: [] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    await wrapper.get('[data-discover-local]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-discovered-runtime="ollama"]').text()).toContain('llama3.2:latest')
+    await wrapper.get('[data-use-local-runtime]').trigger('click')
+    await flush()
+
+    expect(value(wrapper, 'provider-name')).toBe('ollama')
+    expect(value(wrapper, 'provider-base-url')).toBe('http://localhost:11434/v1')
+    expect(value(wrapper, 'provider-key')).toBe('')
+
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = stub.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(String(put![0])).toContain('/api/admin/providers/ollama')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'openai-compatible',
+      baseUrl: 'http://localhost:11434/v1',
+      apiKey: null,
+      create: true,
+    })
+  })
 })

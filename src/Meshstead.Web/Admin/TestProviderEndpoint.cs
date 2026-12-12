@@ -41,6 +41,9 @@ public static class TestProviderEndpoint
         if (hasName && existing is { Source: ProviderDirectory.FromConfig })
             return Refusals.BadRequest(ConfiguredProviderMessage);
 
+        var keylessLocal = string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase)
+            && LocalProviderDiscovery.IsAllowedLocalProviderUrl(cmd.BaseUrl);
+
         if (string.IsNullOrWhiteSpace(cmd.ApiKey))
         {
             if (hasName)
@@ -57,10 +60,14 @@ public static class TestProviderEndpoint
                 if (existing.KeyUnreadable)
                     return Refusals.BadRequest(ProviderDirectory.UnreadableKey(existing.Name));
 
-                if (string.IsNullOrEmpty(existing.ApiKey) && !string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(existing.ApiKey)
+                    && !keylessLocal
+                    && !string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
+                {
                     return Refusals.BadRequest("An API key is required.");
+                }
             }
-            else if (!string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
+            else if (!keylessLocal && !string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
             {
                 return Refusals.BadRequest("An API key is required.");
             }

@@ -97,6 +97,8 @@ export const keys = {
     all: () => ['providers', 'all'] as const,
     /** The providers' names, for the agent form's provider choice. */
     names: () => ['providers', 'names'] as const,
+    /** Auto-discovered local Ollama / LM Studio runtimes. */
+    localDiscovery: () => ['providers', 'local-discovery'] as const,
   },
   search: {
     /** The org's web search setting, for the Providers page's card. */
@@ -181,6 +183,10 @@ export const keys = {
     root: () => ['jobs'] as const,
     /** The signed-in person's own jobs, with the org's switch and the day's token budget. */
     mine: () => ['jobs', 'mine'] as const,
+    /** Completed scheduled runs inbox for the signed-in person. */
+    inbox: () => ['jobs', 'inbox'] as const,
+    /** Unread count for the signed-in person's Jobs Inbox badge. */
+    unread: () => ['jobs', 'unread'] as const,
     /** Full detail for one owned job (instruction, schedule, recent runs). */
     detail: (jobId: string) => ['jobs', 'detail', jobId] as const,
     /** Every job in the org, for an admin's table. Under `root`, so the org's switch and a pause refresh it. */

@@ -158,6 +158,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/cost-governance"] = Audience.AdminPolicy,
         ["PUT /api/admin/cost-governance"] = Audience.AdminPolicy,
         ["GET /api/admin/audit-log"] = Audience.AdminPolicy,
+        // Slice 1: Local Ollama / LM Studio runtime discovery.
+        ["POST /api/admin/providers/discover-local"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,
@@ -286,6 +288,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/jobs/{jobId}/notify"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/code-ship"] = Audience.InlineGate,
+        // Slice 1: Jobs Inbox & reply-to-continue.
+        ["GET /api/jobs/inbox"] = Audience.Member,
+        ["GET /api/jobs/inbox/unread"] = Audience.Member,
+        ["POST /api/jobs/inbox/read"] = Audience.Member,
+        ["POST /api/jobs/{jobId:guid}/runs/{runId:guid}/continue"] = Audience.InlineGate,
 
         // Org-scoped inbound webhooks
         ["POST /api/webhooks/{slug}"] = Audience.Anonymous,

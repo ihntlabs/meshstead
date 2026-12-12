@@ -43,7 +43,40 @@ namespace Meshstead.Turns;
 /// </summary>
 public static class CompactThreadHandler
 {
-    public static async Task Handle(
+    public static async Task<OutgoingMessages> Handle(
+        CompactThread cmd,
+        IDocumentStore store,
+        IOrgSnapshotSource snapshots,
+        IConversationReader reader,
+        IAgentChatClientFactory providers,
+        ITurnNotifier notifier,
+        TurnWriter writer,
+        TurnSettings settings,
+        CompactionSettings compaction,
+        ContextWindows windows,
+        IEnumerable<IKnownSecrets> secrets,
+        TimeProvider clock,
+        ILogger<CompactThread> logger,
+        CancellationToken ct,
+        ProviderSkips? skips = null,
+        IToolOutputArchiver? artifacts = null,
+        TurnDrainCoordinator? drain = null)
+    {
+        IDisposable? drainLease = null;
+        if (drain is not null && !drain.TryEnterStep(out drainLease))
+        {
+            logger.LogInformation("Deferring compaction before step {Step} of turn {TurnId} because shutdown drain is active.", cmd.Step, cmd.TurnId);
+            return [cmd.DelayedFor(TurnDrainCoordinator.DeferDelay)];
+        }
+
+        using (drainLease)
+        {
+            await ExecuteAsync(cmd, store, snapshots, reader, providers, notifier, writer, settings, compaction, windows, secrets, clock, logger, ct, skips, artifacts);
+            return [];
+        }
+    }
+
+    private static async Task ExecuteAsync(
         CompactThread cmd,
         IDocumentStore store,
         IOrgSnapshotSource snapshots,
