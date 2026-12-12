@@ -9,6 +9,7 @@ import {
   listMyDevices,
   renameDevice,
   revokeDevice,
+  setDevicePaused,
   type PairCodeCreatedView,
   type UserDeviceView,
 } from '../devicesApi'
@@ -85,6 +86,17 @@ export function useDevices() {
     },
   })
 
+  const togglePause = useMutation({
+    mutationFn: ({ id, paused }: { id: string; paused: boolean }) => setDevicePaused(id, paused),
+    onSuccess: async (res) => {
+      toast.success(res.paused ? 'Device paused for local tools.' : 'Device resumed.')
+      await queryClient.invalidateQueries({ queryKey: keys.devices.root() })
+    },
+    onError: (err) => {
+      toast.error(err instanceof ApiError ? err.message : 'Could not update device pause state.')
+    },
+  })
+
   function startRename(device: UserDeviceView) {
     editingDevice.value = device
     renameDraft.value = device.name
@@ -127,6 +139,7 @@ export function useDevices() {
     generatePairCode,
     saveRename,
     confirmRevoke,
+    togglePause,
     startRename,
     submitRename,
     copyCommand,

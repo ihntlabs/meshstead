@@ -27,14 +27,16 @@ public static class RevokeDeviceEndpoint
         [NotBody] UserDevice device,
         HttpContext httpContext,
         NodeConnectionRegistry registry,
+        HubNodeApprovalNotifier notifier,
         TimeProvider clock)
     {
         device.RevokedAt = clock.GetUtcNow();
         var deviceId = device.Id;
+        var personId = device.PersonId;
         httpContext.Response.OnCompleted(() =>
         {
             registry.AbortDevice(deviceId);
-            return Task.CompletedTask;
+            return notifier.NotifyDevicesChangedAsync(personId, CancellationToken.None);
         });
 
         OutgoingMessages outgoing = [new UserDeviceRevoked(device.OrgId, device.PersonId, device.Id)];

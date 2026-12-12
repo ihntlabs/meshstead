@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using Meshstead.NodeProtocol;
@@ -14,11 +12,13 @@ public delegate Task<WebSocket> NodeWebSocketConnector(Uri hubUri, string bearer
 
 /// <summary>
 /// Reflection-free NativeAOT SignalR JSON Hub Protocol client over WebSockets.
-/// Authenticates strictly via the <c>Authorization: Bearer msn_...</c> HTTP header (never query strings).
+/// Authenticates strictly via the <c>Authorization: Bearer msn_...</c> HTTP header (never query strings),
+/// maintains a 15-minute bounded <see cref="NodeCallLedger"/> for at-most-once execution, and holds a
+/// 15-second reconnect grace window before killing in-flight process groups on disconnect.
 /// </summary>
 public sealed class SignalRNodeClient
 {
-    public const string ClientVersion = "0.1.0-phase1";
+    public const string ClientVersion = "0.2.0-phase2";
 
     private readonly Uri _hubUri;
     private readonly NodeCredentials _credentials;
@@ -26,9 +26,14 @@ public sealed class SignalRNodeClient
     private readonly NodeFileToolExecutor _executor;
     private readonly NodeWebSocketConnector _connector;
     private readonly Action<string>? _log;
+    private readonly TimeProvider _clock;
+    private readonly TimeSpan _disconnectGrace;
+    private readonly NodeCallLedger _ledger;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _inFlight = new(StringComparer.Ordinal);
+    private readonly Lock _sessionLock = new();
 
+    private WebSocket? _activeSocket;
+    private CancellationTokenSource? _disconnectGraceCts;
     private volatile bool _connected;
     private volatile string _state = "disconnected";
     private DateTimeOffset? _connectedSince;
@@ -39,7 +44,10 @@ public sealed class SignalRNodeClient
         NodePolicy policy,
         NodeFileToolExecutor executor,
         NodeWebSocketConnector? connector = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        TimeSpan? disconnectGrace = null,
+        TimeProvider? clock = null,
+        NodeCallLedger? ledger = null)
     {
         _credentials = credentials;
         _policy = policy;
@@ -47,12 +55,16 @@ public sealed class SignalRNodeClient
         _hubUri = BuildHubWebSocketUri(credentials.ServerUrl, credentials.HubPath);
         _connector = connector ?? DefaultConnectAsync;
         _log = log;
+        _clock = clock ?? TimeProvider.System;
+        _disconnectGrace = disconnectGrace ?? TimeSpan.FromSeconds(NodeLimits.ExecReconnectGraceSeconds);
+        _ledger = ledger ?? new NodeCallLedger(clock: _clock);
     }
 
     public bool IsConnected => _connected;
     public string State => _state;
     public DateTimeOffset? ConnectedSince => _connectedSince;
     public string? LastError => _lastError;
+    public NodeCallLedger Ledger => _ledger;
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(
         _connected,
@@ -98,7 +110,6 @@ public sealed class SignalRNodeClient
 
         // 1. SignalR JSON Hub Protocol v1 handshake.
         await SendRawAsync(ws, SignalRFraming.HandshakeFrame, ct).ConfigureAwait(false);
-        var handshakeBuffer = new ArrayBufferWriter<byte>();
         var handshakeDone = false;
         byte[] remainder = [];
 
@@ -133,14 +144,23 @@ public sealed class SignalRNodeClient
             RuntimeInformation.OSArchitecture.ToString(),
             Environment.MachineName,
             _policy.ToPosture(),
-            NodeToolNames.Phase1All);
+            NodeToolNames.Phase2All);
         await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
+
+        CancelDisconnectGraceTimer();
+        lock (_sessionLock)
+            _activeSocket = ws;
 
         _connected = true;
         _state = "connected";
-        _connectedSince = DateTimeOffset.UtcNow;
+        _connectedSince = _clock.GetUtcNow();
+
+        // 2b. Deliver any buffered tool results completed during a <15s disconnect grace window,
+        // and re-sync any in-flight status banners (e.g. awaiting_approval).
+        await FlushPendingLedgerUpdatesAsync(ws, ct).ConfigureAwait(false);
+
         onConnected?.TrySetResult();
-        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, roots: {_policy.AllowedRoots.Count}).");
+        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, shell: {_policy.ShellPosture}, roots: {_policy.AllowedRoots.Count}).");
 
         // 3. Receive loop + periodic keepalive ping.
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -164,8 +184,26 @@ public sealed class SignalRNodeClient
         {
             _connected = false;
             _state = "disconnected";
+            lock (_sessionLock)
+            {
+                if (ReferenceEquals(_activeSocket, ws))
+                    _activeSocket = null;
+            }
+
             await sessionCts.CancelAsync().ConfigureAwait(false);
-            CancelAllInFlight();
+            if (ct.IsCancellationRequested)
+            {
+                // Daemon shutting down: kill all in-flight process groups immediately.
+                CancelDisconnectGraceTimer();
+                _ledger.CancelAllInFlight();
+            }
+            else if (_ledger.InFlightCount > 0)
+            {
+                // Socket dropped mid-command: hold in-flight commands for the 15s reconnect grace window
+                // before killing their process groups.
+                StartDisconnectGraceTimer();
+            }
+
             try { await pingTask.ConfigureAwait(false); } catch { }
             if (ws.State == WebSocketState.Open)
             {
@@ -180,42 +218,121 @@ public sealed class SignalRNodeClient
         int[] delays = [1, 2, 5, 15, 30];
         var attempt = 0;
 
-        while (!ct.IsCancellationRequested)
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await RunOnceAsync(ct).ConfigureAwait(false);
+                    attempt = 0;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (WebSocketException ex) when (ex.Message.Contains("401", StringComparison.Ordinal) || ex.Message.Contains("403", StringComparison.Ordinal))
+                {
+                    _lastError = "Authentication rejected by server (401/403). Token may be revoked or personal devices disabled by your org.";
+                    _state = "unauthorized";
+                    _log?.Invoke(_lastError);
+                    _ledger.CancelAllInFlight();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _lastError = ex.Message;
+                    _state = "reconnecting";
+                    _log?.Invoke($"Disconnected: {ex.Message}");
+                }
+
+                var waitSeconds = delays[Math.Min(attempt, delays.Length - 1)];
+                attempt++;
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(waitSeconds), _clock, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            CancelDisconnectGraceTimer();
+            _ledger.CancelAllInFlight();
+        }
+    }
+
+    private async Task FlushPendingLedgerUpdatesAsync(WebSocket ws, CancellationToken ct)
+    {
+        foreach (var response in _ledger.GetUndeliveredCompleted())
+        {
+            if (await TrySendResultAsync(ws, response, ct).ConfigureAwait(false))
+                _ledger.MarkDelivered(response.CallKey);
+        }
+
+        foreach (var status in _ledger.GetInFlightStatuses())
         {
             try
             {
-                await RunOnceAsync(ct).ConfigureAwait(false);
-                attempt = 0;
+                if (ws.State == WebSocketState.Open)
+                    await SendRawAsync(ws, SignalRFraming.EncodeToolStatus(status), ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (WebSocketException ex) when (ex.Message.Contains("401", StringComparison.Ordinal) || ex.Message.Contains("403", StringComparison.Ordinal))
-            {
-                _lastError = "Authentication rejected by server (401/403). Token may be revoked or personal devices disabled by your org.";
-                _state = "unauthorized";
-                _log?.Invoke(_lastError);
-                return;
-            }
-            catch (Exception ex)
-            {
-                _lastError = ex.Message;
-                _state = "reconnecting";
-                _log?.Invoke($"Disconnected: {ex.Message}");
-            }
+            catch { }
+        }
+    }
 
-            var waitSeconds = delays[Math.Min(attempt, delays.Length - 1)];
-            attempt++;
+    private void StartDisconnectGraceTimer()
+    {
+        CancellationTokenSource cts;
+        lock (_sessionLock)
+        {
+            _disconnectGraceCts?.Cancel();
+            _disconnectGraceCts?.Dispose();
+            cts = new CancellationTokenSource();
+            _disconnectGraceCts = cts;
+        }
+
+        _ = Task.Run(async () =>
+        {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(waitSeconds), ct).ConfigureAwait(false);
+                await Task.Delay(_disconnectGrace, _clock, cts.Token).ConfigureAwait(false);
+                if (!cts.IsCancellationRequested && !_connected)
+                {
+                    var killed = _ledger.CancelAllInFlight();
+                    if (killed > 0)
+                        _log?.Invoke($"Reconnect grace ({_disconnectGrace.TotalSeconds:0}s) expired; terminated {killed} in-flight call(s).");
+                }
             }
             catch (OperationCanceledException)
             {
-                break;
+                // Reconnected within grace window or shutting down.
             }
+        }, CancellationToken.None);
+    }
+
+    private void CancelDisconnectGraceTimer()
+    {
+        CancellationTokenSource? old;
+        lock (_sessionLock)
+        {
+            old = _disconnectGraceCts;
+            _disconnectGraceCts = null;
         }
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+    }
+
+    private WebSocket? GetCurrentSocket()
+    {
+        lock (_sessionLock)
+            return _activeSocket;
     }
 
     private async Task<bool> HandleHubFrameAsync(WebSocket ws, byte[] frame, CancellationToken ct)
@@ -239,14 +356,13 @@ public sealed class SignalRNodeClient
                     && SignalRFraming.TryReadFirstArg(envelope, NodeProtocolJsonContext.Default.NodeToolRequest, out var toolReq)
                     && toolReq is not null)
                 {
-                    _ = Task.Run(() => RunToolInvocationAsync(ws, toolReq, ct), CancellationToken.None);
+                    _ = Task.Run(() => RunToolInvocationAsync(toolReq), CancellationToken.None);
                 }
                 else if (string.Equals(envelope.Target, NodeHubMethods.CancelTool, StringComparison.Ordinal)
                     && SignalRFraming.TryReadFirstArg(envelope, NodeProtocolJsonContext.Default.NodeCancelRequest, out var cancelReq)
                     && cancelReq is not null)
                 {
-                    if (_inFlight.TryGetValue(cancelReq.CallKey, out var cts))
-                        try { await cts.CancelAsync().ConfigureAwait(false); } catch { }
+                    _ledger.CancelCall(cancelReq.CallKey);
                 }
                 return true;
 
@@ -255,42 +371,82 @@ public sealed class SignalRNodeClient
         }
     }
 
-    private async Task RunToolInvocationAsync(WebSocket ws, NodeToolRequest req, CancellationToken sessionCt)
+    private async Task RunToolInvocationAsync(NodeToolRequest req)
     {
-        using var callCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCt);
-        if (!_inFlight.TryAdd(req.CallKey, callCts))
+        var action = _ledger.TryBegin(req.CallKey, out var callCts, out var cachedResponse, out var lastStatus);
+        if (action == CallLedgerAction.ReplayCompleted && cachedResponse is not null)
         {
-            await TrySendResultAsync(ws, new NodeToolResponse(
-                req.CallKey,
-                Ok: false,
-                Content: "",
-                ErrorCode: NodeToolErrorCode.InvalidArgs,
-                ErrorMessage: "Duplicate in-flight call key."), sessionCt).ConfigureAwait(false);
+            var ws = GetCurrentSocket();
+            if (ws is not null && await TrySendResultAsync(ws, cachedResponse, CancellationToken.None).ConfigureAwait(false))
+                _ledger.MarkDelivered(req.CallKey);
             return;
         }
 
+        if (action == CallLedgerAction.AlreadyInFlight)
+        {
+            // Never start a duplicate execution for an in-flight CallKey; re-emit its latest status if any.
+            if (lastStatus is not null)
+                await TrySendStatusToCurrentSocketAsync(lastStatus).ConfigureAwait(false);
+            return;
+        }
+
+        NodeToolResponse response;
         try
         {
-            var response = await _executor.ExecuteAsync(
+            response = await _executor.ExecuteAsync(
                 req,
                 async status =>
                 {
-                    if (ws.State == WebSocketState.Open)
-                        await SendRawAsync(ws, SignalRFraming.EncodeToolStatus(status), sessionCt).ConfigureAwait(false);
+                    _ledger.RecordStatus(req.CallKey, status);
+                    await TrySendStatusToCurrentSocketAsync(status).ConfigureAwait(false);
                 },
-                callCts.Token).ConfigureAwait(false);
-
-            await TrySendResultAsync(ws, response, sessionCt).ConfigureAwait(false);
+                callCts!.Token).ConfigureAwait(false);
         }
-        finally
+        catch (OperationCanceledException)
         {
-            _inFlight.TryRemove(req.CallKey, out _);
+            response = new NodeToolResponse(
+                req.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.Cancelled,
+                ErrorMessage: "Device tool execution was cancelled.");
+        }
+        catch (Exception ex)
+        {
+            response = new NodeToolResponse(
+                req.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.InternalError,
+                ErrorMessage: NodeSecretScrubber.Scrub($"Device tool failed: {ex.Message}", _credentials.Token));
+        }
+
+        // Record completion in the ledger BEFORE checking the live socket so a concurrent reconnect flush
+        // can never miss an undelivered result (NodeConnectionRegistry.CompleteCall is idempotent).
+        _ledger.Complete(req.CallKey, response, delivered: false);
+
+        var currentWs = GetCurrentSocket();
+        if (currentWs is not null && currentWs.State == WebSocketState.Open)
+        {
+            if (await TrySendResultAsync(currentWs, response, CancellationToken.None).ConfigureAwait(false))
+                _ledger.MarkDelivered(req.CallKey);
         }
     }
 
-    internal async Task TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)
+    private async Task TrySendStatusToCurrentSocketAsync(NodeToolStatusUpdate status)
     {
-        if (ws.State != WebSocketState.Open) return;
+        var ws = GetCurrentSocket();
+        if (ws is null || ws.State != WebSocketState.Open) return;
+        try
+        {
+            await SendRawAsync(ws, SignalRFraming.EncodeToolStatus(status), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    internal async Task<bool> TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)
+    {
+        if (ws.State != WebSocketState.Open) return false;
         byte[] encoded;
         try
         {
@@ -310,10 +466,12 @@ public sealed class SignalRNodeClient
         try
         {
             await SendRawAsync(ws, encoded, ct).ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex)
         {
             _log?.Invoke($"Failed to send tool result for {response.CallKey}: {ex.Message}");
+            return false;
         }
     }
 
@@ -377,14 +535,5 @@ public sealed class SignalRNodeClient
                 return ((split, rem), false);
             }
         }
-    }
-
-    private void CancelAllInFlight()
-    {
-        foreach (var (_, cts) in _inFlight)
-        {
-            try { cts.Cancel(); } catch { }
-        }
-        _inFlight.Clear();
     }
 }

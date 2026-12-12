@@ -7,9 +7,10 @@ using Meshstead.NodeProtocol;
 namespace Meshstead.Node;
 
 /// <summary>
-/// Executes Phase 1 <c>device_*</c> file tools locally on the user's machine under the immutable
-/// <see cref="NodePolicy"/>, <see cref="SafeFileOpener"/> (<c>O_NOFOLLOW</c>), <see cref="ILocalApprovalBroker"/>,
-/// and <see cref="NodeSecretScrubber"/>.
+/// Executes paired-device tools (<c>device_status</c>, <c>device_list_files</c>, <c>device_read_file</c>,
+/// <c>device_edit_file</c>, <c>device_write_file</c>, <c>device_exec</c>) locally on the user's machine
+/// under the immutable <see cref="NodePolicy"/>, <see cref="SafeFileOpener"/> (<c>O_NOFOLLOW</c>),
+/// <see cref="NodeExecRunner"/>, <see cref="ILocalApprovalBroker"/>, and <see cref="NodeSecretScrubber"/>.
 /// </summary>
 public sealed class NodeFileToolExecutor(
     NodePolicy policy,
@@ -18,6 +19,8 @@ public sealed class NodeFileToolExecutor(
     string? ownToken = null,
     Action<NodeApprovalPrompt>? onLocalPrompt = null)
 {
+    private readonly NodeExecRunner _execRunner = new(policy, approvals, ownToken, onLocalPrompt);
+
     public async Task<NodeToolResponse> ExecuteAsync(
         NodeToolRequest request,
         Func<NodeToolStatusUpdate, Task>? onStatus,
@@ -32,12 +35,13 @@ public sealed class NodeFileToolExecutor(
                 NodeToolNames.ReadFile => await ExecuteReadFileAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.EditFile => await ExecuteEditFileAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.WriteFile => await ExecuteWriteFileAsync(request, onStatus, ct).ConfigureAwait(false),
+                NodeToolNames.Exec => await _execRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 _ => new NodeToolResponse(
                     request.CallKey,
                     Ok: false,
                     Content: "",
                     ErrorCode: NodeToolErrorCode.InvalidArgs,
-                    ErrorMessage: $"Unsupported device tool '{request.Tool}' in Phase 1."),
+                    ErrorMessage: $"Unsupported device tool '{request.Tool}'."),
             };
 
             return response with

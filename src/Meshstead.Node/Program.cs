@@ -50,7 +50,7 @@ public static class Program
                   Connect outbound to /hubs/node and serve local device_* tools under policy.json.
               status
                   Show pairing, policy posture, and live daemon connection status.
-              policy [show | init | set-files <off|ask|allow-in-roots> | add-root <path> | remove-root <path>]
+              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
@@ -176,7 +176,9 @@ public static class Program
         if (policyWarn is not null)
             Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off).");
 
-        var approvals = new LocalApprovalQueue();
+        var nativePrompts = policy.NativePrompts ? new NativePromptLauncher() : null;
+        var approvals = new LocalApprovalQueue(
+            nativePromptHandler: nativePrompts is not null ? nativePrompts.PromptAsync : null);
         var executor = new NodeFileToolExecutor(
             policy,
             approvals,
@@ -312,6 +314,83 @@ public static class Program
                 }
                 storage.SavePolicyConfig(current);
                 Console.WriteLine($"Updated files policy to {current.Files}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "set-shell":
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-shell <off|ask|allow>");
+                    return 2;
+                }
+                switch (args[1].ToLowerInvariant())
+                {
+                    case "off":
+                        current.Shell = NodeShellPosture.Off;
+                        break;
+                    case "ask":
+                        current.Shell = NodeShellPosture.Ask;
+                        break;
+                    case "allow":
+                        current.Shell = NodeShellPosture.Allow;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid shell posture '{args[1]}'. Expected off, ask, or allow.");
+                        return 2;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated shell policy to {current.Shell}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "allow-env":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy allow-env <ENV_NAME>");
+                    return 2;
+                }
+                var envName = args[1].Trim();
+                if (NodeEnvironmentFilter.IsHardBlocked(envName))
+                {
+                    Console.Error.WriteLine($"Environment variable '{envName}' is permanently blocked for security.");
+                    return 2;
+                }
+                if (!current.AllowedEnv.Contains(envName, StringComparer.Ordinal))
+                    current.AllowedEnv.Add(envName);
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Added allowed env variable: {envName}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "disallow-env":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy disallow-env <ENV_NAME>");
+                    return 2;
+                }
+                var removedEnv = current.AllowedEnv.RemoveAll(e => string.Equals(e, args[1].Trim(), StringComparison.Ordinal));
+                storage.SavePolicyConfig(current);
+                Console.WriteLine(removedEnv > 0
+                    ? $"Removed allowed env variable: {args[1].Trim()}. Restart `meshstead-node run` to apply."
+                    : $"Env variable not in allowlist: {args[1].Trim()}.");
+                return 0;
+
+            case "set-prompts":
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-prompts <on|off>");
+                    return 2;
+                }
+                current.NativePrompts = args[1].ToLowerInvariant() switch
+                {
+                    "on" or "true" => true,
+                    "off" or "false" => false,
+                    _ => current.NativePrompts,
+                };
+                if (args[1].ToLowerInvariant() is not ("on" or "true" or "off" or "false"))
+                {
+                    Console.Error.WriteLine($"Invalid value '{args[1]}'. Expected on or off.");
+                    return 2;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated native OS prompts to {(current.NativePrompts ? "on" : "off")}. Restart `meshstead-node run` to apply.");
                 return 0;
 
             case "add-root":

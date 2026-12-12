@@ -27,6 +27,7 @@ import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import McpElicitationCard from './McpElicitationCard.vue'
 import MessageView from './MessageView.vue'
+import NodeApprovalBanner from './NodeApprovalBanner.vue'
 import RememberedLines from './RememberedLines.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
@@ -280,6 +281,14 @@ async function turnOffYolo() {
     toast.error(e instanceof ApiError ? e.message : 'Could not update auto-approve.')
   } finally {
     turningOffYolo.value = false
+  }
+}
+
+async function cancelNodeApproval(banner: Parameters<typeof chat.cancelNodeApproval>[0]) {
+  try {
+    await chat.cancelNodeApproval(banner)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not cancel local device approval.')
   }
 }
 const yoloTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -697,6 +706,11 @@ watch(
       </Transition>
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
         <ListeningChips class="mb-2" />
+        <NodeApprovalBanner
+          :approvals="chat.nodeApprovals"
+          :is-cancelling="chat.isNodeCallCancelling"
+          @cancel="cancelNodeApproval"
+        />
         <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           Off the record: nothing said here is remembered.
         </p>

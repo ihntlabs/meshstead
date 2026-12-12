@@ -264,21 +264,25 @@ public static class DecideNextHandler
                 .ToList();
         }
         // Layer 1 Wall-1 gate for meshstead-node device_* tools: dormant/hidden unless this is the speaker's
-        // direct private 1-on-1 turn AND they have an online (or <60s grace) paired device whose posture is not Off.
+        // direct private 1-on-1 turn AND they have an online (or <60s grace), non-paused paired device whose posture is not Off.
         if (baseTools.Any(t => t.Group == ToolGroups.Device || NodeAccess.IsDeviceToolName(t.Name)))
         {
             var nodeEligible = nodeBridge is not null
                 && NodeAccess.IsEligibleTurn(ctx, loaded.Room, loaded.Speaker, orgDoc);
             var availableDevices = nodeEligible
                 ? nodeBridge!.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value)
+                    .Where(d => !d.Paused)
+                    .ToList()
                 : [];
             var hasActiveFilesDevice = availableDevices.Any(d => d.FilesPosture != NodeBridgeFilesPosture.Off);
-            var hasActiveAnyDevice = availableDevices.Any(d =>
-                d.FilesPosture != NodeBridgeFilesPosture.Off || d.ShellPosture != NodeBridgeShellPosture.Off);
+            var hasActiveShellDevice = availableDevices.Any(d => d.ShellPosture != NodeBridgeShellPosture.Off);
+            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice;
             baseTools = baseTools
                 .Where(t => t.Group != ToolGroups.Device && !NodeAccess.IsDeviceToolName(t.Name)
                     ? true
-                    : t.Name == "device_status" ? hasActiveAnyDevice : hasActiveFilesDevice)
+                    : t.Name == "device_status" ? hasActiveAnyDevice
+                    : t.Name == "device_exec" ? hasActiveShellDevice
+                    : hasActiveFilesDevice)
                 .ToList();
         }
         var agentTools = baseTools.Concat(mcpTicked).ToList();

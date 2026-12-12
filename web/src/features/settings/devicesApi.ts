@@ -16,6 +16,7 @@ export type UserDeviceView = {
   shellPosture: 'Off' | 'Ask' | 'Allow' | string
   allowedRootCount: number
   connectedAt: string | null
+  paused?: boolean
 }
 
 export type MyDevicesResponse = {
@@ -36,7 +37,31 @@ export type RenamedDeviceView = {
   slug: string
 }
 
+export type DevicePausedView = {
+  id: string
+  paused: boolean
+}
+
+export type NodeApprovalBanner = {
+  threadId: string
+  turnId: string
+  deviceId: string
+  deviceName: string
+  callKey: string
+  tool: string
+  summary: string
+  state: 'awaiting_approval' | 'running' | 'completed' | 'cancelled' | string
+  approvalId?: string | null
+}
+
 export const listMyDevices = () => api<MyDevicesResponse>('/api/me/devices')
+
+export const listPendingNodeApprovals = (threadId?: string) =>
+  api<NodeApprovalBanner[]>(
+    threadId
+      ? `/api/me/devices/pending-approvals?threadId=${encodeURIComponent(threadId)}`
+      : '/api/me/devices/pending-approvals',
+  )
 
 export const createDevicePairCode = (name?: string | null) =>
   api<PairCodeCreatedView>('/api/me/devices/pair-codes', {
@@ -48,6 +73,18 @@ export const renameDevice = (deviceId: string, name: string) =>
   api<RenamedDeviceView>(`/api/me/devices/${encodeURIComponent(deviceId)}`, {
     method: 'PATCH',
     body: { name: name.trim() },
+  })
+
+export const setDevicePaused = (deviceId: string, paused: boolean) =>
+  api<DevicePausedView>(`/api/me/devices/${encodeURIComponent(deviceId)}/paused`, {
+    method: 'PUT',
+    body: { paused },
+  })
+
+export const cancelNodeCall = (deviceId: string, callKey: string) =>
+  api<void>(`/api/me/devices/${encodeURIComponent(deviceId)}/calls/cancel`, {
+    method: 'POST',
+    body: { callKey },
   })
 
 export const revokeDevice = (deviceId: string) =>

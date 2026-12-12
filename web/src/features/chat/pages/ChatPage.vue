@@ -19,6 +19,7 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import ChatMenu from '../components/ChatMenu.vue'
 import Conversation from '../components/Conversation.vue'
+import DeviceHeaderPill from '../components/DeviceHeaderPill.vue'
 import PromptCachePill from '../components/PromptCachePill.vue'
 import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
@@ -327,6 +328,10 @@ const subtitle = computed(() => {
             <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <DeviceHeaderPill
+            v-if="chat.currentRoom?.kind === 'Private'"
+            :is-private-room="true"
+          />
           <PromptCachePill
             v-if="chat.currentThread?.promptCache?.length"
             :entries="chat.currentThread.promptCache"

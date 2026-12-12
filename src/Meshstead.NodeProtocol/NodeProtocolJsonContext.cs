@@ -25,6 +25,7 @@ namespace Meshstead.NodeProtocol;
 [JsonSerializable(typeof(DeviceReadFileArgs))]
 [JsonSerializable(typeof(DeviceEditFileArgs))]
 [JsonSerializable(typeof(DeviceWriteFileArgs))]
+[JsonSerializable(typeof(DeviceExecArgs))]
 [JsonSerializable(typeof(SignalRHandshakeRequest))]
 [JsonSerializable(typeof(SignalRHandshakeResponse))]
 [JsonSerializable(typeof(SignalRMessageEnvelope))]

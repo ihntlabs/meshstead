@@ -30,7 +30,8 @@ public sealed record NodeBridgeDevice(
     string? Arch = null,
     string? ClientVersion = null,
     DateTimeOffset? ConnectedAt = null,
-    DateTimeOffset? DisconnectedAt = null);
+    DateTimeOffset? DisconnectedAt = null,
+    bool Paused = false);
 
 public sealed record NodeBridgeCallRequest(
     Guid DeviceId,
@@ -41,7 +42,8 @@ public sealed record NodeBridgeCallRequest(
     string? AgentName,
     int TimeoutSeconds,
     Guid? ParentSubagentRunId = null,
-    int DelegationDepth = 0);
+    int DelegationDepth = 0,
+    IReadOnlyList<string>? DangerWarnings = null);
 
 public sealed record NodeBridgeStatusUpdate(
     string CallKey,
@@ -55,6 +57,36 @@ public sealed record NodeBridgeCallResult(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     bool Truncated = false);
+
+/// <summary>Live chat status banner payload when a local <c>Ask</c> approval wait starts, resumes, or finishes.</summary>
+public sealed record NodeApprovalBanner(
+    Guid ThreadId,
+    Guid TurnId,
+    Guid RoomId,
+    Guid OrgId,
+    Guid PersonId,
+    Guid DeviceId,
+    string DeviceName,
+    string CallKey,
+    string Tool,
+    string Summary,
+    string State,
+    string? ApprovalId = null);
+
+/// <summary>
+/// Direct SignalR notifier pushing live local-approval banners (<c>"Waiting for local approval on &lt;Device&gt;…"</c>)
+/// exclusively to the private-room owner's active browser sessions.
+/// </summary>
+public interface INodeApprovalNotifier
+{
+    Task NotifyAsync(NodeApprovalBanner status, CancellationToken ct = default);
+}
+
+public sealed class NullNodeApprovalNotifier : INodeApprovalNotifier
+{
+    public static readonly NullNodeApprovalNotifier Instance = new();
+    public Task NotifyAsync(NodeApprovalBanner status, CancellationToken ct = default) => Task.CompletedTask;
+}
 
 /// <summary>
 /// Seam between <c>Meshstead.Tools</c>/<c>Meshstead.Agent</c> and <c>Meshstead.Web</c>'s <c>NodeHub</c>,
@@ -70,7 +102,7 @@ public interface INodeBridge
 
     /// <summary>
     /// Dispatches a single tool call to a paired device over <c>/hubs/node</c>.
-    /// Re-verifies Wall-1 turn eligibility, device ownership, revocation, and org <c>AllowPersonalDevices</c> right before send.
+    /// Re-verifies Wall-1 turn eligibility, device ownership, revocation, pause state, and org <c>AllowPersonalDevices</c> right before send.
     /// </summary>
     Task<NodeBridgeCallResult> InvokeAsync(
         NodeBridgeCallRequest request,
@@ -79,6 +111,12 @@ public interface INodeBridge
 
     /// <summary>Best-effort cancel signal for an in-flight call on a paired device.</summary>
     Task CancelAsync(Guid deviceId, string callKey, string reason, CancellationToken ct);
+
+    /// <summary>Cancels all in-flight paired-device tool calls belonging to a stopped turn.</summary>
+    Task CancelForTurnAsync(Guid turnId, string reason, CancellationToken ct);
+
+    /// <summary>Cancels all in-flight tool calls currently running on a specific paired device (e.g. on pause).</summary>
+    Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct);
 }
 
 /// <summary>Default no-op bridge used when no live SignalR host is registered (e.g. unit tests).</summary>
@@ -99,5 +137,11 @@ public sealed class NullNodeBridge : INodeBridge
             ErrorMessage: "No paired device is currently connected."));
 
     public Task CancelAsync(Guid deviceId, string callKey, string reason, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task CancelForTurnAsync(Guid turnId, string reason, CancellationToken ct) =>
+        Task.CompletedTask;
+
+    public Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct) =>
         Task.CompletedTask;
 }

@@ -17,6 +17,24 @@ public static class NodeLimits
     /// <summary>Maximum UTF-8 bytes accepted for a local file write or edit payload (256 KB).</summary>
     public const int MaxFileWriteBytes = 256 * 1024;
 
+    /// <summary>Maximum UTF-8 bytes accepted for a <c>device_exec</c> command string (32 KB).</summary>
+    public const int MaxCommandBytes = 32 * 1024;
+
+    /// <summary>Maximum UTF-8 bytes captured across stdout+stderr for <c>device_exec</c> (256 KB).</summary>
+    public const int MaxExecOutputBytes = 256 * 1024;
+
+    public const int DefaultExecTimeoutSeconds = 180;
+    public const int MaxExecTimeoutSeconds = 600;
+
+    /// <summary>Grace window for mid-command WebSocket reconnect before killing the process group (15 seconds).</summary>
+    public const int ExecReconnectGraceSeconds = 15;
+
+    /// <summary>Retention window for completed <c>CallKey</c> entries in the node's bounded LRU ledger (15 minutes).</summary>
+    public const int CallLedgerTtlMinutes = 15;
+
+    /// <summary>Maximum number of entries retained in the node's <c>CallKey</c> LRU ledger.</summary>
+    public const int CallLedgerMaxEntries = 256;
+
     public const int MaxListEntries = 500;
     public const int DefaultLinesPerPage = 400;
     public const int MaxLinesPerPage = 2_000;

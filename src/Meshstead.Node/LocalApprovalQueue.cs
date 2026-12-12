@@ -22,16 +22,24 @@ public interface ILocalApprovalBroker
 
 /// <summary>
 /// In-memory local approval queue for <c>meshstead-node run</c>, addressable from
-/// <c>meshstead-node approve</c> and <c>meshstead-node status</c> over an owner-only Unix domain socket.
+/// <c>meshstead-node approve</c>, <c>meshstead-node status</c> over an owner-only Unix domain socket,
+/// and optional zero-dependency native OS approval dialogs (<see cref="NativePromptLauncher"/>).
 /// </summary>
-public sealed class LocalApprovalQueue(TimeProvider? clock = null) : ILocalApprovalBroker
+public sealed class LocalApprovalQueue(
+    TimeProvider? clock = null,
+    Func<NodeApprovalPrompt, CancellationToken, Task<NodeApprovalDecision?>>? nativePromptHandler = null) : ILocalApprovalBroker
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Func<NodeApprovalPrompt, CancellationToken, Task<NodeApprovalDecision?>>? _nativePromptHandler = nativePromptHandler;
 
-    private sealed class PendingEntry(NodeApprovalPrompt prompt, TaskCompletionSource<NodeApprovalDecision> tcs)
+    private sealed class PendingEntry(
+        NodeApprovalPrompt prompt,
+        TaskCompletionSource<NodeApprovalDecision> tcs,
+        CancellationTokenSource promptCts)
     {
         public NodeApprovalPrompt Prompt { get; } = prompt;
         public TaskCompletionSource<NodeApprovalDecision> Tcs { get; } = tcs;
+        public CancellationTokenSource PromptCts { get; } = promptCts;
         public int Resolved;
     }
 
@@ -53,6 +61,7 @@ public sealed class LocalApprovalQueue(TimeProvider? clock = null) : ILocalAppro
         if (Interlocked.Exchange(ref entry.Resolved, 1) != 0)
             return false;
         _pending.TryRemove(approvalId, out _);
+        try { entry.PromptCts.Cancel(); } catch { }
         return entry.Tcs.TrySetResult(decision);
     }
 
@@ -81,14 +90,32 @@ public sealed class LocalApprovalQueue(TimeProvider? clock = null) : ILocalAppro
         var id = Guid.NewGuid().ToString("N")[..8];
         var prompt = new NodeApprovalPrompt(id, callKey, tool, summary, path, detail, agentName, now, now + timeout);
         var tcs = new TaskCompletionSource<NodeApprovalDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var entry = new PendingEntry(prompt, tcs);
+        using var timeoutCts = new CancellationTokenSource(timeout, _clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        var entry = new PendingEntry(prompt, tcs, linked);
         _pending[id] = entry;
 
         if (onPrompted is not null)
             await onPrompted(prompt).ConfigureAwait(false);
 
-        using var timeoutCts = new CancellationTokenSource(timeout, _clock);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        if (_nativePromptHandler is not null && Volatile.Read(ref entry.Resolved) == 0)
+        {
+            var promptToken = linked.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var nativeDecision = await _nativePromptHandler(prompt, promptToken).ConfigureAwait(false);
+                    if (nativeDecision is { } decided)
+                        TryResolve(id, decided);
+                }
+                catch
+                {
+                    // Native prompt failures fall back cleanly to foreground `meshstead-node approve`.
+                }
+            }, CancellationToken.None);
+        }
+
         using var reg = linked.Token.Register(() =>
         {
             if (Interlocked.Exchange(ref entry.Resolved, 1) == 0)
@@ -107,6 +134,7 @@ public sealed class LocalApprovalQueue(TimeProvider? clock = null) : ILocalAppro
         }
         finally
         {
+            try { linked.Cancel(); } catch { }
             _pending.TryRemove(id, out _);
         }
     }

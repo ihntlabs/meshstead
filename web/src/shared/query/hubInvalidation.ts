@@ -13,6 +13,8 @@ export const invalidatedBy: Record<string, () => QueryKey> = {
   boardChanged: () => keys.boards.root(),
   /** A shared list changed in the signed-in person's org. */
   listChanged: () => keys.lists.root(),
+  /** One of the signed-in person's paired devices connected, disconnected, paused, resumed, renamed, or was revoked. */
+  devicesChanged: () => keys.devices.root(),
 }
 
 /**

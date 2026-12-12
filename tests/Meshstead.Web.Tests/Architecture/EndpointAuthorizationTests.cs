@@ -478,11 +478,14 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["* /hubs/node"] = Audience.NodeDevicePolicy,
         ["* /hubs/node/negotiate"] = Audience.NodeDevicePolicy,
 
-        // Phase 1 meshstead-node pairing, device management, and admin kill-switch.
+        // Phase 1 & 2 meshstead-node pairing, device management, pause/cancel, and admin kill-switch.
         ["POST /api/me/devices/pair-codes"] = Audience.Member,
         ["POST /api/node/pair/exchange"] = Audience.Anonymous,
         ["GET /api/me/devices"] = Audience.Member,
+        ["GET /api/me/devices/pending-approvals"] = Audience.Member,
         ["PATCH /api/me/devices/{deviceId:guid}"] = Audience.InlineGate,
+        ["PUT /api/me/devices/{deviceId:guid}/paused"] = Audience.InlineGate,
+        ["POST /api/me/devices/{deviceId:guid}/calls/cancel"] = Audience.InlineGate,
         ["DELETE /api/me/devices/{deviceId:guid}"] = Audience.InlineGate,
         ["PUT /api/admin/personal-devices"] = Audience.AdminPolicy,
 
