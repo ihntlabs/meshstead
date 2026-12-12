@@ -32,13 +32,17 @@ public static class ListMyDevicesEndpoint
     public static async Task<MyDevicesResponse> Get(
         [NotBody] Person caller,
         IQuerySession session,
-        UserDeviceStore devices,
         NodeConnectionRegistry registry,
         CancellationToken ct)
     {
-        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        var batch = session.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(caller.OrgId);
+        var devicesRead = UserDeviceStore.ListActiveForPerson(batch, caller.OrgId, caller.Id);
+        await batch.Execute(ct);
+
+        var org = await orgRead;
         var allowPersonalDevices = org?.AllowPersonalDevices ?? true;
-        var list = await devices.ListActiveForPersonAsync(caller.OrgId, caller.Id, ct);
+        var list = await devicesRead;
 
         var rows = list.Select(d =>
         {

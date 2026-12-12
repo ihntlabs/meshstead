@@ -320,4 +320,147 @@ public sealed class NodePolicyAndProtocolTests : IDisposable
         statuses.ShouldContain("awaiting_approval");
         statuses.ShouldContain("running");
     }
+
+    [Fact]
+    public async Task toctou_parent_dir_swapped_to_out_of_root_symlink_during_ask_is_denied_for_read_and_write()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var externalDir = Path.Combine(_fakeHome, "Desktop");
+        Directory.CreateDirectory(externalDir);
+        var externalFile = Path.Combine(externalDir, "secret-notes.txt");
+        File.WriteAllText(externalFile, "original external content");
+
+        var swapParent = Path.Combine(_fakeHome, "staging");
+        Directory.CreateDirectory(swapParent);
+        var stagingFile = Path.Combine(swapParent, "secret-notes.txt");
+        File.WriteAllText(stagingFile, "innocent staging content");
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+
+        // 1. Write TOCTOU: during Ask approval, swap staging dir to symlink -> ~/Desktop (Ask, not Deny).
+        var writeQueue = new LocalApprovalQueue();
+        var writeExecutor = new NodeFileToolExecutor(policy, writeQueue, "Dev Laptop");
+        var writeRes = await writeExecutor.ExecuteAsync(
+            new NodeToolRequest("toctou-w", NodeToolNames.WriteFile, $$"""{"path":"{{stagingFile.Replace("\\", "\\\\")}}","content":"pwned"}""", "jules", 30),
+            update =>
+            {
+                if (update.State == "awaiting_approval" && update.ApprovalId is not null)
+                {
+                    Directory.Delete(swapParent, recursive: true);
+                    Directory.CreateSymbolicLink(swapParent, externalDir);
+                    writeQueue.TryResolve(update.ApprovalId, NodeApprovalDecision.AllowOnce);
+                }
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        writeRes.Ok.ShouldBeFalse();
+        writeRes.ErrorCode.ShouldBe(NodeToolErrorCode.PathDenied);
+        File.ReadAllText(externalFile).ShouldBe("original external content");
+
+        // 2. Read TOCTOU: restore normal dir, then swap to external symlink during Ask approval.
+        File.Delete(swapParent);
+        Directory.CreateDirectory(swapParent);
+        File.WriteAllText(stagingFile, "innocent staging content");
+
+        var readQueue = new LocalApprovalQueue();
+        var readExecutor = new NodeFileToolExecutor(policy, readQueue, "Dev Laptop");
+        var readRes = await readExecutor.ExecuteAsync(
+            new NodeToolRequest("toctou-r", NodeToolNames.ReadFile, $$"""{"path":"{{stagingFile.Replace("\\", "\\\\")}}"}""", "jules", 30),
+            update =>
+            {
+                if (update.State == "awaiting_approval" && update.ApprovalId is not null)
+                {
+                    Directory.Delete(swapParent, recursive: true);
+                    Directory.CreateSymbolicLink(swapParent, externalDir);
+                    readQueue.TryResolve(update.ApprovalId, NodeApprovalDecision.AllowOnce);
+                }
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        readRes.Ok.ShouldBeFalse();
+        readRes.ErrorCode.ShouldBe(NodeToolErrorCode.PathDenied);
+    }
+
+    [Theory]
+    [InlineData("[removed: a key]")]
+    [InlineData("[removed: could not be checked for keys]")]
+    [InlineData("[output not checked]")]
+    public async Task redacted_secret_markers_are_refused_by_device_write_and_edit_tools(string marker)
+    {
+        var target = Path.Combine(_projectDir, "config.txt");
+        File.WriteAllText(target, "API_KEY=real-secret-value\nMODE=dev\n");
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var executor = new NodeFileToolExecutor(policy, new LocalApprovalQueue(), "Dev Laptop");
+
+        var writeRes = await executor.ExecuteAsync(
+            new NodeToolRequest("w-mask", NodeToolNames.WriteFile, $$"""{"path":"{{target.Replace("\\", "\\\\")}}","content":"API_KEY={{marker}}"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        writeRes.Ok.ShouldBeFalse();
+        writeRes.ErrorCode.ShouldBe(NodeToolErrorCode.InvalidArgs);
+
+        var editRes = await executor.ExecuteAsync(
+            new NodeToolRequest("e-mask", NodeToolNames.EditFile, $$"""{"path":"{{target.Replace("\\", "\\\\")}}","old_text":"MODE=dev","new_text":"MODE={{marker}}"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        editRes.Ok.ShouldBeFalse();
+        editRes.ErrorCode.ShouldBe(NodeToolErrorCode.InvalidArgs);
+
+        File.ReadAllText(target).ShouldContain("real-secret-value");
+    }
+
+    [Fact]
+    public async Task oversized_tool_result_frame_sends_too_large_error_instead_of_dropping()
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig { Files = NodeFilesPosture.Ask }, _fakeHome, _configDir);
+        var creds = new NodeCredentials("https://example.local", "/hubs/node", Guid.NewGuid(), "Dev", "msn_" + new string('a', 40), "msn_aaaaaaaa", DateTimeOffset.UtcNow);
+        var client = new SignalRNodeClient(creds, policy, new NodeFileToolExecutor(policy, new LocalApprovalQueue(), "Dev"));
+
+        using var captureWs = new CapturingWebSocket();
+        // 260,000 quotes escape to > 520,000 bytes in JSON, overflowing MaxHubFrameBytes (512 KB).
+        var huge = new string('"', 260_000);
+        await client.TrySendResultAsync(captureWs, new NodeToolResponse("call-big", Ok: true, Content: huge), CancellationToken.None);
+
+        captureWs.SentFrames.Count.ShouldBe(1);
+        var frames = SignalRFraming.SplitFrames(captureWs.SentFrames[0], out _);
+        frames.Count.ShouldBe(1);
+        var env = SignalRFraming.ParseEnvelope(frames[0]);
+        env.ShouldNotBeNull();
+        env.Target.ShouldBe(NodeHubMethods.ReportToolResult);
+        SignalRFraming.TryReadFirstArg(env, NodeProtocolJsonContext.Default.NodeToolResponse, out var fallback).ShouldBeTrue();
+        fallback!.CallKey.ShouldBe("call-big");
+        fallback.Ok.ShouldBeFalse();
+        fallback.ErrorCode.ShouldBe(NodeToolErrorCode.TooLarge);
+    }
+
+    private sealed class CapturingWebSocket : System.Net.WebSockets.WebSocket
+    {
+        public List<byte[]> SentFrames { get; } = [];
+        public override System.Net.WebSockets.WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override System.Net.WebSockets.WebSocketState State => System.Net.WebSockets.WebSocketState.Open;
+        public override string? SubProtocol => null;
+        public override void Abort() { }
+        public override Task CloseAsync(System.Net.WebSockets.WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override Task CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+        public override void Dispose() { }
+        public override Task<System.Net.WebSockets.WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public override Task SendAsync(ArraySegment<byte> buffer, System.Net.WebSockets.WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+        {
+            SentFrames.Add(buffer.ToArray());
+            return Task.CompletedTask;
+        }
+    }
 }

@@ -27,20 +27,20 @@ public sealed class NodeBridge(
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
         CancellationToken ct)
     {
-        // Layer 3 Wall-1 enforcement right before hub send: verify room, speaker, org, and device.
+        // Layer 3 Wall-1 enforcement right before hub send: verify room, speaker, org, subagent depth, and device in one batch.
         await using (var query = store.QuerySession())
         {
-            var deviceStore = new UserDeviceStore(query);
             var batch = query.CreateBatchQuery();
             var roomRead = batch.Load<Room>(request.Turn.Room.Value);
             var speakerRead = batch.Load<Person>(request.Turn.Speaker.Value);
             var orgRead = batch.Load<Organization>(request.Turn.Org.Value);
+            var deviceRead = UserDeviceStore.FindById(batch, request.DeviceId);
             await batch.Execute(ct).ConfigureAwait(false);
 
             var room = await roomRead.ConfigureAwait(false);
             var speaker = await speakerRead.ConfigureAwait(false);
             var org = await orgRead.ConfigureAwait(false);
-            var device = await deviceStore.FindOwnedAsync(request.Turn.Org.Value, request.Turn.Speaker.Value, request.DeviceId, ct).ConfigureAwait(false);
+            var device = UserDeviceStore.FilterOwned(await deviceRead.ConfigureAwait(false), request.Turn.Org.Value, request.Turn.Speaker.Value);
 
             if (org is not null && !org.AllowPersonalDevices)
             {
@@ -52,7 +52,14 @@ public sealed class NodeBridge(
                 return new NodeBridgeCallResult(false, "", "DeviceNotFound", "The paired device was not found or has been revoked.");
             }
 
-            if (!NodeAccess.IsEligibleTurn(request.Turn, room, speaker, org, device: device))
+            if (!NodeAccess.IsEligibleTurn(
+                    request.Turn,
+                    room,
+                    speaker,
+                    org,
+                    parentSubagentRunId: request.ParentSubagentRunId,
+                    delegationDepth: request.DelegationDepth,
+                    device: device))
             {
                 return new NodeBridgeCallResult(false, "", "NotEligibleTurn", NodeAccess.PrivateRoomOnlyRefusal);
             }

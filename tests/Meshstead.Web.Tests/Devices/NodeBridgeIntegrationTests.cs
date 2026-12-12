@@ -218,14 +218,30 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
             sharedNeed.ShouldNotBeNull();
             sharedNeed.Failure.ShouldNotBeNull();
 
-            // Wall-1: interactive subagent MUST be refused even in private room.
+            // Wall-1: interactive subagent MUST be refused even in private room (Layer 2 tool + Layer 3 bridge).
             callScope.DelegationDepth = 1;
             callScope.ParentSubagentRunId = Guid.NewGuid();
             var subagentNeed = await readTool.ApprovalNeededAsync(readCall, privateCtx, sp, cts.Token);
             subagentNeed.ShouldNotBeNull();
             subagentNeed.Failure.ShouldNotBeNull();
+
+            var bridge = sp.GetRequiredService<INodeBridge>();
+            var layer3Subagent = await bridge.InvokeAsync(
+                new NodeBridgeCallRequest(paired.DeviceId, privateCtx, "layer3-sub", DeviceReadFileTool.Name, readCall.ArgumentsJson, "jules", 30, callScope.ParentSubagentRunId, callScope.DelegationDepth),
+                null,
+                cts.Token);
+            layer3Subagent.Ok.ShouldBeFalse();
+            layer3Subagent.ErrorCode.ShouldBe("NotEligibleTurn");
+
             callScope.DelegationDepth = 0;
             callScope.ParentSubagentRunId = null;
+
+            // Wall-3: redacted-secret clobber guard on device_write_file / device_edit_file.
+            var writeTool = new DeviceWriteFileTool();
+            var maskedWrite = new ToolCall("c3", DeviceWriteFileTool.Name, $$"""{"path":"{{readmePath.Replace("\\", "\\\\")}}","content":"KEY=[removed: a key]"}""");
+            var maskedNeed = await writeTool.ApprovalNeededAsync(maskedWrite, privateCtx, sp, cts.Token);
+            maskedNeed.ShouldNotBeNull();
+            maskedNeed.Failure.ShouldBe(WriteFileTool.MaskedContent);
         }
 
         // Another user cannot rename or revoke member's device (404).

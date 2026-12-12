@@ -218,6 +218,9 @@ public sealed class NodeFileToolExecutor(
         if (await AuthorizeAsync(request, eval, $"Read file {eval.CanonicalPath ?? args.Path}", null, onStatus, ct).ConfigureAwait(false) is { } denied)
             return denied;
 
+        if (VerifyNotSwapped(args.Path, eval, NodeFileOp.Read, request.CallKey) is { } swapped)
+            return swapped;
+
         var canonical = eval.CanonicalPath!;
         if (Directory.Exists(canonical))
         {
@@ -327,6 +330,16 @@ public sealed class NodeFileToolExecutor(
                 ErrorMessage: "\"new_text\" is identical to \"old_text\"; nothing to change.");
         }
 
+        if (NodeSecretScrubber.ContainsRedactionMarker(args.OldText) || NodeSecretScrubber.ContainsRedactionMarker(args.NewText))
+        {
+            return new NodeToolResponse(
+                request.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.InvalidArgs,
+                ErrorMessage: NodeSecretScrubber.MaskedContent);
+        }
+
         if (Encoding.UTF8.GetByteCount(args.OldText) > NodeLimits.MaxFileWriteBytes
             || Encoding.UTF8.GetByteCount(args.NewText) > NodeLimits.MaxFileWriteBytes)
         {
@@ -342,6 +355,9 @@ public sealed class NodeFileToolExecutor(
         var detail = $"--- old_text\n{TruncatePreview(args.OldText)}\n+++ new_text\n{TruncatePreview(args.NewText)}";
         if (await AuthorizeAsync(request, eval, $"Edit file {eval.CanonicalPath ?? args.Path}", detail, onStatus, ct).ConfigureAwait(false) is { } denied)
             return denied;
+
+        if (VerifyNotSwapped(args.Path, eval, NodeFileOp.Write, request.CallKey) is { } swappedBeforeRead)
+            return swappedBeforeRead;
 
         var canonical = eval.CanonicalPath!;
         string existing;
@@ -389,17 +405,9 @@ public sealed class NodeFileToolExecutor(
             ? existing.Replace(args.OldText, args.NewText, StringComparison.Ordinal)
             : string.Concat(existing.AsSpan(0, firstIndex), args.NewText, existing.AsSpan(firstIndex + args.OldText.Length));
 
-        // Re-evaluate right before write to catch any mid-flight changes.
-        var reEval = policy.EvaluateFile(canonical, NodeFileOp.Write);
-        if (reEval.Decision == PolicyDecision.Deny)
-        {
-            return new NodeToolResponse(
-                request.CallKey,
-                Ok: false,
-                Content: "",
-                ErrorCode: NodeToolErrorCode.PathDenied,
-                ErrorMessage: reEval.Reason);
-        }
+        // Re-evaluate both raw path and canonical path right before write to catch intermediate symlink swaps.
+        if (VerifyNotSwapped(args.Path, eval, NodeFileOp.Write, request.CallKey) is { } swappedBeforeWrite)
+            return swappedBeforeWrite;
 
         var updatedBytes = Encoding.UTF8.GetBytes(updated);
         await using (var writeFs = SafeFileOpener.OpenWriteNoFollow(canonical, truncate: true))
@@ -431,6 +439,16 @@ public sealed class NodeFileToolExecutor(
                 ErrorMessage: "Provide \"path\" and \"content\".");
         }
 
+        if (NodeSecretScrubber.ContainsRedactionMarker(args.Content))
+        {
+            return new NodeToolResponse(
+                request.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.InvalidArgs,
+                ErrorMessage: NodeSecretScrubber.MaskedContent);
+        }
+
         var bytes = Encoding.UTF8.GetBytes(args.Content);
         if (bytes.Length > NodeLimits.MaxFileWriteBytes)
         {
@@ -446,6 +464,9 @@ public sealed class NodeFileToolExecutor(
         var detail = string.Create(CultureInfo.InvariantCulture, $"Write {bytes.Length} bytes:\n{TruncatePreview(args.Content)}");
         if (await AuthorizeAsync(request, eval, $"Write file {eval.CanonicalPath ?? args.Path}", detail, onStatus, ct).ConfigureAwait(false) is { } denied)
             return denied;
+
+        if (VerifyNotSwapped(args.Path, eval, NodeFileOp.Write, request.CallKey) is { } swappedBeforeCreate)
+            return swappedBeforeCreate;
 
         var canonical = eval.CanonicalPath!;
         var parentDir = Path.GetDirectoryName(canonical);
@@ -463,19 +484,11 @@ public sealed class NodeFileToolExecutor(
             Directory.CreateDirectory(parentDir);
         }
 
-        // Re-canonicalize & re-evaluate after directory creation to guard against TOCTOU.
-        var reEval = policy.EvaluateFile(canonical, NodeFileOp.Write);
-        if (reEval.Decision == PolicyDecision.Deny)
-        {
-            return new NodeToolResponse(
-                request.CallKey,
-                Ok: false,
-                Content: "",
-                ErrorCode: NodeToolErrorCode.PathDenied,
-                ErrorMessage: reEval.Reason);
-        }
+        // Re-verify raw path and canonical path after directory creation to guard against TOCTOU / symlink swaps.
+        if (VerifyNotSwapped(args.Path, eval, NodeFileOp.Write, request.CallKey) is { } swappedBeforeWrite)
+            return swappedBeforeWrite;
 
-        await using (var writeFs = SafeFileOpener.OpenWriteNoFollow(reEval.CanonicalPath!, truncate: true))
+        await using (var writeFs = SafeFileOpener.OpenWriteNoFollow(canonical, truncate: true))
         {
             await writeFs.WriteAsync(bytes, ct).ConfigureAwait(false);
             await writeFs.FlushAsync(ct).ConfigureAwait(false);
@@ -484,7 +497,7 @@ public sealed class NodeFileToolExecutor(
         return new NodeToolResponse(
             request.CallKey,
             Ok: true,
-            Content: string.Create(CultureInfo.InvariantCulture, $"Wrote {reEval.CanonicalPath} ({bytes.Length} bytes)."));
+            Content: string.Create(CultureInfo.InvariantCulture, $"Wrote {canonical} ({bytes.Length} bytes)."));
     }
 
     private async Task<NodeToolResponse?> AuthorizeAsync(
@@ -535,6 +548,42 @@ public sealed class NodeFileToolExecutor(
 
         if (onStatus is not null)
             await onStatus(new NodeToolStatusUpdate(request.CallKey, "running", summary)).ConfigureAwait(false);
+
+        return null;
+    }
+
+    private NodeToolResponse? VerifyNotSwapped(string rawPath, PolicyEvaluation authorizedEval, NodeFileOp op, string callKey)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var reEval = policy.EvaluateFile(rawPath, op);
+        if (reEval.Decision == PolicyDecision.Deny
+            || reEval.CanonicalPath is null
+            || authorizedEval.CanonicalPath is null
+            || !string.Equals(reEval.CanonicalPath, authorizedEval.CanonicalPath, comparison)
+            || (authorizedEval.Decision == PolicyDecision.Allow && reEval.Decision != PolicyDecision.Allow))
+        {
+            return new NodeToolResponse(
+                callKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.PathDenied,
+                ErrorMessage: "Target path changed or escaped local policy between authorization and file open (TOCTOU guard).");
+        }
+
+        // Also confirm the previously resolved canonical path still has no symlinked ancestor pointing elsewhere.
+        var reCanonical = NodePolicy.CanonicalizePath(authorizedEval.CanonicalPath);
+        if (!string.Equals(reCanonical, authorizedEval.CanonicalPath, comparison))
+        {
+            return new NodeToolResponse(
+                callKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.PathDenied,
+                ErrorMessage: "Target ancestor directory became a symlink after authorization (TOCTOU guard).");
+        }
 
         return null;
     }

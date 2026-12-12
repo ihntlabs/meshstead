@@ -288,12 +288,28 @@ public sealed class SignalRNodeClient
         }
     }
 
-    private async Task TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)
+    internal async Task TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)
     {
         if (ws.State != WebSocketState.Open) return;
+        byte[] encoded;
         try
         {
-            await SendRawAsync(ws, SignalRFraming.EncodeToolResult(response), ct).ConfigureAwait(false);
+            encoded = SignalRFraming.EncodeToolResult(response);
+        }
+        catch (InvalidOperationException)
+        {
+            var fallback = new NodeToolResponse(
+                response.CallKey,
+                Ok: false,
+                Content: "",
+                ErrorCode: NodeToolErrorCode.TooLarge,
+                ErrorMessage: $"Tool result exceeded the {NodeLimits.MaxHubFrameBytes} byte hub frame limit; read a smaller page with max_lines.");
+            encoded = SignalRFraming.EncodeToolResult(fallback);
+        }
+
+        try
+        {
+            await SendRawAsync(ws, encoded, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

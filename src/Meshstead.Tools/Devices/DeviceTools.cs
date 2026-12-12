@@ -68,6 +68,23 @@ internal static class DeviceToolRunner
                     var s = devEl.GetString()?.Trim();
                     if (!string.IsNullOrEmpty(s)) requestedDevice = s;
                 }
+
+                // Wall-3 redacted-secret clobber guard: refuse writing secret-redaction placeholders back to disk.
+                if (call.Tool == DeviceWriteFileTool.Name
+                    && doc.RootElement.TryGetProperty("content", out var contentEl)
+                    && contentEl.ValueKind == JsonValueKind.String
+                    && HoldsRedactionMarker(contentEl.GetString()))
+                {
+                    return (null, WriteFileTool.MaskedContent);
+                }
+                if (call.Tool == DeviceEditFileTool.Name)
+                {
+                    if ((doc.RootElement.TryGetProperty("old_text", out var oldEl) && oldEl.ValueKind == JsonValueKind.String && HoldsRedactionMarker(oldEl.GetString()))
+                        || (doc.RootElement.TryGetProperty("new_text", out var newEl) && newEl.ValueKind == JsonValueKind.String && HoldsRedactionMarker(newEl.GetString())))
+                    {
+                        return (null, WriteFileTool.MaskedContent);
+                    }
+                }
             }
             catch (JsonException)
             {
@@ -180,7 +197,9 @@ internal static class DeviceToolRunner
                 call.Tool,
                 resolved.ArgumentsJson,
                 ctx.Agent.Value,
-                (int)Math.Ceiling(budget.TotalSeconds));
+                (int)Math.Ceiling(budget.TotalSeconds),
+                callScope?.ParentSubagentRunId,
+                callScope?.DelegationDepth ?? 0);
 
             var result = await bridge.InvokeAsync(req, OnStatusAsync, ct).ConfigureAwait(false);
             if (!result.Ok)
@@ -193,6 +212,11 @@ internal static class DeviceToolRunner
             ResumeIfSuspended();
         }
     }
+
+    private static bool HoldsRedactionMarker(string? text) =>
+        !string.IsNullOrEmpty(text)
+        && (WriteFileTool.HoldsHidden(text)
+            || text.Contains("[output not checked]", StringComparison.Ordinal));
 }
 
 /// <summary><c>device_status</c>: reports OS, architecture, coarse policy posture, and allowed roots of a paired local device.</summary>

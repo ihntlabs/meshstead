@@ -10,6 +10,19 @@ namespace Meshstead.NodeProtocol;
 public static partial class NodeSecretScrubber
 {
     public const string Removed = "[removed: a key]";
+    public const string Unchecked = "[removed: could not be checked for keys]";
+    public const string OutputNotChecked = "[output not checked]";
+
+    public const string MaskedContent =
+        "This text holds [removed: a key] where a secret was hidden when the file was read; writing it would overwrite the real secret on disk with that marker. "
+        + "Use device_edit_file to change only the non-secret lines you mean to update, or provide the full non-redacted content.";
+
+    /// <summary>Returns true when <paramref name="text"/> contains a redaction placeholder that must never be written back to disk.</summary>
+    public static bool ContainsRedactionMarker(string? text) =>
+        !string.IsNullOrEmpty(text)
+        && (text.Contains(Removed, StringComparison.Ordinal)
+            || text.Contains(Unchecked, StringComparison.Ordinal)
+            || text.Contains(OutputNotChecked, StringComparison.Ordinal));
 
     public static string Scrub(string text, params string?[] knownSecrets)
     {

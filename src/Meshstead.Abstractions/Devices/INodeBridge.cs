@@ -39,7 +39,9 @@ public sealed record NodeBridgeCallRequest(
     string Tool,
     string ArgumentsJson,
     string? AgentName,
-    int TimeoutSeconds);
+    int TimeoutSeconds,
+    Guid? ParentSubagentRunId = null,
+    int DelegationDepth = 0);
 
 public sealed record NodeBridgeStatusUpdate(
     string CallKey,

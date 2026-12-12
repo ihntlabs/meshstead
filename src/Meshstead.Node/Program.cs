@@ -294,13 +294,22 @@ public static class Program
                     Console.Error.WriteLine("Usage: meshstead-node policy set-files <off|ask|allow-in-roots>");
                     return 2;
                 }
-                current.Files = args[1].ToLowerInvariant() switch
+                switch (args[1].ToLowerInvariant())
                 {
-                    "off" => NodeFilesPosture.Off,
-                    "ask" => NodeFilesPosture.Ask,
-                    "allow-in-roots" or "allowinroots" => NodeFilesPosture.AllowInRoots,
-                    _ => throw new ArgumentException($"Invalid files posture '{args[1]}'. Expected off, ask, or allow-in-roots."),
-                };
+                    case "off":
+                        current.Files = NodeFilesPosture.Off;
+                        break;
+                    case "ask":
+                        current.Files = NodeFilesPosture.Ask;
+                        break;
+                    case "allow-in-roots":
+                    case "allowinroots":
+                        current.Files = NodeFilesPosture.AllowInRoots;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid files posture '{args[1]}'. Expected off, ask, or allow-in-roots.");
+                        return 2;
+                }
                 storage.SavePolicyConfig(current);
                 Console.WriteLine($"Updated files policy to {current.Files}. Restart `meshstead-node run` to apply.");
                 return 0;

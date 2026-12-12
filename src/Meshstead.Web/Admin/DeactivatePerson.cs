@@ -4,6 +4,7 @@ using Meshstead.Auth;
 using Meshstead.Channels;
 using Meshstead.Devices;
 using Meshstead.Identity;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
@@ -34,7 +35,6 @@ public static class DeactivatePersonEndpoint
         Guid personId,
         [NotBody] Person caller,
         IQuerySession session,
-        UserDeviceStore devices,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -51,8 +51,8 @@ public static class DeactivatePersonEndpoint
         var sharedRoomsRead = batch.Query<Room>()
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.People.Contains(target.Id))
             .ToList();
+        var activeDevicesRead = UserDeviceStore.ListActiveForDeactivation(batch, caller.OrgId, target.Id);
         await batch.Execute(ct);
-        var activeDevices = await devices.ListActiveForDeactivationAsync(caller.OrgId, target.Id, ct);
 
         return (
             WolverineContinue.NoProblems,
@@ -61,7 +61,7 @@ public static class DeactivatePersonEndpoint
                 [.. await activePeopleRead],
                 [.. await activeKeysRead],
                 [.. await sharedRoomsRead],
-                activeDevices));
+                [.. await activeDevicesRead]));
     }
 
     public static ProblemDetails Validate(
@@ -113,13 +113,14 @@ public static class DeactivatePersonEndpoint
             key.RevokedAt = now;
             ops.Add(MartenOps.Store(key));
         }
+        var cascade = new OutgoingMessages();
         foreach (var device in ctx.ActiveDevices)
         {
             device.RevokedAt = now;
             ops.Add(MartenOps.Store(device));
+            cascade.Add(new UserDeviceRevoked(caller.OrgId, person.Id, device.Id));
         }
 
-        var cascade = new OutgoingMessages();
         var remainingActive = ctx.ActivePeople.Where(p => p.Id != person.Id).ToList();
         var roles = remainingActive.ToDictionary(p => new PersonId(p.Id), p => p.Role);
         var fallbackAdmin = RoomOwnership.FallbackAdmin(remainingActive);
