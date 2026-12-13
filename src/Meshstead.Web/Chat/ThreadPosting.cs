@@ -44,7 +44,8 @@ public static class ThreadPosting
         IOrgSnapshotSource? snapshots,
         TimeProvider clock,
         EngagementSettings engagement,
-        CancellationToken ct)
+        CancellationToken ct,
+        ReasoningEffort? reasoningEffort = null)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
@@ -86,7 +87,7 @@ public static class ThreadPosting
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var accessibleAgents = await AccessibleRoomAgentsAsync(session, room, caller, ct);
         var events = new List<object>();
-        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments, accessibleAgents);
+        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments, accessibleAgents, reasoningEffort);
         stream.AppendMany(events.ToArray());
         return new ThreadPostResult(ThreadPostStatus.Posted, messageId, cascade, queued);
     }
@@ -123,7 +124,8 @@ public static class ThreadPosting
         EngagementSettings engagement,
         Guid? messageId = null,
         List<MessageAttachment>? messageAttachments = null,
-        IReadOnlySet<string>? accessibleAgents = null)
+        IReadOnlySet<string>? accessibleAgents = null,
+        ReasoningEffort? reasoningEffort = null)
     {
         var resolvedMessageId = messageId ?? Guid.NewGuid();
         var posted = new MessagePosted(
@@ -150,7 +152,7 @@ public static class ThreadPosting
         foreach (var turn in decision.Turns)
         {
             target.Add(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
-            var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly);
+            var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly, ReasoningEffort: reasoningEffort);
             if (turn.Mode == TurnMode.Optional && engagement.Debounce > TimeSpan.Zero)
                 cascade.Add(run.DelayedFor(engagement.Debounce));
             else

@@ -38,9 +38,9 @@ import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
 
-import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
+import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
 
-const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const route = useRoute()
 const router = useRouter()
 const chat = useChat()
@@ -117,7 +117,7 @@ interface PendingSend {
 }
 const pendingSends: PendingSend[] = []
 
-function handleComposerSend(text: string, attachments?: ComposerAttachment[]) {
+function handleComposerSend(text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort) {
   pendingSends.push({
     key: activeDraftKey.value,
     roomId: chat.currentRoomId,
@@ -125,7 +125,8 @@ function handleComposerSend(text: string, attachments?: ComposerAttachment[]) {
     text,
     attachments: attachments ?? [],
   })
-  if (attachments?.length) emit('send', text, attachments)
+  if (reasoningEffort) emit('send', text, attachments?.length ? attachments : undefined, reasoningEffort)
+  else if (attachments?.length) emit('send', text, attachments)
   else emit('send', text)
 }
 
@@ -766,6 +767,7 @@ watch(
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
           :gifs-enabled="gifsEnabled"
+          :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length)"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @toggle-voice-call="voiceCall.toggle()"
           @send="handleComposerSend"

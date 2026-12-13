@@ -171,6 +171,23 @@ function turnOffAllTools() {
                 <FieldError v-if="commandSecondsInvalid">Between 30 and 600.</FieldError>
                 <FieldDescription v-else>Maximum runtime per command. Defaults to 180.</FieldDescription>
               </Field>
+              <Field class="sm:col-span-2" data-default-reasoning-effort>
+                <FieldLabel for="agent-reasoning-effort">Default reasoning effort</FieldLabel>
+                <Select v-model="form.defaultReasoningEffort">
+                  <SelectTrigger id="agent-reasoning-effort" class="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="Auto">Auto (model default)</SelectItem>
+                      <SelectItem value="Low">Low</SelectItem>
+                      <SelectItem value="Medium">Medium</SelectItem>
+                      <SelectItem value="High">High</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>Default thinking depth for reasoning-capable models. Can be overridden per message in chat.</FieldDescription>
+              </Field>
             </div>
             <FieldSet data-backups>
               <FieldLegend variant="label">Fallback models</FieldLegend>

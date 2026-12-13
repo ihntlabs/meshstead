@@ -79,6 +79,10 @@ public sealed class TurnRecord
     public List<SteeringNote> SteeringNotes { get; set; } = [];
     /// <summary>Agent-to-agent hop depth for this turn (0 for person/job/card triggers).</summary>
     public int AgentHop { get; set; }
+    /// <summary>Optional per-message reasoning effort override; null defers to the agent's default.</summary>
+    public ReasoningEffort? ReasoningEffort { get; set; }
+    /// <summary>True once a pre-completion verification nudge step has been injected for this turn (at most once per turn).</summary>
+    public bool VerificationNudged { get; set; }
 }
 
 /// <summary>A mid-turn steering note sent by a person (<see cref="TurnSteered"/>).</summary>
@@ -144,6 +148,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.InitiatedBy = s.InitiatedBy is null ? null : [.. s.InitiatedBy];
                 snapshot.LastActivityAt = s.At;
                 snapshot.AgentHop = s.AgentHop;
+                snapshot.ReasoningEffort = s.ReasoningEffort;
                 snapshot.Status = TurnStatus.Started;
                 break;
             case TurnStepDecided d:
@@ -154,6 +159,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.CallIds.AddRange(d.Calls.Select(c => c.CallId));
                 if (d.Calls.Count > 0) snapshot.CallsEndBy = Later(snapshot.CallsEndBy, d.CallsEndBy);
                 snapshot.ProviderCalls++;
+                if (d.VerificationNudge) snapshot.VerificationNudged = true;
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
                 break;

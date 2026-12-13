@@ -551,8 +551,9 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                 prepared.Add(new PreparedMessage(role, blocks));
         }
 
+        var effectiveModel = options?.ModelId is { Length: > 0 } m ? m : model;
         var tools = ExtractTools(options);
-        var thinkingBudget = ResolveThinkingBudget(options);
+        var thinkingBudget = ResolveThinkingBudget(options, effectiveModel);
         var maxTokens = ResolveMaxTokens(options, thinkingBudget);
 
         // Compute up to 4 cache_control breakpoints:
@@ -581,7 +582,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            writer.WriteString("model", options?.ModelId is { Length: > 0 } m ? m : model);
+            writer.WriteString("model", effectiveModel);
             writer.WriteNumber("max_tokens", maxTokens);
             writer.WriteBoolean("stream", stream);
 
@@ -875,8 +876,25 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
             ? tools.OfType<AIFunctionDeclaration>().ToList()
             : [];
 
-    private static int? ResolveThinkingBudget(ChatOptions? options)
+    internal static bool SupportsExtendedThinking(string? modelId)
     {
+        if (string.IsNullOrWhiteSpace(modelId)) return true;
+        var lower = modelId.Trim().ToLowerInvariant();
+        if (lower.StartsWith("claude-3-5-", StringComparison.Ordinal)
+            || lower.StartsWith("claude-3.5-", StringComparison.Ordinal)
+            || lower.StartsWith("claude-3-haiku", StringComparison.Ordinal)
+            || lower.StartsWith("claude-3-opus", StringComparison.Ordinal)
+            || lower.StartsWith("claude-3-sonnet", StringComparison.Ordinal)
+            || lower.StartsWith("claude-2", StringComparison.Ordinal))
+            return false;
+        return true;
+    }
+
+    private static int? ResolveThinkingBudget(ChatOptions? options, string? modelId)
+    {
+        if (!SupportsExtendedThinking(modelId))
+            return null;
+
         if (options?.AdditionalProperties is { } props)
         {
             if (props.TryGetValue("thinking_budget_tokens", out var rawBudget) && TryPositiveInt(rawBudget, out var explicitBudget))

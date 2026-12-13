@@ -4,7 +4,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { setThreadYolo } from '../api'
 import { useChat } from '../store'
-import type { ComposerAttachment } from '../types'
+import type { ComposerAttachment, ReasoningEffort } from '../types'
 
 export interface UseChatSlashCommandsOptions {
   roomId: Ref<string | null>
@@ -135,7 +135,7 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
     }
   }
 
-  async function send(text: string, attachments?: ComposerAttachment[]): Promise<boolean> {
+  async function send(text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort): Promise<boolean> {
     const trimmed = text.trim().toLowerCase()
     if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
       await handleYoloCommand(trimmed)
@@ -160,7 +160,7 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
     }
 
     try {
-      const id = await chat.send(text, attachments, { asNewThread: composingNew.value })
+      const id = await chat.send(text, attachments, { asNewThread: composingNew.value, reasoningEffort })
       if (composingNew.value || (chat.currentRoom?.kind === 'Private' && id !== threadId.value)) {
         await router.replace(`/rooms/${roomId.value}/threads/${id}`)
       }

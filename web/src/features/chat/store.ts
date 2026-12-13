@@ -31,6 +31,7 @@ import type {
   MessageEditedEvent,
   MessageReactionGroup,
   MessageReactionsChangedEvent,
+  ReasoningEffort,
   RoomChangedEvent,
   RoomDeletedEvent,
   RunningTurn,
@@ -1030,7 +1031,7 @@ export const useChat = defineStore('chat', () => {
     return next
   }
 
-  async function send(text: string, pendingAttachments?: ComposerAttachment[], options?: { asNewThread?: boolean }): Promise<string> {
+  async function send(text: string, pendingAttachments?: ComposerAttachment[], options?: { asNewThread?: boolean; reasoningEffort?: ReasoningEffort }): Promise<string> {
     sending.value = true
     try {
       const fallbackTitle = pendingAttachments?.[0]?.fileName || 'New conversation'
@@ -1067,7 +1068,12 @@ export const useChat = defineStore('chat', () => {
         }
       }
 
-      const { messageId } = await chatApi.postMessage(threadId, text, attachmentIds.length ? attachmentIds : undefined)
+      const { messageId } = await chatApi.postMessage(
+        threadId,
+        text,
+        attachmentIds.length ? attachmentIds : undefined,
+        options?.reasoningEffort,
+      )
       const me = useSession().me
       addMessage({
         messageId,

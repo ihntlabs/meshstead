@@ -1,3 +1,5 @@
+using Meshstead.Agents;
+
 namespace Meshstead.Rooms;
 
 /// <summary>Who wrote a message. Stored as a number: new members go at the end. <see cref="Job"/>: a job's message (<see cref="JobPost"/>). <see cref="Process"/>: a background process completion notice (<see cref="ProcessPost"/>). <see cref="Subagent"/>: a delegated subagent completion notice (<see cref="SubagentPost"/>).</summary>
@@ -120,7 +122,7 @@ public interface ITurnEvent
 /// which was a person's message.
 /// </summary>
 public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false,
-    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null, int AgentHop = 0) : ITurnEvent;
+    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null, int AgentHop = 0, ReasoningEffort? ReasoningEffort = null) : ITurnEvent;
 
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything
@@ -130,7 +132,7 @@ public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid T
 /// written before resumes waited in line has no such field, and reads as a start.
 /// </summary>
 public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At,
-    bool Resume = false, bool WaitForAgentIdle = false) : ITurnEvent;
+    bool Resume = false, bool WaitForAgentIdle = false, ReasoningEffort? ReasoningEffort = null) : ITurnEvent;
 
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;

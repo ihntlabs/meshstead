@@ -10,6 +10,16 @@ public enum AgentMemoryScope
     Shared = 1,
 }
 
+/// <summary>
+/// Requested thinking / reasoning depth for a model call. Null means <c>Auto</c> (defer to the provider/model default).
+/// </summary>
+public enum ReasoningEffort
+{
+    Low = 1,
+    Medium = 2,
+    High = 3,
+}
+
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
 public sealed class AgentDefinition
 {
@@ -79,6 +89,12 @@ public sealed class AgentDefinition
 
     /// <summary>When <see cref="MemoryScope"/> is <see cref="AgentMemoryScope.Shared"/>, keeps private 1:1 chats from writing into the agent's shared memory.</summary>
     public bool ExcludePrivateChatsFromSharedMemory { get; set; }
+
+    /// <summary>
+    /// Default reasoning / thinking effort for this agent, or null for Auto (provider/model default).
+    /// Agents stored before this field existed load with null.
+    /// </summary>
+    public ReasoningEffort? DefaultReasoningEffort { get; set; }
 
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]

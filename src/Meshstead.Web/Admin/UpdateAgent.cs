@@ -27,7 +27,8 @@ namespace Meshstead.Web.Admin;
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
     List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
-    AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null);
+    AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
+    ReasoningEffort? DefaultReasoningEffort = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -97,6 +98,9 @@ public static class UpdateAgentEndpoint
             ?? (cmd.MemoryScope is { } ms && !Enum.IsDefined(ms)
                 ? Refusals.BadRequest("MemoryScope must be Conversation or Shared.")
                 : null)
+            ?? (cmd.DefaultReasoningEffort is { } effort && !Enum.IsDefined(effort)
+                ? Refusals.BadRequest("DefaultReasoningEffort must be Low, Medium, or High.")
+                : null)
             ?? (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, agent.OrgId, groupIds, ct) is { } groupProblem
                 ? Refusals.BadRequest(groupProblem)
                 : null)
@@ -157,6 +161,7 @@ public static class UpdateAgentEndpoint
         if (cmd.Learns is { } learns) agent.MemoryLearningOff = !learns;
         if (cmd.MemoryScope is { } memoryScope) agent.MemoryScope = memoryScope;
         if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
+        agent.DefaultReasoningEffort = cmd.DefaultReasoningEffort;
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;

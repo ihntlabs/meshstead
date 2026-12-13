@@ -33,7 +33,7 @@ const WorkspacePreviewPanel = defineAsyncComponent(() => import('../components/W
 import { useChatPanels } from '../composables/useChatPanels'
 import { useChatSlashCommands } from '../composables/useChatSlashCommands'
 import { useChat } from '../store'
-import type { ComposerAttachment } from '../types'
+import type { ComposerAttachment, ReasoningEffort } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -121,8 +121,8 @@ function handleMention(token: string) {
   conversationEl.value?.insertMention(token)
 }
 
-async function handleSend(text: string, attachments?: ComposerAttachment[]) {
-  const ok = await send(text, attachments)
+async function handleSend(text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort) {
+  const ok = await send(text, attachments, reasoningEffort)
   conversationEl.value?.settleSend(ok, text, attachments)
 }
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */

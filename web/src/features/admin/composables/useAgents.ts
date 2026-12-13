@@ -5,7 +5,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
-import type { AgentSummary } from '@/features/chat/types'
+import type { AgentSummary, ReasoningEffortChoice } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import {
@@ -48,6 +48,7 @@ export function blankAgentDraft() {
     learns: true,
     memoryScope: 'Conversation' as 'Conversation' | 'Shared',
     excludePrivateChatsFromSharedMemory: false,
+    defaultReasoningEffort: 'Auto' as ReasoningEffortChoice,
   }
 }
 
@@ -88,6 +89,7 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.learns === b.learns
     && a.memoryScope === b.memoryScope
     && a.excludePrivateChatsFromSharedMemory === b.excludePrivateChatsFromSharedMemory
+    && a.defaultReasoningEffort === b.defaultReasoningEffort
     && stringArraysEqual(a.tools, b.tools)
     && stringArraysEqual(a.groupIds, b.groupIds)
     && stringArraysEqual(a.knowledgeCollectionIds, b.knowledgeCollectionIds)
@@ -174,7 +176,7 @@ export function useAgents() {
   })
 
   function pristine() {
-    const { tools: t, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, ...text } = form.value
+    const { tools: t, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, defaultReasoningEffort, ...text } = form.value
     return (
       t.length === 0
       && fallbacks.length === 0
@@ -185,6 +187,7 @@ export function useAgents() {
       && learns
       && memoryScope === 'Conversation'
       && !excludePrivateChatsFromSharedMemory
+      && defaultReasoningEffort === 'Auto'
       && Object.values(text).every((v) => v === '')
     )
   }
@@ -251,6 +254,7 @@ export function useAgents() {
       learns: agent.learns !== false,
       memoryScope: agent.memoryScope ?? 'Conversation',
       excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
+      defaultReasoningEffort: agent.defaultReasoningEffort ?? 'Auto',
     })
   }
 
@@ -357,6 +361,7 @@ export function useAgents() {
       commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds),
       memoryScope: rest.memoryScope,
       excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false,
+      defaultReasoningEffort: rest.defaultReasoningEffort === 'Auto' ? null : rest.defaultReasoningEffort,
     }
     if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
     if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview

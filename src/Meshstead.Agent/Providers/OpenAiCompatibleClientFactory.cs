@@ -304,7 +304,8 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
                 new ReasoningReplayChatClient(
                     new MultimodalContentChatClient(
                         new OpenAI.Chat.ChatClient(agent.Model, credential, options).AsIChatClient(),
-                        supportsAudio: true)),
+                        supportsAudio: true),
+                    agent.Model),
                 p.ApiKey);
         }
         catch (Exception e) when (e is not ProviderException)
