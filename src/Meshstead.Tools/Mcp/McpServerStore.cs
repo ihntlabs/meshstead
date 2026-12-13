@@ -182,6 +182,9 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             Tools = [.. tools],
             Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
+            ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
+                ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)
+                : [],
             LastSyncedAt = now,
             LastSyncError = null,
             UpdatedAt = now,
@@ -253,6 +256,9 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             Tools = [.. tools],
             Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
+            ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
+                ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)
+                : [],
             LastSyncedAt = existing?.LastSyncedAt,
             LastSyncError = null,
             UpdatedAt = now,
@@ -311,6 +317,9 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             Tools = [.. tools],
             Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
+            ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
+                ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)
+                : [],
             LastSyncedAt = now,
             LastSyncError = null,
             UpdatedAt = now,

@@ -40,7 +40,14 @@ public sealed class SshKeyGenerateTool : ITool
             ? $"Rotate (replace) existing SSH key secret \"{asked.Name}\"{userText} with a fresh Ed25519 keypair in Settings → Secrets. The old key will be overwritten."
             : $"Generate a new Ed25519 SSH key secret \"{asked.Name}\"{userText} in Settings → Secrets. The private key stays sealed on the server; only the public key will be returned in chat.";
 
-        return new ApprovalNeed(reason, Scope.Person(ctx.Speaker));
+        if (exists || asked.Rotate)
+            return new ApprovalNeed(reason, Scope.Person(ctx.Speaker));
+
+        return new ApprovalNeed(reason, Scope.Person(ctx.Speaker))
+        {
+            TurnKey = "ssh-keygen:create",
+            TurnLabel = "Generate new sealed SSH keypairs in this reply",
+        };
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)

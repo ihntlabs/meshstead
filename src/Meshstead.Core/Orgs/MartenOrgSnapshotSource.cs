@@ -68,6 +68,7 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             activePeople.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone),
             activeRooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet(),
             groupMembers,
-            groupManagers);
+            groupManagers,
+            activeRooms.Where(r => r.Kind == RoomKind.Shared && !r.AllowMemberYolo).Select(r => new RoomId(r.Id)).ToHashSet());
     }
 }

@@ -105,8 +105,9 @@ const record = useMutation({
 const myYolo = computed(() =>
   (props.thread.yolo ?? []).some((y) => y.personId === session.me?.personId && Date.parse(y.until) > chat.now),
 )
+const roomAllowsYolo = computed(() => !(chat.currentRoom?.kind === 'Shared' && chat.currentRoom.allowMemberYolo === false))
 const yolo = useMutation({
-  mutationFn: (enabled: boolean) => setThreadYolo(props.thread.id, enabled),
+  mutationFn: (input: { enabled: boolean; durationMinutes?: number }) => setThreadYolo(props.thread.id, input.enabled, input.durationMinutes),
   onSuccess: (res) => {
     if (session.me?.personId) chat.setThreadYoloState(props.thread.id, session.me.personId, res.active, res.until)
     confirmingYolo.value = false
@@ -152,9 +153,9 @@ const mute = useMutation({
         @select="record.mutate(!thread.offRecord)"
       >{{ thread.offRecord ? 'Resume memory' : 'Off the record' }}</DropdownMenuItem>
       <DropdownMenuItem
-        v-if="!chat.currentRoom?.archivedAt"
+        v-if="!chat.currentRoom?.archivedAt && (myYolo || roomAllowsYolo)"
         :disabled="yolo.isPending.value"
-        @select="myYolo ? yolo.mutate(false) : (confirmingYolo = true)"
+        @select="myYolo ? yolo.mutate({ enabled: false }) : (confirmingYolo = true)"
       >{{ myYolo ? 'Disable auto-approve' : 'Enable auto-approve' }}</DropdownMenuItem>
       <DropdownMenuSub>
         <DropdownMenuSubTrigger :disabled="mute.isPending.value">Notifications ({{ notificationLabel }})</DropdownMenuSubTrigger>
@@ -189,7 +190,8 @@ const mute = useMutation({
   <YoloConfirmDialog
     :open="confirmingYolo"
     :busy="yolo.isPending.value"
-    @confirm="yolo.mutate(true)"
+    :shared="chat.currentRoom?.kind === 'Shared'"
+    @confirm="(mins) => yolo.mutate({ enabled: true, durationMinutes: mins })"
     @cancel="confirmingYolo = false"
   />
   <Dialog v-if="renaming" :open="true" @update:open="(open) => { if (!open) renaming = false }">

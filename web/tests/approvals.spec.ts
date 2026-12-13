@@ -295,7 +295,7 @@ describe('approvals', () => {
     chat.currentThreadId = 't1'
     chat.onApprovalRequested({ ...a, threadId: 't1' })
 
-    await expect(chat.approve(a)).resolves.toBeUndefined()
+    await expect(chat.approve(a)).resolves.toBe(false)
 
     expect(calls).toContain('GET /api/threads/t1/approvals')
     expect(chat.timeline.filter((i) => i.kind === 'approval')).toHaveLength(0)

@@ -220,7 +220,7 @@ watch(
   },
 )
 
-const { confirmingYolo, yoloBusy, applyComposerYolo, send } = useChatSlashCommands({
+const { confirmingYolo, pendingYoloMinutes, yoloBusy, applyComposerYolo, send } = useChatSlashCommands({
   roomId,
   threadId,
   activeThreadId,
@@ -496,7 +496,9 @@ const subtitle = computed(() => {
     <YoloConfirmDialog
       :open="confirmingYolo"
       :busy="yoloBusy"
-      @confirm="applyComposerYolo(true, 'Yolo mode on for 8 hours.')"
+      :shared="isSharedRoom"
+      :initial-duration-minutes="pendingYoloMinutes"
+      @confirm="(mins) => applyComposerYolo(true, `Auto-approve on for ${mins === 60 ? '1 hour' : '8 hours'}.`, mins)"
       @cancel="confirmingYolo = false"
     />
   </AppShell>

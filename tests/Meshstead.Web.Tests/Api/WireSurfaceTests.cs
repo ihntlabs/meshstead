@@ -53,7 +53,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>The routes a refusal is pinned for. Each name is the verb and the last part of the path.</summary>
     public enum Route
     {
-        PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PostArchive, PostRestore, DeleteRoom,
+        PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PutAllowMemberYolo, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
     }
@@ -61,7 +61,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
 
     private static readonly Route[] Managed =
-        [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PutOpenToOrg, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
+        [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PutOpenToOrg, Route.PutAllowMemberYolo, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
         [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PostRetryTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
@@ -100,6 +100,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PutOwner: s.Put.Json(new { personId = org.Outsider }).ToUrl($"/api/rooms/{room}/owner"); break;
             case Route.PutPeople: s.Put.Json(new[] { Guid.NewGuid() }).ToUrl($"/api/rooms/{room}/people"); break;
             case Route.PutOpenToOrg: s.Put.Json(new { openToOrg = true }).ToUrl($"/api/rooms/{room}/open-to-org"); break;
+            case Route.PutAllowMemberYolo: s.Put.Json(new { }).ToUrl($"/api/rooms/{room}/allow-member-yolo"); break;
             case Route.PostArchive: s.Post.Url($"/api/rooms/{room}/archive"); break;
             case Route.PostRestore: s.Post.Url($"/api/rooms/{room}/restore"); break;
             case Route.DeleteRoom: s.Delete.Url($"/api/rooms/{room}"); break;

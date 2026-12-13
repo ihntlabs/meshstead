@@ -4,9 +4,11 @@ using JasperFx;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Devices;
+using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
+using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Subagents;
 using Meshstead.Tools.Mcp;
@@ -141,11 +143,17 @@ public sealed class SubagentToolRunner(
             {
                 return new SubagentToolExecutionResult(ToolOutcome.Failed, failure, roomScope, false);
             }
-            return new SubagentToolExecutionResult(
-                ToolOutcome.Denied,
-                $"Action requires human approval ({need.Reason}) and cannot be approved inside an unattended subagent.",
-                roomScope,
-                false);
+            var approvedKey = await TryCoverApprovalAsync(scrubbedCall, request, need, services, ct);
+            if (approvedKey is null)
+            {
+                return new SubagentToolExecutionResult(
+                    ToolOutcome.Denied,
+                    $"Action requires human approval ({need.Reason}) and cannot be approved inside an unattended subagent.",
+                    roomScope,
+                    false);
+            }
+            callScope.Approved = true;
+            callScope.ApprovedKey = approvedKey;
         }
 
         var budget = await ResolveBudgetAsync(def, request.Context.Agent.Value, ct);
@@ -164,6 +172,174 @@ public sealed class SubagentToolRunner(
         if (claimed)
             await FinishAsync(runId, def.Name, request, execResult);
         return execResult;
+    }
+
+    private async Task<string?> TryCoverApprovalAsync(
+        ToolCall scrubbedCall,
+        SubagentToolRequest request,
+        ApprovalNeed need,
+        IServiceProvider services,
+        CancellationToken ct)
+    {
+        if (scrubbedCall.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+            return null;
+        if (need.StandingKey is null && need.TurnKey is null)
+            return null;
+
+        var ctx = request.Context;
+        var now = clock.GetUtcNow();
+        var pending = new PendingApproval
+        {
+            TurnId = request.SubagentRunId,
+            Step = request.Step,
+            CallId = scrubbedCall.CallId,
+            Agent = ctx.Agent.Value,
+            Tool = scrubbedCall.Tool,
+            ArgumentsJson = scrubbedCall.ArgumentsJson,
+            Owner = ctx.Speaker.Value,
+            Target = need.Target.ToString(),
+            Audience = [.. ctx.Audience.Select(p => p.Value).Order()],
+            Reason = need.Reason,
+            RequestedAt = now,
+            ExpiresAt = now.AddMinutes(5),
+            TurnKey = need.TurnKey,
+            StandingKey = need.StandingKey,
+            StandingLabel = need.StandingLabel,
+            TurnLabel = need.TurnLabel,
+        };
+
+        var orgSnapshot = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+
+        await using var q = store.QuerySession();
+        var batch = q.CreateBatchQuery();
+        var threadRead = batch.Load<ConversationThread>(ctx.Thread.Value);
+        var roomRead = batch.Load<Room>(ctx.Room.Value);
+        var runRead = batch.Load<SubagentRun>(request.SubagentRunId);
+        var jobId = Initiators.JobOf(ctx.InitiatedBy);
+        var jobRead = jobId is { } jid ? JobStore.AddLoad(batch, jid) : null;
+
+        IReadOnlyList<string> standingParts = [];
+        List<Guid>? standingIds = null;
+        Task<IReadOnlyList<StandingApprovalRule>>? standingManyRead = null;
+        Task<StandingApprovalRule?>? standingSingleRead = null;
+        if (need.StandingKey is { } sk)
+        {
+            standingParts = ApprovalKeys.Parts(sk);
+            var exactId = StandingApprovals.IdFor(ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, sk);
+            if (standingParts.Count >= 2)
+            {
+                standingIds = [exactId, .. standingParts.Select(p => StandingApprovals.IdFor(ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, p))];
+                standingManyRead = batch.LoadMany<StandingApprovalRule>().ById(standingIds);
+            }
+            else
+            {
+                standingSingleRead = batch.Load<StandingApprovalRule>(exactId);
+            }
+        }
+
+        await batch.Execute(ct);
+
+        var thread = await threadRead;
+        var room = await roomRead;
+        var run = await runRead;
+        var job = jobRead is not null ? await jobRead : null;
+
+        if (room is null or { Archived: true } or { Gone: true } || !room.People.Contains(ctx.Speaker.Value))
+            return null;
+        if (thread is null or { Closed: true })
+            return null;
+        if (run is null)
+            return null;
+
+        var rootRun = await ResolveRootRunAsync(q, run, ct);
+        if (rootRun is null || rootRun.ParentTurnId == Guid.Empty)
+            return null;
+
+        var parentTurn = await q.LoadAsync<TurnRecord>(rootRun.ParentTurnId, ct);
+        if (parentTurn is null || parentTurn.Mode == TurnMode.Optional)
+            return null;
+
+        if (need.StandingKey is { } standingKey
+            && ApprovalAuthority.MayAlwaysAllow(ctx.Speaker, pending, ctx.Room, orgSnapshot)
+            && await IsCoveredByStandingRulesAsync(
+                ctx.Org.Value, ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, standingKey,
+                standingParts, standingIds, standingSingleRead, standingManyRead))
+        {
+            return standingKey;
+        }
+
+        if (need.TurnKey is { } turnKey
+            && ApprovalAuthority.MayYolo(ctx.Speaker, pending, ctx.Room, orgSnapshot))
+        {
+            bool yoloActive;
+            if (Initiators.ByJob(ctx.InitiatedBy))
+            {
+                yoloActive = job is { Yolo: true, State: JobState.On, MayEnableYolo: true }
+                    && job.OrgId == ctx.Org.Value
+                    && job.Owner == ctx.Speaker.Value;
+            }
+            else if (Initiators.BySpeaker(ctx.InitiatedBy, ctx.Speaker))
+            {
+                yoloActive = thread.IsYoloActive(ctx.Speaker.Value, now);
+            }
+            else
+            {
+                yoloActive = false;
+            }
+
+            if (yoloActive)
+                return turnKey;
+        }
+
+        return null;
+    }
+
+    private static async Task<SubagentRun?> ResolveRootRunAsync(IQuerySession q, SubagentRun run, CancellationToken ct)
+    {
+        var current = run;
+        var hops = 0;
+        while (current.ParentSubagentRunId is { } parentSubId && hops < 10)
+        {
+            var parent = await q.LoadAsync<SubagentRun>(parentSubId, ct);
+            if (parent is null)
+                return null;
+            current = parent;
+            hops++;
+        }
+        return current.ParentSubagentRunId is null ? current : null;
+    }
+
+    private static async Task<bool> IsCoveredByStandingRulesAsync(
+        Guid orgId,
+        Guid owner,
+        string tool,
+        string target,
+        string key,
+        IReadOnlyList<string> parts,
+        List<Guid>? ids,
+        Task<StandingApprovalRule?>? singleRead,
+        Task<IReadOnlyList<StandingApprovalRule>>? manyRead)
+    {
+        if (singleRead is not null)
+        {
+            var exact = await singleRead;
+            return exact is not null && exact.OrgId == orgId && exact.Covers(owner, tool, target, key);
+        }
+
+        if (manyRead is null || ids is null || parts.Count < 2)
+            return false;
+
+        var loaded = await manyRead;
+        var byId = loaded.ToDictionary(r => r.Id);
+        if (byId.TryGetValue(ids[0], out var exactRule) && exactRule.OrgId == orgId && exactRule.Covers(owner, tool, target, key))
+            return true;
+
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (!byId.TryGetValue(ids[i + 1], out var rule) || rule.OrgId != orgId || !rule.Covers(owner, tool, target, parts[i]))
+                return false;
+        }
+        return true;
     }
 
     private async Task<SubagentToolExecutionResult> InvokeAndFormatAsync(

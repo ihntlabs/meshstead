@@ -56,6 +56,12 @@ public sealed class Room
     /// </summary>
     public bool OpenToGroup { get; set; }
 
+    /// <summary>
+    /// When true on a shared room (the default), room members may use thread auto-approve (YOLO) on their own
+    /// <c>@mention</c> turns in this room. Set false to lock down a sensitive shared room so every approval card asks.
+    /// </summary>
+    public bool AllowMemberYolo { get; set; } = true;
+
     public bool Archived => ArchivedAt is not null;
     public bool Gone => DeletingAt is not null;
 

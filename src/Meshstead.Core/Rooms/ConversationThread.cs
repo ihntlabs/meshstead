@@ -63,8 +63,21 @@ public sealed class ConversationThread
     /// <summary>Id of the most recent message posted in this thread; null before any message.</summary>
     public Guid? LastMessageId { get; set; }
 
-    /// <summary>How long chat yolo mode lasts from turn-on.</summary>
+    /// <summary>Default duration for chat yolo mode (8 hours).</summary>
     public static readonly TimeSpan YoloDuration = TimeSpan.FromHours(8);
+
+    /// <summary>Minimum allowed chat yolo duration in minutes (15 minutes).</summary>
+    public const int MinYoloDurationMinutes = 15;
+
+    /// <summary>Maximum allowed chat yolo duration in minutes (24 hours).</summary>
+    public const int MaxYoloDurationMinutes = 1440;
+
+    /// <summary>Default chat yolo duration in minutes (8 hours).</summary>
+    public const int DefaultYoloDurationMinutes = 480;
+
+    /// <summary>Clamps an optional duration in minutes to <see cref="MinYoloDurationMinutes"/>..<see cref="MaxYoloDurationMinutes"/>.</summary>
+    public static TimeSpan ClampYoloDuration(int? durationMinutes) =>
+        TimeSpan.FromMinutes(Math.Clamp(durationMinutes ?? DefaultYoloDurationMinutes, MinYoloDurationMinutes, MaxYoloDurationMinutes));
 
     /// <summary>When each person's chat yolo mode expires in this thread (<see cref="YoloTurnedOn"/> / <see cref="YoloTurnedOff"/>).</summary>
     public Dictionary<Guid, DateTimeOffset> YoloUntil { get; set; } = [];

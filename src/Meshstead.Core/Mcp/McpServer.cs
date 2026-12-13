@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -79,6 +80,8 @@ public sealed class McpServer
     public List<McpToolSpec> Tools { get; set; } = [];
     public McpTrustLevel Trust { get; set; } = McpTrustLevel.Trusted;
     public List<string> DisabledTools { get; set; } = [];
+    /// <summary>Optional admin-configured per-tool <see cref="ToolEffect"/> overrides keyed by <see cref="McpToolSpec.RemoteName"/> (honored on <see cref="McpTrustLevel.Trusted"/> servers only).</summary>
+    public Dictionary<string, ToolEffect> ToolEffectOverrides { get; set; } = [];
     public DateTimeOffset? LastSyncedAt { get; set; }
     public string? LastSyncError { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -450,12 +453,85 @@ public static partial class McpRules
 
     public static string GroupName(string serverName) => $"MCP: {serverName}";
 
+    private static readonly FrozenSet<string> DestructiveToolVerbs =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "delete", "remove", "drop", "destroy", "purge", "wipe", "revoke", "clear", "reset",
+        }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when <paramref name="remoteName"/> contains a destructive verb token (split on punctuation/whitespace or camelCase boundaries).
+    /// Used on <see cref="McpTrustLevel.Trusted"/> servers so routine writes carrying the MCP spec's default
+    /// <c>destructiveHint: true</c> do not become unkeyed <see cref="ToolEffect.Destructive"/> cards unless they look destructive or
+    /// carry an explicit admin override.
+    /// </summary>
+    public static bool HasDestructiveVerb(string remoteName)
+    {
+        if (string.IsNullOrWhiteSpace(remoteName)) return false;
+
+        var start = -1;
+        for (var i = 0; i <= remoteName.Length; i++)
+        {
+            var endOfString = i == remoteName.Length;
+            var ch = endOfString ? '\0' : remoteName[i];
+            var isAlnum = !endOfString && char.IsAsciiLetterOrDigit(ch);
+
+            if (!isAlnum)
+            {
+                if (start >= 0 && DestructiveToolVerbs.Contains(remoteName[start..i]))
+                    return true;
+                start = -1;
+                continue;
+            }
+
+            if (start < 0)
+            {
+                start = i;
+                continue;
+            }
+
+            var prev = remoteName[i - 1];
+            var camelSplit = (char.IsAsciiLetterLower(prev) && char.IsAsciiLetterUpper(ch))
+                || (char.IsAsciiDigit(prev) && char.IsAsciiLetter(ch))
+                || (char.IsAsciiLetter(prev) && char.IsAsciiDigit(ch))
+                || (char.IsAsciiLetterUpper(prev) && char.IsAsciiLetterUpper(ch)
+                    && i + 1 < remoteName.Length && char.IsAsciiLetterLower(remoteName[i + 1]));
+
+            if (camelSplit)
+            {
+                if (DestructiveToolVerbs.Contains(remoteName[start..i]))
+                    return true;
+                start = i;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Effective <see cref="ToolEffect"/> for <paramref name="spec"/> on <paramref name="server"/>:
+    /// <see cref="McpTrustLevel.Untrusted"/> servers are always <see cref="ToolEffect.Destructive"/>;
+    /// <see cref="McpTrustLevel.Trusted"/> servers honor <see cref="McpServer.ToolEffectOverrides"/> first,
+    /// then downgrade spec-default <c>destructiveHint: true</c> tools without a destructive verb to <see cref="ToolEffect.Write"/>.
+    /// </summary>
+    public static ToolEffect EffectiveToolEffect(McpServer server, McpToolSpec spec)
+    {
+        if (server.Trust == McpTrustLevel.Untrusted)
+            return ToolEffect.Destructive;
+        if (server.ToolEffectOverrides is { Count: > 0 } overrides
+            && overrides.TryGetValue(spec.RemoteName, out var overridden))
+            return overridden;
+        if (spec.Effect == ToolEffect.Destructive && spec.DestructiveHint && !HasDestructiveVerb(spec.RemoteName))
+            return ToolEffect.Write;
+        return spec.Effect;
+    }
+
     public static ToolDefinition ToToolDefinition(McpServer server, McpToolSpec spec) =>
         new(
             spec.ToolName,
             spec.Description,
             spec.ParametersSchema,
-            server.Trust == McpTrustLevel.Untrusted ? ToolEffect.Destructive : spec.Effect,
+            EffectiveToolEffect(server, spec),
             TimeSpan.FromSeconds(60),
             GroupName(server.Name));
 }

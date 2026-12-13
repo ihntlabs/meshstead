@@ -30,8 +30,11 @@ export const setRoomMute = (roomId: string, body: { level: NotificationLevel; du
   api(`/api/rooms/${encodeURIComponent(roomId)}/mute`, { method: 'PUT', body })
 export const setRecording = (threadId: string, offRecord: boolean) =>
   api(`/api/threads/${threadId}/record`, { method: 'POST', body: { offRecord } })
-export const setThreadYolo = (threadId: string, yolo: boolean) =>
-  api<{ active: boolean; until: string | null }>(`/api/threads/${threadId}/yolo`, { method: 'PUT', body: { yolo } })
+export const setThreadYolo = (threadId: string, yolo: boolean, durationMinutes?: number) =>
+  api<{ active: boolean; until: string | null }>(`/api/threads/${threadId}/yolo`, {
+    method: 'PUT',
+    body: durationMinutes != null ? { yolo, durationMinutes } : { yolo },
+  })
 export const stopTurn = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/turns/${turnId}/stop`, { method: 'POST' })
 export const retryTurn = (threadId: string, turnId: string) =>
@@ -154,6 +157,8 @@ export const setRoomPeople = (roomId: string, people: string[]) =>
   api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
 export const setRoomOpenToOrg = (roomId: string, openToOrg: boolean) =>
   api(`/api/rooms/${roomId}/open-to-org`, { method: 'PUT', body: { openToOrg } })
+export const setRoomAllowMemberYolo = (roomId: string, allowMemberYolo: boolean) =>
+  api(`/api/rooms/${roomId}/allow-member-yolo`, { method: 'PUT', body: { allowMemberYolo } })
 export const setRoomAgents = (roomId: string, agents: string[]) =>
   api(`/api/rooms/${roomId}/agents`, { method: 'PUT', body: agents })
 export const transferRoom = (roomId: string, personId: string) =>

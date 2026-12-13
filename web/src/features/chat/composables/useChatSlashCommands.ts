@@ -30,9 +30,10 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
   const session = useSession()
 
   const confirmingYolo = ref(false)
+  const pendingYoloMinutes = ref(480)
   const yoloBusy = ref(false)
 
-  async function applyComposerYolo(enabled: boolean, message: string) {
+  async function applyComposerYolo(enabled: boolean, message: string, durationMinutes?: number) {
     const pid = session.me?.personId
     if (!pid) return
     yoloBusy.value = true
@@ -48,7 +49,7 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
           await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
         }
       }
-      const res = await setThreadYolo(tid, enabled)
+      const res = await setThreadYolo(tid, enabled, enabled ? durationMinutes : undefined)
       chat.setThreadYoloState(tid, pid, res.active, res.until)
       confirmingYolo.value = false
       toast.success(message)
@@ -72,10 +73,17 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
       await applyComposerYolo(false, 'Auto-approve disabled.')
       return
     }
-    if (chat.myThreadYolo) {
-      await applyComposerYolo(true, 'Auto-approve extended for 8 hours.')
+    if (chat.currentRoom?.kind === 'Shared' && chat.currentRoom.allowMemberYolo === false) {
+      toast.error('Auto-approve is disabled in this shared room.')
       return
     }
+    const requestedMinutes = trimmed === '/yolo 1h' ? 60 : 480
+    if (chat.myThreadYolo) {
+      const label = requestedMinutes === 60 ? '1 hour' : '8 hours'
+      await applyComposerYolo(true, `Auto-approve extended for ${label}.`, requestedMinutes)
+      return
+    }
+    pendingYoloMinutes.value = requestedMinutes
     confirmingYolo.value = true
   }
 
@@ -137,7 +145,7 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
 
   async function send(text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort): Promise<boolean> {
     const trimmed = text.trim().toLowerCase()
-    if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
+    if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo 1h' || trimmed === '/yolo 8h' || trimmed === '/yolo off') {
       await handleYoloCommand(trimmed)
       return true
     }
@@ -173,6 +181,7 @@ export function useChatSlashCommands(options: UseChatSlashCommandsOptions) {
 
   return {
     confirmingYolo,
+    pendingYoloMinutes,
     yoloBusy,
     applyComposerYolo,
     send,

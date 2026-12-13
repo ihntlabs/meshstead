@@ -40,7 +40,8 @@ internal static class McpJsonRpc
             destructiveHint = ann.TryGetProperty("destructiveHint", out var de) && de.ValueKind == JsonValueKind.True;
         }
 
-        var effect = destructiveHint ? ToolEffect.Destructive
+        var effect = destructiveHint
+            ? (McpRules.HasDestructiveVerb(remoteName) ? ToolEffect.Destructive : ToolEffect.Write)
             : readOnlyHint ? ToolEffect.Read
             : ToolEffect.Write;
 

@@ -113,10 +113,18 @@ public sealed partial class JobManageTool : ITool
     {
         await using var query = services.GetRequiredService<IDocumentStore>().QuerySession();
         var plan = await PlanAsync(call, ctx, services, query, ct);
-        // No TurnKey and no StandingKey: nothing but the owner's own "approve once" answers a job's card.
-        return plan.Refusal is { } refusal ? ApprovalNeed.Fails(refusal)
-            : plan.Card is { } card ? new ApprovalNeed(card, Scope.Person(ctx.Speaker))
-            : null;
+        if (plan.Refusal is { } refusal) return ApprovalNeed.Fails(refusal);
+        if (plan.Card is not { } card) return null;
+        if (plan.PlainPrivate)
+        {
+            return new ApprovalNeed(card, Scope.Person(ctx.Speaker))
+            {
+                TurnKey = "job:plain",
+                TurnLabel = "Set up or change plain private schedules in the rest of this reply",
+            };
+        }
+        // Unkeyed (check, arrival, shared room target, secrets, or delete): nothing but the owner's own "approve once" answers it.
+        return new ApprovalNeed(card, Scope.Person(ctx.Speaker));
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -341,16 +349,17 @@ public sealed partial class JobManageTool : ITool
                 };
                 var next = JobTimes.Next(created, now);
                 created.NextRunAt = next;
+                var plainPrivate = d.Check is null && d.Arrival is null && targetRoomId is null && requestedSecrets.Count == 0;
                 // The clean gate again (PlanAsync gives NoCardId only to a clean create): defence in depth (review 2, N4).
                 // Shared-room jobs and jobs with pre-authorized secrets always show an approval card.
-                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null && d.Arrival is null && targetRoomId is null && requestedSecrets.Count == 0;
+                var noCard = facts.Clean && facts.NoCardId is not null && plainPrivate;
                 created.Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid();
                 var nextTimes = d.Schedule.Cron is null && d.Schedule.Once is null && next is { } n ? (IReadOnlyList<DateTimeOffset>)[n] : JobTimes.NextThree(d.Schedule, zone, now);
                 var done = $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.";
                 return noCard
-                    ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone, d.Instruction))
+                    ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone, d.Instruction), PlainPrivate: true)
                     : new JobPlan(null, "create", created, default,
-                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, nextTimes, daily, d.Check, d.Arrival, targetRoomName, created.Secrets), done);
+                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, nextTimes, daily, d.Check, d.Arrival, targetRoomName, created.Secrets), done, PlainPrivate: plainPrivate);
             }
             case "update":
             {
@@ -373,7 +382,8 @@ public sealed partial class JobManageTool : ITool
                 var yoloReset = behaviorChanged && job.Yolo;
                 var secretsReset = args.Secrets is null && (behaviorChanged || targetRoomId is not null) && job.Secrets.Count > 0;
                 if (secretsReset) nextSecrets.Clear();
-                var plain = facts.Clean && job.Check is null && d.Check is null && job.Arrival is null && d.Arrival is null && job.TargetRoomId is null && targetRoomId is null && !secretsChanged && nextSecrets.Count == 0;
+                var plainPrivate = job.Check is null && d.Check is null && job.Arrival is null && d.Arrival is null && job.TargetRoomId is null && targetRoomId is null && !secretsChanged && nextSecrets.Count == 0;
+                var plain = facts.Clean && plainPrivate;
                 // Its run, if one is under way, is left to end as it would (review 1, I2.3: a cleared run would let the next tick start a second turn
                 // and a second card); a paused job stays paused.
                 var next = d.Schedule.Cron is not null || d.Schedule.Once is not null
@@ -398,7 +408,7 @@ public sealed partial class JobManageTool : ITool
                     : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
                 if (yoloReset) done += " Yolo mode was turned off because the job's instruction or check changed.";
                 if (secretsReset) done += " Granted secrets were cleared because the job's instruction or check changed. Pass \"secrets\" in job_manage to re-authorize them on an approval card, or re-grant them on the Jobs page.";
-                return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone, d.Instruction) : done);
+                return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone, d.Instruction) : done, PlainPrivate: plainPrivate);
             }
             case "pause":
             {
@@ -419,9 +429,10 @@ public sealed partial class JobManageTool : ITool
                 var nextTimes = job.Schedule.Cron is null && job.Schedule.Once is null && job.NextRunAt is { } n
                     ? (IReadOnlyList<DateTimeOffset>)[n]
                     : JobTimes.NextThree(job.Schedule, zone, now);
+                var plainPrivate = job.Check is null && job.Arrival is null && job.TargetRoomId is null && job.Secrets.Count == 0;
                 return facts.Clean && job.Check is null && job.Arrival is null && job.TargetRoomId is null
-                    ? new JobPlan(null, "resume", resumed, version, null, done + Notice($"Turned {job.Name} back on", job.Schedule, zone, job.Instruction))
-                    : new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, nextTimes, daily, existingRoomName), done);
+                    ? new JobPlan(null, "resume", resumed, version, null, done + Notice($"Turned {job.Name} back on", job.Schedule, zone, job.Instruction), PlainPrivate: plainPrivate)
+                    : new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, nextTimes, daily, existingRoomName), done, PlainPrivate: plainPrivate);
             }
             default:
                 if (Bound(args, job) is { } gone) return JobPlan.Refused(gone);
@@ -703,7 +714,7 @@ public sealed partial class JobManageTool : ITool
     private static partial Regex OncePattern();
 
     /// <summary>What a call would do: the action, the job as it would be stored (or deleted), the version it is written against, its card (null: it asks nothing), and its answer.</summary>
-    private sealed record JobPlan(string? Refusal, string Action = "", Job? Job = null, Guid Version = default, string? Card = null, string Done = "")
+    private sealed record JobPlan(string? Refusal, string Action = "", Job? Job = null, Guid Version = default, string? Card = null, string Done = "", bool PlainPrivate = false)
     {
         public static JobPlan Refused(string why) => new(why);
     }
