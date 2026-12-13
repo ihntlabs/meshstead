@@ -38,7 +38,7 @@ public sealed record RunningTurnView(
         TurnSettings settings,
         DateTimeOffset now,
         IReadOnlyDictionary<Guid, string>? personNames = null,
-        IReadOnlyDictionary<string, List<ChecklistItem>>? activeChecklists = null)
+        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null)
     {
         if (r.StartedAt is not { } startedAt) return null;
         var running = r.Status == TurnStatus.AwaitingApproval
@@ -58,8 +58,11 @@ public sealed record RunningTurnView(
             : null;
         IReadOnlyList<ChecklistItem>? checklist = r.ChecklistTouched
             ? (r.Checklist.Count > 0 ? r.Checklist : null)
-            : (activeChecklists is not null && activeChecklists.TryGetValue(r.Agent, out var inherited) && inherited.Count > 0
-                ? inherited
+            : (activeChecklists is not null
+                && activeChecklists.TryGetValue(r.Agent, out var inherited)
+                && inherited.Tasks.Count > 0
+                && inherited.UsableFor(r.Audience)
+                ? inherited.Tasks
                 : null);
         return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool, steering, checklist);
     }
@@ -70,7 +73,7 @@ public sealed record RunningTurnView(
         TurnSettings settings,
         DateTimeOffset now,
         IReadOnlyDictionary<Guid, string>? personNames = null,
-        IReadOnlyDictionary<string, List<ChecklistItem>>? activeChecklists = null) =>
+        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null) =>
         records.Select(r => For(r, settings, now, personNames, activeChecklists)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
 }
 

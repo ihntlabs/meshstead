@@ -129,8 +129,10 @@ public sealed class ScratchpadTool : ITool
                 return;
             }
             var thread = await q.LoadAsync<ConversationThread>(ctx.Thread.Value, ct);
-            if (thread is not null && thread.ActiveChecklists.TryGetValue(ctx.Agent.Value, out var existing))
-                authoritativeTasks = existing;
+            if (thread is not null
+                && thread.ActiveChecklists.TryGetValue(ctx.Agent.Value, out var existing)
+                && existing.UsableFor(ctx.Audience))
+                authoritativeTasks = existing.Tasks;
         }
 
         if (services.GetService<IQuerySession>() is { } querySession)

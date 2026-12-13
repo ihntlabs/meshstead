@@ -248,9 +248,12 @@ public static class CompactThreadHandler
             {
                 if (record.Checklist.Count > 0) activeChecklist = [.. record.Checklist];
             }
-            else if (thread is not null && thread.ActiveChecklists.TryGetValue(agent.Id, out var threadChecklist) && threadChecklist.Count > 0)
+            else if (thread is not null
+                && thread.ActiveChecklists.TryGetValue(agent.Id, out var threadChecklist)
+                && threadChecklist.Tasks.Count > 0
+                && threadChecklist.UsableFor(ctx.Audience))
             {
-                activeChecklist = [.. threadChecklist];
+                activeChecklist = [.. threadChecklist.Tasks];
             }
             else
             {
@@ -365,8 +368,10 @@ public static class CompactThreadHandler
                 {
                     var latestChecklist = w.Record is { ChecklistTouched: true }
                         ? (w.Record.Checklist.Count > 0 ? w.Record.Checklist.ToList() : null)
-                        : (w.Stream.Aggregate?.ActiveChecklists.TryGetValue(agent.Id, out var lockedChecklist) == true && lockedChecklist.Count > 0
-                            ? lockedChecklist.ToList()
+                        : (w.Stream.Aggregate?.ActiveChecklists.TryGetValue(agent.Id, out var lockedChecklist) == true
+                            && lockedChecklist.Tasks.Count > 0
+                            && lockedChecklist.UsableFor(ctx.Audience)
+                            ? lockedChecklist.Tasks.ToList()
                             : compacted.ActiveChecklist);
                     w.Stream.AppendOne(compacted with { ActiveChecklist = latestChecklist });
                 }

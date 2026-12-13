@@ -95,12 +95,16 @@ internal static class ToolReplies
             {
                 IReadOnlyList<ChecklistItem> currentTasks = record.ChecklistTouched
                     ? record.Checklist
-                    : (w.Stream.Aggregate!.ActiveChecklists.TryGetValue(record.Agent, out var existing) ? existing : []);
+                    : (w.Stream.Aggregate!.ActiveChecklists.TryGetValue(record.Agent, out var existing)
+                        && existing.UsableFor(record.Audience)
+                        ? existing.Tasks
+                        : []);
                 var (nextState, err) = TurnScratchpad.Apply(new TurnScratchpadState(null, currentTasks), scratchCall);
                 if (err is null && !TurnScratchpad.TasksEqual(currentTasks, nextState.Tasks))
                 {
                     var nextTasks = nextState.Tasks.ToList();
-                    w.Stream.AppendOne(new TurnChecklistUpdated(turnId, record.Agent, nextTasks, clock.GetUtcNow()));
+                    var audience = record.Audience is { Count: > 0 } ? record.Audience.ToList() : null;
+                    w.Stream.AppendOne(new TurnChecklistUpdated(turnId, record.Agent, nextTasks, clock.GetUtcNow(), audience));
                     updatedChecklist = nextTasks;
                 }
             }

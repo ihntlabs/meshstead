@@ -50,8 +50,8 @@ public sealed class ConversationThread
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
     /// <summary>Warm prompt-cache state per agent id; compaction clears it.</summary>
     public Dictionary<string, PromptCacheState> PromptCache { get; set; } = [];
-    /// <summary>Active structured checklist items per agent id; preserved across steps and thread compaction.</summary>
-    public Dictionary<string, List<ChecklistItem>> ActiveChecklists { get; set; } = [];
+    /// <summary>Audience-bound active structured checklist items per agent id; preserved across steps and thread compaction.</summary>
+    public Dictionary<string, ActiveChecklist> ActiveChecklists { get; set; } = [];
 
     /// <summary>Whether messages posted in this chat are currently off the record (<see cref="RecordingChanged"/>).</summary>
     public bool OffRecord { get; set; }
@@ -205,16 +205,16 @@ public sealed class ConversationThread
     {
         LastInputTokens.Clear();
         PromptCache.Clear();
-        if (e.ActiveChecklist is { Count: > 0 })
-            ActiveChecklists[e.Agent] = [.. e.ActiveChecklist];
+        if (e.ActiveChecklist is { Count: > 0 } && e.Audience is { Count: > 0 })
+            ActiveChecklists[e.Agent] = new ActiveChecklist([.. e.Audience], [.. e.ActiveChecklist]);
     }
 
     public void Apply(TurnChecklistUpdated e)
     {
-        if (e.Tasks.Count == 0)
+        if (e.Tasks.Count == 0 || e.Audience is not { Count: > 0 })
             ActiveChecklists.Remove(e.Agent);
         else
-            ActiveChecklists[e.Agent] = [.. e.Tasks];
+            ActiveChecklists[e.Agent] = new ActiveChecklist([.. e.Audience], [.. e.Tasks]);
     }
 
     public void Apply(ApprovalRequested e) =>
@@ -242,8 +242,8 @@ public sealed class ConversationThread
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);
         if (!string.IsNullOrEmpty(agent)
-            && ActiveChecklists.TryGetValue(agent, out var tasks)
-            && tasks.All(t => t.Status == ChecklistStatus.Done))
+            && ActiveChecklists.TryGetValue(agent, out var active)
+            && active.Tasks.All(t => t.Status == ChecklistStatus.Done))
         {
             ActiveChecklists.Remove(agent);
         }

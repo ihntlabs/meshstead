@@ -206,8 +206,9 @@ public class TurnScratchpadTests
             new("2", "Update frontend", ChecklistStatus.InProgress),
             new("3", "Run CI", ChecklistStatus.Pending),
         };
-        thread.Apply(new TurnChecklistUpdated(turn1, "jules", activeTasks, now));
-        thread.ActiveChecklists["jules"].ShouldBe(activeTasks);
+        thread.Apply(new TurnChecklistUpdated(turn1, "jules", activeTasks, now, [speaker]));
+        thread.ActiveChecklists["jules"].Tasks.ShouldBe(activeTasks);
+        thread.ActiveChecklists["jules"].Audience.ShouldBe([speaker]);
 
         // Compaction preserves active checklist while clearing token/cache state.
         thread.LastInputTokens["jules"] = 12_000;
@@ -216,11 +217,12 @@ public class TurnScratchpadTests
             ActiveChecklist: activeTasks);
         thread.Apply(compacted);
         thread.LastInputTokens.ShouldBeEmpty();
-        thread.ActiveChecklists["jules"].ShouldBe(activeTasks);
+        thread.ActiveChecklists["jules"].Tasks.ShouldBe(activeTasks);
+        thread.ActiveChecklists["jules"].Audience.ShouldBe([speaker]);
 
         // Incomplete checklist survives turn1 ending so follow-up turn2 inherits it.
         thread.Apply(new TurnCompleted(turn1));
-        thread.ActiveChecklists["jules"].ShouldBe(activeTasks);
+        thread.ActiveChecklists["jules"].Tasks.ShouldBe(activeTasks);
 
         // Seeded StateFromSteps continues smoothly from the persisted checklist after compaction.
         var seededSteps = new List<TurnStepRecord>
@@ -228,14 +230,51 @@ public class TurnScratchpadTests
             ScratchStep(1, """{"action":"update_task","id":"2","status":"done"}"""),
             ScratchStep(2, """{"action":"update_task","id":"3","status":"done"}"""),
         };
-        var afterTurn2 = TurnScratchpad.StateFromSteps(seededSteps, new TurnScratchpadState(null, thread.ActiveChecklists["jules"]));
+        var afterTurn2 = TurnScratchpad.StateFromSteps(seededSteps, new TurnScratchpadState(null, thread.ActiveChecklists["jules"].Tasks));
         afterTurn2.Tasks.All(t => t.Status == ChecklistStatus.Done).ShouldBeTrue();
 
         // Completing turn2 when all checklist items are done cleans up ActiveChecklists.
         thread.Apply(new TurnStarted(turn2, speaker, "jules", Guid.NewGuid(), At: now.AddMinutes(1)));
-        thread.Apply(new TurnChecklistUpdated(turn2, "jules", [.. afterTurn2.Tasks], now.AddMinutes(2)));
+        thread.Apply(new TurnChecklistUpdated(turn2, "jules", [.. afterTurn2.Tasks], now.AddMinutes(2), [speaker]));
         thread.Apply(new TurnCompleted(turn2));
         thread.ActiveChecklists.ContainsKey("jules").ShouldBeFalse();
+    }
+
+    [Fact]
+    public void active_checklist_enforces_audience_subset_isolation_against_late_joiners()
+    {
+        var alice = Guid.NewGuid();
+        var bob = Guid.NewGuid();
+        var thread = new ConversationThread { Id = Guid.NewGuid(), RoomId = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+        var privateTasks = new List<ChecklistItem>
+        {
+            new("1", "Review Alice's private inbox", ChecklistStatus.InProgress),
+        };
+
+        // Fail-closed: an event without a pinned audience does not persist on ActiveChecklists.
+        thread.Apply(new TurnChecklistUpdated(Guid.NewGuid(), "jules", privateTasks, DateTimeOffset.UtcNow, Audience: null));
+        thread.ActiveChecklists.ContainsKey("jules").ShouldBeFalse();
+
+        // Pinned to [Alice]: usable for [Alice], withheld from [Alice, Bob], [Bob], and null/empty audiences.
+        thread.Apply(new TurnChecklistUpdated(Guid.NewGuid(), "jules", privateTasks, DateTimeOffset.UtcNow, Audience: [alice]));
+        var stored = thread.ActiveChecklists["jules"];
+
+        stored.UsableFor(new HashSet<PersonId> { new(alice) }).ShouldBeTrue();
+        stored.UsableFor([alice]).ShouldBeTrue();
+
+        stored.UsableFor(new HashSet<PersonId> { new(alice), new(bob) }).ShouldBeFalse();
+        stored.UsableFor([alice, bob]).ShouldBeFalse();
+        stored.UsableFor(new HashSet<PersonId> { new(bob) }).ShouldBeFalse();
+        stored.UsableFor(new HashSet<PersonId>()).ShouldBeFalse();
+        stored.UsableFor((IReadOnlyCollection<Guid>?)null).ShouldBeFalse();
+        stored.UsableFor(Array.Empty<Guid>()).ShouldBeFalse();
+
+        // Pinned to [Alice, Bob]: usable for [Alice, Bob] and subsets [Alice] or [Bob].
+        thread.Apply(new TurnChecklistUpdated(Guid.NewGuid(), "jules", privateTasks, DateTimeOffset.UtcNow, Audience: [alice, bob]));
+        var shared = thread.ActiveChecklists["jules"];
+        shared.UsableFor(new HashSet<PersonId> { new(alice), new(bob) }).ShouldBeTrue();
+        shared.UsableFor(new HashSet<PersonId> { new(alice) }).ShouldBeTrue();
+        shared.UsableFor(new HashSet<PersonId> { new(bob) }).ShouldBeTrue();
     }
 
     [Fact]

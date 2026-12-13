@@ -33,6 +33,20 @@ public static class ChecklistStatus
 /// <summary>One structured task item tracked inside a turn's live checklist.</summary>
 public sealed record ChecklistItem(string Id, string Title, string Status = ChecklistStatus.Pending);
 
+/// <summary>
+/// Audience-bound active checklist persisted on a <see cref="ConversationThread"/>.
+/// Readable only by an audience that is a non-empty subset of <see cref="Audience"/> (fail-closed on empty/null),
+/// matching <see cref="MartenConversationReader"/>'s summary visibility rule.
+/// </summary>
+public sealed record ActiveChecklist(List<Guid> Audience, List<ChecklistItem> Tasks)
+{
+    public bool UsableFor(IReadOnlySet<PersonId> audience) =>
+        audience.Count > 0 && Audience.Count > 0 && audience.All(p => Audience.Contains(p.Value));
+
+    public bool UsableFor(IReadOnlyCollection<Guid>? turnAudience) =>
+        turnAudience is { Count: > 0 } && Audience.Count > 0 && turnAudience.All(Audience.Contains);
+}
+
 /// <summary>Unvalidated task input parsed from a <c>scratchpad</c> tool call.</summary>
 public sealed record ChecklistItemInput(string? Id, string? Title, string? Status);
 

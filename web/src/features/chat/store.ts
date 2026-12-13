@@ -114,7 +114,7 @@ export const useChat = defineStore('chat', () => {
   const currentThreadId = ref<string | null>(null)
   const messages = shallowRef<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
-  const turnChecklists = shallowRef<Record<string, { turnId: string; agent: string; tasks: ChecklistItem[] }>>({})
+  const turnChecklists = shallowRef<Record<string, { turnId: string; agent: string; tasks: ChecklistItem[]; arrivedAt: number }>>({})
   const activeChecklists = computed(() =>
     Object.values(turnChecklists.value).filter((entry) => entry.tasks.length > 0),
   )
@@ -429,13 +429,14 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnChecklistUpdated(e: TurnChecklistUpdatedEvent) {
     if (e.threadId !== currentThreadId.value) return
+    if (endedTurns.has(e.turnId)) return
     if (!e.tasks || e.tasks.length === 0) {
       clearTurnChecklist(e.turnId)
       return
     }
     turnChecklists.value = {
       ...turnChecklists.value,
-      [e.turnId]: { turnId: e.turnId, agent: e.agent, tasks: [...e.tasks] },
+      [e.turnId]: { turnId: e.turnId, agent: e.agent, tasks: [...e.tasks], arrivedAt: Date.now() },
     }
   }
 
@@ -635,15 +636,23 @@ export const useChat = defineStore('chat', () => {
     for (const gone of typing.value.filter((t) => !named.has(t.turnId) && t.arrivedAt < askedAt)) {
       startedCalls.delete(gone.turnId)
       finishedCalls.delete(gone.turnId)
-      clearTurnChecklist(gone.turnId)
     }
     typing.value = typing.value.filter((t) => named.has(t.turnId) || t.arrivedAt >= askedAt)
-    const nextChecklists: Record<string, { turnId: string; agent: string; tasks: ChecklistItem[] }> = { ...turnChecklists.value }
+    const nextChecklists: Record<string, { turnId: string; agent: string; tasks: ChecklistItem[]; arrivedAt: number }> = { ...turnChecklists.value }
     let checklistsChanged = false
+    for (const [turnId, entry] of Object.entries(nextChecklists)) {
+      if (!named.has(turnId) && entry.arrivedAt < askedAt) {
+        delete nextChecklists[turnId]
+        checklistsChanged = true
+      }
+    }
     for (const l of listed) {
       if (endedTurns.has(l.turnId)) continue
       if (l.checklist && l.checklist.length > 0) {
-        nextChecklists[l.turnId] = { turnId: l.turnId, agent: l.agent, tasks: [...l.checklist] }
+        nextChecklists[l.turnId] = { turnId: l.turnId, agent: l.agent, tasks: [...l.checklist], arrivedAt: Date.now() }
+        checklistsChanged = true
+      } else if (nextChecklists[l.turnId] && nextChecklists[l.turnId]!.arrivedAt < askedAt) {
+        delete nextChecklists[l.turnId]
         checklistsChanged = true
       }
       const bubble = typing.value.find((t) => t.turnId === l.turnId)
