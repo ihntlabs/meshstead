@@ -78,6 +78,8 @@ public class ReadPathTests
             "Background process watches are queried only through ThreadActivityReader, keeping org, room, and thread scoping in one place."),
         new(typeof(VaultRequest), typeof(VaultRequestStore), StoreReads.AnyRead,
             "Inline vault requests are read only through VaultRequestStore, which binds each request to its org, room, thread, and target person."),
+        new(typeof(Meshstead.Config.AdminConfigRequest), typeof(Meshstead.Tools.Admin.AdminConfigRequestStore), StoreReads.AnyRead,
+            "Inline admin config requests are read only through AdminConfigRequestStore, which binds each request to its org, private room, thread, and target admin."),
         new(typeof(Meshstead.Knowledge.KnowledgeCollection), typeof(Meshstead.Knowledge.KnowledgeStore), StoreReads.AnyRead,
             "Knowledge collections are read only through KnowledgeStore, which enforces Org, Group, and Personal visibility."),
         new(typeof(Meshstead.Knowledge.KnowledgeDocument), typeof(Meshstead.Knowledge.KnowledgeStore), StoreReads.AnyRead,
@@ -107,7 +109,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

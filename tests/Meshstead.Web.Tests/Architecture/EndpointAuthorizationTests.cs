@@ -162,6 +162,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/audit-log"] = Audience.AdminPolicy,
         // Slice 1: Local Ollama / LM Studio runtime discovery.
         ["POST /api/admin/providers/discover-local"] = Audience.AdminPolicy,
+        // Chat-first inline encrypted admin configuration cards (target active admin in private 1:1 chat only).
+        ["POST /api/admin/config-requests/{id}/submit"] = Audience.AdminPolicy,
+        ["POST /api/admin/config-requests/{id}/cancel"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,
@@ -396,6 +399,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/rooms/{roomId}/threads"] = Audience.Member,
         ["GET /api/threads/{threadId}/approvals"] = Audience.Member,
         ["GET /api/threads/{threadId}/vault-requests"] = Audience.Member,
+        // Inline admin config requests: private 1:1 thread member + ApprovalAuthority.CanSeeConfigRequest (active OrgRole.Admin target only).
+        ["GET /api/threads/{threadId}/config-requests"] = Audience.InlineGate,
         ["GET /api/threads/{threadId}/artifacts/{id}"] = Audience.Member,
         ["POST /api/threads/{threadId}/attachments"] = Audience.Member,
         ["GET /api/threads/{threadId}/attachments/{attachmentId}"] = Audience.InlineGate,

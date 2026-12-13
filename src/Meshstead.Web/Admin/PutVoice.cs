@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Secrets;
+using Meshstead.Tools;
 using Meshstead.Voice;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Voice;
@@ -26,7 +27,9 @@ public sealed record PutVoice(
     string? SttApiKey = null,
     string? TtsKind = null,
     string? TtsBaseUrl = null,
-    string? TtsApiKey = null)
+    string? TtsApiKey = null,
+    bool ClearSttKey = false,
+    bool ClearTtsKey = false)
 {
     /// <summary>Leaves API keys out so the record never prints secrets.</summary>
     public override string ToString() =>
@@ -38,6 +41,7 @@ public static class PutVoiceEndpoint
     public static readonly string ShortKey = $"A voice API key must be at least {SecretForms.MinLength} characters.";
     public const string KeyCharacters = "A voice API key may hold only letters, digits, and symbols, with no spaces.";
     public const string BadAddress = "A voice provider base URL must be a full http or https address with no credentials, query, or fragment.";
+    public const string StoredKeyUrlMismatch = "Cannot reuse a stored voice API key when the base URL has changed. Re-enter the API key or clear it for a keyless local endpoint.";
 
     public static Task<VoiceSettings?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         session.LoadAsync<VoiceSettings>(VoiceSettings.IdFor(caller.OrgId), ct);
@@ -47,6 +51,8 @@ public static class PutVoiceEndpoint
         [NotBody] VoiceSettings? existing,
         ProviderDirectory providers,
         VoiceService voice,
+        IHostResolver resolver,
+        GuardFloor floor,
         CancellationToken ct)
     {
         if (cmd is null)
@@ -63,17 +69,29 @@ public static class PutVoiceEndpoint
         if (cmd.SttEnabled)
         {
             var problem = await ValidateCapabilityAsync(
-                sttKind, cmd.SttProvider, cmd.SttBaseUrl, cmd.SttApiKey,
-                isTts: false, "speech-to-text", existing, providers, voice, ct);
+                sttKind, cmd.SttProvider, cmd.SttBaseUrl, cmd.SttApiKey, cmd.ClearSttKey,
+                isTts: false, "speech-to-text", existing, providers, voice, resolver, floor, ct);
             if (problem is not null) return problem;
+        }
+        else if (ValidateDisabledUrlChange(
+            sttKind, cmd.SttBaseUrl, cmd.SttApiKey, cmd.ClearSttKey,
+            existing?.SttKind, existing?.SttBaseUrl, existing?.SttProtectedKey) is { } sttDisabledErr)
+        {
+            return sttDisabledErr;
         }
 
         if (cmd.TtsEnabled)
         {
             var problem = await ValidateCapabilityAsync(
-                ttsKind, cmd.TtsProvider, cmd.TtsBaseUrl, cmd.TtsApiKey,
-                isTts: true, "text-to-speech", existing, providers, voice, ct);
+                ttsKind, cmd.TtsProvider, cmd.TtsBaseUrl, cmd.TtsApiKey, cmd.ClearTtsKey,
+                isTts: true, "text-to-speech", existing, providers, voice, resolver, floor, ct);
             if (problem is not null) return problem;
+        }
+        else if (ValidateDisabledUrlChange(
+            ttsKind, cmd.TtsBaseUrl, cmd.TtsApiKey, cmd.ClearTtsKey,
+            existing?.TtsKind, existing?.TtsBaseUrl, existing?.TtsProtectedKey) is { } ttsDisabledErr)
+        {
+            return ttsDisabledErr;
         }
 
         if (cmd.MaxAudioBytes is { } maxBytes
@@ -115,7 +133,10 @@ public static class PutVoiceEndpoint
         UpdateKey(
             sttKind,
             TrimOrNull(cmd.SttApiKey),
+            cmd.ClearSttKey,
+            setting.SttBaseUrl,
             VoiceProviderKinds.Normalize(existing?.SttKind),
+            existing?.SttBaseUrl,
             existing?.SttProtectedKey,
             existing?.SttKeyLast4,
             protector,
@@ -132,7 +153,10 @@ public static class PutVoiceEndpoint
         UpdateKey(
             ttsKind,
             TrimOrNull(cmd.TtsApiKey),
+            cmd.ClearTtsKey,
+            setting.TtsBaseUrl,
             VoiceProviderKinds.Normalize(existing?.TtsKind),
+            existing?.TtsBaseUrl,
             existing?.TtsProtectedKey,
             existing?.TtsKeyLast4,
             protector,
@@ -148,7 +172,10 @@ public static class PutVoiceEndpoint
     private static void UpdateKey(
         string kind,
         string? suppliedKey,
+        bool clearKey,
+        string? newBaseUrl,
         string existingKind,
+        string? existingBaseUrl,
         string? existingProtectedKey,
         string? existingLast4,
         ISecretProtector protector,
@@ -166,7 +193,15 @@ public static class PutVoiceEndpoint
             return;
         }
 
-        if (existingKind == kind && !string.IsNullOrEmpty(existingProtectedKey))
+        if (clearKey)
+        {
+            assign(null, null);
+            return;
+        }
+
+        if (existingKind == kind
+            && !string.IsNullOrEmpty(existingProtectedKey)
+            && SameVoiceBaseUrl(kind, existingBaseUrl, newBaseUrl))
         {
             assign(existingProtectedKey, existingLast4);
             return;
@@ -175,37 +210,93 @@ public static class PutVoiceEndpoint
         assign(null, null);
     }
 
+    private static ProblemDetails? ValidateDisabledUrlChange(
+        string kind,
+        string? newBaseUrl,
+        string? apiKey,
+        bool clearKey,
+        string? existingKind,
+        string? existingBaseUrl,
+        string? existingProtectedKey)
+    {
+        if (kind is not (VoiceProviderKinds.OpenAiCustom or VoiceProviderKinds.ElevenLabs))
+            return null;
+        if (TrimOrNull(apiKey) is not null || clearKey)
+            return null;
+        if (string.IsNullOrEmpty(existingProtectedKey))
+            return null;
+        if (VoiceProviderKinds.Normalize(existingKind) == kind && !SameVoiceBaseUrl(kind, existingBaseUrl, newBaseUrl))
+            return Refusals.BadRequest(StoredKeyUrlMismatch);
+        return null;
+    }
+
     private static async Task<ProblemDetails?> ValidateCapabilityAsync(
         string kind,
         string? providerName,
         string? baseUrl,
         string? apiKey,
+        bool clearKey,
         bool isTts,
         string capability,
         VoiceSettings? existing,
         ProviderDirectory providers,
         VoiceService voice,
+        IHostResolver resolver,
+        GuardFloor floor,
         CancellationToken ct)
     {
+        var existingKind = VoiceProviderKinds.Normalize(isTts ? existing?.TtsKind : existing?.SttKind);
+        var existingBaseUrl = isTts ? existing?.TtsBaseUrl : existing?.SttBaseUrl;
+        var existingProtectedKey = isTts ? existing?.TtsProtectedKey : existing?.SttProtectedKey;
+        var trimmedKey = TrimOrNull(apiKey);
+
         switch (kind)
         {
             case VoiceProviderKinds.Provider:
                 return await ValidateProviderAsync(providerName, capability, providers, ct);
 
             case VoiceProviderKinds.OpenAiCustom:
+            {
                 if (!ValidServerAddress(baseUrl))
                     return Refusals.BadRequest(BadAddress);
+                var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(baseUrl, resolver, floor, allowQuery: false, ct);
+                if (urlErr is not null)
+                    return Refusals.BadRequest(urlErr);
+                if (trimmedKey is null && !clearKey && !string.IsNullOrEmpty(existingProtectedKey)
+                    && existingKind == VoiceProviderKinds.OpenAiCustom
+                    && !SameVoiceBaseUrl(kind, existingBaseUrl, baseUrl))
+                {
+                    return Refusals.BadRequest(StoredKeyUrlMismatch);
+                }
+                if (clearKey && trimmedKey is null && !LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(baseUrl))
+                    return Refusals.BadRequest(PutProviderEndpoint.ClearKeyRequiresLocalMessage);
                 return ValidateOptionalKey(apiKey);
+            }
 
             case VoiceProviderKinds.ElevenLabs:
-                if (!string.IsNullOrWhiteSpace(baseUrl) && !ValidServerAddress(baseUrl))
-                    return Refusals.BadRequest(BadAddress);
+            {
+                if (!string.IsNullOrWhiteSpace(baseUrl))
+                {
+                    if (!ValidServerAddress(baseUrl))
+                        return Refusals.BadRequest(BadAddress);
+                    var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(baseUrl, resolver, floor, allowQuery: false, ct);
+                    if (urlErr is not null)
+                        return Refusals.BadRequest(urlErr);
+                }
+                if (trimmedKey is null && !clearKey && !string.IsNullOrEmpty(existingProtectedKey)
+                    && existingKind == VoiceProviderKinds.ElevenLabs
+                    && !SameVoiceBaseUrl(kind, existingBaseUrl, baseUrl))
+                {
+                    return Refusals.BadRequest(StoredKeyUrlMismatch);
+                }
                 var keyProblem = ValidateOptionalKey(apiKey);
                 if (keyProblem is not null)
                     return keyProblem;
-                if (TrimOrNull(apiKey) is null && !voice.HasEffectiveKey(existing, VoiceProviderKinds.ElevenLabs, isTts))
+                if ((trimmedKey is null && clearKey)
+                    || (trimmedKey is null && !voice.HasEffectiveKey(existing, VoiceProviderKinds.ElevenLabs, isTts)))
                     return Refusals.BadRequest($"ElevenLabs requires an API key for {capability}.");
                 return null;
+            }
 
             case VoiceProviderKinds.Browser:
             case VoiceProviderKinds.Edge:
@@ -214,6 +305,14 @@ public static class PutVoiceEndpoint
             default:
                 return Refusals.BadRequest($"Unsupported provider kind '{kind}'.");
         }
+    }
+
+    private static bool SameVoiceBaseUrl(string kind, string? existingBaseUrl, string? newBaseUrl)
+    {
+        var fallback = kind == VoiceProviderKinds.ElevenLabs ? VoiceSettings.DefaultElevenLabsBaseUrl : null;
+        var a = ProviderPresets.NormalizeUrlForCompare(TrimOrNull(existingBaseUrl) ?? fallback);
+        var b = ProviderPresets.NormalizeUrlForCompare(TrimOrNull(newBaseUrl) ?? fallback);
+        return string.Equals(a, b, StringComparison.Ordinal);
     }
 
     private static ProblemDetails? ValidateOptionalKey(string? apiKey)

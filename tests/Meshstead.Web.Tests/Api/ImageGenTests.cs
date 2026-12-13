@@ -14,7 +14,11 @@ namespace Meshstead.Web.Tests.Api;
 [Collection("meshstead")]
 public class ImageGenTests(MeshsteadFixture f) : IAsyncLifetime
 {
-    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Ha.Resolver.Answer("provider.test", "93.184.216.34");
+    }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private const string AdminRoute = "/api/admin/image-gen";

@@ -344,10 +344,71 @@ export type McpElicitationRespondPayload = {
   content?: Record<string, string | number | boolean>
 }
 
+export type AdminConfigTarget = 'provider' | 'search' | 'voice' | 'image_gen' | 'channel' | 'mcp_server'
+export type AdminConfigRequestStatus = 'pending' | 'submitted' | 'cancelled'
+
+export type AdminConfigRequest = {
+  id: string
+  threadId: string
+  turnId: string
+  agent: string
+  targetPersonId: string
+  target: AdminConfigTarget
+  title: string
+  description: string | null
+  presetId: string | null
+  providerName: string | null
+  providerKind: string | null
+  endpointUrl: string | null
+  endpointHost: string | null
+  isPinnedPreset: boolean
+  allowKeyless: boolean
+  suggestedModel: string | null
+  switchAgentId: string | null
+  voiceCapability: string | null
+  voiceId: string | null
+  channelId: string | null
+  channelAgentId: string | null
+  mcpSlug: string | null
+  mcpName: string | null
+  mcpTransport: string | null
+  mcpAuthKind: string | null
+  mcpAuthHeaderName: string | null
+  mcpTrust: string | null
+  mcpCommand: string | null
+  mcpArgs: string[]
+  mcpPlainEnv: Record<string, string>
+  mcpSecretEnvKeys: string[]
+  mcpAutoEnableTools: boolean
+  status: AdminConfigRequestStatus
+  outcomeSummary: string | null
+  canSubmit: boolean
+  canCancel: boolean
+  createdAt: string
+  submittedAt: string | null
+  cancelledAt: string | null
+}
+
+export type AdminConfigSubmitPayload = {
+  endpointUrl?: string | null
+  apiKey?: string | null
+  clearKey?: boolean
+  testConnection?: boolean
+  model?: string | null
+  switchAgent?: boolean
+  voiceId?: string | null
+  botToken?: string | null
+  appToken?: string | null
+  secret?: string | null
+  secretEnvValues?: Record<string, string | null>
+  autoEnableTools?: boolean
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
+  | { kind: 'adminConfig'; key: string; adminConfigRequest: AdminConfigRequest }
   | { kind: 'mcpElicitation'; key: string; elicitation: McpElicitation }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' | 'queued'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

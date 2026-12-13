@@ -3,6 +3,7 @@ using Meshstead.ImageGen;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Secrets;
+using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,11 +19,12 @@ public sealed record PutImageGen(
     string? ApiKey,
     string? Model,
     string? DefaultSize,
-    string? DefaultQuality)
+    string? DefaultQuality,
+    bool ClearKey = false)
 {
     /// <summary>Leaves the key out, so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(PutImageGen)} {{ Kind = {Kind}, Provider = {Provider}, Url = {Url}, Model = {Model}, DefaultSize = {DefaultSize}, DefaultQuality = {DefaultQuality} }}";
+        $"{nameof(PutImageGen)} {{ Kind = {Kind}, Provider = {Provider}, Url = {Url}, Model = {Model}, DefaultSize = {DefaultSize}, DefaultQuality = {DefaultQuality}, ClearKey = {ClearKey} }}";
 }
 
 public sealed record PutImageGenData(ImageGenSetting? Existing, bool ChatGptAvailable);
@@ -34,6 +36,7 @@ public static class PutImageGenEndpoint
     public static readonly string ShortKey = $"A key must be at least {SecretForms.MinLength} characters.";
     public const string KeyCharacters = "A key holds only letters, digits and symbols, with no spaces.";
     public const string BadAddress = "A custom image endpoint URL must be a full http or https address, with no name, password, query or fragment.";
+    public const string StoredKeyUrlMismatch = "Cannot reuse a stored image generation API key when the endpoint URL has changed. Re-enter the API key or clear it for a keyless local endpoint.";
     public const string BadModel = "Model must be 128 characters or fewer and contain no spaces or control characters.";
     public const string BadGeminiModel = "Gemini model identifiers cannot contain '/', '?', '#', or '..'.";
     public const string BadSize = "Default size must be auto, 1024x1024, 1536x1024, or 1024x1536.";
@@ -54,6 +57,8 @@ public static class PutImageGenEndpoint
         PutImageGen? cmd,
         [NotBody] PutImageGenData data,
         ProviderDirectory providers,
+        IHostResolver resolver,
+        GuardFloor floor,
         CancellationToken ct)
     {
         if (cmd is null)
@@ -108,15 +113,30 @@ public static class PutImageGenEndpoint
             case ImageGenSetting.Gemini:
             {
                 var key = TrimOrNull(cmd.ApiKey);
-                if (key is null && !HasKeyForKind(data.Existing, cmd.Kind))
+                if (key is null && (cmd.ClearKey || !HasKeyForKind(data.Existing, cmd.Kind)))
                     return Refusals.BadRequest(NoKey);
                 return ValidateOptionalKey(key) ?? WolverineContinue.NoProblems;
             }
 
             case ImageGenSetting.OpenAiCustom:
+            {
                 if (!ValidServerAddress(cmd.Url))
                     return Refusals.BadRequest(BadAddress);
-                return ValidateOptionalKey(TrimOrNull(cmd.ApiKey)) ?? WolverineContinue.NoProblems;
+                var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(cmd.Url, resolver, floor, allowQuery: false, ct);
+                if (urlErr is not null)
+                    return Refusals.BadRequest(urlErr);
+                var key = TrimOrNull(cmd.ApiKey);
+                if (key is null && !cmd.ClearKey && HasKeyForKind(data.Existing, ImageGenSetting.OpenAiCustom))
+                {
+                    var oldUrl = ProviderPresets.NormalizeUrlForCompare(data.Existing!.Url);
+                    var newUrl = ProviderPresets.NormalizeUrlForCompare(cmd.Url);
+                    if (!string.Equals(oldUrl, newUrl, StringComparison.Ordinal))
+                        return Refusals.BadRequest(StoredKeyUrlMismatch);
+                }
+                if (cmd.ClearKey && key is null && !LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(cmd.Url))
+                    return Refusals.BadRequest(PutProviderEndpoint.ClearKeyRequiresLocalMessage);
+                return ValidateOptionalKey(key) ?? WolverineContinue.NoProblems;
+            }
 
             case ImageGenSetting.ChatGptAccount:
                 if (!data.ChatGptAvailable)
@@ -174,7 +194,7 @@ public static class PutImageGenEndpoint
             setting.ProtectedKey = protector.Protect(key);
             setting.KeyLast4 = ProviderDirectory.Last4(key);
         }
-        else if (previousKind != cmd.Kind)
+        else if (cmd.ClearKey || previousKind != cmd.Kind)
         {
             setting.ProtectedKey = null;
             setting.KeyLast4 = null;

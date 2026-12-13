@@ -1,5 +1,6 @@
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
+using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,7 +24,12 @@ public static class TestProviderEndpoint
             ? Task.FromResult<ResolvedProvider?>(null)
             : directory.FindAsync(cmd.Name.Trim(), ct);
 
-    public static ProblemDetails Validate(TestProviderRequest cmd, [NotBody] ResolvedProvider? existing)
+    public static async Task<ProblemDetails> ValidateAsync(
+        TestProviderRequest cmd,
+        [NotBody] ResolvedProvider? existing,
+        IHostResolver resolver,
+        GuardFloor floor,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(cmd.Kind))
             return Refusals.BadRequest("Provider kind is required.");
@@ -73,17 +79,23 @@ public static class TestProviderEndpoint
             }
         }
 
-        if (string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase)
-            && !ProviderRules.ValidBaseUrl(cmd.BaseUrl?.Trim()))
+        if (string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase))
         {
-            return Refusals.BadRequest("A provider's address is an absolute http or https URL.");
+            if (!ProviderRules.ValidBaseUrl(cmd.BaseUrl?.Trim()))
+                return Refusals.BadRequest("A provider's address is an absolute http or https URL.");
+            var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(cmd.BaseUrl, resolver, floor, allowQuery: false, ct);
+            if (urlErr is not null)
+                return Refusals.BadRequest(urlErr);
         }
 
         if (string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(cmd.BaseUrl)
-            && !ProviderRules.ValidBaseUrl(cmd.BaseUrl.Trim()))
+            && !string.IsNullOrWhiteSpace(cmd.BaseUrl))
         {
-            return Refusals.BadRequest("A provider's address is an absolute http or https URL.");
+            if (!ProviderRules.ValidBaseUrl(cmd.BaseUrl.Trim()))
+                return Refusals.BadRequest("A provider's address is an absolute http or https URL.");
+            var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(cmd.BaseUrl, resolver, floor, allowQuery: false, ct);
+            if (urlErr is not null)
+                return Refusals.BadRequest(urlErr);
         }
 
         return WolverineContinue.NoProblems;

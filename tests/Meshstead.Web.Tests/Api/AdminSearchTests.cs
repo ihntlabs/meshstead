@@ -16,7 +16,11 @@ namespace Meshstead.Web.Tests.Api;
 [Collection("meshstead")]
 public class AdminSearchTests(MeshsteadFixture f) : IAsyncLifetime
 {
-    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Ha.Resolver.Answer("searxng", "172.18.0.5");
+    }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     /// <summary>A test key, not a real one, shaped like no well-known key, so only an exact search for it can find it.</summary>

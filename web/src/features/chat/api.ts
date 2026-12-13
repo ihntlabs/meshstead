@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -196,6 +196,13 @@ export const submitVaultRequest = (id: string, body: VaultSubmitPayload) =>
   api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/submit`, { method: 'POST', body })
 export const cancelVaultRequest = (id: string) =>
   api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+
+export const listAdminConfigRequests = (threadId: string) =>
+  api<AdminConfigRequest[]>(`/api/threads/${encodeURIComponent(threadId)}/config-requests`)
+export const submitAdminConfigRequest = (id: string, body: AdminConfigSubmitPayload) =>
+  api<void>(`/api/admin/config-requests/${encodeURIComponent(id)}/submit`, { method: 'POST', body })
+export const cancelAdminConfigRequest = (id: string) =>
+  api<void>(`/api/admin/config-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
 
 export const listMcpElicitations = (threadId: string) =>
   api<McpElicitation[]>(`/api/threads/${encodeURIComponent(threadId)}/mcp-elicitations`)

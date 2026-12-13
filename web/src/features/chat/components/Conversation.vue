@@ -19,6 +19,7 @@ import { starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChatDrafts } from '../composables/useChatDrafts'
 import { useChat } from '../store'
+import AdminConfigRequestCard from './AdminConfigRequestCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import BackgroundProcessPill from './BackgroundProcessPill.vue'
 import Composer from './Composer.vue'
@@ -38,7 +39,7 @@ import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
 
-import type { ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
+import type { AdminConfigSubmitPayload, ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const route = useRoute()
@@ -227,6 +228,7 @@ const historicalRows = computed(() => interleaveRemembered(groupTimeline(chat.hi
 const liveRows = computed(() => groupTimeline(chat.liveTimeline))
 
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
+const onAdminConfigSubmit = (id: string, payload: AdminConfigSubmitPayload) => chat.submitAdminConfigRequest(id, payload)
 
 const sharingMessageIds = ref<string[] | null>(null)
 const canShareFromPrivate = computed(
@@ -616,6 +618,15 @@ watch(
                 :error="chat.vaultError(row.item.vaultRequest.id)"
                 @submit="onVaultSubmit(row.item.vaultRequest.id, $event)"
                 @cancel="chat.cancelVaultRequest(row.item.vaultRequest.id)"
+              />
+              <AdminConfigRequestCard
+                v-else-if="row.item.kind === 'adminConfig'"
+                :config-request="row.item.adminConfigRequest"
+                :agent-name="chat.agentName(row.item.adminConfigRequest.agent)"
+                :busy="chat.isAdminConfigPending(row.item.adminConfigRequest.id)"
+                :error="chat.adminConfigError(row.item.adminConfigRequest.id)"
+                @submit="onAdminConfigSubmit(row.item.adminConfigRequest.id, $event)"
+                @cancel="chat.cancelAdminConfigRequest(row.item.adminConfigRequest.id)"
               />
               <McpElicitationCard
                 v-else-if="row.item.kind === 'mcpElicitation'"

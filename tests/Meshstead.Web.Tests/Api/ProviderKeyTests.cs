@@ -12,7 +12,14 @@ namespace Meshstead.Web.Tests.Api;
 [Collection("meshstead")]
 public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
 {
-    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Ha.Resolver.Answer("provider.test", "93.184.216.34");
+        f.Ha.Resolver.Answer("other.test", "93.184.216.35");
+        f.Ha.Resolver.Answer("elsewhere.test", "93.184.216.36");
+        f.Ha.Resolver.Answer("proxy.anthropic.test", "93.184.216.37");
+    }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private const string Key = "sk-test-SECRET-1234567890";
@@ -169,13 +176,24 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
         var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin);
 
-        await SaveAsync(admin, key: null, baseUrl: "https://elsewhere.test/v1");
-        await SaveAsync(admin, key: "", baseUrl: "https://elsewhere.test/v2");
+        // Omitting the key while keeping the same BaseUrl (even with trailing slash normalization) keeps the stored key.
+        await SaveAsync(admin, key: null, baseUrl: StubUrl + "/");
+        await SaveAsync(admin, key: "", baseUrl: StubUrl);
 
-        var found = (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldNotBeNull();
-        found.ApiKey.ShouldBe(Key);
-        found.BaseUrl.ShouldBe("https://elsewhere.test/v2");
+        // Changing BaseUrl without re-entering the key is refused to prevent stored-key exfiltration.
+        (await SaveAsync(admin, key: null, baseUrl: "https://elsewhere.test/v1", expect: 400))
+            .ShouldContain(TestProviderEndpoint.StoredKeyMismatchMessage);
+
+        var unchanged = (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldNotBeNull();
+        unchanged.ApiKey.ShouldBe(Key);
+        unchanged.BaseUrl.ShouldBe(StubUrl);
         (await ViewAsync(admin, "deepseek")).GetProperty("keyLast4").GetString().ShouldBe("7890");
+
+        // Changing BaseUrl while supplying the key succeeds.
+        await SaveAsync(admin, key: Key, baseUrl: "https://elsewhere.test/v2");
+        var updated = (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldNotBeNull();
+        updated.ApiKey.ShouldBe(Key);
+        updated.BaseUrl.ShouldBe("https://elsewhere.test/v2");
     }
 
     [Fact]
@@ -501,8 +519,10 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
         (await PutAsync(admin, "anthropic", new { kind = "openai-compatible", baseUrl = StubUrl, apiKey = (string?)null }, 400))
             .ShouldContain("is a different kind of provider.");
 
-        // Updating key/address with matching kind succeeds.
-        await PutAsync(admin, "anthropic", new { kind = "anthropic", baseUrl = "https://proxy.anthropic.test/v1", apiKey = (string?)null });
+        // Changing address without re-entering the key is refused; providing the key updates the address.
+        (await PutAsync(admin, "anthropic", new { kind = "anthropic", baseUrl = "https://proxy.anthropic.test/v1", apiKey = (string?)null }, 400))
+            .ShouldContain(TestProviderEndpoint.StoredKeyMismatchMessage);
+        await PutAsync(admin, "anthropic", new { kind = "anthropic", baseUrl = "https://proxy.anthropic.test/v1", apiKey = Key });
         (await Directory.FindAsync("anthropic", CancellationToken.None))!.BaseUrl.ShouldBe("https://proxy.anthropic.test/v1");
 
         // Anthropic error responses scrub the key.

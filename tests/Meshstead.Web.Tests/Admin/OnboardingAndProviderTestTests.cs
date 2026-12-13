@@ -170,6 +170,8 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task test_provider_enforces_security_rules_and_tests_connection()
     {
         var setup = await f.SetupOrgAsync();
+        f.Ha.Resolver.Answer("llm.example.test", "93.184.216.34");
+        f.Ha.Resolver.Answer("evil.example.test", "93.184.216.35");
 
         // 1. Echo provider without name succeeds
         var echoRes = await f.Host.Scenario(s =>

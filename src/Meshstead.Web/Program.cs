@@ -343,6 +343,7 @@ builder.Services.AddSingleton<DiscordGatewaySignal>();
 builder.Services.AddHostedService<DiscordGatewayService>();
 builder.Services.AddSingleton<SlackSocketSignal>();
 builder.Services.AddHostedService<SlackSocketService>();
+builder.Services.AddSingleton<Meshstead.Tools.Admin.IChannelConfigReloadNotifier, ChannelConfigReloadNotifier>();
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
@@ -362,6 +363,7 @@ builder.Services.AddHttpClient(LocalProviderDiscovery.HttpClientName, client => 
     .RemoveAllLoggers();
 builder.Services.AddSingleton(sp => new LocalProviderDiscovery(
     () => sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalProviderDiscovery.HttpClientName)));
+builder.Services.AddSingleton<ILocalProviderDiscovery>(sp => sp.GetRequiredService<LocalProviderDiscovery>());
 builder.Services.AddSingleton<Meshstead.Tools.SystemMail.ISystemEmailSender, Meshstead.Tools.SystemMail.SmtpSystemEmailSender>();
 builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
     new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(
@@ -485,6 +487,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Vault.VaultRequest>()
             .Index(v => v.ThreadId)
             .Index(v => v.OrgId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Config.AdminConfigRequest>()
+            .Index(r => r.ThreadId)
+            .Index(r => r.OrgId)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug)

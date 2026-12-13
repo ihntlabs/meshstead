@@ -242,4 +242,19 @@ public class StoredEnumTests
     [InlineData(VaultRequestStatus.Submitted, 1)]
     [InlineData(VaultRequestStatus.Cancelled, 2)]
     public void vault_request_status_numbers_never_change(VaultRequestStatus value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Config.AdminConfigRequestStatus.Pending, 0)] // AdminConfigRequest
+    [InlineData(Meshstead.Config.AdminConfigRequestStatus.Submitted, 1)]
+    [InlineData(Meshstead.Config.AdminConfigRequestStatus.Cancelled, 2)]
+    public void admin_config_request_status_numbers_never_change(Meshstead.Config.AdminConfigRequestStatus value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Config.AdminConfigTarget.Provider, 0)] // AdminConfigRequest
+    [InlineData(Meshstead.Config.AdminConfigTarget.Search, 1)]
+    [InlineData(Meshstead.Config.AdminConfigTarget.Voice, 2)]
+    [InlineData(Meshstead.Config.AdminConfigTarget.ImageGen, 3)]
+    [InlineData(Meshstead.Config.AdminConfigTarget.Channel, 4)]
+    [InlineData(Meshstead.Config.AdminConfigTarget.McpServer, 5)]
+    public void admin_config_target_numbers_never_change(Meshstead.Config.AdminConfigTarget value, int stored) => ((int)value).ShouldBe(stored);
 }
