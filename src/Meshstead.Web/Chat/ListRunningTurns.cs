@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -22,7 +23,9 @@ public sealed record RunningTurnView(
     DateTimeOffset StartedAt,
     int Step,
     string? Tool,
-    IReadOnlyList<SteeringNoteView>? Steering = null)
+    IReadOnlyList<SteeringNoteView>? Steering = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ChecklistItem>? Checklist = null)
 {
     /// <summary>
     /// The line for <paramref name="r"/>, or null when it is not running. Running is a parked turn (its card's expiry ends it), or
@@ -30,7 +33,12 @@ public sealed record RunningTurnView(
     /// listed forever. Not running either: a turn with no start time, and a listening turn before its first call (an engaged
     /// agent deciding whether to speak shows nothing, as it never showed a bubble).
     /// </summary>
-    public static RunningTurnView? For(TurnRecord r, TurnSettings settings, DateTimeOffset now, IReadOnlyDictionary<Guid, string>? personNames = null)
+    public static RunningTurnView? For(
+        TurnRecord r,
+        TurnSettings settings,
+        DateTimeOffset now,
+        IReadOnlyDictionary<Guid, string>? personNames = null,
+        IReadOnlyDictionary<string, List<ChecklistItem>>? activeChecklists = null)
     {
         if (r.StartedAt is not { } startedAt) return null;
         var running = r.Status == TurnStatus.AwaitingApproval
@@ -48,7 +56,12 @@ public sealed record RunningTurnView(
                 n.Text,
                 n.At)).ToList()
             : null;
-        return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool, steering);
+        IReadOnlyList<ChecklistItem>? checklist = r.ChecklistTouched
+            ? (r.Checklist.Count > 0 ? r.Checklist : null)
+            : (activeChecklists is not null && activeChecklists.TryGetValue(r.Agent, out var inherited) && inherited.Count > 0
+                ? inherited
+                : null);
+        return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool, steering, checklist);
     }
 
     /// <summary>The lines for <paramref name="records"/> (in any order): those <see cref="For"/> says are running, oldest start first.</summary>
@@ -56,8 +69,9 @@ public sealed record RunningTurnView(
         IEnumerable<TurnRecord> records,
         TurnSettings settings,
         DateTimeOffset now,
-        IReadOnlyDictionary<Guid, string>? personNames = null) =>
-        records.Select(r => For(r, settings, now, personNames)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
+        IReadOnlyDictionary<Guid, string>? personNames = null,
+        IReadOnlyDictionary<string, List<ChecklistItem>>? activeChecklists = null) =>
+        records.Select(r => For(r, settings, now, personNames, activeChecklists)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
 }
 
 public static class ListRunningTurnsEndpoint
@@ -98,6 +112,6 @@ public static class ListRunningTurnsEndpoint
             var people = await session.LoadManyAsync<Person>(ct, steerers);
             personNames = people.ToDictionary(p => p.Id, p => p.DisplayName);
         }
-        return RunningTurnView.Running(visible, settings, now, personNames);
+        return RunningTurnView.Running(visible, settings, now, personNames, thread.ActiveChecklists);
     }
 }

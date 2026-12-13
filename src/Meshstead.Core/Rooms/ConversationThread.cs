@@ -50,6 +50,8 @@ public sealed class ConversationThread
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
     /// <summary>Warm prompt-cache state per agent id; compaction clears it.</summary>
     public Dictionary<string, PromptCacheState> PromptCache { get; set; } = [];
+    /// <summary>Active structured checklist items per agent id; preserved across steps and thread compaction.</summary>
+    public Dictionary<string, List<ChecklistItem>> ActiveChecklists { get; set; } = [];
 
     /// <summary>Whether messages posted in this chat are currently off the record (<see cref="RecordingChanged"/>).</summary>
     public bool OffRecord { get; set; }
@@ -203,6 +205,16 @@ public sealed class ConversationThread
     {
         LastInputTokens.Clear();
         PromptCache.Clear();
+        if (e.ActiveChecklist is { Count: > 0 })
+            ActiveChecklists[e.Agent] = [.. e.ActiveChecklist];
+    }
+
+    public void Apply(TurnChecklistUpdated e)
+    {
+        if (e.Tasks.Count == 0)
+            ActiveChecklists.Remove(e.Agent);
+        else
+            ActiveChecklists[e.Agent] = [.. e.Tasks];
     }
 
     public void Apply(ApprovalRequested e) =>
@@ -215,6 +227,9 @@ public sealed class ConversationThread
 
     private void End(Guid turnId)
     {
+        var agent = ActiveTurn == turnId
+            ? ActiveAgent
+            : ParkedTurns.TryGetValue(turnId, out var parked) ? parked : null;
         if (ActiveTurn == turnId)
         {
             ActiveTurn = null;
@@ -226,6 +241,12 @@ public sealed class ConversationThread
         PendingRequiredTurns.Remove(turnId);
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);
+        if (!string.IsNullOrEmpty(agent)
+            && ActiveChecklists.TryGetValue(agent, out var tasks)
+            && tasks.All(t => t.Status == ChecklistStatus.Done))
+        {
+            ActiveChecklists.Remove(agent);
+        }
     }
 
     public void Apply(AgentEngaged e)

@@ -23,6 +23,7 @@ public sealed class ThreadSummaryRecord
     public string Text { get; set; } = "";
     public DateTimeOffset At { get; set; }
     public List<ArchivedToolOutputRef>? ArchivedOutputs { get; set; }
+    public List<ChecklistItem>? ActiveChecklist { get; set; }
 }
 
 /// <summary>Inline: one <see cref="ThreadSummaryRecord"/> per <see cref="ThreadCompacted"/>.</summary>
@@ -39,5 +40,6 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         Text = e.Data.Text,
         At = e.Data.At,
         ArchivedOutputs = e.Data.ArchivedOutputs is { Count: > 0 } ? [.. e.Data.ArchivedOutputs] : null,
+        ActiveChecklist = e.Data.ActiveChecklist is { Count: > 0 } ? [.. e.Data.ActiveChecklist] : null,
     };
 }

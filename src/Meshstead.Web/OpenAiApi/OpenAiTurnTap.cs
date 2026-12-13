@@ -92,6 +92,9 @@ public sealed class OpenAiTurnTap(ChannelTurnNotifier inner) : ITurnNotifier
     public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) =>
         inner.PromptCacheChanged(ctx, state);
 
+    public Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks) =>
+        inner.ChecklistUpdated(ctx, tasks);
+
     public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) =>
         inner.ApprovalRequested(ctx, approval, listening);
 

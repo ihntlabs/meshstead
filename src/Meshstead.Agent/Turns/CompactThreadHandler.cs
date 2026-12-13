@@ -243,7 +243,25 @@ public static class CompactThreadHandler
                 }
             }
 
-            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker, archivedIds);
+            List<ChecklistItem>? activeChecklist = null;
+            if (record.ChecklistTouched)
+            {
+                if (record.Checklist.Count > 0) activeChecklist = [.. record.Checklist];
+            }
+            else if (thread is not null && thread.ActiveChecklists.TryGetValue(agent.Id, out var threadChecklist) && threadChecklist.Count > 0)
+            {
+                activeChecklist = [.. threadChecklist];
+            }
+            else
+            {
+                var priorSeed = context.Summary?.ActiveChecklist is { Count: > 0 } priorTasks
+                    ? new TurnScratchpadState(null, priorTasks)
+                    : null;
+                var reconstructed = TurnScratchpad.StateFromSteps(context.Steps.Where(s => s.Agent == agent.Id), priorSeed);
+                if (reconstructed.Tasks.Count > 0) activeChecklist = [.. reconstructed.Tasks];
+            }
+
+            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker, archivedIds, activeChecklist);
             IChatClient client;
             try
             {
@@ -284,7 +302,8 @@ public static class CompactThreadHandler
                     CacheTtlSeconds: hasCacheActivity ? PromptCacheHints.ShortTtlSeconds : null,
                     CacheTier: hasCacheActivity ? PromptCacheTier.Background : null),
                 clock.GetUtcNow(),
-                archivedRefs);
+                archivedRefs,
+                activeChecklist);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {
@@ -342,7 +361,15 @@ public static class CompactThreadHandler
                 // Checked again under the lock: a turn that parked or queued since must still find its trigger.
                 kept = await OldestOpenTriggerAsync(w.Outbox.Session!, w.Stream.Aggregate, cmd.ThreadId, cmd.TurnId, ct) is not { } open
                     || compacted.UpToVersion < open;
-                if (kept) w.Stream.AppendOne(compacted);
+                if (kept)
+                {
+                    var latestChecklist = w.Record is { ChecklistTouched: true }
+                        ? (w.Record.Checklist.Count > 0 ? w.Record.Checklist.ToList() : null)
+                        : (w.Stream.Aggregate?.ActiveChecklists.TryGetValue(agent.Id, out var lockedChecklist) == true && lockedChecklist.Count > 0
+                            ? lockedChecklist.ToList()
+                            : compacted.ActiveChecklist);
+                    w.Stream.AppendOne(compacted with { ActiveChecklist = latestChecklist });
+                }
                 await w.Outbox.PublishAsync(next);
             }, ct);
         }

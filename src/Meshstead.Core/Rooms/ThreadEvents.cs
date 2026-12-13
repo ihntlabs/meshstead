@@ -175,3 +175,6 @@ public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageI
 
 /// <summary>Mid-turn steering note sent by a person while a turn is running or awaiting approval.</summary>
 public sealed record TurnSteered(Guid TurnId, Guid By, string Text, DateTimeOffset At) : ITurnEvent;
+
+/// <summary>The turn's structured checklist was updated (or cleared when <see cref="Tasks"/> is empty).</summary>
+public sealed record TurnChecklistUpdated(Guid TurnId, string Agent, List<ChecklistItem> Tasks, DateTimeOffset At) : ITurnEvent;

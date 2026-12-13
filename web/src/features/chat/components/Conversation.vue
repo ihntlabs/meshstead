@@ -35,6 +35,7 @@ import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
 import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
 import TypingBubble from './TypingBubble.vue'
+import TurnChecklist from './TurnChecklist.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
@@ -717,6 +718,13 @@ watch(
         </Button>
       </Transition>
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
+        <TurnChecklist
+          v-for="cl in chat.activeChecklists"
+          :key="cl.turnId"
+          :tasks="cl.tasks"
+          :agent-name="chat.agentName(cl.agent)"
+          class="mb-2"
+        />
         <ListeningChips class="mb-2" />
         <NodeApprovalBanner
           :approvals="chat.nodeApprovals"

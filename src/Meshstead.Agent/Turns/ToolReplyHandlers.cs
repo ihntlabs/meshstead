@@ -79,6 +79,7 @@ internal static class ToolReplies
         TurnRecord? record = null;
         ToolCallCompleted? written = null;
         List<IEvent> appended = [];
+        IReadOnlyList<ChecklistItem>? updatedChecklist = null;
         var wrote = await writer.WriteAsync(threadId, turnId, Open, async w =>
         {
             record = w.Record!;
@@ -86,6 +87,23 @@ internal static class ToolReplies
             w.Stream.AppendOne(written);
             // This attempt's events only: a retried write starts again from a fresh stream.
             appended = [];
+            updatedChecklist = null;
+            if (written.Outcome == ToolOutcome.Succeeded
+                && record.OpenCalls.Find(o => o.CallId == callId && o.Step == step) is { } openCall
+                && string.Equals(openCall.Tool, TurnScratchpad.ToolName, StringComparison.Ordinal)
+                && TurnScratchpad.TryParseStructuredCall(openCall.ArgumentsJson, out var scratchCall))
+            {
+                IReadOnlyList<ChecklistItem> currentTasks = record.ChecklistTouched
+                    ? record.Checklist
+                    : (w.Stream.Aggregate!.ActiveChecklists.TryGetValue(record.Agent, out var existing) ? existing : []);
+                var (nextState, err) = TurnScratchpad.Apply(new TurnScratchpadState(null, currentTasks), scratchCall);
+                if (err is null && !TurnScratchpad.TasksEqual(currentTasks, nextState.Tasks))
+                {
+                    var nextTasks = nextState.Tasks.ToList();
+                    w.Stream.AppendOne(new TurnChecklistUpdated(turnId, record.Agent, nextTasks, clock.GetUtcNow()));
+                    updatedChecklist = nextTasks;
+                }
+            }
             foreach (var part in await UnclaimedAsync(parts, store, ct))
             {
                 w.Stream.AppendOne(part);
@@ -110,8 +128,12 @@ internal static class ToolReplies
         var result = appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version)).ToList();
         // After ToolFinished, one notice each: a part that could not be announced does not stop the next.
         if (notice is { } partsCtx)
+        {
+            if (updatedChecklist is not null)
+                await TurnNotices.NotifyAsync(logger, () => notifier.ChecklistUpdated(partsCtx, updatedChecklist));
             foreach (var (part, version) in result)
                 await TurnNotices.NotifyAsync(logger, () => notifier.TurnPart(partsCtx, part, version));
+        }
         return result;
     }
 

@@ -19,6 +19,7 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
     public const string MessageEdited = "messageEdited";
     public const string MessageDeleted = "messageDeleted";
     public const string MessageReactionsChanged = "messageReactionsChanged";
+    public const string TurnChecklistUpdated = "turnChecklistUpdated";
 
     /// <summary>
     /// Registers the connection, then checks an application cookie's security stamp against the stored one (Identity's own check), and

@@ -183,7 +183,8 @@ public sealed record ThreadCompacted(
     string Text,
     TokenUsage? Usage,
     DateTimeOffset At,
-    List<ArchivedToolOutputRef>? ArchivedOutputs = null) : ITurnEvent;
+    List<ArchivedToolOutputRef>? ArchivedOutputs = null,
+    List<ChecklistItem>? ActiveChecklist = null) : ITurnEvent;
 
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.

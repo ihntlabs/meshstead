@@ -243,7 +243,8 @@ public static class CompactionInput
     /// everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
-        string agentName, int maxChars, PersonId? speaker = null, IReadOnlySet<string>? archivedArtifactIds = null)
+        string agentName, int maxChars, PersonId? speaker = null, IReadOnlySet<string>? archivedArtifactIds = null,
+        IReadOnlyList<ChecklistItem>? activeChecklist = null)
     {
         var version = Versions(woven);
         // What a step said and asked goes only as far as it would go in a prompt (StepWithholding).
@@ -281,11 +282,16 @@ public static class CompactionInput
             }
         }
 
-        // The summary folded in first, when it fits; then the newest lines that fit after it.
+        // The summary folded in first, when it fits; then any active checklist; then the newest lines that fit after it.
         var earlier = previous is null ? null : SummaryPrompt.EarlierSummary + previous;
+        var checklistBlock = activeChecklist is { Count: > 0 } && TurnScratchpad.FormatChecklist(activeChecklist) is { } formattedChecklist
+            ? SummaryPrompt.ActiveChecklist + formattedChecklist
+            : null;
         var budget = maxChars;
         if (earlier is not null && earlier.Length + 1 <= budget) budget -= earlier.Length + 1;
         else earlier = null;
+        if (checklistBlock is not null && checklistBlock.Length + 1 <= budget) budget -= checklistBlock.Length + 1;
+        else checklistBlock = null;
 
         var kept = new List<string>();
         var used = 0;
@@ -295,6 +301,7 @@ public static class CompactionInput
             if (used > budget) break;
             kept.Add(lines[i]);
         }
+        if (checklistBlock is not null) kept.Add(checklistBlock);
         if (earlier is not null) kept.Add(earlier);
         kept.Reverse();
         return string.Join("\n", kept);

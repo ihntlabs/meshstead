@@ -22,6 +22,7 @@ import type {
   ApprovalResolvedEvent,
   BackgroundProcessActivity,
   ChatMessage,
+  ChecklistItem,
   Checkpoint,
   CheckpointsChangedEvent,
   ComposerAttachment,
@@ -45,6 +46,7 @@ import type {
   TimelineItem,
   ToolFinishedEvent,
   ToolStartedEvent,
+  TurnChecklistUpdatedEvent,
   TurnCompletedEvent,
   TurnDeltaEvent,
   TurnFailedEvent,
@@ -112,6 +114,10 @@ export const useChat = defineStore('chat', () => {
   const currentThreadId = ref<string | null>(null)
   const messages = shallowRef<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
+  const turnChecklists = shallowRef<Record<string, { turnId: string; agent: string; tasks: ChecklistItem[] }>>({})
+  const activeChecklists = computed(() =>
+    Object.values(turnChecklists.value).filter((entry) => entry.tasks.length > 0),
+  )
   const approvals = shallowRef<Approval[]>([])
   const vaultRequests = shallowRef<VaultRequest[]>([])
   const pendingVaultRequests = ref(new Set<string>())
@@ -292,6 +298,7 @@ export const useChat = defineStore('chat', () => {
     if (m.turnId) {
       endedTurns.add(m.turnId)
       typing.value = typing.value.filter((t) => t.turnId !== m.turnId)
+      clearTurnChecklist(m.turnId)
       syncLiveTurnIds()
     }
     addMessage(m)
@@ -414,9 +421,28 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  function clearTurnChecklist(turnId: string) {
+    if (!(turnId in turnChecklists.value)) return
+    const { [turnId]: _, ...rest } = turnChecklists.value
+    turnChecklists.value = rest
+  }
+
+  function onTurnChecklistUpdated(e: TurnChecklistUpdatedEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    if (!e.tasks || e.tasks.length === 0) {
+      clearTurnChecklist(e.turnId)
+      return
+    }
+    turnChecklists.value = {
+      ...turnChecklists.value,
+      [e.turnId]: { turnId: e.turnId, agent: e.agent, tasks: [...e.tasks] },
+    }
+  }
+
   function onTurnCompleted(e: TurnCompletedEvent) {
     endedTurns.add(e.turnId)
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+    clearTurnChecklist(e.turnId)
     syncLiveTurnIds()
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
@@ -427,6 +453,7 @@ export const useChat = defineStore('chat', () => {
     endedTurns.add(e.turnId)
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
+    clearTurnChecklist(e.turnId)
     if (currentThreadId.value) void reloadCheckpoints(currentThreadId.value)
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
@@ -608,10 +635,17 @@ export const useChat = defineStore('chat', () => {
     for (const gone of typing.value.filter((t) => !named.has(t.turnId) && t.arrivedAt < askedAt)) {
       startedCalls.delete(gone.turnId)
       finishedCalls.delete(gone.turnId)
+      clearTurnChecklist(gone.turnId)
     }
     typing.value = typing.value.filter((t) => named.has(t.turnId) || t.arrivedAt >= askedAt)
+    const nextChecklists: Record<string, { turnId: string; agent: string; tasks: ChecklistItem[] }> = { ...turnChecklists.value }
+    let checklistsChanged = false
     for (const l of listed) {
       if (endedTurns.has(l.turnId)) continue
+      if (l.checklist && l.checklist.length > 0) {
+        nextChecklists[l.turnId] = { turnId: l.turnId, agent: l.agent, tasks: [...l.checklist] }
+        checklistsChanged = true
+      }
       const bubble = typing.value.find((t) => t.turnId === l.turnId)
       if (bubble) {
         bubble.startedAt = timeOf(l.startedAt)
@@ -625,6 +659,7 @@ export const useChat = defineStore('chat', () => {
         typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], steering, listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now(), rebuilt: true })
       }
     }
+    if (checklistsChanged) turnChecklists.value = nextChecklists
     syncLiveTurnIds()
   }
 
@@ -919,6 +954,7 @@ export const useChat = defineStore('chat', () => {
         checkpointsChanged: onCheckpointsChanged as (p: never) => void,
         toolStarted: onToolStarted as (p: never) => void,
         toolFinished: onToolFinished as (p: never) => void,
+        turnChecklistUpdated: onTurnChecklistUpdated as (p: never) => void,
         approvalRequested: onApprovalRequested as (p: never) => void,
         approvalResolved: onApprovalResolved as (p: never) => void,
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
@@ -976,6 +1012,7 @@ export const useChat = defineStore('chat', () => {
     currentThreadId.value = threadId
     if (!reload) {
       typing.value = []
+      turnChecklists.value = {}
       approvals.value = []
       vaultRequests.value = []
       pendingVaultRequests.value.clear()
@@ -1175,6 +1212,7 @@ export const useChat = defineStore('chat', () => {
     latestLiveScreen.value = null
     clearPendingDraft()
     typing.value = []
+    turnChecklists.value = {}
     approvals.value = []
     vaultRequests.value = []
     pendingVaultRequests.value.clear()
@@ -1300,6 +1338,9 @@ export const useChat = defineStore('chat', () => {
     isPending,
     onToolStarted,
     onToolFinished,
+    turnChecklists,
+    activeChecklists,
+    onTurnChecklistUpdated,
     onTurnReset,
     onApprovalRequested,
     onApprovalResolved,

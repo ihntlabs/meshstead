@@ -73,6 +73,16 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
 
+    /// <summary>A turn's structured checklist changed. To the turn's audience still in the room, like <see cref="ToolStarted"/>.</summary>
+    public Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, ChatHub.TurnChecklistUpdated, new
+        {
+            threadId = ctx.Thread.Value,
+            turnId = ctx.Turn.Value,
+            agent = ctx.Agent.Value,
+            tasks = tasks.Select(t => new { id = t.Id, title = t.Title, status = t.Status }).ToList(),
+        });
+
     /// <summary>
     /// A part (a shared file, or a skill's change) stored after its call's result. Computed per connection at send time: the
     /// connection's person must be in the room now (<see cref="SendAsync"/>) and pass <see cref="VisibilityPolicy.CanSee"/> for the

@@ -435,7 +435,16 @@ public static class DecideNextHandler
                 }
             }
 
-            var scratchpadNotes = TurnScratchpad.FromSteps(currentTurnSteps);
+            var summarySeed = context.Summary?.ActiveChecklist is { Count: > 0 } summaryChecklist
+                ? new TurnScratchpadState(null, summaryChecklist)
+                : null;
+            var stepScratchpad = TurnScratchpad.StateFromSteps(currentTurnSteps, summarySeed);
+            IReadOnlyList<ChecklistItem> effectiveTasks = record.ChecklistTouched
+                ? record.Checklist
+                : (loaded.Thread?.ActiveChecklists.TryGetValue(agent.Id, out var threadTasks) == true && threadTasks.Count > 0
+                    ? threadTasks
+                    : stepScratchpad.Tasks);
+            var scratchpadNotes = TurnScratchpad.FormatForPrompt(new TurnScratchpadState(stepScratchpad.Notes, effectiveTasks));
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             SkillIndex? skills = null;
