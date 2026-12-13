@@ -257,4 +257,10 @@ public class StoredEnumTests
     [InlineData(Meshstead.Config.AdminConfigTarget.Channel, 4)]
     [InlineData(Meshstead.Config.AdminConfigTarget.McpServer, 5)]
     public void admin_config_target_numbers_never_change(Meshstead.Config.AdminConfigTarget value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(ReasoningEffort.Low, 1)] // AgentDefinition, TurnStarted, TurnRecord, RunTurn
+    [InlineData(ReasoningEffort.Medium, 2)]
+    [InlineData(ReasoningEffort.High, 3)]
+    public void reasoning_effort_numbers_never_change(ReasoningEffort value, int stored) => ((int)value).ShouldBe(stored);
 }
