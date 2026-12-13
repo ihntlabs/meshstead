@@ -63,6 +63,7 @@ const kindLabels: Record<string, string> = {
   SystemEmailUpdated: 'Updated system email',
   OAuthClientsUpdated: 'Updated OAuth clients',
   CostGovernanceUpdated: 'Updated cost governance',
+  SkillReviewModelUpdated: 'Updated skill review model',
   Created: 'Created',
   OwnerChanged: 'Changed owner',
   Archived: 'Archived',

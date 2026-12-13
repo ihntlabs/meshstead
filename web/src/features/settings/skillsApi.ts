@@ -22,6 +22,9 @@ export type SkillRow = {
   sharingRevision?: number
   matchesWiderCopy?: boolean
   canManageSharing?: boolean
+  useCount?: number
+  frictionUseCount?: number
+  lastUsedAt?: string | null
 }
 
 export type SkillChange = {

@@ -442,4 +442,102 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AllSkillVersionsAsync()).ShouldHaveSingleItem().Body.ShouldBe("1. Build.");
         (await StoredAsync(thread))!.Outcome.ShouldBe(SkillReview.Failed);
     }
+
+    [Fact]
+    public async Task org_skill_review_model_override_is_used_when_configured()
+    {
+        var w = await WorldAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Json(new Meshstead.Web.Admin.SkillReviewModelRequest("echo", "echo-override")).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(200);
+        });
+        var thread = await ChatAsync(w.MemberA, w.PrivateA);
+
+        await ReviewAsync(thread, null, new FakeStep("done"));
+
+        await using var q = f.Query();
+        var call = (await q.Query<BackgroundProviderCallRecord>().Where(c => c.ThreadId == thread && c.Purpose == "skill review").ToListAsync()).ShouldHaveSingleItem();
+        (call.Provider, call.Model).ShouldBe(("echo", "echo-override"));
+    }
+
+    [Fact]
+    public async Task review_records_skill_telemetry_without_double_counting_and_resets_on_patch()
+    {
+        var w = await WorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "ship", "1. Ship.", privateTo: w.MemberA);
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+
+        f.Model.Script(
+            new FakeStep(Calls: [Call(SkillTools.View, """{"name":"ship"}""")]),
+            new FakeStep(Calls: [Call("work_tool", "{}"), Call("work_tool", "{}")]),
+            new FakeStep(Calls: [Call("work_tool", "{}")]),
+            new FakeStep("done"));
+        await f.PostAndWaitAsync(w.MemberA, thread, "@helper check ship");
+        f.Clock.Advance(Past);
+
+        await ReviewAsync(thread);
+
+        var afterFirst = await HeadAsync(skill.Id);
+        afterFirst.UseCount.ShouldBe(1);
+        afterFirst.LastUsedAt.ShouldNotBeNull();
+
+        // Next turn does not use the skill: second review must not double-count earlier usage.
+        await f.PostAndWaitAsync(w.MemberA, thread, "@helper thanks");
+        f.Clock.Advance(SkillLimits.ReviewInterval + TimeSpan.FromMinutes(1));
+        await ReviewAsync(thread);
+        (await HeadAsync(skill.Id)).UseCount.ShouldBe(1);
+
+        // Patching the skill resets telemetry counters.
+        f.Clock.Advance(TimeSpan.FromMinutes(1));
+        await f.PostAndWaitAsync(w.MemberA, thread, "@helper actually add step 2");
+        f.Clock.Advance(SkillLimits.ReviewInterval + TimeSpan.FromMinutes(1));
+        await ReviewAsync(thread, null, View("ship"), Manage("""{"action":"patch","name":"ship","body":"1. Test.\n2. Ship."}"""), new FakeStep("done"));
+        var afterPatch = await HeadAsync(skill.Id);
+        afterPatch.UseCount.ShouldBe(0);
+        afterPatch.FrictionUseCount.ShouldBe(0);
+        afterPatch.TelemetryResetAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task reviewer_cannot_auto_prune_human_backed_skill_but_can_reversibly_prune_agent_concluded_skill()
+    {
+        var w = await WorldAsync();
+        var createRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new { name = "human-skill", description = "Steps", body = "1. Keep.", scope = "room", roomId = w.PrivateA })
+                .ToUrl($"/api/agents/{SkillWorld.Agent}/skills");
+            s.StatusCodeShouldBe(200);
+        });
+        using var createdJson = System.Text.Json.JsonDocument.Parse(await createRes.ReadAsTextAsync());
+        var humanSkillId = createdJson.RootElement.GetProperty("skillId").GetGuid();
+
+        var thread = await ChatAsync(w.MemberA, w.PrivateA);
+        // First review creates an AgentConclusion-only skill.
+        await ReviewAsync(thread, null, Create("agent-skill", body: "1. Temp."), new FakeStep("done"));
+        var agentSkill = (await f.AllSkillsAsync()).Single(s => s.Name == "agent-skill");
+
+        await f.PostAndWaitAsync(w.MemberA, thread, "@helper clean up unused");
+        f.Clock.Advance(SkillLimits.ReviewInterval + TimeSpan.FromMinutes(1));
+        Mark();
+
+        await ReviewAsync(thread, null,
+            View("human-skill"),
+            Manage("""{"action":"delete","name":"human-skill"}"""),
+            View("agent-skill"),
+            Manage("""{"action":"delete","name":"agent-skill"}"""),
+            new FakeStep("done"));
+
+        var answers = Prompts[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Select(r => r.Result!.ToString()!).ToList();
+        answers.ShouldContain(SkillCopy.ProtectedFromAutoPrune("human-skill"));
+        (await HeadAsync(humanSkillId)).DeletedAt.ShouldBeNull();
+
+        var deletedAgentSkill = await HeadAsync(agentSkill.Id);
+        deletedAgentSkill.DeletedAt.ShouldNotBeNull();
+        var deleteVersion = (await f.AllSkillVersionsAsync(agentSkill.Id)).Single(v => v.Kind == SkillChangeKind.Deleted);
+        await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Url($"/api/skill-changes/{deleteVersion.Id}/undo"); s.StatusCodeShouldBe(204); });
+        (await HeadAsync(agentSkill.Id)).DeletedAt.ShouldBeNull();
+    }
 }

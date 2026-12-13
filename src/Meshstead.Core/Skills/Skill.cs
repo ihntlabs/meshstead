@@ -56,6 +56,12 @@ public sealed class Skill
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset? ReviewedAt { get; set; }
+    /// <summary>Quiet-thread count of turns that loaded this skill (<c>skill_view</c> or <c>/skill</c>) since the last content reset.</summary>
+    public int UseCount { get; set; }
+    /// <summary>Subset of <see cref="UseCount"/> turns that experienced harness friction.</summary>
+    public int FrictionUseCount { get; set; }
+    public DateTimeOffset? LastUsedAt { get; set; }
+    public DateTimeOffset? TelemetryResetAt { get; set; }
 }
 
 /// <summary>A file that belongs to a skill: a path under <c>references/</c>, <c>scripts/</c> or <c>templates/</c>, and its text.</summary>

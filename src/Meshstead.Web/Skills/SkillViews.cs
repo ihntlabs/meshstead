@@ -29,7 +29,10 @@ public sealed record SkillRow(
     IReadOnlyList<string> SharedAgents,
     int SharingRevision,
     bool MatchesWiderCopy,
-    bool CanManageSharing);
+    bool CanManageSharing,
+    int UseCount = 0,
+    int FrictionUseCount = 0,
+    DateTimeOffset? LastUsedAt = null);
 
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
@@ -105,7 +108,10 @@ internal static class SkillViews
             listed.VisibleSharedAgents ?? (isLibrary && !skill.AllAgents ? skill.SharedAgents : []),
             isLibrary ? skill.SharingRevision : 0,
             listed.MatchesWiderCopy,
-            SkillAuthority.MayManageSharing(skill, caller));
+            SkillAuthority.MayManageSharing(skill, caller),
+            skill.UseCount,
+            skill.FrictionUseCount,
+            skill.LastUsedAt);
     }
 
     public static SkillPage Page(ShownSkill shown, AuthorNames names, Person caller) => new(

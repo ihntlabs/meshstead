@@ -141,6 +141,12 @@ const where = (row: SkillRow) => {
 }
 const who = (c: RecentSkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
+const isHighFriction = (row: SkillRow) => (row.frictionUseCount ?? 0) >= 2 && (row.frictionUseCount ?? 0) * 2 >= (row.useCount ?? 1)
+const usageText = (row: SkillRow) => {
+  const uses = row.useCount ?? 0
+  if (uses <= 0) return ''
+  return ` · used ${uses}×${row.lastUsedAt ? ` · last used ${date(row.lastUsedAt)}` : ''}`
+}
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
 const error = computed(() => (list.error.value ? message(list.error.value) : null))
 </script>
@@ -188,9 +194,17 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
               <span class="text-[0.9375rem] font-semibold break-words text-foreground">{{ group.primary.name }}</span>
               <Badge v-if="group.primary.reach === 'library'" variant="secondary" data-shared-badge>{{ libraryBadge(group.primary) }}</Badge>
               <Badge v-if="group.extraCount > 0" variant="outline" data-extra-copies>{{ group.extraLabel }}</Badge>
+              <Badge
+                v-if="isHighFriction(group.primary)"
+                data-friction-badge
+                variant="outline"
+                class="border-status-warning/40 bg-status-warning/10 text-status-warning"
+              >
+                Needs review · {{ group.primary.frictionUseCount }}/{{ group.primary.useCount }} friction
+              </Badge>
             </div>
             <span class="text-sm break-words text-muted-foreground">{{ group.primary.description }}</span>
-            <span data-where class="text-sm text-muted-foreground">{{ where(group.primary) }} · changed {{ date(group.primary.lastChangeAt) }}</span>
+            <span data-where class="text-sm text-muted-foreground">{{ where(group.primary) }} · changed {{ date(group.primary.lastChangeAt) }}{{ usageText(group.primary) }}</span>
           </button>
         </li>
         <li v-for="b in list.data.value.bundled" :key="b.name" data-bundled class="rounded-2xl border bg-card p-4 shadow-soft">

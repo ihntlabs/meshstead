@@ -118,6 +118,10 @@ public static class SkillCopy
     /// <summary>Reviewer only: a change to a skill it has not read in this review.</summary>
     public static string ReadFirst(string name) => $"Read '{name}' with skill_view before changing it.";
 
+    /// <summary>Reviewer only: refusing automatic deletion of a person-authored, imported, or person-corrected skill.</summary>
+    public static string ProtectedFromAutoPrune(string name) =>
+        $"'{name}' was authored or corrected by a person, so it cannot be auto-pruned without a person's explicit instruction. Patch it instead, or leave it for a person to remove on the Skills page.";
+
     /// <summary>A file or a split that would leave the skill as it is: no version is written.</summary>
     public const string ChangesNothing = "The skill holds exactly that already, so nothing was changed.";
 

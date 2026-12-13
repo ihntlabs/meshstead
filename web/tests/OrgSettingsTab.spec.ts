@@ -9,8 +9,11 @@ import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 async function mountTab(routes: Record<string, { status: number; body?: unknown }> = {}) {
   const client = testQueryClient()
   const stub = stubApi({
-    'GET /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Riverside' } },
-    'PUT /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Northwind' } },
+    'GET /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Riverside', skillReviewModel: null } },
+    'PUT /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Northwind', skillReviewModel: null } },
+    'GET /api/admin/providers': { status: 200, body: ['anthropic', 'ollama'] },
+    'GET /api/admin/providers/anthropic/models': { status: 200, body: { models: ['claude-opus-4', 'claude-sonnet-4'] } },
+    'PUT /api/admin/skill-review-model': { status: 200, body: { skillReviewModel: { provider: 'anthropic', model: 'claude-opus-4' } } },
     ...routes,
   })
   const pinia = createPinia()
@@ -58,5 +61,22 @@ describe('OrgSettingsTab', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-save-error]').text()).toContain('Organization name is required.')
+  })
+
+  it('saves_and_clears_org_skill_review_model', async () => {
+    const { wrapper, fetchMock, client } = await mountTab()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    await wrapper.get('[data-skill-review-provider]').setValue('anthropic')
+    for (let i = 0; i < 4; i++) await flush()
+
+    await wrapper.get('[data-skill-review-model]').setValue('claude-opus-4')
+    await wrapper.get('[data-skill-review-model-card] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([url, init]) => String(url).includes('/api/admin/skill-review-model') && init?.method === 'PUT')
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ provider: 'anthropic', model: 'claude-opus-4' })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
   })
 })

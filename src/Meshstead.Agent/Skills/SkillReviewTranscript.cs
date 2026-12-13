@@ -25,7 +25,7 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     /// <param name="held">The secrets to take out before anything is cut: half a key is still most of one.</param>
     public static SkillReviewTranscript Build(IReadOnlyList<MessageRecord> messages, IReadOnlyList<TurnStepRecord> steps, string agent,
         IReadOnlySet<Guid> people, Func<MessageRecord, string> author, IReadOnlySet<string> knownTools, IReadOnlyList<string> held,
-        long reviewedTo, int maxChars, DateTimeOffset? offRecordFrom = null)
+        long reviewedTo, int maxChars, DateTimeOffset? offRecordFrom = null, IReadOnlyList<SkillReviewFrictionNote>? frictionNotes = null)
     {
         bool IsCut(DateTimeOffset at) => offRecordFrom is { } from && at >= from;
         var shown = messages.Where(m => !m.OffRecord && (m.AuthorKind == AuthorKind.Person || !IsCut(m.At))).ToList();
@@ -34,6 +34,7 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
 
         var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(SecretForms.ScrubText(m.Text, held), Math.Min(MaxMessageChars, maxChars / 4)))}\n"))
             .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, Text: c.Line + "\n")))
+            .Concat((frictionNotes ?? []).Select(n => (n.Version, Message: (MessageRecord?)null, Text: $"[harness: {n.Tag}]\n")))
             .OrderBy(e => e.Version)
             .ToList();
 

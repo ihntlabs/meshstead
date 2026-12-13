@@ -361,4 +361,65 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             bob.TimeZone.ShouldBe("America/Los_Angeles");
         }
     }
+
+    [Fact]
+    public async Task admin_can_set_and_clear_org_skill_review_model_with_validation_and_audit()
+    {
+        var setup = await f.SetupOrgAsync("Admin");
+        var member = await f.AddPersonAsync(setup.PersonId, "Member");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member.PersonId);
+            s.Put.Json(new SkillReviewModelRequest("echo", "echo-1")).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(403);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new SkillReviewModelRequest("echo", "")).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(400);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new SkillReviewModelRequest("no-such-provider", "m1")).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(400);
+        });
+
+        var setRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new SkillReviewModelRequest("echo", "echo-1")).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(200);
+        });
+        var setView = (await setRes.ReadAsJsonAsync<SkillReviewModelView>()).ShouldNotBeNull();
+        setView.SkillReviewModel.ShouldBe(new ProviderChoice("echo", "echo-1"));
+
+        var orgRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/org");
+            s.StatusCodeShouldBe(200);
+        });
+        var orgView = (await orgRes.ReadAsJsonAsync<OrgSettingsView>()).ShouldNotBeNull();
+        orgView.SkillReviewModel.ShouldBe(new ProviderChoice("echo", "echo-1"));
+
+        var clearRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new SkillReviewModelRequest(null, null)).ToUrl("/api/admin/skill-review-model");
+            s.StatusCodeShouldBe(200);
+        });
+        var clearView = (await clearRes.ReadAsJsonAsync<SkillReviewModelView>()).ShouldNotBeNull();
+        clearView.SkillReviewModel.ShouldBeNull();
+
+        await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        var audits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == orgView.Id && a.Kind == OrgAuditKind.SkillReviewModelUpdated)
+            .ToListAsync();
+        audits.Count.ShouldBe(2);
+    }
 }

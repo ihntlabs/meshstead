@@ -5,6 +5,7 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
@@ -305,6 +306,7 @@ const undoable = (c: SkillChange, all: SkillChange[]) =>
 
 const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
+const isHighFriction = (row: SkillRow) => (row.frictionUseCount ?? 0) >= 2 && (row.frictionUseCount ?? 0) * 2 >= (row.useCount ?? 1)
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
 </script>
 
@@ -344,6 +346,18 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
         </div>
 
         <p v-if="shown.row.reach === 'library'" data-library-sharing-summary class="text-sm text-muted-foreground">{{ librarySummary(shown.row) }}</p>
+
+        <div v-if="(shown.row.useCount ?? 0) > 0" data-skill-usage-summary class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <span>Used {{ shown.row.useCount }}×<template v-if="shown.row.lastUsedAt"> · last used {{ date(shown.row.lastUsedAt) }}</template></span>
+          <Badge
+            v-if="isHighFriction(shown.row)"
+            data-detail-friction-badge
+            variant="outline"
+            class="border-status-warning/40 bg-status-warning/10 text-status-warning"
+          >
+            Needs review · {{ shown.row.frictionUseCount }}/{{ shown.row.useCount }} friction
+          </Badge>
+        </div>
 
         <pre data-body class="rounded-xl border bg-secondary/40 p-3 text-sm break-words whitespace-pre-wrap">{{ shown.body }}</pre>
         <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
