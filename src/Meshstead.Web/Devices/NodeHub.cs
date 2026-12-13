@@ -106,6 +106,15 @@ public sealed class NodeHub(
         return registry.ReportStatusAsync(Context.ConnectionId, update);
     }
 
+    /// <summary>Bounded Base64 PNG chunk uploaded by <c>meshstead-node</c> for an active <c>device_screenshot</c> call.</summary>
+    public Task ReportToolChunk(NodeToolChunk chunk)
+    {
+        if (chunk is null || string.IsNullOrWhiteSpace(chunk.CallKey))
+            return Task.CompletedTask;
+        registry.RecordCallChunk(Context.ConnectionId, chunk);
+        return Task.CompletedTask;
+    }
+
     /// <summary>Terminal tool execution result returned from <c>meshstead-node</c>.</summary>
     public Task ReportToolResult(NodeToolResponse response)
     {

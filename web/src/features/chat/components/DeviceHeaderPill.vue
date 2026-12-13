@@ -92,7 +92,10 @@ function postureSummary(device: UserDeviceView): string {
   const files = device.filesPosture === 'AllowInRoots'
     ? `Files: Roots (${device.allowedRootCount})`
     : `Files: ${device.filesPosture}`
-  return `${files} · Shell: ${device.shellPosture}`
+  const base = `${files} · Shell: ${device.shellPosture}`
+  return device.screenPosture && device.screenPosture !== 'Off'
+    ? `${base} · Screen: ${device.screenPosture}`
+    : base
 }
 </script>
 

@@ -67,7 +67,12 @@ function postureSummary(d: UserDeviceView): string {
     : d.shellPosture === 'Ask'
       ? 'Shell: Ask locally'
       : 'Shell: Off'
-  return `${files} · ${shell}`
+  const screen = d.screenPosture === 'Allow'
+    ? 'Screen: Allow'
+    : d.screenPosture === 'Ask'
+      ? 'Screen: Ask locally'
+      : null
+  return screen ? `${files} · ${shell} · ${screen}` : `${files} · ${shell}`
 }
 </script>
 

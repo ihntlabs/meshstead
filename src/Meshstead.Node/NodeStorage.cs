@@ -12,7 +12,10 @@ public sealed record NodeCredentials(
     string DeviceName,
     string Token,
     string TokenPrefix,
-    DateTimeOffset PairedAt);
+    DateTimeOffset PairedAt,
+    string? TokenStorage = null,
+    string? KeychainAccount = null,
+    string? ProtectedToken = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -24,17 +27,22 @@ internal sealed partial class NodeLocalJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// Manages <c>~/.config/meshstead-node</c> (<c>0700</c>), <c>credentials.json</c> (<c>0600</c>),
+/// optional OS keychain token custody (<see cref="INodeKeychain"/> with automatic <c>0600</c> file fallback),
 /// and <c>policy.json</c> (<c>0600</c>), failing closed if permissions are broader than owner-only on Unix.
 /// </summary>
 public sealed class NodeStorage
 {
+    private readonly INodeKeychain _keychain;
+
     public string ConfigDir { get; }
     public string HomeDir { get; }
     public string CredentialsPath => Path.Combine(ConfigDir, "credentials.json");
     public string PolicyPath => Path.Combine(ConfigDir, "policy.json");
     public string ControlSocketPath => Path.Combine(ConfigDir, "control.sock");
+    public INodeKeychain Keychain => _keychain;
+    public string LastTokenStorage { get; private set; } = "file";
 
-    public NodeStorage(string? configDir = null, string? homeDir = null)
+    public NodeStorage(string? configDir = null, string? homeDir = null, INodeKeychain? keychain = null)
     {
         HomeDir = string.IsNullOrWhiteSpace(homeDir)
             ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -43,19 +51,24 @@ public sealed class NodeStorage
         if (!string.IsNullOrWhiteSpace(configDir))
         {
             ConfigDir = Path.GetFullPath(configDir);
+            // Explicit configDir (typically tests) uses NullNodeKeychain unless a keychain is injected explicitly.
+            _keychain = keychain ?? NullNodeKeychain.Instance;
         }
         else if (Environment.GetEnvironmentVariable("MESHSTEAD_NODE_HOME") is { Length: > 0 } envDir)
         {
             ConfigDir = Path.GetFullPath(envDir);
+            _keychain = keychain ?? NodeKeychain.CreateDefault();
         }
         else if (OperatingSystem.IsWindows())
         {
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             ConfigDir = Path.Combine(appData, "meshstead-node");
+            _keychain = keychain ?? NodeKeychain.CreateDefault();
         }
         else
         {
             ConfigDir = Path.Combine(HomeDir, ".config", "meshstead-node");
+            _keychain = keychain ?? NodeKeychain.CreateDefault();
         }
     }
 
@@ -87,7 +100,49 @@ public sealed class NodeStorage
     public void SaveCredentials(NodeCredentials credentials)
     {
         EnsureConfigDir();
-        var json = JsonSerializer.Serialize(credentials, NodeLocalJsonContext.Default.NodeCredentials);
+        NodeCredentials toPersist;
+
+        if (_keychain.Kind != NodeKeychainKind.None)
+        {
+            var account = string.IsNullOrWhiteSpace(credentials.KeychainAccount)
+                ? NodeKeychain.AccountForDevice(credentials.DeviceId)
+                : credentials.KeychainAccount;
+
+            if (_keychain.TryStore(account, credentials.Token, out var protectedBlob, out _))
+            {
+                var label = _keychain.StorageLabel;
+                LastTokenStorage = label;
+                toPersist = credentials with
+                {
+                    Token = "",
+                    TokenStorage = label,
+                    KeychainAccount = account,
+                    ProtectedToken = protectedBlob,
+                };
+            }
+            else
+            {
+                LastTokenStorage = "file";
+                toPersist = credentials with
+                {
+                    TokenStorage = "file",
+                    KeychainAccount = null,
+                    ProtectedToken = null,
+                };
+            }
+        }
+        else
+        {
+            LastTokenStorage = "file";
+            toPersist = credentials with
+            {
+                TokenStorage = "file",
+                KeychainAccount = null,
+                ProtectedToken = null,
+            };
+        }
+
+        var json = JsonSerializer.Serialize(toPersist, NodeLocalJsonContext.Default.NodeCredentials);
         WriteOwnerOnlyFile(CredentialsPath, json);
     }
 
@@ -107,18 +162,87 @@ public sealed class NodeStorage
         {
             var json = File.ReadAllText(CredentialsPath, Encoding.UTF8);
             var creds = JsonSerializer.Deserialize(json, NodeLocalJsonContext.Default.NodeCredentials);
-            if (creds is null || string.IsNullOrWhiteSpace(creds.Token) || string.IsNullOrWhiteSpace(creds.ServerUrl))
+            if (creds is null || string.IsNullOrWhiteSpace(creds.ServerUrl))
             {
                 error = "Credentials file is incomplete or corrupted.";
                 return null;
             }
-            return creds;
+
+            var storageMode = string.IsNullOrWhiteSpace(creds.TokenStorage) ? "file" : creds.TokenStorage.Trim().ToLowerInvariant();
+            if (storageMode is "keychain" or "dpapi")
+            {
+                var account = string.IsNullOrWhiteSpace(creds.KeychainAccount)
+                    ? NodeKeychain.AccountForDevice(creds.DeviceId)
+                    : creds.KeychainAccount;
+
+                if (!_keychain.TryLoad(account, creds.ProtectedToken, out var loadedToken, out var kcErr)
+                    || string.IsNullOrWhiteSpace(loadedToken))
+                {
+                    error = $"Could not load device token from OS {storageMode}: {kcErr ?? "token not found"}. Re-pair this device or unlock your OS keychain.";
+                    return null;
+                }
+
+                LastTokenStorage = storageMode;
+                return creds with { Token = loadedToken, TokenStorage = storageMode, KeychainAccount = account };
+            }
+
+            if (string.IsNullOrWhiteSpace(creds.Token))
+            {
+                error = "Credentials file is incomplete or corrupted.";
+                return null;
+            }
+
+            LastTokenStorage = "file";
+            return creds with { TokenStorage = "file" };
         }
         catch (Exception ex)
         {
             error = $"Could not read credentials: {ex.Message}";
             return null;
         }
+    }
+
+    /// <summary>Deletes stored credentials from both the OS keychain (if used) and <c>credentials.json</c>.</summary>
+    public bool DeleteCredentials(out string? error)
+    {
+        error = null;
+        string? accountToDelete = null;
+        var shouldClearKeychain = false;
+
+        if (File.Exists(CredentialsPath))
+        {
+            try
+            {
+                var json = File.ReadAllText(CredentialsPath, Encoding.UTF8);
+                var creds = JsonSerializer.Deserialize(json, NodeLocalJsonContext.Default.NodeCredentials);
+                if (creds is not null && string.Equals(creds.TokenStorage, "keychain", StringComparison.OrdinalIgnoreCase))
+                {
+                    shouldClearKeychain = true;
+                    accountToDelete = string.IsNullOrWhiteSpace(creds.KeychainAccount)
+                        ? NodeKeychain.AccountForDevice(creds.DeviceId)
+                        : creds.KeychainAccount;
+                }
+            }
+            catch
+            {
+                // Still proceed to remove local credentials.json.
+            }
+
+            try
+            {
+                File.Delete(CredentialsPath);
+            }
+            catch (Exception ex)
+            {
+                error = $"Could not delete '{CredentialsPath}': {ex.Message}";
+                return false;
+            }
+        }
+
+        if (shouldClearKeychain && accountToDelete is not null)
+            _keychain.TryDelete(accountToDelete, out _);
+
+        return true;
     }
 
     public NodePolicyConfig LoadPolicyConfig(out string? error)
@@ -130,19 +254,19 @@ public sealed class NodeStorage
         if (NodePolicy.CheckConfigPermissions(PolicyPath, ConfigDir) is { } permError)
         {
             error = permError;
-            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off };
+            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
         }
 
         try
         {
             var json = File.ReadAllText(PolicyPath, Encoding.UTF8);
             return JsonSerializer.Deserialize(json, NodeProtocolJsonContext.Indented.NodePolicyConfig)
-                ?? new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off };
+                ?? new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
         }
         catch (Exception ex)
         {
             error = $"Could not parse policy.json (failing closed to Off): {ex.Message}";
-            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off };
+            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
         }
     }
 

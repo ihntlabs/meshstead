@@ -76,6 +76,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
               inGraceWindow: false,
               filesPosture: 'AllowInRoots',
               shellPosture: 'Off',
+              screenPosture: 'Ask',
               allowedRootCount: 2,
               connectedAt: '2026-12-12T12:00:00Z',
             },
@@ -101,6 +102,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(wrapper.text()).toContain('Online')
     expect(wrapper.get('[data-device-posture]').text()).toContain('Files: Allow in roots (2 allowed roots)')
     expect(wrapper.get('[data-device-posture]').text()).toContain('Shell: Off')
+    expect(wrapper.get('[data-device-posture]').text()).toContain('Screen: Ask locally')
 
     await wrapper.get('[data-toggle-pause-device]').trigger('click')
     await flush()

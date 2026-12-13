@@ -14,6 +14,13 @@ public enum NodeBridgeShellPosture
     Allow = 2,
 }
 
+public enum NodeBridgeScreenPosture
+{
+    Off = 0,
+    Ask = 1,
+    Allow = 2,
+}
+
 /// <summary>Live or recently-disconnected (within 60s prompt-cache grace window) paired device summary.</summary>
 public sealed record NodeBridgeDevice(
     Guid DeviceId,
@@ -31,7 +38,8 @@ public sealed record NodeBridgeDevice(
     string? ClientVersion = null,
     DateTimeOffset? ConnectedAt = null,
     DateTimeOffset? DisconnectedAt = null,
-    bool Paused = false);
+    bool Paused = false,
+    NodeBridgeScreenPosture ScreenPosture = NodeBridgeScreenPosture.Off);
 
 public sealed record NodeBridgeCallRequest(
     Guid DeviceId,
@@ -56,7 +64,9 @@ public sealed record NodeBridgeCallResult(
     string Content,
     string? ErrorCode = null,
     string? ErrorMessage = null,
-    bool Truncated = false);
+    bool Truncated = false,
+    byte[]? BinaryData = null,
+    string? BinaryMediaType = null);
 
 /// <summary>Live chat status banner payload when a local <c>Ask</c> approval wait starts, resumes, or finishes.</summary>
 public sealed record NodeApprovalBanner(

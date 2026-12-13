@@ -23,6 +23,15 @@ public static class NodeLimits
     /// <summary>Maximum UTF-8 bytes captured across stdout+stderr for <c>device_exec</c> (256 KB).</summary>
     public const int MaxExecOutputBytes = 256 * 1024;
 
+    /// <summary>Maximum decoded PNG bytes accepted for <c>device_screenshot</c> (10 MiB).</summary>
+    public const int MaxScreenshotBytes = 10 * 1024 * 1024;
+
+    /// <summary>Maximum raw binary bytes carried per SignalR <c>ReportToolChunk</c> frame (256 KiB raw -> ~341 KiB Base64 &lt; 512 KiB frame limit).</summary>
+    public const int MaxBinaryChunkRawBytes = 256 * 1024;
+
+    /// <summary>Default timeout for local <c>device_screenshot</c> capture (60 seconds).</summary>
+    public const int ScreenshotTimeoutSeconds = 60;
+
     public const int DefaultExecTimeoutSeconds = 180;
     public const int MaxExecTimeoutSeconds = 600;
 

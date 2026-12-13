@@ -61,6 +61,7 @@ public sealed class NodePolicy
 
     private readonly NodeFilesPosture _filesPosture;
     private readonly NodeShellPosture _shellPosture;
+    private readonly NodeScreenPosture _screenPosture;
     private readonly string _homeDir;
     private readonly string _configDir;
     private readonly IReadOnlyList<string> _allowedRoots;
@@ -74,6 +75,7 @@ public sealed class NodePolicy
     private NodePolicy(
         NodeFilesPosture filesPosture,
         NodeShellPosture shellPosture,
+        NodeScreenPosture screenPosture,
         string homeDir,
         string configDir,
         IReadOnlyList<string> allowedRoots,
@@ -86,6 +88,7 @@ public sealed class NodePolicy
     {
         _filesPosture = filesPosture;
         _shellPosture = shellPosture;
+        _screenPosture = screenPosture;
         _homeDir = homeDir;
         _configDir = configDir;
         _allowedRoots = allowedRoots;
@@ -99,16 +102,17 @@ public sealed class NodePolicy
 
     public NodeFilesPosture FilesPosture => _filesPosture;
     public NodeShellPosture ShellPosture => _shellPosture;
+    public NodeScreenPosture ScreenPosture => _screenPosture;
     public IReadOnlyList<string> AllowedRoots => _allowedRoots;
     public IReadOnlySet<string> AllowedEnv => _allowedEnv;
     public bool NativePrompts => _nativePrompts;
     public int ApprovalTimeoutSeconds => _approvalTimeoutSeconds;
 
-    public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count);
+    public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count, _screenPosture);
 
-    /// <summary>Creates a fail-closed policy (files Off, shell Off).</summary>
+    /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off).</summary>
     public static NodePolicy FailClosed(string? homeDir = null, string? configDir = null) =>
-        Create(new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off }, homeDir, configDir);
+        Create(new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off }, homeDir, configDir);
 
     /// <summary>
     /// Validates Unix file/directory permissions on <paramref name="policyPath"/> (must be <c>0600</c> or stricter,
@@ -239,6 +243,7 @@ public sealed class NodePolicy
         return new NodePolicy(
             config.Files,
             config.Shell,
+            config.Screen,
             canonicalHome,
             canonicalConfigDir,
             roots,
@@ -376,6 +381,17 @@ public sealed class NodePolicy
 
         return new PolicyEvaluation(PolicyDecision.Ask, resolvedDir, "Local policy (shell: Ask) requires explicit approval.");
     }
+
+    /// <summary>
+    /// Evaluates whether opt-in local screen capture (<c>device_screenshot</c>) is permitted by <c>policy.json</c>.
+    /// Defaults to <see cref="NodeScreenPosture.Off"/>; user must explicitly opt in locally.
+    /// </summary>
+    public PolicyEvaluation EvaluateScreen() => _screenPosture switch
+    {
+        NodeScreenPosture.Allow => new PolicyEvaluation(PolicyDecision.Allow, null, "Allowed by local policy (screen: Allow)."),
+        NodeScreenPosture.Ask => new PolicyEvaluation(PolicyDecision.Ask, null, "Local policy (screen: Ask) requires explicit approval before capturing the screen."),
+        _ => new PolicyEvaluation(PolicyDecision.Deny, null, "Local screen capture is disabled by policy (screen: Off). Opt in locally with `meshstead-node policy set-screen ask`."),
+    };
 
     private static bool IsAlwaysDeniedFileName(string fileName)
     {

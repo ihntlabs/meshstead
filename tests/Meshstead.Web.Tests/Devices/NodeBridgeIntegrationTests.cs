@@ -1,7 +1,10 @@
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
+using Meshstead.Artifacts;
 using Meshstead.Devices;
+using Meshstead.Messages;
 using Meshstead.Node;
 using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
@@ -795,6 +798,230 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
 
         await cts.CancelAsync();
         try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+    }
+
+    [Fact]
+    public async Task device_screenshot_end_to_end_uploads_chunked_png_scoped_to_person_and_refuses_screen_off_and_shared_rooms()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var other = (await f.AddPersonAsync(admin, "Other")).PersonId;
+        await f.CreateAgentAsync(admin);
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var sharedRoomId = await f.CreateSharedRoomAsync(member, "Shared", [other], ["jules"]);
+        var paired = await PairDeviceAsync(member, "Retina Laptop");
+
+        Guid orgId;
+        var threadId = Guid.NewGuid();
+        var turnId = Guid.NewGuid();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            orgId = (await session.LoadAsync<Person>(member))!.OrgId;
+            session.Events.StartStream<ConversationThread>(threadId,
+                new ThreadStarted(threadId, privateRoomId, orgId, "Private Screenshot Thread", member));
+            await session.SaveChangesAsync();
+        }
+
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(threadId),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(turnId));
+
+        var sharedCtx = privateCtx with
+        {
+            Room = new RoomId(sharedRoomId),
+            Audience = new HashSet<PersonId> { new(admin), new(member), new(other) },
+        };
+
+        // 1. Default screen: Off refuses both ApprovalNeededAsync and InvokeAsync.
+        var offPolicy = NodePolicy.Create(new NodePolicyConfig { Files = NodeFilesPosture.AllowInRoots, AllowInRoots = [_projectDir] }, _fakeHome, _configDir);
+        var offClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            offPolicy,
+            new NodeFileToolExecutor(offPolicy, new LocalApprovalQueue(), paired.DeviceName, paired.Token),
+            TestServerWebSocketConnector());
+
+        using (var offCts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runTask = Task.Run(() => offClient.RunOnceAsync(offCts.Token, connected));
+            await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitUntilAsync(async () =>
+            {
+                var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+                return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ScreenPosture == "Off") == true;
+            });
+
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var tool = new DeviceScreenshotTool();
+            var call = new ToolCall("shot-off", DeviceScreenshotTool.Name, "{}");
+            var need = await tool.ApprovalNeededAsync(call, privateCtx, scope.ServiceProvider, offCts.Token);
+            need.ShouldNotBeNull();
+            need.Failure.ShouldNotBeNull();
+            need.Failure.ShouldContain("screen: Off");
+
+            var inv = await tool.InvokeAsync(call, privateCtx, scope.ServiceProvider, offCts.Token);
+            inv.Outcome.ShouldBe(ToolOutcome.Failed);
+            inv.Content.ShouldContain("screen: Off");
+
+            await offCts.CancelAsync();
+            try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
+
+        // 2. Opt-in screen: Allow with multi-chunk (> 256 KiB) valid PNG uploads cleanly via ReportToolChunk + ReportToolResult
+        //    and persists a Scope.Person(member) artifact readable ONLY by member via ChatArtifactStore.
+        var multiChunkPng = BuildMultiChunkValidPng(300 * 1024);
+        var allowPolicy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.AllowInRoots,
+            Screen = NodeScreenPosture.Allow,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var allowClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            allowPolicy,
+            new NodeFileToolExecutor(
+                allowPolicy,
+                new LocalApprovalQueue(),
+                paired.DeviceName,
+                paired.Token,
+                screenshotCapture: (_, _) => Task.FromResult(new ScreenshotCaptureResult(true, multiChunkPng))),
+            TestServerWebSocketConnector());
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var allowConnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRunTask = Task.Run(() => allowClient.RunOnceAsync(cts.Token, allowConnected));
+        await allowConnected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitUntilAsync(async () =>
+        {
+            var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+            return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.ScreenPosture == "Allow") == true;
+        });
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var sp = scope.ServiceProvider;
+            var callScope = sp.GetRequiredService<ToolCallScope>();
+            callScope.TurnId = turnId;
+            callScope.CallId = "shot-1";
+            callScope.Budget = TimeSpan.FromSeconds(60);
+
+            var tool = new DeviceScreenshotTool();
+
+            // Wall 1: shared room must be refused.
+            var sharedRes = await tool.InvokeAsync(new ToolCall("shot-shared", DeviceScreenshotTool.Name, "{}"), sharedCtx, sp, cts.Token);
+            sharedRes.Outcome.ShouldBe(ToolOutcome.Failed);
+            sharedRes.Content.ShouldBe(NodeAccess.PrivateRoomOnlyRefusal);
+
+            // Wall 1: subagent must be refused.
+            callScope.DelegationDepth = 1;
+            var subRes = await tool.InvokeAsync(new ToolCall("shot-sub", DeviceScreenshotTool.Name, "{}"), privateCtx, sp, cts.Token);
+            subRes.Outcome.ShouldBe(ToolOutcome.Failed);
+            subRes.Content.ShouldBe(NodeAccess.PrivateRoomOnlyRefusal);
+            callScope.DelegationDepth = 0;
+
+            // Private 1-on-1 room succeeds and attaches a Scope.Person(member) FileOutput.
+            var call = new ToolCall("shot-1", DeviceScreenshotTool.Name, """{"display":1,"title":"Desktop View"}""");
+            var need = await tool.ApprovalNeededAsync(call, privateCtx, sp, cts.Token);
+            need.ShouldBeNull();
+
+            var res = await tool.InvokeAsync(call, privateCtx, sp, cts.Token);
+            res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            res.Visibility.ShouldBe(Visibility.Of(Scope.Person(new PersonId(member))));
+            res.Outputs.ShouldNotBeNull();
+            res.Outputs.Count.ShouldBe(1);
+            var fileOut = res.Outputs[0].ShouldBeOfType<FileOutput>();
+            fileOut.FileExtension.ShouldBe("png");
+            fileOut.Title.ShouldEndWith(".png");
+
+            // Stored bytes match the uploaded multi-chunk PNG byte-for-byte.
+            var fileStore = sp.GetRequiredService<IArtifactFileStore>();
+            await using (var read = await fileStore.OpenReadAsync(threadId, fileOut.ArtifactId, cts.Token))
+            {
+                read.ShouldNotBeNull();
+                using var ms = new MemoryStream();
+                await read.CopyToAsync(ms, cts.Token);
+                ms.ToArray().ShouldBe(multiChunkPng);
+            }
+
+            // Run ToolOutputChecks and project TurnPartAdded with Scope.Person(member) to verify ChatArtifactStore visibility isolation.
+            var execCmd = new ExecuteTool(threadId, turnId, 1, call, TurnContextWire.From(privateCtx), DateTimeOffset.UtcNow.AddMinutes(1));
+            var (parts, notes) = await ToolOutputChecks.CheckAsync(res.Outputs, execCmd, tool.Definition, sp, cts.Token);
+            notes.ShouldBeEmpty();
+            parts.Count.ShouldBe(1);
+            var part = parts[0];
+
+            var expectedScopeKey = Scope.Person(new PersonId(member)).ToString();
+            await using (var write = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+            {
+                write.Events.Append(threadId, new TurnPartAdded(
+                    TurnId: turnId,
+                    Step: 1,
+                    PartId: part.PartId,
+                    Kind: part.Kind,
+                    KindVersion: part.KindVersion,
+                    CallId: call.CallId,
+                    Summary: part.Summary,
+                    DataJson: part.DataJson,
+                    Scope: expectedScopeKey,
+                    At: DateTimeOffset.UtcNow));
+                await write.SaveChangesAsync(cts.Token);
+            }
+
+            var snapshots = sp.GetRequiredService<IOrgSnapshotSource>();
+            var snapshot = await snapshots.GetAsync(new OrgId(orgId), cts.Token);
+            var chatArtifacts = sp.GetRequiredService<ChatArtifactStore>();
+
+            var ownerView = await chatArtifacts.ForViewerAsync(threadId, fileOut.ArtifactId, new PersonId(member), snapshot, cts.Token);
+            ownerView.ShouldNotBeNull();
+            ownerView.MediaType.ShouldBe("image/png");
+            ownerView.Display.ShouldBe("image");
+            ownerView.Size.ShouldBe(multiChunkPng.Length);
+            ownerView.Scope.ShouldBe(expectedScopeKey);
+
+            // Neither another member nor the org admin can read this person-scoped screenshot.
+            (await chatArtifacts.ForViewerAsync(threadId, fileOut.ArtifactId, new PersonId(other), snapshot, cts.Token)).ShouldBeNull();
+            (await chatArtifacts.ForViewerAsync(threadId, fileOut.ArtifactId, new PersonId(admin), snapshot, cts.Token)).ShouldBeNull();
+        }
+
+        // 3. Registry strictly refuses bad PNG magic bytes on chunk 0.
+        var registry = f.Host.Services.GetRequiredService<NodeConnectionRegistry>();
+        registry.TryGetLiveConnectionId(paired.DeviceId, out var connId).ShouldBeTrue();
+        var badPending = registry.RegisterPendingCall(paired.DeviceId, orgId, member, threadId, turnId, privateRoomId, paired.DeviceName, NodeToolNames.Screenshot, "bad-magic-key", null);
+        registry.RecordCallChunk(connId, new NodeToolChunk("bad-magic-key", 0, 1, Convert.ToBase64String(Encoding.UTF8.GetBytes("<html>nope</html>")), "image/png"));
+        registry.CompleteCall(connId, new NodeToolResponse("bad-magic-key", Ok: true, Content: "done", HasBinary: true, BinaryMediaType: "image/png", BinaryLength: 17));
+        var badResult = await badPending.Tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        badResult.Ok.ShouldBeFalse();
+        badResult.ErrorCode.ShouldBe("InvalidBinary");
+        badResult.ErrorMessage.ShouldNotBeNull();
+        badResult.ErrorMessage.ShouldContain("PNG magic-byte");
+
+        await cts.CancelAsync();
+        try { await allowRunTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+    }
+
+    private static byte[] BuildMultiChunkValidPng(int totalBytes)
+    {
+        byte[] header =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+        ];
+        var bytes = new byte[Math.Max(totalBytes, header.Length + 12)];
+        Array.Copy(header, bytes, header.Length);
+        for (var i = header.Length; i < bytes.Length - 12; i++)
+            bytes[i] = (byte)(i & 0xFF);
+        byte[] iend = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+        Array.Copy(iend, 0, bytes, bytes.Length - 12, iend.Length);
+        return bytes;
     }
 
     private sealed class ManualRegistryClock(DateTimeOffset start) : TimeProvider

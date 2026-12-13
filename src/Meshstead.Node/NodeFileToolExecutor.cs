@@ -17,9 +17,11 @@ public sealed class NodeFileToolExecutor(
     ILocalApprovalBroker approvals,
     string deviceName,
     string? ownToken = null,
-    Action<NodeApprovalPrompt>? onLocalPrompt = null)
+    Action<NodeApprovalPrompt>? onLocalPrompt = null,
+    ScreenshotCaptureHandler? screenshotCapture = null)
 {
     private readonly NodeExecRunner _execRunner = new(policy, approvals, ownToken, onLocalPrompt);
+    private readonly NodeScreenshotRunner _screenshotRunner = new(policy, approvals, ownToken, onLocalPrompt, screenshotCapture);
 
     public async Task<NodeToolResponse> ExecuteAsync(
         NodeToolRequest request,
@@ -36,6 +38,7 @@ public sealed class NodeFileToolExecutor(
                 NodeToolNames.EditFile => await ExecuteEditFileAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.WriteFile => await ExecuteWriteFileAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.Exec => await _execRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
+                NodeToolNames.Screenshot => await _screenshotRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 _ => new NodeToolResponse(
                     request.CallKey,
                     Ok: false,
@@ -97,6 +100,7 @@ public sealed class NodeFileToolExecutor(
         sb.AppendLine($"Arch: {RuntimeInformation.OSArchitecture}");
         sb.AppendLine($"Files policy: {policy.FilesPosture}");
         sb.AppendLine($"Shell policy: {policy.ShellPosture}");
+        sb.AppendLine($"Screen policy: {policy.ScreenPosture}");
         if (policy.AllowedRoots.Count > 0)
         {
             sb.AppendLine($"Allowed roots ({policy.AllowedRoots.Count}):");

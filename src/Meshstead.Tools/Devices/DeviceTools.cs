@@ -2,11 +2,13 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Marten;
+using Meshstead.Artifacts;
 using Meshstead.Devices;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools.Devices;
 
@@ -15,6 +17,7 @@ internal enum DeviceCapabilityRequirement
     None = 0,
     Files = 1,
     Shell = 2,
+    Screen = 3,
 }
 
 /// <summary>
@@ -27,8 +30,10 @@ internal static class DeviceToolRunner
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan WriteTimeout = ToolLimits.Ordinary;
     public static readonly TimeSpan ExecTimeout = ToolRegistry.MaxTimeout;
+    public static readonly TimeSpan ScreenshotTimeout = TimeSpan.FromSeconds(60);
     public const int MaxExecCommandBytes = 32 * 1024;
     public const int MaxExecTimeoutSeconds = 600;
+    public const int MaxScreenshotBytes = 10 * 1024 * 1024;
     private static readonly TimeSpan LocalApprovalWindow = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxTotalExecution = TimeSpan.FromSeconds(630);
@@ -137,10 +142,13 @@ internal static class DeviceToolRunner
         if (requirement == DeviceCapabilityRequirement.Shell && chosen.ShellPosture == NodeBridgeShellPosture.Off)
             return (null, $"Local shell execution is disabled on '{chosen.Name}' (policy shell: Off).");
 
+        if (requirement == DeviceCapabilityRequirement.Screen && chosen.ScreenPosture == NodeBridgeScreenPosture.Off)
+            return (null, $"Local screen capture is disabled on '{chosen.Name}' (policy screen: Off). Opt in locally with `meshstead-node policy set-screen ask`.");
+
         return (new ResolvedDeviceCall(chosen, call.ArgumentsJson), null);
     }
 
-    public static async Task<ToolResult> InvokeAsync(
+    public static async Task<(NodeBridgeCallResult? Result, string? Error, NodeBridgeDevice? Device)> InvokeRawAsync(
         ToolCall call,
         TurnContext ctx,
         IServiceProvider services,
@@ -148,10 +156,9 @@ internal static class DeviceToolRunner
         CancellationToken ct,
         IReadOnlyList<string>? dangerWarnings = null)
     {
-        var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
         var (resolved, error) = await PrepareAsync(call, ctx, services, requirement, ct).ConfigureAwait(false);
         if (error is not null || resolved is null)
-            return ToolResult.Fail(error ?? NodeAccess.PrivateRoomOnlyRefusal, visibility);
+            return (null, error ?? NodeAccess.PrivateRoomOnlyRefusal, null);
 
         var bridge = services.GetService<INodeBridge>() ?? NullNodeBridge.Instance;
         var approvalNotifier = services.GetService<INodeApprovalNotifier>() ?? NullNodeApprovalNotifier.Instance;
@@ -262,10 +269,7 @@ internal static class DeviceToolRunner
                 dangerWarnings);
 
             var result = await bridge.InvokeAsync(req, OnStatusAsync, ct).ConfigureAwait(false);
-            if (!result.Ok)
-                return ToolResult.Fail(result.ErrorMessage ?? $"Device tool '{call.Tool}' failed ({result.ErrorCode ?? "unknown"}).", visibility);
-
-            return ToolResult.Ok(result.Content, visibility);
+            return (result, null, resolved.Device);
         }
         finally
         {
@@ -291,6 +295,23 @@ internal static class DeviceToolRunner
                 catch { }
             }
         }
+    }
+
+    public static async Task<ToolResult> InvokeAsync(
+        ToolCall call,
+        TurnContext ctx,
+        IServiceProvider services,
+        DeviceCapabilityRequirement requirement,
+        CancellationToken ct,
+        IReadOnlyList<string>? dangerWarnings = null)
+    {
+        var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
+        var (result, error, _) = await InvokeRawAsync(call, ctx, services, requirement, ct, dangerWarnings).ConfigureAwait(false);
+        if (error is not null || result is null)
+            return ToolResult.Fail(error ?? NodeAccess.PrivateRoomOnlyRefusal, visibility);
+        if (!result.Ok)
+            return ToolResult.Fail(result.ErrorMessage ?? $"Device tool '{call.Tool}' failed ({result.ErrorCode ?? "unknown"}).", visibility);
+        return ToolResult.Ok(result.Content, visibility);
     }
 
     internal static bool HoldsRedactionMarker(string? text) =>
@@ -566,6 +587,243 @@ public sealed class DeviceExecTool : ITool
 
             command = text;
             findings = DangerousCommands.Check(text);
+            return true;
+        }
+        catch (JsonException)
+        {
+            error = "The arguments were not valid JSON.";
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// <c>device_screenshot</c>: opt-in local screen capture (<c>screen: Off</c> by default in <c>policy.json</c>).
+/// Captures a PNG on the user's paired device under Wall 1 + Wall 2 approval, strictly validates PNG magic bytes
+/// via <see cref="ChatAttachmentPolicy"/>, enforces size and thread artifact quotas via <see cref="ChatArtifactStore"/>,
+/// persists bytes in <see cref="IArtifactFileStore"/>, and attaches a <see cref="FileOutput"/> strictly scoped to
+/// <see cref="Scope.Person"/> for the speaking user.
+/// </summary>
+public sealed class DeviceScreenshotTool : ITool
+{
+    public const string Name = "device_screenshot";
+
+    private const string Schema =
+        """{"type":"object","properties":{"display":{"type":"integer","minimum":1,"maximum":16,"description":"Optional 1-based display index to capture (defaults to primary display)."},"title":{"type":"string","description":"Optional short filename or title for the screenshot."},"device":{"type":"string","description":"Optional paired device slug or ID. Required only when multiple devices are online."}}}""";
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Captures a PNG screenshot on the user's paired local device (strictly opt-in via local policy.json screen: Ask or Allow) and attaches it privately to this 1-on-1 chat. Available only in a private 1-on-1 chat.",
+        Schema,
+        ToolEffect.Write,
+        DeviceToolRunner.ScreenshotTimeout,
+        Group: ToolGroups.Device);
+
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Screen, ct).ConfigureAwait(false);
+        if (error is not null)
+            return ApprovalNeed.Fails(error);
+
+        if (!TryReadArgs(call.ArgumentsJson, out _, out _, out var argError))
+            return ApprovalNeed.Fails(argError);
+
+        return null;
+    }
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
+        if (!TryReadArgs(call.ArgumentsJson, out var requestedDisplay, out var requestedTitle, out var argError))
+            return ToolResult.Fail(argError, visibility);
+
+        var artifactSettings = services.GetService<ArtifactSettings>() ?? new ArtifactSettings();
+        var chatArtifacts = services.GetService<ChatArtifactStore>();
+        var files = services.GetService<IArtifactFileStore>();
+        if (files is null)
+            return ToolResult.Fail("Artifact storage is not configured on this server.", visibility);
+
+        var (sharedThisTurn, used) = chatArtifacts is not null
+            ? await chatArtifacts.UsageAsync(ctx.Thread.Value, ctx.Turn.Value, ct).ConfigureAwait(false)
+            : (0, 0L);
+
+        if (sharedThisTurn >= artifactSettings.MaxFilesPerTurn)
+            return ToolResult.Fail($"This reply has already shared {FileRun.Number(artifactSettings.MaxFilesPerTurn)} files, the most one reply may share.", visibility);
+
+        var remainingBytes = artifactSettings.MaxThreadBytes - used;
+        if (remainingBytes <= 0)
+            return ToolResult.Fail($"This conversation has reached its {FileSizes.Text(artifactSettings.MaxThreadBytes)} shared-file limit.", visibility);
+
+        var (result, error, device) = await DeviceToolRunner.InvokeRawAsync(
+            call,
+            ctx,
+            services,
+            DeviceCapabilityRequirement.Screen,
+            ct).ConfigureAwait(false);
+        if (error is not null || result is null)
+            return ToolResult.Fail(error ?? NodeAccess.PrivateRoomOnlyRefusal, visibility);
+        if (!result.Ok)
+            return ToolResult.Fail(result.ErrorMessage ?? $"Device tool '{Name}' failed ({result.ErrorCode ?? "unknown"}).", visibility);
+
+        var imageBytes = result.BinaryData;
+        if (imageBytes is not { Length: > 0 })
+            return ToolResult.Fail("The paired device did not return PNG screenshot bytes.", visibility);
+
+        var maxAllowed = Math.Min(DeviceToolRunner.MaxScreenshotBytes, Math.Min(artifactSettings.MaxFileBytes, remainingBytes));
+        if (imageBytes.Length > maxAllowed)
+        {
+            return ToolResult.Fail(
+                $"The captured screenshot ({FileSizes.Text(imageBytes.Length)}) exceeds the {FileSizes.Text(maxAllowed)} limit.",
+                visibility);
+        }
+
+        // Strict PNG magic-byte verification via ChatAttachmentPolicy (never trusts declared MIME alone).
+        await using (var verifyStream = new MemoryStream(imageBytes, writable: false))
+        {
+            var (validated, validationError) = await ChatAttachmentPolicy.ValidateAsync(
+                verifyStream,
+                "image/png",
+                "screenshot.png",
+                imageBytes.Length,
+                ct).ConfigureAwait(false);
+            if (validationError is not null || validated is not { MediaType: "image/png" })
+            {
+                return ToolResult.Fail(
+                    validationError ?? "Screenshot bytes failed strict PNG signature validation.",
+                    visibility);
+            }
+        }
+
+        var id = ArtifactIds.New();
+        try
+        {
+            await using var writeStream = new MemoryStream(imageBytes, writable: false);
+            var stored = await files.WriteAsync(ctx.Thread.Value, id, writeStream, maxAllowed, ct).ConfigureAwait(false);
+            if (stored is null)
+                return ToolResult.Fail("The captured screenshot could not be stored within the file size limit.", visibility);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var logger = services.GetService<ILogger<DeviceScreenshotTool>>();
+            logger?.LogWarning("device_screenshot call {CallId} could not persist PNG for thread {ThreadId}: {Error}",
+                call.CallId, ctx.Thread.Value, ex.GetType().Name);
+            return ToolResult.Fail("The captured screenshot could not be saved.", visibility);
+        }
+
+        var title = BuildTitle(requestedTitle, device?.Name, requestedDisplay);
+        var summary = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Captured screenshot '{title}' ({FileSizes.Text(imageBytes.Length)}, image/png) from {device?.Name ?? "paired device"}. It renders automatically inline in your private chat; do not link it.");
+        return ToolResult.Ok(summary, visibility) with
+        {
+            Outputs = [new FileOutput(id, title, "png")],
+        };
+    }
+
+    private static string BuildTitle(string? requestedTitle, string? deviceName, int? display)
+    {
+        var fallback = display is > 1
+            ? string.Create(CultureInfo.InvariantCulture, $"screenshot-display-{display.Value}.png")
+            : "screenshot.png";
+        if (!string.IsNullOrWhiteSpace(requestedTitle))
+        {
+            var cleaned = ArtifactTitles.Clean(requestedTitle, fallback);
+            return cleaned.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+                ? cleaned
+                : $"{cleaned}.png";
+        }
+
+        if (!string.IsNullOrWhiteSpace(deviceName))
+        {
+            var slug = new StringBuilder(32);
+            var lastHyphen = false;
+            foreach (var ch in deviceName)
+            {
+                if (slug.Length >= 24) break;
+                if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
+                {
+                    slug.Append(ch);
+                    lastHyphen = false;
+                }
+                else if (ch is >= 'A' and <= 'Z')
+                {
+                    slug.Append((char)(ch + 32));
+                    lastHyphen = false;
+                }
+                else if (slug.Length > 0 && !lastHyphen)
+                {
+                    slug.Append('-');
+                    lastHyphen = true;
+                }
+            }
+            var stem = slug.ToString().Trim('-');
+            if (!string.IsNullOrEmpty(stem))
+            {
+                var candidate = display is > 1
+                    ? string.Create(CultureInfo.InvariantCulture, $"{stem}-display-{display.Value}.png")
+                    : $"{stem}-screenshot.png";
+                return ArtifactTitles.Clean(candidate, fallback);
+            }
+        }
+
+        return fallback;
+    }
+
+    private static bool TryReadArgs(
+        string? argumentsJson,
+        out int? display,
+        out string? title,
+        out string error)
+    {
+        display = null;
+        title = null;
+        error = "";
+
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+            return true;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(argumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = "The arguments must be a JSON object.";
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("display", out var dispEl) && dispEl.ValueKind != JsonValueKind.Null)
+            {
+                if (dispEl.ValueKind != JsonValueKind.Number || !dispEl.TryGetInt32(out var d) || d < 1 || d > 16)
+                {
+                    error = "\"display\" must be an integer between 1 and 16.";
+                    return false;
+                }
+                display = d;
+            }
+
+            if (doc.RootElement.TryGetProperty("title", out var titleEl) && titleEl.ValueKind != JsonValueKind.Null)
+            {
+                if (titleEl.ValueKind != JsonValueKind.String)
+                {
+                    error = "\"title\" must be a string.";
+                    return false;
+                }
+                var t = titleEl.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(t))
+                {
+                    if (t.Length > 100)
+                    {
+                        error = "\"title\" may not exceed 100 characters.";
+                        return false;
+                    }
+                    title = t;
+                }
+            }
+
             return true;
         }
         catch (JsonException)

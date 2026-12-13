@@ -18,6 +18,14 @@ public enum NodeShellPosture
     Allow = 2,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<NodeScreenPosture>))]
+public enum NodeScreenPosture
+{
+    Off = 0,
+    Ask = 1,
+    Allow = 2,
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<NodeToolErrorCode>))]
 public enum NodeToolErrorCode
 {
@@ -51,7 +59,8 @@ public enum NodeApprovalDecision
 public sealed record NodePosture(
     NodeFilesPosture Files,
     NodeShellPosture Shell,
-    int AllowedRootCount);
+    int AllowedRootCount,
+    NodeScreenPosture Screen = NodeScreenPosture.Off);
 
 /// <summary>Initial handshake payload sent by <c>meshstead-node</c> after SignalR handshake completes.</summary>
 public sealed record NodeHello(
@@ -79,6 +88,14 @@ public sealed record NodeToolStatusUpdate(
     string? Summary = null,
     string? ApprovalId = null);
 
+/// <summary>Bounded Base64 binary chunk streamed from the device to <c>NodeHub</c> before <see cref="NodeToolResponse"/> (used by <c>device_screenshot</c>).</summary>
+public sealed record NodeToolChunk(
+    string CallKey,
+    int ChunkIndex,
+    int TotalChunks,
+    string DataBase64,
+    string MediaType);
+
 /// <summary>Terminal result returned from the device for one <see cref="NodeToolRequest"/>.</summary>
 public sealed record NodeToolResponse(
     string CallKey,
@@ -86,7 +103,15 @@ public sealed record NodeToolResponse(
     string Content,
     NodeToolErrorCode ErrorCode = NodeToolErrorCode.None,
     string? ErrorMessage = null,
-    bool Truncated = false);
+    bool Truncated = false,
+    bool HasBinary = false,
+    string? BinaryMediaType = null,
+    long BinaryLength = 0)
+{
+    /// <summary>In-memory binary payload streamed separately via <see cref="NodeToolChunk"/> frames; never serialized inline into JSON.</summary>
+    [JsonIgnore]
+    public byte[]? BinaryData { get; init; }
+}
 
 /// <summary>Best-effort cancellation signal sent from <c>NodeHub</c> when a turn or call is stopped.</summary>
 public sealed record NodeCancelRequest(string CallKey, string Reason);
@@ -112,6 +137,7 @@ public sealed class NodePolicyConfig
 {
     public NodeFilesPosture Files { get; set; } = NodeFilesPosture.Ask;
     public NodeShellPosture Shell { get; set; } = NodeShellPosture.Off;
+    public NodeScreenPosture Screen { get; set; } = NodeScreenPosture.Off;
     public List<string> AllowInRoots { get; set; } = [];
     public List<string> ExtraDenyPaths { get; set; } = [];
     public List<string> ExtraAskPaths { get; set; } = [];
@@ -191,6 +217,11 @@ public sealed record DeviceExecArgs(
     [property: JsonPropertyName("working_directory")] string? WorkingDirectory = null,
     [property: JsonPropertyName("timeout_seconds")] int? TimeoutSeconds = null);
 
+/// <summary>Arguments for opt-in <c>device_screenshot</c>.</summary>
+public sealed record DeviceScreenshotArgs(
+    [property: JsonPropertyName("display")] int? Display = null,
+    [property: JsonPropertyName("title")] string? Title = null);
+
 /// <summary>Tool names for paired device tools.</summary>
 public static class NodeToolNames
 {
@@ -200,6 +231,7 @@ public static class NodeToolNames
     public const string EditFile = "device_edit_file";
     public const string WriteFile = "device_write_file";
     public const string Exec = "device_exec";
+    public const string Screenshot = "device_screenshot";
 
     public static readonly string[] Phase1All =
     [
@@ -219,6 +251,17 @@ public static class NodeToolNames
         WriteFile,
         Exec,
     ];
+
+    public static readonly string[] Phase3All =
+    [
+        Status,
+        ListFiles,
+        ReadFile,
+        EditFile,
+        WriteFile,
+        Exec,
+        Screenshot,
+    ];
 }
 
 /// <summary>SignalR hub method names shared between <c>NodeHub</c> and <c>Meshstead.Node</c>.</summary>
@@ -227,6 +270,7 @@ public static class NodeHubMethods
     // Client -> Server
     public const string Hello = "Hello";
     public const string ReportToolStatus = "ReportToolStatus";
+    public const string ReportToolChunk = "ReportToolChunk";
     public const string ReportToolResult = "ReportToolResult";
 
     // Server -> Client
