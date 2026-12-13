@@ -11,6 +11,7 @@ import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import AuthLayout from '@/shared/ui/AuthLayout.vue'
 import { completeSetup } from '../api'
+import SetupQuickStart from '../components/SetupQuickStart.vue'
 
 const router = useRouter()
 const session = useSession()
@@ -24,6 +25,8 @@ const busy = ref(false)
 const error = ref('')
 /** Set once the org exists; the page then offers the ways to sign in, and a failed one can be retried without re-running setup. */
 const inviteCode = ref('')
+/** Shown right after the first admin signs in so they can connect a provider and jump straight into chat (or skip). */
+const showQuickStart = ref(false)
 
 function setupError(e: unknown): string {
   if (e instanceof ApiError && e.status === 403) return 'This setup link has expired or is invalid. Generate a new one with setup-link.'
@@ -61,13 +64,22 @@ async function submit() {
 async function signedIn() {
   session.setupFinished()
   await session.load(true)
+  showQuickStart.value = true
+}
+
+async function quickStartDone(roomId: string) {
+  await router.replace(`/rooms/${encodeURIComponent(roomId)}`)
+}
+
+async function skipQuickStart() {
   await router.replace('/')
 }
 </script>
 
 <template>
   <AuthLayout>
-    <div v-if="inviteCode" class="flex flex-col gap-6">
+    <SetupQuickStart v-if="showQuickStart" @done="quickStartDone" @skip="skipQuickStart" />
+    <div v-else-if="inviteCode" class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
       </div>

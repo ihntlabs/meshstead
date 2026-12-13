@@ -496,6 +496,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         ["GET /api/admin/onboarding"] = Audience.AdminPolicy,
         ["POST /api/admin/onboarding/dismiss"] = Audience.AdminPolicy,
+        ["POST /api/admin/onboarding/quickstart"] = Audience.AdminPolicy,
         ["GET /api/admin/org"] = Audience.AdminPolicy,
         ["PUT /api/admin/org"] = Audience.AdminPolicy,
         ["GET /api/admin/system-email"] = Audience.AdminPolicy,

@@ -2,10 +2,15 @@ using System.Net;
 using System.Text;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Boards;
+using Meshstead.Channels;
 using Meshstead.Core.SystemMail;
+using Meshstead.Devices;
+using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
+using Meshstead.Search;
 using Meshstead.Secrets;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
@@ -102,8 +107,37 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         view1.HasNonDefaultOrgName.ShouldBeFalse();
         view1.HasInvitedSomeone.ShouldBeFalse();
         view1.HasSystemEmail.ShouldBeFalse();
+        view1.HasChannel.ShouldBeFalse();
+        view1.HasSearch.ShouldBeFalse();
+        view1.HasMcpServer.ShouldBeFalse();
+        view1.HasPairedDevice.ShouldBeFalse();
+        view1.HasBoard.ShouldBeFalse();
 
-        // Rename org, add person, add agent, enable system email
+        // Inactive/disabled/archived records must not flip the capability flags
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var org = await session.Query<Organization>().SingleAsync();
+            session.Store(new ChannelConfig { Id = Guid.NewGuid(), OrgId = org.Id, ChannelId = "telegram", Enabled = false });
+            session.Store(new McpServer { Id = Guid.NewGuid(), OrgId = org.Id, Slug = "disabled_mcp", Name = "Disabled", Enabled = false });
+            session.Store(new UserDevice { Id = Guid.NewGuid(), OrgId = org.Id, PersonId = setup.PersonId, Name = "Old Laptop", TokenHash = "hash-old-laptop", RevokedAt = DateTimeOffset.UtcNow });
+            session.Store(new WorkBoard { Id = Guid.NewGuid(), OrgId = org.Id, Name = "Old Board", NameKey = "old board", LiveNameKey = "old board|archived", Archived = true });
+            await session.SaveChangesAsync();
+        }
+
+        var resInactive = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var viewInactive = (await resInactive.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        viewInactive.HasChannel.ShouldBeFalse();
+        viewInactive.HasSearch.ShouldBeFalse();
+        viewInactive.HasMcpServer.ShouldBeFalse();
+        viewInactive.HasPairedDevice.ShouldBeFalse();
+        viewInactive.HasBoard.ShouldBeFalse();
+
+        // Rename org, add person, add agent, enable system email, and seed active Day-0 capabilities
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -131,6 +165,11 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
                 Port = 587,
                 FromAddress = "noreply@example.test",
             });
+            session.Store(new ChannelConfig { Id = Guid.NewGuid(), OrgId = org.Id, ChannelId = "discord", Enabled = true });
+            session.Store(new SearchSetting { Id = org.Id, Kind = SearchSetting.Searxng, Url = "http://localhost:8080" });
+            session.Store(new McpServer { Id = Guid.NewGuid(), OrgId = org.Id, Slug = "linear", Name = "Linear", Enabled = true });
+            session.Store(new UserDevice { Id = Guid.NewGuid(), OrgId = org.Id, PersonId = setup.PersonId, Name = "My Laptop", TokenHash = "hash-my-laptop", RevokedAt = null });
+            session.Store(new WorkBoard { Id = Guid.NewGuid(), OrgId = org.Id, Name = "Projects", NameKey = "projects", LiveNameKey = "projects", Archived = false });
             await session.SaveChangesAsync();
         }
 
@@ -147,6 +186,11 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         view2.HasNonDefaultOrgName.ShouldBeTrue();
         view2.HasInvitedSomeone.ShouldBeTrue();
         view2.HasSystemEmail.ShouldBeTrue();
+        view2.HasChannel.ShouldBeTrue();
+        view2.HasSearch.ShouldBeTrue();
+        view2.HasMcpServer.ShouldBeTrue();
+        view2.HasPairedDevice.ShouldBeTrue();
+        view2.HasBoard.ShouldBeTrue();
 
         // Dismiss onboarding
         await f.Host.Scenario(s =>

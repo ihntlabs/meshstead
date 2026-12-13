@@ -25,6 +25,12 @@ public sealed class UserDeviceStore(IQuerySession session)
             .OrderByDescending(d => d.CreatedAt)
             .ToList();
 
+    /// <summary>Enqueues an org-wide active paired-device existence check inside a caller's <see cref="IBatchedQuery"/>.</summary>
+    public static Task<bool> AnyActiveInOrg(IBatchedQuery batch, Guid orgId) =>
+        batch.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.RevokedAt == null)
+            .Any();
+
     /// <summary>Enqueues an owned-device lookup inside a caller's <see cref="IBatchedQuery"/>; use <see cref="FilterOwned"/> on the result.</summary>
     public static Task<UserDevice?> FindById(IBatchedQuery batch, Guid deviceId) =>
         batch.Load<UserDevice>(deviceId);

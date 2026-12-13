@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import { CornerDownLeft, Users } from '@lucide/vue'
+import { CornerDownLeft, SlidersHorizontal, Users } from '@lucide/vue'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import type { PresenceStatus } from '../types'
-import type { Starter } from '../lib/starters'
+import type { AdminStarter, Starter } from '../lib/starters'
 
 /** An empty conversation is an invitation: who is here, and a few things worth asking. Picking one fills the composer; it doesn't send. */
-defineProps<{ roomName: string; shared?: boolean; direct?: boolean; directPresence?: PresenceStatus; agentNames: string[]; starters: Starter[] }>()
+defineProps<{
+  roomName: string
+  shared?: boolean
+  direct?: boolean
+  directPresence?: PresenceStatus
+  agentNames: string[]
+  starters: Starter[]
+  adminStarters?: AdminStarter[]
+}>()
 defineEmits<{ pick: [text: string] }>()
 </script>
 
@@ -28,8 +36,31 @@ defineEmits<{ pick: [text: string] }>()
         <template v-else>Start a conversation with {{ roomName }}.</template>
       </EmptyDescription>
     </EmptyHeader>
-    <EmptyContent v-if="starters.length" class="w-full max-w-md">
-      <ul class="flex w-full flex-col gap-2" aria-label="Suggested prompts">
+    <EmptyContent v-if="adminStarters?.length || starters.length" class="flex w-full max-w-md flex-col gap-4">
+      <div
+        v-if="adminStarters?.length"
+        data-admin-starters
+        class="flex w-full flex-col gap-2 rounded-2xl border border-primary/20 bg-primary/5 p-3.5 text-left"
+      >
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-primary">
+          <SlidersHorizontal class="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Finish setting up in chat</span>
+        </div>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Workspace setup quick actions">
+          <button
+            v-for="chip in adminStarters"
+            :key="chip.key"
+            type="button"
+            :data-admin-starter="chip.key"
+            class="inline-flex min-h-10 items-center rounded-pill border border-border bg-card px-3.5 py-2 text-xs font-semibold text-card-foreground shadow-soft transition-[border-color,background-color] hover:border-primary/45 hover:bg-accent/50 pointer-coarse:min-h-11"
+            @click="$emit('pick', chip.text)"
+          >
+            {{ chip.label }}
+          </button>
+        </div>
+      </div>
+
+      <ul v-if="starters.length" class="flex w-full flex-col gap-2" aria-label="Suggested prompts">
         <li v-for="(starter, i) in starters" :key="starter.text" class="starter" :style="{ '--i': i }">
           <button
             type="button"
