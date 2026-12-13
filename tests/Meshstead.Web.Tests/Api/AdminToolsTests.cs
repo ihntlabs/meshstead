@@ -16,7 +16,12 @@ namespace Meshstead.Web.Tests.Api;
 [Collection("meshstead")]
 public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
 {
-    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Ha.Resolver.Answer("searxng", "172.18.0.5");
+        f.Ha.Resolver.Answer("imagegen", "172.18.0.6");
+    }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private sealed class Catalog(params ToolDefinition[] tools) : IToolCatalog

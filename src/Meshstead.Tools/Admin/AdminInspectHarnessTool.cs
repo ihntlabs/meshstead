@@ -1,10 +1,13 @@
 using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Boards;
+using Meshstead.Channels;
 using Meshstead.ImageGen;
 using Meshstead.Knowledge;
 using Meshstead.Memories;
 using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Tools.Mcp;
@@ -34,7 +37,7 @@ public sealed class AdminInspectHarnessTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, external memory, and MCP servers) without secrets. Admin-only.",
+        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, channels, plugins, boards, external memory, and MCP servers) without secrets. Admin-only.",
         Schema,
         ToolEffect.Read,
         ToolLimits.Ordinary,
@@ -58,6 +61,7 @@ public sealed class AdminInspectHarnessTool : ITool
 
         var orgId = ctx.Org.Value;
         var batch = q.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(orgId);
         var peopleRead = batch.Query<Person>().Where(p => p.OrgId == orgId).ToList();
         var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == orgId).ToList();
         var roomsRead = batch.Query<Room>().Where(r => r.OrgId == orgId && r.DeletingAt == null).ToList();
@@ -67,6 +71,8 @@ public sealed class AdminInspectHarnessTool : ITool
         var imageGenRead = batch.Load<ImageGenSetting>(orgId);
         var embeddingsRead = batch.Load<EmbeddingConfig>(orgId);
         var externalMemoryRead = batch.Load<ExternalMemoryConfig>(orgId);
+        var channelsRead = batch.Query<ChannelConfig>().Where(c => c.OrgId == orgId).ToList();
+        var boardsRead = batch.Query<WorkBoard>().Where(b => b.OrgId == orgId).ToList();
         await batch.Execute(ct);
 
         var people = (await peopleRead)
@@ -223,6 +229,47 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
+        var org = await orgRead;
+        var channels = (await channelsRead)
+            .OrderBy(c => c.ChannelId, StringComparer.Ordinal)
+            .ThenBy(c => c.AgentId ?? "", StringComparer.Ordinal)
+            .Select(c => new
+            {
+                channelId = c.ChannelId,
+                agentId = c.AgentId,
+                enabled = c.Enabled,
+                botHandle = c.BotHandle,
+            })
+            .ToList();
+
+        var pluginCatalog = services.GetService<IPluginCatalog>();
+        var plugins = (pluginCatalog?.All ?? [])
+            .OrderBy(p => p.Id, StringComparer.Ordinal)
+            .Select(p => new
+            {
+                id = p.Id,
+                name = p.Name,
+                enabled = org?.IsPluginEnabled(p.Id) ?? true,
+            })
+            .ToList();
+
+        var boards = (await boardsRead)
+            .OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(b => new
+            {
+                id = b.Id,
+                name = b.Name,
+                scope = b.Scope,
+                roomId = b.RoomId,
+                archived = b.Archived,
+                autoDispatch = b.AutoDispatch,
+                coordinatorAgentId = b.CoordinatorAgentId,
+                reviewerAgentId = b.ReviewerAgentId,
+                workflowRoomId = b.WorkflowRoomId,
+                allowCodeShip = b.AllowCodeShip,
+            })
+            .ToList();
+
         var payload = new
         {
             people,
@@ -232,6 +279,9 @@ public sealed class AdminInspectHarnessTool : ITool
             knowledgeCollections,
             providers,
             capabilities,
+            channels,
+            plugins,
+            boards,
             externalMemory,
             mcpServers,
             networkDestinations,

@@ -13,7 +13,11 @@ namespace Meshstead.Web.Tests.Memories;
 [Collection("meshstead")]
 public class EmbeddingTests(MeshsteadFixture f) : IAsyncLifetime
 {
-    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Ha.Resolver.Answer("emb.test", "93.184.216.34");
+    }
     public ValueTask DisposeAsync()
     {
         f.Provider.Reset();

@@ -50,6 +50,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         SkillStore.ForgetThread(session, threadId);
         LearnedStore.EraseThread(session, threadId);
         VaultRequestStore.EraseThread(session, threadId);
+        Meshstead.Tools.Admin.AdminConfigRequestStore.EraseThread(session, threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);

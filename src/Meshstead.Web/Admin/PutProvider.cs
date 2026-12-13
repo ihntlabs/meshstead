@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Secrets;
+using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -15,19 +16,28 @@ namespace Meshstead.Web.Admin;
 
 /// <summary>
 /// The body of PUT /api/admin/providers/{name}. An empty or missing <c>ApiKey</c> keeps the provider's
-/// current key; a new provider needs one. <c>Create</c> says the caller means a new provider: an existing name is then
-/// refused, never replaced.
+/// current key ONLY when <c>Kind</c> and <c>BaseUrl</c> have not changed; changing <c>BaseUrl</c> or <c>Kind</c>
+/// requires re-entering the API key (or setting <c>ClearKey = true</c> when switching to a keyless local runtime).
+/// <c>Create</c> says the caller means a new provider: an existing name is then refused, never replaced.
 /// </summary>
-public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey, bool Create = false)
+public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey, bool Create = false, bool ClearKey = false)
 {
     /// <summary>Leaves the key out, so the record never prints it.</summary>
-    public override string ToString() => $"{nameof(PutProvider)} {{ Kind = {Kind}, BaseUrl = {BaseUrl} }}";
+    public override string ToString() => $"{nameof(PutProvider)} {{ Kind = {Kind}, BaseUrl = {BaseUrl}, ClearKey = {ClearKey} }}";
 }
 
 public static class PutProviderEndpoint
 {
-    public static ProblemDetails Validate(string name, PutProvider cmd, ProviderDirectory directory,
-        [Entity("name", Required = false)] StoredProvider? existing)
+    public const string ClearKeyRequiresLocalMessage = "Clearing a stored API key is only allowed for a local keyless provider URL.";
+
+    public static async Task<ProblemDetails> ValidateAsync(
+        string name,
+        PutProvider cmd,
+        ProviderDirectory directory,
+        [Entity("name", Required = false)] StoredProvider? existing,
+        IHostResolver resolver,
+        GuardFloor floor,
+        CancellationToken ct)
     {
         if (!ProviderRules.ValidName(name))
             return new ProblemDetails { Status = 400, Title = "A provider name is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
@@ -36,11 +46,32 @@ public static class PutProviderEndpoint
             return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}' or '{ProviderKinds.Anthropic}'." };
         if (!ValidBaseUrl(cmd))
             return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
-        if (Key(cmd) is null && existing is null && !MayBeKeyless(cmd))
-            return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
+
+        if (existing is not null && existing.Kind != cmd.Kind)
+            return new ProblemDetails { Status = 400, Title = $"'{name}' is a different kind of provider." };
+
+        var key = Key(cmd);
         // A shorter key couldn't be scrubbed from a provider's error, so it could leak into a reason or a log.
-        if (Key(cmd) is { Length: < ProviderErrors.MinScrubbedLength })
+        if (key is { Length: < ProviderErrors.MinScrubbedLength })
             return new ProblemDetails { Status = 400, Title = $"A key is at least {ProviderErrors.MinScrubbedLength} characters." };
+
+        if (cmd.ClearKey && key is null && !MayBeKeyless(cmd))
+            return Refusals.BadRequest(ClearKeyRequiresLocalMessage);
+
+        if (key is null && existing is null && !MayBeKeyless(cmd))
+            return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
+
+        if (existing is not null && !string.IsNullOrEmpty(existing.ProtectedKey) && key is null && !cmd.ClearKey)
+        {
+            if (!SameBaseUrl(existing.BaseUrl, existing.Kind, cmd.BaseUrl, cmd.Kind))
+                return Refusals.BadRequest(TestProviderEndpoint.StoredKeyMismatchMessage);
+        }
+
+        var effectiveBaseUrl = EffectiveBaseUrl(cmd);
+        var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(effectiveBaseUrl, resolver, floor, allowQuery: false, ct);
+        if (urlErr is not null)
+            return Refusals.BadRequest(urlErr);
+
         return WolverineContinue.NoProblems;
     }
 
@@ -61,23 +92,50 @@ public static class PutProviderEndpoint
             return Results.Problem(statusCode: 409, title: $"A provider named {name} already exists.");
         if (existing is not null && existing.Kind != cmd.Kind)
             return Results.Problem(statusCode: 400, title: $"'{name}' is a different kind of provider.");
-        if (Key(cmd) is null && existing is null && !MayBeKeyless(cmd))
+        var key = Key(cmd);
+        if (key is null && existing is null && !MayBeKeyless(cmd))
             return Results.Problem(statusCode: 400, title: "A new provider needs an API key.");
+        if (existing is not null && !string.IsNullOrEmpty(existing.ProtectedKey) && key is null && !cmd.ClearKey)
+        {
+            if (!SameBaseUrl(existing.BaseUrl, existing.Kind, cmd.BaseUrl, cmd.Kind))
+                return Results.Problem(statusCode: 400, title: TestProviderEndpoint.StoredKeyMismatchMessage);
+        }
         var provider = existing ?? new StoredProvider { Id = name };
         provider.OrgId = caller.OrgId;
         provider.Kind = cmd.Kind;
-        provider.BaseUrl = string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Anthropic
-            ? AnthropicEndpoint.DefaultBaseUrl
-            : cmd.BaseUrl!.Trim();
-        if (Key(cmd) is { } key)
+        provider.BaseUrl = EffectiveBaseUrl(cmd);
+        if (key is not null)
         {
             provider.ProtectedKey = protector.Protect(key);
             provider.KeyLast4 = ProviderDirectory.Last4(key);
+        }
+        else if (cmd.ClearKey && MayBeKeyless(cmd))
+        {
+            provider.ProtectedKey = null;
+            provider.KeyLast4 = null;
         }
         provider.UpdatedAt = clock.GetUtcNow();
         provider.UpdatedBy = caller.Id;
         session.Store(provider);
         return Results.NoContent();
+    }
+
+    internal static string EffectiveBaseUrl(PutProvider cmd) =>
+        string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Anthropic
+            ? AnthropicEndpoint.DefaultBaseUrl
+            : cmd.BaseUrl!.Trim();
+
+    internal static bool SameBaseUrl(string? existingUrl, string existingKind, string? newUrl, string newKind)
+    {
+        var a = ProviderPresets.NormalizeUrlForCompare(
+            string.IsNullOrWhiteSpace(existingUrl) && string.Equals(existingKind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+                ? AnthropicEndpoint.DefaultBaseUrl
+                : existingUrl);
+        var b = ProviderPresets.NormalizeUrlForCompare(
+            string.IsNullOrWhiteSpace(newUrl) && string.Equals(newKind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+                ? AnthropicEndpoint.DefaultBaseUrl
+                : newUrl);
+        return string.Equals(a, b, StringComparison.Ordinal);
     }
 
     private static bool ValidBaseUrl(PutProvider cmd) =>

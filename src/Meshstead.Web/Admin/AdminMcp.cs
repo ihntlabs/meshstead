@@ -259,6 +259,13 @@ public static class AdminPutMcpEndpoint
             }
             else if (existing is { Transport: McpTransportKind.Http, SecretBlobId: not null } && existing.AuthKind != McpAuthKind.OAuth)
             {
+                if (!string.Equals(
+                    Meshstead.Providers.ProviderPresets.NormalizeUrlForCompare(existing.Url),
+                    Meshstead.Providers.ProviderPresets.NormalizeUrlForCompare(uri.ToString()),
+                    StringComparison.Ordinal))
+                {
+                    return (Refusals.BadRequest("Cannot reuse a stored MCP auth secret when the server URL has changed. Re-enter the token."), null);
+                }
                 discoverySecret = await store.OpenSecretAsync(existing, ct);
                 if (discoverySecret is null)
                     return (Refusals.BadRequest("The existing auth secret could not be read; enter a new token."), null);

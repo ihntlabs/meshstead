@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Meshstead.Config;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Vault;
@@ -176,4 +177,33 @@ public static class ApprovalAuthority
         var isAdmin = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
         return (isTarget, isTarget || isAdmin);
     }
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may see an inline admin configuration card:
+    /// strictly private 1:1 room with only <paramref name="viewer"/>, <paramref name="viewer"/> is the target person
+    /// and sole audience member, AND <paramref name="viewer"/> is currently an active <see cref="OrgRole.Admin"/> of the org.
+    /// Demoted or disabled admins fail closed.
+    /// </summary>
+    public static bool CanSeeConfigRequest(PersonId viewer, AdminConfigRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.OrgId != org.Id.Value || request.RoomId != threadRoom.Value) return false;
+        if (viewer.Value != request.TargetPersonId) return false;
+        if (!org.People.TryGetValue(viewer, out var role) || role != OrgRole.Admin) return false;
+        if (!org.RoomMembers.TryGetValue(threadRoom, out var members) || members.Count != 1 || !members.Contains(viewer)) return false;
+        return request.Audience.Count == 1 && request.Audience[0] == viewer.Value;
+    }
+
+    /// <summary>
+    /// What <paramref name="viewer"/> may do with an inline admin configuration card: only the target active admin
+    /// in their private 1:1 room may submit or cancel. Resolved requests always return <c>(false, false)</c>.
+    /// </summary>
+    public static (bool Submit, bool Cancel) ForConfigRequest(PersonId viewer, AdminConfigRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.Status != AdminConfigRequestStatus.Pending) return (false, false);
+        return ForConfigRequestRole(viewer, request, threadRoom, org);
+    }
+
+    /// <summary>Role-based submit/cancel authority ignoring current status, so action endpoints distinguish 403 from 409.</summary>
+    public static (bool Submit, bool Cancel) ForConfigRequestRole(PersonId viewer, AdminConfigRequest request, RoomId threadRoom, OrgSnapshot org) =>
+        CanSeeConfigRequest(viewer, request, threadRoom, org) ? (true, true) : (false, false);
 }

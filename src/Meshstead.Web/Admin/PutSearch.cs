@@ -5,6 +5,7 @@ using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Search;
 using Meshstead.Secrets;
+using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -38,9 +39,14 @@ public static class PutSearchEndpoint
     /// control"). The kinds are named here, with no flags on a provider. A key shorter than 8 characters could not be taken out of a call's
     /// arguments (<see cref="SecretForms.MinLength"/>). A key with a space or a character outside printable ASCII can't be sent as a
     /// header's value, so the Brave adapter would refuse every search with it; it is refused here, when it is saved. A SearXNG address the GET shows back may hold no name, password, query or fragment,
-    /// so nothing secret can hide in it.
+    /// so nothing secret can hide in it, and must pass the SSRF floor check.
     /// </summary>
-    public static ProblemDetails Validate(PutSearch cmd, [NotBody] SearchSetting? existing)
+    public static async Task<ProblemDetails> ValidateAsync(
+        PutSearch cmd,
+        [NotBody] SearchSetting? existing,
+        IHostResolver resolver,
+        GuardFloor floor,
+        CancellationToken ct)
     {
         switch (cmd?.Kind)
         {
@@ -52,7 +58,12 @@ public static class PutSearchEndpoint
                 if (Key(cmd) is { } key && !key.All(c => c is > ' ' and < '\u007f')) return Refusals.BadRequest(KeyCharacters);
                 return WolverineContinue.NoProblems;
             case SearchSetting.Searxng:
-                return ValidServerAddress(cmd.Url) ? WolverineContinue.NoProblems : Refusals.BadRequest(BadAddress);
+            {
+                if (!ValidServerAddress(cmd.Url))
+                    return Refusals.BadRequest(BadAddress);
+                var (_, urlErr) = await AdminUrlGuard.ValidateCustomUrlAsync(cmd.Url, resolver, floor, allowQuery: false, ct);
+                return urlErr is not null ? Refusals.BadRequest(urlErr) : WolverineContinue.NoProblems;
+            }
             default:
                 return Refusals.BadRequest(KindRefused);
         }

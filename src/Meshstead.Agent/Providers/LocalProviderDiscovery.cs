@@ -1,25 +1,13 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
 namespace Meshstead.Providers;
 
-/// <summary>One discovered local OpenAI-compatible runtime (Ollama, LM Studio, or another local server).</summary>
-public sealed record DiscoveredLocalRuntime(
-    string Kind,
-    string SuggestedSlug,
-    string BaseUrl,
-    IReadOnlyList<string> Models);
-
-/// <summary>Result of probing local LLM runtimes on loopback/configured LAN hosts.</summary>
-public sealed record LocalProviderDiscoveryResponse(IReadOnlyList<DiscoveredLocalRuntime> Runtimes);
-
 /// <summary>
 /// Safely probes local Ollama (<c>/api/tags</c>) and LM Studio / OpenAI-compatible (<c>/v1/models</c>) runtimes
 /// on loopback, <c>host.docker.internal</c>, or explicit RFC1918 LAN addresses without weakening general SSRF protection.
 /// </summary>
-public sealed class LocalProviderDiscovery(Func<HttpClient> createClient)
+public sealed class LocalProviderDiscovery(Func<HttpClient> createClient) : ILocalProviderDiscovery
 {
     public const string HttpClientName = "local-provider-discovery";
     public const int MaxResponseBytes = 512 * 1024;
@@ -44,72 +32,14 @@ public sealed class LocalProviderDiscovery(Func<HttpClient> createClient)
     /// embedded credentials, and public hosts.
     /// </summary>
     public static bool IsAllowedLocalProviderUrl(string? baseUrl) =>
-        TryParseAllowedOrigin(baseUrl, out _);
+        LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(baseUrl);
 
     /// <summary>
     /// Validates <paramref name="baseUrl"/> against the local-only allowlist and returns its normalized origin
     /// (scheme + host + port only, stripping any path, query, fragment, or userinfo).
     /// </summary>
-    public static bool TryParseAllowedOrigin(string? baseUrl, out Uri? origin)
-    {
-        origin = null;
-        if (string.IsNullOrWhiteSpace(baseUrl)) return false;
-        if (!Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
-
-        var host = uri.Host.TrimEnd('.');
-        if (string.IsNullOrEmpty(host)) return false;
-        if (host.StartsWith('[') && host.EndsWith(']'))
-            host = host[1..^1];
-
-        if (!IsAllowedLocalHost(host)) return false;
-
-        var builder = new UriBuilder(uri.Scheme.ToLowerInvariant(), uri.Host.ToLowerInvariant(), uri.IsDefaultPort ? -1 : uri.Port);
-        origin = builder.Uri;
-        return true;
-    }
-
-    private static bool IsAllowedLocalHost(string host)
-    {
-        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(host, "host.docker.internal", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(host, "host.containers.internal", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (!IPAddress.TryParse(host, out var ip))
-            return false;
-
-        if (ip.IsIPv4MappedToIPv6)
-            ip = ip.MapToIPv4();
-
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            // Reject 0.0.0.0/8 ("this network"), 169.254.0.0/16 (link-local / cloud metadata), and multicast/broadcast.
-            if (b[0] == 0) return false;
-            if (b[0] == 169 && b[1] == 254) return false;
-            if (b[0] >= 224) return false;
-
-            // Loopback 127.0.0.0/8
-            if (b[0] == 127) return true;
-            // RFC1918 private LAN: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-            if (b[0] == 10) return true;
-            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
-            if (b[0] == 192 && b[1] == 168) return true;
-            return false;
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            // Allow IPv6 loopback (::1) only; reject ::, link-local fe80::/10, multicast, and global unicast.
-            return IPAddress.IsLoopback(ip);
-        }
-
-        return false;
-    }
+    public static bool TryParseAllowedOrigin(string? baseUrl, out Uri? origin) =>
+        LocalProviderUrlPolicy.TryParseAllowedOrigin(baseUrl, out origin);
 
     public async Task<LocalProviderDiscoveryResponse> DiscoverAsync(string? customBaseUrl, CancellationToken ct)
     {
