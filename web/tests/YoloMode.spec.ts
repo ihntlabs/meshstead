@@ -358,4 +358,45 @@ describe('ChatPage /yolo command', () => {
     expect(yoloCall).toBeDefined()
     expect(JSON.parse(String(yoloCall![1]?.body ?? '{}'))).toEqual({ yolo: true, durationMinutes: 60 })
   })
+
+  it('chat_approve_returns_false_on_error_and_true_on_success', async () => {
+    const approval: Approval = {
+      turnId: 'turn-1',
+      callId: 'call-1',
+      agent: 'jules',
+      tool: 'terminal',
+      arguments: '{}',
+      reason: 'Run tests',
+      owner: 'p1',
+      ownerName: 'Jeff',
+      target: 'person',
+      canApprove: true,
+      canDeny: true,
+      requestedAt: '2026-11-10T12:00:00Z',
+      expiresAt: '2026-11-10T13:00:00Z',
+      canAllowTurn: true,
+      canAlwaysAllow: false,
+      yoloEligible: true,
+      turnLabel: 'this turn',
+      standingLabel: null,
+    }
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.approvals = [approval]
+
+    stubApi({
+      'POST /api/threads/t1/approvals/turn-1/call-1/grant': { status: 409, body: { detail: 'Already resolved.' } },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+    })
+    expect(await chat.approve(approval, 'turn')).toBe(false)
+
+    chat.approvals = [approval]
+    stubApi({
+      'POST /api/threads/t1/approvals/turn-1/call-1/grant': { status: 204 },
+    })
+    expect(await chat.approve(approval, 'turn')).toBe(true)
+    expect(chat.approvals).toEqual([])
+  })
 })

@@ -58,8 +58,8 @@ internal static class StoreReads
     /// <summary>Reads that run a query over a document type.</summary>
     public static readonly IReadOnlyCollection<string> Queries = ["Query", "QueryAsync"];
 
-    /// <summary>Every typed read from the document store: a query, or a load by id.</summary>
-    public static readonly IReadOnlyCollection<string> AnyRead = ["Query", "QueryAsync", "LoadAsync", "LoadManyAsync"];
+    /// <summary>Every typed read from the document store: a query, or a load by id (direct or batched).</summary>
+    public static readonly IReadOnlyCollection<string> AnyRead = ["Query", "QueryAsync", "LoadAsync", "LoadManyAsync", "Load", "LoadMany"];
 
     /// <summary>
     /// The generic calls to <paramref name="methods"/> made from <paramref name="callers"/>. ArchUnitNET records each call as a

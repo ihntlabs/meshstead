@@ -677,16 +677,18 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
-  async function approve(a: Approval, mode: ApprovalMode = 'once') {
+  async function approve(a: Approval, mode: ApprovalMode = 'once'): Promise<boolean> {
     const threadId = currentThreadId.value
-    if (!threadId) return
+    if (!threadId) return false
     pendingApprovals.value.add(`${a.turnId}:${a.callId}`)
     try {
       await chatApi.grantApproval(threadId, a.turnId, a.callId, mode)
       approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
+      return true
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'That could not be approved.')
       await reloadApprovals(threadId)
+      return false
     } finally {
       pendingApprovals.value.delete(`${a.turnId}:${a.callId}`)
     }

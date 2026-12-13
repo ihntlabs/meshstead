@@ -216,7 +216,27 @@ public sealed class SubagentToolRunner(
         var roomRead = batch.Load<Room>(ctx.Room.Value);
         var runRead = batch.Load<SubagentRun>(request.SubagentRunId);
         var jobId = Initiators.JobOf(ctx.InitiatedBy);
-        var jobRead = jobId is { } jid ? batch.Load<Job>(jid) : null;
+        var jobRead = jobId is { } jid ? JobStore.AddLoad(batch, jid) : null;
+
+        IReadOnlyList<string> standingParts = [];
+        List<Guid>? standingIds = null;
+        Task<IReadOnlyList<StandingApprovalRule>>? standingManyRead = null;
+        Task<StandingApprovalRule?>? standingSingleRead = null;
+        if (need.StandingKey is { } sk)
+        {
+            standingParts = ApprovalKeys.Parts(sk);
+            var exactId = StandingApprovals.IdFor(ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, sk);
+            if (standingParts.Count >= 2)
+            {
+                standingIds = [exactId, .. standingParts.Select(p => StandingApprovals.IdFor(ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, p))];
+                standingManyRead = batch.LoadMany<StandingApprovalRule>().ById(standingIds);
+            }
+            else
+            {
+                standingSingleRead = batch.Load<StandingApprovalRule>(exactId);
+            }
+        }
+
         await batch.Execute(ct);
 
         var thread = await threadRead;
@@ -228,17 +248,22 @@ public sealed class SubagentToolRunner(
             return null;
         if (thread is null or { Closed: true })
             return null;
+        if (run is null)
+            return null;
 
-        if (run?.ParentTurnId is { } parentTurnId && parentTurnId != Guid.Empty)
-        {
-            var parentTurn = await q.LoadAsync<TurnRecord>(parentTurnId, ct);
-            if (parentTurn?.Mode == TurnMode.Optional)
-                return null;
-        }
+        var rootRun = await ResolveRootRunAsync(q, run, ct);
+        if (rootRun is null || rootRun.ParentTurnId == Guid.Empty)
+            return null;
+
+        var parentTurn = await q.LoadAsync<TurnRecord>(rootRun.ParentTurnId, ct);
+        if (parentTurn is null || parentTurn.Mode == TurnMode.Optional)
+            return null;
 
         if (need.StandingKey is { } standingKey
             && ApprovalAuthority.MayAlwaysAllow(ctx.Speaker, pending, ctx.Room, orgSnapshot)
-            && await HasStandingRuleAsync(q, ctx.Org.Value, ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, standingKey, ct))
+            && await IsCoveredByStandingRulesAsync(
+                ctx.Org.Value, ctx.Speaker.Value, scrubbedCall.Tool, pending.Target, standingKey,
+                standingParts, standingIds, standingSingleRead, standingManyRead))
         {
             return standingKey;
         }
@@ -253,11 +278,7 @@ public sealed class SubagentToolRunner(
                     && job.OrgId == ctx.Org.Value
                     && job.Owner == ctx.Speaker.Value;
             }
-            else if (Initiators.BoardCardOf(ctx.InitiatedBy) is not null)
-            {
-                yoloActive = false;
-            }
-            else if (ctx.InitiatedBy.Any(i => i == Initiators.Person(ctx.Speaker)))
+            else if (Initiators.BySpeaker(ctx.InitiatedBy, ctx.Speaker))
             {
                 yoloActive = thread.IsYoloActive(ctx.Speaker.Value, now);
             }
@@ -273,29 +294,49 @@ public sealed class SubagentToolRunner(
         return null;
     }
 
-    private static async Task<bool> HasStandingRuleAsync(
-        IQuerySession q,
+    private static async Task<SubagentRun?> ResolveRootRunAsync(IQuerySession q, SubagentRun run, CancellationToken ct)
+    {
+        var current = run;
+        var hops = 0;
+        while (current.ParentSubagentRunId is { } parentSubId && hops < 10)
+        {
+            var parent = await q.LoadAsync<SubagentRun>(parentSubId, ct);
+            if (parent is null)
+                return null;
+            current = parent;
+            hops++;
+        }
+        return current.ParentSubagentRunId is null ? current : null;
+    }
+
+    private static async Task<bool> IsCoveredByStandingRulesAsync(
         Guid orgId,
         Guid owner,
         string tool,
         string target,
         string key,
-        CancellationToken ct)
+        IReadOnlyList<string> parts,
+        List<Guid>? ids,
+        Task<StandingApprovalRule?>? singleRead,
+        Task<IReadOnlyList<StandingApprovalRule>>? manyRead)
     {
-        var exact = await q.LoadAsync<StandingApprovalRule>(StandingApprovals.IdFor(owner, tool, target, key), ct);
-        if (exact is not null && exact.OrgId == orgId && exact.Covers(owner, tool, target, key))
-            return true;
+        if (singleRead is not null)
+        {
+            var exact = await singleRead;
+            return exact is not null && exact.OrgId == orgId && exact.Covers(owner, tool, target, key);
+        }
 
-        var parts = ApprovalKeys.Parts(key);
-        if (parts.Count < 2)
+        if (manyRead is null || ids is null || parts.Count < 2)
             return false;
 
-        var ids = parts.Select(p => StandingApprovals.IdFor(owner, tool, target, p)).ToList();
-        var loaded = await q.LoadManyAsync<StandingApprovalRule>(ct, ids);
+        var loaded = await manyRead;
         var byId = loaded.ToDictionary(r => r.Id);
+        if (byId.TryGetValue(ids[0], out var exactRule) && exactRule.OrgId == orgId && exactRule.Covers(owner, tool, target, key))
+            return true;
+
         for (var i = 0; i < parts.Count; i++)
         {
-            if (!byId.TryGetValue(ids[i], out var rule) || rule.OrgId != orgId || !rule.Covers(owner, tool, target, parts[i]))
+            if (!byId.TryGetValue(ids[i + 1], out var rule) || rule.OrgId != orgId || !rule.Covers(owner, tool, target, parts[i]))
                 return false;
         }
         return true;

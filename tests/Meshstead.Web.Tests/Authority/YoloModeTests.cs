@@ -335,21 +335,39 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
             [Initiators.Person(new PersonId(fam.Jeff))],
             new TurnId(Guid.NewGuid()));
 
+        var optionalTurnId = Guid.NewGuid();
+        var requiredTurnId = Guid.NewGuid();
+        var depth1OptId = Guid.NewGuid();
+        var depth2OptId = Guid.NewGuid();
+        var depth1ReqId = Guid.NewGuid();
+        var depth2ReqId = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new TurnRecord { Id = optionalTurnId, ThreadId = thread, Speaker = fam.Jeff, Agent = "jules", Mode = TurnMode.Optional });
+            session.Store(new TurnRecord { Id = requiredTurnId, ThreadId = thread, Speaker = fam.Jeff, Agent = "jules", Mode = TurnMode.Required });
+            session.Store(new Meshstead.Subagents.SubagentRun { Id = depth1OptId, OrgId = org, RoomId = privateRoom, ParentThreadId = thread, ParentTurnId = optionalTurnId, ParentAgentId = "jules", SpeakerId = fam.Jeff, TargetAgentId = "jules", Depth = 1 });
+            // Simulate legacy/nested depth-2 whose ParentTurnId points to depth-1 SubagentRun instead of TurnRecord: ResolveRootRunAsync walks to root!
+            session.Store(new Meshstead.Subagents.SubagentRun { Id = depth2OptId, OrgId = org, RoomId = privateRoom, ParentThreadId = thread, ParentTurnId = depth1OptId, ParentSubagentRunId = depth1OptId, ParentAgentId = "jules", SpeakerId = fam.Jeff, TargetAgentId = "jules", Depth = 2 });
+            session.Store(new Meshstead.Subagents.SubagentRun { Id = depth1ReqId, OrgId = org, RoomId = privateRoom, ParentThreadId = thread, ParentTurnId = requiredTurnId, ParentAgentId = "jules", SpeakerId = fam.Jeff, TargetAgentId = "jules", Depth = 1 });
+            session.Store(new Meshstead.Subagents.SubagentRun { Id = depth2ReqId, OrgId = org, RoomId = privateRoom, ParentThreadId = thread, ParentTurnId = requiredTurnId, ParentSubagentRunId = depth1ReqId, ParentAgentId = "jules", SpeakerId = fam.Jeff, TargetAgentId = "jules", Depth = 2 });
+            await session.SaveChangesAsync();
+        }
+
         // Without YOLO or standing rule, account_tool is denied inside subagent.
         var denied = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
-            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            depth1ReqId, 1, 1, ["account_tool", "terminal"],
             new ToolCall("sub_0", "account_tool", "{}"), ctx, null), CancellationToken.None);
         denied.Outcome.ShouldBe(ToolOutcome.Denied);
 
         // Turn parent thread YOLO ON: routine turn-keyed call (account_tool) succeeds in subagent, while hardline (rm -rf .) stays denied!
         (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
         var allowed = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
-            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            depth1ReqId, 1, 1, ["account_tool", "terminal"],
             new ToolCall("sub_1", "account_tool", "{}"), ctx, null), CancellationToken.None);
         allowed.Outcome.ShouldBe(ToolOutcome.Succeeded);
 
         var hardline = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
-            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            depth1ReqId, 1, 1, ["account_tool", "terminal"],
             new ToolCall("sub_2", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })), ctx, null), CancellationToken.None);
         hardline.Outcome.ShouldBe(ToolOutcome.Denied);
 
@@ -366,9 +384,37 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
             await session.SaveChangesAsync();
         }
         var byRule = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
-            Guid.NewGuid(), 1, 1, ["account_tool"],
+            depth1ReqId, 1, 1, ["account_tool"],
             new ToolCall("sub_3", "account_tool", "{}"), ctx, null), CancellationToken.None);
         byRule.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Regression tests for depth-2 nested subagent under Optional (listening) turn + multi-initiator fail-closed:
+        (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
+
+        // Depth-2 subagent under an Optional (listening) turn fails closed even when YOLO + standing rule exist!
+        var depth2OptDenied = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            depth2OptId, 1, 2, ["account_tool"],
+            new ToolCall("sub_opt2", "account_tool", "{}"), ctx with { Turn = new TurnId(depth2OptId) }, null), CancellationToken.None);
+        depth2OptDenied.Outcome.ShouldBe(ToolOutcome.Denied);
+
+        // Depth-2 subagent under a Required turn succeeds under active YOLO!
+        var depth2ReqOk = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            depth2ReqId, 1, 2, ["account_tool"],
+            new ToolCall("sub_req2", "account_tool", "{}"), ctx with { Turn = new TurnId(depth2ReqId) }, null), CancellationToken.None);
+        depth2ReqOk.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Multi-initiator context fails closed under chat YOLO (BySpeaker requires single speaker initiator).
+        var multiInitCtx = ctx with { InitiatedBy = [Initiators.Person(new PersonId(fam.Jeff)), Initiators.Person(new PersonId(fam.Amanda))] };
+        var multiInitDenied = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            depth1ReqId, 1, 1, ["terminal"],
+            new ToolCall("sub_multi", "terminal", JsonSerializer.Serialize(new { command = "echo x >> .bashrc" })), multiInitCtx, null), CancellationToken.None);
+        multiInitDenied.Outcome.ShouldBe(ToolOutcome.Denied);
+
+        // Missing SubagentRun fails closed!
+        var missingRunDenied = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["account_tool"],
+            new ToolCall("sub_missing", "account_tool", "{}"), ctx, null), CancellationToken.None);
+        missingRunDenied.Outcome.ShouldBe(ToolOutcome.Denied);
     }
 
     [Fact]

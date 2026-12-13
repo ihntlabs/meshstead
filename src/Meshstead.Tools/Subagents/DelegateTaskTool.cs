@@ -128,7 +128,7 @@ public sealed class DelegateTaskTool : ITool
             OrgId = ctx.Org.Value,
             RoomId = ctx.Room.Value,
             ParentThreadId = ctx.Thread.Value,
-            ParentTurnId = ctx.Turn.Value,
+            ParentTurnId = plan.RootParentTurnId,
             ParentAgentId = ctx.Agent.Value,
             ParentSubagentRunId = plan.ParentSubagentRunId,
             ParentSubagentCallId = plan.ParentSubagentRunId is not null ? call.CallId : null,
@@ -231,6 +231,7 @@ public sealed class DelegateTaskTool : ITool
         string SharedPrefixGroupId,
         int SiblingIndex,
         TimeSpan StaggerDelay,
+        Guid RootParentTurnId,
         SubagentRun? ResumeRun = null,
         int AdditionalSteps = 0,
         bool UseWorktree = false,
@@ -321,6 +322,7 @@ public sealed class DelegateTaskTool : ITool
                 existing.SharedPrefixGroupId ?? "",
                 existing.SiblingIndex,
                 TimeSpan.Zero,
+                existing.ParentTurnId,
                 ResumeRun: existing,
                 AdditionalSteps: additional), null);
         }
@@ -347,6 +349,13 @@ public sealed class DelegateTaskTool : ITool
             : await q.LoadAsync<AgentDefinition>(targetAgentId.Value, ct);
         if (targetAgent is null || targetAgent.OrgId != ctx.Org.Value)
             return (null, $"No agent named \"{targetAgentId.Value}\" exists in this organization.");
+
+        var parentSubRun = parentSubRunId is { } parentSubId
+            ? await q.LoadAsync<SubagentRun>(parentSubId, ct)
+            : null;
+        var rootParentTurnId = parentSubRun is { ParentTurnId: var ptid } && ptid != Guid.Empty
+            ? ptid
+            : ctx.Turn.Value;
 
         var activeChildren = parentSubRunId is { } subId
             ? await q.Query<SubagentRun>()
@@ -415,6 +424,7 @@ public sealed class DelegateTaskTool : ITool
             sharedPrefixGroupId,
             siblingIndex,
             staggerDelay,
+            rootParentTurnId,
             UseWorktree: useWorktree,
             Branch: args.Branch), null);
     }

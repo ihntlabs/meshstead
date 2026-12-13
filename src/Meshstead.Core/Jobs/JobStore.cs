@@ -18,6 +18,9 @@ public static class JobStore
     /// </summary>
     public static Task<Job?> LoadAsync(IQuerySession session, Guid id, CancellationToken ct) => session.LoadAsync<Job>(id, ct);
 
+    /// <summary>Queues a job load by id in a Marten batch query (for callers already acting for the job's owner).</summary>
+    public static Task<Job?> AddLoad(IBatchedQuery batch, Guid id) => batch.Load<Job>(id);
+
     /// <summary>The job, only when <paramref name="owner"/> owns it and it is in <paramref name="org"/>; else null.</summary>
     public static async Task<Job?> OwnedAsync(IQuerySession session, Guid id, Guid owner, Guid org, CancellationToken ct)
     {

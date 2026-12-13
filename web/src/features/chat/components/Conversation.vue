@@ -320,8 +320,10 @@ async function approveAndYolo(approval: Approval, durationMinutes: number) {
   try {
     const res = await setThreadYolo(tid, true, durationMinutes)
     chat.setThreadYoloState(tid, pid, res.active, res.until)
-    await chat.approve(approval, approval.canAllowTurn && approval.turnLabel ? 'turn' : 'once')
-    toast.success(`Approved & auto-approve enabled for ${durationMinutes === 60 ? '1 hour' : '8 hours'}.`)
+    const approved = await chat.approve(approval, approval.canAllowTurn && approval.turnLabel ? 'turn' : 'once')
+    if (approved) {
+      toast.success(`Approved & auto-approve enabled for ${durationMinutes === 60 ? '1 hour' : '8 hours'}.`)
+    }
   } catch (e) {
     toast.error(e instanceof ApiError ? e.message : 'Could not enable auto-approve.')
   } finally {

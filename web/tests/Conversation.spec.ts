@@ -89,7 +89,7 @@ describe('Conversation', () => {
     const wide = { ...a1, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }
     const { pinia, chat } = withStore([wide])
     const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
-    const approveSpy = vi.spyOn(chat, 'approve').mockResolvedValue(undefined)
+    const approveSpy = vi.spyOn(chat, 'approve').mockResolvedValue(true)
 
     await button(wrapper, 'Allow for this reply').trigger('click')
     await button(wrapper, 'Always allow').trigger('click')
