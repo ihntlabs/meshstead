@@ -163,7 +163,7 @@ function onSelectGif(gif: GifItem) {
   const payload = prefix ? `${prefix}\n\n${gifMarkdown}` : gifMarkdown
   text.value = ''
   const staged = takeAttachmentsForSend()
-  const effort = reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
+  const effort = !props.showReasoningEffort || reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
   if (effort) emit('send', payload, staged.length > 0 ? staged : undefined, effort)
   else if (staged.length > 0) emit('send', payload, staged)
   else emit('send', payload)
@@ -184,7 +184,7 @@ function submit() {
   const staged = takeAttachmentsForSend()
   const payload = text.value
   text.value = ''
-  const effort = reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
+  const effort = !props.showReasoningEffort || reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
   if (effort) emit('send', payload, staged.length > 0 ? staged : undefined, effort)
   else if (staged.length > 0) emit('send', payload, staged)
   else emit('send', payload)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Meshstead.Jobs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 
@@ -66,6 +67,41 @@ public static class McpToolSearch
     public const double DefaultContextShareThreshold = 0.05;
     public const int DefaultLimit = 8;
     public const int MaxLimit = 15;
+
+    /// <summary>
+    /// Built-in tool groups eligible to defer behind <c>tool_search</c> when total offered tools exceed threshold.
+    /// Single source of truth shared by <c>UnifiedToolFolding</c> and <c>ToolSearchTool</c> so dormant/core tools
+    /// (such as Wall-1 <c>device_*</c> tools or unconfigured <c>web_search</c>/<c>generate_image</c>/<c>mail_*</c>)
+    /// are never leaked through <c>tool_search</c>.
+    /// </summary>
+    public static readonly IReadOnlySet<string> SpecialtyBuiltInGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "Admin",
+        ToolGroups.Boards,
+        ToolGroups.Lists,
+        ToolGroups.Vault,
+        ToolGroups.Jobs,
+        "Home Assistant",
+        "HomeAssistant",
+        ToolGroups.Knowledge,
+    };
+
+    public static bool IsFoldableBuiltIn(
+        ToolDefinition tool,
+        bool pinBoards = false,
+        bool pinKnowledge = false,
+        bool pinJobCheck = false)
+    {
+        if (string.Equals(tool.Name, ToolName, StringComparison.Ordinal))
+            return false;
+        if (pinBoards && string.Equals(tool.Group, ToolGroups.Boards, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (pinKnowledge && string.Equals(tool.Group, ToolGroups.Knowledge, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (pinJobCheck && string.Equals(tool.Name, JobTools.Check, StringComparison.Ordinal))
+            return false;
+        return SpecialtyBuiltInGroups.Contains(tool.Group);
+    }
 
     private static readonly char[] QuerySeparators = [' ', '\t', '\r', '\n', '_', '-', '.', '/', ':'];
 

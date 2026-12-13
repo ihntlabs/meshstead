@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Mcp;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
@@ -208,5 +210,81 @@ public class UnifiedToolFoldingTests
         // Core tools + tool_search stay in identical prefix order, followed by discovered tools in discovery order.
         afterSearch.OfferedTools.Select(t => t.Name)
             .ShouldBe([.. core.Select(t => t.Name), McpToolSearch.ToolName, "ha_list_entities", "mcp_gh_list_prs"]);
+    }
+
+    [Fact]
+    public void tool_search_builtin_candidates_exclude_dormant_device_and_eager_core_tools()
+    {
+        var allTools = CoreTools()
+            .Concat([
+                Tool("device_exec", ToolGroups.Device, "Run command on paired device"),
+                Tool("device_screenshot", ToolGroups.Device, "Capture paired device screen"),
+                Tool("generate_image", ToolGroups.Media, "Generate an image"),
+                Tool("mail_send", ToolGroups.Mail, "Send an email"),
+                new ToolSearchTool().Definition,
+            ])
+            .Concat(SpecialtyTools())
+            .ToList();
+        var catalog = new FakeToolCatalog(allTools);
+        var speaker = new PersonId(Guid.NewGuid());
+        var ctx = new TurnContext(
+            new OrgId(Guid.NewGuid()),
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            speaker,
+            new HashSet<PersonId> { speaker },
+            new AgentId("jules"),
+            null,
+            [Initiators.Person(speaker)],
+            new TurnId(Guid.NewGuid()));
+        var agent = new AgentDefinition
+        {
+            Id = "jules",
+            OrgId = ctx.Org.Value,
+            Tools = [.. allTools.Select(t => t.Name)],
+        };
+
+        var candidates = ToolSearchTool.CollectBuiltInCandidates(agent, ctx, catalog);
+        var names = candidates.Select(c => c.ToolName).ToHashSet(StringComparer.Ordinal);
+
+        // Dormant Wall-1 device_* tools, eager workspace/web/media/mail tools, and tool_search are never leaked.
+        names.ShouldNotContain("device_exec");
+        names.ShouldNotContain("device_status");
+        names.ShouldNotContain("device_screenshot");
+        names.ShouldNotContain("terminal");
+        names.ShouldNotContain("read_file");
+        names.ShouldNotContain("web_search");
+        names.ShouldNotContain("generate_image");
+        names.ShouldNotContain("mail_send");
+        names.ShouldNotContain(McpToolSearch.ToolName);
+
+        // Foldable specialty built-in groups ARE searchable.
+        names.ShouldContain("admin_inspect_harness");
+        names.ShouldContain("board_list");
+        names.ShouldContain("list_read");
+        names.ShouldContain("vault_fill");
+        names.ShouldContain("job_manage");
+        names.ShouldContain("ha_list_entities");
+        names.ShouldContain("knowledge_search");
+
+        // Auto-pinned Boards (board-card turn) and Knowledge (attached collections) are omitted from foldable search candidates.
+        var cardCtx = ctx with { InitiatedBy = [Initiators.BoardCard(Guid.NewGuid())] };
+        agent.KnowledgeCollectionIds = [Guid.NewGuid()];
+        var pinnedCandidates = ToolSearchTool.CollectBuiltInCandidates(agent, cardCtx, catalog)
+            .Select(c => c.ToolName)
+            .ToHashSet(StringComparer.Ordinal);
+        pinnedCandidates.ShouldNotContain("board_list");
+        pinnedCandidates.ShouldNotContain("card_create");
+        pinnedCandidates.ShouldNotContain("knowledge_search");
+        pinnedCandidates.ShouldContain("admin_inspect_harness");
+    }
+
+    private sealed class FakeToolCatalog(IReadOnlyList<ToolDefinition> all) : IToolCatalog
+    {
+        private readonly Dictionary<string, ToolDefinition> byName = all.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        public IReadOnlyList<ToolDefinition> All => all;
+        public IReadOnlyList<string> AlwaysOffered => [];
+        public IReadOnlyList<ToolDefinition> For(IEnumerable<string> names) =>
+            [.. names.Distinct(StringComparer.Ordinal).Where(byName.ContainsKey).Select(n => byName[n]).OrderBy(t => t.Name, StringComparer.Ordinal)];
     }
 }

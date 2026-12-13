@@ -128,6 +128,18 @@ public static class PreCompletionVerifier
         return unverified;
     }
 
+    /// <summary>
+    /// Returns true when the turn still has at least 2 steps and remaining wall-clock/token budget
+    /// (one step to execute a verification command and one step to report the final answer) before hitting turn guards.
+    /// </summary>
+    public static bool HasVerificationHeadroom(
+        TurnRecord record,
+        int currentStep,
+        TurnSettings settings,
+        DateTimeOffset now,
+        string agentDisplayName) =>
+        TurnGuards.Check(record, currentStep + 2, settings, now, agentDisplayName) is null;
+
     public static PreCompletionVerdict Evaluate(
         IReadOnlyList<TurnStepRecord> currentTurnSteps,
         IReadOnlyList<ToolDefinition> offeredTools,

@@ -1,3 +1,4 @@
+using System.ClientModel;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -87,6 +88,8 @@ public class ReasoningEffortTests
     [InlineData("gemini-2.5-flash", true)]
     [InlineData("gemini-2.0-flash-thinking-exp", true)]
     [InlineData("deepseek-reasoner", true)]
+    [InlineData("deepseek-r1", true)]
+    [InlineData("magistral-medium", true)]
     [InlineData("openai/o3-mini", true)]
     [InlineData("gpt-4o", false)]
     [InlineData("gpt-4o-mini", false)]
@@ -97,6 +100,14 @@ public class ReasoningEffortTests
     [InlineData("openai/gpt-4o", false)]
     [InlineData("gemini-1.5-pro", false)]
     [InlineData("gemini-2.0-flash", false)]
+    [InlineData("deepseek-chat", false)]
+    [InlineData("deepseek/deepseek-chat-v3", false)]
+    [InlineData("mistral-large-latest", false)]
+    [InlineData("codestral-latest", false)]
+    [InlineData("ministral-8b-latest", false)]
+    [InlineData("pixtral-12b", false)]
+    [InlineData("llama-3.3-70b-instruct", false)]
+    [InlineData("meta-llama/llama-3.3-70b-instruct", false)]
     public void reasoning_replay_client_filters_known_non_reasoning_models_only(string model, bool expectedSupported)
     {
         ReasoningReplayChatClient.SupportsReasoningEffortParameter(model).ShouldBe(expectedSupported);
@@ -132,6 +143,51 @@ public class ReasoningEffortTests
         seenReasoning.ShouldNotBeNull();
         seenReasoning.Reasoning.ShouldNotBeNull();
         seenReasoning.Reasoning.Effort.ShouldBe(AiReasoningEffort.High);
+    }
+
+    [Fact]
+    public async Task reasoning_replay_client_retries_once_without_reasoning_on_400_or_422_unsupported_param()
+    {
+        var seenOptions = new List<ChatOptions?>();
+        var inner = new FailOnceOnReasoningClient(seenOptions, status: 400, message: "HTTP 400: Unknown parameter: 'reasoning_effort'");
+        var client = new ReasoningReplayChatClient(inner, "custom-local-model");
+
+        var response = await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hi")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Effort = AiReasoningEffort.High } });
+
+        response.Text.ShouldBe("recovered");
+        seenOptions.Count.ShouldBe(2);
+        seenOptions[0]!.Reasoning!.Effort.ShouldBe(AiReasoningEffort.High);
+        seenOptions[1]!.Reasoning.ShouldBeNull();
+
+        // Streaming path also retries cleanly before any update is yielded.
+        var streamOptions = new List<ChatOptions?>();
+        var streamInner = new FailOnceOnReasoningClient(streamOptions, status: 422, message: "Extra inputs are not permitted: reasoning_effort");
+        var streamClient = new ReasoningReplayChatClient(streamInner, "custom-vllm-model");
+
+        var chunks = new List<string>();
+        await foreach (var u in streamClient.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "hi")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Effort = AiReasoningEffort.Medium } }))
+        {
+            if (!string.IsNullOrEmpty(u.Text)) chunks.Add(u.Text);
+        }
+
+        string.Concat(chunks).ShouldBe("recovered");
+        streamOptions.Count.ShouldBe(2);
+        streamOptions[0]!.Reasoning!.Effort.ShouldBe(AiReasoningEffort.Medium);
+        streamOptions[1]!.Reasoning.ShouldBeNull();
+
+        // Unrelated 400 errors are NOT retried.
+        var unrelatedOptions = new List<ChatOptions?>();
+        var unrelatedInner = new FailOnceOnReasoningClient(unrelatedOptions, status: 400, message: "Context length exceeded");
+        var unrelatedClient = new ReasoningReplayChatClient(unrelatedInner, "custom-local-model");
+
+        await Should.ThrowAsync<ClientResultException>(() => unrelatedClient.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "hi")],
+            new ChatOptions { Reasoning = new ReasoningOptions { Effort = AiReasoningEffort.High } }));
+        unrelatedOptions.Count.ShouldBe(1);
     }
 
     [Fact]
@@ -187,6 +243,41 @@ public class ReasoningEffortTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
+    }
+
+    private sealed class FailOnceOnReasoningClient(List<ChatOptions?> seen, int status, string message) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            seen.Add(options);
+            if (options?.Reasoning is not null)
+                throw new ClientResultException(message, response: new FakePipelineResponse(status));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "recovered")));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            seen.Add(options);
+            if (options?.Reasoning is not null)
+                throw new ClientResultException(message, response: new FakePipelineResponse(status));
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "recovered");
+            await Task.CompletedTask;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class FakePipelineResponse(int status) : System.ClientModel.Primitives.PipelineResponse
+    {
+        public override int Status => status;
+        public override string ReasonPhrase => "Bad Request";
+        protected override System.ClientModel.Primitives.PipelineResponseHeaders HeadersCore => throw new NotImplementedException();
+        public override Stream? ContentStream { get; set; }
+        public override BinaryData Content => BinaryData.Empty;
+        public override BinaryData BufferContent(CancellationToken cancellationToken = default) => BinaryData.Empty;
+        public override ValueTask<BinaryData> BufferContentAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult(BinaryData.Empty);
+        public override void Dispose() { }
     }
 
     private sealed class CaptureHttpHandler : HttpMessageHandler

@@ -87,21 +87,12 @@ public sealed class ToolSearchTool : ITool
         var wanted = agent.Tools.ToHashSet(StringComparer.Ordinal);
         var candidates = new List<UnifiedToolSearchCandidate>();
 
-        // 1. Enabled built-in/plugin tools on this agent (excluding tool_search itself).
+        // 1. Enabled foldable specialty built-in/plugin tools on this agent (never core/dormant tools like device_*, web_search, etc.).
         var catalog = services.GetService<IToolCatalog>();
         if (catalog is not null)
         {
             var plugins = services.GetService<IPluginCatalog>();
-            bool ToolAllowed(string toolName) =>
-                plugins is null || orgDoc is null || orgDoc.IsPluginEnabled(plugins.PluginOfTool(toolName));
-
-            var offeredBuiltIns = JobTools.OfferedTo(catalog.For(agent.Tools), ctx.InitiatedBy, gated: false);
-            foreach (var def in offeredBuiltIns)
-            {
-                if (string.Equals(def.Name, Name, StringComparison.Ordinal)) continue;
-                if (!ToolAllowed(def.Name)) continue;
-                candidates.Add(UnifiedToolSearchCandidate.FromBuiltIn(def));
-            }
+            candidates.AddRange(CollectBuiltInCandidates(agent, ctx, catalog, plugins, orgDoc));
         }
 
         // 2. Enabled MCP tools on this agent.
@@ -124,5 +115,35 @@ public sealed class ToolSearchTool : ITool
         var effectiveFilter = !string.IsNullOrWhiteSpace(groupFilter) ? groupFilter : serverFilter;
         var matches = McpToolSearch.SearchUnified(candidates, query, effectiveFilter, limit);
         return ToolResult.Ok(McpToolSearch.FormatUnifiedResult(candidates, matches, query), vis);
+    }
+
+    /// <summary>
+    /// Collects only the foldable specialty built-in/plugin tools eligible for <c>tool_search</c> on this turn,
+    /// sharing <see cref="McpToolSearch.IsFoldableBuiltIn"/> with <c>UnifiedToolFolding</c> so core/dormant tools
+    /// (such as Wall-1 <c>device_*</c>, unconfigured <c>web_search</c>/<c>generate_image</c>/<c>mail_*</c>, and eager workspace tools)
+    /// are never exposed or leaked through <c>tool_search</c>.
+    /// </summary>
+    public static IReadOnlyList<UnifiedToolSearchCandidate> CollectBuiltInCandidates(
+        AgentDefinition agent,
+        TurnContext ctx,
+        IToolCatalog catalog,
+        IPluginCatalog? plugins = null,
+        Organization? orgDoc = null)
+    {
+        bool ToolAllowed(string toolName) =>
+            plugins is null || orgDoc is null || orgDoc.IsPluginEnabled(plugins.PluginOfTool(toolName));
+
+        var pinBoards = Initiators.BoardCardOf(ctx.InitiatedBy) is not null;
+        var pinKnowledge = agent.KnowledgeCollectionIds.Count > 0;
+        var offeredBuiltIns = JobTools.OfferedTo(catalog.For(agent.Tools), ctx.InitiatedBy, gated: false);
+        var results = new List<UnifiedToolSearchCandidate>();
+        foreach (var def in offeredBuiltIns)
+        {
+            if (!McpToolSearch.IsFoldableBuiltIn(def, pinBoards: pinBoards, pinKnowledge: pinKnowledge, pinJobCheck: false))
+                continue;
+            if (!ToolAllowed(def.Name)) continue;
+            results.Add(UnifiedToolSearchCandidate.FromBuiltIn(def));
+        }
+        return results;
     }
 }

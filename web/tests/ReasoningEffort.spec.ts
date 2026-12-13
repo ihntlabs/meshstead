@@ -54,6 +54,12 @@ describe('Composer reasoning effort integration', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.emitted('send')?.[1]).toEqual(['Solve this deeply', undefined, 'High'])
 
+    // Switching to a human-only room hides the pill and suppresses any previously chosen effort.
+    await wrapper.setProps({ showReasoningEffort: false })
+    await wrapper.get('textarea').setValue('Hey human')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('send')?.[2]).toEqual(['Hey human'])
+
     wrapper.unmount()
   })
 })

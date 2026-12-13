@@ -28,34 +28,14 @@ public sealed record UnifiedFoldResult(
 public static class UnifiedToolFolding
 {
     /// <summary>Built-in tool groups eligible to defer behind <c>tool_search</c> when total offered tools exceed threshold.</summary>
-    public static readonly IReadOnlySet<string> SpecialtyBuiltInGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "Admin",
-        ToolGroups.Boards,
-        ToolGroups.Lists,
-        ToolGroups.Vault,
-        ToolGroups.Jobs,
-        "Home Assistant",
-        "HomeAssistant",
-        ToolGroups.Knowledge,
-    };
+    public static IReadOnlySet<string> SpecialtyBuiltInGroups => McpToolSearch.SpecialtyBuiltInGroups;
 
     public static bool IsFoldableBuiltIn(
         ToolDefinition tool,
         bool pinBoards = false,
         bool pinKnowledge = false,
-        bool pinJobCheck = false)
-    {
-        if (string.Equals(tool.Name, McpToolSearch.ToolName, StringComparison.Ordinal))
-            return false;
-        if (pinBoards && string.Equals(tool.Group, ToolGroups.Boards, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (pinKnowledge && string.Equals(tool.Group, ToolGroups.Knowledge, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (pinJobCheck && string.Equals(tool.Name, JobTools.Check, StringComparison.Ordinal))
-            return false;
-        return SpecialtyBuiltInGroups.Contains(tool.Group);
-    }
+        bool pinJobCheck = false) =>
+        McpToolSearch.IsFoldableBuiltIn(tool, pinBoards, pinKnowledge, pinJobCheck);
 
     public static bool ShouldFold(
         IReadOnlyList<ToolDefinition> baseTools,

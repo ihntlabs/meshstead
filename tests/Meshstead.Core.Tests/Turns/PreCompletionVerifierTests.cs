@@ -172,4 +172,34 @@ public class PreCompletionVerifierTests
         withNote[^1].Text.ShouldContain("## Verification check before finishing");
         withNote[^1].Text.ShouldContain("`src/Program.cs`");
     }
+
+    [Fact]
+    public void has_verification_headroom_requires_two_steps_and_remaining_budgets()
+    {
+        var start = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
+        var record = new TurnRecord
+        {
+            Id = Guid.NewGuid(),
+            StartedAt = start,
+            InputTokens = 1_000,
+            OutputTokens = 500,
+        };
+        var settings = new TurnSettings
+        {
+            MaxSteps = 10,
+            MaxTurnDuration = TimeSpan.FromMinutes(10),
+            MaxTurnTokens = 10_000,
+        };
+
+        // At step 8 of 10: step 9 runs verification, step 10 delivers final reply -> headroom exists.
+        PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 8, settings, start.AddMinutes(1), "Jules").ShouldBeTrue();
+        // At step 9 or 10 of 10: no room for both verification + final reply -> must not discard valid reply.
+        PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 9, settings, start.AddMinutes(1), "Jules").ShouldBeFalse();
+        PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 10, settings, start.AddMinutes(1), "Jules").ShouldBeFalse();
+
+        // Exhausted wall-clock duration or token budget -> no headroom.
+        PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 2, settings, start.AddMinutes(11), "Jules").ShouldBeFalse();
+        record.InputTokens = 9_600;
+        PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 2, settings, start.AddMinutes(1), "Jules").ShouldBeFalse();
+    }
 }

@@ -988,6 +988,7 @@ public static class DecideNextHandler
                     return;
                 }
                 if (!atLimit && !optional && stop is null && posted is not null
+                    && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName)
                     && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged).ShouldNudge)
                 {
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
