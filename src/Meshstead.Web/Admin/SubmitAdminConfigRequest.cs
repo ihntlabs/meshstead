@@ -884,7 +884,7 @@ public static class SubmitAdminConfigRequestEndpoint
             }
             catch (ArgumentException ex)
             {
-                return (Refusals.BadRequest(ex.Message), null);
+                return (Refusals.BadRequest(ScrubSecrets(ex.Message, envUpdates.Values)), null);
             }
 
             McpSyncResult syncResult;
@@ -894,7 +894,8 @@ public static class SubmitAdminConfigRequestEndpoint
             }
             catch (McpClientException ex)
             {
-                return (Refusals.BadRequest($"Could not start or query MCP server: {ex.Message}"), null);
+                var safe = ScrubSecrets(ex.Message, resolvedEnv.Values.Concat(envUpdates.Values));
+                return (Refusals.BadRequest($"Could not start or query MCP server: {safe}"), null);
             }
 
             McpServerStore.PreparedUpsert prepared;
@@ -905,7 +906,8 @@ public static class SubmitAdminConfigRequestEndpoint
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
-                return (Refusals.BadRequest(ex.Message), null);
+                var safe = ScrubSecrets(ex.Message, resolvedEnv.Values.Concat(envUpdates.Values));
+                return (Refusals.BadRequest(safe), null);
             }
 
             var agentUpdate = autoEnable
@@ -972,7 +974,7 @@ public static class SubmitAdminConfigRequestEndpoint
             }
             catch (McpOAuthDiscoveryException ex)
             {
-                return (Refusals.BadRequest($"OAuth 2.1 discovery failed: {ex.Message}"), null);
+                return (Refusals.BadRequest($"OAuth 2.1 discovery failed: {ScrubSecrets(ex.Message, [suppliedSecret])}"), null);
             }
 
             var callbackUri = new Uri(publicUrl.Value, McpOAuthCallbackEndpoint.CallbackPath);
@@ -1004,7 +1006,8 @@ public static class SubmitAdminConfigRequestEndpoint
                 }
                 catch (McpOAuthDiscoveryException ex)
                 {
-                    return (Refusals.BadRequest($"OAuth 2.1 Dynamic Client Registration failed: {ex.Message}"), null);
+                    var safe = ScrubSecrets(ex.Message, [suppliedSecret, clientSecret]);
+                    return (Refusals.BadRequest($"OAuth 2.1 Dynamic Client Registration failed: {safe}"), null);
                 }
             }
 
@@ -1069,7 +1072,8 @@ public static class SubmitAdminConfigRequestEndpoint
         }
         catch (Exception ex) when (ex is McpClientException or HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            return (Refusals.BadRequest($"Could not connect to MCP server: {ex.Message}"), null);
+            var safe = ScrubSecrets(ex.Message, [discoverySecret, suppliedSecret]);
+            return (Refusals.BadRequest($"Could not connect to MCP server: {safe}"), null);
         }
 
         McpServerStore.PreparedUpsert preparedHttp;
@@ -1081,7 +1085,7 @@ public static class SubmitAdminConfigRequestEndpoint
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            return (Refusals.BadRequest(ex.Message), null);
+            return (Refusals.BadRequest(ScrubSecrets(ex.Message, [discoverySecret, suppliedSecret])), null);
         }
 
         var agentGrant = autoEnable
@@ -1177,4 +1181,15 @@ public static class SubmitAdminConfigRequestEndpoint
 
     private static string? TrimOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string ScrubSecrets(string message, IEnumerable<string?> secrets)
+    {
+        var scrubbed = message;
+        foreach (var secret in secrets)
+        {
+            if (!string.IsNullOrEmpty(secret))
+                scrubbed = ProviderErrors.Scrub(scrubbed, secret);
+        }
+        return scrubbed;
+    }
 }

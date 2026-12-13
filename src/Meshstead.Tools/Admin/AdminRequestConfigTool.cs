@@ -338,6 +338,9 @@ public sealed partial class AdminRequestConfigTool : ITool
             var url = string.IsNullOrWhiteSpace(rawUrl) ? defaultUrl : rawUrl.Trim();
             if (!LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(url))
                 return $"Local preset \"{presetId}\" requires a local http/https URL (localhost, host.docker.internal, or private LAN IP).";
+            var (_, localGuardErr) = await AdminUrlGuard.ValidateCustomUrlAsync(url, resolver, floor, allowQuery: false, ct);
+            if (localGuardErr is not null)
+                return localGuardErr;
             req.ProviderName = string.IsNullOrWhiteSpace(rawProvName) ? presetId : rawProvName.Trim().ToLowerInvariant();
             if (!ValidProviderSlug().IsMatch(req.ProviderName))
                 return "Provider name must be 2–32 lowercase letters, digits, or dashes starting with a letter.";

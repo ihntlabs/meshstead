@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AlertTriangle, Check, Eye, EyeOff, Lock, ShieldCheck, SlidersHorizontal, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { Alert } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -79,6 +80,10 @@ const isCustomEndpoint = computed(() => {
   if (props.configRequest.target === 'mcp_server' && props.configRequest.mcpTransport === 'stdio') return false
   return true
 })
+
+const isChatGptPreset = computed(() =>
+  props.configRequest.target === 'provider' && props.configRequest.presetId === 'chatgpt',
+)
 
 const effectiveHost = computed(() => {
   const raw = endpointUrl.value.trim() || props.configRequest.endpointUrl || ''
@@ -301,6 +306,23 @@ function onSubmit() {
       <code class="rounded-md bg-notice-strong/10 px-1.5 py-0.5 font-mono text-[0.85em] break-all">
         {{ configRequest.endpointUrl }}
       </code>
+    </div>
+
+    <!-- ChatGPT account sign-in guidance -->
+    <div
+      v-if="isChatGptPreset"
+      data-admin-config-chatgpt-notice
+      class="rounded-xl border border-notice-border/70 bg-card/70 px-3 py-2 text-xs leading-relaxed text-card-foreground"
+    >
+      Sign in to your ChatGPT account in
+      <RouterLink
+        to="/admin/providers"
+        data-admin-config-chatgpt-link
+        class="font-medium text-notice-strong underline underline-offset-2 hover:text-notice-foreground"
+      >
+        Admin → Model Providers
+      </RouterLink>
+      first, then click <span class="font-medium">Save &amp; Apply</span>.
     </div>
 
     <!-- Stdio MCP command summary -->

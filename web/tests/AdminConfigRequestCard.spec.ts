@@ -179,6 +179,40 @@ describe('AdminConfigRequestCard', () => {
     ])
   })
 
+  it('renders_chatgpt_account_guidance_link_to_admin_providers', () => {
+    const wrapper = mount(AdminConfigRequestCard, {
+      props: {
+        configRequest: makeRequest({
+          target: 'provider',
+          title: 'Connect ChatGPT Account',
+          presetId: 'chatgpt',
+          providerName: 'chatgpt',
+          providerKind: 'chatgpt-account',
+          endpointUrl: null,
+          endpointHost: null,
+          isPinnedPreset: true,
+          allowKeyless: true,
+          suggestedModel: 'gpt-5',
+        }),
+        agentName: 'Jules',
+      },
+      global: {
+        stubs: {
+          RouterLink: {
+            props: ['to'],
+            template: '<a :href="to"><slot /></a>',
+          },
+        },
+      },
+    })
+
+    const notice = wrapper.get('[data-admin-config-chatgpt-notice]')
+    expect(notice.text()).toContain('Sign in to your ChatGPT account')
+    expect(notice.text()).toContain('Admin → Model Providers')
+    expect(wrapper.get('[data-admin-config-chatgpt-link]').attributes('href')).toBe('/admin/providers')
+    expect(wrapper.get('[data-admin-config-submit]').text()).toBe('Save & Apply')
+  })
+
   it('clears_secret_inputs_on_resolve_and_wires_into_conversation', async () => {
     const submitted = makeRequest({
       status: 'submitted',

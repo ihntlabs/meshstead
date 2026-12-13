@@ -477,6 +477,43 @@ public class AdminConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
         var capRes = await capTool.InvokeAsync(pluginCall, ctx, sp, CancellationToken.None);
         capRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
 
+        // 2b. admin_manage_capabilities refuses non-openai-compatible providers (e.g. anthropic) for voice/image_gen
+        //     and preserves existing ImageGen model when updating size/quality on same kind.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new PutProvider(ProviderKinds.Anthropic, null, "sk-ant-test-key-12345678")).ToUrl("/api/admin/providers/anthropic");
+            s.StatusCodeShouldBe(204);
+        });
+        f.Ha.Resolver.Answer("oai-cap.test", "93.184.216.40");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new PutProvider(ProviderKinds.OpenAiCompatible, "https://oai-cap.test/v1", "sk-oai-test-key-12345678")).ToUrl("/api/admin/providers/oai-cap");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var badVoiceProv = await capTool.ApprovalNeededAsync(
+            new ToolCall("cap_v_bad", AdminManageCapabilitiesTool.Name, """{"target":"voice","stt_kind":"provider","stt_provider":"anthropic"}"""),
+            ctx, sp, CancellationToken.None);
+        badVoiceProv.ShouldNotBeNull().Failure.ShouldNotBeNull().ShouldContain("openai-compatible");
+
+        var badImgProv = await capTool.ApprovalNeededAsync(
+            new ToolCall("cap_i_bad", AdminManageCapabilitiesTool.Name, """{"target":"image_gen","kind":"provider","provider":"anthropic"}"""),
+            ctx, sp, CancellationToken.None);
+        badImgProv.ShouldNotBeNull().Failure.ShouldNotBeNull().ShouldContain("openai-compatible");
+
+        var imgSet = await capTool.InvokeAsync(
+            new ToolCall("cap_i_set", AdminManageCapabilitiesTool.Name, """{"target":"image_gen","kind":"provider","provider":"oai-cap","model":"flux-pro-1.1"}"""),
+            ctx, sp, CancellationToken.None);
+        imgSet.Outcome.ShouldBe(ToolOutcome.Succeeded, imgSet.Content);
+
+        var imgResize = await capTool.InvokeAsync(
+            new ToolCall("cap_i_resize", AdminManageCapabilitiesTool.Name, """{"target":"image_gen","kind":"provider","provider":"oai-cap","default_size":"1536x1024","default_quality":"high"}"""),
+            ctx, sp, CancellationToken.None);
+        imgResize.Outcome.ShouldBe(ToolOutcome.Succeeded, imgResize.Content);
+        JsonDocument.Parse(imgResize.Content).RootElement.GetProperty("model").GetString().ShouldBe("flux-pro-1.1");
+
         // 3. admin_inspect_harness: includes channels, plugins, and boards (secret-free!)
         var inspectTool = sp.GetServices<ITool>().OfType<AdminInspectHarnessTool>().Single();
         var inspectRes = await inspectTool.InvokeAsync(new ToolCall("i1", AdminInspectHarnessTool.Name, "{}"), ctx, sp, CancellationToken.None);
@@ -525,6 +562,26 @@ public class AdminConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
         var reqId = Guid.Parse(JsonDocument.Parse(goodExec.Content).RootElement.GetProperty("config_request_id").GetString()!);
 
         const string ghToken = "ghp_ULTRASECRET_MCP_TOKEN_987654321";
+
+        // Discovery failure that echoes the submitted secret MUST scrub it from ProblemDetails!
+        f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0,
+            McpStdioClient.ResultPrefix + $$$"""{"ok":false,"error":"Auth failed with token {{{ghToken}}}"}""",
+            "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
+        var failedDiscovery = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new SubmitAdminConfigRequest(
+                SecretEnvValues: new Dictionary<string, string?> { ["GITHUB_TOKEN"] = ghToken },
+                AutoEnableTools: true))
+                .ToUrl($"/api/admin/config-requests/{reqId}/submit");
+            s.StatusCodeShouldBe(400);
+        });
+        var failedBody = await failedDiscovery.ReadAsTextAsync();
+        failedBody.ShouldNotContain(ghToken);
+        failedBody.ShouldNotContain("ULTRASECRET_MCP");
+        failedBody.ShouldContain("Auth failed with token");
+
+        // Now discovery succeeds -> saves encrypted env var and auto-enables tool on @jules
         f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0,
             McpStdioClient.ResultPrefix + """{"ok":true,"tools":[{"name":"list_issues","description":"List GitHub issues","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}}]}""",
             "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);

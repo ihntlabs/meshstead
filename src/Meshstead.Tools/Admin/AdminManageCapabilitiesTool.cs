@@ -249,7 +249,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 setting.Url = null;
                 setting.ProtectedKey = null;
                 setting.KeyLast4 = null;
-                setting.Model = ip.Model ?? ImageGenSetting.DefaultModelFor(ip.Kind);
+                setting.Model = ip.Model ?? (existing?.Kind == ip.Kind ? existing.Model : null) ?? ImageGenSetting.DefaultModelFor(ip.Kind);
                 if (ip.DefaultSize is not null) setting.DefaultSize = ip.DefaultSize.ToLowerInvariant();
                 if (ip.DefaultQuality is not null) setting.DefaultQuality = ip.DefaultQuality.ToLowerInvariant();
                 setting.UpdatedAt = now;
@@ -396,13 +396,13 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 var providers = services.GetRequiredService<IAgentProviderCatalog>();
                 if (sttKind == VoiceProviderKinds.Provider)
                 {
-                    if (string.IsNullOrWhiteSpace(sttProvider) || !await providers.HasProviderAsync(sttProvider.Trim(), ct))
-                        return (null, $"Provider '{sttProvider}' is not configured.");
+                    if (await ValidateOpenAiCompatibleProviderAsync(providers, sttProvider, ct) is { } provErr)
+                        return (null, provErr);
                 }
                 if (ttsKind == VoiceProviderKinds.Provider)
                 {
-                    if (string.IsNullOrWhiteSpace(ttsProvider) || !await providers.HasProviderAsync(ttsProvider.Trim(), ct))
-                        return (null, $"Provider '{ttsProvider}' is not configured.");
+                    if (await ValidateOpenAiCompatibleProviderAsync(providers, ttsProvider, ct) is { } provErr)
+                        return (null, provErr);
                 }
                 if (maxAudio is { } m && (m < VoiceSettings.MinMaxAudioBytes || m > VoiceSettings.MaxAllowedAudioBytes))
                     return (null, $"max_audio_bytes must be between {VoiceSettings.MinMaxAudioBytes} and {VoiceSettings.MaxAllowedAudioBytes}.");
@@ -438,8 +438,8 @@ public sealed class AdminManageCapabilitiesTool : ITool
                     if (string.IsNullOrWhiteSpace(provider))
                         return (null, "Parameter \"provider\" is required when kind is \"provider\".");
                     var catalog = services.GetRequiredService<IAgentProviderCatalog>();
-                    if (!await catalog.HasProviderAsync(provider.Trim(), ct))
-                        return (null, $"Provider '{provider.Trim()}' is not configured.");
+                    if (await ValidateOpenAiCompatibleProviderAsync(catalog, provider, ct) is { } provErr)
+                        return (null, provErr);
                 }
                 else if (kind == ImageGenSetting.ChatGptAccount)
                 {
@@ -500,6 +500,21 @@ public sealed class AdminManageCapabilitiesTool : ITool
             default:
                 return (null, "Parameter \"target\" must be one of: search, voice, image_gen, plugin, channel.");
         }
+    }
+
+    private static async Task<string?> ValidateOpenAiCompatibleProviderAsync(
+        IAgentProviderCatalog catalog, string? rawName, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return "A configured OpenAI-compatible provider name is required.";
+        var name = rawName.Trim();
+        var all = await catalog.ListProvidersAsync(ct);
+        var match = all.FirstOrDefault(p => string.Equals(p.Id, name, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+            return $"Provider '{name}' is not configured.";
+        if (!string.Equals(match.Kind, "openai-compatible", StringComparison.OrdinalIgnoreCase))
+            return $"Provider '{name}' has kind '{match.Kind}'; only 'openai-compatible' providers can be reused here.";
+        return null;
     }
 
     private static string BuildSummary(ValidatedPlan p)

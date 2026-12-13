@@ -58,11 +58,29 @@ public static class AdminUrlGuard
         if (ProviderPresets.IsCanonicalUrl(trimmed))
             return (uri, null);
 
-        // 2. Explicitly allowed local provider URLs (loopback, host.docker.internal, RFC1918 LAN IPv4).
-        if (LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(trimmed))
+        // 2. Explicit loopback or container-host-gateway aliases for local runtimes
+        //    (exempt from GuardFloor's loopback refusal, while still enforcing GuardFloor.Subnets).
+        //    Ordinary RFC1918 LAN IPs (10/8, 172.16/12, 192.168/16) intentionally fall through to
+        //    Reach.Classify(..., floor) below so GuardFloor.Subnets and GuardFloor.HostAddresses are enforced.
+        if (IsExplicitLoopbackHost(host, out var loopbackIp))
+        {
+            if (loopbackIp is not null && IsInFloorSubnets(loopbackIp, floor))
+                return (null, Reach.Says(ReachRefusal.Floor, host, uri.Port));
             return (uri, null);
+        }
 
-        // 3. All other IP literals and hostnames must pass Reach.Classify(..., GuardFloor).
+        if (IsContainerHostGateway(host))
+        {
+            var resolvedGateway = await TryResolveAsync(resolver, host, ct);
+            foreach (var addr in resolvedGateway)
+            {
+                if (IsInFloorSubnets(addr, floor))
+                    return (null, Reach.Says(ReachRefusal.Floor, host, uri.Port));
+            }
+            return (uri, null);
+        }
+
+        // 3. All other IP literals (including RFC1918 LAN IPs) and hostnames must pass Reach.Classify(..., GuardFloor).
         IPAddress[] addresses;
         if (IPAddress.TryParse(host, out var literal))
         {
@@ -70,14 +88,7 @@ public static class AdminUrlGuard
         }
         else
         {
-            try
-            {
-                addresses = await resolver.ResolveAsync(host, ct);
-            }
-            catch (SocketException)
-            {
-                addresses = [];
-            }
+            addresses = await TryResolveAsync(resolver, host, ct);
         }
 
         var isHttps = uri.Scheme == Uri.UriSchemeHttps;
@@ -87,6 +98,65 @@ public static class AdminUrlGuard
             ReachVerdict.Refused refused => (null, Reach.Says(refused.Why, host, uri.Port)),
             _ => (null, $"Meshstead can't reach {host}:{uri.Port}."),
         };
+    }
+
+    private static async Task<IPAddress[]> TryResolveAsync(IHostResolver resolver, string host, CancellationToken ct)
+    {
+        try
+        {
+            return await resolver.ResolveAsync(host, ct);
+        }
+        catch (SocketException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsExplicitLoopbackHost(string host, out IPAddress? literal)
+    {
+        literal = null;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (!IPAddress.TryParse(host, out var parsed))
+            return false;
+
+        if (parsed.IsIPv4MappedToIPv6)
+            parsed = parsed.MapToIPv4();
+
+        if (!IPAddress.IsLoopback(parsed))
+            return false;
+
+        literal = parsed;
+        return true;
+    }
+
+    private static bool IsContainerHostGateway(string host) =>
+        string.Equals(host, "host.docker.internal", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "host.containers.internal", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInFloorSubnets(IPAddress address, GuardFloor floor)
+    {
+        var a = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        foreach (var (network, prefix) in floor.Subnets)
+        {
+            if (InSubnet(a, network, prefix))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool InSubnet(IPAddress a, IPAddress network, int prefix)
+    {
+        if (a.AddressFamily != network.AddressFamily) return false;
+        var x = a.GetAddressBytes();
+        var n = network.GetAddressBytes();
+        var whole = Math.Min(prefix, x.Length * 8) / 8;
+        if (!x.AsSpan(0, whole).SequenceEqual(n.AsSpan(0, whole))) return false;
+        var rest = prefix - whole * 8;
+        if (rest <= 0 || whole >= x.Length) return true;
+        var mask = (byte)(0xFF << (8 - rest));
+        return (x[whole] & mask) == (n[whole] & mask);
     }
 
     private static bool IsBlockedMetadataHost(string host) =>

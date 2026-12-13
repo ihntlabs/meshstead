@@ -47,8 +47,16 @@ public sealed class AdminDiscoverLocalProvidersTool : ITool
             return ToolResult.Fail(urlArgErr!, vis);
 
         var trimmedUrl = string.IsNullOrWhiteSpace(customUrl) ? null : customUrl.Trim();
-        if (trimmedUrl is not null && !LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(trimmedUrl))
-            return ToolResult.Fail("Address must be a local http or https URL (localhost, host.docker.internal, or a private LAN IP; link-local metadata addresses are not allowed).", vis);
+        if (trimmedUrl is not null)
+        {
+            if (!LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(trimmedUrl))
+                return ToolResult.Fail("Address must be a local http or https URL (localhost, host.docker.internal, or a private LAN IP; link-local metadata addresses are not allowed).", vis);
+            var resolver = services.GetRequiredService<IHostResolver>();
+            var floor = services.GetRequiredService<GuardFloor>();
+            var (_, guardErr) = await AdminUrlGuard.ValidateCustomUrlAsync(trimmedUrl, resolver, floor, allowQuery: false, ct);
+            if (guardErr is not null)
+                return ToolResult.Fail(guardErr, vis);
+        }
 
         var db = services.GetRequiredService<IDocumentStore>();
         await using var q = db.QuerySession();

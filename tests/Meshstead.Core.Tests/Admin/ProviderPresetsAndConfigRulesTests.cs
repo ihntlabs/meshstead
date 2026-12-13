@@ -1,7 +1,10 @@
+using System.Net;
+using System.Net.Sockets;
 using Meshstead.Config;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests.Config;
 
@@ -108,5 +111,72 @@ public class ProviderPresetsAndConfigRulesTests
             new Dictionary<RoomId, IReadOnlySet<PersonId>> { [privateRoom] = new HashSet<PersonId> { adminA } });
         ApprovalAuthority.CanSeeConfigRequest(adminA, req, privateRoom, demotedOrg).ShouldBeFalse();
         ApprovalAuthority.ForConfigRequest(adminA, req, privateRoom, demotedOrg).ShouldBe((false, false));
+    }
+
+    private sealed class MapResolver(Dictionary<string, IPAddress[]> map) : IHostResolver
+    {
+        public Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct) =>
+            map.TryGetValue(host, out var addrs)
+                ? Task.FromResult(addrs)
+                : Task.FromException<IPAddress[]>(new SocketException((int)SocketError.HostNotFound));
+    }
+
+    [Fact]
+    public async Task admin_url_guard_enforces_guard_floor_subnets_and_host_addresses_for_rfc1918_while_allowing_ordinary_lan_and_loopback()
+    {
+        var floor = new GuardFloor(
+            subnets: [(IPAddress.Parse("172.18.0.0"), 16)],
+            hostAddresses: new HashSet<IPAddress> { IPAddress.Parse("192.168.1.10") });
+        var resolver = new MapResolver(new Dictionary<string, IPAddress[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sandbox.internal"] = [IPAddress.Parse("172.18.0.3")],
+            ["host.docker.internal"] = [IPAddress.Parse("192.168.65.2")],
+        });
+
+        // Container bridge subnet (172.18.0.0/16) is REFUSED by GuardFloor (literal & hostname)
+        var (subUri, subErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://172.18.0.3:5000/v1", resolver, floor, false, CancellationToken.None);
+        subUri.ShouldBeNull();
+        subErr.ShouldNotBeNull();
+
+        var (dnsSubUri, dnsSubErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://sandbox.internal:5000/v1", resolver, floor, false, CancellationToken.None);
+        dnsSubUri.ShouldBeNull();
+        dnsSubErr.ShouldNotBeNull();
+
+        // GuardFloor.HostAddresses is REFUSED
+        var (hostUri, hostErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://192.168.1.10:11434/v1", resolver, floor, false, CancellationToken.None);
+        hostUri.ShouldBeNull();
+        hostErr.ShouldNotBeNull();
+
+        // Cloud metadata is REFUSED
+        var (metaUri, metaErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://169.254.169.254/latest/meta-data", resolver, floor, false, CancellationToken.None);
+        metaUri.ShouldBeNull();
+        metaErr.ShouldNotBeNull();
+
+        // Gateway resolving inside GuardFloor.Subnets is REFUSED
+        var badGatewayResolver = new MapResolver(new Dictionary<string, IPAddress[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["host.docker.internal"] = [IPAddress.Parse("172.18.0.1")],
+        });
+        var (badGwUri, badGwErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://host.docker.internal:11434/v1", badGatewayResolver, floor, false, CancellationToken.None);
+        badGwUri.ShouldBeNull();
+        badGwErr.ShouldNotBeNull();
+
+        // Ordinary RFC1918 LAN IP outside GuardFloor.Subnets & HostAddresses is ALLOWED
+        var (lanUri, lanErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://192.168.1.50:11434/v1", resolver, floor, false, CancellationToken.None);
+        lanErr.ShouldBeNull();
+        lanUri.ShouldNotBeNull();
+
+        // Explicit loopback and clean container gateway are ALLOWED
+        var (loUri, loErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://localhost:11434/v1", resolver, floor, false, CancellationToken.None);
+        loErr.ShouldBeNull();
+        loUri.ShouldNotBeNull();
+
+        var (ipLoUri, ipLoErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://127.0.0.1:11434/v1", resolver, floor, false, CancellationToken.None);
+        ipLoErr.ShouldBeNull();
+        ipLoUri.ShouldNotBeNull();
+
+        var (gwUri, gwErr) = await AdminUrlGuard.ValidateCustomUrlAsync("http://host.docker.internal:11434/v1", resolver, floor, false, CancellationToken.None);
+        gwErr.ShouldBeNull();
+        gwUri.ShouldNotBeNull();
     }
 }
