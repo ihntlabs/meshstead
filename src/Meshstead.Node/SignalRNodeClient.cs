@@ -18,7 +18,7 @@ public delegate Task<WebSocket> NodeWebSocketConnector(Uri hubUri, string bearer
 /// </summary>
 public sealed class SignalRNodeClient
 {
-    public const string ClientVersion = "0.2.0-phase2";
+    public const string ClientVersion = "0.3.0-phase3";
 
     private readonly Uri _hubUri;
     private readonly NodeCredentials _credentials;
@@ -144,7 +144,7 @@ public sealed class SignalRNodeClient
             RuntimeInformation.OSArchitecture.ToString(),
             Environment.MachineName,
             _policy.ToPosture(),
-            NodeToolNames.Phase2All);
+            NodeToolNames.Phase3All);
         await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
 
         CancelDisconnectGraceTimer();
@@ -160,7 +160,7 @@ public sealed class SignalRNodeClient
         await FlushPendingLedgerUpdatesAsync(ws, ct).ConfigureAwait(false);
 
         onConnected?.TrySetResult();
-        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, shell: {_policy.ShellPosture}, roots: {_policy.AllowedRoots.Count}).");
+        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, shell: {_policy.ShellPosture}, screen: {_policy.ScreenPosture}, roots: {_policy.AllowedRoots.Count}).");
 
         // 3. Receive loop + periodic keepalive ping.
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -447,6 +447,38 @@ public sealed class SignalRNodeClient
     internal async Task<bool> TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)
     {
         if (ws.State != WebSocketState.Open) return false;
+
+        // If this response carries a binary payload (e.g. device_screenshot PNG), stream bounded Base64 chunks
+        // first so every single WebSocket frame stays strictly under NodeLimits.MaxHubFrameBytes (512 KB).
+        if (response.Ok && response.HasBinary && response.BinaryData is { Length: > 0 } binary)
+        {
+            var chunkSize = NodeLimits.MaxBinaryChunkRawBytes;
+            var totalChunks = (binary.Length + chunkSize - 1) / chunkSize;
+            var mediaType = string.IsNullOrWhiteSpace(response.BinaryMediaType) ? "image/png" : response.BinaryMediaType;
+
+            for (var i = 0; i < totalChunks; i++)
+            {
+                var offset = i * chunkSize;
+                var len = Math.Min(chunkSize, binary.Length - offset);
+                var chunk = new NodeToolChunk(
+                    response.CallKey,
+                    i,
+                    totalChunks,
+                    Convert.ToBase64String(binary, offset, len),
+                    mediaType);
+                var chunkFrame = SignalRFraming.EncodeToolChunk(chunk);
+                try
+                {
+                    await SendRawAsync(ws, chunkFrame, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _log?.Invoke($"Failed to send binary chunk {i + 1}/{totalChunks} for {response.CallKey}: {ex.Message}");
+                    return false;
+                }
+            }
+        }
+
         byte[] encoded;
         try
         {

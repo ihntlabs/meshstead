@@ -121,6 +121,7 @@ public sealed class NativePromptLauncher
         };
         foreach (var arg in invocation.Arguments)
             psi.ArgumentList.Add(arg);
+        NodeEnvironmentFilter.StripHardBlocked(psi.Environment);
 
         Process? process = null;
         try

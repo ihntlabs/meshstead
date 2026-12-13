@@ -27,6 +27,11 @@ public sealed record SignalRToolStatusInvocation(
     string Target,
     NodeToolStatusUpdate[] Arguments);
 
+public sealed record SignalRToolChunkInvocation(
+    int Type,
+    string Target,
+    NodeToolChunk[] Arguments);
+
 public sealed record SignalRToolResultInvocation(
     int Type,
     string Target,
@@ -72,6 +77,11 @@ public static class SignalRFraming
         EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
             new SignalRToolStatusInvocation(TypeInvocation, NodeHubMethods.ReportToolStatus, [update]),
             NodeProtocolJsonContext.Default.SignalRToolStatusInvocation));
+
+    public static byte[] EncodeToolChunk(NodeToolChunk chunk) =>
+        EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
+            new SignalRToolChunkInvocation(TypeInvocation, NodeHubMethods.ReportToolChunk, [chunk]),
+            NodeProtocolJsonContext.Default.SignalRToolChunkInvocation));
 
     public static byte[] EncodeToolResult(NodeToolResponse response) =>
         EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(

@@ -154,7 +154,12 @@ public sealed class NodeCallLedger(
         lock (_lock)
         {
             if (_entries.TryGetValue(callKey, out var entry))
+            {
                 entry.Delivered = true;
+                // Release large in-memory binary payloads (e.g. PNG screenshots) once successfully delivered.
+                if (entry.CompletedResponse is { BinaryData: not null } resp)
+                    entry.CompletedResponse = resp with { BinaryData = null };
+            }
         }
     }
 

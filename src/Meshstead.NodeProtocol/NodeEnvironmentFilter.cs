@@ -60,6 +60,23 @@ public static class NodeEnvironmentFilter
     };
 
     /// <summary>
+    /// Removes hard-blocked <c>MESHSTEAD_NODE_*</c> environment variables in place from a helper subprocess
+    /// environment (e.g. native dialog, keychain, or screen capture helpers) while preserving GUI/session variables
+    /// (<c>DISPLAY</c>, <c>WAYLAND_DISPLAY</c>, <c>XDG_RUNTIME_DIR</c>, <c>DBUS_SESSION_BUS_ADDRESS</c>, etc.).
+    /// </summary>
+    public static void StripHardBlocked(IDictionary<string, string?> environment)
+    {
+        var toRemove = new List<string>();
+        foreach (var key in environment.Keys)
+        {
+            if (IsHardBlocked(key))
+                toRemove.Add(key);
+        }
+        foreach (var key in toRemove)
+            environment.Remove(key);
+    }
+
+    /// <summary>
     /// Variables that are unconditionally stripped even if listed in <c>policy.json</c> <c>allowedEnv</c>.
     /// </summary>
     public static bool IsHardBlocked(string name)

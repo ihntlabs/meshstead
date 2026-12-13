@@ -14,6 +14,7 @@ export type UserDeviceView = {
   inGraceWindow: boolean
   filesPosture: 'Off' | 'Ask' | 'AllowInRoots' | string
   shellPosture: 'Off' | 'Ask' | 'Allow' | string
+  screenPosture?: 'Off' | 'Ask' | 'Allow' | string
   allowedRootCount: number
   connectedAt: string | null
   paused?: boolean

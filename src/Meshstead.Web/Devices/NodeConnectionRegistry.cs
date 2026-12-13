@@ -41,6 +41,7 @@ public sealed class NodeConnectionRegistry
         public HubCallerContext? HubContext { get; set; }
         public NodeFilesPosture FilesPosture { get; set; } = NodeFilesPosture.Off;
         public NodeShellPosture ShellPosture { get; set; } = NodeShellPosture.Off;
+        public NodeScreenPosture ScreenPosture { get; set; } = NodeScreenPosture.Off;
         public int AllowedRootCount { get; set; }
         public bool Paused { get; set; }
         public string? Os { get; set; }
@@ -69,7 +70,25 @@ public sealed class NodeConnectionRegistry
         public volatile string? CurrentState;
         public volatile string? CurrentSummary;
         public volatile string? CurrentApprovalId;
+        internal readonly Lock BinaryLock = new();
+        internal MemoryStream? BinaryBuffer;
+        internal string? BinaryConnectionId;
+        internal int NextChunkIndex;
+        internal int ExpectedChunks;
+        internal string? BinaryMediaType;
+        internal string? BinaryFailure;
+
+        internal void DisposeBinary()
+        {
+            lock (BinaryLock)
+            {
+                BinaryBuffer?.Dispose();
+                BinaryBuffer = null;
+            }
+        }
     }
+
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     private readonly Lock _lock = new();
     private readonly Dictionary<Guid, DeviceState> _devices = new();
@@ -141,6 +160,7 @@ public sealed class NodeConnectionRegistry
             if (!_devices.TryGetValue(deviceId, out var state)) return null;
             state.FilesPosture = hello.Posture.Files;
             state.ShellPosture = hello.Posture.Shell;
+            state.ScreenPosture = hello.Posture.Screen;
             state.AllowedRootCount = hello.Posture.AllowedRootCount;
             state.Os = hello.Os;
             state.Arch = hello.Arch;
@@ -367,7 +387,11 @@ public sealed class NodeConnectionRegistry
         return pending;
     }
 
-    public void RemovePendingCall(string callKey) => _pendingCalls.TryRemove(callKey, out _);
+    public void RemovePendingCall(string callKey)
+    {
+        if (_pendingCalls.TryRemove(callKey, out var removed))
+            removed.DisposeBinary();
+    }
 
     public IReadOnlyList<NodeApprovalBanner> ListAwaitingApprovals(Guid orgId, Guid personId, Guid? threadId = null)
     {
@@ -421,8 +445,9 @@ public sealed class NodeConnectionRegistry
         if (!_pendingCalls.TryGetValue(callKey, out var pending) || pending.DeviceId != deviceId)
             return false;
 
-        if (_pendingCalls.TryRemove(callKey, out _))
+        if (_pendingCalls.TryRemove(callKey, out var removed))
         {
+            removed.DisposeBinary();
             pending.CurrentState = "cancelled";
             pending.Tcs.TrySetResult(new NodeBridgeCallResult(
                 Ok: false,
@@ -460,6 +485,132 @@ public sealed class NodeConnectionRegistry
         }
     }
 
+    /// <summary>
+    /// Appends a single bounded Base64 binary chunk for an active <c>device_screenshot</c> pending call.
+    /// Enforces sequential ordering, strict 10 MiB total size cap, and PNG magic-byte verification on chunk 0.
+    /// </summary>
+    public void RecordCallChunk(string connectionId, NodeToolChunk chunk)
+    {
+        if (!TryGetDeviceForConnection(connectionId, out var deviceId)) return;
+        if (!_pendingCalls.TryGetValue(chunk.CallKey, out var pending) || pending.DeviceId != deviceId)
+            return;
+
+        lock (pending.BinaryLock)
+        {
+            // If the node disconnected mid-upload and reconnected within the 15s grace window on a new connection,
+            // SignalRNodeClient restarts chunk streaming from ChunkIndex == 0. Reset state cleanly for the new connection,
+            // while still rejecting duplicate ChunkIndex == 0 frames on the same connectionId.
+            if (chunk.ChunkIndex == 0
+                && pending.BinaryConnectionId is not null
+                && !string.Equals(pending.BinaryConnectionId, connectionId, StringComparison.Ordinal))
+            {
+                pending.BinaryBuffer?.Dispose();
+                pending.BinaryBuffer = null;
+                pending.BinaryConnectionId = null;
+                pending.NextChunkIndex = 0;
+                pending.ExpectedChunks = 0;
+                pending.BinaryMediaType = null;
+                pending.BinaryFailure = null;
+            }
+
+            if (pending.BinaryFailure is not null)
+                return;
+
+            if (!string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal))
+            {
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot calls.");
+                return;
+            }
+
+            if (!string.Equals(chunk.MediaType, "image/png", StringComparison.OrdinalIgnoreCase))
+            {
+                FailBinaryLocked(pending, "Only image/png binary chunks are accepted.");
+                return;
+            }
+
+            if (chunk.ChunkIndex > 0
+                && !string.Equals(pending.BinaryConnectionId, connectionId, StringComparison.Ordinal))
+            {
+                FailBinaryLocked(pending, "Screenshot chunk arrived on a new connection without restarting from chunk 0.");
+                return;
+            }
+
+            if (chunk.TotalChunks <= 0
+                || chunk.ChunkIndex < 0
+                || chunk.ChunkIndex >= chunk.TotalChunks
+                || chunk.ChunkIndex != pending.NextChunkIndex)
+            {
+                FailBinaryLocked(pending, "Screenshot chunks arrived out of order or with invalid bounds.");
+                return;
+            }
+
+            if (pending.ExpectedChunks == 0)
+            {
+                var maxChunks = (NodeLimits.MaxScreenshotBytes / NodeLimits.MaxBinaryChunkRawBytes) + 2;
+                if (chunk.TotalChunks > maxChunks)
+                {
+                    FailBinaryLocked(pending, "Screenshot chunk count exceeds allowed maximum.");
+                    return;
+                }
+                pending.BinaryConnectionId = connectionId;
+                pending.ExpectedChunks = chunk.TotalChunks;
+                pending.BinaryMediaType = "image/png";
+                pending.BinaryBuffer = new MemoryStream();
+            }
+            else if (chunk.TotalChunks != pending.ExpectedChunks)
+            {
+                FailBinaryLocked(pending, "Screenshot total chunk count changed mid-transfer.");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(chunk.DataBase64))
+            {
+                FailBinaryLocked(pending, "Screenshot chunk contained empty data.");
+                return;
+            }
+
+            byte[] decoded;
+            try
+            {
+                decoded = Convert.FromBase64String(chunk.DataBase64);
+            }
+            catch (FormatException)
+            {
+                FailBinaryLocked(pending, "Screenshot chunk was not valid Base64.");
+                return;
+            }
+
+            if (decoded.Length == 0 || decoded.Length > NodeLimits.MaxBinaryChunkRawBytes)
+            {
+                FailBinaryLocked(pending, $"Screenshot chunk size ({decoded.Length} bytes) exceeded the {NodeLimits.MaxBinaryChunkRawBytes} byte chunk cap.");
+                return;
+            }
+
+            if (pending.BinaryBuffer!.Length + decoded.Length > NodeLimits.MaxScreenshotBytes)
+            {
+                FailBinaryLocked(pending, $"Screenshot exceeds the {NodeLimits.MaxScreenshotBytes} byte size limit.");
+                return;
+            }
+
+            if (chunk.ChunkIndex == 0
+                && (decoded.Length < PngSignature.Length || !decoded.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature)))
+            {
+                FailBinaryLocked(pending, "Screenshot payload failed PNG magic-byte validation.");
+                return;
+            }
+
+            pending.BinaryBuffer.Write(decoded, 0, decoded.Length);
+            pending.NextChunkIndex++;
+        }
+    }
+
+    private static void FailBinaryLocked(PendingCall pending, string reason)
+    {
+        pending.BinaryFailure = reason;
+        pending.BinaryBuffer?.Dispose();
+        pending.BinaryBuffer = null;
+    }
+
     public void CompleteCall(string connectionId, NodeToolResponse response)
     {
         if (!TryGetDeviceForConnection(connectionId, out var deviceId)) return;
@@ -467,12 +618,56 @@ public sealed class NodeConnectionRegistry
         {
             _pendingCalls.TryRemove(response.CallKey, out _);
             pending.CurrentState = "completed";
+
+            byte[]? binaryData = null;
+            string? binaryMediaType = null;
+            string? binaryError = null;
+
+            lock (pending.BinaryLock)
+            {
+                if (response.Ok && response.HasBinary)
+                {
+                    if (pending.BinaryFailure is not null)
+                    {
+                        binaryError = pending.BinaryFailure;
+                    }
+                    else if (pending.BinaryBuffer is null
+                        || pending.ExpectedChunks <= 0
+                        || pending.NextChunkIndex != pending.ExpectedChunks
+                        || pending.BinaryBuffer.Length == 0
+                        || (response.BinaryLength > 0 && pending.BinaryBuffer.Length != response.BinaryLength))
+                    {
+                        binaryError = "Screenshot binary upload was incomplete or mismatched the reported byte length.";
+                    }
+                    else
+                    {
+                        binaryData = pending.BinaryBuffer.ToArray();
+                        binaryMediaType = pending.BinaryMediaType ?? response.BinaryMediaType ?? "image/png";
+                    }
+                }
+
+                pending.BinaryBuffer?.Dispose();
+                pending.BinaryBuffer = null;
+            }
+
+            if (binaryError is not null)
+            {
+                pending.Tcs.TrySetResult(new NodeBridgeCallResult(
+                    Ok: false,
+                    Content: "",
+                    ErrorCode: "InvalidBinary",
+                    ErrorMessage: binaryError));
+                return;
+            }
+
             pending.Tcs.TrySetResult(new NodeBridgeCallResult(
                 response.Ok,
                 response.Content,
                 response.ErrorCode == NodeToolErrorCode.None ? null : response.ErrorCode.ToString(),
                 response.ErrorMessage,
-                response.Truncated));
+                response.Truncated,
+                binaryData,
+                binaryMediaType));
         }
     }
 
@@ -559,7 +754,10 @@ public sealed class NodeConnectionRegistry
         {
             if (pending.DeviceId != deviceId) continue;
             if (_pendingCalls.TryRemove(key, out _))
+            {
+                pending.DisposeBinary();
                 pending.Tcs.TrySetResult(new NodeBridgeCallResult(false, "", code, message));
+            }
         }
     }
 
@@ -589,5 +787,6 @@ public sealed class NodeConnectionRegistry
         s.ClientVersion,
         s.ConnectedAt,
         s.DisconnectedAt,
-        s.Paused);
+        s.Paused,
+        (NodeBridgeScreenPosture)(int)s.ScreenPosture);
 }

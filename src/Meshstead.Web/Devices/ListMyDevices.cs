@@ -21,7 +21,8 @@ public sealed record UserDeviceView(
     string ShellPosture,
     int AllowedRootCount,
     DateTimeOffset? ConnectedAt,
-    bool Paused = false);
+    bool Paused = false,
+    string ScreenPosture = "Off");
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -64,7 +65,8 @@ public static class ListMyDevicesEndpoint
                 (live?.ShellPosture ?? NodeBridgeShellPosture.Off).ToString(),
                 live?.AllowedRootCount ?? 0,
                 live?.ConnectedAt,
-                registry.IsPaused(d.Id));
+                registry.IsPaused(d.Id),
+                (live?.ScreenPosture ?? NodeBridgeScreenPosture.Off).ToString());
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

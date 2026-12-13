@@ -23,10 +23,12 @@ public static class Program
         return command switch
         {
             "pair" => await PairAsync(storage, rest).ConfigureAwait(false),
-            "run" => await RunAsync(storage).ConfigureAwait(false),
+            "unpair" => Unpair(storage),
+            "run" => await RunAsync(storage, rest).ConfigureAwait(false),
             "status" => await StatusAsync(storage).ConfigureAwait(false),
             "policy" => Policy(storage, rest),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
+            "service" => Service(storage, rest),
             _ => Unknown(command),
         };
     }
@@ -45,15 +47,19 @@ public static class Program
 
             Commands:
               pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>]
-                  Exchange a one-time pairing code from Settings -> Devices and save credentials (0600).
-              run
+                  Exchange a one-time pairing code from Settings -> Devices and save credentials (OS keychain or 0600 fallback).
+              unpair
+                  Remove locally stored credentials from the OS keychain and credentials.json.
+              run [--home <config-dir>]
                   Connect outbound to /hubs/node and serve local device_* tools under policy.json.
               status
-                  Show pairing, policy posture, and live daemon connection status.
-              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
+                  Show pairing, token custody, policy posture, and live daemon connection status.
+              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
+              service <install|uninstall|status> [--binary <path>] [--print-only]
+                  Install, inspect, or remove the background user service (systemd --user, launchd, or Windows Scheduled Task).
             """);
     }
 
@@ -153,13 +159,44 @@ public static class Program
             storage.SavePolicyConfig(new NodePolicyConfig());
 
         Console.WriteLine($"Paired device '{credentials.DeviceName}' ({credentials.DeviceId}) with {normalizedServer}.");
-        Console.WriteLine($"Credentials saved to {storage.CredentialsPath} (mode 0600).");
+        var custodyNote = storage.LastTokenStorage switch
+        {
+            "keychain" => $"Token stored in OS keychain; metadata saved to {storage.CredentialsPath} (mode 0600).",
+            "dpapi" => $"Token protected via Windows DPAPI in {storage.CredentialsPath}.",
+            _ => $"Credentials saved to {storage.CredentialsPath} (mode 0600).",
+        };
+        Console.WriteLine(custodyNote);
         Console.WriteLine("Start the daemon with: meshstead-node run");
+        Console.WriteLine("Or install as a background service: meshstead-node service install");
         return 0;
     }
 
-    private static async Task<int> RunAsync(NodeStorage storage)
+    private static int Unpair(NodeStorage storage)
     {
+        if (!storage.DeleteCredentials(out var err))
+        {
+            Console.Error.WriteLine(err ?? "Could not delete local credentials.");
+            return 1;
+        }
+        Console.WriteLine("Removed local credentials (revoke the device in Settings -> Devices to invalidate its token server-side).");
+        return 0;
+    }
+
+    private static async Task<int> RunAsync(NodeStorage storage, string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "--home" && i + 1 < args.Length)
+            {
+                storage = new NodeStorage(configDir: args[++i], keychain: NodeKeychain.CreateDefault());
+            }
+            else
+            {
+                Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
+                return 2;
+            }
+        }
+
         var credentials = storage.LoadCredentials(out var credErr);
         if (credErr is not null)
         {
@@ -174,7 +211,7 @@ public static class Program
 
         var policy = storage.LoadImmutablePolicy(out var policyWarn);
         if (policyWarn is not null)
-            Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off).");
+            Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off, screen: Off).");
 
         var nativePrompts = policy.NativePrompts ? new NativePromptLauncher() : null;
         var approvals = new LocalApprovalQueue(
@@ -248,8 +285,9 @@ public static class Program
         {
             Console.WriteLine($"Device:    {s.DeviceName} ({s.DeviceId})");
             Console.WriteLine($"Server:    {s.ServerUrl}");
+            Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
             Console.WriteLine($"Daemon:    running ({s.State})");
-            Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, allowedRoots={s.Posture.AllowedRootCount}");
+            Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, screen={s.Posture.Screen}, allowedRoots={s.Posture.AllowedRootCount}");
             Console.WriteLine($"Pending:   {s.PendingApprovals} approval(s)");
             if (!string.IsNullOrWhiteSpace(s.LastError))
                 Console.WriteLine($"LastError: {s.LastError}");
@@ -259,8 +297,9 @@ public static class Program
         var policy = storage.LoadImmutablePolicy(out var warn);
         Console.WriteLine($"Device:    {creds.DeviceName} ({creds.DeviceId})");
         Console.WriteLine($"Server:    {creds.ServerUrl}");
+        Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
         Console.WriteLine("Daemon:    not running");
-        Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, allowedRoots={policy.AllowedRoots.Count}");
+        Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, screen={policy.ScreenPosture}, allowedRoots={policy.AllowedRoots.Count}");
         if (warn is not null)
             Console.WriteLine($"Warning:   {warn}");
         return 0;
@@ -339,6 +378,31 @@ public static class Program
                 }
                 storage.SavePolicyConfig(current);
                 Console.WriteLine($"Updated shell policy to {current.Shell}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "set-screen":
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-screen <off|ask|allow>");
+                    return 2;
+                }
+                switch (args[1].ToLowerInvariant())
+                {
+                    case "off":
+                        current.Screen = NodeScreenPosture.Off;
+                        break;
+                    case "ask":
+                        current.Screen = NodeScreenPosture.Ask;
+                        break;
+                    case "allow":
+                        current.Screen = NodeScreenPosture.Allow;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid screen posture '{args[1]}'. Expected off, ask, or allow.");
+                        return 2;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated screen policy to {current.Screen}. Restart `meshstead-node run` to apply.");
                 return 0;
 
             case "allow-env":
@@ -473,5 +537,80 @@ public static class Program
         }
         Console.WriteLine(res.Message ?? (res.Ok ? "OK" : "Failed"));
         return res.Ok ? 0 : 1;
+    }
+
+    private static int Service(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node service <install|uninstall|status> [--binary <path>] [--print-only]");
+            return 2;
+        }
+
+        var action = args[0].ToLowerInvariant();
+        string? binaryPath = null;
+        var printOnly = false;
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] is "--binary" or "-b" && i + 1 < args.Length)
+                binaryPath = args[++i];
+            else if (args[i] == "--print-only")
+                printOnly = true;
+            else
+            {
+                Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
+                return 2;
+            }
+        }
+
+        var manager = new NodeServiceManager(homeDir: storage.HomeDir);
+        var customHome = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_HOME");
+
+        switch (action)
+        {
+            case "install":
+                var exe = string.IsNullOrWhiteSpace(binaryPath)
+                    ? Environment.ProcessPath
+                    : Path.GetFullPath(binaryPath);
+                if (string.IsNullOrWhiteSpace(exe))
+                {
+                    Console.Error.WriteLine("Could not determine the meshstead-node executable path; pass --binary <path>.");
+                    return 1;
+                }
+                var installRes = manager.Install(exe, customHome, printOnly);
+                if (printOnly && installRes.RenderedManifest is not null)
+                {
+                    Console.WriteLine(installRes.RenderedManifest);
+                    return 0;
+                }
+                if (!installRes.Ok)
+                {
+                    Console.Error.WriteLine(installRes.Message);
+                    return 1;
+                }
+                Console.WriteLine(installRes.Message);
+                return 0;
+
+            case "uninstall":
+                var uninstallRes = manager.Uninstall();
+                if (!uninstallRes.Ok)
+                {
+                    Console.Error.WriteLine(uninstallRes.Message);
+                    return 1;
+                }
+                Console.WriteLine(uninstallRes.Message);
+                return 0;
+
+            case "status":
+                var status = manager.GetStatus();
+                Console.WriteLine($"Service:   {status.Summary}");
+                if (!string.IsNullOrWhiteSpace(status.ManifestPath))
+                    Console.WriteLine($"Manifest:  {status.ManifestPath}");
+                return status.Installed ? 0 : 1;
+
+            default:
+                Console.Error.WriteLine($"Unknown service subcommand '{action}'. Expected install, uninstall, or status.");
+                return 2;
+        }
     }
 }

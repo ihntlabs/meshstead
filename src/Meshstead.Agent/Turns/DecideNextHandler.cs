@@ -276,12 +276,14 @@ public static class DecideNextHandler
                 : [];
             var hasActiveFilesDevice = availableDevices.Any(d => d.FilesPosture != NodeBridgeFilesPosture.Off);
             var hasActiveShellDevice = availableDevices.Any(d => d.ShellPosture != NodeBridgeShellPosture.Off);
-            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice;
+            var hasActiveScreenDevice = availableDevices.Any(d => d.ScreenPosture != NodeBridgeScreenPosture.Off);
+            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice || hasActiveScreenDevice;
             baseTools = baseTools
                 .Where(t => t.Group != ToolGroups.Device && !NodeAccess.IsDeviceToolName(t.Name)
                     ? true
                     : t.Name == "device_status" ? hasActiveAnyDevice
                     : t.Name == "device_exec" ? hasActiveShellDevice
+                    : t.Name == "device_screenshot" ? hasActiveScreenDevice
                     : hasActiveFilesDevice)
                 .ToList();
         }
