@@ -77,7 +77,15 @@ public class MailCalPresetsAndConfigRulesTests
         var longLabel = new string('a', MailCalRules.MaxLabelLength);
         var companion = MailCalConfigRequestRules.CompanionCalendarLabel(longLabel);
         companion.Length.ShouldBeLessThanOrEqualTo(MailCalRules.MaxLabelLength);
+        companion.ShouldNotBe(longLabel);
         MailCalRules.TryNormalizeLabel(companion, out _, out _).ShouldBeTrue();
+
+        // Regression: 55-char prefix + "-calendar" (64 chars total) must never collide with itself.
+        var selfColliding = new string('a', 55) + "-calendar";
+        var nonColliding = MailCalConfigRequestRules.CompanionCalendarLabel(selfColliding);
+        nonColliding.Length.ShouldBeLessThanOrEqualTo(MailCalRules.MaxLabelLength);
+        nonColliding.ShouldNotBe(selfColliding);
+        MailCalRules.TryNormalizeLabel(nonColliding, out _, out _).ShouldBeTrue();
     }
 
     [Fact]

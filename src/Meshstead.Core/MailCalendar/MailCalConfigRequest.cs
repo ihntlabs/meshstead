@@ -215,12 +215,24 @@ public static class MailCalConfigRequestRules
     /// <summary>Derives a valid non-colliding CalDAV companion label when Fastmail connects both mail and calendar.</summary>
     public static string CompanionCalendarLabel(string mailNormalizedLabel)
     {
-        const string suffix = "-calendar";
-        var maxPrefix = MailCalRules.MaxLabelLength - suffix.Length;
-        var prefix = mailNormalizedLabel.Length > maxPrefix
-            ? mailNormalizedLabel[..maxPrefix].TrimEnd('-', '_')
-            : mailNormalizedLabel;
-        if (string.IsNullOrEmpty(prefix)) prefix = "mail";
-        return $"{prefix}{suffix}";
+        var candidate = BuildWithSuffix(mailNormalizedLabel, "-calendar");
+        if (!string.Equals(candidate, mailNormalizedLabel, StringComparison.Ordinal))
+            return candidate;
+
+        candidate = BuildWithSuffix(mailNormalizedLabel, "-cal");
+        if (!string.Equals(candidate, mailNormalizedLabel, StringComparison.Ordinal))
+            return candidate;
+
+        return BuildWithSuffix(mailNormalizedLabel, "-cal2");
+
+        static string BuildWithSuffix(string raw, string suffix)
+        {
+            var maxPrefix = MailCalRules.MaxLabelLength - suffix.Length;
+            var prefix = raw.Length > maxPrefix
+                ? raw[..maxPrefix].TrimEnd('-', '_')
+                : raw;
+            if (string.IsNullOrEmpty(prefix)) prefix = "mail";
+            return $"{prefix}{suffix}";
+        }
     }
 }

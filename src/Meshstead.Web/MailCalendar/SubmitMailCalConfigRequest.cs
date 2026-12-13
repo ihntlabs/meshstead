@@ -336,6 +336,9 @@ public static class SubmitMailCalConfigRequestEndpoint
         }
         if (check.InternalReach is { } internalReach && check.Host is not null)
         {
+            if (newDestinations.Any(d => d.Port == check.Port && string.Equals(d.Host, check.Host, StringComparison.OrdinalIgnoreCase)))
+                return;
+
             var dest = InternalDestination.Of(caller.OrgId, check.Host, check.Port, internalReach, caller.Id, now);
             var audit = DestinationAudit.Of(caller.OrgId, DestinationAuditKind.Allowed, caller.Id, dest.Host, dest.Port, now);
             newDestinations.Add(dest);
