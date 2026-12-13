@@ -1,8 +1,13 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Boards;
+using Meshstead.Channels;
 using Meshstead.Core.SystemMail;
+using Meshstead.Devices;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Providers;
+using Meshstead.Search;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +22,12 @@ public sealed record OnboardingChecklistView(
     bool HasAgent,
     bool HasNonDefaultOrgName,
     bool HasInvitedSomeone,
-    bool HasSystemEmail);
+    bool HasSystemEmail,
+    bool HasChannel = false,
+    bool HasSearch = false,
+    bool HasMcpServer = false,
+    bool HasPairedDevice = false,
+    bool HasBoard = false);
 
 public static class GetOnboardingEndpoint
 {
@@ -36,6 +46,11 @@ public static class GetOnboardingEndpoint
         var agentCountTask = batch.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId).Count();
         var personCountTask = batch.Query<Person>().Where(p => p.OrgId == caller.OrgId).Count();
         var emailTask = batch.Load<SystemEmailSetting>(caller.OrgId);
+        var channelTask = batch.Query<ChannelConfig>().Where(c => c.OrgId == caller.OrgId && c.Enabled).Any();
+        var searchTask = batch.Load<SearchSetting>(caller.OrgId);
+        var mcpTask = batch.Query<McpServer>().Where(m => m.OrgId == caller.OrgId && m.Enabled).Any();
+        var deviceTask = UserDeviceStore.AnyActiveInOrg(batch, caller.OrgId);
+        var boardTask = batch.Query<WorkBoard>().Where(b => b.OrgId == caller.OrgId && !b.Archived).Any();
         await batch.Execute(ct);
 
         var org = await orgTask;
@@ -49,6 +64,11 @@ public static class GetOnboardingEndpoint
             && !DefaultOrgNames.Contains(org.Name.Trim(), StringComparer.OrdinalIgnoreCase);
         var hasInvitedSomeone = await personCountTask > 1;
         var hasSystemEmail = await emailTask is { Enabled: true };
+        var hasChannel = await channelTask;
+        var hasSearch = await searchTask is not null;
+        var hasMcpServer = await mcpTask;
+        var hasPairedDevice = await deviceTask;
+        var hasBoard = await boardTask;
 
         return new OnboardingChecklistView(
             dismissed,
@@ -56,7 +76,12 @@ public static class GetOnboardingEndpoint
             hasAgent,
             hasNonDefaultOrgName,
             hasInvitedSomeone,
-            hasSystemEmail);
+            hasSystemEmail,
+            hasChannel,
+            hasSearch,
+            hasMcpServer,
+            hasPairedDevice,
+            hasBoard);
     }
 }
 

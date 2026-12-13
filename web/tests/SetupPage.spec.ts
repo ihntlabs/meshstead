@@ -83,6 +83,7 @@ describe('SetupPage', () => {
       'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },
       'POST /api/auth/password/register': { status: 204 },
       'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'The Johnsons' } },
+      'POST /api/admin/providers/discover-local': { status: 200, body: { runtimes: [] } },
     })
     window.location.hash = '#token=abc123'
     const pinia = createPinia()
@@ -116,6 +117,10 @@ describe('SetupPage', () => {
     expect(JSON.parse(post![1]!.body as string)).toEqual(
       expect.objectContaining({ inviteCode: 'first-invite', name: 'jeff', password: 'a long new password' }),
     )
+
+    // Post-SignInChooser shows the skippable Day-0 quick start step before entering chat.
+    expect(wrapper.find('[data-setup-quickstart]').exists()).toBe(true)
+    await wrapper.get('[data-quickstart-skip]').trigger('click')
     // The chat page loads lazily, so the navigation lands a little later.
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), { timeout: 5000 })
   })

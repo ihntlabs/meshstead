@@ -15,7 +15,8 @@ import { keys } from '@/shared/query/keys'
 import { listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
-import { starterPrompts } from '../lib/starters'
+import { getAdminOnboarding } from '@/features/admin/api'
+import { adminStarterPrompts, starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChatDrafts } from '../composables/useChatDrafts'
 import { useChat } from '../store'
@@ -279,6 +280,21 @@ const replyToAgentMap = computed(() => {
 })
 
 const starters = computed(() => starterPrompts(chat.currentRoom))
+const isAdminEmptyPrivate = computed(
+  () =>
+    session.me?.role === 'Admin'
+    && chat.currentRoom?.kind === 'Private'
+    && !chat.historicalTimeline.length
+    && !chat.liveTimeline.length,
+)
+const onboardingQuery = useQuery({
+  queryKey: keys.adminOrg.onboarding(),
+  queryFn: getAdminOnboarding,
+  enabled: isAdminEmptyPrivate,
+})
+const adminStarters = computed(() =>
+  adminStarterPrompts(chat.currentRoom, onboardingQuery.data.value, session.me?.role === 'Admin'),
+)
 
 const yoloUpdating = ref(false)
 async function turnOffYolo() {
@@ -622,6 +638,7 @@ watch(
             :direct-presence="chat.currentRoom.kind === 'Direct' ? chat.presenceOf(chat.currentRoom.people.find((id) => id !== session.me?.personId)) : undefined"
             :agent-names="chat.currentRoom.agents.map(chat.agentName)"
             :starters="starters"
+            :admin-starters="adminStarters"
             @pick="useStarter"
           />
           <div

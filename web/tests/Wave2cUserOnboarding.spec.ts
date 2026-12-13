@@ -414,6 +414,7 @@ describe('Wave 2C User & Onboarding UI', () => {
         'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },
         'POST /api/auth/password/register': { status: 204 },
         'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Acme' } },
+        'POST /api/admin/providers/discover-local': { status: 200, body: { runtimes: [] } },
       })
 
       window.location.hash = '#token=abc123'

@@ -529,10 +529,40 @@ export type OnboardingChecklistView = {
   hasNonDefaultOrgName: boolean
   hasInvitedSomeone: boolean
   hasSystemEmail: boolean
+  hasChannel?: boolean
+  hasSearch?: boolean
+  hasMcpServer?: boolean
+  hasPairedDevice?: boolean
+  hasBoard?: boolean
 }
 
 export const getAdminOnboarding = () => api<OnboardingChecklistView>('/api/admin/onboarding')
 export const dismissAdminOnboarding = () => api('/api/admin/onboarding/dismiss', { method: 'POST' })
+
+export type OnboardingQuickstartInput = {
+  presetId?: string | null
+  providerName?: string | null
+  kind?: string | null
+  baseUrl?: string | null
+  apiKey?: string | null
+  model?: string | null
+  agentId?: string | null
+  agentDisplayName?: string | null
+}
+
+export type OnboardingQuickstartOutcome = {
+  provider: string
+  model: string
+  agentId: string
+  createdAgent: boolean
+  modelCount: number
+}
+
+export const runOnboardingQuickstart = (input: OnboardingQuickstartInput) =>
+  api<OnboardingQuickstartOutcome>('/api/admin/onboarding/quickstart', {
+    method: 'POST',
+    body: input,
+  })
 
 export type TestProviderInput = {
   name?: string | null
