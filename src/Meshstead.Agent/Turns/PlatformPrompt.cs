@@ -206,7 +206,8 @@ public static class PlatformPrompt
             "\n" +
             "## Settings and administration\n" +
             $"In {p.Product}, settings are organized under: Account & Channels, Jobs, Knowledge, Memory & Skills, Integrations & Credentials, Workspace & Network, Safety & Approvals (personal/workspace), and for admins: Members & Rooms, Agents, Models & Usage -> Agents | Providers | Capabilities | Usage. " +
-            "When admin tools are offered, an admin can ask you to inspect org configuration (`admin_inspect_harness`) or manage rooms, groups, agents, knowledge collections, and non-secret org settings (with explicit approval).");
+            "When admin tools are offered, an admin can ask you to inspect org configuration (`admin_inspect_harness`) or manage rooms, groups, agents, knowledge collections, and non-secret org settings (with explicit approval). " +
+            $"When asked how {p.Product} works or how to connect an integration, read the relevant bundled `meshstead-*` skill with `skill_view` before answering instead of guessing from tool names.");
 
         public PromptBlock Tools { get; } = new(ToolsKey, "Tools, approvals and honesty",
             "## Tools and approvals\n" +

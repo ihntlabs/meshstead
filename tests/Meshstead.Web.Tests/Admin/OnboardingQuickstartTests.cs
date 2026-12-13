@@ -5,6 +5,7 @@ using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Skills;
 using Meshstead.Tools.Admin;
 using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
@@ -191,6 +192,83 @@ public class OnboardingQuickstartTests(MeshsteadFixture f) : IAsyncLifetime
         agent.Tools.ShouldContain("web_search");
         agent.Tools.ShouldContain("memory_save");
         agent.Tools.ShouldContain("device_status");
+        agent.Tools.ShouldContain(SkillTools.View);
+        agent.Tools.ShouldContain(SkillTools.Manage);
+    }
+
+    [Theory]
+    [InlineData("Friday", "friday")]
+    [InlineData("Home Helper", "home-helper")]
+    [InlineData("  My   Cool_Bot!! ", "my-cool-bot")]
+    [InlineData("42 Assistant", "a-42-assistant")]
+    [InlineData("7", "a-7")]
+    [InlineData("X", "jules")]
+    [InlineData("!!!", "jules")]
+    [InlineData("   ", "jules")]
+    [InlineData("🤖", "jules")]
+    public void slugify_agent_id_produces_valid_slugs_or_falls_back_to_default(string displayName, string expected)
+    {
+        var slug = OnboardingQuickstartEndpoint.SlugifyAgentId(displayName);
+        slug.ShouldBe(expected);
+        AgentId.IsValid(slug).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void slugify_agent_id_clamps_long_names_to_32_chars_without_trailing_dash()
+    {
+        var slug = OnboardingQuickstartEndpoint.SlugifyAgentId("Very Long Starter Agent Display Name Exceeding Thirty Two Characters");
+        slug.Length.ShouldBeInRange(2, 32);
+        slug.ShouldNotEndWith("-");
+        AgentId.IsValid(slug).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task custom_display_name_derives_agent_id_when_omitted_and_rejects_invalid_explicit_agent_id()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        StubModelsOk("qwen2.5:14b");
+
+        // Omitted AgentId + custom display name -> derived slug "home-helper"
+        var res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                ProviderName: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                AgentDisplayName: "Home Helper"))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var outcome = (await res.ReadAsJsonAsync<OnboardingQuickstartOutcome>()).ShouldNotBeNull();
+        outcome.AgentId.ShouldBe("home-helper");
+        outcome.CreatedAgent.ShouldBeTrue();
+
+        await using (var q = f.Query())
+        {
+            var agent = (await q.LoadAsync<AgentDefinition>("home-helper")).ShouldNotBeNull();
+            agent.DisplayName.ShouldBe("Home Helper");
+            agent.Tools.ShouldContain(SkillTools.View);
+            agent.Tools.ShouldContain(SkillTools.Manage);
+            (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+        }
+
+        // Explicitly supplied invalid AgentId is still rejected with 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                ProviderName: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                AgentId: "1-bad-slug",
+                AgentDisplayName: "Friday"))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(400);
+        });
     }
 
     [Fact]

@@ -200,7 +200,7 @@ public sealed partial class AdminRequestConfigTool : ITool
             is_pinned_preset = request.IsPinnedPreset,
             endpoint_url = request.EndpointUrl,
             status = AdminConfigRequestRules.ToWireStatus(request.Status),
-            message = "Inline encrypted admin configuration card presented in chat. Explain that secrets entered in the card are encrypted directly on the server so you never see them, and wait for the admin to submit.",
+            message = "Inline encrypted admin configuration card presented in chat. Explain that secrets entered in the card are encrypted directly on the server so you never see them, and wait for the admin to submit. The inline card runs a live connection test before saving and automatically posts a secret-free confirmation message back into this thread once submitted.",
         }, AdminToolHelpers.JsonOptions), vis);
     }
 
