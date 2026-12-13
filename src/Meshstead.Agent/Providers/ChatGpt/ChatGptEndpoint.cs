@@ -59,18 +59,38 @@ public static class ChatGptEndpoint
 
     /// <summary>
     /// <paramref name="options"/> (or new ones) with the per-call Responses options the endpoint needs: nothing stored
-    /// server side, encrypted reasoning returned so it can be sent back, and a reasoning summary. No effort is set: the
-    /// model's own default applies. The caller's tools and tool mode are kept.
+    /// server side, encrypted reasoning returned so it can be sent back, and a reasoning summary. When
+    /// <c>options.Reasoning.Effort</c> is set, forwards it as <see cref="ResponseReasoningOptions.ReasoningEffortLevel"/>;
+    /// otherwise leaves effort unset so the model's own default applies. The caller's tools and tool mode are kept.
     /// </summary>
     public static ChatOptions WithResponseOptions(ChatOptions? options)
     {
         var copy = options?.Clone() ?? new ChatOptions();
-        copy.RawRepresentationFactory = _ => new CreateResponseOptions
+        var effort = ToResponseEffort(copy.Reasoning?.Effort);
+        copy.RawRepresentationFactory = _ =>
         {
-            StoredOutputEnabled = false,
-            IncludedProperties = { IncludedResponseProperty.ReasoningEncryptedContent },
-            ReasoningOptions = new() { ReasoningSummaryVerbosity = ResponseReasoningSummaryVerbosity.Auto },
+            var reasoning = new ResponseReasoningOptions
+            {
+                ReasoningSummaryVerbosity = ResponseReasoningSummaryVerbosity.Auto,
+            };
+            if (effort is { } level)
+                reasoning.ReasoningEffortLevel = level;
+            return new CreateResponseOptions
+            {
+                StoredOutputEnabled = false,
+                IncludedProperties = { IncludedResponseProperty.ReasoningEncryptedContent },
+                ReasoningOptions = reasoning,
+            };
         };
         return copy;
     }
+
+    internal static ResponseReasoningEffortLevel? ToResponseEffort(ReasoningEffort? effort) => effort switch
+    {
+        ReasoningEffort.Low => ResponseReasoningEffortLevel.Low,
+        ReasoningEffort.Medium => ResponseReasoningEffortLevel.Medium,
+        ReasoningEffort.High => ResponseReasoningEffortLevel.High,
+        ReasoningEffort.ExtraHigh => ResponseReasoningEffortLevel.High,
+        _ => (ResponseReasoningEffortLevel?)null,
+    };
 }

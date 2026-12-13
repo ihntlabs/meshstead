@@ -323,7 +323,7 @@ public class AnthropicChatClientTests
             Temperature = 0.5f,
             TopP = 0.8f,
             MaxOutputTokens = 4096,
-            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High },
+            Reasoning = new ReasoningOptions { Effort = Microsoft.Extensions.AI.ReasoningEffort.High },
         };
 
         await client.GetResponseAsync([new ChatMessage(ChatRole.User, "solve")], options);

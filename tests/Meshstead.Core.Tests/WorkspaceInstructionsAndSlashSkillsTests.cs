@@ -38,12 +38,17 @@ public class WorkspaceInstructionsAndSlashSkillsTests
     private sealed class FakeInstructionSandbox(
         FileListing? listing,
         Dictionary<string, FileContent?> files,
-        Exception? throws = null) : ISandboxClient
+        Exception? throws = null,
+        Dictionary<string, FileListing?>? subdirListings = null) : ISandboxClient
     {
         public int ReadCalls { get; private set; }
 
-        public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) =>
-            throws is not null ? Task.FromException<FileListing?>(throws) : Task.FromResult(listing);
+        public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct)
+        {
+            if (throws is not null) return Task.FromException<FileListing?>(throws);
+            if (path == FileRun.Root) return Task.FromResult(listing);
+            return Task.FromResult(subdirListings?.GetValueOrDefault(path));
+        }
 
         public Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct)
         {
@@ -116,6 +121,69 @@ public class WorkspaceInstructionsAndSlashSkillsTests
 
         var found = await reader.ReadAsync(Ctx(), default);
         found.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void extract_touched_paths_discovers_directories_from_workspace_tool_steps_safely()
+    {
+        var steps = new List<TurnStepRecord>
+        {
+            new()
+            {
+                Id = "t:1",
+                Step = 1,
+                Calls =
+                [
+                    new StepCall { CallId = "c1", Tool = "read_file", ArgumentsJson = """{"path":"web/src/features/chat/Composer.vue"}""" },
+                    new StepCall { CallId = "c2", Tool = "edit_file", ArgumentsJson = """{"path":"/workspace/src/Meshstead.Agent/Turns/PromptBuilder.cs"}""" },
+                    new StepCall { CallId = "c3", Tool = "list_files", ArgumentsJson = """{"path":"./docs"}""" },
+                    new StepCall { CallId = "c4", Tool = "read_file", ArgumentsJson = """{"path":"../etc/passwd"}""" },
+                    new StepCall { CallId = "c5", Tool = "read_file", ArgumentsJson = """{"path":"secret/hidden.cs"}""", Withheld = true },
+                ],
+            },
+        };
+
+        var touched = WorkspaceInstructions.ExtractTouchedPaths(steps);
+
+        touched.ShouldBe(["web/src/features/chat", "src/Meshstead.Agent/Turns", "docs"]);
+    }
+
+    [Fact]
+    public async Task instruction_reader_discovers_nested_agents_md_in_touched_subdirectories_and_deduplicates()
+    {
+        const string rootAgents = "Root workspace conventions.";
+        const string webAgents = "Web Vue 3.5 conventions.";
+        const string nestedClaude = "Chat feature conventions.";
+
+        var rootListing = new FileListing([new FileEntry("AGENTS.md", "file", rootAgents.Length)], false);
+        var subdirListings = new Dictionary<string, FileListing?>
+        {
+            ["web"] = new FileListing([new FileEntry("AGENTS.md", "file", webAgents.Length)], false),
+            ["web/src"] = new FileListing([new FileEntry("AGENTS.md", "file", webAgents.Length)], false), // duplicate of web/AGENTS.md
+            ["web/src/chat"] = new FileListing([new FileEntry("CLAUDE.md", "file", nestedClaude.Length)], false),
+        };
+        var files = new Dictionary<string, FileContent?>
+        {
+            ["AGENTS.md"] = new FileContent(rootAgents, rootAgents.Length, false, false),
+            ["web/AGENTS.md"] = new FileContent(webAgents, webAgents.Length, false, false),
+            ["web/src/AGENTS.md"] = new FileContent(webAgents, webAgents.Length, false, false),
+            ["web/src/chat/CLAUDE.md"] = new FileContent(nestedClaude, nestedClaude.Length, false, false),
+        };
+
+        var sandbox = new FakeInstructionSandbox(rootListing, files, subdirListings: subdirListings);
+        var reader = new SandboxWorkspaceInstructionReader(sandbox, NullLogger<SandboxWorkspaceInstructionReader>.Instance);
+
+        var found = await reader.ReadAsync(Ctx(), ["web/src/chat", "../escape"], default);
+
+        found.Select(f => f.FileName).ShouldBe(["AGENTS.md", "web/AGENTS.md", "web/src/chat/CLAUDE.md"]);
+        found[1].Content.ShouldBe(webAgents);
+        found[2].Content.ShouldBe(nestedClaude);
+
+        var formatted = WorkspaceInstructions.FormatBlock(found);
+        formatted.ShouldNotBeNull();
+        formatted.ShouldContain("### AGENTS.md");
+        formatted.ShouldContain("### web/AGENTS.md");
+        formatted.ShouldContain("### web/src/chat/CLAUDE.md");
     }
 
     [Fact]

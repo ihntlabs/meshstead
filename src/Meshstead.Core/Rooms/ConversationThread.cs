@@ -1,4 +1,5 @@
 using JasperFx.Events;
+using Meshstead.Agents;
 
 namespace Meshstead.Rooms;
 
@@ -144,6 +145,7 @@ public sealed class ConversationThread
             At = e.At,
             Resume = e.Resume,
             WaitForAgentIdle = e.WaitForAgentIdle,
+            ReasoningEffort = e.ReasoningEffort,
         });
     }
 
@@ -289,6 +291,8 @@ public sealed class QueuedTurn
     public bool Resume { get; set; }
     /// <summary>Automated completion turn that waits until its agent has no active or parked turn on this thread.</summary>
     public bool WaitForAgentIdle { get; set; }
+    /// <summary>Optional per-message reasoning effort override carried into the turn when it starts.</summary>
+    public ReasoningEffort? ReasoningEffort { get; set; }
 }
 
 /// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>

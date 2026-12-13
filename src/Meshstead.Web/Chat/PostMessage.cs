@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Addressing;
+using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -9,7 +10,7 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
-public sealed record PostMessage(string? Text, IReadOnlyList<string>? AttachmentIds = null);
+public sealed record PostMessage(string? Text, IReadOnlyList<string>? AttachmentIds = null, ReasoningEffort? ReasoningEffort = null);
 public sealed record MessageAccepted(Guid MessageId);
 
 public static class PostMessageEndpoint
@@ -44,6 +45,8 @@ public static class PostMessageEndpoint
             if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Count)
                 return Refusals.BadRequest("Duplicate attachment ids are not allowed.");
         }
+        if (cmd.ReasoningEffort is { } effort && !Enum.IsDefined(effort))
+            return Refusals.BadRequest("ReasoningEffort must be Low, Medium, or High.");
         return WolverineContinue.NoProblems;
     }
 
@@ -62,7 +65,7 @@ public static class PostMessageEndpoint
         // fetch locks it, so appends serialize and the engagement read here is the current one. Locked here, after the gate, not by
         // [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not post would take the chat's lock.
         var result = await ThreadPosting.PostWithAttachmentsAsync(
-            session, room, threadId, caller, cmd.Text ?? "", cmd.AttachmentIds, snapshots, clock, engagement, ct);
+            session, room, threadId, caller, cmd.Text ?? "", cmd.AttachmentIds, snapshots, clock, engagement, ct, cmd.ReasoningEffort);
         return result.Status switch
         {
             ThreadPostStatus.ThreadNotFound => (TypedResults.Problem(Refusals.NotFound()), []),

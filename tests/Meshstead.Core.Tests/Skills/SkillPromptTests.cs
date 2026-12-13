@@ -163,7 +163,8 @@ public class SkillPromptTests
         var core = PlatformPrompt.For(AllSkillTools, true).Single(b => b.Key == PlatformPrompt.CoreKey).Text;
 
         core.ShouldContain(
-            "Plugins don't exist yet: don't invent an API, a setting or a feature. Nothing runs later unless a tool offered here sets it up, so don't promise to do something later otherwise.");
+            "Only rely on tools, plugins, and settings actually present here: don't invent an API, a setting or a feature. Nothing runs later unless a tool offered here sets it up, so don't promise to do something later otherwise.");
+        core.ShouldNotContain("Plugins don't exist yet");
         core.ShouldNotContain("Plugins, skills and scheduled tasks");
     }
 

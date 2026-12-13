@@ -166,8 +166,9 @@ public class PromptBuilderTests
         var system = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [])[0].Text;
         system.ShouldContain("## Where you are");
         system.ShouldContain("Meshstead is a self-hosted harness");
-        // It must not let the agent promise what doesn't exist yet.
-        system.ShouldContain("Plugins don't exist yet");
+        // It must not let the agent invent APIs, settings, or features that aren't present.
+        system.ShouldContain("don't invent an API, a setting or a feature");
+        system.ShouldNotContain("Plugins don't exist yet");
         system.ShouldNotContain("scheduled tasks don't exist");
     }
 

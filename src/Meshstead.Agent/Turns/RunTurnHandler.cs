@@ -106,7 +106,7 @@ public static class RunTurnHandler
             // The audience is pinned here, when the turn starts: who it speaks to for the rest of its life.
             // So is who set it going: a job's turn stays the job's, whatever becomes of the job.
             w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly,
-                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop));
+                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop, ReasoningEffort: cmd.ReasoningEffort));
             await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);

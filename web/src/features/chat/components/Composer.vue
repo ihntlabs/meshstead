@@ -9,9 +9,10 @@ import { Textarea } from '@/shared/ui/textarea'
 import { formatAttachmentSize, useComposerAttachments } from '../composables/useComposerAttachments'
 import { useComposerAutocomplete, type Mentionable } from '../composables/useComposerAutocomplete'
 import { useComposerVoice } from '../composables/useComposerVoice'
-import type { ComposerAttachment, GifItem } from '../types'
+import type { ComposerAttachment, GifItem, ReasoningEffort, ReasoningEffortChoice } from '../types'
 import EmojiShortcodeMenu from './EmojiShortcodeMenu.vue'
 import MentionMenu from './MentionMenu.vue'
+import ReasoningEffortPill from './ReasoningEffortPill.vue'
 import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
 
 const EmojiPicker = defineAsyncComponent(() => import('./EmojiPicker.vue'))
@@ -39,6 +40,7 @@ const props = withDefaults(
     voiceCallEnabled?: boolean
     voiceCallActive?: boolean
     gifsEnabled?: boolean
+    showReasoningEffort?: boolean
   }>(),
   {
     maxAttachments: DEFAULT_MAX_ATTACHMENTS,
@@ -48,12 +50,14 @@ const props = withDefaults(
     voiceCallEnabled: false,
     voiceCallActive: false,
     gifsEnabled: false,
+    showReasoningEffort: false,
   },
 )
 
-const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; toggleVoiceCall: [] }>()
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort]; toggleVoiceCall: [] }>()
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
+const reasoningEffort = defineModel<ReasoningEffortChoice>('reasoningEffort', { default: 'Auto' })
 
 const composerId = useId()
 const form = useTemplateRef<HTMLFormElement>('formEl')
@@ -159,7 +163,9 @@ function onSelectGif(gif: GifItem) {
   const payload = prefix ? `${prefix}\n\n${gifMarkdown}` : gifMarkdown
   text.value = ''
   const staged = takeAttachmentsForSend()
-  if (staged.length > 0) emit('send', payload, staged)
+  const effort = !props.showReasoningEffort || reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
+  if (effort) emit('send', payload, staged.length > 0 ? staged : undefined, effort)
+  else if (staged.length > 0) emit('send', payload, staged)
   else emit('send', payload)
 }
 
@@ -178,7 +184,9 @@ function submit() {
   const staged = takeAttachmentsForSend()
   const payload = text.value
   text.value = ''
-  if (staged.length > 0) emit('send', payload, staged)
+  const effort = !props.showReasoningEffort || reasoningEffort.value === 'Auto' ? undefined : reasoningEffort.value
+  if (effort) emit('send', payload, staged.length > 0 ? staged : undefined, effort)
+  else if (staged.length > 0) emit('send', payload, staged)
   else emit('send', payload)
   launched.value = true
 }
@@ -381,6 +389,11 @@ function onKeydown(e: KeyboardEvent) {
           </Button>
         </div>
         <div class="flex items-center gap-1.5">
+          <ReasoningEffortPill
+            v-if="showReasoningEffort"
+            v-model="reasoningEffort"
+            :disabled="disabled"
+          />
           <Button type="submit" size="icon-sm" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
             <Spinner v-if="busy" />
             <ArrowUp v-else class="send-arrow" />

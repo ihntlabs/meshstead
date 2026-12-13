@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -45,10 +45,19 @@ export const steerTurn = (threadId: string, turnId: string, text: string) =>
   })
 export const sendAway = (threadId: string, agentId: string) =>
   api(`/api/threads/${threadId}/agents/${encodeURIComponent(agentId)}/send-away`, { method: 'POST' })
-export const postMessage = (threadId: string, text: string, attachmentIds?: string[]) =>
+export const postMessage = (
+  threadId: string,
+  text: string,
+  attachmentIds?: string[],
+  reasoningEffort?: ReasoningEffort | null,
+) =>
   api<{ messageId: string }>(`/api/threads/${threadId}/messages`, {
     method: 'POST',
-    body: attachmentIds?.length ? { text, attachmentIds } : { text },
+    body: {
+      text,
+      ...(attachmentIds?.length ? { attachmentIds } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+    },
   })
 export const attachmentUrl = (threadId: string, attachmentId: string) =>
   `/api/threads/${threadId}/attachments/${encodeURIComponent(attachmentId)}`

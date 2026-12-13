@@ -348,6 +348,7 @@ public static class DecideNextHandler
         // Set when the model was called; null when the check below handed the step to compaction instead.
         TokenUsage? usage = null;
         DoomLoopVerdict? doomBreak = null;
+        IReadOnlyList<TurnStepRecord> currentTurnSteps = [];
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) is passed over for a while, and the step moves to the next entry; with none, it fails the turn with the
         // factory's own sentence. Any other failure here propagates, as a failed load does.
@@ -392,7 +393,7 @@ public static class DecideNextHandler
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
-            var currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
+            currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
 
             // Doom-loop detection: inject a clean nudge at the warning threshold, or trip a circuit breaker on the final step.
             string? doomNudge = null;
@@ -411,18 +412,25 @@ public static class DecideNextHandler
                 }
             }
 
-            // Deferred MCP tool-search folding: keep large MCP catalogs behind `tool_search` until discovered/used.
+            // Unified deferred tool-search folding: keep large specialty built-in + MCP catalogs behind `tool_search` until discovered/used.
             string? deferredMcpNote = null;
-            if (!atLimit && mcpTicked.Count > 0)
+            if (!atLimit && (baseTools.Count > 0 || mcpTicked.Count > 0))
             {
-                var fold = McpToolFolding.Fold(mcpServers, mcpTicked, steps, window, compaction);
+                var toolSearchDef = catalog.For([McpToolSearch.ToolName]).FirstOrDefault(t => ToolAllowed(t.Name));
+                var fold = UnifiedToolFolding.Fold(
+                    baseTools,
+                    mcpServers,
+                    mcpTicked,
+                    steps,
+                    window,
+                    compaction,
+                    toolSearchTool: toolSearchDef,
+                    pinBoards: Initiators.BoardCardOf(ctx.InitiatedBy) is not null,
+                    pinKnowledge: agent.KnowledgeCollectionIds.Count > 0,
+                    pinJobCheck: gated);
                 if (fold.Folded)
                 {
-                    var foldedTools = new List<ToolDefinition>(baseTools);
-                    if (!foldedTools.Any(t => t.Name == McpToolSearch.ToolName))
-                        foldedTools.AddRange(catalog.For([McpToolSearch.ToolName]).Where(t => ToolAllowed(t.Name)));
-                    foldedTools.AddRange(fold.OfferedMcpTools);
-                    offered = foldedTools;
+                    offered = fold.OfferedTools;
                     deferredMcpNote = fold.TailNote;
                 }
             }
@@ -457,7 +465,12 @@ public static class DecideNextHandler
             IReadOnlyList<WorkspaceInstructionFile> discoveredInstructions = [];
             var hasWorkspaceTools = offered.Any(t => PlatformPrompt.WorkspaceTools.Contains(t.Name));
             if (hasWorkspaceTools && workspaceInstructions is not null)
-                discoveredInstructions = await workspaceInstructions.ReadAsync(ctx, timeout.Token);
+            {
+                var touchedPaths = WorkspaceInstructions.ExtractTouchedPaths(currentTurnSteps);
+                discoveredInstructions = touchedPaths.Count > 0
+                    ? await workspaceInstructions.ReadAsync(ctx, touchedPaths, timeout.Token)
+                    : await workspaceInstructions.ReadAsync(ctx, timeout.Token);
+            }
             // What was remembered for this conversation's one scope, read at every step like the skills.
             IReadOnlyList<Memory> memories = [];
             IReadOnlyList<string> learnedLines = [];
@@ -597,6 +610,11 @@ public static class DecideNextHandler
                     .UsableCollectionsForTurnAsync(ctx, agent.KnowledgeCollectionIds, org, timeout.Token);
             }
 
+            // Pre-completion verification reminder: shown on the follow-up step right after a verification nudge until verified.
+            var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged
+                ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered)
+                : null;
+
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
@@ -618,7 +636,8 @@ public static class DecideNextHandler
                     knowledgeCollections: knowledgeCollections,
                     speakerProfile: loaded.SpeakerProfile,
                     networkDestinations: networkDestinations,
-                    archivedOutputs: context.Summary?.ArchivedOutputs);
+                    archivedOutputs: context.Summary?.ArchivedOutputs,
+                    verificationNudgeNote: verificationNudgeNote);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
@@ -762,12 +781,13 @@ public static class DecideNextHandler
                     EstimatePromptTokens(prompt, declarations));
                 var cacheDecision = PromptCachePolicy.Resolve(ctx, providerKind, estimatedTokens, cacheSettings, isOneShot: false, baseUrl: providerBaseUrl);
 
+                var effectiveEffort = record.ReasoningEffort ?? agent.DefaultReasoningEffort;
                 UsageDetails? reported;
                 called = true;
                 if (optional)
                 {
                     // The step past the limit ignores any calls: it is the turn's last, so its plain text is the reply.
-                    var answer = await AskOptionalAsync(client, prompt, declarations, callsAllowed: !atLimit, cacheDecision, timeout.Token);
+                    var answer = await AskOptionalAsync(client, prompt, declarations, callsAllowed: !atLimit, cacheDecision, effectiveEffort, timeout.Token);
                     reply = answer.Reply;
                     unposted = answer.Unposted;
                     reported = answer.Response.Usage;
@@ -783,9 +803,10 @@ public static class DecideNextHandler
                 {
                     var streamed = new StringBuilder();
                     var updates = new List<ChatResponseUpdate>();
-                    var options = WithCacheHints(
+                    var options = WithTurnOptions(
                         declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null,
-                        cacheDecision);
+                        cacheDecision,
+                        effectiveEffort);
                     await foreach (var update in client.GetStreamingResponseAsync(prompt, options, timeout.Token))
                     {
                         updates.Add(update);
@@ -949,6 +970,7 @@ public static class DecideNextHandler
             AgentHop: record.AgentHop);
         var spoke = false;
         var steeredDuringCall = false;
+        var verificationNudgedDuringCall = false;
         bool saved;
         try
         {
@@ -956,12 +978,22 @@ public static class DecideNextHandler
             {
                 spoke = false;
                 steeredDuringCall = false;
+                verificationNudgedDuringCall = false;
                 var stop = w.Stream.Aggregate!.StopReason(w.Record!);
                 if (!atLimit && stop is null && w.Record!.SteeringNotes.Count > steeringCountBeforeCall)
                 {
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted });
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
                     steeredDuringCall = true;
+                    return;
+                }
+                if (!atLimit && !optional && stop is null && posted is not null
+                    && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName)
+                    && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged).ShouldNudge)
+                {
+                    w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+                    verificationNudgedDuringCall = true;
                     return;
                 }
                 w.Stream.AppendOne(decided);
@@ -1025,7 +1057,7 @@ public static class DecideNextHandler
             logger.LogWarning("Turn {TurnId} was closed before its reply could be saved; dropping it.", ctx.Turn);
             return;
         }
-        if (steeredDuringCall)
+        if (steeredDuringCall || verificationNudgedDuringCall)
         {
             await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             return;
@@ -1364,11 +1396,12 @@ public static class DecideNextHandler
     /// reply, or nothing is. Neither <c>send_message</c> nor <c>stay_quiet</c> is ever run: Meshstead reads them itself.
     /// </summary>
     private static async Task<OptionalAnswer> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
-        IReadOnlyList<AIFunctionDeclaration> tools, bool callsAllowed, PromptCacheDecision cacheDecision, CancellationToken ct)
+        IReadOnlyList<AIFunctionDeclaration> tools, bool callsAllowed, PromptCacheDecision cacheDecision, Meshstead.Agents.ReasoningEffort? reasoningEffort, CancellationToken ct)
     {
-        var options = WithCacheHints(
+        var options = WithTurnOptions(
             new ChatOptions { Tools = [.. tools, SendMessage, StayQuiet], ToolMode = ChatToolMode.Auto },
-            cacheDecision);
+            cacheDecision,
+            reasoningEffort);
         var response = await client.GetResponseAsync(prompt, options, ct);
         var all = Calls(response);
         var real = all.Where(c => !IsSendMessage(c) && !IsStayQuiet(c)).ToList();
@@ -1387,14 +1420,24 @@ public static class DecideNextHandler
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 
-    private static ChatOptions WithCacheHints(ChatOptions? options, PromptCacheDecision decision)
+    private static ChatOptions WithTurnOptions(ChatOptions? options, PromptCacheDecision decision, Meshstead.Agents.ReasoningEffort? effort)
     {
         options ??= new ChatOptions();
         options.AdditionalProperties ??= new AdditionalPropertiesDictionary();
         options.AdditionalProperties[PromptCacheHints.TtlProperty] = PromptCacheHints.ToWireTtl(decision.MessageTtlSeconds);
         options.AdditionalProperties[PromptCacheHints.SystemTtlProperty] = PromptCacheHints.ToWireTtl(decision.SystemTtlSeconds);
+        if (ToAiReasoningEffort(effort) is { } aiEffort)
+            options.Reasoning = new ReasoningOptions { Effort = aiEffort };
         return options;
     }
+
+    internal static Microsoft.Extensions.AI.ReasoningEffort? ToAiReasoningEffort(Meshstead.Agents.ReasoningEffort? effort) => effort switch
+    {
+        Meshstead.Agents.ReasoningEffort.Low => Microsoft.Extensions.AI.ReasoningEffort.Low,
+        Meshstead.Agents.ReasoningEffort.Medium => Microsoft.Extensions.AI.ReasoningEffort.Medium,
+        Meshstead.Agents.ReasoningEffort.High => Microsoft.Extensions.AI.ReasoningEffort.High,
+        _ => null,
+    };
 
     private static int EstimatePromptTokens(IList<ChatMessage> prompt, IReadOnlyList<AIFunctionDeclaration> tools)
     {

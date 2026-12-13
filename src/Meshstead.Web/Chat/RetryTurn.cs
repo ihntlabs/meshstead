@@ -95,6 +95,6 @@ public static class RetryTurnEndpoint
         // Apply(TurnQueued) updates LastQueued[agent], which may supersede a pending Optional turn for that agent.
         stream.AppendOne(new TurnQueued(retryTurnId.Value, failedTurn.Agent, failedTurn.TriggerMessageId, TurnMode.Required));
         return (TypedResults.Accepted($"/api/threads/{threadId}", new RetryTurnAccepted(retryTurnId.Value)),
-            [new RunTurn(threadId, failedTurn.TriggerMessageId, failedTurn.Agent, TurnMode.Required, failedTurn.NamedPlainly, TurnId: retryTurnId.Value)]);
+            [new RunTurn(threadId, failedTurn.TriggerMessageId, failedTurn.Agent, TurnMode.Required, failedTurn.NamedPlainly, TurnId: retryTurnId.Value, ReasoningEffort: failedTurn.ReasoningEffort)]);
     }
 }

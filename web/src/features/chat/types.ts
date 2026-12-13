@@ -3,6 +3,8 @@ export type AuthorKind = 'Person' | 'Agent' | 'Job' | 'Process' | 'Subagent'
 export type RoomKind = 'Private' | 'Shared' | 'Direct'
 export type NotificationLevel = 'All' | 'MentionsOnly' | 'Muted'
 export type PresenceStatus = 'online' | 'away' | 'offline'
+export type ReasoningEffort = 'Low' | 'Medium' | 'High'
+export type ReasoningEffortChoice = 'Auto' | ReasoningEffort
 
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
@@ -194,7 +196,7 @@ export type ThreadDeletedEvent = { roomId: string; threadId: string }
 /** A chat's state changed (e.g. off the record): the room and the chat. */
 export type ThreadChangedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member'; disabledAt?: string | null }
-export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean }
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }

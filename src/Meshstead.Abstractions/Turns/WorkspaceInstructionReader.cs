@@ -10,6 +10,15 @@ public sealed record WorkspaceInstructionFile(string FileName, string Content, b
 public interface IWorkspaceInstructionReader
 {
     Task<IReadOnlyList<WorkspaceInstructionFile>> ReadAsync(TurnContext ctx, CancellationToken ct);
+
+    /// <summary>
+    /// Reads workspace-root instruction files plus any nested instruction files in ancestor directories of
+    /// <paramref name="touchedPaths"/>. Defaults to <see cref="ReadAsync(TurnContext, CancellationToken)"/>.
+    /// </summary>
+    Task<IReadOnlyList<WorkspaceInstructionFile>> ReadAsync(
+        TurnContext ctx,
+        IReadOnlyCollection<string>? touchedPaths,
+        CancellationToken ct) => ReadAsync(ctx, ct);
 }
 
 public sealed class NoWorkspaceInstructionReader : IWorkspaceInstructionReader
