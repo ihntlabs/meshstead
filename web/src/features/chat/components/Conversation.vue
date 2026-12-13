@@ -38,8 +38,9 @@ import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
+import YoloCoveragePopover from './YoloCoveragePopover.vue'
 
-import type { AdminConfigSubmitPayload, ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
+import type { AdminConfigSubmitPayload, Approval, ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const route = useRoute()
@@ -191,11 +192,19 @@ const mentionNames = computed(() => {
 
 const slashCommands = computed<SlashCommand[]>(() => {
   if (chat.currentRoom?.archivedAt) return []
-  const cmds: SlashCommand[] = [
-    { command: '/yolo', description: chat.myThreadYolo ? 'Extend auto-approve for 8 hours' : 'Enable auto-approve for 8 hours' },
+  const yoloDisabledByRoom = chat.currentRoom?.kind === 'Shared' && chat.currentRoom.allowMemberYolo === false
+  const cmds: SlashCommand[] = []
+  if (!yoloDisabledByRoom) {
+    cmds.push(
+      { command: '/yolo', description: chat.myThreadYolo ? 'Extend auto-approve for 8 hours' : 'Enable auto-approve for 8 hours' },
+      { command: '/yolo 1h', description: chat.myThreadYolo ? 'Extend auto-approve for 1 hour' : 'Enable auto-approve for 1 hour' },
+      { command: '/yolo 8h', description: chat.myThreadYolo ? 'Extend auto-approve for 8 hours' : 'Enable auto-approve for 8 hours' },
+    )
+  }
+  cmds.push(
     { command: '/yolo off', description: 'Disable auto-approve' },
     { command: '/new', description: 'Start a new thread' },
-  ]
+  )
   if (chat.answering) {
     cmds.push(
       { command: '/steer ', description: 'Steer the active response', needsArgument: true },
@@ -271,21 +280,56 @@ const replyToAgentMap = computed(() => {
 
 const starters = computed(() => starterPrompts(chat.currentRoom))
 
-const turningOffYolo = ref(false)
+const yoloUpdating = ref(false)
 async function turnOffYolo() {
   const tid = chat.currentThreadId
   const pid = session.me?.personId
-  if (!tid || !pid || turningOffYolo.value) return
-  turningOffYolo.value = true
+  if (!tid || !pid || yoloUpdating.value) return
+  yoloUpdating.value = true
   try {
     const res = await setThreadYolo(tid, false)
     chat.setThreadYoloState(tid, pid, res.active, res.until)
   } catch (e) {
     toast.error(e instanceof ApiError ? e.message : 'Could not update auto-approve.')
   } finally {
-    turningOffYolo.value = false
+    yoloUpdating.value = false
   }
 }
+
+async function extendYolo(durationMinutes: number) {
+  const tid = chat.currentThreadId
+  const pid = session.me?.personId
+  if (!tid || !pid || yoloUpdating.value) return
+  yoloUpdating.value = true
+  try {
+    const res = await setThreadYolo(tid, true, durationMinutes)
+    chat.setThreadYoloState(tid, pid, res.active, res.until)
+    toast.success(`Auto-approve extended for ${durationMinutes === 60 ? '1 hour' : '8 hours'}.`)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not update auto-approve.')
+  } finally {
+    yoloUpdating.value = false
+  }
+}
+
+async function approveAndYolo(approval: Approval, durationMinutes: number) {
+  const tid = chat.currentThreadId
+  const pid = session.me?.personId
+  if (!tid || !pid || yoloUpdating.value) return
+  yoloUpdating.value = true
+  try {
+    const res = await setThreadYolo(tid, true, durationMinutes)
+    chat.setThreadYoloState(tid, pid, res.active, res.until)
+    await chat.approve(approval, approval.canAllowTurn && approval.turnLabel ? 'turn' : 'once')
+    toast.success(`Approved & auto-approve enabled for ${durationMinutes === 60 ? '1 hour' : '8 hours'}.`)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not enable auto-approve.')
+  } finally {
+    yoloUpdating.value = false
+  }
+}
+
+const roomAllowsYolo = computed(() => !(chat.currentRoom?.kind === 'Shared' && chat.currentRoom.allowMemberYolo === false))
 
 async function cancelNodeApproval(banner: Parameters<typeof chat.cancelNodeApproval>[0]) {
   try {
@@ -650,10 +694,12 @@ watch(
                 v-if="row.item.kind === 'approval'"
                 :approval="row.item.approval"
                 :agent-name="chat.agentName(row.item.approval.agent)"
-                :busy="chat.isPending(row.item.approval)"
+                :busy="chat.isPending(row.item.approval) || yoloUpdating"
+                :show-yolo-action="Boolean(row.item.approval.yoloEligible && !chat.myThreadYolo && roomAllowsYolo)"
                 @approve="chat.approve(row.item.approval)"
                 @approve-turn="chat.approve(row.item.approval, 'turn')"
                 @approve-always="chat.approve(row.item.approval, 'always')"
+                @approve-yolo="approveAndYolo(row.item.approval, $event)"
                 @deny="chat.deny(row.item.approval)"
                 @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
@@ -730,24 +776,33 @@ watch(
           v-if="chat.activeThreadYolos.length"
           role="status"
           data-yolo-status
-          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning"
+          class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning"
         >
           <span class="flex min-w-0 items-center gap-1.5">
             <Zap class="size-3.5 shrink-0" />
             <span class="truncate">{{ yoloSummary }}</span>
           </span>
-          <Button
-            v-if="chat.myThreadYolo"
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-yolo-off
-            class="h-6 px-2 text-xs"
-            :disabled="turningOffYolo"
-            @click="turnOffYolo"
-          >
-            Turn off
-          </Button>
+          <div class="flex shrink-0 items-center gap-1">
+            <YoloCoveragePopover
+              :shared="chat.currentRoom?.kind === 'Shared'"
+              :active="Boolean(chat.myThreadYolo)"
+              :busy="yoloUpdating"
+              @extend="extendYolo"
+              @turn-off="turnOffYolo"
+            />
+            <Button
+              v-if="chat.myThreadYolo"
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-yolo-off
+              class="h-7 px-2 text-xs"
+              :disabled="yoloUpdating"
+              @click="turnOffYolo"
+            >
+              Turn off
+            </Button>
+          </div>
         </div>
         <VoiceCallBar
           v-if="voiceCall.active.value"

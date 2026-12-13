@@ -257,20 +257,50 @@ public class ApprovalAuthorityTests
     {
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean")).ShouldBeTrue();
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "composed-urls")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean+danger:settings-file")).ShouldBeTrue();
 
-        // Hardline danger keys are never covered by yolo.
+        // Hardline danger keys (single or combined) are never covered by yolo.
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:delete-all")).ShouldBeFalse();
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:fork-bomb")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean+danger:delete-all")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:force-push+danger:settings-file")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:gh-public+danger:settings-file")).ShouldBeFalse();
 
         // No turn key is never covered.
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda))).ShouldBeFalse();
 
-        // Only the holder's own scope (person:holder) and own card: never room, org, or another person.
-        MayYolo(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeFalse();
+        // Shared-room target: covered when the holder belongs to the target room and neither thread nor target room disables yolo.
+        MayYolo(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, RoomOf(H), turnKey: "list:1")).ShouldBeTrue();
+        // Jeff is in G, not in K -> cannot yolo a target room he is not a member of.
+        MayYolo(Jeff, Card(Jeff, RoomOf(K), turnKey: "list:1")).ShouldBeFalse();
+        // When a shared room disables member yolo, MayYolo fails closed for both its own threads and cross-room targets.
+        var disabledG = Org() with { YoloDisabledRooms = new HashSet<RoomId> { G } };
+        MayYolo(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean"), disabledG).ShouldBeFalse();
+        MayYolo(Jeff, Card(Jeff, RoomOf(G), turnKey: "danger:clean"), disabledG).ShouldBeFalse();
+        var disabledH = Org() with { YoloDisabledRooms = new HashSet<RoomId> { H } };
+        MayYolo(Amanda, Card(Amanda, RoomOf(H), turnKey: "list:1"), disabledH).ShouldBeFalse();
+
+        // Org target: ONLY allowlisted routine non-admin content keys are covered.
+        var acctId = Guid.NewGuid().ToString("N");
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "knowledge-write:handbook")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "mailcal-org:family")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: $"{acctId}:calendar_create")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: $"{acctId}:calendar_update")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: $"{acctId}:mail_draft")).ShouldBeTrue();
+
+        // Non-allowlisted org keys (danger, admin, mcp, malformed prefixes) are never covered.
         MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "admin:agent")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "mcp:linear:create_issue")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "knowledge-write:")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "not-a-guid:mail_draft")).ShouldBeFalse();
+
+        // Never another person's scope or another member's card.
         MayYolo(Amanda, Card(Amanda, PersonOf(Sam), turnKey: "danger:clean")).ShouldBeFalse();
         MayYolo(Jeff, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean")).ShouldBeFalse();
         MayYolo(Jeff, Card(Amanda, PersonOf(Jeff), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Jeff, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeFalse();
 
         // Fails closed once the holder is no longer in the room or not in the card's audience.
         MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean"), Org(inG: [Jeff, Sam, Gus])).ShouldBeFalse();

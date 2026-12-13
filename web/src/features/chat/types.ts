@@ -141,6 +141,7 @@ export type Room = {
   mutedUntil?: string | null
   mainThreadId?: string | null
   lastActivityAt?: string | null
+  allowMemberYolo?: boolean
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
@@ -241,7 +242,7 @@ export type PreviewTarget = { reference?: string; agent?: string; port: number; 
 /** A part of a turn as the chat draws it: its place in the thread and its content (see `FilePartData` for kind `file`). */
 export type TurnPart = { threadId: string; turnId: string; seq: number; at: string; part: { partId: string; kind: string; kindVersion: number; callId: string | null; summary: string; data: unknown } }
 
-export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null; listening?: boolean }
+export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null; listening?: boolean; yoloEligible?: boolean }
 /** How far an approval reaches: `once` (default), `turn` (this reply's later calls) or `always` (a standing rule). */
 export type ApprovalMode = 'once' | 'turn' | 'always'
 /** A later turn an undo would take with it: whose it was, which agent made it, and when. */

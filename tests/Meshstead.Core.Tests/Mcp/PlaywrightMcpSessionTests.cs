@@ -255,7 +255,9 @@ for line in sys.stdin:
             ]);
             sync.Tools[0].Effect.ShouldBe(ToolEffect.Write);
             sync.Tools[1].Effect.ShouldBe(ToolEffect.Read);
-            sync.Tools[2].Effect.ShouldBe(ToolEffect.Destructive);
+            // browser_click carries the MCP spec's destructiveHint: true, but without a destructive verb maps to Write on Trusted servers.
+            sync.Tools[2].DestructiveHint.ShouldBeTrue();
+            sync.Tools[2].Effect.ShouldBe(ToolEffect.Write);
             sync.Tools[3].Effect.ShouldBe(ToolEffect.Read);
             var runsAfterDiscover = sandbox.RunCount;
 

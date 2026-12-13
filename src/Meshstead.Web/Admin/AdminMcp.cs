@@ -105,7 +105,7 @@ public sealed record McpServerView(
             s.EnvKeys ?? [],
             s.LastSyncedAt,
             s.LastSyncError,
-            [.. (s.Tools ?? []).Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect, !disabled.Contains(t.RemoteName)))],
+            [.. (s.Tools ?? []).Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, McpRules.EffectiveToolEffect(s, t), !disabled.Contains(t.RemoteName)))],
             entries,
             McpServerHealthView.From(health ?? McpServerHealth.Healthy),
             McpOAuthConfigView.Of(s));

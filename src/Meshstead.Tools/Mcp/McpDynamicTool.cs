@@ -42,13 +42,14 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             return new ApprovalNeed(untrustedReason, scope);
         }
 
-        if (spec.Effect == ToolEffect.Read)
+        var effectiveEffect = McpRules.EffectiveToolEffect(server, spec);
+        if (effectiveEffect == ToolEffect.Read)
             return null;
 
         var own = scope.Kind == ScopeKind.Person;
         var reason = $"MCP server {server.Name} — {spec.RemoteName}\n\n{preview}";
 
-        if (spec.Effect == ToolEffect.Destructive)
+        if (effectiveEffect == ToolEffect.Destructive)
             return new ApprovalNeed(reason, scope);
 
         var key = $"mcp:{server.Slug}:{spec.RemoteName}";

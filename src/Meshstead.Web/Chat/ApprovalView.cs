@@ -16,7 +16,8 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, string Tool, string Arguments, string Reason,
     Guid Owner, string OwnerName, string Target, bool CanApprove, bool CanDeny, DateTimeOffset RequestedAt, DateTimeOffset ExpiresAt,
-    string? TurnKey, string? StandingKey, string? StandingLabel, bool CanAllowTurn, bool CanAlwaysAllow, string? TurnLabel, bool Listening)
+    string? TurnKey, string? StandingKey, string? StandingLabel, bool CanAllowTurn, bool CanAlwaysAllow, string? TurnLabel, bool Listening,
+    bool YoloEligible = false)
 {
     /// <summary>
     /// The card for <paramref name="viewer"/>, or null when they may not see it (<see cref="ApprovalAuthority.CanSeeCard"/>).
@@ -25,10 +26,11 @@ public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, stri
     {
         if (!ApprovalAuthority.CanSeeCard(viewer, a, threadRoom, org)) return null;
         var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, org);
+        var yoloEligible = !listening && ApprovalAuthority.MayYolo(viewer, a, threadRoom, org);
         return new ApprovalView(a.TurnId, a.CallId, a.Agent, a.Tool, a.ArgumentsJson, a.Reason, a.Owner, ownerName,
             TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
             ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, org), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, org),
-            a.TurnLabel, listening);
+            a.TurnLabel, listening, yoloEligible);
     }
 
     /// <summary>The kind of thing a target scope names, as the card shows it.</summary>

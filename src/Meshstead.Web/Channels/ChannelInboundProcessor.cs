@@ -370,7 +370,19 @@ public sealed class ChannelInboundProcessor(
 
         if (action.ActionData.StartsWith("cmd:yolo:on:", StringComparison.Ordinal))
         {
-            var rawTid = action.ActionData["cmd:yolo:on:".Length..];
+            var payload = action.ActionData["cmd:yolo:on:".Length..];
+            var colon = payload.IndexOf(':');
+            var rawTid = colon >= 0 ? payload[..colon] : payload;
+            int? durationMinutes = null;
+            if (colon >= 0)
+            {
+                if (!int.TryParse(payload[(colon + 1)..], CultureInfo.InvariantCulture, out var parsedMins))
+                {
+                    await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Invalid duration.", ct);
+                    return;
+                }
+                durationMinutes = parsedMins;
+            }
             if (!Guid.TryParseExact(rawTid, "N", out var targetThreadId))
             {
                 await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Invalid thread.", ct);
@@ -381,7 +393,7 @@ public sealed class ChannelInboundProcessor(
             DateTimeOffset? until = null;
             await CommitThreadPostAsync(async (session, outbox) =>
             {
-                var (outcome, exp, cascade) = await ThreadYolo.SetAsync(session, targetThreadId, person, enabled: true, clock, ct);
+                var (outcome, exp, cascade) = await ThreadYolo.SetAsync(session, targetThreadId, person, enabled: true, clock, ct, durationMinutes);
                 yoloOutcome = outcome;
                 until = exp;
                 if (outcome != ThreadYoloOutcome.Ok)
@@ -396,6 +408,7 @@ public sealed class ChannelInboundProcessor(
             {
                 ThreadYoloOutcome.Ok => "Yolo on",
                 ThreadYoloOutcome.Archived => "Room archived",
+                ThreadYoloOutcome.DisabledByRoom => "Disabled in room",
                 _ => "Unavailable",
             };
             await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, toastText, ct);
@@ -407,6 +420,7 @@ public sealed class ChannelInboundProcessor(
                     ThreadYoloOutcome.Ok when until is { } exp =>
                         $"Yolo mode is on for this chat until {FormatTimeInZone(exp, person.TimeZone)}. Hardline safeguards still apply. Send /yolo off anytime.",
                     ThreadYoloOutcome.Archived => "This room is archived.",
+                    ThreadYoloOutcome.DisabledByRoom => ThreadYolo.DisabledByRoomMessage,
                     _ => "That conversation is no longer open.",
                 };
                 await channel.UpdateAsync(
@@ -749,7 +763,7 @@ public sealed class ChannelInboundProcessor(
                         "/new — start a new conversation thread\n" +
                         "/status — show current thread status\n" +
                         "/stop — stop an active turn\n" +
-                        "/yolo [off] — auto-approve your own actions in this thread for 8 hours\n" +
+                        "/yolo [1h|8h|off] — auto-approve eligible actions in this thread (1h or 8h)\n" +
                         "/help — show this menu",
                         msg.ExternalMessageId, ct);
                 }
@@ -762,7 +776,7 @@ public sealed class ChannelInboundProcessor(
                         "/new — start a new conversation thread\n" +
                         "/status — show active agent, room, and thread\n" +
                         "/stop — stop the running turn\n" +
-                        "/yolo [off] — auto-approve your own actions in this thread for 8 hours\n" +
+                        "/yolo [1h|8h|off] — auto-approve eligible actions in this thread (1h or 8h)\n" +
                         $"/unlink — disconnect this {channel.DisplayName} account\n\n" +
                         "Tips: Start a DM with @agent (like @jules check status) to message them right away, or swipe/reply to any bot message to continue that exact thread.",
                         msg.ExternalMessageId, ct);
@@ -1101,10 +1115,10 @@ public sealed class ChannelInboundProcessor(
         CancellationToken ct)
     {
         var arg = argument.Trim().ToLowerInvariant();
-        if (arg is not ("" or "on" or "off"))
+        if (arg is not ("" or "on" or "off" or "1h" or "8h"))
         {
             await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                "Use /yolo to turn on yolo mode for 8 hours, or /yolo off to turn it off.",
+                "Use /yolo (8h), /yolo 1h, /yolo 8h, or /yolo off.",
                 msg.ExternalMessageId, ct);
             return;
         }
@@ -1159,12 +1173,27 @@ public sealed class ChannelInboundProcessor(
                 "This room is archived.", msg.ExternalMessageId, ct);
             return;
         }
-
-        var buttons = new List<ChannelActionButton>
+        if (room.Kind == RoomKind.Shared && !room.AllowMemberYolo)
         {
-            new("Enable yolo (8h)", $"cmd:yolo:on:{threadId:N}"),
-            new("Cancel", "cmd:yolo:cancel"),
-        };
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                ThreadYolo.DisabledByRoomMessage, msg.ExternalMessageId, ct);
+            return;
+        }
+
+        var requestedLabel = arg == "1h" ? "1 hour" : "8 hours";
+        var buttons = arg == "1h"
+            ? new List<ChannelActionButton>
+            {
+                new("Enable yolo (1h)", $"cmd:yolo:on:{threadId:N}:60"),
+                new("8h instead", $"cmd:yolo:on:{threadId:N}:480"),
+                new("Cancel", "cmd:yolo:cancel"),
+            }
+            : new List<ChannelActionButton>
+            {
+                new("Enable yolo (8h)", $"cmd:yolo:on:{threadId:N}:480"),
+                new("1h instead", $"cmd:yolo:on:{threadId:N}:60"),
+                new("Cancel", "cmd:yolo:cancel"),
+            };
 
         await channel.SendAsync(
             secret,
@@ -1172,7 +1201,7 @@ public sealed class ChannelInboundProcessor(
                 Guid.NewGuid(),
                 msg.ExternalSpaceId,
                 "Yolo mode",
-                "Turn on yolo mode for this chat for 8 hours?\n\nYour agent will auto-approve risky actions on your own workspace and tools in this chat. Job changes, whole-workspace deletes (`rm -rf`), fork bombs, and shared-room resources still ask.",
+                $"Turn on yolo mode for this chat for {requestedLabel}?\n\nYour agent will auto-approve eligible workspace, trusted MCP, list, knowledge, and draft actions on your turns. Hardlines (`rm -rf`, `git push --force`), untrusted MCP servers, `mail_send`, irreversible deletes, and org admin changes still ask.",
                 Actions: buttons,
                 ReplyToExternalMessageId: msg.ExternalMessageId,
                 ExternalThreadId: msg.ExternalThreadId),

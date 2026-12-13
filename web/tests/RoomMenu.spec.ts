@@ -151,7 +151,7 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
@@ -165,17 +165,27 @@ describe('RoomMenu', () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
   })
 
   it('an_open_to_org_room_hides_people_and_leave_and_toggles_visibility', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Disable auto-approve in this room', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])
+  })
+
+  it('manager_can_toggle_allow_member_yolo_in_shared_room', async () => {
+    const { mutations, bodies } = stubFetch({ 'PUT /api/rooms/r1/allow-member-yolo': { status: 204 } })
+    const { w } = mountMenu(managed({ allowMemberYolo: true }), 'p-owner')
+    await openMenu(w)
+    menuItem('Disable auto-approve in this room').click()
+    await settle()
+    expect(mutations()).toEqual(['PUT /api/rooms/r1/allow-member-yolo'])
+    expect(bodies['PUT /api/rooms/r1/allow-member-yolo']).toEqual({ allowMemberYolo: false })
   })
 
   it('manage_agents_opens_dialog_and_saves_selected_agents', async () => {

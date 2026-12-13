@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { ChevronRight, Clock, ShieldCheck } from '@lucide/vue'
+import { ChevronRight, Clock, ShieldCheck, Zap } from '@lucide/vue'
 import { computed, useId } from 'vue'
 import type { Approval } from '../types'
 import { mailArguments, prettyArguments, reasonParts, skillArguments } from '../lib/approvalArguments'
 import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
-const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
-defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: []; sendAway: [] }>()
+const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean; showYoloAction?: boolean }>()
+defineEmits<{ approve: []; approveTurn: []; approveAlways: []; approveYolo: [durationMinutes: number]; deny: []; sendAway: [] }>()
 
 /** Ties each wider grant to the line directly beneath it, so a screen reader reads what the button covers with its name. */
 const id = useId()
@@ -113,6 +113,41 @@ const argumentsBlock =
     <div v-if="approval.canApprove || approval.canDeny" data-decision class="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(2,max-content)]">
       <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
       <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Deny</Button>
+    </div>
+    <!-- 1-click approve & enable thread auto-approve on routine YOLO-eligible cards when auto-approve is currently off. -->
+    <div
+      v-if="approval.canApprove && showYoloAction"
+      data-approve-yolo-bar
+      class="flex flex-wrap items-center gap-2 rounded-xl border border-status-warning/35 bg-status-warning/10 px-3 py-2 text-xs text-status-warning"
+    >
+      <span class="flex min-w-0 items-center gap-1.5 font-medium">
+        <Zap class="size-3.5 shrink-0" aria-hidden="true" />
+        <span>Approve &amp; auto-approve thread:</span>
+      </span>
+      <div class="flex items-center gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-approve-yolo="60"
+          class="min-h-8 border-status-warning/40 bg-card/80 px-2.5 text-xs text-card-foreground"
+          :disabled="busy"
+          @click="$emit('approveYolo', 60)"
+        >
+          1h
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-approve-yolo="480"
+          class="min-h-8 border-status-warning/40 bg-card/80 px-2.5 text-xs text-card-foreground"
+          :disabled="busy"
+          @click="$emit('approveYolo', 480)"
+        >
+          8h
+        </Button>
+      </div>
     </div>
     <!-- The wider grants wait behind a fold, so the plain answer is the easy one. Each says what it covers on the line beneath it. -->
     <details v-if="turnOffered || alwaysOffered" data-more class="group min-w-0">

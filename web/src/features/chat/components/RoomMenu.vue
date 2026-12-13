@@ -10,7 +10,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomAgents, setRoomMute, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
+import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomAgents, setRoomAllowMemberYolo, setRoomMute, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
 import { useArchiveRestore } from '../lib/roomActions'
 import { useChat } from '../store'
 import type { NotificationLevel, Room } from '../types'
@@ -99,6 +99,15 @@ const toggleOpenToOrg = useMutation({
     toast.success(openToOrg ? 'Opened to everyone in the organization.' : 'Room is now invite-only.')
   },
   onError: (e) => toast.error(message(e, 'Could not update room visibility.')),
+})
+
+const toggleAllowMemberYolo = useMutation({
+  mutationFn: (allowMemberYolo: boolean) => setRoomAllowMemberYolo(props.room.id, allowMemberYolo),
+  onSuccess: (_data, allowMemberYolo) => {
+    refresh()
+    toast.success(allowMemberYolo ? 'Members can now use auto-approve in this room.' : 'Auto-approve is now disabled in this room.')
+  },
+  onError: (e) => toast.error(message(e, 'Could not update room auto-approve setting.')),
 })
 
 // --- workspace ----------------------------------------------------------------------------------
@@ -263,6 +272,14 @@ const mute = useMutation({
             <DropdownMenuItem @select="asking = 'agents'">Manage agents</DropdownMenuItem>
             <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
               {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in organization' }}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="!archived"
+              data-toggle-allow-member-yolo
+              :disabled="toggleAllowMemberYolo.isPending.value"
+              @select="toggleAllowMemberYolo.mutate(room.allowMemberYolo === false)"
+            >
+              {{ room.allowMemberYolo === false ? 'Allow auto-approve in this room' : 'Disable auto-approve in this room' }}
             </DropdownMenuItem>
             <DropdownMenuItem @select="asking = 'hand'">Transfer ownership…</DropdownMenuItem>
             <DropdownMenuItem @select="asking = 'reset'">Reset workspace</DropdownMenuItem>

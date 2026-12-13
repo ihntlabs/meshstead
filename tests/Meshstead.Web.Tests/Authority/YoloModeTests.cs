@@ -23,17 +23,30 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static readonly string[] Tools = ["terminal", "list_clear", "job_manage", "jobs_list", "account_tool"];
+    private static readonly string[] Tools =
+        ["terminal", "list_add", "list_done", "list_clear", "job_manage", "jobs_list", "account_tool", "ssh_key_generate", "knowledge_write", "delegate_task"];
 
     private static FakeCall Terminal(string id, string command) => new(id, "terminal", JsonSerializer.Serialize(new { command }));
     private static FakeCall Clear(string id, string name) => new(id, "list_clear", JsonSerializer.Serialize(new { name }));
 
-    private async Task<int> SetThreadYoloAsync(Guid person, Guid thread, bool yolo)
+    private async Task<int> SetThreadYoloAsync(Guid person, Guid thread, bool yolo, int? durationMinutes = null)
     {
         var r = await f.Host.Scenario(s =>
         {
             s.AsPerson(person);
-            s.Put.Json(new { yolo }).ToUrl($"/api/threads/{thread}/yolo");
+            object body = durationMinutes is { } mins ? new { yolo, durationMinutes = mins } : new { yolo };
+            s.Put.Json(body).ToUrl($"/api/threads/{thread}/yolo");
+            s.IgnoreStatusCode();
+        });
+        return r.Context.Response.StatusCode;
+    }
+
+    private async Task<int> SetRoomAllowMemberYoloAsync(Guid person, Guid roomId, bool allowMemberYolo)
+    {
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Put.Json(new { allowMemberYolo }).ToUrl($"/api/rooms/{roomId}/allow-member-yolo");
             s.IgnoreStatusCode();
         });
         return r.Context.Response.StatusCode;
@@ -168,17 +181,19 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task chat_yolo_ignores_shared_room_workspace_other_members_and_listening_turns()
+    public async Task chat_yolo_covers_shared_room_member_mentions_respects_room_toggle_and_blocks_other_members_and_listening()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
         await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Shared", fam.Jeff, "bread");
         (await SetThreadYoloAsync(fam.Jeff, fam.GThread, true)).ShouldBe(200);
 
-        // 1. Shared room workspace (Scope.Room) is never covered by Jeff's yolo.
+        // 1. Shared room workspace (Scope.Room) IS covered for Jeff's own @mention turn (including multi-finding TogetherNeed).
         var roomCmd = await AskAsync(fam.Jeff, fam.GThread, "@jules clean shared room",
-            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]));
-        roomCmd.OfType<TurnParked>().ShouldNotBeEmpty();
-        roomCmd.OfType<ApprovalDecided>().Where(d => d.CallId == "c1").ShouldBeEmpty();
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc && git reset --hard")]));
+        var turn1 = roomCmd.OfType<TurnStarted>().Last().TurnId;
+        roomCmd.OfType<TurnParked>().Where(p => p.TurnId == turn1).ShouldBeEmpty();
+        var decided1 = roomCmd.OfType<ApprovalDecided>().Single(d => d.CallId == "c1");
+        (decided1.Granted, decided1.By, decided1.Mode).ShouldBe((true, (Guid?)fam.Jeff, ApprovalModes.Yolo));
 
         // 2. Another member's turn (Amanda) with her own target is never covered by Jeff's yolo.
         var amandaTurn = await AskAsync(fam.Amanda, fam.GThread, "@jules run account",
@@ -187,7 +202,6 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         amandaTurn.OfType<ApprovalDecided>().Where(d => d.CallId == "c2").ShouldBeEmpty();
 
         // 3. Listening (TurnMode.Optional) turn ignores Jeff's yolo even for Jeff's own-scoped card.
-        // First engage jules in GThread via a plain text turn from Jeff, then send an untagged message from Jeff.
         await AskAsync(fam.Jeff, fam.GThread, "@jules hello", new FakeStep("Hi!"));
         var listeningEvents = await AskAsync(fam.Jeff, fam.GThread, "also run account tool",
             new FakeStep(Calls: [new FakeCall("c3", "account_tool", "{}")]));
@@ -195,6 +209,166 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         listeningTurn.Mode.ShouldBe(TurnMode.Optional);
         listeningEvents.OfType<TurnParked>().Where(p => p.TurnId == listeningTurn.TurnId).ShouldNotBeEmpty();
         listeningEvents.OfType<ApprovalDecided>().Where(d => d.CallId == "c3").ShouldBeEmpty();
+
+        // 4. Disabling AllowMemberYolo on the shared room immediately blocks Jeff's already-active yolo AND refuses enabling yolo (409).
+        (await SetRoomAllowMemberYoloAsync(fam.Jeff, fam.G, false)).ShouldBe(204);
+        (await SetThreadYoloAsync(fam.Amanda, fam.GThread, true)).ShouldBe(409);
+        var lockedEvents = await AskAsync(fam.Jeff, fam.GThread, "@jules touch bashrc",
+            new FakeStep(Calls: [Terminal("c4", "echo x >> .bashrc")]));
+        var turn4 = lockedEvents.OfType<TurnStarted>().Last().TurnId;
+        lockedEvents.OfType<TurnParked>().Where(p => p.TurnId == turn4).ShouldNotBeEmpty();
+        lockedEvents.OfType<ApprovalDecided>().Where(d => d.CallId == "c4").ShouldBeEmpty();
+        // Turning yolo OFF is still allowed even when room disabled member yolo.
+        (await SetThreadYoloAsync(fam.Jeff, fam.GThread, false)).ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task yolo_duration_presets_and_approval_view_yolo_eligible_flag_work()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
+        var thread = await StartPrivateThreadAsync(fam.Jeff);
+
+        // 1. Routine card exposes yoloEligible = true; hardline card exposes yoloEligible = false.
+        await AskAsync(fam.Jeff, thread, "run two commands",
+            new FakeStep(Calls: [Terminal("c_routine", "echo x >> .bashrc"), Terminal("c_hard", "rm -rf .")]));
+        var cardsRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url($"/api/threads/{thread}/approvals");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(cardsRes.ReadAsText()))
+        {
+            var byCall = doc.RootElement.EnumerateArray().ToDictionary(e => e.GetProperty("callId").GetString()!);
+            byCall["c_routine"].GetProperty("yoloEligible").GetBoolean().ShouldBeTrue();
+            byCall["c_hard"].GetProperty("yoloEligible").GetBoolean().ShouldBeFalse();
+        }
+
+        // 2. 1-hour preset (60 minutes) expires after 1 hour.
+        (await SetThreadYoloAsync(fam.Jeff, thread, true, durationMinutes: 60)).ShouldBe(200);
+        f.Clock.Advance(TimeSpan.FromMinutes(45));
+        var active = await AskAsync(fam.Jeff, thread, "still active",
+            new FakeStep(Calls: [Terminal("c_1h_ok", "echo x >> .bashrc")]));
+        active.OfType<ApprovalDecided>().Single(d => d.CallId == "c_1h_ok").Mode.ShouldBe(ApprovalModes.Yolo);
+
+        f.Clock.Advance(TimeSpan.FromMinutes(20));
+        var expired = await AskAsync(fam.Jeff, thread, "expired after 1h",
+            new FakeStep(Calls: [Terminal("c_1h_exp", "echo x >> .bashrc")]));
+        var expTurn = expired.OfType<TurnStarted>().Last().TurnId;
+        expired.OfType<TurnParked>().Where(p => p.TurnId == expTurn).ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task yolo_covers_shared_list_knowledge_write_plain_jobs_and_new_ssh_key_while_blocking_deletes_and_rotates()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "apples");
+        var thread = await StartPrivateThreadAsync(fam.Jeff);
+        (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
+
+        // 1. Shared list_add from private chat is covered by yolo; list_clear still parks.
+        var listAddEvents = await AskAsync(fam.Jeff, thread, "add milk to groceries",
+            new FakeStep(Calls: [new FakeCall("l1", "list_add", JsonSerializer.Serialize(new { name = "Groceries", items = new[] { "milk" } }))]));
+        listAddEvents.OfType<ApprovalDecided>().Single(d => d.CallId == "l1").Mode.ShouldBe(ApprovalModes.Yolo);
+
+        // 2. Knowledge create_collection + upsert_doc on Org scope are covered; delete_doc is unkeyed and parks!
+        var kbCreate = await AskAsync(fam.Jeff, thread, "create handbook",
+            new FakeStep(Calls: [new FakeCall("k1", "knowledge_write", JsonSerializer.Serialize(new { action = "create_collection", slug = "handbook", name = "Handbook", scope = "org" }))]));
+        kbCreate.OfType<ApprovalDecided>().Single(d => d.CallId == "k1").Mode.ShouldBe(ApprovalModes.Yolo);
+
+        var kbUpsert = await AskAsync(fam.Jeff, thread, "write doc",
+            new FakeStep(Calls: [new FakeCall("k2", "knowledge_write", JsonSerializer.Serialize(new { action = "upsert_doc", collection = "handbook", path = "intro.md", content = "# Intro" }))]));
+        kbUpsert.OfType<ApprovalDecided>().Single(d => d.CallId == "k2").Mode.ShouldBe(ApprovalModes.Yolo);
+
+        var kbDelete = await AskAsync(fam.Jeff, thread, "delete doc",
+            new FakeStep(Calls: [new FakeCall("k3", "knowledge_write", JsonSerializer.Serialize(new { action = "delete_doc", collection = "handbook", path = "intro.md" }))]));
+        var kbDelTurn = kbDelete.OfType<TurnStarted>().Last().TurnId;
+        kbDelete.OfType<TurnParked>().Where(p => p.TurnId == kbDelTurn).ShouldNotBeEmpty();
+        kbDelete.OfType<ApprovalDecided>().Where(d => d.CallId == "k3").ShouldBeEmpty();
+
+        // 3. 2nd plain private job in same reply is covered by yolo (job:plain).
+        var job1 = new FakeCall("j1", "job_manage", JsonSerializer.Serialize(new { action = "create", name = "First", cron = "0 8 * * 1", instruction = "Say hi" }));
+        var job2 = new FakeCall("j2", "job_manage", JsonSerializer.Serialize(new { action = "create", name = "Second", cron = "0 9 * * 1", instruction = "Say hello" }));
+        var jobsEvents = await AskAsync(fam.Jeff, thread, "create two plain jobs",
+            new FakeStep(Calls: [job1]),
+            new FakeStep(Calls: [job2]));
+        var jobsTurn = jobsEvents.OfType<TurnStarted>().Last().TurnId;
+        jobsEvents.OfType<TurnParked>().Where(p => p.TurnId == jobsTurn).ShouldBeEmpty();
+        jobsEvents.OfType<ApprovalDecided>().Single(d => d.CallId == "j2").Mode.ShouldBe(ApprovalModes.Yolo);
+
+        // 4. SshKeyGenerateTool: new key (!exists) emits TurnKey = ssh-keygen:create; rotate: true emits TurnKey = null.
+        var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
+        registry.TryGet(SshKeyGenerateTool.Name, out var sshTool).ShouldBeTrue();
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var privateRoom = await f.PrivateRoomAsync(fam.Jeff, "jules");
+        var ctx = new TurnContext(new OrgId(org), new RoomId(privateRoom), new ThreadId(thread), new PersonId(fam.Jeff),
+            new HashSet<PersonId> { new(fam.Jeff) }, new AgentId("jules"), null, [Initiators.Person(new PersonId(fam.Jeff))], new TurnId(Guid.NewGuid()));
+        var createKeyNeed = await sshTool.ApprovalNeededAsync(
+            new ToolCall("s1", SshKeyGenerateTool.Name, JsonSerializer.Serialize(new { name = "HOMELAB_SSH" })),
+            ctx, scope.ServiceProvider, CancellationToken.None);
+        createKeyNeed.ShouldNotBeNull().TurnKey.ShouldBe("ssh-keygen:create");
+
+        var rotateKeyNeed = await sshTool.ApprovalNeededAsync(
+            new ToolCall("s2", SshKeyGenerateTool.Name, JsonSerializer.Serialize(new { name = "HOMELAB_SSH", rotate = true })),
+            ctx, scope.ServiceProvider, CancellationToken.None);
+        rotateKeyNeed.ShouldNotBeNull().TurnKey.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task subagent_tool_runner_honors_parent_thread_yolo_and_standing_rules_while_blocking_hardlines()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var privateRoom = await f.PrivateRoomAsync(fam.Jeff, "jules");
+        var thread = await f.StartThreadAsync(fam.Jeff, privateRoom, "Subagent yolo");
+        var runner = f.Host.Services.GetRequiredService<Meshstead.Subagents.ISubagentToolRunner>();
+
+        var ctx = new TurnContext(
+            new OrgId(org),
+            new RoomId(privateRoom),
+            new ThreadId(thread),
+            new PersonId(fam.Jeff),
+            new HashSet<PersonId> { new(fam.Jeff) },
+            new AgentId("jules"),
+            null,
+            [Initiators.Person(new PersonId(fam.Jeff))],
+            new TurnId(Guid.NewGuid()));
+
+        // Without YOLO or standing rule, account_tool is denied inside subagent.
+        var denied = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            new ToolCall("sub_0", "account_tool", "{}"), ctx, null), CancellationToken.None);
+        denied.Outcome.ShouldBe(ToolOutcome.Denied);
+
+        // Turn parent thread YOLO ON: routine turn-keyed call (account_tool) succeeds in subagent, while hardline (rm -rf .) stays denied!
+        (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
+        var allowed = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            new ToolCall("sub_1", "account_tool", "{}"), ctx, null), CancellationToken.None);
+        allowed.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        var hardline = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["account_tool", "terminal"],
+            new ToolCall("sub_2", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })), ctx, null), CancellationToken.None);
+        hardline.Outcome.ShouldBe(ToolOutcome.Denied);
+
+        // Turn parent thread YOLO OFF and create a standing rule for account_tool: subagent honors the standing rule!
+        (await SetThreadYoloAsync(fam.Jeff, thread, false)).ShouldBe(200);
+        var standingKey = TestTools.AccountTool.StandingKeyFor(f.Tools.Account.Using);
+        var target = Scope.Person(new PersonId(fam.Jeff)).ToString();
+        var ruleId = StandingApprovals.IdFor(fam.Jeff, "account_tool", target, standingKey);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.StartStream<StandingApprovalRule>(ruleId,
+                new StandingApprovalCreated(ruleId, org, fam.Jeff, "account_tool", target, standingKey,
+                    "Use account", thread, Guid.NewGuid(), "seed", f.Clock.GetUtcNow(), Guid.NewGuid()));
+            await session.SaveChangesAsync();
+        }
+        var byRule = await runner.ExecuteAsync(new Meshstead.Subagents.SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["account_tool"],
+            new ToolCall("sub_3", "account_tool", "{}"), ctx, null), CancellationToken.None);
+        byRule.Outcome.ShouldBe(ToolOutcome.Succeeded);
     }
 
     [Fact]

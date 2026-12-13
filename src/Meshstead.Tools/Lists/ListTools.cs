@@ -38,11 +38,13 @@ public static class ListTools
 
     /// <summary>
     /// The need to change <paramref name="list"/>, a list that is not this conversation's own (<see cref="SharedReason"/>). It may
-    /// be always allowed for that one list, by its id; it is not offered for the turn. The label is fixed words and the list's
+    /// be allowed for the turn or always allowed for that one list, by its id. The labels are fixed words and the list's
     /// stored name, never what the call asked for.
     /// </summary>
     internal static ApprovalNeed SharedNeed(SharedList list, TurnContext ctx, Scope target) => new(SharedReason(list.Name, ctx), target)
     {
+        TurnKey = "list:" + list.Id,
+        TurnLabel = $"Change the list “{list.Name}” in the rest of this reply",
         StandingKey = "list:" + list.Id,
         StandingLabel = $"Change the list “{list.Name}”",
     };

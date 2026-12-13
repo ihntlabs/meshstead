@@ -5,7 +5,7 @@ using Wolverine;
 
 namespace Meshstead.Web.Chat;
 
-public enum ThreadYoloOutcome { Ok, NotFound, Archived }
+public enum ThreadYoloOutcome { Ok, NotFound, Archived, DisabledByRoom }
 
 /// <summary>
 /// Shared chat yolo toggle logic used by both the Web API (<see cref="SetThreadYoloEndpoint"/>)
@@ -13,13 +13,16 @@ public enum ThreadYoloOutcome { Ok, NotFound, Archived }
 /// </summary>
 public static class ThreadYolo
 {
+    public const string DisabledByRoomMessage = "Auto-approve is disabled in this shared room.";
+
     public static async Task<(ThreadYoloOutcome Outcome, DateTimeOffset? Until, OutgoingMessages Cascade)> SetAsync(
         IDocumentSession session,
         Guid threadId,
         Person caller,
         bool enabled,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        int? durationMinutes = null)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread)
@@ -34,7 +37,9 @@ public static class ThreadYolo
         var now = clock.GetUtcNow();
         if (enabled)
         {
-            var until = now + ConversationThread.YoloDuration;
+            if (room.Kind == RoomKind.Shared && !room.AllowMemberYolo)
+                return (ThreadYoloOutcome.DisabledByRoom, null, []);
+            var until = now + ConversationThread.ClampYoloDuration(durationMinutes);
             stream.AppendOne(new YoloTurnedOn(caller.Id, until, now));
             return (ThreadYoloOutcome.Ok, until, [LifecycleNotice.ThreadChanged(room, threadId)]);
         }

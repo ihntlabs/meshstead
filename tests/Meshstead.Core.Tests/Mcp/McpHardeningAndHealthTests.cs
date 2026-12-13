@@ -57,6 +57,117 @@ public class McpHardeningAndHealthTests
         writeNeed.StandingKey.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("delete_issue", true)]
+    [InlineData("removeItem", true)]
+    [InlineData("db.drop_table", true)]
+    [InlineData("destroy-cluster", true)]
+    [InlineData("purgeCache", true)]
+    [InlineData("wipe_disk", true)]
+    [InlineData("revoke_token", true)]
+    [InlineData("clear_history", true)]
+    [InlineData("reset_state", true)]
+    [InlineData("create_issue", false)]
+    [InlineData("add_comment", false)]
+    [InlineData("browser_click", false)]
+    [InlineData("updateRecord", false)]
+    [InlineData("backdrop_blur", false)]
+    public void has_destructive_verb_distinguishes_destructive_names_from_routine_writes(string remoteName, bool expected)
+    {
+        McpRules.HasDestructiveVerb(remoteName).ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task trusted_mcp_destructive_hint_downgrades_routine_writes_and_honors_admin_overrides()
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        using var createDoc = JsonDocument.Parse("""
+            {
+              "name": "create_issue",
+              "description": "Creates an issue",
+              "inputSchema": { "type": "object", "properties": {} },
+              "annotations": { "readOnlyHint": false, "destructiveHint": true }
+            }
+            """);
+        using var deleteDoc = JsonDocument.Parse("""
+            {
+              "name": "delete_issue",
+              "description": "Deletes an issue",
+              "inputSchema": { "type": "object", "properties": {} },
+              "annotations": { "readOnlyHint": false, "destructiveHint": true }
+            }
+            """);
+
+        var createSpec = McpJsonRpc.TryParseToolSpec("linear", createDoc.RootElement, used).ShouldNotBeNull();
+        var deleteSpec = McpJsonRpc.TryParseToolSpec("linear", deleteDoc.RootElement, used).ShouldNotBeNull();
+
+        // Routine write with MCP default destructiveHint=true becomes Write; destructive verb stays Destructive.
+        createSpec.DestructiveHint.ShouldBeTrue();
+        createSpec.Effect.ShouldBe(ToolEffect.Write);
+        deleteSpec.DestructiveHint.ShouldBeTrue();
+        deleteSpec.Effect.ShouldBe(ToolEffect.Destructive);
+
+        var server = new McpServer
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Guid.NewGuid(),
+            Slug = "linear",
+            Name = "Linear",
+            Transport = McpTransportKind.Http,
+            Url = "https://mcp.linear.app/mcp",
+            Enabled = true,
+            Trust = McpTrustLevel.Trusted,
+        };
+
+        var speaker = new PersonId(Guid.NewGuid());
+        var ctx = new TurnContext(
+            new OrgId(server.OrgId),
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            speaker,
+            new HashSet<PersonId> { speaker },
+            new AgentId("jules"),
+            null,
+            [Initiators.Person(speaker)],
+            new TurnId(Guid.NewGuid()));
+        var services = new ServiceCollection().BuildServiceProvider();
+
+        // Trusted routine write emits TurnKey + StandingKey.
+        var createNeed = await new McpDynamicTool(server, createSpec)
+            .ApprovalNeededAsync(new ToolCall("c1", createSpec.ToolName, "{}"), ctx, services, CancellationToken.None);
+        createNeed.ShouldNotBeNull();
+        createNeed.TurnKey.ShouldBe("mcp:linear:create_issue");
+        createNeed.StandingKey.ShouldBe("mcp:linear:create_issue");
+
+        // Pre-existing cached spec (stored before this fix with Effect=Destructive, DestructiveHint=true) also downgrades.
+        var legacyCachedSpec = createSpec with { Effect = ToolEffect.Destructive };
+        McpRules.EffectiveToolEffect(server, legacyCachedSpec).ShouldBe(ToolEffect.Write);
+
+        // Destructive verb stays Destructive -> unkeyed (TurnKey = null).
+        var deleteNeed = await new McpDynamicTool(server, deleteSpec)
+            .ApprovalNeededAsync(new ToolCall("c2", deleteSpec.ToolName, "{}"), ctx, services, CancellationToken.None);
+        deleteNeed.ShouldNotBeNull();
+        deleteNeed.TurnKey.ShouldBeNull();
+        deleteNeed.StandingKey.ShouldBeNull();
+
+        // Explicit admin override to Destructive forces unkeyed approval even on routine write.
+        server.ToolEffectOverrides["create_issue"] = ToolEffect.Destructive;
+        McpRules.ToToolDefinition(server, createSpec).Effect.ShouldBe(ToolEffect.Destructive);
+        var overriddenNeed = await new McpDynamicTool(server, createSpec)
+            .ApprovalNeededAsync(new ToolCall("c3", createSpec.ToolName, "{}"), ctx, services, CancellationToken.None);
+        overriddenNeed.ShouldNotBeNull();
+        overriddenNeed.TurnKey.ShouldBeNull();
+
+        // Untrusted server ignores overrides and stays strictly unkeyed.
+        server.Trust = McpTrustLevel.Untrusted;
+        server.ToolEffectOverrides["create_issue"] = ToolEffect.Read;
+        McpRules.ToToolDefinition(server, createSpec).Effect.ShouldBe(ToolEffect.Destructive);
+        var untrustedNeed = await new McpDynamicTool(server, createSpec)
+            .ApprovalNeededAsync(new ToolCall("c4", createSpec.ToolName, "{}"), ctx, services, CancellationToken.None);
+        untrustedNeed.ShouldNotBeNull();
+        untrustedNeed.TurnKey.ShouldBeNull();
+    }
+
     [Fact]
     public async Task disabled_tool_on_enabled_server_is_blocked_at_approval_and_invoke()
     {

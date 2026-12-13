@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Meshstead.Config;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
+using Meshstead.Tools;
 using Meshstead.Vault;
 
 namespace Meshstead.Rooms;
@@ -99,18 +100,63 @@ public static class ApprovalAuthority
             "danger:gh-public",
         }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>True when <paramref name="key"/> (or any combined part of it) is on <see cref="YoloHardlineKeys"/>.</summary>
+    public static bool IsYoloHardline(string key) =>
+        ApprovalKeys.Parts(key).Any(YoloHardlineKeys.Contains);
+
     /// <summary>
-    /// Whether <paramref name="holder"/>'s active yolo mode may auto-approve <paramref name="approval"/>: the card names a turn key
-    /// that is not on <see cref="YoloHardlineKeys"/>, the holder is its asker, the target is the holder's own scope
-    /// (<see cref="Scope.Person"/>), and <see cref="For"/> says they may approve it against <paramref name="org"/> as it is now.
+    /// Explicit allowlist of routine, non-admin <see cref="ScopeKind.Org"/> turn keys permitted under active YOLO mode:
+    /// knowledge collection/document writes (<c>knowledge-write:*</c>) and routine org-scoped calendar/mail-draft actions
+    /// (<c>mailcal-org:*</c> or <c>&lt;32-hex-guid&gt;:calendar_create|calendar_update|mail_draft</c>).
+    /// Org-admin, network, and MCP-registration mutations are never allowlisted here.
     /// </summary>
-    public static bool MayYolo(PersonId holder, PendingApproval approval, RoomId threadRoom, OrgSnapshot org) =>
-        approval.TurnKey is { } key
-        && !YoloHardlineKeys.Contains(key)
-        && holder.Value == approval.Owner
-        && Scope.TryParse(approval.Target, out var target)
-        && target == Scope.Person(holder)
-        && For(holder, approval, threadRoom, org).Approve;
+    public static bool IsYoloEligibleOrgKey(string key)
+    {
+        if (key.Length > "knowledge-write:".Length && key.StartsWith("knowledge-write:", StringComparison.Ordinal))
+            return true;
+        if (key.Length > "mailcal-org:".Length && key.StartsWith("mailcal-org:", StringComparison.Ordinal))
+            return true;
+        if (key.EndsWith(":calendar_create", StringComparison.Ordinal)
+            || key.EndsWith(":calendar_update", StringComparison.Ordinal)
+            || key.EndsWith(":mail_draft", StringComparison.Ordinal))
+        {
+            var colon = key.IndexOf(':');
+            return colon == 32 && Guid.TryParseExact(key.AsSpan(0, colon), "N", out _);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="holder"/>'s active yolo mode may auto-approve <paramref name="approval"/>:
+    /// the card names a non-hardline turn key (checked across every part of <see cref="ApprovalKeys.Parts"/>),
+    /// the holder is its asker, the thread's room has not disabled member yolo, the target is either:
+    /// (a) the holder's own <see cref="Scope.Person"/>,
+    /// (b) a <see cref="Scope.Room"/> the holder belongs to (and that has not disabled member yolo), or
+    /// (c) <see cref="Scope.Org"/> for an allowlisted routine content key (<see cref="IsYoloEligibleOrgKey"/>),
+    /// and <see cref="For"/> says they may approve it against <paramref name="org"/> as it is now.
+    /// </summary>
+    public static bool MayYolo(PersonId holder, PendingApproval approval, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (approval.TurnKey is not { Length: > 0 } key) return false;
+        if (IsYoloHardline(key)) return false;
+        if (holder.Value != approval.Owner) return false;
+        if (org.YoloDisabledRooms?.Contains(threadRoom) == true) return false;
+        if (!Scope.TryParse(approval.Target, out var target)) return false;
+
+        var targetAllowed = target.Kind switch
+        {
+            ScopeKind.Person => target == Scope.Person(holder),
+            ScopeKind.Room => Guid.TryParse(target.Id, out var roomGuid)
+                && new RoomId(roomGuid) is var targetRoom
+                && org.RoomMembers.TryGetValue(targetRoom, out var members)
+                && members.Contains(holder)
+                && org.YoloDisabledRooms?.Contains(targetRoom) != true,
+            ScopeKind.Org => target == Scope.Org(org.Id) && IsYoloEligibleOrgKey(key),
+            _ => false,
+        };
+
+        return targetAllowed && For(holder, approval, threadRoom, org).Approve;
+    }
 
     /// <summary>
     /// Whether <paramref name="viewer"/> may see an inline vault request card: they are currently in

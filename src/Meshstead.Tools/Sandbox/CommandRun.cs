@@ -170,22 +170,22 @@ internal static class CommandRun
     private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push", "delete-remote", "gh-delete-repo", "gh-public"];
 
     /// <summary>
-    /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it
-    /// is widened under the key of the rules together (<see cref="ApprovalKeys.Join"/>), as one rule's is; and a call is covered with no
-    /// card when each of its rules is covered on its own (the agent module's lookup, <see cref="ApprovalKeys.Parts"/>). Anywhere else, or
-    /// with one of those rules in it, it has no key: it is approved once, as before.
+    /// The card for a command with several dangers. When none of <see cref="NeverTogether"/> is among them, it is widened for the
+    /// turn (and, in a person's own workspace, always) under the key of the rules together (<see cref="ApprovalKeys.Join"/>), as one
+    /// rule's is; and a call is covered with no card when each of its rules is covered on its own (<see cref="ApprovalKeys.Parts"/>).
+    /// With one of <see cref="NeverTogether"/> in it, it has no key: it is approved once, as before.
     /// </summary>
     private static ApprovalNeed TogetherNeed(IReadOnlyList<DangerFinding> findings, string reason, Scope target, bool own, string what)
     {
-        if (!own || findings.Any(f => NeverTogether.Contains(f.Id))) return new ApprovalNeed(reason, target);
+        if (findings.Any(f => NeverTogether.Contains(f.Id))) return new ApprovalNeed(reason, target);
         var key = ApprovalKeys.Join(findings.Select(f => "danger:" + f.Id));
         var actions = string.Join(", ", findings.Select((f, i) => i == 0 ? DangerousCommands.ActionOf(f.Id) : Lower(DangerousCommands.ActionOf(f.Id))));
         return new ApprovalNeed(reason, target)
         {
             TurnKey = key,
             TurnLabel = $"{actions}, all together, for {what} in the rest of this reply",
-            StandingKey = key,
-            StandingLabel = actions + " (all together, in your own workspaces, with any agent)",
+            StandingKey = own ? key : null,
+            StandingLabel = own ? actions + " (all together, in your own workspaces, with any agent)" : null,
         };
     }
 

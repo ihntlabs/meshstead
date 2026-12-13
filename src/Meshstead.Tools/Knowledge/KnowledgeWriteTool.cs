@@ -125,6 +125,9 @@ public sealed class KnowledgeWriteTool : ITool
             _ => $"Write knowledge in \"{p.Slug}\"",
         };
 
+        if (p.Action == "delete_doc")
+            return new ApprovalNeed(reason, target);
+
         return new ApprovalNeed(reason, target)
         {
             TurnKey = $"knowledge-write:{p.Slug}",

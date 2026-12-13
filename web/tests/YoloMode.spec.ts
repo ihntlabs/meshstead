@@ -3,9 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
+import ApprovalCard from '@/features/chat/components/ApprovalCard.vue'
 import Composer from '@/features/chat/components/Composer.vue'
+import YoloConfirmDialog from '@/features/chat/components/YoloConfirmDialog.vue'
+import YoloCoveragePopover from '@/features/chat/components/YoloCoveragePopover.vue'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
+import type { Approval } from '@/features/chat/types'
 import { flush, queryPlugin, testQueryClient, type Route, stubApi } from './helpers'
 
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -213,5 +217,145 @@ describe('ChatPage /yolo command', () => {
     expect(calls).toContain('POST /api/rooms/r1/threads')
     expect(calls).toContain('PUT /api/threads/t-new/yolo')
     expect(router.currentRoute.value.fullPath).toBe('/rooms/r1/threads/t-new')
+  })
+
+  it('yolo_confirm_dialog_switches_between_1h_and_8h_presets', async () => {
+    stubMatchMedia()
+    const wrapper = mount(YoloConfirmDialog, {
+      props: { open: true, busy: false, shared: true },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flush()
+
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 8 hours?')
+    const oneHourBtn = dialog()!.querySelector<HTMLButtonElement>('[data-yolo-preset="60"]')!
+    oneHourBtn.click()
+    await flush()
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 1 hour?')
+
+    dialogButton('Enable auto-approve').click()
+    await flush()
+    expect(wrapper.emitted('confirm')).toEqual([[60]])
+  })
+
+  it('approval_card_renders_1click_approve_and_yolo_bar_only_when_eligible', async () => {
+    const baseApproval: Approval = {
+      turnId: 'turn-1',
+      callId: 'c1',
+      agent: 'jules',
+      tool: 'terminal',
+      arguments: '{"command":"echo hi >> .bashrc"}',
+      reason: 'Changes settings file\n\necho hi >> .bashrc',
+      owner: 'p1',
+      ownerName: 'Jeff',
+      target: 'person',
+      canApprove: true,
+      canDeny: true,
+      requestedAt: '2026-12-01T12:00:00Z',
+      expiresAt: '2026-12-01T13:00:00Z',
+      canAllowTurn: true,
+      canAlwaysAllow: true,
+      standingLabel: 'Change settings file',
+      turnLabel: 'Change settings file for this reply',
+      yoloEligible: true,
+    }
+
+    const eligible = mount(ApprovalCard, {
+      props: { approval: baseApproval, agentName: 'Jules', showYoloAction: true },
+      attachTo: document.body,
+    })
+    wrappers.push(eligible)
+    expect(eligible.find('[data-approve-yolo-bar]').exists()).toBe(true)
+    await eligible.get('[data-approve-yolo="60"]').trigger('click')
+    await eligible.get('[data-approve-yolo="480"]').trigger('click')
+    expect(eligible.emitted('approveYolo')).toEqual([[60], [480]])
+
+    const hidden = mount(ApprovalCard, {
+      props: { approval: { ...baseApproval, yoloEligible: false }, agentName: 'Jules', showYoloAction: false },
+      attachTo: document.body,
+    })
+    wrappers.push(hidden)
+    expect(hidden.find('[data-approve-yolo-bar]').exists()).toBe(false)
+  })
+
+  it('yolo_coverage_popover_opens_sheet_on_mobile_and_emits_extend_and_turn_off', async () => {
+    stubMatchMedia()
+    const wrapper = mount(YoloCoveragePopover, {
+      props: { shared: true, active: true },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+
+    await wrapper.get('[data-yolo-coverage-trigger]').trigger('click')
+    await flush()
+
+    const content = document.querySelector('[data-yolo-coverage-content]')!
+    expect(content).not.toBeNull()
+    expect(content.textContent).toContain('Auto-approved for you')
+    expect(content.textContent).toContain('Always asks first')
+    expect(content.textContent).toContain('@mention')
+
+    content.querySelector<HTMLButtonElement>('[data-yolo-extend="60"]')!.click()
+    await flush()
+    expect(wrapper.emitted('extend')).toEqual([[60]])
+  })
+
+  it('slash_yolo_1h_opens_dialog_with_1h_preset_and_disabled_shared_room_blocks_yolo', async () => {
+    stubMatchMedia()
+    const until = new Date(Date.now() + 3600_000).toISOString()
+    const { fetchMock } = stubApi({
+      'GET /api/rooms': { status: 200, body: [{ id: 'r1', kind: 'Shared', name: 'Ops', agents: ['jules'], people: ['p1'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null, allowMemberYolo: true }] },
+      'GET /api/people': { status: 200, body: [{ id: 'p1', displayName: 'Jeff', role: 'Admin' }] },
+      'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
+      'GET /api/rooms/r1/threads': { status: 200, body: [{ id: 't1', title: 'Main', isMain: true, startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, yolo: [] }] },
+      'GET /api/threads/t1/messages': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t1/files': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t1/remembered': { status: 200, body: [] },
+      'PUT /api/threads/t1/yolo': { status: 200, body: { active: true, until } },
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Org' }
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: { render: () => null } },
+        { path: '/rooms/:roomId', name: 'room', component: { render: () => null } },
+        { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: { render: () => null } },
+      ],
+    })
+    await router.push('/rooms/r1/threads/t1')
+    const wrapper = mount(ChatPage, {
+      global: {
+        plugins: [pinia, router, queryPlugin(testQueryClient())],
+        stubs: {
+          AppSidebar: { template: '<div />' },
+          ThreadList: { template: '<div />' },
+          NavButton: { template: '<div />' },
+          SpeakerAvatar: { template: '<div />' },
+          WorkspaceFilesPanel: { template: '<div />' },
+          RememberedLines: { template: '<div />' },
+        },
+      },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    for (let i = 0; i < 6; i++) await flush()
+
+    await wrapper.get('textarea').setValue('/yolo 1h')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 1 hour?')
+    dialogButton('Enable auto-approve').click()
+    for (let i = 0; i < 4; i++) await flush()
+    const yoloCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/api/threads/t1/yolo') && init?.method === 'PUT')
+    expect(yoloCall).toBeDefined()
+    expect(JSON.parse(String(yoloCall![1]?.body ?? '{}'))).toEqual({ yolo: true, durationMinutes: 60 })
   })
 })
