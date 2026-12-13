@@ -259,6 +259,18 @@ public class StoredEnumTests
     public void admin_config_target_numbers_never_change(Meshstead.Config.AdminConfigTarget value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
+    [InlineData(Meshstead.MailCalendar.MailCalConfigRequestStatus.Pending, 0)] // MailCalConfigRequest
+    [InlineData(Meshstead.MailCalendar.MailCalConfigRequestStatus.Submitted, 1)]
+    [InlineData(Meshstead.MailCalendar.MailCalConfigRequestStatus.Cancelled, 2)]
+    public void mail_cal_config_request_status_numbers_never_change(Meshstead.MailCalendar.MailCalConfigRequestStatus value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.MailCalendar.MailCalConfigTarget.ImapSmtp, 0)] // MailCalConfigRequest
+    [InlineData(Meshstead.MailCalendar.MailCalConfigTarget.CalDav, 1)]
+    [InlineData(Meshstead.MailCalendar.MailCalConfigTarget.Fastmail, 2)]
+    public void mail_cal_config_target_numbers_never_change(Meshstead.MailCalendar.MailCalConfigTarget value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
     [InlineData(ReasoningEffort.Low, 1)] // AgentDefinition, TurnStarted, TurnRecord, RunTurn
     [InlineData(ReasoningEffort.Medium, 2)]
     [InlineData(ReasoningEffort.High, 3)]

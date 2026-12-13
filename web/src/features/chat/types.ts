@@ -408,11 +408,61 @@ export type AdminConfigSubmitPayload = {
   autoEnableTools?: boolean
 }
 
+export type MailCalConfigTarget = 'imap_smtp' | 'caldav' | 'fastmail'
+export type MailCalConfigRequestStatus = 'pending' | 'submitted' | 'cancelled'
+export type MailCalAccessMode = 'full' | 'draft_only' | 'read_only'
+
+export type MailCalConfigRequest = {
+  id: string
+  threadId: string
+  turnId: string
+  agent: string
+  targetPersonId: string
+  target: MailCalConfigTarget
+  title: string
+  description: string | null
+  presetId: string
+  isPinnedPreset: boolean
+  defaultLabel: string
+  suggestedAddress: string | null
+  imapEndpoint: string | null
+  imapUseTls: boolean
+  smtpEndpoint: string | null
+  smtpUseTls: boolean
+  calDavUrl: string | null
+  endpointHost: string | null
+  offerCalDav: boolean
+  defaultAccessMode: MailCalAccessMode
+  status: MailCalConfigRequestStatus
+  outcomeSummary: string | null
+  canSubmit: boolean
+  canCancel: boolean
+  createdAt: string
+  submittedAt: string | null
+  cancelledAt: string | null
+}
+
+export type MailCalConfigSubmitPayload = {
+  label?: string | null
+  accountAddress: string
+  username?: string | null
+  password: string
+  imapEndpoint?: string | null
+  imapUseTls?: boolean
+  smtpEndpoint?: string | null
+  smtpUseTls?: boolean
+  calDavUrl?: string | null
+  connectCalDav?: boolean
+  mailAccessMode?: MailCalAccessMode
+  allowInSharedRoomsWithApproval?: boolean
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
   | { kind: 'adminConfig'; key: string; adminConfigRequest: AdminConfigRequest }
+  | { kind: 'mailCalConfig'; key: string; mailCalConfigRequest: MailCalConfigRequest }
   | { kind: 'mcpElicitation'; key: string; elicitation: McpElicitation }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' | 'queued'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

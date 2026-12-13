@@ -193,7 +193,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     return GitHubApi;
                 });
                 services.AddSingleton<Meshstead.MailCalendar.IMailCalTransport>(sp =>
-                    new TestMailCalTransport(Ha.TransportOver(sp.GetRequiredService<GuardFloor>()), Ha.Resolver, sp.GetRequiredService<GuardFloor>()));
+                    new TestMailCalTransport(this, Ha.TransportOver(sp.GetRequiredService<GuardFloor>()), Ha.Resolver, sp.GetRequiredService<GuardFloor>()));
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<Meshstead.Web.Chat.IKlipyClient>(Klipy);
@@ -291,6 +291,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Klipy.Reset();
         ImageGen.Reset();
         Sandbox.Reset();
+        MailCalTcpOverride = null;
+        MailCalHttpOverride = null;
         Host.Services.GetRequiredService<Meshstead.Web.Preview.PreviewSessionStore>().Clear();
         ListGate.Disarm();
         RoomGate.Disarm();
@@ -402,7 +404,20 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         if (_container is not null) await _container.DisposeAsync();
     }
 
+    /// <summary>Optional test hook to intercept IMAP/SMTP TCP connections during verification tests (cleared on ResetAsync).</summary>
+    public Func<string, int, bool, IReadOnlyList<ApprovedDestination>, CancellationToken, Task<Stream>>? MailCalTcpOverride { get; set; }
+
+    /// <summary>Optional test hook to intercept Mail/CalDAV HTTP requests during verification tests (cleared on ResetAsync).</summary>
+    public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? MailCalHttpOverride { get; set; }
+
+    private sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
+    }
+
     private sealed class TestMailCalTransport(
+        MeshsteadFixture fixture,
         Meshstead.Connections.IConnectionTransport httpTransport,
         IHostResolver resolver,
         GuardFloor floor) : Meshstead.MailCalendar.IMailCalTransport
@@ -410,16 +425,26 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         private readonly Meshstead.MailCalendar.GuardedMailCalTransport _tcp = new(resolver, floor);
 
         public HttpClient CreateHttpClient(IReadOnlyList<ApprovedDestination> destinations) =>
-            new(httpTransport.Create(destinations), disposeHandler: true)
-            {
-                Timeout = Meshstead.Connections.ConnectionAccess.Timeout,
-                MaxResponseContentBufferSize = Meshstead.Connections.ConnectionAccess.MaxResponseBytes,
-            };
+            fixture.MailCalHttpOverride is { } overrideSend
+                ? new HttpClient(new DelegateHttpHandler(overrideSend), disposeHandler: true)
+                {
+                    Timeout = Meshstead.Connections.ConnectionAccess.Timeout,
+                    MaxResponseContentBufferSize = Meshstead.Connections.ConnectionAccess.MaxResponseBytes,
+                }
+                : new HttpClient(httpTransport.Create(destinations), disposeHandler: true)
+                {
+                    Timeout = Meshstead.Connections.ConnectionAccess.Timeout,
+                    MaxResponseContentBufferSize = Meshstead.Connections.ConnectionAccess.MaxResponseBytes,
+                };
 
         public Task<Stream> ConnectTcpAsync(string host, int port, bool useTls, IReadOnlyList<ApprovedDestination> destinations, CancellationToken ct) =>
-            _tcp.ConnectTcpAsync(host, port, useTls, destinations, ct);
+            fixture.MailCalTcpOverride is { } overrideConnect
+                ? overrideConnect(host, port, useTls, destinations, ct)
+                : _tcp.ConnectTcpAsync(host, port, useTls, destinations, ct);
 
         public Task<Stream> UpgradeToTlsAsync(Stream plainStream, string targetHost, CancellationToken ct) =>
-            _tcp.UpgradeToTlsAsync(plainStream, targetHost, ct);
+            fixture.MailCalTcpOverride is not null
+                ? Task.FromResult(plainStream)
+                : _tcp.UpgradeToTlsAsync(plainStream, targetHost, ct);
     }
 }

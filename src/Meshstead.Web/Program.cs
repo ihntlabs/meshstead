@@ -492,6 +492,10 @@ builder.Services.AddMarten(sp =>
             .Index(r => r.ThreadId)
             .Index(r => r.OrgId)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.MailCalendar.MailCalConfigRequest>()
+            .Index(r => r.ThreadId)
+            .Index(r => r.OrgId)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug)
             .UseOptimisticConcurrency(true);

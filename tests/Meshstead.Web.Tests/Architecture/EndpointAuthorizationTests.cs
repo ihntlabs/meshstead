@@ -402,6 +402,10 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/vault-requests"] = Audience.Member,
         // Inline admin config requests: private 1:1 thread member + ApprovalAuthority.CanSeeConfigRequest (active OrgRole.Admin target only).
         ["GET /api/threads/{threadId}/config-requests"] = Audience.InlineGate,
+        // Inline personal mail/calendar setup requests: private 1:1 thread member + ApprovalAuthority.CanSeeMailCalConfigRequest (target person only).
+        ["GET /api/threads/{threadId}/mail-cal-config-requests"] = Audience.InlineGate,
+        ["POST /api/threads/{threadId}/mail-cal-config-requests/{requestId}/submit"] = Audience.InlineGate,
+        ["POST /api/threads/{threadId}/mail-cal-config-requests/{requestId}/cancel"] = Audience.InlineGate,
         ["GET /api/threads/{threadId}/artifacts/{id}"] = Audience.Member,
         ["POST /api/threads/{threadId}/attachments"] = Audience.Member,
         ["GET /api/threads/{threadId}/attachments/{attachmentId}"] = Audience.InlineGate,
