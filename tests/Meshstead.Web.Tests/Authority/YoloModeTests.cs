@@ -155,7 +155,7 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task yolo_never_covers_unkeyed_cards_like_job_manage_or_list_clear()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["list_clear", "job_manage"]);
         var org = await f.OrgOfAsync(fam.Jeff);
         await f.SeedListAsync(org, $"person:{fam.Jeff}", "Shopping", fam.Jeff, "milk");
         var thread = await StartPrivateThreadAsync(fam.Jeff);
@@ -261,7 +261,7 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task yolo_covers_shared_list_knowledge_write_plain_jobs_and_new_ssh_key_while_blocking_deletes_and_rotates()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["list_add", "knowledge_write", "job_manage"]);
         var org = await f.OrgOfAsync(fam.Jeff);
         await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "apples");
         var thread = await StartPrivateThreadAsync(fam.Jeff);
