@@ -164,13 +164,13 @@ builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
 builder.Services.AddScoped<ThreadActivityReader>();
-// Skills, read only through here (SkillReach decides what a conversation may use). No skill ships in the image yet.
+// Skills, read only through here (SkillReach decides what a conversation may use).
 builder.Services.AddScoped<SkillStore>();
 // A singleton, as TurnWriter is: it opens a scope of its own for each read and write.
 builder.Services.AddSingleton<Meshstead.Skills.SkillReviewer>();
 builder.Services.AddSingleton<Meshstead.Memories.MemoryLearner>();
 builder.Services.AddSingleton<Meshstead.Memories.MemoryReconciler>();
-builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
+builder.Services.TryAddSingleton<IBundledSkills, MeshsteadBundledSkills>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
 {

@@ -48,7 +48,16 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
         return f.Model.Calls[first][0].Text;
     }
 
-    private static string Block(IReadOnlyList<SkillIndexLine> lines) => PlatformPrompt.Skills(Tools, lines)!.Text;
+    private SkillIndexLine[] WithBundled(params SkillIndexLine[] extra)
+    {
+        var bundled = f.Host.Services.GetRequiredService<IBundledSkills>().All;
+        var seen = extra.Select(l => l.Name).ToHashSet(StringComparer.Ordinal);
+        return [.. extra
+            .Concat(bundled.Where(b => seen.Add(b.Name)).Select(b => new SkillIndexLine(b.Name, b.Description)))
+            .OrderBy(l => l.Name, StringComparer.Ordinal)];
+    }
+
+    private string Block(params SkillIndexLine[] lines) => PlatformPrompt.Skills(Tools, WithBundled(lines))!.Text;
 
     [Theory]
     [InlineData("patch")]
@@ -108,10 +117,10 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
         {
             head.ShouldNotContain(Name);
             head.ShouldNotContain(Description);
-            head.ShouldEndWith(Block([]), customMessage: "no skill is usable there");
+            head.ShouldEndWith(Block(), customMessage: "no conversation skill is usable there (only bundled)");
         }
-        // Control: the member's own private chat lists it.
-        own.ShouldEndWith(Block([new(Name, Description)]));
+        // Control: the member's own private chat lists it alongside bundled skills.
+        own.ShouldEndWith(Block(new SkillIndexLine(Name, Description)));
         own.ShouldContain($"{Name} — {Description}");
     }
 
@@ -154,7 +163,7 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
         var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
         var head = await TurnHeadAsync(w.MemberA, w.Shared, thread);
 
-        head.ShouldEndWith(Block([new("room-steps", "The room's steps")]), Case.Sensitive, "only the room's skill is usable here");
+        head.ShouldEndWith(Block(new SkillIndexLine("room-steps", "The room's steps")), Case.Sensitive, "only the room's skill and bundled skills are usable here");
     }
 
     [Fact]
@@ -172,7 +181,7 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
         f.Model.Calls.Count.ShouldBe(first + 2, "the save's step and the answer's");
         // Control: step 1's head was built before the save.
-        f.Model.Calls[first][0].Text.ShouldEndWith(Block([]), Case.Sensitive);
-        f.Model.Calls[first + 1][0].Text.ShouldEndWith(Block([new("dated-backup", "Make a dated tarball")]), Case.Sensitive);
+        f.Model.Calls[first][0].Text.ShouldEndWith(Block(), Case.Sensitive);
+        f.Model.Calls[first + 1][0].Text.ShouldEndWith(Block(new SkillIndexLine("dated-backup", "Make a dated tarball")), Case.Sensitive);
     }
 }

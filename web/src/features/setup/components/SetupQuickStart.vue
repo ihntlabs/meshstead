@@ -42,9 +42,29 @@ const PRESETS: QuickstartPreset[] = [
   { id: 'chatgpt', label: 'ChatGPT Sign-In', defaultModel: 'gpt-5.2', placeholder: '', isAccount: true },
 ]
 
+const DEFAULT_AGENT_NAME = 'Jules'
+const DEFAULT_AGENT_ID = 'jules'
+
+function slugifyAgentId(displayName: string): string {
+  let slug = displayName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  if (!slug) return DEFAULT_AGENT_ID
+  if (/^[0-9]/.test(slug)) slug = `a-${slug}`
+  slug = slug.slice(0, 32).replace(/-+$/, '')
+  return slug.length >= 2 && /^[a-z][a-z0-9-]{1,31}$/.test(slug) ? slug : DEFAULT_AGENT_ID
+}
+
 const uid = useId()
+const agentNameInputId = `${uid}-agent-name`
 const apiKeyInputId = `${uid}-apikey`
 const modelInputId = `${uid}-model`
+
+const agentDisplayName = ref(DEFAULT_AGENT_NAME)
+const effectiveAgentName = computed(() => agentDisplayName.value.trim() || DEFAULT_AGENT_NAME)
+const derivedAgentId = computed(() => slugifyAgentId(effectiveAgentName.value))
 
 const probingLocal = ref(false)
 const discoveredRuntimes = shallowRef<DiscoveredLocalRuntime[]>([])
@@ -153,6 +173,8 @@ async function useLocalRuntime(rt: DiscoveredLocalRuntime) {
       providerName: rt.suggestedSlug,
       baseUrl: rt.baseUrl,
       model: chosenModel,
+      agentId: derivedAgentId.value,
+      agentDisplayName: effectiveAgentName.value,
     })
     await openStarterChat(outcome.agentId)
   } catch (e) {
@@ -176,6 +198,8 @@ async function submitCloudPreset() {
       presetId: selectedPreset.value.id,
       apiKey: key,
       model: model.value.trim() || selectedPreset.value.defaultModel,
+      agentId: derivedAgentId.value,
+      agentDisplayName: effectiveAgentName.value,
     })
     apiKey.value = ''
     await openStarterChat(outcome.agentId)
@@ -227,6 +251,8 @@ async function checkChatGptSignIn() {
       const outcome = await runOnboardingQuickstart({
         presetId: 'chatgpt',
         providerName: 'chatgpt',
+        agentId: derivedAgentId.value,
+        agentDisplayName: effectiveAgentName.value,
       })
       await openStarterChat(outcome.agentId)
     } finally {
@@ -258,8 +284,38 @@ async function onSkip() {
       </h1>
       <p class="text-sm leading-relaxed text-muted-foreground">
         Pick a local runtime or paste one API key. Meshstead will verify it, wire up
-        <strong class="font-semibold text-foreground">Jules</strong>, and drop you straight into chat.
+        <strong class="font-semibold text-foreground">{{ effectiveAgentName }}</strong>, and drop you straight into chat.
       </p>
+    </div>
+
+    <!-- Custom starter agent name -->
+    <div class="rounded-2xl border border-border bg-muted/25 p-3.5">
+      <Field>
+        <div class="flex items-center justify-between gap-2">
+          <FieldLabel :for="agentNameInputId">Name your first agent</FieldLabel>
+          <Badge
+            variant="secondary"
+            data-quickstart-agent-slug
+            class="shrink-0 font-mono text-xs font-normal text-muted-foreground"
+          >
+            @{{ derivedAgentId }}
+          </Badge>
+        </div>
+        <Input
+          :id="agentNameInputId"
+          v-model="agentDisplayName"
+          data-quickstart-agent-name
+          type="text"
+          maxlength="100"
+          :placeholder="DEFAULT_AGENT_NAME"
+          autocomplete="off"
+          class="min-h-11"
+          :disabled="anyBusy"
+        />
+        <FieldDescription class="text-xs">
+          Your everyday assistant and workspace setup guide. You can rename or add more agents anytime.
+        </FieldDescription>
+      </Field>
     </div>
 
     <Alert v-if="error" variant="destructive" data-quickstart-error>
@@ -432,7 +488,7 @@ async function onSkip() {
             @click="beginChatGptSignIn"
           >
             <Spinner v-if="startingSignIn || busy" data-icon="inline-start" />
-            {{ busy ? 'Wiring Jules…' : startingSignIn ? 'Starting sign-in…' : 'Sign in with ChatGPT' }}
+            {{ busy ? `Wiring ${effectiveAgentName}…` : startingSignIn ? 'Starting sign-in…' : 'Sign in with ChatGPT' }}
           </Button>
         </template>
       </div>
@@ -484,7 +540,7 @@ async function onSkip() {
 
         <Button type="submit" size="lg" data-quickstart-submit class="min-h-11 w-full" :disabled="anyBusy">
           <Spinner v-if="busy" data-icon="inline-start" />
-          {{ busy ? 'Testing & connecting…' : 'Connect & start chatting with Jules' }}
+          {{ busy ? 'Testing & connecting…' : `Connect & start chatting with ${effectiveAgentName}` }}
         </Button>
       </form>
     </div>

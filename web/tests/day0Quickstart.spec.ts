@@ -84,6 +84,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       providerName: 'ollama',
       baseUrl: 'http://localhost:11434/v1',
       model: 'qwen2.5:14b',
+      agentId: 'jules',
+      agentDisplayName: 'Jules',
     })
     expect(wrapper.emitted('done')).toEqual([['room-jules-1']])
   })
@@ -138,6 +140,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       presetId: 'openai',
       apiKey: 'sk-live-test-key-123456',
       model: 'gpt-5.2',
+      agentId: 'jules',
+      agentDisplayName: 'Jules',
     })
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/rooms/room-jules-2'), { timeout: 15000 })
   }, 20000)
@@ -185,6 +189,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
     expect(JSON.parse(quickstartCall![1]!.body as string)).toEqual({
       presetId: 'chatgpt',
       providerName: 'chatgpt',
+      agentId: 'jules',
+      agentDisplayName: 'Jules',
     })
     expect(wrapper.emitted('done')).toEqual([['room-chatgpt']])
   })
@@ -207,6 +213,58 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
 
     expect(wrapper.get('[data-quickstart-error]').text()).toContain('Invalid API key.')
     expect(wrapper.emitted('done')).toBeUndefined()
+  })
+
+  it('lets the admin name their starter agent with live slug preview and passes agentDisplayName + agentId', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { fetchMock } = stubApi({
+      'POST /api/admin/providers/discover-local': { status: 200, body: { runtimes: [] } },
+      'POST /api/admin/onboarding/quickstart': {
+        status: 200,
+        body: { provider: 'anthropic', model: 'claude-sonnet-4-6', agentId: 'home-helper', createdAgent: true, modelCount: 5 },
+      },
+      'POST /api/agents/home-helper/private-room': {
+        status: 200,
+        body: { roomId: 'room-home-helper' },
+      },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [{ id: 'home-helper', displayName: 'Home Helper' }] },
+    })
+
+    const wrapper = mount(SetupQuickStart, { global: { plugins: [pinia] } })
+    await flush()
+
+    // Defaults to Jules / @jules
+    expect(wrapper.get('[data-quickstart-agent-slug]').text()).toBe('@jules')
+    expect(wrapper.get('[data-quickstart-submit]').text()).toContain('Jules')
+
+    // Edge cases: leading digit and unslugifiable characters
+    await wrapper.get('[data-quickstart-agent-name]').setValue('42 Assistant')
+    expect(wrapper.get('[data-quickstart-agent-slug]').text()).toBe('@a-42-assistant')
+    await wrapper.get('[data-quickstart-agent-name]').setValue('!!!')
+    expect(wrapper.get('[data-quickstart-agent-slug]').text()).toBe('@jules')
+
+    // Set final custom name
+    await wrapper.get('[data-quickstart-agent-name]').setValue('Home Helper')
+    expect(wrapper.get('[data-quickstart-agent-slug]').text()).toBe('@home-helper')
+    expect(wrapper.text()).toContain('wire up Home Helper')
+    expect(wrapper.get('[data-quickstart-submit]').text()).toContain('Home Helper')
+
+    await wrapper.get('[data-quickstart-apikey]').setValue('sk-ant-custom-agent-123456')
+    await wrapper.get('[data-quickstart-cloud-form]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const quickstartCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/admin/onboarding/quickstart'))
+    expect(JSON.parse(quickstartCall![1]!.body as string)).toEqual({
+      presetId: 'anthropic',
+      apiKey: 'sk-ant-custom-agent-123456',
+      model: 'claude-sonnet-4-6',
+      agentId: 'home-helper',
+      agentDisplayName: 'Home Helper',
+    })
+    expect(wrapper.emitted('done')).toEqual([['room-home-helper']])
   })
 })
 

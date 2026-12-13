@@ -148,12 +148,13 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public void the_host_reads_skills_through_a_scoped_store_with_no_bundled_skills_yet()
+    public void the_host_reads_skills_through_a_scoped_store_with_meshstead_bundled_skills()
     {
         using var first = f.Host.Services.CreateScope();
         var store = first.ServiceProvider.GetRequiredService<SkillStore>();
         first.ServiceProvider.GetRequiredService<SkillStore>().ShouldBeSameAs(store, "one store for the whole scope (one session)");
-        first.ServiceProvider.GetRequiredService<IBundledSkills>().ShouldBeOfType<NoBundledSkills>().All.ShouldBeEmpty();
+        var bundled = first.ServiceProvider.GetRequiredService<IBundledSkills>().ShouldBeOfType<MeshsteadBundledSkills>();
+        bundled.All.Select(b => b.Name).ShouldBe([MeshsteadBundledSkills.GuideName, MeshsteadBundledSkills.IntegrationsName]);
 
         using var second = f.Host.Services.CreateScope();
         second.ServiceProvider.GetRequiredService<SkillStore>().ShouldNotBeSameAs(store, "another scope, another store");

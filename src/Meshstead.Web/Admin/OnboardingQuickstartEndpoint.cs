@@ -9,6 +9,7 @@ using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Search;
 using Meshstead.Secrets;
+using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Tools.Admin;
 using Meshstead.Tools.Boards;
@@ -103,6 +104,8 @@ public static class OnboardingQuickstartEndpoint
         MemoryTools.Save,
         MemoryTools.Search,
         MemoryTools.Forget,
+        SkillTools.View,
+        SkillTools.Manage,
         "session_search",
         ListTools.Read,
         ListTools.Add,
@@ -173,13 +176,18 @@ public static class OnboardingQuickstartEndpoint
         if (cmd is null)
             return (Refusals.BadRequest("Quickstart configuration is required."), null);
 
-        var agentId = TrimOrNull(cmd.AgentId)?.ToLowerInvariant() ?? DefaultAgentId;
-        if (!AgentId.IsValid(agentId))
-            return (Refusals.BadRequest("An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes."), null);
-
         var agentDisplayName = TrimOrNull(cmd.AgentDisplayName) ?? DefaultAgentDisplayName;
         if (AgentValidation.DisplayNameInvalid(agentDisplayName))
             return (Refusals.BadRequest("A display name is required (up to 100 characters)."), null);
+
+        var rawAgentId = TrimOrNull(cmd.AgentId);
+        var agentId = rawAgentId is not null
+            ? rawAgentId.ToLowerInvariant()
+            : TrimOrNull(cmd.AgentDisplayName) is { } suppliedDisplayName
+                ? SlugifyAgentId(suppliedDisplayName)
+                : DefaultAgentId;
+        if (!AgentId.IsValid(agentId))
+            return (Refusals.BadRequest("An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes."), null);
 
         var presetId = TrimOrNull(cmd.PresetId)?.ToLowerInvariant();
         var rawKind = TrimOrNull(cmd.Kind)?.ToLowerInvariant();
@@ -434,6 +442,47 @@ public static class OnboardingQuickstartEndpoint
     {
         var available = catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         return AgentRules.StoredTools(StarterToolset.Where(available.Contains));
+    }
+
+    /// <summary>
+    /// Derives a valid lowercase <see cref="AgentId"/> slug from a human display name
+    /// (e.g. <c>"Home Helper"</c> → <c>"home-helper"</c>), falling back to <see cref="DefaultAgentId"/>
+    /// when the name cannot produce a valid 2–32 character slug.
+    /// </summary>
+    public static string SlugifyAgentId(string displayName)
+    {
+        if (string.IsNullOrWhiteSpace(displayName))
+            return DefaultAgentId;
+
+        var lowered = displayName.Trim().ToLowerInvariant();
+        var sb = new System.Text.StringBuilder(lowered.Length);
+        var pendingDash = false;
+        foreach (var ch in lowered)
+        {
+            if (ch is (>= 'a' and <= 'z') or (>= '0' and <= '9'))
+            {
+                if (pendingDash && sb.Length > 0)
+                    sb.Append('-');
+                sb.Append(ch);
+                pendingDash = false;
+            }
+            else if (sb.Length > 0)
+            {
+                pendingDash = true;
+            }
+        }
+
+        var slug = sb.ToString().Trim('-');
+        if (slug.Length == 0)
+            return DefaultAgentId;
+
+        if (slug[0] is >= '0' and <= '9')
+            slug = "a-" + slug;
+
+        if (slug.Length > 32)
+            slug = slug[..32].TrimEnd('-');
+
+        return slug.Length >= 2 && AgentId.IsValid(slug) ? slug : DefaultAgentId;
     }
 
     private static string? TrimOrNull(string? value) =>
