@@ -72,6 +72,7 @@ public sealed class NodeConnectionRegistry
         public volatile string? CurrentApprovalId;
         internal readonly Lock BinaryLock = new();
         internal MemoryStream? BinaryBuffer;
+        internal string? BinaryConnectionId;
         internal int NextChunkIndex;
         internal int ExpectedChunks;
         internal string? BinaryMediaType;
@@ -496,6 +497,22 @@ public sealed class NodeConnectionRegistry
 
         lock (pending.BinaryLock)
         {
+            // If the node disconnected mid-upload and reconnected within the 15s grace window on a new connection,
+            // SignalRNodeClient restarts chunk streaming from ChunkIndex == 0. Reset state cleanly for the new connection,
+            // while still rejecting duplicate ChunkIndex == 0 frames on the same connectionId.
+            if (chunk.ChunkIndex == 0
+                && pending.BinaryConnectionId is not null
+                && !string.Equals(pending.BinaryConnectionId, connectionId, StringComparison.Ordinal))
+            {
+                pending.BinaryBuffer?.Dispose();
+                pending.BinaryBuffer = null;
+                pending.BinaryConnectionId = null;
+                pending.NextChunkIndex = 0;
+                pending.ExpectedChunks = 0;
+                pending.BinaryMediaType = null;
+                pending.BinaryFailure = null;
+            }
+
             if (pending.BinaryFailure is not null)
                 return;
 
@@ -508,6 +525,13 @@ public sealed class NodeConnectionRegistry
             if (!string.Equals(chunk.MediaType, "image/png", StringComparison.OrdinalIgnoreCase))
             {
                 FailBinaryLocked(pending, "Only image/png binary chunks are accepted.");
+                return;
+            }
+
+            if (chunk.ChunkIndex > 0
+                && !string.Equals(pending.BinaryConnectionId, connectionId, StringComparison.Ordinal))
+            {
+                FailBinaryLocked(pending, "Screenshot chunk arrived on a new connection without restarting from chunk 0.");
                 return;
             }
 
@@ -528,6 +552,7 @@ public sealed class NodeConnectionRegistry
                     FailBinaryLocked(pending, "Screenshot chunk count exceeds allowed maximum.");
                     return;
                 }
+                pending.BinaryConnectionId = connectionId;
                 pending.ExpectedChunks = chunk.TotalChunks;
                 pending.BinaryMediaType = "image/png";
                 pending.BinaryBuffer = new MemoryStream();

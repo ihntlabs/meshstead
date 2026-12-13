@@ -65,6 +65,7 @@ public sealed class NodePhase3Tests : IDisposable
         unit.ShouldContain("ExecStart=\"/opt/my \\\"app\\\" %%h/bin/meshstead-node\" run");
         unit.ShouldContain("Environment=\"MESHSTEAD_NODE_HOME=/var/lib/100%%safe/node\"");
         unit.ShouldContain("NoNewPrivileges=true");
+        unit.ShouldNotContain("PrivateTmp=true");
         unit.ShouldContain("Restart=on-failure");
     }
 
@@ -254,6 +255,56 @@ public sealed class NodePhase3Tests : IDisposable
         // Headless Linux without D-Bus session falls back to None (0600 file).
         NodeKeychain.DetectBackend(false, false, true, false, cmd => cmd == "secret-tool" ? "/usr/bin/secret-tool" : null)
             .Kind.ShouldBe(NodeKeychainKind.None);
+    }
+
+    [Fact]
+    public void keychain_resolves_xdg_runtime_bus_when_dbus_env_is_unset_for_systemd_user()
+    {
+        var explicitAddr = NodeKeychain.ResolveDbusSessionAddress(
+            "unix:path=/run/user/1000/custom-bus",
+            "/run/user/1000",
+            _ => false);
+        explicitAddr.ShouldBe("unix:path=/run/user/1000/custom-bus");
+
+        var systemdBus = NodeKeychain.ResolveDbusSessionAddress(
+            dbusEnv: null,
+            xdgRuntimeDir: "/run/user/1000",
+            pathExists: p => p == Path.Combine("/run/user/1000", "bus"));
+        systemdBus.ShouldBe($"unix:path={Path.Combine("/run/user/1000", "bus")}");
+
+        NodeKeychain.DetectBackend(false, false, true, hasDbusSession: systemdBus is not null, cmd => cmd == "secret-tool" ? "/usr/bin/secret-tool" : null)
+            .Kind.ShouldBe(NodeKeychainKind.LinuxSecretTool);
+
+        var headless = NodeKeychain.ResolveDbusSessionAddress(
+            dbusEnv: null,
+            xdgRuntimeDir: "/run/user/1000",
+            pathExists: _ => false);
+        headless.ShouldBeNull();
+    }
+
+    [Fact]
+    public void strip_hard_blocked_removes_node_env_while_preserving_display_and_dbus()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DISPLAY"] = ":0",
+            ["WAYLAND_DISPLAY"] = "wayland-0",
+            ["XDG_RUNTIME_DIR"] = "/run/user/1000",
+            ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/1000/bus",
+            ["MESHSTEAD_NODE_TOKEN"] = "msn_secret_1234567890",
+            ["MESHSTEAD_NODE_HOME"] = "/home/alex/.config/meshstead-node",
+            ["MESHSTEAD_NODE_DISABLE_KEYCHAIN"] = "1",
+        };
+
+        NodeEnvironmentFilter.StripHardBlocked(env);
+
+        env.ShouldContainKey("DISPLAY");
+        env.ShouldContainKey("WAYLAND_DISPLAY");
+        env.ShouldContainKey("XDG_RUNTIME_DIR");
+        env.ShouldContainKey("DBUS_SESSION_BUS_ADDRESS");
+        env.ShouldNotContainKey("MESHSTEAD_NODE_TOKEN");
+        env.ShouldNotContainKey("MESHSTEAD_NODE_HOME");
+        env.ShouldNotContainKey("MESHSTEAD_NODE_DISABLE_KEYCHAIN");
     }
 
     [Fact]

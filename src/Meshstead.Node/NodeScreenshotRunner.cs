@@ -293,6 +293,7 @@ public sealed class NodeScreenshotRunner(
             };
             foreach (var arg in invocation.Arguments)
                 psi.ArgumentList.Add(arg);
+            NodeEnvironmentFilter.StripHardBlocked(psi.Environment);
 
             using var process = new Process { StartInfo = psi };
             if (!process.Start())

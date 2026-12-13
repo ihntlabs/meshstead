@@ -73,13 +73,19 @@ public sealed partial class NodeKeychain : INodeKeychain
 
     private readonly NodeKeychainKind _kind;
     private readonly string? _binaryPath;
+    private readonly string? _dbusSessionAddress;
     private readonly KeychainCommandRunner _runner;
 
-    internal NodeKeychain(NodeKeychainKind kind, string? binaryPath, KeychainCommandRunner? runner = null)
+    internal NodeKeychain(
+        NodeKeychainKind kind,
+        string? binaryPath,
+        KeychainCommandRunner? runner = null,
+        string? dbusSessionAddress = null)
     {
         _kind = kind;
         _binaryPath = binaryPath;
-        _runner = runner ?? RunProcess;
+        _dbusSessionAddress = dbusSessionAddress;
+        _runner = runner ?? ((file, args, stdin) => RunProcess(file, args, stdin, _dbusSessionAddress));
     }
 
     public NodeKeychainKind Kind => _kind;
@@ -103,16 +109,39 @@ public sealed partial class NodeKeychain : INodeKeychain
             return NullNodeKeychain.Instance;
         }
 
+        var dbusAddress = ResolveDbusSessionAddress(
+            Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"),
+            Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"),
+            Path.Exists);
+
         var (kind, bin) = DetectBackend(
             isMac: OperatingSystem.IsMacOS(),
             isWindows: OperatingSystem.IsWindows(),
             isLinux: OperatingSystem.IsLinux(),
-            hasDbusSession: !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")),
+            hasDbusSession: dbusAddress is not null,
             commandExists: FindExecutable);
 
         return kind == NodeKeychainKind.None
             ? NullNodeKeychain.Instance
-            : new NodeKeychain(kind, bin);
+            : new NodeKeychain(kind, bin, dbusSessionAddress: dbusAddress);
+    }
+
+    internal static string? ResolveDbusSessionAddress(
+        string? dbusEnv,
+        string? xdgRuntimeDir,
+        Func<string, bool> pathExists)
+    {
+        if (!string.IsNullOrWhiteSpace(dbusEnv))
+            return dbusEnv.Trim();
+
+        if (!string.IsNullOrWhiteSpace(xdgRuntimeDir))
+        {
+            var busPath = Path.Combine(xdgRuntimeDir.Trim(), "bus");
+            if (pathExists(busPath))
+                return $"unix:path={busPath}";
+        }
+
+        return null;
     }
 
     internal static (NodeKeychainKind Kind, string? BinaryPath) DetectBackend(
@@ -338,7 +367,11 @@ public sealed partial class NodeKeychain : INodeKeychain
         return true;
     }
 
-    private static KeychainCommandResult RunProcess(string fileName, IReadOnlyList<string> arguments, string? stdin)
+    private static KeychainCommandResult RunProcess(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        string? stdin,
+        string? dbusSessionAddress)
     {
         var psi = new ProcessStartInfo
         {
@@ -351,6 +384,14 @@ public sealed partial class NodeKeychain : INodeKeychain
         };
         foreach (var arg in arguments)
             psi.ArgumentList.Add(arg);
+        Meshstead.NodeProtocol.NodeEnvironmentFilter.StripHardBlocked(psi.Environment);
+
+        // Under systemd --user, DBUS_SESSION_BUS_ADDRESS may be unset even when $XDG_RUNTIME_DIR/bus exists.
+        if (!string.IsNullOrWhiteSpace(dbusSessionAddress)
+            && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")))
+        {
+            psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = dbusSessionAddress;
+        }
 
         try
         {

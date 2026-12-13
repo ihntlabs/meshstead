@@ -121,7 +121,6 @@ public sealed class NodeServiceManager
             sb.AppendLine($"Environment={EscapeSystemdArg($"MESHSTEAD_NODE_HOME={customConfigDir}")}");
         }
         sb.AppendLine("NoNewPrivileges=true");
-        sb.AppendLine("PrivateTmp=true");
         sb.AppendLine();
         sb.AppendLine("[Install]");
         sb.AppendLine("WantedBy=default.target");

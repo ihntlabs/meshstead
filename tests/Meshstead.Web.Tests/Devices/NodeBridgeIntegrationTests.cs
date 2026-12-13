@@ -1006,6 +1006,62 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         try { await allowRunTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
     }
 
+    [Fact]
+    public async Task screenshot_chunk_upload_resets_cleanly_on_reconnect_and_rejects_duplicate_chunk_zero_on_same_connection()
+    {
+        var clock = new ManualRegistryClock(DateTimeOffset.UtcNow);
+        var registry = new NodeConnectionRegistry(clock, TimeSpan.FromSeconds(15));
+        var orgId = Guid.NewGuid();
+        var personId = Guid.NewGuid();
+        var device = new UserDevice
+        {
+            Id = Guid.NewGuid(),
+            OrgId = orgId,
+            PersonId = personId,
+            Name = "Laptop",
+            TokenPrefix = "msn_test",
+            TokenHash = "hash",
+            CreatedAt = clock.GetUtcNow(),
+        };
+
+        var fullPng = BuildMultiChunkValidPng(300 * 1024);
+        var chunk0 = fullPng[..NodeLimits.MaxBinaryChunkRawBytes];
+        var chunk1 = fullPng[NodeLimits.MaxBinaryChunkRawBytes..];
+
+        // 1. Connect on conn-1, upload chunk 0, then disconnect mid-transfer and reconnect on conn-2 within 15s grace.
+        registry.RegisterConnection(new StubHubContext("conn-1"), device);
+        var pending = registry.RegisterPendingCall(
+            device.Id, orgId, personId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            device.Name, NodeToolNames.Screenshot, "shot-reconn", null);
+
+        registry.RecordCallChunk("conn-1", new NodeToolChunk("shot-reconn", 0, 2, Convert.ToBase64String(chunk0), "image/png"));
+        registry.OnDisconnected("conn-1");
+        clock.Advance(TimeSpan.FromSeconds(3));
+
+        registry.RegisterConnection(new StubHubContext("conn-2"), device);
+        // Client restarts chunked transfer from chunk 0 on conn-2.
+        registry.RecordCallChunk("conn-2", new NodeToolChunk("shot-reconn", 0, 2, Convert.ToBase64String(chunk0), "image/png"));
+        registry.RecordCallChunk("conn-2", new NodeToolChunk("shot-reconn", 1, 2, Convert.ToBase64String(chunk1), "image/png"));
+        registry.CompleteCall("conn-2", new NodeToolResponse("shot-reconn", Ok: true, Content: "ok", HasBinary: true, BinaryMediaType: "image/png", BinaryLength: fullPng.Length));
+
+        var res = await pending.Tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        res.Ok.ShouldBeTrue();
+        res.BinaryData.ShouldBe(fullPng);
+
+        // 2. Duplicate ChunkIndex == 0 on the SAME connection MUST still be rejected.
+        var dupPending = registry.RegisterPendingCall(
+            device.Id, orgId, personId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            device.Name, NodeToolNames.Screenshot, "shot-dup", null);
+        registry.RecordCallChunk("conn-2", new NodeToolChunk("shot-dup", 0, 2, Convert.ToBase64String(chunk0), "image/png"));
+        registry.RecordCallChunk("conn-2", new NodeToolChunk("shot-dup", 0, 2, Convert.ToBase64String(chunk0), "image/png"));
+        registry.RecordCallChunk("conn-2", new NodeToolChunk("shot-dup", 1, 2, Convert.ToBase64String(chunk1), "image/png"));
+        registry.CompleteCall("conn-2", new NodeToolResponse("shot-dup", Ok: true, Content: "ok", HasBinary: true, BinaryMediaType: "image/png", BinaryLength: fullPng.Length));
+
+        var dupRes = await dupPending.Tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        dupRes.Ok.ShouldBeFalse();
+        dupRes.ErrorCode.ShouldBe("InvalidBinary");
+    }
+
     private static byte[] BuildMultiChunkValidPng(int totalBytes)
     {
         byte[] header =
