@@ -83,6 +83,10 @@ public sealed class TurnRecord
     public ReasoningEffort? ReasoningEffort { get; set; }
     /// <summary>True once a pre-completion verification nudge step has been injected for this turn (at most once per turn).</summary>
     public bool VerificationNudged { get; set; }
+    /// <summary>Structured checklist tasks updated during this turn (<see cref="TurnChecklistUpdated"/>).</summary>
+    public List<ChecklistItem> Checklist { get; set; } = [];
+    /// <summary>True once this turn has explicitly updated or cleared its structured checklist.</summary>
+    public bool ChecklistTouched { get; set; }
 }
 
 /// <summary>A mid-turn steering note sent by a person (<see cref="TurnSteered"/>).</summary>
@@ -240,6 +244,11 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnSteered st:
                 snapshot.SteeringNotes.Add(new SteeringNote(st.By, st.Text, st.At));
                 snapshot.LastActivityAt = st.At;
+                break;
+            case TurnChecklistUpdated cl:
+                snapshot.Checklist = [.. cl.Tasks];
+                snapshot.ChecklistTouched = true;
+                snapshot.LastActivityAt = cl.At;
                 break;
         }
 

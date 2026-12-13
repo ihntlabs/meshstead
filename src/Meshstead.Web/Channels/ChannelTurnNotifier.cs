@@ -139,6 +139,9 @@ public sealed class ChannelTurnNotifier(
     public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) =>
         inner.PromptCacheChanged(ctx, state);
 
+    public Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks) =>
+        inner.ChecklistUpdated(ctx, tasks);
+
     private async Task<List<DraftTarget>> ResolveActiveTargetsAsync(TurnContext ctx)
     {
         var cutoff = clock.GetUtcNow() - ChannelAccount.ActiveConversationWindow;

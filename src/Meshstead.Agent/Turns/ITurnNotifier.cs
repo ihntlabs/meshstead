@@ -51,6 +51,8 @@ public interface ITurnNotifier
     Task StandingApprovalTakenBack(Guid owner, Guid ruleId);
     /// <summary>Prompt-cache warm state changed (or cleared on compaction) for a thread.</summary>
     Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state);
+    /// <summary>The turn's structured checklist was updated (or cleared when <paramref name="tasks"/> is empty).</summary>
+    Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks);
 }
 
 public sealed class NullTurnNotifier : ITurnNotifier
@@ -68,6 +70,7 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
     public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
     public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) => Task.CompletedTask;
+    public Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks) => Task.CompletedTask;
 }
 
 /// <summary>How the turn handlers send live updates: best-effort, and in the same words everywhere.</summary>

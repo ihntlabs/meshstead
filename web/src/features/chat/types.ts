@@ -205,9 +205,12 @@ export type TurnStartedEvent = { turnId: string; threadId: string; agent: string
  * A turn that is running now, as the server reads it back (what a reload or a reconnect asks for): `agent` is the agent's id, not its
  * name; `tool` is the latest open call that is not waiting for approval, by name only, and null for a parked turn.
  */
+export type ChecklistItemStatus = 'pending' | 'in_progress' | 'done'
+export type ChecklistItem = { id: string; title: string; status: ChecklistItemStatus }
+export type TurnChecklistUpdatedEvent = { threadId: string; turnId: string; agent: string; tasks: ChecklistItem[] }
 export type SteeringNote = { by: string; byName: string; text: string; at: string }
 export type TurnSteeredEvent = { threadId: string; turnId: string; by: string; byName: string; text: string; at: string }
-export type RunningTurn = { turnId: string; agent: string; listening: boolean; startedAt: string; step: number; tool: string | null; steering?: SteeringNote[] }
+export type RunningTurn = { turnId: string; agent: string; listening: boolean; startedAt: string; step: number; tool: string | null; steering?: SteeringNote[]; checklist?: ChecklistItem[] | null }
 export type TurnDeltaEvent = { turnId: string; text: string }
 export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
