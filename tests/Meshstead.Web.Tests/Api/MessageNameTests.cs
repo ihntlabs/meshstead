@@ -58,6 +58,8 @@ public class MessageNameTests
     [InlineData(typeof(UserDeviceRevoked), "meshstead.devices.revoked.v1")]
     [InlineData(typeof(AdminConfigRequestCreated), "meshstead.admin.config-request-created.v1")]
     [InlineData(typeof(AdminConfigRequestUpdated), "meshstead.admin.config-request-updated.v1")]
+    [InlineData(typeof(MailCalConfigRequestCreated), "meshstead.mailcal.config-request-created.v1")]
+    [InlineData(typeof(MailCalConfigRequestUpdated), "meshstead.mailcal.config-request-updated.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

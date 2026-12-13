@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Meshstead.Config;
+using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Tools;
@@ -252,4 +253,32 @@ public static class ApprovalAuthority
     /// <summary>Role-based submit/cancel authority ignoring current status, so action endpoints distinguish 403 from 409.</summary>
     public static (bool Submit, bool Cancel) ForConfigRequestRole(PersonId viewer, AdminConfigRequest request, RoomId threadRoom, OrgSnapshot org) =>
         CanSeeConfigRequest(viewer, request, threadRoom, org) ? (true, true) : (false, false);
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may see an inline personal mail/calendar configuration card:
+    /// strictly private 1:1 room with only <paramref name="viewer"/>, <paramref name="viewer"/> is an active member
+    /// of the org, and <paramref name="viewer"/> is the sole target person and sole audience member.
+    /// </summary>
+    public static bool CanSeeMailCalConfigRequest(PersonId viewer, MailCalConfigRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.OrgId != org.Id.Value || request.RoomId != threadRoom.Value) return false;
+        if (viewer.Value != request.TargetPersonId) return false;
+        if (!org.People.ContainsKey(viewer)) return false;
+        if (!org.RoomMembers.TryGetValue(threadRoom, out var members) || members.Count != 1 || !members.Contains(viewer)) return false;
+        return request.Audience.Count == 1 && request.Audience[0] == viewer.Value;
+    }
+
+    /// <summary>
+    /// What <paramref name="viewer"/> may do with an inline personal mail/calendar configuration card: only the target
+    /// person in their private 1:1 room may submit or cancel. Resolved requests always return <c>(false, false)</c>.
+    /// </summary>
+    public static (bool Submit, bool Cancel) ForMailCalConfigRequest(PersonId viewer, MailCalConfigRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.Status != MailCalConfigRequestStatus.Pending) return (false, false);
+        return ForMailCalConfigRequestRole(viewer, request, threadRoom, org);
+    }
+
+    /// <summary>Role-based submit/cancel authority ignoring current status, so action endpoints distinguish 403 from 409.</summary>
+    public static (bool Submit, bool Cancel) ForMailCalConfigRequestRole(PersonId viewer, MailCalConfigRequest request, RoomId threadRoom, OrgSnapshot org) =>
+        CanSeeMailCalConfigRequest(viewer, request, threadRoom, org) ? (true, true) : (false, false);
 }

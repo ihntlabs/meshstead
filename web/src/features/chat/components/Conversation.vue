@@ -27,6 +27,7 @@ import Composer from './Composer.vue'
 import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
+import MailCalConfigRequestCard from './MailCalConfigRequestCard.vue'
 import McpElicitationCard from './McpElicitationCard.vue'
 import MessageView from './MessageView.vue'
 import NodeApprovalBanner from './NodeApprovalBanner.vue'
@@ -42,7 +43,7 @@ import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
 import YoloCoveragePopover from './YoloCoveragePopover.vue'
 
-import type { AdminConfigSubmitPayload, Approval, ChatMessage, Checkpoint, ComposerAttachment, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
+import type { AdminConfigSubmitPayload, Approval, ChatMessage, Checkpoint, ComposerAttachment, MailCalConfigSubmitPayload, PreviewTarget, ReasoningEffort, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[], reasoningEffort?: ReasoningEffort]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const route = useRoute()
@@ -240,6 +241,7 @@ const liveRows = computed(() => groupTimeline(chat.liveTimeline))
 
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 const onAdminConfigSubmit = (id: string, payload: AdminConfigSubmitPayload) => chat.submitAdminConfigRequest(id, payload)
+const onMailCalConfigSubmit = (id: string, payload: MailCalConfigSubmitPayload) => chat.submitMailCalConfigRequest(id, payload)
 
 const sharingMessageIds = ref<string[] | null>(null)
 const canShareFromPrivate = computed(
@@ -691,6 +693,15 @@ watch(
                 :error="chat.adminConfigError(row.item.adminConfigRequest.id)"
                 @submit="onAdminConfigSubmit(row.item.adminConfigRequest.id, $event)"
                 @cancel="chat.cancelAdminConfigRequest(row.item.adminConfigRequest.id)"
+              />
+              <MailCalConfigRequestCard
+                v-else-if="row.item.kind === 'mailCalConfig'"
+                :config-request="row.item.mailCalConfigRequest"
+                :agent-name="chat.agentName(row.item.mailCalConfigRequest.agent)"
+                :busy="chat.isMailCalConfigPending(row.item.mailCalConfigRequest.id)"
+                :error="chat.mailCalConfigError(row.item.mailCalConfigRequest.id)"
+                @submit="onMailCalConfigSubmit(row.item.mailCalConfigRequest.id, $event)"
+                @cancel="chat.cancelMailCalConfigRequest(row.item.mailCalConfigRequest.id)"
               />
               <McpElicitationCard
                 v-else-if="row.item.kind === 'mcpElicitation'"

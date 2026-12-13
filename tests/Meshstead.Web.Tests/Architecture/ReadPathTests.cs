@@ -80,6 +80,8 @@ public class ReadPathTests
             "Inline vault requests are read only through VaultRequestStore, which binds each request to its org, room, thread, and target person."),
         new(typeof(Meshstead.Config.AdminConfigRequest), typeof(Meshstead.Tools.Admin.AdminConfigRequestStore), StoreReads.AnyRead,
             "Inline admin config requests are read only through AdminConfigRequestStore, which binds each request to its org, private room, thread, and target admin."),
+        new(typeof(Meshstead.MailCalendar.MailCalConfigRequest), typeof(Meshstead.MailCalendar.MailCalConfigRequestStore), StoreReads.AnyRead,
+            "Inline personal mail/calendar config requests are read only through MailCalConfigRequestStore, which binds each request to its org, private room, thread, and target person."),
         new(typeof(Meshstead.Knowledge.KnowledgeCollection), typeof(Meshstead.Knowledge.KnowledgeStore), StoreReads.AnyRead,
             "Knowledge collections are read only through KnowledgeStore, which enforces Org, Group, and Personal visibility."),
         new(typeof(Meshstead.Knowledge.KnowledgeDocument), typeof(Meshstead.Knowledge.KnowledgeStore), StoreReads.AnyRead,

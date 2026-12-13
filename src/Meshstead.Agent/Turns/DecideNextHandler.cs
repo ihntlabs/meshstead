@@ -241,11 +241,17 @@ public static class DecideNextHandler
         var autoKnowledgeTools = agent.KnowledgeCollectionIds.Count > 0
             ? new[] { Meshstead.Knowledge.KnowledgeTools.Search, Meshstead.Knowledge.KnowledgeTools.List, Meshstead.Knowledge.KnowledgeTools.Read }
             : Array.Empty<string>();
-        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. autoKnowledgeTools, .. gated ? new[] { JobTools.Check } : []]),
+        var isPrivateInteractiveSpeakerTurn = JobTools.InPrivateChatBySpeaker(ctx);
+        var hasMailOrCalTicked = ticked.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar);
+        var autoMailCalConfigTools = isPrivateInteractiveSpeakerTurn && hasMailOrCalTicked
+            ? new[] { MailCalConfigTools.RequestConfig }
+            : Array.Empty<string>();
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. autoKnowledgeTools, .. autoMailCalConfigTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name)
                 && (loaded.SearchReady || t.Name != SearchSetting.ToolName)
-                && (loaded.ImageGenReady || t.Name != ImageGenSetting.ToolName))
+                && (loaded.ImageGenReady || t.Name != ImageGenSetting.ToolName)
+                && (isPrivateInteractiveSpeakerTurn || t.Name != MailCalConfigTools.RequestConfig))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
             .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
             .ToList();
@@ -254,7 +260,9 @@ public static class DecideNextHandler
         {
             mailCal = await mailCalProbe.ForTurnAsync(ctx, ct);
             baseTools = baseTools
-                .Where(t => t.Name == "mail_list_accounts"
+                .Where(t => t.Name == MailCalConfigTools.RequestConfig
+                    ? isPrivateInteractiveSpeakerTurn
+                    : t.Name == "mail_list_accounts"
                     ? mailCal.HasMail || mailCal.HasCalendar
                     : t.Name == "mail_draft" ? mailCal.CanDraftMail
                     : t.Name == "mail_send" ? mailCal.CanSendMail

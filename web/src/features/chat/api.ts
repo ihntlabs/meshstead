@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -208,6 +208,19 @@ export const submitAdminConfigRequest = (id: string, body: AdminConfigSubmitPayl
   api<void>(`/api/admin/config-requests/${encodeURIComponent(id)}/submit`, { method: 'POST', body })
 export const cancelAdminConfigRequest = (id: string) =>
   api<void>(`/api/admin/config-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+
+export const listMailCalConfigRequests = (threadId: string) =>
+  api<MailCalConfigRequest[]>(`/api/threads/${encodeURIComponent(threadId)}/mail-cal-config-requests`)
+export const submitMailCalConfigRequest = (threadId: string, requestId: string, body: MailCalConfigSubmitPayload) =>
+  api<void>(
+    `/api/threads/${encodeURIComponent(threadId)}/mail-cal-config-requests/${encodeURIComponent(requestId)}/submit`,
+    { method: 'POST', body },
+  )
+export const cancelMailCalConfigRequest = (threadId: string, requestId: string) =>
+  api<void>(
+    `/api/threads/${encodeURIComponent(threadId)}/mail-cal-config-requests/${encodeURIComponent(requestId)}/cancel`,
+    { method: 'POST' },
+  )
 
 export const listMcpElicitations = (threadId: string) =>
   api<McpElicitation[]>(`/api/threads/${encodeURIComponent(threadId)}/mcp-elicitations`)

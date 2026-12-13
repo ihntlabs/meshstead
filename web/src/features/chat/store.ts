@@ -26,6 +26,8 @@ import type {
   Checkpoint,
   CheckpointsChangedEvent,
   ComposerAttachment,
+  MailCalConfigRequest,
+  MailCalConfigSubmitPayload,
   McpElicitation,
   McpElicitationRespondPayload,
   MessageAlertEvent,
@@ -125,6 +127,9 @@ export const useChat = defineStore('chat', () => {
   const adminConfigRequests = shallowRef<AdminConfigRequest[]>([])
   const pendingAdminConfigRequests = ref(new Set<string>())
   const adminConfigErrors = ref<Record<string, string>>({})
+  const mailCalConfigRequests = shallowRef<MailCalConfigRequest[]>([])
+  const pendingMailCalConfigRequests = ref(new Set<string>())
+  const mailCalConfigErrors = ref<Record<string, string>>({})
   const mcpElicitations = shallowRef<McpElicitation[]>([])
   const pendingMcpElicitations = ref(new Set<string>())
   const mcpElicitationErrors = ref<Record<string, string>>({})
@@ -218,6 +223,12 @@ export const useChat = defineStore('chat', () => {
       const created = Date.parse(cr.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'adminConfig', key: `admin-config:${cr.id}`, adminConfigRequest: cr })
+    }
+
+    for (const mc of [...mailCalConfigRequests.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+      const created = Date.parse(mc.createdAt)
+      const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
+      items.splice(at >= 0 ? at : items.length, 0, { kind: 'mailCalConfig', key: `mail-cal-config:${mc.id}`, mailCalConfigRequest: mc })
     }
 
     for (const el of [...mcpElicitations.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
@@ -574,10 +585,24 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  function onMailCalConfigRequest(mc: MailCalConfigRequest) {
+    if (mc.threadId !== currentThreadId.value) return
+    const idx = mailCalConfigRequests.value.findIndex((x) => x.id === mc.id)
+    if (idx >= 0) {
+      const next = [...mailCalConfigRequests.value]
+      next[idx] = mc
+      mailCalConfigRequests.value = next
+    } else {
+      mailCalConfigRequests.value = [...mailCalConfigRequests.value, mc]
+    }
+  }
+
   const isVaultPending = (id: string) => pendingVaultRequests.value.has(id)
   const vaultError = (id: string) => vaultErrors.value[id] ?? null
   const isAdminConfigPending = (id: string) => pendingAdminConfigRequests.value.has(id)
   const adminConfigError = (id: string) => adminConfigErrors.value[id] ?? null
+  const isMailCalConfigPending = (id: string) => pendingMailCalConfigRequests.value.has(id)
+  const mailCalConfigError = (id: string) => mailCalConfigErrors.value[id] ?? null
   const isMcpElicitationPending = (id: string) => pendingMcpElicitations.value.has(id)
   const isNodeCallCancelling = (callKey: string) => cancellingNodeCalls.value.has(callKey)
 
@@ -827,6 +852,45 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  async function submitMailCalConfigRequest(id: string, payload: MailCalConfigSubmitPayload) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    pendingMailCalConfigRequests.value.add(id)
+    const { [id]: _, ...restErrors } = mailCalConfigErrors.value
+    mailCalConfigErrors.value = restErrors
+    try {
+      await chatApi.submitMailCalConfigRequest(threadId, id, payload)
+      const fresh = await chatApi.listMailCalConfigRequests(threadId).catch(() => null)
+      if (Array.isArray(fresh) && currentThreadId.value === threadId) mailCalConfigRequests.value = fresh
+      void queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Mail/calendar connection failed.'
+      mailCalConfigErrors.value = { ...mailCalConfigErrors.value, [id]: message }
+      toast.error(message)
+    } finally {
+      pendingMailCalConfigRequests.value.delete(id)
+    }
+  }
+
+  async function cancelMailCalConfigRequest(id: string) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    pendingMailCalConfigRequests.value.add(id)
+    const { [id]: _, ...restErrors } = mailCalConfigErrors.value
+    mailCalConfigErrors.value = restErrors
+    try {
+      await chatApi.cancelMailCalConfigRequest(threadId, id)
+      const fresh = await chatApi.listMailCalConfigRequests(threadId).catch(() => null)
+      if (Array.isArray(fresh) && currentThreadId.value === threadId) mailCalConfigRequests.value = fresh
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Mail/calendar request could not be cancelled.'
+      mailCalConfigErrors.value = { ...mailCalConfigErrors.value, [id]: message }
+      toast.error(message)
+    } finally {
+      pendingMailCalConfigRequests.value.delete(id)
+    }
+  }
+
   async function respondMcpElicitation(id: string, payload: McpElicitationRespondPayload) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -973,6 +1037,8 @@ export const useChat = defineStore('chat', () => {
         vaultRequestUpdated: onVaultRequest as (p: never) => void,
         adminConfigRequested: onAdminConfigRequest as (p: never) => void,
         adminConfigRequestUpdated: onAdminConfigRequest as (p: never) => void,
+        mailCalConfigRequestCreated: onMailCalConfigRequest as (p: never) => void,
+        mailCalConfigRequestUpdated: onMailCalConfigRequest as (p: never) => void,
         mcpElicitationRequested: onMcpElicitation as (p: never) => void,
         mcpElicitationUpdated: onMcpElicitation as (p: never) => void,
         nodeApprovalStatus: onNodeApprovalStatus as (p: never) => void,
@@ -1031,6 +1097,9 @@ export const useChat = defineStore('chat', () => {
       adminConfigRequests.value = []
       pendingAdminConfigRequests.value.clear()
       adminConfigErrors.value = {}
+      mailCalConfigRequests.value = []
+      pendingMailCalConfigRequests.value.clear()
+      mailCalConfigErrors.value = {}
       mcpElicitations.value = []
       pendingMcpElicitations.value.clear()
       mcpElicitationErrors.value = {}
@@ -1078,6 +1147,8 @@ export const useChat = defineStore('chat', () => {
       if (dir.currentRoom?.kind === 'Private') {
         const adminConfigs = await chatApi.listAdminConfigRequests(threadId).catch(() => null)
         if (Array.isArray(adminConfigs) && currentThreadId.value === threadId) adminConfigRequests.value = adminConfigs
+        const mailCalConfigs = await chatApi.listMailCalConfigRequests(threadId).catch(() => null)
+        if (Array.isArray(mailCalConfigs) && currentThreadId.value === threadId) mailCalConfigRequests.value = mailCalConfigs
       }
       const elicitations = await chatApi.listMcpElicitations(threadId).catch(() => null)
       if (Array.isArray(elicitations) && currentThreadId.value === threadId) mcpElicitations.value = elicitations
@@ -1231,6 +1302,9 @@ export const useChat = defineStore('chat', () => {
     adminConfigRequests.value = []
     pendingAdminConfigRequests.value.clear()
     adminConfigErrors.value = {}
+    mailCalConfigRequests.value = []
+    pendingMailCalConfigRequests.value.clear()
+    mailCalConfigErrors.value = {}
     mcpElicitations.value = []
     pendingMcpElicitations.value.clear()
     mcpElicitationErrors.value = {}
@@ -1370,6 +1444,12 @@ export const useChat = defineStore('chat', () => {
     onAdminConfigRequest,
     submitAdminConfigRequest,
     cancelAdminConfigRequest,
+    mailCalConfigRequests,
+    isMailCalConfigPending,
+    mailCalConfigError,
+    onMailCalConfigRequest,
+    submitMailCalConfigRequest,
+    cancelMailCalConfigRequest,
     mcpElicitations,
     isMcpElicitationPending,
     mcpElicitationError,
