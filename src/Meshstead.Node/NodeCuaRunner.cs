@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Meshstead.NodeProtocol;
 
 namespace Meshstead.Node;
@@ -11,7 +12,7 @@ namespace Meshstead.Node;
 /// <see cref="NodeCuaLeaseManager"/>, <see cref="ILocalApprovalBroker"/>, <see cref="CuaDriverMcpClient"/>,
 /// and <see cref="NodeSecretScrubber"/>.
 /// </summary>
-public sealed class NodeCuaRunner(
+public sealed partial class NodeCuaRunner(
     NodePolicy policy,
     ILocalApprovalBroker approvals,
     NodeCuaLeaseManager leaseManager,
@@ -24,7 +25,10 @@ public sealed class NodeCuaRunner(
     private readonly SemaphoreSlim _leasePromptLock = new(1, 1);
     private readonly ConcurrentDictionary<string, WindowMetadata> _knownWindows = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed record WindowMetadata(string? App, string? Title);
+    private sealed record WindowMetadata(string? App, string? Title, int? Pid = null);
+
+    [GeneratedRegex(@"^\s*-\s+(?<app>.+?)\s+\(pid\s+(?<pid>\d+)\)\s+""(?<title>.*)""\s+\[window_id:\s*(?<win>[^\]]+)\]", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainTextWindowLineRegex();
 
     private static readonly HashSet<string> SupportedActions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -446,7 +450,7 @@ public sealed class NodeCuaRunner(
         _ => null,
     };
 
-    private static (string ToolName, JsonElement Arguments) BuildMcpCall(
+    private (string ToolName, JsonElement Arguments) BuildMcpCall(
         string action,
         DeviceCuaArgs args,
         string deliveryMode,
@@ -458,6 +462,15 @@ public sealed class NodeCuaRunner(
             _ => action,
         };
 
+        // Fill pid from cached window metadata when caller passed only window_id.
+        var effectivePid = args.Pid;
+        if (effectivePid is null
+            && !string.IsNullOrWhiteSpace(args.WindowId)
+            && _knownWindows.TryGetValue("win:" + args.WindowId.Trim(), out var cachedMeta))
+        {
+            effectivePid = cachedMeta.Pid;
+        }
+
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -468,9 +481,18 @@ public sealed class NodeCuaRunner(
                 WriteOptionalString(writer, "app", args.App);
                 WriteOptionalString(writer, "query", args.Query);
             }
+            else if (action == "capture")
+            {
+                if (effectivePid is { } pid)
+                    writer.WriteNumber("pid", pid);
+                WriteWindowId(writer, args.WindowId);
+                writer.WriteBoolean("include_screenshot", args.IncludeScreenshot ?? true);
+                WriteOptionalString(writer, "query", args.Query);
+                WriteOptionalString(writer, "since", args.Since);
+            }
             else
             {
-                if (args.Pid is { } pid)
+                if (effectivePid is { } pid)
                     writer.WriteNumber("pid", pid);
                 WriteWindowId(writer, args.WindowId);
                 if (!omitAppWhenTargetResolved)
@@ -575,17 +597,42 @@ public sealed class NodeCuaRunner(
             // Fall through to plain-text line filtering.
         }
 
-        // Plain-text fallback: drop lines mentioning any hard-blocked or denied app.
+        // Plain-text fallback: parse real cua-driver lines into _knownWindows and drop blocked/overlay windows.
         var lines = rawText.Split('\n');
         var kept = new List<string>(lines.Length);
         foreach (var line in lines)
         {
-            if (policy.IsCuaAppDenied(line, line))
+            var match = PlainTextWindowLineRegex().Match(line);
+            if (match.Success)
+            {
+                var app = match.Groups["app"].Value.Trim();
+                var title = match.Groups["title"].Value;
+                var winId = match.Groups["win"].Value.Trim();
+                int? parsedPid = int.TryParse(match.Groups["pid"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) ? p : null;
+
+                var meta = new WindowMetadata(app, title, parsedPid);
+                if (!string.IsNullOrWhiteSpace(winId))
+                    _knownWindows["win:" + winId] = meta;
+                if (parsedPid is { } pidVal)
+                    _knownWindows[string.Create(CultureInfo.InvariantCulture, $"pid:{pidVal}")] = meta;
+
+                if (policy.IsCuaAppDenied(app, title) || IsOverlayWindow(app, title))
+                    continue;
+            }
+            else if (policy.IsCuaAppDenied(line, line) || IsOverlayWindow(line, line))
+            {
                 continue;
+            }
+
             kept.Add(line);
         }
         return string.Join('\n', kept);
     }
+
+    private static bool IsOverlayWindow(string? app, string? title) =>
+        (!string.IsNullOrWhiteSpace(title) && title.Contains("Cua.AgentCursorOverlay", StringComparison.OrdinalIgnoreCase))
+        || (!string.IsNullOrWhiteSpace(app) && app.Contains("cua-driver", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(title) && title.Contains("Overlay", StringComparison.OrdinalIgnoreCase));
 
     private bool ContainsDeniedWindowMetadata(string rawText)
     {
@@ -671,14 +718,14 @@ public sealed class NodeCuaRunner(
             var windowId = ReadFirstStringOrNumberProperty(item, "window_id", "windowId", "id", "hwnd");
             var pid = ReadFirstIntProperty(item, "pid", "process_id", "processId");
 
-            var meta = new WindowMetadata(app, title);
+            var meta = new WindowMetadata(app, title, pid);
             if (!string.IsNullOrWhiteSpace(windowId))
                 _knownWindows["win:" + windowId] = meta;
             if (pid is { } p)
                 _knownWindows[string.Create(CultureInfo.InvariantCulture, $"pid:{p}")] = meta;
 
-            // Never expose hard-blocked or user-denied windows to the LLM.
-            if (policy.IsCuaAppDenied(app, title))
+            // Never expose hard-blocked, user-denied, or CUA overlay windows to the LLM.
+            if (policy.IsCuaAppDenied(app, title) || IsOverlayWindow(app, title))
                 continue;
 
             item.WriteTo(writer);

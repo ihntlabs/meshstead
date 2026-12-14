@@ -15,6 +15,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
@@ -22,14 +25,21 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
 }
 
 function Get-TargetRid {
-    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-    switch ($arch) {
-        'x64'   { return 'win-x64' }
-        'arm64' { return 'win-arm64' }
-        default {
-            throw "Unsupported Windows architecture '$arch' (supported: win-x64, win-arm64). See https://github.com/$Repo/releases."
-        }
+    $arch = $env:PROCESSOR_ARCHITEW6432
+    if ([string]::IsNullOrWhiteSpace($arch)) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    switch ($arch.ToUpperInvariant()) {
+        'AMD64' { return 'win-x64' }
+        'X64'   { return 'win-x64' }
+        'ARM64' { return 'win-arm64' }
     }
+    try {
+        $rtArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+        switch ($rtArch) {
+            'x64'   { return 'win-x64' }
+            'arm64' { return 'win-arm64' }
+        }
+    } catch {}
+    throw "Unsupported Windows architecture '$arch' (supported: win-x64, win-arm64). See https://github.com/$Repo/releases."
 }
 
 $rid = Get-TargetRid
@@ -42,6 +52,10 @@ $apiUrl = if ([string]::IsNullOrWhiteSpace($Version)) {
 $headers = @{
     'Accept'     = 'application/vnd.github+json'
     'User-Agent' = 'meshstead-node-installer'
+}
+$ghToken = if ($env:GH_TOKEN) { $env:GH_TOKEN } else { $env:GITHUB_TOKEN }
+if (-not [string]::IsNullOrWhiteSpace($ghToken)) {
+    $headers['Authorization'] = "Bearer $ghToken"
 }
 
 Write-Host "==> Fetching release metadata from $apiUrl"

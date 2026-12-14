@@ -134,7 +134,10 @@ public sealed class NodeFileToolExecutor
         sb.AppendLine($"Files policy: {policy.FilesPosture}");
         sb.AppendLine($"Shell policy: {policy.ShellPosture}");
         sb.AppendLine($"Screen policy: {policy.ScreenPosture}");
-        sb.AppendLine($"CUA policy: {policy.CuaPosture}");
+        var cuaHint = policy.CuaPosture != NodeCuaPosture.Off
+            ? " (use device_cua list_windows/capture to inspect & control desktop windows independently of Screen policy)"
+            : "";
+        sb.AppendLine($"CUA policy: {policy.CuaPosture}{cuaHint}");
         if (_cuaLeaseManager.TryGetActive(out var leaseExpiresAt))
             sb.AppendLine($"CUA lease: active until {leaseExpiresAt:O}");
         if (policy.AllowedRoots.Count > 0)
