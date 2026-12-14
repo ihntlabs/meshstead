@@ -23,6 +23,8 @@ namespace Meshstead.NodeProtocol;
 [JsonSerializable(typeof(NodeDaemonStatus))]
 [JsonSerializable(typeof(NodeControlCommand))]
 [JsonSerializable(typeof(NodeControlReply))]
+[JsonSerializable(typeof(UiBridgeCommand))]
+[JsonSerializable(typeof(UiBridgeEvent))]
 [JsonSerializable(typeof(DeviceListFilesArgs))]
 [JsonSerializable(typeof(DeviceReadFileArgs))]
 [JsonSerializable(typeof(DeviceEditFileArgs))]

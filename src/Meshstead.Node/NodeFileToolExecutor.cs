@@ -15,7 +15,8 @@ namespace Meshstead.Node;
 /// </summary>
 public sealed class NodeFileToolExecutor
 {
-    private readonly NodePolicy policy;
+    private readonly NodePolicyHolder _policyHolder;
+    private NodePolicy policy => _policyHolder.Current;
     private readonly ILocalApprovalBroker approvals;
     private readonly string deviceName;
     private readonly string? ownToken;
@@ -35,20 +36,41 @@ public sealed class NodeFileToolExecutor
         NodeCuaLeaseManager? cuaLeaseManager = null,
         CuaDriverMcpClient? cuaDriver = null,
         NodeCuaRunner? cuaRunner = null)
+        : this(
+            new NodePolicyHolder(policy),
+            approvals,
+            deviceName,
+            ownToken,
+            onLocalPrompt,
+            screenshotCapture,
+            cuaLeaseManager,
+            cuaDriver,
+            cuaRunner) { }
+
+    public NodeFileToolExecutor(
+        NodePolicyHolder policyHolder,
+        ILocalApprovalBroker approvals,
+        string deviceName,
+        string? ownToken = null,
+        Action<NodeApprovalPrompt>? onLocalPrompt = null,
+        ScreenshotCaptureHandler? screenshotCapture = null,
+        NodeCuaLeaseManager? cuaLeaseManager = null,
+        CuaDriverMcpClient? cuaDriver = null,
+        NodeCuaRunner? cuaRunner = null)
     {
-        this.policy = policy;
+        _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         this.approvals = approvals;
         this.deviceName = deviceName;
         this.ownToken = ownToken;
         this.onLocalPrompt = onLocalPrompt;
-        _execRunner = new NodeExecRunner(policy, approvals, ownToken, onLocalPrompt);
-        _screenshotRunner = new NodeScreenshotRunner(policy, approvals, ownToken, onLocalPrompt, screenshotCapture);
+        _execRunner = new NodeExecRunner(policyHolder, approvals, ownToken, onLocalPrompt);
+        _screenshotRunner = new NodeScreenshotRunner(policyHolder, approvals, ownToken, onLocalPrompt, screenshotCapture);
         _cuaLeaseManager = cuaLeaseManager ?? new NodeCuaLeaseManager();
         _cuaRunner = cuaRunner ?? new NodeCuaRunner(
-            policy,
+            policyHolder,
             approvals,
             _cuaLeaseManager,
-            cuaDriver ?? new CuaDriverMcpClient(policy),
+            cuaDriver ?? new CuaDriverMcpClient(policyHolder),
             ownToken,
             onLocalPrompt);
     }

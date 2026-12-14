@@ -34,11 +34,13 @@ public sealed class SignalRNodeClient
 
     private readonly Uri _hubUri;
     private readonly NodeCredentials _credentials;
-    private readonly NodePolicy _policy;
+    private readonly NodePolicyHolder _policyHolder;
+    private NodePolicy _policy => _policyHolder.Current;
     private readonly NodeFileToolExecutor _executor;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeWebSocketConnector _connector;
     private readonly Action<string>? _log;
+    private readonly Action? _onStateChanged;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _disconnectGrace;
     private readonly NodeCallLedger _ledger;
@@ -61,15 +63,40 @@ public sealed class SignalRNodeClient
         TimeSpan? disconnectGrace = null,
         TimeProvider? clock = null,
         NodeCallLedger? ledger = null,
-        NodeCuaLeaseManager? cuaLeaseManager = null)
+        NodeCuaLeaseManager? cuaLeaseManager = null,
+        Action? onStateChanged = null)
+        : this(
+            credentials,
+            new NodePolicyHolder(policy),
+            executor,
+            connector,
+            log,
+            disconnectGrace,
+            clock,
+            ledger,
+            cuaLeaseManager,
+            onStateChanged) { }
+
+    public SignalRNodeClient(
+        NodeCredentials credentials,
+        NodePolicyHolder policyHolder,
+        NodeFileToolExecutor executor,
+        NodeWebSocketConnector? connector = null,
+        Action<string>? log = null,
+        TimeSpan? disconnectGrace = null,
+        TimeProvider? clock = null,
+        NodeCallLedger? ledger = null,
+        NodeCuaLeaseManager? cuaLeaseManager = null,
+        Action? onStateChanged = null)
     {
         _credentials = credentials;
-        _policy = policy;
+        _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         _executor = executor;
         _cuaLeaseManager = cuaLeaseManager ?? executor.CuaLeaseManager;
         _hubUri = BuildHubWebSocketUri(credentials.ServerUrl, credentials.HubPath);
         _connector = connector ?? DefaultConnectAsync;
         _log = log;
+        _onStateChanged = onStateChanged;
         _clock = clock ?? TimeProvider.System;
         _disconnectGrace = disconnectGrace ?? TimeSpan.FromSeconds(NodeLimits.ExecReconnectGraceSeconds);
         _ledger = ledger ?? new NodeCallLedger(clock: _clock);
@@ -80,6 +107,28 @@ public sealed class SignalRNodeClient
     public DateTimeOffset? ConnectedSince => _connectedSince;
     public string? LastError => _lastError;
     public NodeCallLedger Ledger => _ledger;
+
+    /// <summary>Re-sends <c>NodeHello</c> over the live WebSocket so hot-reloaded <c>policy.json</c> postures take effect immediately without disconnecting.</summary>
+    public async Task<bool> SendHelloUpdateAsync(CancellationToken ct)
+    {
+        WebSocket? ws;
+        lock (_sessionLock)
+            ws = _activeSocket;
+        if (ws is null || ws.State != WebSocketState.Open)
+            return false;
+
+        var hello = new NodeHello(
+            NodeLimits.ProtocolVersion,
+            ClientVersion,
+            RuntimeInformation.OSDescription,
+            RuntimeInformation.OSArchitecture.ToString(),
+            Environment.MachineName,
+            _policy.ToPosture(),
+            NodeToolNames.Phase4All);
+        await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
+        _onStateChanged?.Invoke();
+        return true;
+    }
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(
         _connected,
@@ -170,6 +219,7 @@ public sealed class SignalRNodeClient
         _connected = true;
         _state = "connected";
         _connectedSince = _clock.GetUtcNow();
+        _onStateChanged?.Invoke();
 
         // 2b. Deliver any buffered tool results completed during a <15s disconnect grace window,
         // and re-sync any in-flight status banners (e.g. awaiting_approval).
@@ -200,6 +250,7 @@ public sealed class SignalRNodeClient
         {
             _connected = false;
             _state = "disconnected";
+            _onStateChanged?.Invoke();
             lock (_sessionLock)
             {
                 if (ReferenceEquals(_activeSocket, ws))

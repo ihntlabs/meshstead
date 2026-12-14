@@ -33,9 +33,23 @@ export function useDevices() {
   )
 
   const suggestedName = shallowRef('')
+  const lastRequestedName = shallowRef('')
   const pairError = shallowRef<string | null>(null)
   const activePairCode = shallowRef<PairCodeCreatedView | null>(null)
   const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
+
+  const pairDeepLink = computed<string | null>(() => {
+    const pair = activePairCode.value
+    if (!pair) return null
+    const params = new URLSearchParams({
+      server: pair.serverUrl,
+      code: pair.code,
+    })
+    if (lastRequestedName.value) {
+      params.set('name', lastRequestedName.value)
+    }
+    return `meshstead://pair?${params.toString()}`
+  })
 
   const editingDevice = shallowRef<UserDeviceView | null>(null)
   const renameDraft = shallowRef('')
@@ -44,12 +58,16 @@ export function useDevices() {
   const confirmingRevoke = shallowRef<UserDeviceView | null>(null)
 
   const generatePairCode = useMutation({
-    mutationFn: () => createDevicePairCode(suggestedName.value),
+    mutationFn: () => {
+      const requested = suggestedName.value.trim()
+      return createDevicePairCode(suggestedName.value).then((created) => ({ created, requested }))
+    },
     onMutate: () => {
       pairError.value = null
     },
-    onSuccess: (created) => {
+    onSuccess: ({ created, requested }) => {
       activePairCode.value = created
+      lastRequestedName.value = requested
       suggestedName.value = ''
       toast.success('Generated 5-minute pairing command.')
     },
@@ -131,6 +149,7 @@ export function useDevices() {
     suggestedName,
     pairError,
     activePairCode,
+    pairDeepLink,
     copied,
     editingDevice,
     renameDraft,

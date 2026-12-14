@@ -242,9 +242,17 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
         TimeSpan? callTimeout = null,
         TimeProvider? clock = null,
         Action<string>? log = null)
+        : this(new NodePolicyHolder(policy), transport, callTimeout, clock, log) { }
+
+    public CuaDriverMcpClient(
+        NodePolicyHolder policyHolder,
+        ICuaDriverTransport? transport = null,
+        TimeSpan? callTimeout = null,
+        TimeProvider? clock = null,
+        Action<string>? log = null)
     {
-        ArgumentNullException.ThrowIfNull(policy);
-        _transport = transport ?? new ProcessCuaDriverTransport(() => DiscoverDriverPath(policy.CuaDriverPath), log);
+        ArgumentNullException.ThrowIfNull(policyHolder);
+        _transport = transport ?? new ProcessCuaDriverTransport(() => DiscoverDriverPath(policyHolder.Current.CuaDriverPath), log);
         _callTimeout = callTimeout ?? TimeSpan.FromSeconds(NodeLimits.CuaCallTimeoutSeconds);
         _clock = clock ?? TimeProvider.System;
     }
