@@ -152,6 +152,35 @@ internal static class DeviceToolRunner
         return (new ResolvedDeviceCall(chosen, call.ArgumentsJson), null);
     }
 
+    internal static string? SlugifyDeviceName(string? deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName))
+            return null;
+        var slug = new StringBuilder(32);
+        var lastHyphen = false;
+        foreach (var ch in deviceName)
+        {
+            if (slug.Length >= 24) break;
+            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
+            {
+                slug.Append(ch);
+                lastHyphen = false;
+            }
+            else if (ch is >= 'A' and <= 'Z')
+            {
+                slug.Append((char)(ch + 32));
+                lastHyphen = false;
+            }
+            else if (slug.Length > 0 && !lastHyphen)
+            {
+                slug.Append('-');
+                lastHyphen = true;
+            }
+        }
+        var stem = slug.ToString().Trim('-');
+        return string.IsNullOrEmpty(stem) ? null : stem;
+    }
+
     public static async Task<(NodeBridgeCallResult? Result, string? Error, NodeBridgeDevice? Device)> InvokeRawAsync(
         ToolCall call,
         TurnContext ctx,
@@ -741,37 +770,12 @@ public sealed class DeviceScreenshotTool : ITool
                 : $"{cleaned}.png";
         }
 
-        if (!string.IsNullOrWhiteSpace(deviceName))
+        if (DeviceToolRunner.SlugifyDeviceName(deviceName) is { } stem)
         {
-            var slug = new StringBuilder(32);
-            var lastHyphen = false;
-            foreach (var ch in deviceName)
-            {
-                if (slug.Length >= 24) break;
-                if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
-                {
-                    slug.Append(ch);
-                    lastHyphen = false;
-                }
-                else if (ch is >= 'A' and <= 'Z')
-                {
-                    slug.Append((char)(ch + 32));
-                    lastHyphen = false;
-                }
-                else if (slug.Length > 0 && !lastHyphen)
-                {
-                    slug.Append('-');
-                    lastHyphen = true;
-                }
-            }
-            var stem = slug.ToString().Trim('-');
-            if (!string.IsNullOrEmpty(stem))
-            {
-                var candidate = display is > 1
-                    ? string.Create(CultureInfo.InvariantCulture, $"{stem}-display-{display.Value}.png")
-                    : $"{stem}-screenshot.png";
-                return ArtifactTitles.Clean(candidate, fallback);
-            }
+            var candidate = display is > 1
+                ? string.Create(CultureInfo.InvariantCulture, $"{stem}-display-{display.Value}.png")
+                : $"{stem}-screenshot.png";
+            return ArtifactTitles.Clean(candidate, fallback);
         }
 
         return fallback;
@@ -1002,33 +1006,8 @@ public sealed class DeviceCuaTool : ITool
         var safeAction = string.IsNullOrWhiteSpace(action) ? "capture" : action.ToLowerInvariant().Replace('_', '-');
         var fallback = $"cua-{safeAction}.png";
 
-        if (!string.IsNullOrWhiteSpace(deviceName))
-        {
-            var slug = new StringBuilder(32);
-            var lastHyphen = false;
-            foreach (var ch in deviceName)
-            {
-                if (slug.Length >= 24) break;
-                if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
-                {
-                    slug.Append(ch);
-                    lastHyphen = false;
-                }
-                else if (ch is >= 'A' and <= 'Z')
-                {
-                    slug.Append((char)(ch + 32));
-                    lastHyphen = false;
-                }
-                else if (slug.Length > 0 && !lastHyphen)
-                {
-                    slug.Append('-');
-                    lastHyphen = true;
-                }
-            }
-            var stem = slug.ToString().Trim('-');
-            if (!string.IsNullOrEmpty(stem))
-                return ArtifactTitles.Clean($"{stem}-cua-{safeAction}.png", fallback);
-        }
+        if (DeviceToolRunner.SlugifyDeviceName(deviceName) is { } stem)
+            return ArtifactTitles.Clean($"{stem}-cua-{safeAction}.png", fallback);
 
         return ArtifactTitles.Clean(fallback, "cua-capture.png");
     }

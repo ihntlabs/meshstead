@@ -12,8 +12,6 @@ public sealed class NodeCuaLeaseManager(TimeProvider? clock = null)
     private readonly Lock _lock = new();
 
     private DateTimeOffset? _expiresAt;
-    private string? _agentName;
-    private string? _reason;
     private string? _lastRevokeReason;
 
     public string? LastRevokeReason
@@ -36,32 +34,7 @@ public sealed class NodeCuaLeaseManager(TimeProvider? clock = null)
             }
 
             _expiresAt = null;
-            _agentName = null;
-            _reason = null;
             expiresAt = default;
-            return false;
-        }
-    }
-
-    public bool TryGetActiveDetails(out DateTimeOffset expiresAt, out string? agentName, out string? reason)
-    {
-        lock (_lock)
-        {
-            var now = _clock.GetUtcNow();
-            if (_expiresAt is { } exp && exp > now)
-            {
-                expiresAt = exp;
-                agentName = _agentName;
-                reason = _reason;
-                return true;
-            }
-
-            _expiresAt = null;
-            _agentName = null;
-            _reason = null;
-            expiresAt = default;
-            agentName = null;
-            reason = null;
             return false;
         }
     }
@@ -71,12 +44,12 @@ public sealed class NodeCuaLeaseManager(TimeProvider? clock = null)
         if (duration <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(duration), "CUA lease duration must be positive.");
 
+        _ = agentName;
+        _ = reason;
         lock (_lock)
         {
             var expiresAt = _clock.GetUtcNow() + duration;
             _expiresAt = expiresAt;
-            _agentName = string.IsNullOrWhiteSpace(agentName) ? null : agentName.Trim();
-            _reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
             _lastRevokeReason = null;
             return expiresAt;
         }
@@ -89,8 +62,6 @@ public sealed class NodeCuaLeaseManager(TimeProvider? clock = null)
             var now = _clock.GetUtcNow();
             var wasActive = _expiresAt is { } exp && exp > now;
             _expiresAt = null;
-            _agentName = null;
-            _reason = null;
             _lastRevokeReason = string.IsNullOrWhiteSpace(reason) ? "Revoked" : reason.Trim();
             return wasActive;
         }

@@ -70,7 +70,7 @@ public sealed class NodeCuaRunner(
 
         // Resolve target window metadata from our list_windows cache so callers cannot bypass
         // hard-blocked / denied app rules by omitting or spoofing args.App.
-        var (policyDenied, eval) = EvaluateTargetPolicy(action, args);
+        var (policyDenied, eval, resolvedTarget) = EvaluateTargetPolicy(action, args, refreshed: false);
         if (policyDenied is not null)
             return Error(request.CallKey, policyDenied.Value.Code, policyDenied.Value.Message);
 
@@ -109,7 +109,38 @@ public sealed class NodeCuaRunner(
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSecs), _clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
-        var (mcpTool, mcpArgs) = BuildMcpCall(action, args, deliveryMode);
+        // Refresh window metadata after authorization & inside timeout so cua-driver is never spawned
+        // before user approval and uncached/newly-opened sensitive windows or allowlists fail closed.
+        if (action is not ("list_windows" or "wait" or "revoke_lease") && !resolvedTarget)
+        {
+            var hasExplicitId = !string.IsNullOrWhiteSpace(args.WindowId) || args.Pid is not null;
+            if ((hasExplicitId || policy.CuaAllowedApps.Count > 0 || !string.IsNullOrWhiteSpace(args.App))
+                && await driver.SupportsToolAsync("list_windows", linked.Token).ConfigureAwait(false))
+            {
+                using var refreshDoc = JsonDocument.Parse("{}");
+                CuaMcpCallResult refreshRes;
+                try
+                {
+                    refreshRes = await driver.CallToolAsync("list_windows", refreshDoc.RootElement, linked.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    return Error(
+                        request.CallKey,
+                        NodeToolErrorCode.TimedOut,
+                        string.Create(CultureInfo.InvariantCulture, $"device_cua action '{action}' timed out after {timeoutSecs} seconds."));
+                }
+
+                if (refreshRes.Ok)
+                    _ = IndexAndFilterWindowsOutput(refreshRes.Text);
+
+                (policyDenied, eval, resolvedTarget) = EvaluateTargetPolicy(action, args, refreshed: true);
+                if (policyDenied is not null)
+                    return Error(request.CallKey, policyDenied.Value.Code, policyDenied.Value.Message);
+            }
+        }
+
+        var (mcpTool, mcpArgs) = BuildMcpCall(action, args, deliveryMode, omitAppWhenTargetResolved: resolvedTarget);
         CuaMcpCallResult result;
         try
         {
@@ -133,7 +164,16 @@ public sealed class NodeCuaRunner(
 
         var outputText = result.Text;
         if (action == "list_windows")
+        {
             outputText = IndexAndFilterWindowsOutput(outputText);
+        }
+        else if (ContainsDeniedWindowMetadata(outputText))
+        {
+            return Error(
+                request.CallKey,
+                NodeToolErrorCode.AppBlocked,
+                "Blocked sensitive or denied application window metadata returned by cua-driver.");
+        }
 
         var scrubbed = NodeSecretScrubber.Scrub(outputText, ownToken);
         var (bounded, truncated) = TruncateUtf8(scrubbed, NodeLimits.MaxToolOutputBytes);
@@ -163,15 +203,16 @@ public sealed class NodeCuaRunner(
             Truncated: truncated);
     }
 
-    private ((NodeToolErrorCode Code, string Message)? Denied, PolicyEvaluation EffectiveEval) EvaluateTargetPolicy(
+    private ((NodeToolErrorCode Code, string Message)? Denied, PolicyEvaluation EffectiveEval, bool ResolvedTarget) EvaluateTargetPolicy(
         string action,
-        DeviceCuaArgs args)
+        DeviceCuaArgs args,
+        bool refreshed)
     {
         // Fast-path Off check regardless of target metadata.
         if (policy.CuaPosture == NodeCuaPosture.Off)
         {
             var offEval = policy.EvaluateCua(action, args.App, null);
-            return ((NodeToolErrorCode.PolicyOff, offEval.Reason), offEval);
+            return ((NodeToolErrorCode.PolicyOff, offEval.Reason), offEval, false);
         }
 
         WindowMetadata? byWin = !string.IsNullOrWhiteSpace(args.WindowId)
@@ -182,38 +223,64 @@ public sealed class NodeCuaRunner(
             && _knownWindows.TryGetValue(string.Create(CultureInfo.InvariantCulture, $"pid:{pid}"), out var p)
             ? p
             : null;
+        var resolvedTarget = byWin is not null || byPid is not null;
 
         // Check cached metadata first so hard-blocked or denied windows can never be spoofed via args.App.
         if (byWin is not null)
         {
             var winEval = policy.EvaluateCua(action, byWin.App, byWin.Title);
             if (winEval.Decision == PolicyDecision.Deny)
-                return ((NodeToolErrorCode.AppBlocked, winEval.Reason), winEval);
+                return ((NodeToolErrorCode.AppBlocked, winEval.Reason), winEval, true);
         }
 
         if (byPid is not null)
         {
             var pidEval = policy.EvaluateCua(action, byPid.App, byPid.Title);
             if (pidEval.Decision == PolicyDecision.Deny)
-                return ((NodeToolErrorCode.AppBlocked, pidEval.Reason), pidEval);
+                return ((NodeToolErrorCode.AppBlocked, pidEval.Reason), pidEval, true);
         }
 
-        // Also check explicitly passed args.App / args.Query (and combined resolved metadata).
+        // Fail closed when cuaAllowedApps is active and an explicit window_id/pid could not be verified after refresh.
+        if (refreshed
+            && policy.CuaAllowedApps.Count > 0
+            && (!string.IsNullOrWhiteSpace(args.WindowId) || args.Pid is not null)
+            && !resolvedTarget)
+        {
+            var unverifiedEval = new PolicyEvaluation(PolicyDecision.Deny, null, "Target window_id/pid could not be verified against cuaAllowedApps.");
+            return ((NodeToolErrorCode.AppBlocked, unverifiedEval.Reason), unverifiedEval, false);
+        }
+
+        // Also check explicitly passed args.App (and any cached window title for that app).
         var effectiveApp = byWin?.App ?? byPid?.App ?? args.App;
         var effectiveTitle = byWin?.Title ?? byPid?.Title;
+
+        if (!resolvedTarget && !string.IsNullOrWhiteSpace(args.App))
+        {
+            foreach (var cached in _knownWindows.Values)
+            {
+                if (!string.IsNullOrWhiteSpace(cached.App)
+                    && cached.App.Contains(args.App.Trim(), StringComparison.OrdinalIgnoreCase)
+                    && policy.IsCuaAppDenied(cached.App, cached.Title))
+                {
+                    var cachedDeniedEval = policy.EvaluateCua(action, cached.App, cached.Title);
+                    if (cachedDeniedEval.Decision == PolicyDecision.Deny)
+                        return ((NodeToolErrorCode.AppBlocked, cachedDeniedEval.Reason), cachedDeniedEval, false);
+                }
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(args.App))
         {
             var appEval = policy.EvaluateCua(action, args.App, effectiveTitle);
             if (appEval.Decision == PolicyDecision.Deny)
-                return ((NodeToolErrorCode.AppBlocked, appEval.Reason), appEval);
+                return ((NodeToolErrorCode.AppBlocked, appEval.Reason), appEval, resolvedTarget);
         }
 
         var combinedEval = policy.EvaluateCua(action, effectiveApp, effectiveTitle);
         if (combinedEval.Decision == PolicyDecision.Deny)
-            return ((NodeToolErrorCode.AppBlocked, combinedEval.Reason), combinedEval);
+            return ((NodeToolErrorCode.AppBlocked, combinedEval.Reason), combinedEval, resolvedTarget);
 
-        return (null, combinedEval);
+        return (null, combinedEval, resolvedTarget);
     }
 
     private async Task<NodeToolResponse?> AuthorizeExecutionAsync(
@@ -253,6 +320,7 @@ public sealed class NodeCuaRunner(
                 if (failure is not null)
                     return failure;
 
+                ct.ThrowIfCancellationRequested();
                 leaseManager.Grant(TimeSpan.FromMinutes(minutes), request.AgentName, args.Reason);
                 return null;
             }
@@ -378,7 +446,11 @@ public sealed class NodeCuaRunner(
         _ => null,
     };
 
-    private static (string ToolName, JsonElement Arguments) BuildMcpCall(string action, DeviceCuaArgs args, string deliveryMode)
+    private static (string ToolName, JsonElement Arguments) BuildMcpCall(
+        string action,
+        DeviceCuaArgs args,
+        string deliveryMode,
+        bool omitAppWhenTargetResolved = false)
     {
         var toolName = action switch
         {
@@ -401,7 +473,8 @@ public sealed class NodeCuaRunner(
                 if (args.Pid is { } pid)
                     writer.WriteNumber("pid", pid);
                 WriteWindowId(writer, args.WindowId);
-                WriteOptionalString(writer, "app", args.App);
+                if (!omitAppWhenTargetResolved)
+                    WriteOptionalString(writer, "app", args.App);
                 writer.WriteString("delivery_mode", deliveryMode);
 
                 switch (action)
@@ -512,6 +585,66 @@ public sealed class NodeCuaRunner(
             kept.Add(line);
         }
         return string.Join('\n', kept);
+    }
+
+    private bool ContainsDeniedWindowMetadata(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawText);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            if (IsWindowObjectDenied(doc.RootElement))
+                return true;
+
+            foreach (var nestedKey in (ReadOnlySpan<string>)["window", "target", "metadata"])
+            {
+                if (doc.RootElement.TryGetProperty(nestedKey, out var nested)
+                    && nested.ValueKind == JsonValueKind.Object
+                    && IsWindowObjectDenied(nested))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Non-JSON responses don't carry structured window metadata.
+        }
+
+        return false;
+    }
+
+    private bool IsWindowObjectDenied(JsonElement obj)
+    {
+        var app = ReadFirstStringProperty(obj, "app", "app_name", "appName", "process", "process_name", "owner", "owner_name");
+        var title = ReadFirstStringProperty(obj, "title", "window_title", "windowTitle", "name");
+        var windowId = ReadFirstStringOrNumberProperty(obj, "window_id", "windowId", "id", "hwnd");
+        var pid = ReadFirstIntProperty(obj, "pid", "process_id", "processId");
+
+        if (app is not null || title is not null)
+        {
+            var meta = new WindowMetadata(app, title);
+            if (!string.IsNullOrWhiteSpace(windowId))
+                _knownWindows["win:" + windowId] = meta;
+            if (pid is { } p)
+                _knownWindows[string.Create(CultureInfo.InvariantCulture, $"pid:{p}")] = meta;
+
+            if (policy.IsCuaAppDenied(app, title))
+                return true;
+
+            if (policy.CuaAllowedApps.Count > 0
+                && policy.EvaluateCua("capture", app, title).Decision == PolicyDecision.Deny)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private string FilterJsonWindowArray(JsonElement array)

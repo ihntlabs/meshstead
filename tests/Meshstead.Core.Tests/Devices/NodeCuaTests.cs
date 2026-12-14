@@ -512,6 +512,82 @@ public sealed class NodeCuaTests : IDisposable
     }
 
     [Fact]
+    public async Task runner_refreshes_uncached_windows_blocks_spoofed_allowlist_post_capture_metadata_and_cancel_race()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Cua = NodeCuaPosture.Lease,
+            CuaAllowedApps = ["Notes"],
+        }, _fakeHome, _configDir);
+        var leases = new NodeCuaLeaseManager(clock);
+        leases.Grant(TimeSpan.FromMinutes(5), "jules");
+
+        var transport = new FakeCuaTransport(["list_windows", "get_window_state", "click"])
+        {
+            ListWindowsJson = """
+                [
+                  {"pid": 101, "window_id": 1001, "app": "Notes", "title": "Todo"},
+                  {"pid": 202, "window_id": 2002, "app": "1Password", "title": "Unlock Vault"}
+                ]
+                """,
+        };
+        await using var client = new CuaDriverMcpClient(policy, transport, clock: clock);
+        var runner = new NodeCuaRunner(policy, new FakeApprovalBroker(NodeApprovalDecision.AllowOnce), leases, client, clock: clock);
+
+        // 1. Without prior list_windows, spoofed capture targeting window_id 2002 with app="Notes" refreshes list_windows and fails closed.
+        var spoofCapture = await runner.ExecuteAsync(
+            new NodeToolRequest("sec-1", NodeToolNames.Cua, """{"action":"capture","window_id":2002,"app":"Notes"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        spoofCapture.Ok.ShouldBeFalse();
+        spoofCapture.ErrorCode.ShouldBe(NodeToolErrorCode.AppBlocked);
+        transport.CalledToolNames.ShouldBe(["list_windows"]);
+
+        // 2. Unverified window_id not present in refreshed list_windows also fails closed under cuaAllowedApps.
+        var unknownId = await runner.ExecuteAsync(
+            new NodeToolRequest("sec-2", NodeToolNames.Cua, """{"action":"click","window_id":9999,"app":"Notes","x":5,"y":5}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        unknownId.Ok.ShouldBeFalse();
+        unknownId.ErrorCode.ShouldBe(NodeToolErrorCode.AppBlocked);
+
+        // 3. Resolved allowed window omits spoofable app field from MCP call.
+        transport.NextTextResponse = """{"window":{"app":"Notes","title":"Todo"}}""";
+        transport.NextImageBase64 = Convert.ToBase64String(MinimalValidPng);
+        var validCapture = await runner.ExecuteAsync(
+            new NodeToolRequest("sec-3", NodeToolNames.Cua, """{"action":"capture","window_id":1001,"app":"Notes"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        validCapture.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.ShouldNotBeNull();
+        transport.LastToolCallArgs.Value.TryGetProperty("app", out _).ShouldBeFalse();
+
+        // 4. Post-capture metadata matching a hard-blocked app drops text + PNG bytes with AppBlocked.
+        transport.NextTextResponse = """{"window":{"app":"Keychain Access","title":"login"}}""";
+        transport.NextImageBase64 = Convert.ToBase64String(MinimalValidPng);
+        var postBlocked = await runner.ExecuteAsync(
+            new NodeToolRequest("sec-4", NodeToolNames.Cua, """{"action":"capture","window_id":1001}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        postBlocked.Ok.ShouldBeFalse();
+        postBlocked.ErrorCode.ShouldBe(NodeToolErrorCode.AppBlocked);
+        postBlocked.BinaryData.ShouldBeNull();
+
+        // 5. Cancelled token right as approval resolves does not leave an active lease.
+        leases.Revoke("reset");
+        using var cancelCts = new CancellationTokenSource();
+        var cancellingBroker = new CancellingApprovalBroker(cancelCts);
+        var cancelRunner = new NodeCuaRunner(policy, cancellingBroker, leases, client, clock: clock);
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await cancelRunner.ExecuteAsync(
+                new NodeToolRequest("sec-5", NodeToolNames.Cua, """{"action":"list_windows"}""", "jules", 30),
+                null,
+                cancelCts.Token));
+        leases.TryGetActive(out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task local_control_server_revoke_cua_command_revokes_active_lease()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
@@ -720,6 +796,24 @@ public sealed class NodeCuaTests : IDisposable
         {
             _running = false;
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class CancellingApprovalBroker(CancellationTokenSource cts) : ILocalApprovalBroker
+    {
+        public Task<NodeApprovalDecision> RequestApprovalAsync(
+            string callKey,
+            string tool,
+            string summary,
+            string? path,
+            string? detail,
+            string? agentName,
+            TimeSpan timeout,
+            Func<NodeApprovalPrompt, Task>? onQueued,
+            CancellationToken ct)
+        {
+            cts.Cancel();
+            return Task.FromResult(NodeApprovalDecision.AllowOnce);
         }
     }
 }

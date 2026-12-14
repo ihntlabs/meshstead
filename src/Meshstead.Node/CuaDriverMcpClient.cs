@@ -247,7 +247,35 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
     }
 
-    public IReadOnlyList<string> DiscoveredTools => _discoveredTools;
+    /// <summary>Ensures the MCP session is initialized and returns true when <paramref name="canonicalToolName"/> (or a known alias) is advertised.</summary>
+    public async Task<bool> SupportsToolAsync(string canonicalToolName, CancellationToken ct)
+    {
+        await _callLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            using var timeoutCts = new CancellationTokenSource(_callTimeout, _clock);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+            await EnsureInitializedLockedAsync(linked.Token).ConfigureAwait(false);
+            if (!_initialized)
+                return false;
+
+            var candidates = canonicalToolName switch
+            {
+                "list_windows" => new[] { "list_windows", "windows_list", "get_windows" },
+                "get_window_state" or "capture" => ["get_window_state", "capture_window", "capture", "window_state"],
+                _ => [canonicalToolName],
+            };
+            return candidates.Any(c => _discoveredTools.Any(d => string.Equals(d, c, StringComparison.OrdinalIgnoreCase)));
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            _callLock.Release();
+        }
+    }
 
     /// <summary>
     /// Discovers the <c>cua-driver</c> binary in strict priority order:
