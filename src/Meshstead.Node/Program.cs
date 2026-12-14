@@ -107,68 +107,19 @@ public static class Program
             return 2;
         }
 
-        if (!Uri.TryCreate(serverUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        var outcome = await NodePairClient.ExchangeAsync(serverUrl, code, name).ConfigureAwait(false);
+        if (!outcome.Ok || outcome.Credentials is null)
         {
-            Console.Error.WriteLine("Server URL must be an absolute http:// or https:// address.");
-            return 2;
-        }
-
-        var exchangeUri = new Uri(uri.ToString().TrimEnd('/') + "/api/node/pair/exchange");
-        var payload = new NodePairExchangeRequest(
-            code.Trim(),
-            string.IsNullOrWhiteSpace(name) ? Environment.MachineName : name.Trim(),
-            RuntimeInformation.OSDescription,
-            RuntimeInformation.OSArchitecture.ToString(),
-            SignalRNodeClient.ClientVersion);
-
-        using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(30),
-        };
-        var body = JsonSerializer.SerializeToUtf8Bytes(payload, NodeProtocolJsonContext.Default.NodePairExchangeRequest);
-        using var content = new ByteArrayContent(body);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-
-        HttpResponseMessage response;
-        try
-        {
-            response = await http.PostAsync(exchangeUri, content).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Could not reach {exchangeUri}: {ex.Message}");
+            Console.Error.WriteLine(outcome.Error ?? "Pairing failed.");
             return 1;
         }
 
-        var respBytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            Console.Error.WriteLine($"Pairing failed ({(int)response.StatusCode}): {Encoding.UTF8.GetString(respBytes)}");
-            return 1;
-        }
-
-        var exchanged = JsonSerializer.Deserialize(respBytes, NodeProtocolJsonContext.Default.NodePairExchangeResponse);
-        if (exchanged is null || string.IsNullOrWhiteSpace(exchanged.Token))
-        {
-            Console.Error.WriteLine("Server returned an invalid pairing response.");
-            return 1;
-        }
-
-        var normalizedServer = uri.ToString().TrimEnd('/');
-        var credentials = new NodeCredentials(
-            normalizedServer,
-            string.IsNullOrWhiteSpace(exchanged.HubPath) ? NodeLimits.HubPath : exchanged.HubPath,
-            exchanged.DeviceId,
-            exchanged.DeviceName,
-            exchanged.Token,
-            exchanged.TokenPrefix,
-            DateTimeOffset.UtcNow);
-
+        var credentials = outcome.Credentials;
         storage.SaveCredentials(credentials);
         if (!File.Exists(storage.PolicyPath))
             storage.SavePolicyConfig(new NodePolicyConfig());
 
-        Console.WriteLine($"Paired device '{credentials.DeviceName}' ({credentials.DeviceId}) with {normalizedServer}.");
+        Console.WriteLine($"Paired device '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
         var custodyNote = storage.LastTokenStorage switch
         {
             "keychain" => $"Token stored in OS keychain; metadata saved to {storage.CredentialsPath} (mode 0600).",
@@ -194,17 +145,34 @@ public static class Program
 
     private static async Task<int> RunAsync(NodeStorage storage, string[] args)
     {
+        var uiBridge = false;
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--home" && i + 1 < args.Length)
             {
                 storage = new NodeStorage(configDir: args[++i], keychain: NodeKeychain.CreateDefault());
             }
+            else if (args[i] == "--ui-bridge")
+            {
+                uiBridge = true;
+            }
             else
             {
                 Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
                 return 2;
             }
+        }
+
+        if (uiBridge)
+        {
+            using var bridgeCts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                bridgeCts.Cancel();
+            };
+            await using var host = new NodeUiBridgeHost(storage);
+            return await host.RunAsync(bridgeCts.Token).ConfigureAwait(false);
         }
 
         var credentials = storage.LoadCredentials(out var credErr);

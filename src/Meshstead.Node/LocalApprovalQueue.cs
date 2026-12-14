@@ -6,6 +6,8 @@ using Meshstead.NodeProtocol;
 
 namespace Meshstead.Node;
 
+public readonly record struct NodeApprovalOutcome(NodeApprovalDecision Decision, int? LeaseMinutes = null);
+
 public interface ILocalApprovalBroker
 {
     Task<NodeApprovalDecision> RequestApprovalAsync(
@@ -27,18 +29,20 @@ public interface ILocalApprovalBroker
 /// </summary>
 public sealed class LocalApprovalQueue(
     TimeProvider? clock = null,
-    Func<NodeApprovalPrompt, CancellationToken, Task<NodeApprovalDecision?>>? nativePromptHandler = null) : ILocalApprovalBroker
+    Func<NodeApprovalPrompt, CancellationToken, Task<NodeApprovalDecision?>>? nativePromptHandler = null,
+    Action<string, NodeApprovalDecision>? onResolved = null) : ILocalApprovalBroker
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Func<NodeApprovalPrompt, CancellationToken, Task<NodeApprovalDecision?>>? _nativePromptHandler = nativePromptHandler;
+    private readonly Action<string, NodeApprovalDecision>? _onResolved = onResolved;
 
     private sealed class PendingEntry(
         NodeApprovalPrompt prompt,
-        TaskCompletionSource<NodeApprovalDecision> tcs,
+        TaskCompletionSource<NodeApprovalOutcome> tcs,
         CancellationTokenSource promptCts)
     {
         public NodeApprovalPrompt Prompt { get; } = prompt;
-        public TaskCompletionSource<NodeApprovalDecision> Tcs { get; } = tcs;
+        public TaskCompletionSource<NodeApprovalOutcome> Tcs { get; } = tcs;
         public CancellationTokenSource PromptCts { get; } = promptCts;
         public int Resolved;
     }
@@ -54,7 +58,7 @@ public sealed class LocalApprovalQueue(
             .OrderBy(p => p.CreatedAt)
             .ToList();
 
-    public bool TryResolve(string approvalId, NodeApprovalDecision decision)
+    public bool TryResolve(string approvalId, NodeApprovalDecision decision, int? leaseMinutes = null)
     {
         if (!_pending.TryGetValue(approvalId, out var entry))
             return false;
@@ -62,7 +66,10 @@ public sealed class LocalApprovalQueue(
             return false;
         _pending.TryRemove(approvalId, out _);
         try { entry.PromptCts.Cancel(); } catch { }
-        return entry.Tcs.TrySetResult(decision);
+        var set = entry.Tcs.TrySetResult(new NodeApprovalOutcome(decision, leaseMinutes));
+        if (set)
+            _onResolved?.Invoke(approvalId, decision);
+        return set;
     }
 
     public bool TryResolveNext(NodeApprovalDecision decision, out string? resolvedId)
@@ -86,10 +93,26 @@ public sealed class LocalApprovalQueue(
         Func<NodeApprovalPrompt, Task>? onPrompted,
         CancellationToken ct)
     {
+        var outcome = await RequestApprovalWithOutcomeAsync(
+            callKey, tool, summary, path, detail, agentName, timeout, onPrompted, ct).ConfigureAwait(false);
+        return outcome.Decision;
+    }
+
+    public async Task<NodeApprovalOutcome> RequestApprovalWithOutcomeAsync(
+        string callKey,
+        string tool,
+        string summary,
+        string? path,
+        string? detail,
+        string? agentName,
+        TimeSpan timeout,
+        Func<NodeApprovalPrompt, Task>? onPrompted,
+        CancellationToken ct)
+    {
         var now = _clock.GetUtcNow();
         var id = Guid.NewGuid().ToString("N")[..8];
         var prompt = new NodeApprovalPrompt(id, callKey, tool, summary, path, detail, agentName, now, now + timeout);
-        var tcs = new TaskCompletionSource<NodeApprovalDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<NodeApprovalOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var timeoutCts = new CancellationTokenSource(timeout, _clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         var entry = new PendingEntry(prompt, tcs, linked);
@@ -122,9 +145,15 @@ public sealed class LocalApprovalQueue(
             {
                 _pending.TryRemove(id, out _);
                 if (ct.IsCancellationRequested)
-                    tcs.TrySetCanceled(ct);
+                {
+                    if (tcs.TrySetCanceled(ct))
+                        _onResolved?.Invoke(id, NodeApprovalDecision.Deny);
+                }
                 else
-                    tcs.TrySetResult(NodeApprovalDecision.Deny);
+                {
+                    if (tcs.TrySetResult(new NodeApprovalOutcome(NodeApprovalDecision.Deny)))
+                        _onResolved?.Invoke(id, NodeApprovalDecision.Deny);
+                }
             }
         });
 

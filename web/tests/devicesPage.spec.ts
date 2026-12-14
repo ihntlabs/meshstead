@@ -108,9 +108,13 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     await flush()
     expect(calls).toContain('PUT /api/me/devices/d1/paused')
 
+    await wrapper.get('input').setValue('Work Laptop')
     await wrapper.get('form').trigger('submit')
     await flush()
     expect(wrapper.get('[data-pair-command]').text()).toContain('meshstead-node pair https://meshstead.local --code MSN-ABCD-EFGH')
+    expect(wrapper.get('[data-open-pair-deeplink]').attributes('href')).toBe(
+      'meshstead://pair?server=https%3A%2F%2Fmeshstead.local&code=MSN-ABCD-EFGH&name=Work+Laptop',
+    )
     expect(calls).toContain('POST /api/me/devices/pair-codes')
   })
 
@@ -230,11 +234,13 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(installCard.text()).toContain('1. Install meshstead-node')
     expect(wrapper.text()).toContain('2. Pair a device')
 
-    const unixTab = wrapper.get('[data-install-tab="unix"]')
     const windowsTab = wrapper.get('[data-install-tab="windows"]')
-    expect(unixTab.attributes('role')).toBe('tab')
+    const macosTab = wrapper.get('[data-install-tab="macos"]')
+    const linuxTab = wrapper.get('[data-install-tab="linux"]')
     expect(windowsTab.attributes('role')).toBe('tab')
-    expect(unixTab.attributes('aria-selected')).toBe('true')
+    expect(macosTab.attributes('role')).toBe('tab')
+    expect(linuxTab.attributes('role')).toBe('tab')
+    expect(linuxTab.attributes('aria-selected')).toBe('true')
     expect(windowsTab.attributes('aria-selected')).toBe('false')
 
     expect(wrapper.get('[data-install-command]').text()).toBe(
@@ -253,10 +259,16 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(cuaDetails.text()).toContain('meshstead-node cua doctor')
     expect(cuaDetails.text()).toContain('meshstead-node policy set-cua lease')
 
-    // Switching OS tabs updates the install command cleanly
+    // Switching to macOS shows the .dmg download button
+    await macosTab.trigger('click')
+    expect(macosTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('Download for macOS (.dmg)')
+
+    // Switching to Windows shows the .exe download button + CLI fallback
     await windowsTab.trigger('click')
-    expect(unixTab.attributes('aria-selected')).toBe('false')
+    expect(linuxTab.attributes('aria-selected')).toBe('false')
     expect(windowsTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('Download for Windows (.exe)')
     expect(wrapper.get('[data-install-command]').text()).toBe(
       'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
     )

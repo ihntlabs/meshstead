@@ -12,11 +12,19 @@ namespace Meshstead.Node;
 /// and a 256 KB UTF-8 stdout/stderr cap that keeps draining excess output to prevent pipe deadlocks.
 /// </summary>
 public sealed class NodeExecRunner(
-    NodePolicy policy,
+    NodePolicyHolder policyHolder,
     ILocalApprovalBroker approvals,
     string? ownToken = null,
     Action<NodeApprovalPrompt>? onLocalPrompt = null)
 {
+    public NodeExecRunner(
+        NodePolicy policy,
+        ILocalApprovalBroker approvals,
+        string? ownToken = null,
+        Action<NodeApprovalPrompt>? onLocalPrompt = null)
+        : this(new NodePolicyHolder(policy), approvals, ownToken, onLocalPrompt) { }
+
+    private NodePolicy policy => policyHolder.Current;
     public async Task<NodeToolResponse> ExecuteAsync(
         NodeToolRequest request,
         Func<NodeToolStatusUpdate, Task>? onStatus,

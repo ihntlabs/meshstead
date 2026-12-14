@@ -39,12 +39,21 @@ public delegate Task<ScreenshotCaptureResult> ScreenshotCaptureHandler(int? disp
 /// and validating PNG magic bytes + <see cref="NodeLimits.MaxScreenshotBytes"/> before transfer.
 /// </summary>
 public sealed class NodeScreenshotRunner(
-    NodePolicy policy,
+    NodePolicyHolder policyHolder,
     ILocalApprovalBroker approvals,
     string? ownToken = null,
     Action<NodeApprovalPrompt>? onLocalPrompt = null,
     ScreenshotCaptureHandler? captureOverride = null)
 {
+    public NodeScreenshotRunner(
+        NodePolicy policy,
+        ILocalApprovalBroker approvals,
+        string? ownToken = null,
+        Action<NodeApprovalPrompt>? onLocalPrompt = null,
+        ScreenshotCaptureHandler? captureOverride = null)
+        : this(new NodePolicyHolder(policy), approvals, ownToken, onLocalPrompt, captureOverride) { }
+
+    private NodePolicy policy => policyHolder.Current;
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     public static bool HasValidPngSignature(ReadOnlySpan<byte> bytes) =>

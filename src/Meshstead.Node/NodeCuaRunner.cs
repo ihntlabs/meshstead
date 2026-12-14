@@ -13,7 +13,7 @@ namespace Meshstead.Node;
 /// and <see cref="NodeSecretScrubber"/>.
 /// </summary>
 public sealed partial class NodeCuaRunner(
-    NodePolicy policy,
+    NodePolicyHolder policyHolder,
     ILocalApprovalBroker approvals,
     NodeCuaLeaseManager leaseManager,
     CuaDriverMcpClient driver,
@@ -21,6 +21,17 @@ public sealed partial class NodeCuaRunner(
     Action<NodeApprovalPrompt>? onLocalPrompt = null,
     TimeProvider? clock = null)
 {
+    public NodeCuaRunner(
+        NodePolicy policy,
+        ILocalApprovalBroker approvals,
+        NodeCuaLeaseManager leaseManager,
+        CuaDriverMcpClient driver,
+        string? ownToken = null,
+        Action<NodeApprovalPrompt>? onLocalPrompt = null,
+        TimeProvider? clock = null)
+        : this(new NodePolicyHolder(policy), approvals, leaseManager, driver, ownToken, onLocalPrompt, clock) { }
+
+    private NodePolicy policy => policyHolder.Current;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _leasePromptLock = new(1, 1);
     private readonly ConcurrentDictionary<string, WindowMetadata> _knownWindows = new(StringComparer.OrdinalIgnoreCase);
@@ -363,12 +374,20 @@ public sealed partial class NodeCuaRunner(
                     CultureInfo.InvariantCulture,
                     $"Grant {minutes}-minute desktop control lease (starting with {action}{targetLabel})");
                 var detail = BuildApprovalDetail(action, args, isLease: true);
-                var failure = await PromptOnceAsync(request, summary, detail, onStatus, ct).ConfigureAwait(false);
+                var (failure, grantedMinutes) = await PromptOnceWithLeaseAsync(request, summary, detail, onStatus, ct).ConfigureAwait(false);
                 if (failure is not null)
                     return failure;
 
                 ct.ThrowIfCancellationRequested();
-                leaseManager.Grant(TimeSpan.FromMinutes(minutes), request.AgentName, args.Reason);
+                // LeaseMinutes == 0 means "allow this single action once without opening a lease".
+                if (grantedMinutes != 0)
+                {
+                    var effectiveMinutes = Math.Clamp(
+                        grantedMinutes ?? minutes,
+                        NodeLimits.MinCuaLeaseMinutes,
+                        NodeLimits.MaxCuaLeaseMinutes);
+                    leaseManager.Grant(TimeSpan.FromMinutes(effectiveMinutes), request.AgentName, args.Reason);
+                }
                 return null;
             }
             finally
@@ -387,35 +406,45 @@ public sealed partial class NodeCuaRunner(
         Func<NodeToolStatusUpdate, Task>? onStatus,
         CancellationToken ct)
     {
-        var approvalTimeout = TimeSpan.FromSeconds(policy.ApprovalTimeoutSeconds);
-        var decision = await approvals.RequestApprovalAsync(
-            request.CallKey,
-            request.Tool,
-            summary,
-            path: null,
-            detail: detail,
-            request.AgentName,
-            approvalTimeout,
-            async prompt =>
-            {
-                onLocalPrompt?.Invoke(prompt);
-                if (onStatus is not null)
-                    await onStatus(new NodeToolStatusUpdate(request.CallKey, "awaiting_approval", summary, prompt.ApprovalId)).ConfigureAwait(false);
-            },
-            ct).ConfigureAwait(false);
+        var (failure, _) = await PromptOnceWithLeaseAsync(request, summary, detail, onStatus, ct).ConfigureAwait(false);
+        return failure;
+    }
 
-        if (decision != NodeApprovalDecision.AllowOnce)
+    private async Task<(NodeToolResponse? Failure, int? LeaseMinutes)> PromptOnceWithLeaseAsync(
+        NodeToolRequest request,
+        string summary,
+        string detail,
+        Func<NodeToolStatusUpdate, Task>? onStatus,
+        CancellationToken ct)
+    {
+        var approvalTimeout = TimeSpan.FromSeconds(policy.ApprovalTimeoutSeconds);
+        Func<NodeApprovalPrompt, Task> onPrompted = async prompt =>
         {
-            return Error(
-                request.CallKey,
-                NodeToolErrorCode.ApprovalDenied,
-                "Desktop control (CUA) action was denied or timed out on the local device.");
-        }
+            onLocalPrompt?.Invoke(prompt);
+            if (onStatus is not null)
+                await onStatus(new NodeToolStatusUpdate(request.CallKey, "awaiting_approval", summary, prompt.ApprovalId)).ConfigureAwait(false);
+        };
+
+        var outcome = approvals is LocalApprovalQueue queue
+            ? await queue.RequestApprovalWithOutcomeAsync(
+                request.CallKey, request.Tool, summary, path: null, detail: detail,
+                request.AgentName, approvalTimeout, onPrompted, ct).ConfigureAwait(false)
+            : new NodeApprovalOutcome(await approvals.RequestApprovalAsync(
+                request.CallKey, request.Tool, summary, path: null, detail: detail,
+                request.AgentName, approvalTimeout, onPrompted, ct).ConfigureAwait(false));
 
         if (onStatus is not null)
             await onStatus(new NodeToolStatusUpdate(request.CallKey, "running", summary)).ConfigureAwait(false);
 
-        return null;
+        if (outcome.Decision != NodeApprovalDecision.AllowOnce)
+        {
+            return (Error(
+                request.CallKey,
+                NodeToolErrorCode.ApprovalDenied,
+                "Desktop control (CUA) action was denied or timed out on the local device."), null);
+        }
+
+        return (null, outcome.LeaseMinutes);
     }
 
     private string DescribeTarget(DeviceCuaArgs args)

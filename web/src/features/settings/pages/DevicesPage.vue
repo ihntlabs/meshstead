@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronRight, Copy, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { Check, ChevronRight, Copy, Download, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, useId } from 'vue'
 import { toast } from 'vue-sonner'
@@ -24,6 +24,7 @@ const {
   suggestedName,
   pairError,
   activePairCode,
+  pairDeepLink,
   copied,
   editingDevice,
   renameDraft,
@@ -40,32 +41,44 @@ const {
 
 const deviceNameInputId = useId()
 const renameInputId = useId()
-const unixTabId = useId()
 const windowsTabId = useId()
+const macosTabId = useId()
+const linuxTabId = useId()
 const installPanelId = useId()
 
-type InstallPlatform = 'unix' | 'windows'
+type InstallPlatform = 'windows' | 'macos' | 'linux'
 
 const INSTALL_COMMANDS: Record<InstallPlatform, string> = {
-  unix: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
   windows: 'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+  macos: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
+  linux: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
 }
 
 const CUA_INSTALL_COMMANDS: Record<InstallPlatform, string> = {
-  unix: 'curl -fsSL https://cua.ai/driver/install.sh | sh',
   windows: 'irm https://cua.ai/driver/install.ps1 | iex',
+  macos: 'curl -fsSL https://cua.ai/driver/install.sh | sh',
+  linux: 'curl -fsSL https://cua.ai/driver/install.sh | sh',
 }
 
 const GITHUB_RELEASES_URL = 'https://github.com/jeffcj/meshstead/releases'
 
 function detectDefaultPlatform(): InstallPlatform {
-  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
-    return 'windows'
+  if (typeof navigator !== 'undefined') {
+    if (/windows/i.test(navigator.userAgent)) return 'windows'
+    if (/macintosh|mac os x/i.test(navigator.userAgent)) return 'macos'
   }
-  return 'unix'
+  return 'linux'
 }
 
 const installPlatform = shallowRef<InstallPlatform>(detectDefaultPlatform())
+const activeTabId = computed(() => {
+  if (installPlatform.value === 'windows') return windowsTabId
+  if (installPlatform.value === 'macos') return macosTabId
+  return linuxTabId
+})
+const desktopDownloadLabel = computed(() =>
+  installPlatform.value === 'windows' ? 'Download for Windows (.exe)' : 'Download for macOS (.dmg)',
+)
 const installCommand = computed(() => INSTALL_COMMANDS[installPlatform.value])
 const cuaInstallCommand = computed(() => CUA_INSTALL_COMMANDS[installPlatform.value])
 const { copy: copyInstallText, copied: installCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
@@ -159,25 +172,8 @@ function postureSummary(d: UserDeviceView): string {
         <div
           role="tablist"
           aria-label="Operating system"
-          class="inline-flex rounded-xl border bg-muted/40 p-1"
+          class="inline-flex flex-wrap rounded-xl border bg-muted/40 p-1"
         >
-          <button
-            :id="unixTabId"
-            type="button"
-            role="tab"
-            data-install-tab="unix"
-            :aria-selected="installPlatform === 'unix'"
-            :aria-controls="installPanelId"
-            :class="[
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
-              installPlatform === 'unix'
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            ]"
-            @click="installPlatform = 'unix'"
-          >
-            macOS / Linux
-          </button>
           <button
             :id="windowsTabId"
             type="button"
@@ -195,46 +191,153 @@ function postureSummary(d: UserDeviceView): string {
           >
             Windows
           </button>
+          <button
+            :id="macosTabId"
+            type="button"
+            role="tab"
+            data-install-tab="macos"
+            :aria-selected="installPlatform === 'macos'"
+            :aria-controls="installPanelId"
+            :class="[
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+              installPlatform === 'macos'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            @click="installPlatform = 'macos'"
+          >
+            macOS
+          </button>
+          <button
+            :id="linuxTabId"
+            type="button"
+            role="tab"
+            data-install-tab="linux"
+            :aria-selected="installPlatform === 'linux'"
+            :aria-controls="installPanelId"
+            :class="[
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+              installPlatform === 'linux'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            @click="installPlatform = 'linux'"
+          >
+            Linux / CLI
+          </button>
         </div>
 
         <div
           :id="installPanelId"
           role="tabpanel"
-          :aria-labelledby="installPlatform === 'unix' ? unixTabId : windowsTabId"
-          class="space-y-2.5"
+          :aria-labelledby="activeTabId"
+          class="space-y-3"
         >
-          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <pre
-              data-install-command
-              class="flex-1 overflow-x-auto rounded-xl border bg-muted/40 px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground"
-            ><code>{{ installCommand }}</code></pre>
-            <Button
-              type="button"
-              variant="outline"
-              data-copy-install-command
-              class="shrink-0 pointer-coarse:min-h-11"
-              @click="copyInstallCommand"
-            >
-              <Check v-if="installCopied" data-icon="inline-start" />
-              <Copy v-else data-icon="inline-start" />
-              {{ installCopied ? 'Copied' : 'Copy command' }}
-            </Button>
-          </div>
+          <template v-if="installPlatform === 'windows' || installPlatform === 'macos'">
+            <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between rounded-xl border bg-muted/30 p-3.5">
+              <div class="space-y-1">
+                <p class="text-sm font-medium text-foreground">
+                  {{ installPlatform === 'windows' ? 'Meshstead Node for Windows (x64 & ARM64)' : 'Meshstead Node for macOS (Apple Silicon)' }}
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  {{ installPlatform === 'windows'
+                    ? 'Per-user desktop tray installer (no admin prompt required). Pair with one click, manage folders visually, and approve actions in-app.'
+                    : 'Menu bar app with one-click pairing, visual folder permissions, and native approval cards.' }}
+                </p>
+              </div>
+              <Button
+                as="a"
+                :href="GITHUB_RELEASES_URL"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-desktop-download-link
+                class="shrink-0 pointer-coarse:min-h-11"
+              >
+                <Download data-icon="inline-start" />
+                {{ desktopDownloadLabel }}
+              </Button>
+            </div>
 
-          <p class="text-xs text-muted-foreground">
-            Prefer a manual install? Download standalone NativeAOT binaries and verify
-            <code class="font-mono">SHA256SUMS.txt</code> on
-            <a
-              :href="GITHUB_RELEASES_URL"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-github-releases-link
-              class="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:py-1"
+            <details
+              data-cli-install-details
+              class="group rounded-xl border bg-muted/20 px-3.5 py-2 text-xs text-muted-foreground"
             >
-              GitHub Releases
-              <ExternalLink class="size-3" aria-hidden="true" />
-            </a>.
-          </p>
+              <summary
+                class="flex cursor-pointer list-none items-center gap-1.5 font-medium text-foreground select-none focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden"
+              >
+                <ChevronRight class="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+                Prefer the standalone CLI?
+              </summary>
+              <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <pre
+                    data-install-command
+                    class="flex-1 overflow-x-auto rounded-xl border bg-card px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground"
+                  ><code>{{ installCommand }}</code></pre>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-copy-install-command
+                    class="shrink-0 pointer-coarse:min-h-11"
+                    @click="copyInstallCommand"
+                  >
+                    <Check v-if="installCopied" data-icon="inline-start" />
+                    <Copy v-else data-icon="inline-start" />
+                    {{ installCopied ? 'Copied' : 'Copy command' }}
+                  </Button>
+                </div>
+                <p>
+                  Standalone archives and <code class="font-mono">SHA256SUMS.txt</code> are also on
+                  <a
+                    :href="GITHUB_RELEASES_URL"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-github-releases-link
+                    class="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:py-1"
+                  >
+                    GitHub Releases
+                    <ExternalLink class="size-3" aria-hidden="true" />
+                  </a>.
+                </p>
+              </div>
+            </details>
+          </template>
+
+          <template v-else>
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <pre
+                data-install-command
+                class="flex-1 overflow-x-auto rounded-xl border bg-muted/40 px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground"
+              ><code>{{ installCommand }}</code></pre>
+              <Button
+                type="button"
+                variant="outline"
+                data-copy-install-command
+                class="shrink-0 pointer-coarse:min-h-11"
+                @click="copyInstallCommand"
+              >
+                <Check v-if="installCopied" data-icon="inline-start" />
+                <Copy v-else data-icon="inline-start" />
+                {{ installCopied ? 'Copied' : 'Copy command' }}
+              </Button>
+            </div>
+
+            <p class="text-xs text-muted-foreground">
+              Supports <code class="font-mono">linux-x64</code>, <code class="font-mono">linux-arm64</code>, and
+              <code class="font-mono">systemd --user</code>. Download tarballs and verify
+              <code class="font-mono">SHA256SUMS.txt</code> on
+              <a
+                :href="GITHUB_RELEASES_URL"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-github-releases-link
+                class="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:py-1"
+              >
+                GitHub Releases
+                <ExternalLink class="size-3" aria-hidden="true" />
+              </a>.
+            </p>
+          </template>
         </div>
 
         <details
@@ -318,6 +421,22 @@ meshstead-node policy set-cua lease</code></pre>
             <span class="text-xs text-muted-foreground">
               Expires {{ formatDateTime(activePairCode.expiresAt) }}
             </span>
+          </div>
+
+          <div v-if="pairDeepLink" class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border bg-card p-3">
+            <div class="space-y-0.5">
+              <p class="text-xs font-medium text-foreground">Using the Meshstead Node desktop app?</p>
+              <p class="text-xs text-muted-foreground">Hand off this 5-minute code directly to your tray app.</p>
+            </div>
+            <Button
+              as="a"
+              :href="pairDeepLink"
+              data-open-pair-deeplink
+              class="shrink-0 pointer-coarse:min-h-11"
+            >
+              <ExternalLink data-icon="inline-start" />
+              Open in Meshstead Node
+            </Button>
           </div>
 
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
