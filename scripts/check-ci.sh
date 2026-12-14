@@ -111,6 +111,18 @@ run_frontend() {
 
   echo "==> [frontend 4/4] Build"
   pnpm -C web build
+
+  echo "==> [node-app 1/4] Lint"
+  pnpm -C node-app lint
+
+  echo "==> [node-app 2/4] Typecheck"
+  pnpm -C node-app typecheck
+
+  echo "==> [node-app 3/4] Vitest"
+  pnpm -C node-app exec vitest run --maxWorkers="${VITEST_MAX_WORKERS:-4}"
+
+  echo "==> [node-app 4/4] Build"
+  pnpm -C node-app build
 }
 
 if [[ "$RUN_BACKEND" -eq 1 ]]; then

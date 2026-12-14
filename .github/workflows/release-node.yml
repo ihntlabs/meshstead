@@ -115,9 +115,159 @@ jobs:
           name: meshstead-node-${{ matrix.rid }}
           path: release-assets/meshstead-node-*
 
+  build-desktop:
+    name: Desktop App (${{ matrix.rid }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-2022
+            rust_target: x86_64-pc-windows-msvc
+            bundle: nsis
+            bin_ext: ".exe"
+            archive: zip
+          - rid: win-arm64
+            runner: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            bundle: nsis
+            bin_ext: ".exe"
+            archive: zip
+          - rid: osx-arm64
+            runner: macos-15
+            rust_target: aarch64-apple-darwin
+            bundle: dmg
+            bin_ext: ""
+            archive: tar.gz
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            v="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_NAME}" == node-v* ]]; then
+            v="${GITHUB_REF_NAME#node-v}"
+          elif [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            v="0.0.0-${GITHUB_SHA::8}"
+          fi
+          if [[ "$v" =~ ^([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            semver="${BASH_REMATCH[1]}"
+          else
+            semver="0.2.0"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
+
+      - name: Download sidecar archive
+        uses: actions/download-artifact@v4
+        with:
+          name: meshstead-node-${{ matrix.rid }}
+          path: downloaded-cli
+
+      - name: Stage sidecar binary (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          mkdir -p node-app/src-tauri/binaries
+          tar -xzf downloaded-cli/meshstead-node-*.tar.gz -C downloaded-cli
+          cp downloaded-cli/meshstead-node "node-app/src-tauri/binaries/meshstead-node-${{ matrix.rust_target }}"
+          chmod 0755 "node-app/src-tauri/binaries/meshstead-node-${{ matrix.rust_target }}"
+          "node-app/src-tauri/binaries/meshstead-node-${{ matrix.rust_target }}" --version
+
+      - name: Stage sidecar binary (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "node-app/src-tauri/binaries" | Out-Null
+          $zip = Get-ChildItem -Path "downloaded-cli" -Filter "meshstead-node-*.zip" | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath "downloaded-cli/extracted" -Force
+          $dest = "node-app/src-tauri/binaries/meshstead-node-${{ matrix.rust_target }}.exe"
+          Copy-Item "downloaded-cli/extracted/meshstead-node.exe" $dest -Force
+          & $dest --version
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: node-app/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: node-app/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: node-app/src-tauri -> target
+
+      - name: Sync Tauri bundle version
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "node-app/src-tauri/tauri.conf.json";
+            const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+            cfg.version = process.env.SEMVER;
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+          '
+        env:
+          SEMVER: ${{ steps.ver.outputs.semver }}
+
+      - name: Install frontend dependencies & verify
+        shell: bash
+        run: |
+          pnpm -C node-app install --frozen-lockfile
+          pnpm -C node-app lint
+          pnpm -C node-app typecheck
+          pnpm -C node-app test
+
+      - name: Build Tauri installer
+        shell: bash
+        run: pnpm -C node-app exec tauri build --target "${{ matrix.rust_target }}" --bundles "${{ matrix.bundle }}"
+
+      - name: Stage desktop installer (Windows)
+        if: matrix.bundle == 'nsis'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          $exe = Get-ChildItem -Path "node-app/src-tauri/target/${{ matrix.rust_target }}/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS setup.exe not found" }
+          Copy-Item $exe.FullName "release-assets/Meshstead-Node-${{ steps.ver.outputs.version }}-${{ matrix.rid }}-setup.exe" -Force
+
+      - name: Stage desktop installer (macOS)
+        if: matrix.bundle == 'dmg'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          dmg=$(find "node-app/src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n1)
+          test -n "$dmg"
+          cp "$dmg" "release-assets/Meshstead-Node-${{ steps.ver.outputs.version }}-${{ matrix.rid }}.dmg"
+
+      - name: Upload desktop installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshstead-node-app-${{ matrix.rid }}
+          path: release-assets/Meshstead-Node-*
+
   release:
     name: Publish GitHub Release assets
-    needs: build
+    needs: [build, build-desktop]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     permissions:
@@ -133,7 +283,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
-          sha256sum meshstead-node-* > SHA256SUMS.txt
+          sha256sum meshstead-node-* Meshstead-Node-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish release assets

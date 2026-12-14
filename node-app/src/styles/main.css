@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f5f6f0;
+  --foreground: #23291f;
+  --card: #fdfdfa;
+  --card-foreground: #23291f;
+  --primary: #2e6b4e;
+  --primary-foreground: #f6fbf7;
+  --secondary: #e8ece1;
+  --secondary-foreground: #23291f;
+  --muted: #eceee6;
+  --muted-foreground: #596254;
+  --accent: #fbebc4;
+  --accent-foreground: #4a3511;
+  --destructive: #b0372b;
+  --destructive-foreground: #fdf6f5;
+  --border: #dde1d5;
+  --input: #c9cfbf;
+  --ring: #2e6b4e;
+  --notice: #f2effa;
+  --notice-border: #d3cbee;
+  --notice-foreground: #2e2650;
+  --status-success: #1f7a4c;
+  --status-warning: #9a5a12;
+  --status-info: #1f5f8b;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #181c17;
+    --foreground: #e8ebe2;
+    --card: #20251f;
+    --card-foreground: #e8ebe2;
+    --primary: #84c9a0;
+    --primary-foreground: #0f2419;
+    --secondary: #283026;
+    --secondary-foreground: #e8ebe2;
+    --muted: #252b23;
+    --muted-foreground: #a3ab9b;
+    --accent: #3a3019;
+    --accent-foreground: #f6e2b4;
+    --destructive: #f0968a;
+    --destructive-foreground: #2a0d0a;
+    --border: #313830;
+    --input: #3e473b;
+    --ring: #84c9a0;
+    --notice: #221e33;
+    --notice-border: #433a66;
+    --notice-foreground: #e2dcf7;
+    --status-success: #7fd4a1;
+    --status-warning: #f1bd6b;
+    --status-info: #7dc0eb;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-*: initial;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-notice: var(--notice);
+  --color-notice-border: var(--notice-border);
+  --color-notice-foreground: var(--notice-foreground);
+  --color-status-success: var(--status-success);
+  --color-status-warning: var(--status-warning);
+  --color-status-info: var(--status-info);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased select-none;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
