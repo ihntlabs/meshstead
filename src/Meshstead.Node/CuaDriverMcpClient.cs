@@ -249,6 +249,16 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
     }
 
+    /// <summary>Returns true when <paramref name="canonicalToolName"/> is already initialized and its cached inputSchema marks <paramref name="propertyName"/> as required.</summary>
+    public bool ToolRequiresProperty(string canonicalToolName, string propertyName)
+    {
+        if (!_initialized || string.IsNullOrWhiteSpace(propertyName))
+            return false;
+
+        var resolved = ResolveToolName(canonicalToolName);
+        return _toolRequiredProperties.TryGetValue(resolved, out var req) && req.Contains(propertyName);
+    }
+
     /// <summary>Ensures the MCP session is initialized and returns true when <paramref name="canonicalToolName"/> (or a known alias) is advertised.</summary>
     public async Task<bool> SupportsToolAsync(string canonicalToolName, CancellationToken ct)
     {

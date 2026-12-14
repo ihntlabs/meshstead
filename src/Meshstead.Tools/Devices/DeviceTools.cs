@@ -646,7 +646,7 @@ public sealed class DeviceScreenshotTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Captures a PNG screenshot on the user's paired local device (strictly opt-in via local policy.json screen: Ask or Allow) and attaches it privately to this 1-on-1 chat. Available only in a private 1-on-1 chat.",
+        "Captures a standalone full-monitor PNG screenshot on the user's paired local device (governed by local policy.json screen: Ask or Allow; independent of cua policy — use device_cua for window-level CUA capture) and attaches it privately to this 1-on-1 chat.",
         Schema,
         ToolEffect.Write,
         DeviceToolRunner.ScreenshotTimeout,
@@ -874,7 +874,7 @@ public sealed class DeviceCuaTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Controls desktop application windows on the user's paired local device via cua-driver MCP (strictly opt-in via local policy.json cua: Ask or Lease). Start with list_windows, then capture for Set-of-Marks element tokens, and prefer element_token actions with default delivery_mode 'background'. Available only in a private 1-on-1 chat.",
+        "Controls desktop application windows on the user's paired local device via cua-driver MCP (governed by local policy.json cua: Ask or Lease, independent of screen policy). Start with list_windows, then capture for Set-of-Marks element tokens, and prefer element_token actions with default delivery_mode 'background'. 'Sent, effect not verified' means input was delivered without auto-capture (call capture to verify rather than retrying); hotkey/press_key may omit pid/window_id for global OS chords. Available only in a private 1-on-1 chat.",
         Schema,
         ToolEffect.Write,
         DeviceToolRunner.ScreenshotTimeout,

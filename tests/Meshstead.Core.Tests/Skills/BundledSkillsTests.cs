@@ -61,10 +61,15 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("scratchpad");
         guide.Body.ShouldContain("knowledge_search");
         guide.Body.ShouldContain("board_list");
+        guide.Body.ShouldContain("card_dispatch");
+        guide.Body.ShouldContain("jobs_list");
+        guide.Body.ShouldNotContain("job_list");
         guide.Body.ShouldContain("job_manage");
         guide.Body.ShouldContain("meshstead-node");
         guide.Body.ShouldContain("device_status");
         guide.Body.ShouldContain("device_cua");
+        guide.Body.ShouldContain("independent of `screen:` policy");
+        guide.Body.ShouldContain("Sent, effect not verified");
         guide.Body.ShouldContain("install-node.sh");
         guide.Body.ShouldContain("install-node.ps1");
         guide.Body.ShouldContain("https://github.com/jeffcj/meshstead/releases");
@@ -110,6 +115,8 @@ public class BundledSkillsTests
         integrations.Body.ShouldContain("vault_fill");
         integrations.Body.ShouldContain("ssh_key_generate");
         integrations.Body.ShouldContain("network_allow_endpoints");
+        integrations.Body.ShouldContain("tool_search");
+        integrations.Body.ShouldNotContain("mcp_tool_search");
     }
 
     [Fact]

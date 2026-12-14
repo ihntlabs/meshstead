@@ -6,7 +6,7 @@ namespace Meshstead.Skills;
 /// </summary>
 public sealed class MeshsteadBundledSkills : IBundledSkills
 {
-    public const string Version = "2026.1";
+    public const string Version = "2026.2";
     public const string GuideName = "meshstead-guide";
     public const string IntegrationsName = "meshstead-integrations";
 
@@ -35,7 +35,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         ### Personal & Workspace Settings
         - **Account & Channels** — Profile, Sign-in (password/passkeys), Notifications, Channels (link personal Telegram/Discord/Slack accounts), API keys; admins also see **Organization bots**.
         - **Devices** — Pair a personal laptop or workstation via `meshstead-node`.
-        - **Jobs** — View and manage recurring or one-shot scheduled automations (`job_list`, `job_manage`).
+        - **Jobs** — View and manage recurring or one-shot scheduled automations (`jobs_list`, `job_manage`).
         - **Knowledge, Memory & Skills** — Tabs for **Knowledge** (collections & documents), **Memory** (pinned notes and learned memories), **Skills** (reusable procedures), and (admin) **External memory**.
         - **Integrations & Credentials** — Tabs for **Connections** (OAuth, Git/GitHub, Home Assistant), **Secrets** (personal encrypted secrets & SSH keys), **Mail & Calendar**, and (admin) **Plugins & MCP**.
         - **Workspace & Network** — **Network activity** (outbound request logs), plus (admin) **Sandbox** and **Network rules** (allowlist).
@@ -73,8 +73,8 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
 
         ## Knowledge Collections, Kanban Boards & Jobs
         - **Knowledge collections**: Shared, room, or personal document collections managed under **Knowledge, Memory & Skills → Knowledge** and queried with `knowledge_search`, `knowledge_list`, and `knowledge_read`.
-        - **Kanban Boards**: Track multi-step work with `board_list`, `card_create`, `card_update`, `card_move`, `card_assign`, and `card_comment` (admins manage boards via `admin_manage_boards`).
-        - **Jobs**: Create or manage scheduled recurring or one-shot automations in **Settings → Jobs** or via `job_list` and `job_manage`.
+        - **Kanban Boards**: Track multi-step work with `board_list`, `card_create`, `card_update`, `card_move`, `card_assign`, `card_comment`, and `card_dispatch` (admins manage boards via `admin_manage_boards`).
+        - **Jobs**: Create or manage scheduled recurring or one-shot automations in **Settings → Jobs** or via `jobs_list` and `job_manage`.
 
         ## Companion Device Pairing (`meshstead-node`) & Desktop CUA (`device_cua`)
         - **Install `meshstead-node`**:
@@ -83,13 +83,17 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
           - **Manual prebuilt binaries**: Download from GitHub Releases at `https://github.com/jeffcj/meshstead/releases` (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`) and verify against `SHA256SUMS.txt`.
           - **Build from source**: Run `./scripts/build-node.sh` from a Meshstead checkout (requires .NET 10 SDK).
         - **Pair & run**: Generate a one-time pairing code under **Settings → Devices**, run `meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> --name "<Device>"`, configure local rules with `meshstead-node policy`, and bring it online with `meshstead-node run` (or `meshstead-node service install`).
-        - **Available tools (private 1:1 chats only)**: Once online and unpaused, `device_status`, `device_list_files`, `device_read_file`, `device_edit_file`, `device_write_file`, `device_exec`, `device_screenshot`, and `device_cua` appear only for capabilities not set to `Off` in local `policy.json`.
+        - **Available tools & 4 independent local `policy.json` gates (private 1:1 chats only)**: Once online and unpaused, `device_status` appears alongside tools whose capability is not set to `Off` locally:
+          - `files:` (`device_list_files`, `device_read_file`, `device_edit_file`, `device_write_file`)
+          - `shell:` (`device_exec`)
+          - `screen:` (`device_screenshot` — standalone full-monitor PNG capture)
+          - `cua:` (`device_cua` — window listing, Set-of-Marks capture, and desktop input via `cua-driver`; **independent of `screen:` policy**)
         - **Desktop CUA setup (`device_cua` + `cua-driver`)**:
           - Opt-in desktop automation defaults to `cua: Off`. Install the local `cua-driver` runtime first:
             - **macOS / Linux**: `curl -fsSL https://cua.ai/driver/install.sh | sh`
             - **Windows (PowerShell)**: `irm https://cua.ai/driver/install.ps1 | iex`
           - Verify driver health with `meshstead-node cua doctor`, opt in with `meshstead-node policy set-cua lease` (or `ask`), restart `meshstead-node`, and revoke any active lease anytime with `meshstead-node cua revoke` (or pause the device in chat / **Settings → Devices**).
-          - **CUA best-practice loop**: Call `device_cua(action: "list_windows")` first, then `device_cua(action: "capture", ...)` to obtain Set-of-Marks `element_token`s and visual window context (kept model-only unless `share: true`), and interact via `element_token` (`click`, `type`, `scroll`) using default `delivery_mode: "background"` so focus is not stolen unless `"foreground"` is required. Password managers and OS auth prompts are hard-blocked locally.
+          - **CUA best-practice loop**: Call `device_cua(action: "list_windows")` first, then `device_cua(action: "capture", ...)` to obtain Set-of-Marks `element_token`s and visual window context (kept model-only unless `share: true`), and interact via `element_token` (`click`, `type`, `scroll`) using default `delivery_mode: "background"` so focus is not stolen unless `"foreground"` is required. If `cua-driver` returns `"Sent, effect not verified"`, the input was delivered without an automatic re-capture — call `capture` to inspect the updated UI rather than blindly retrying. Global chords (`hotkey`/`press_key` without `pid`/`window_id`) automatically target the desktop shell window when required by the driver. Password managers and OS auth prompts are hard-blocked locally.
 
         ## Skill Scripts & Declarative Workspace Verification
         - **Skill scripts (`skill_run_script`)**: Skills can bundle helper scripts under `scripts/` (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`) and run them directly in the workspace sandbox without copying them by hand.
@@ -126,7 +130,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         ## MCP Servers
         - Supports **HTTP** MCP servers (`auth_kind`: `none`, `bearer`, `header`, or `oauth`) and sandboxed **stdio** servers (`npx`, `uvx`, etc., with `plain_env` and encrypted `secret_env_keys`).
         - Admins can search and wire servers in chat via `mcp_search_registry`, `mcp_register_server`, `mcp_enable_tools`, `admin_manage_mcp`, and `admin_request_config(target: "mcp_server")`, or in **Settings → Integrations & Credentials → Plugins & MCP**.
-        - Agents discover deferred MCP tools on demand with `mcp_tool_search`.
+        - Agents discover deferred specialty and MCP tools on demand with `tool_search` (active core, workspace, mail/calendar, and online `device_*` tools are already declared in your tool list).
 
         ## Home Assistant
         - Enable the bundled `home_assistant` plugin under **Settings → Integrations & Credentials → Plugins & MCP** (or via `admin_manage_capabilities`).

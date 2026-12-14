@@ -471,7 +471,10 @@ public static class McpToolSearch
         return JsonSerializer.Serialize(new
         {
             query = string.IsNullOrWhiteSpace(query) ? null : query.Trim(),
+            scope = "deferred_only",
             total_available = allCandidates.Count,
+            total_deferred = allCandidates.Count,
+            note = "Only deferred specialty and MCP tools are searched here. Active tools already declared in your tool list (workspace, memory, skills, web, mail/calendar, and any online device_* tools) are NOT listed in tool_search — check your declared tool schemas directly.",
             groups = groups.Count > 0 ? groups : null,
             servers = servers.Count > 0 ? servers : null,
             matched_tool_names = matches.Select(m => m.ToolName).ToList(),
