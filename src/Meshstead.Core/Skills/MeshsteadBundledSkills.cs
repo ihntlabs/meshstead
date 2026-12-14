@@ -79,6 +79,10 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         ## Companion Device Pairing (`meshstead-node`)
         - Pair a laptop or workstation under **Settings → Devices**, configure allowed local directories/shell rules with `meshstead-node policy`, and bring it online with `meshstead-node run`.
         - Once online and unpaused, `device_status`, `device_list_files`, `device_read_file`, `device_edit_file`, `device_write_file`, `device_exec`, and `device_screenshot` become available strictly inside that owner's private 1:1 chats.
+
+        ## Skill Scripts & Declarative Workspace Verification
+        - **Skill scripts (`skill_run_script`)**: Skills can bundle helper scripts under `scripts/` (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`) and run them directly in the workspace sandbox without copying them by hand.
+        - **Workspace verification hooks**: Repositories can declare `<!-- meshstead:verify <command> -->` or YAML frontmatter `verify:` in `.meshstead.md`, `AGENTS.md`, or `CLAUDE.md` so pre-completion verification cites the exact project checks after code or config edits.
         """;
 
     private const string IntegrationsBody =

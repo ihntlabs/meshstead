@@ -128,6 +128,9 @@ public static class PlatformPrompt
     private const string SkillsScript =
         "To run a script from a skill, read it with " + SkillTools.View + " and write it into your workspace with " + WriteFileTool + ".";
 
+    private const string SkillsRunScript =
+        "To run a script bundled under scripts/ in a skill, call " + SkillTools.RunScript + " directly in your workspace sandbox instead of copying it by hand.";
+
     /// <summary>
     /// The skills block, the head's last (skills spec §2): its paragraphs, then one <c>{name} — {description}</c> line per skill in
     /// <paramref name="lines"/>, in the order given, or <see cref="NoSkillsYet"/>. Null unless <paramref name="agentTools"/> holds
@@ -146,10 +149,13 @@ public static class PlatformPrompt
     /// <summary>The skills block as the admin's prompt page shows it: the same paragraphs, with <see cref="SkillsVary"/> in place of the list.</summary>
     public static string SkillsPreview(IReadOnlyCollection<string> agentTools) => SkillsParagraphs(agentTools) + "\n\n" + SkillsVary;
 
-    private static string SkillsParagraphs(IReadOnlyCollection<string> agentTools) =>
-        SkillsOpening
-        + (agentTools.Contains(SkillTools.Manage) ? "\n" + SkillsManage : "")
-        + (agentTools.Contains(WriteFileTool) ? "\n" + SkillsScript : "");
+    private static string SkillsParagraphs(IReadOnlyCollection<string> agentTools)
+    {
+        var canRunScripts = agentTools.Contains(SkillTools.RunScript) || agentTools.Contains("terminal") || agentTools.Contains("execute_code");
+        return SkillsOpening
+            + (agentTools.Contains(SkillTools.Manage) ? "\n" + SkillsManage : "")
+            + (canRunScripts ? "\n" + SkillsRunScript : agentTools.Contains(WriteFileTool) ? "\n" + SkillsScript : "");
+    }
 
     /// <summary>
     /// The knowledge block: lists every <see cref="KnowledgeCollection"/> usable in the current conversation.

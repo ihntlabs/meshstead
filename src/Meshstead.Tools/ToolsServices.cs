@@ -311,6 +311,7 @@ public static class ToolsServices
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
             services.AddSingleton<ITool, TerminalTool>();
             services.AddSingleton<ITool, ExecuteCodeTool>();
+            services.AddSingleton<ITool, SkillRunScriptTool>();
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
             services.AddSingleton<ITool, EditFileTool>();

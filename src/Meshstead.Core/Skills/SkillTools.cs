@@ -8,6 +8,7 @@ public static class SkillTools
 {
     public const string View = "skill_view";
     public const string Manage = "skill_manage";
+    public const string RunScript = "skill_run_script";
 
     public const string ViewSchema =
         """{"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string","description":"A file of the skill, to read it instead."}},"required":["name"]}""";
@@ -25,4 +26,10 @@ public static class SkillTools
 
     public const string ManageDescription =
         "Save or change one of your skills. \"create\" needs name, description (one line) and body. \"patch\" changes one: give find and replace to change one place, or body to replace all of it; description and new_name change those. \"write_file\" and \"remove_file\" take a path under references/, scripts/ or templates/, and a file's content is given here as text, never as a workspace path. \"delete\" removes it. Every change is shown to the people here with Undo.";
+
+    public const string RunScriptSchema =
+        """{"type":"object","properties":{"skill":{"type":"string","description":"Name of a skill usable in this conversation."},"path":{"type":"string","description":"Relative path of a script file under scripts/ (e.g. scripts/check.py)."},"args":{"type":"array","items":{"type":"string"},"description":"Optional positional arguments passed safely to the script."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this run only."}},"required":["skill","path"]}""";
+
+    public const string RunScriptDescription =
+        "Runs a helper script bundled under scripts/ inside one of your skills (.py, .sh, .bash, .js, .mjs, or .cjs) directly in this conversation's workspace sandbox, with optional positional arguments, timeout, and saved secrets. Uses the same workspace isolation, egress controls, Network line, and undo checkpoint as execute_code.";
 }

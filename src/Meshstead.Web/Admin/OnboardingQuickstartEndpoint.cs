@@ -106,6 +106,7 @@ public static class OnboardingQuickstartEndpoint
         MemoryTools.Forget,
         SkillTools.View,
         SkillTools.Manage,
+        SkillTools.RunScript,
         "session_search",
         ListTools.Read,
         ListTools.Add,
