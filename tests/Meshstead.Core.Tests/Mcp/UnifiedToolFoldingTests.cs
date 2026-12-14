@@ -174,6 +174,9 @@ public class UnifiedToolFoldingTests
 
         using (var doc = JsonDocument.Parse(searchResultJson))
         {
+            doc.RootElement.GetProperty("scope").GetString().ShouldBe("deferred_only");
+            doc.RootElement.GetProperty("total_deferred").GetInt32().ShouldBe(candidates.Count);
+            doc.RootElement.GetProperty("note").GetString()!.ShouldContain("Active tools");
             doc.RootElement.GetProperty("matched_tool_names").EnumerateArray().Select(e => e.GetString())
                 .ShouldBe(["ha_list_entities", "mcp_gh_list_prs"]);
         }

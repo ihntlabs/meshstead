@@ -45,7 +45,7 @@ public sealed class ToolSearchTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search and unlock deferred built-in and MCP tools enabled for this agent by keyword, group, or server name. Returns full descriptions and parameter schemas and makes matched tools callable on the next step.",
+        "Search and unlock DEFERRED specialty built-in and MCP tools enabled for this agent by keyword, group, or server name. Only deferred tools appear here; active core/workspace/memory/skills/web/mail/device_* tools are already declared directly in your tool list. Returns full schemas and makes matched tools callable on the next step.",
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(10),

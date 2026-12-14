@@ -25,7 +25,7 @@ public sealed partial class NodeCuaRunner(
     private readonly SemaphoreSlim _leasePromptLock = new(1, 1);
     private readonly ConcurrentDictionary<string, WindowMetadata> _knownWindows = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed record WindowMetadata(string? App, string? Title, int? Pid = null);
+    private sealed record WindowMetadata(string? App, string? Title, int? Pid = null, string? WindowId = null);
 
     [GeneratedRegex(@"^\s*-\s+(?<app>.+?)\s+\(pid\s+(?<pid>\d+)\)\s+""(?<title>.*)""\s+\[window_id:\s*(?<win>[^\]]+)\]", RegexOptions.CultureInvariant)]
     private static partial Regex PlainTextWindowLineRegex();
@@ -144,7 +144,50 @@ public sealed partial class NodeCuaRunner(
             }
         }
 
-        var (mcpTool, mcpArgs) = BuildMcpCall(action, args, deliveryMode, omitAppWhenTargetResolved: resolvedTarget);
+        // Global OS chords (hotkey/press_key without pid/window_id): resolve the desktop shell window
+        // (e.g. "Program Manager" / explorer.exe on Windows, Finder on macOS) when cua-driver requires pid.
+        var effectiveArgs = args;
+        if (action is "hotkey" or "press_key"
+            && args.Pid is null
+            && string.IsNullOrWhiteSpace(args.WindowId)
+            && await driver.SupportsToolAsync("list_windows", linked.Token).ConfigureAwait(false))
+        {
+            if (FindDesktopShellTarget() is null)
+            {
+                using var shellRefreshDoc = JsonDocument.Parse("{}");
+                CuaMcpCallResult shellRefreshRes;
+                try
+                {
+                    shellRefreshRes = await driver.CallToolAsync("list_windows", shellRefreshDoc.RootElement, linked.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    return Error(
+                        request.CallKey,
+                        NodeToolErrorCode.TimedOut,
+                        string.Create(CultureInfo.InvariantCulture, $"device_cua action '{action}' timed out after {timeoutSecs} seconds."));
+                }
+
+                if (shellRefreshRes.Ok)
+                    _ = IndexAndFilterWindowsOutput(shellRefreshRes.Text);
+            }
+
+            if (driver.ToolRequiresProperty(action, "pid") && FindDesktopShellTarget() is { } shellTarget)
+            {
+                var shellEval = policy.EvaluateCua(action, shellTarget.App, shellTarget.Title);
+                if (shellEval.Decision == PolicyDecision.Deny)
+                    return Error(request.CallKey, NodeToolErrorCode.AppBlocked, shellEval.Reason);
+
+                effectiveArgs = args with
+                {
+                    Pid = shellTarget.Pid,
+                    WindowId = shellTarget.WindowId,
+                };
+                resolvedTarget = true;
+            }
+        }
+
+        var (mcpTool, mcpArgs) = BuildMcpCall(action, effectiveArgs, deliveryMode, omitAppWhenTargetResolved: resolvedTarget);
         CuaMcpCallResult result;
         try
         {
@@ -610,7 +653,7 @@ public sealed partial class NodeCuaRunner(
                 var winId = match.Groups["win"].Value.Trim();
                 int? parsedPid = int.TryParse(match.Groups["pid"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) ? p : null;
 
-                var meta = new WindowMetadata(app, title, parsedPid);
+                var meta = new WindowMetadata(app, title, parsedPid, string.IsNullOrWhiteSpace(winId) ? null : winId);
                 if (!string.IsNullOrWhiteSpace(winId))
                     _knownWindows["win:" + winId] = meta;
                 if (parsedPid is { } pidVal)
@@ -627,6 +670,36 @@ public sealed partial class NodeCuaRunner(
             kept.Add(line);
         }
         return string.Join('\n', kept);
+    }
+
+    private WindowMetadata? FindDesktopShellTarget()
+    {
+        WindowMetadata? fallbackShell = null;
+        foreach (var entry in _knownWindows)
+        {
+            if (!entry.Key.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var meta = entry.Value;
+            if (meta.Pid is null || string.IsNullOrWhiteSpace(meta.WindowId))
+                continue;
+            if (policy.IsCuaAppDenied(meta.App, meta.Title) || IsOverlayWindow(meta.App, meta.Title))
+                continue;
+
+            if (string.Equals(meta.Title, "Program Manager", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(meta.App, "Finder", StringComparison.OrdinalIgnoreCase))
+            {
+                return meta;
+            }
+
+            if (fallbackShell is null
+                && !string.IsNullOrWhiteSpace(meta.App)
+                && (meta.App.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
+                    || meta.App.Equals("explorer", StringComparison.OrdinalIgnoreCase)))
+            {
+                fallbackShell = meta;
+            }
+        }
+        return fallbackShell;
     }
 
     private static bool IsOverlayWindow(string? app, string? title) =>
@@ -675,7 +748,7 @@ public sealed partial class NodeCuaRunner(
 
         if (app is not null || title is not null)
         {
-            var meta = new WindowMetadata(app, title);
+            var meta = new WindowMetadata(app, title, pid, string.IsNullOrWhiteSpace(windowId) ? null : windowId);
             if (!string.IsNullOrWhiteSpace(windowId))
                 _knownWindows["win:" + windowId] = meta;
             if (pid is { } p)
@@ -718,7 +791,7 @@ public sealed partial class NodeCuaRunner(
             var windowId = ReadFirstStringOrNumberProperty(item, "window_id", "windowId", "id", "hwnd");
             var pid = ReadFirstIntProperty(item, "pid", "process_id", "processId");
 
-            var meta = new WindowMetadata(app, title, pid);
+            var meta = new WindowMetadata(app, title, pid, string.IsNullOrWhiteSpace(windowId) ? null : windowId);
             if (!string.IsNullOrWhiteSpace(windowId))
                 _knownWindows["win:" + windowId] = meta;
             if (pid is { } p)

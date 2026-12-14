@@ -625,6 +625,58 @@ public sealed class NodeCuaTests : IDisposable
     }
 
     [Fact]
+    public async Task runner_hotkey_without_target_auto_resolves_desktop_shell_when_pid_required()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var schemas = new Dictionary<string, string>
+        {
+            ["list_windows"] = """{"type":"object","properties":{"app":{"type":"string"}}}""",
+            ["hotkey"] = """{"type":"object","required":["pid","keys"],"properties":{"pid":{"type":"integer"},"window_id":{"type":"integer"},"keys":{"type":"array"},"delivery_mode":{"type":"string"}}}""",
+        };
+        var transport = new FakeCuaTransport(["list_windows", "hotkey"], schemas)
+        {
+            ListWindowsJson = """
+                - explorer.exe (pid 13192) "Downloads - File Explorer" [window_id: 330776] [off-screen]
+                - explorer.exe (pid 13192) "Program Manager" [window_id: 65964]
+                - chrome.exe (pid 32156) "Chat · Meshstead" [window_id: 331144]
+                """,
+        };
+
+        var policy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease }, _fakeHome, _configDir);
+        var leases = new NodeCuaLeaseManager(clock);
+        leases.Grant(TimeSpan.FromMinutes(5), "jules");
+        await using var client = new CuaDriverMcpClient(policy, transport, clock: clock);
+        var runner = new NodeCuaRunner(policy, new FakeApprovalBroker(NodeApprovalDecision.AllowOnce), leases, client, clock: clock);
+
+        var res = await runner.ExecuteAsync(
+            new NodeToolRequest("hk-1", NodeToolNames.Cua, """{"action":"hotkey","keys":["Win","r"]}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        res.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.ShouldNotBeNull();
+        transport.LastToolCallArgs.Value.GetProperty("pid").GetInt32().ShouldBe(13192);
+        transport.LastToolCallArgs.Value.GetProperty("window_id").GetInt64().ShouldBe(65964);
+
+        // When cuaAllowedApps excludes explorer.exe / Program Manager, global hotkey still fails closed.
+        var strictPolicy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease, CuaAllowedApps = ["Notes"] }, _fakeHome, _configDir);
+        var strictLeases = new NodeCuaLeaseManager(clock);
+        strictLeases.Grant(TimeSpan.FromMinutes(5), "jules");
+        var strictTransport = new FakeCuaTransport(["list_windows", "hotkey"], schemas)
+        {
+            ListWindowsJson = transport.ListWindowsJson,
+        };
+        await using var strictClient = new CuaDriverMcpClient(strictPolicy, strictTransport, clock: clock);
+        var strictRunner = new NodeCuaRunner(strictPolicy, new FakeApprovalBroker(NodeApprovalDecision.AllowOnce), strictLeases, strictClient, clock: clock);
+
+        var denied = await strictRunner.ExecuteAsync(
+            new NodeToolRequest("hk-2", NodeToolNames.Cua, """{"action":"hotkey","keys":["Win","r"]}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        denied.Ok.ShouldBeFalse();
+        denied.ErrorCode.ShouldBe(NodeToolErrorCode.AppBlocked);
+    }
+
+    [Fact]
     public async Task runner_refreshes_uncached_windows_blocks_spoofed_allowlist_post_capture_metadata_and_cancel_race()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
