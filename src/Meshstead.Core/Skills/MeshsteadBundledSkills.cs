@@ -76,9 +76,20 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         - **Kanban Boards**: Track multi-step work with `board_list`, `card_create`, `card_update`, `card_move`, `card_assign`, and `card_comment` (admins manage boards via `admin_manage_boards`).
         - **Jobs**: Create or manage scheduled recurring or one-shot automations in **Settings → Jobs** or via `job_list` and `job_manage`.
 
-        ## Companion Device Pairing (`meshstead-node`)
-        - Pair a laptop or workstation under **Settings → Devices**, configure allowed local directories/shell rules with `meshstead-node policy`, and bring it online with `meshstead-node run`.
-        - Once online and unpaused, `device_status`, `device_list_files`, `device_read_file`, `device_edit_file`, `device_write_file`, `device_exec`, and `device_screenshot` become available strictly inside that owner's private 1:1 chats.
+        ## Companion Device Pairing (`meshstead-node`) & Desktop CUA (`device_cua`)
+        - **Install `meshstead-node`**:
+          - **macOS / Linux**: `curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh`
+          - **Windows (PowerShell)**: `irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex`
+          - **Manual prebuilt binaries**: Download from GitHub Releases at `https://github.com/jeffcj/meshstead/releases` (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`) and verify against `SHA256SUMS.txt`.
+          - **Build from source**: Run `./scripts/build-node.sh` from a Meshstead checkout (requires .NET 10 SDK).
+        - **Pair & run**: Generate a one-time pairing code under **Settings → Devices**, run `meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> --name "<Device>"`, configure local rules with `meshstead-node policy`, and bring it online with `meshstead-node run` (or `meshstead-node service install`).
+        - **Available tools (private 1:1 chats only)**: Once online and unpaused, `device_status`, `device_list_files`, `device_read_file`, `device_edit_file`, `device_write_file`, `device_exec`, `device_screenshot`, and `device_cua` appear only for capabilities not set to `Off` in local `policy.json`.
+        - **Desktop CUA setup (`device_cua` + `cua-driver`)**:
+          - Opt-in desktop automation defaults to `cua: Off`. Install the local `cua-driver` runtime first:
+            - **macOS / Linux**: `curl -fsSL https://cua.ai/driver/install.sh | sh`
+            - **Windows (PowerShell)**: `irm https://cua.ai/driver/install.ps1 | iex`
+          - Verify driver health with `meshstead-node cua doctor`, opt in with `meshstead-node policy set-cua lease` (or `ask`), restart `meshstead-node`, and revoke any active lease anytime with `meshstead-node cua revoke` (or pause the device in chat / **Settings → Devices**).
+          - **CUA best-practice loop**: Call `device_cua(action: "list_windows")` first, then `device_cua(action: "capture", ...)` to obtain Set-of-Marks `element_token`s and visual window context (kept model-only unless `share: true`), and interact via `element_token` (`click`, `type`, `scroll`) using default `delivery_mode: "background"` so focus is not stolen unless `"foreground"` is required. Password managers and OS auth prompts are hard-blocked locally.
 
         ## Skill Scripts & Declarative Workspace Verification
         - **Skill scripts (`skill_run_script`)**: Skills can bundle helper scripts under `scripts/` (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`) and run them directly in the workspace sandbox without copying them by hand.

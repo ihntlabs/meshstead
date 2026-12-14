@@ -542,6 +542,35 @@ public sealed class NodeCuaTests : IDisposable
         leases.TryGetActive(out _).ShouldBeFalse();
     }
 
+    [Fact]
+    public void device_cua_tool_definition_has_static_valid_schema_and_all_actions()
+    {
+        var tool = new Meshstead.Tools.Devices.DeviceCuaTool();
+        tool.Definition.Name.ShouldBe("device_cua");
+        tool.Definition.Group.ShouldBe(Meshstead.Tools.ToolGroups.Device);
+
+        using var doc = JsonDocument.Parse(tool.Definition.ParametersSchema);
+        var props = doc.RootElement.GetProperty("properties");
+        var actions = props.GetProperty("action").GetProperty("enum")
+            .EnumerateArray()
+            .Select(e => e.GetString())
+            .ToArray();
+        actions.ShouldBe([
+            "list_windows", "capture", "click", "double_click", "right_click",
+            "type", "press_key", "hotkey", "scroll", "wait", "revoke_lease",
+        ]);
+
+        foreach (var expectedProp in new[]
+        {
+            "action", "device", "pid", "window_id", "app", "query", "include_screenshot",
+            "since", "element_token", "x", "y", "text", "clear", "key", "keys",
+            "delta_x", "delta_y", "delivery_mode", "ms", "reason", "share",
+        })
+        {
+            props.TryGetProperty(expectedProp, out _).ShouldBeTrue($"Expected schema property '{expectedProp}'");
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Test Doubles
     // -------------------------------------------------------------------------

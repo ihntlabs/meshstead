@@ -159,6 +159,13 @@ public sealed class NodeBridge(
     public async Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct)
     {
         var calls = registry.GetPendingCallsForDevice(deviceId);
+        if (calls.Count == 0)
+        {
+            // Still notify the live node via CancelTool so any active CUA desktop lease is revoked immediately on pause.
+            await CancelAsync(deviceId, "device-paused", reason, ct).ConfigureAwait(false);
+            return;
+        }
+
         foreach (var callKey in calls)
         {
             await CancelAsync(deviceId, callKey, reason, ct).ConfigureAwait(false);

@@ -64,6 +64,16 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("job_manage");
         guide.Body.ShouldContain("meshstead-node");
         guide.Body.ShouldContain("device_status");
+        guide.Body.ShouldContain("device_cua");
+        guide.Body.ShouldContain("install-node.sh");
+        guide.Body.ShouldContain("install-node.ps1");
+        guide.Body.ShouldContain("https://github.com/jeffcj/meshstead/releases");
+        guide.Body.ShouldContain("./scripts/build-node.sh");
+        guide.Body.ShouldContain("cua-driver");
+        guide.Body.ShouldContain("meshstead-node cua doctor");
+        guide.Body.ShouldContain("meshstead-node policy set-cua lease");
+        guide.Body.ShouldContain("meshstead-node cua revoke");
+        guide.Body.ShouldContain("delivery_mode: \"background\"");
     }
 
     [Fact]

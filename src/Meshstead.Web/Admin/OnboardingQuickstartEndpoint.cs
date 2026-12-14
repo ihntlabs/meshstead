@@ -129,6 +129,7 @@ public static class OnboardingQuickstartEndpoint
         DeviceWriteFileTool.Name,
         DeviceExecTool.Name,
         DeviceScreenshotTool.Name,
+        DeviceCuaTool.Name,
         // Workspace, browser, credentials & media
         "read_file",
         "write_file",

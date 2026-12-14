@@ -297,6 +297,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, DeviceWriteFileTool>();
         services.AddSingleton<ITool, DeviceExecTool>();
         services.AddSingleton<ITool, DeviceScreenshotTool>();
+        services.AddSingleton<ITool, DeviceCuaTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();
