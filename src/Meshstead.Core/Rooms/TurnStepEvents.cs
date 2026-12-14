@@ -84,7 +84,8 @@ public sealed record ToolCallCompleted(
     string Content,
     string Scope,
     bool Truncated,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    IReadOnlyList<StepImageRef>? Images = null) : ITurnStepEvent;
 
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;

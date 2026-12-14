@@ -59,11 +59,12 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 
 /// <summary>
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
-/// text, each for exactly this result's final visibility (<see cref="Scope"/>). A message from before it existed reads it as null: no parts.
+/// text, each for exactly this result's final visibility (<see cref="Scope"/>). <see cref="Images"/> holds validated image
+/// artifact references for model vision inspection. A message from before either existed reads it as null.
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, bool Truncated, List<PartOutput>? Parts = null) : IThreadMessage;
+    string Scope, bool Truncated, List<PartOutput>? Parts = null, List<StepImageRef>? Images = null) : IThreadMessage;
 
 /// <summary>
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.

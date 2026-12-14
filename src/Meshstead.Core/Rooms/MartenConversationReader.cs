@@ -212,6 +212,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 Withheld = withheld,
                 ApprovedBy = c.ApprovedBy,
                 ApprovedMode = c.ApprovedMode,
+                Images = usable && c.Images is { Count: > 0 } ? [.. c.Images] : null,
             };
         })],
     };

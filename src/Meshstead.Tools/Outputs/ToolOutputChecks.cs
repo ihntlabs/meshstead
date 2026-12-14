@@ -13,6 +13,19 @@ using Microsoft.Extensions.Logging;
 namespace Meshstead.Tools;
 
 /// <summary>
+/// Validated chat parts, model-visible notes, and prompt-visible image references produced by <see cref="ToolOutputChecks.CheckAsync"/>.
+/// Supports both 2-tuple <c>(parts, notes)</c> and 3-tuple <c>(parts, notes, images)</c> deconstruction.
+/// </summary>
+public sealed record CheckedToolOutputs(List<PartOutput> Parts, string Notes, List<StepImageRef> Images)
+{
+    public void Deconstruct(out List<PartOutput> parts, out string notes)
+    {
+        parts = Parts;
+        notes = Notes;
+    }
+}
+
+/// <summary>
 /// What a tool result's <see cref="ToolResult.Outputs"/> become on the way back to the agent module. A tool only proposes
 /// an output: what a file is, how big it is, its hash and where it came from are worked out here from the stored bytes and
 /// the tool's name, never taken from the tool. An output that does not pass is not shown, its bytes are deleted, and the
@@ -32,27 +45,40 @@ public static class ToolOutputChecks
     /// <summary>Why a file whose id already names another file is not shown.</summary>
     public const string AlreadyUsed = "its id already names another file";
 
+    /// <summary>Hard upper bound for a single LLM-only prompt image (10 MiB).</summary>
+    public const long MaxPromptImageBytes = 10_485_760;
+
     private const int HeadBytes = 512;
 
     /// <summary>
     /// Checks <paramref name="outputs"/> of a result that succeeded. Each <see cref="FileOutput"/> needs a valid id with bytes
     /// stored for <see cref="ExecuteTool.ThreadId"/>, at most <see cref="ArtifactSettings.MaxFileBytes"/> of them, and a
     /// place among the first <see cref="ArtifactSettings.MaxFilesPerTurn"/> shown on this result. One that passes becomes a
-    /// file part, in order. One that fails has its bytes deleted and adds a line to the notes. An id named again on the same
+    /// file part, in order (and if its verified media type is a vision image, also a <see cref="StepImageRef"/>).
+    /// Each <see cref="PromptImageOutput"/> is validated via <see cref="ChatAttachmentPolicy.ValidateAsync"/> as an image
+    /// within <see cref="ArtifactSettings.MaxPromptAttachmentBytes"/> (and <see cref="MaxPromptImageBytes"/>) and becomes a
+    /// <see cref="StepImageRef"/> without emitting a chat part or counting against <see cref="ArtifactSettings.MaxFilesPerTurn"/>.
+    /// One that fails has its bytes deleted and adds a line to the notes. An id named again on the same
     /// result is the same file: it is skipped, neither counted nor deleted. An id that already names a file (a part shown
     /// earlier, in any thread) is not shown and not deleted, and the model is told. A <see cref="SkillChangeOutput"/> becomes a
     /// skill-change part (<see cref="SkillChangePartAsync"/>) only on <c>skill_manage</c>'s result; from any other tool it is an output of
     /// a kind this server doesn't know (Ruling 20: only skill_manage puts a skill change in a turn). Never throws, except when
     /// cancelled.
     /// </summary>
-    public static async Task<(List<PartOutput> Parts, string Notes)> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
-        ToolDefinition tool, IServiceProvider services, CancellationToken ct)
+    public static Task<CheckedToolOutputs> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
+        ToolDefinition tool, IServiceProvider services, CancellationToken ct) =>
+        CheckAsync(outputs, cmd, tool, services, claimedLookup: null, ct);
+
+    internal static async Task<CheckedToolOutputs> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
+        ToolDefinition tool, IServiceProvider services,
+        Func<IEnumerable<string?>, CancellationToken, Task<IReadOnlySet<string>>>? claimedLookup, CancellationToken ct)
     {
         var parts = new List<PartOutput>();
         var notes = new List<string>();
+        var images = new List<StepImageRef>();
         if (outputs is not { Count: > 0 })
         {
-            return (parts, "");
+            return new CheckedToolOutputs(parts, "", images);
         }
 
         var files = services.GetRequiredService<IArtifactFileStore>();
@@ -61,11 +87,14 @@ public static class ToolOutputChecks
         var provenance = tool.Name == ShareFileTool ? FileProvenance.Workspace()
             : tool.Name == ImageGenSetting.ToolName ? FileProvenance.GeneratedBy(tool.Name)
             : FileProvenance.FromTool(tool.Name);
+        var maxPromptImageBytes = Math.Min(settings.MaxPromptAttachmentBytes, MaxPromptImageBytes);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seenPromptImages = new HashSet<string>(StringComparer.Ordinal);
+        var seenStepImages = new HashSet<string>(StringComparer.Ordinal);
         var seenCitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var citationCount = 0;
         // Ids that already name a file: never shown again, and never deleted (they are another part's bytes).
-        var claimed = await ClaimedAsync(outputs, services, logger, ct);
+        var claimed = await ClaimedAsync(outputs, services, logger, claimedLookup, ct);
 
         foreach (var output in outputs)
         {
@@ -85,6 +114,53 @@ public static class ToolOutputChecks
                 {
                     parts.Add(kc);
                     citationCount++;
+                }
+                continue;
+            }
+            if (output is PromptImageOutput promptImage)
+            {
+                var validImageId = ArtifactIds.IsValid(promptImage.ArtifactId);
+                var fileName = ArtifactTitles.Clean(promptImage.FileName, validImageId ? promptImage.ArtifactId : "");
+                if (validImageId && !seenPromptImages.Add(promptImage.ArtifactId))
+                {
+                    continue;
+                }
+
+                StepImageRef? validatedImage = null;
+                string? imageReason;
+                if (!validImageId)
+                {
+                    imageReason = "its bytes were not found";
+                }
+                else if (claimed is null)
+                {
+                    if (!notes.Contains(Unchecked)) notes.Add(Unchecked);
+                    continue;
+                }
+                else if (claimed.Contains(promptImage.ArtifactId))
+                {
+                    notes.Add($"The image '{fileName}' was not attached for inspection: {AlreadyUsed}.");
+                    continue;
+                }
+                else
+                {
+                    (validatedImage, imageReason) = await ReadPromptImageAsync(
+                        files, cmd.ThreadId, promptImage.ArtifactId, fileName, promptImage.MediaType, maxPromptImageBytes, logger, ct);
+                }
+
+                if (validatedImage is not null)
+                {
+                    if (seenStepImages.Add(validatedImage.ArtifactId))
+                    {
+                        images.Add(validatedImage);
+                    }
+                    continue;
+                }
+
+                notes.Add($"The image '{fileName}' was not attached for inspection: {imageReason}.");
+                if (validImageId && !seen.Contains(promptImage.ArtifactId))
+                {
+                    await DeleteQuietlyAsync(files, cmd.ThreadId, promptImage.ArtifactId, logger);
                 }
                 continue;
             }
@@ -132,6 +208,10 @@ public static class ToolOutputChecks
             if (data is not null)
             {
                 parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson()));
+                if (ChatAttachmentPolicy.IsImage(data.MediaType) && seenStepImages.Add(data.ArtifactId))
+                {
+                    images.Add(new StepImageRef(data.ArtifactId, data.Title, data.MediaType));
+                }
                 continue;
             }
 
@@ -142,7 +222,7 @@ public static class ToolOutputChecks
             }
         }
 
-        return (parts, string.Join("\n", notes));
+        return new CheckedToolOutputs(parts, string.Join("\n", notes), images);
     }
 
     /// <summary>
@@ -185,11 +265,15 @@ public static class ToolOutputChecks
     }
 
     /// <summary>
-    /// For a result that did not succeed: every <see cref="FileOutput"/>'s bytes are deleted, and nothing is shown, except
-    /// for an id that already names a file, whose bytes are another part's. When that can't be told, nothing is deleted.
-    /// Never throws.
+    /// For a result that did not succeed: every <see cref="FileOutput"/>'s and <see cref="PromptImageOutput"/>'s bytes are deleted,
+    /// and nothing is shown, except for an id that already names a file, whose bytes are another part's. When that can't be told,
+    /// nothing is deleted. Never throws.
     /// </summary>
-    public static async Task DiscardAsync(IReadOnlyList<ToolOutput>? outputs, ExecuteTool cmd, IServiceProvider services)
+    public static Task DiscardAsync(IReadOnlyList<ToolOutput>? outputs, ExecuteTool cmd, IServiceProvider services) =>
+        DiscardAsync(outputs, cmd, services, claimedLookup: null);
+
+    internal static async Task DiscardAsync(IReadOnlyList<ToolOutput>? outputs, ExecuteTool cmd, IServiceProvider services,
+        Func<IEnumerable<string?>, CancellationToken, Task<IReadOnlySet<string>>>? claimedLookup)
     {
         if (outputs is not { Count: > 0 })
         {
@@ -198,16 +282,69 @@ public static class ToolOutputChecks
 
         var files = services.GetRequiredService<IArtifactFileStore>();
         var logger = services.GetRequiredService<ILogger<ExecuteTool>>();
-        var claimed = await ClaimedAsync(outputs, services, logger, CancellationToken.None);
+        var claimed = await ClaimedAsync(outputs, services, logger, claimedLookup, CancellationToken.None);
         if (claimed is null)
         {
             return;
         }
 
-        foreach (var file in outputs.OfType<FileOutput>().Where(o => ArtifactIds.IsValid(o.ArtifactId) && !claimed.Contains(o.ArtifactId))
-                     .DistinctBy(o => o.ArtifactId))
+        var ids = outputs.OfType<FileOutput>().Select(o => o.ArtifactId)
+            .Concat(outputs.OfType<PromptImageOutput>().Select(o => o.ArtifactId))
+            .Where(id => ArtifactIds.IsValid(id) && !claimed.Contains(id))
+            .Distinct(StringComparer.Ordinal);
+        foreach (var id in ids)
         {
-            await DeleteQuietlyAsync(files, cmd.ThreadId, file.ArtifactId, logger);
+            await DeleteQuietlyAsync(files, cmd.ThreadId, id, logger);
+        }
+    }
+
+    private static async Task<(StepImageRef? Image, string? Reason)> ReadPromptImageAsync(IArtifactFileStore files, Guid threadId,
+        string id, string fileName, string? declaredMediaType, long maxBytes, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = await files.OpenReadAsync(threadId, id, ct);
+            if (stream is null)
+            {
+                return (null, "its bytes were not found");
+            }
+
+            using var ms = new MemoryStream();
+            var buffer = new byte[Math.Min(81_920, (int)Math.Max(1, Math.Min(maxBytes, int.MaxValue)))];
+            long size = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                size += read;
+                if (size > maxBytes)
+                {
+                    return (null, $"it is larger than {FileSizes.Text(maxBytes)}, the most one prompt image may be");
+                }
+                ms.Write(buffer, 0, read);
+            }
+
+            if (size == 0)
+            {
+                return (null, "its bytes are empty");
+            }
+
+            ms.Position = 0;
+            var (validated, error) = await ChatAttachmentPolicy.ValidateAsync(ms, declaredMediaType, fileName, size, ct);
+            if (error is not null || validated is null || !ChatAttachmentPolicy.IsImage(validated.MediaType))
+            {
+                return (null, error ?? "it is not a supported image");
+            }
+
+            return (new StepImageRef(id, fileName, validated.MediaType), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning("Prompt image {ArtifactId} could not be read ({Error})", id, e.GetType().Name);
+            return (null, "its bytes could not be read");
         }
     }
 
@@ -308,12 +445,23 @@ public static class ToolOutputChecks
     /// when that can't be told: then every file is treated as claimed, so nothing is shown and nothing is deleted.
     /// </summary>
     private static async Task<IReadOnlySet<string>?> ClaimedAsync(IReadOnlyList<ToolOutput> outputs, IServiceProvider services, ILogger logger,
-        CancellationToken ct)
+        Func<IEnumerable<string?>, CancellationToken, Task<IReadOnlySet<string>>>? claimedLookup, CancellationToken ct)
     {
+        var ids = outputs.OfType<FileOutput>().Select(o => o.ArtifactId)
+            .Concat(outputs.OfType<PromptImageOutput>().Select(o => o.ArtifactId))
+            .Where(ArtifactIds.IsValid)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (ids.Length == 0)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
         try
         {
-            return await services.GetRequiredService<ChatArtifactStore>()
-                .ClaimedAsync(outputs.OfType<FileOutput>().Select(o => o.ArtifactId), ct);
+            return claimedLookup is not null
+                ? await claimedLookup(ids, ct)
+                : await services.GetRequiredService<ChatArtifactStore>().ClaimedAsync(ids, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

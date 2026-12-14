@@ -616,8 +616,12 @@ public static class DecideNextHandler
             IReadOnlyList<NetworkDestinationLine> networkDestinations = [];
             if (networkDestinationReader is not null && offered.Any(t => t.Name is "terminal" or "execute_code" or "process"))
                 networkDestinations = await networkDestinationReader.ListForOrgAsync(ctx.Org, timeout.Token);
+            var effectiveArtifactSettings = artifactSettings ?? new ArtifactSettings();
             var promptAttachments = await PromptAttachmentLoader.LoadAsync(
-                history, cmd.ThreadId, artifactFiles, artifactSettings ?? new ArtifactSettings(), timeout.Token);
+                history, cmd.ThreadId, artifactFiles, effectiveArtifactSettings, timeout.Token);
+            var filteredOwnSteps = StepWithholding.Apply(steps, exempt: s => ownTurnExempt && s.TurnId == ctx.Turn.Value);
+            var stepImages = await PromptAttachmentLoader.LoadStepImagesAsync(
+                filteredOwnSteps, cmd.ThreadId, artifactFiles, effectiveArtifactSettings, timeout.Token);
 
             var boardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
             var maxAgentHops = boardCardId is not null
@@ -662,7 +666,8 @@ public static class DecideNextHandler
                     speakerProfile: loaded.SpeakerProfile,
                     networkDestinations: networkDestinations,
                     archivedOutputs: context.Summary?.ArchivedOutputs,
-                    verificationNudgeNote: verificationNudgeNote);
+                    verificationNudgeNote: verificationNudgeNote,
+                    stepImages: stepImages);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
