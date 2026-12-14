@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Meshstead.NodeProtocol;
 
@@ -18,7 +19,18 @@ public delegate Task<WebSocket> NodeWebSocketConnector(Uri hubUri, string bearer
 /// </summary>
 public sealed class SignalRNodeClient
 {
-    public const string ClientVersion = "0.4.0-phase4";
+    public static readonly string ClientVersion = ResolveClientVersion();
+
+    private static string ResolveClientVersion()
+    {
+        var raw = typeof(SignalRNodeClient).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion;
+        if (string.IsNullOrWhiteSpace(raw))
+            return "0.4.0-dev";
+        var plus = raw.IndexOf('+', StringComparison.Ordinal);
+        return (plus >= 0 ? raw[..plus] : raw).Trim();
+    }
 
     private readonly Uri _hubUri;
     private readonly NodeCredentials _credentials;

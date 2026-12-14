@@ -625,15 +625,16 @@ public sealed class NodeCuaTests : IDisposable
     }
 
     [Fact]
-    public async Task runner_hotkey_without_target_auto_resolves_desktop_shell_when_pid_required()
+    public async Task runner_hotkey_without_target_auto_resolves_desktop_shell_even_when_pid_not_in_required_schema()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
         var schemas = new Dictionary<string, string>
         {
             ["list_windows"] = """{"type":"object","properties":{"app":{"type":"string"}}}""",
-            ["hotkey"] = """{"type":"object","required":["pid","keys"],"properties":{"pid":{"type":"integer"},"window_id":{"type":"integer"},"keys":{"type":"array"},"delivery_mode":{"type":"string"}}}""",
+            ["hotkey"] = """{"type":"object","required":["keys"],"properties":{"pid":{"type":"integer"},"window_id":{"type":"integer"},"keys":{"type":"array"},"delivery_mode":{"type":"string"}}}""",
+            ["press_key"] = """{"type":"object","required":["key"],"properties":{"pid":{"type":"integer"},"window_id":{"type":"integer"},"key":{"type":"string"},"delivery_mode":{"type":"string"}}}""",
         };
-        var transport = new FakeCuaTransport(["list_windows", "hotkey"], schemas)
+        var transport = new FakeCuaTransport(["list_windows", "hotkey", "press_key"], schemas)
         {
             ListWindowsJson = """
                 - explorer.exe (pid 13192) "Downloads - File Explorer" [window_id: 330776] [off-screen]
@@ -657,11 +658,19 @@ public sealed class NodeCuaTests : IDisposable
         transport.LastToolCallArgs.Value.GetProperty("pid").GetInt32().ShouldBe(13192);
         transport.LastToolCallArgs.Value.GetProperty("window_id").GetInt64().ShouldBe(65964);
 
+        var keyRes = await runner.ExecuteAsync(
+            new NodeToolRequest("pk-1", NodeToolNames.Cua, """{"action":"press_key","key":"Win+R"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        keyRes.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.Value.GetProperty("pid").GetInt32().ShouldBe(13192);
+        transport.LastToolCallArgs.Value.GetProperty("window_id").GetInt64().ShouldBe(65964);
+
         // When cuaAllowedApps excludes explorer.exe / Program Manager, global hotkey still fails closed.
         var strictPolicy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease, CuaAllowedApps = ["Notes"] }, _fakeHome, _configDir);
         var strictLeases = new NodeCuaLeaseManager(clock);
         strictLeases.Grant(TimeSpan.FromMinutes(5), "jules");
-        var strictTransport = new FakeCuaTransport(["list_windows", "hotkey"], schemas)
+        var strictTransport = new FakeCuaTransport(["list_windows", "hotkey", "press_key"], schemas)
         {
             ListWindowsJson = transport.ListWindowsJson,
         };

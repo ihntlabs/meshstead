@@ -128,6 +128,7 @@ public sealed class NodeFileToolExecutor
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Device: {deviceName}");
+        sb.AppendLine($"Version: {SignalRNodeClient.ClientVersion}");
         sb.AppendLine($"Hostname: {Environment.MachineName}");
         sb.AppendLine($"OS: {RuntimeInformation.OSDescription}");
         sb.AppendLine($"Arch: {RuntimeInformation.OSArchitecture}");

@@ -17,6 +17,12 @@ public static class Program
             return 0;
         }
 
+        if (args[0] is "-v" or "--version" or "version")
+        {
+            Console.WriteLine($"meshstead-node {SignalRNodeClient.ClientVersion}");
+            return 0;
+        }
+
         var storage = new NodeStorage();
         var command = args[0].ToLowerInvariant();
         var rest = args[1..];

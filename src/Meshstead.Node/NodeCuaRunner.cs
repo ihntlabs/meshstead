@@ -172,7 +172,7 @@ public sealed partial class NodeCuaRunner(
                     _ = IndexAndFilterWindowsOutput(shellRefreshRes.Text);
             }
 
-            if (driver.ToolRequiresProperty(action, "pid") && FindDesktopShellTarget() is { } shellTarget)
+            if (FindDesktopShellTarget() is { } shellTarget)
             {
                 var shellEval = policy.EvaluateCua(action, shellTarget.App, shellTarget.Title);
                 if (shellEval.Decision == PolicyDecision.Deny)
