@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -7,10 +8,16 @@ namespace Meshstead.Turns;
 /// <summary>
 /// Formats auto-discovered workspace instruction files (<c>.meshstead.md</c>, <c>AGENTS.md</c>, <c>CLAUDE.md</c>)
 /// inside an untrusted wrapper so repository conventions are honored without overriding system or person authority,
-/// and extracts touched workspace file/directory paths from turn steps for nested instruction discovery.
+/// extracts touched workspace file/directory paths from turn steps for nested instruction discovery,
+/// and extracts optional declarative verification commands.
 /// </summary>
-public static class WorkspaceInstructions
+public static partial class WorkspaceInstructions
 {
+    public const int MaxVerificationCommands = 3;
+    public const int MaxVerificationCommandChars = 200;
+
+    [GeneratedRegex(@"<!--\s*meshstead:verify\s+(.+?)\s*-->", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex VerifyDirectiveRegex();
     private static readonly HashSet<string> FilePathTools = new(StringComparer.Ordinal)
     {
         "read_file",
@@ -122,5 +129,91 @@ public static class WorkspaceInstructions
     {
         var idx = normalizedPath.LastIndexOf('/');
         return idx > 0 ? normalizedPath[..idx] : null;
+    }
+
+    /// <summary>
+    /// Extracts up to <see cref="MaxVerificationCommands"/> deduplicated verification commands declared via
+    /// <c>&lt;!-- meshstead:verify ... --&gt;</c> comments or YAML frontmatter <c>verify:</c> entries.
+    /// </summary>
+    public static IReadOnlyList<string> ExtractVerificationCommands(IReadOnlyList<WorkspaceInstructionFile>? files)
+    {
+        if (files is null || files.Count == 0) return [];
+
+        var commands = new List<string>(MaxVerificationCommands);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void TryAdd(string? raw)
+        {
+            if (commands.Count >= MaxVerificationCommands || string.IsNullOrWhiteSpace(raw)) return;
+            var cleaned = PromptBuilder.OneLine(raw).Trim();
+            if (cleaned.Length == 0 || cleaned.Length > MaxVerificationCommandChars) return;
+            if (seen.Add(cleaned))
+                commands.Add(cleaned);
+        }
+
+        foreach (var file in files)
+        {
+            if (string.IsNullOrWhiteSpace(file.Content)) continue;
+
+            foreach (var frontmatterCmd in ParseFrontmatterVerify(file.Content))
+            {
+                TryAdd(frontmatterCmd);
+                if (commands.Count >= MaxVerificationCommands) return commands;
+            }
+
+            foreach (Match match in VerifyDirectiveRegex().Matches(file.Content))
+            {
+                TryAdd(match.Groups[1].Value);
+                if (commands.Count >= MaxVerificationCommands) return commands;
+            }
+        }
+
+        return commands;
+    }
+
+    private static IEnumerable<string> ParseFrontmatterVerify(string content)
+    {
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        if (!normalized.StartsWith("---\n", StringComparison.Ordinal))
+            yield break;
+
+        var end = normalized.IndexOf("\n---", 3, StringComparison.Ordinal);
+        if (end < 0) yield break;
+
+        var lines = normalized[4..end].Split('\n');
+        var inVerifyList = false;
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#')) continue;
+
+            if (!char.IsWhiteSpace(rawLine[0]))
+            {
+                inVerifyList = false;
+                if (!trimmed.StartsWith("verify:", StringComparison.OrdinalIgnoreCase)) continue;
+                var rest = trimmed["verify:".Length..].Trim();
+                if (rest.Length == 0)
+                {
+                    inVerifyList = true;
+                }
+                else
+                {
+                    yield return UnquoteYamlScalar(rest);
+                }
+            }
+            else if (inVerifyList && trimmed.StartsWith("-", StringComparison.Ordinal))
+            {
+                var item = trimmed[1..].Trim();
+                if (item.Length > 0)
+                    yield return UnquoteYamlScalar(item);
+            }
+        }
+    }
+
+    private static string UnquoteYamlScalar(string value)
+    {
+        if (value.Length >= 2 && ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+            return value[1..^1].Trim();
+        return value;
     }
 }

@@ -25,6 +25,7 @@ public class ToolRegistrationTests
 
         types.ShouldNotContain(typeof(TerminalTool));
         types.ShouldNotContain(typeof(ExecuteCodeTool));
+        types.ShouldNotContain(typeof(SkillRunScriptTool));
         types.ShouldNotContain(typeof(ReadFileTool));
         types.ShouldNotContain(typeof(WriteFileTool));
         types.ShouldNotContain(typeof(EditFileTool));
@@ -45,7 +46,9 @@ public class ToolRegistrationTests
 
         types.ShouldContain(typeof(TerminalTool));
         types.ShouldContain(typeof(ExecuteCodeTool));
+        types.ShouldContain(typeof(SkillRunScriptTool));
         types.Count(t => t == typeof(TerminalTool)).ShouldBe(1);
+        types.Count(t => t == typeof(SkillRunScriptTool)).ShouldBe(1);
         foreach (var file in new[] { typeof(ReadFileTool), typeof(WriteFileTool), typeof(EditFileTool), typeof(ListFilesTool), typeof(SearchFilesTool), typeof(ProcessTool), typeof(ShareFileTool), typeof(WorkspacePreviewTool) })
         {
             types.ShouldContain(file);
@@ -53,6 +56,10 @@ public class ToolRegistrationTests
         }
         new TerminalTool().Definition.Name.ShouldBe("terminal");
         new ExecuteCodeTool().Definition.Name.ShouldBe("execute_code");
+        var runScriptDef = new SkillRunScriptTool().Definition;
+        runScriptDef.Name.ShouldBe("skill_run_script");
+        runScriptDef.Group.ShouldBe(ToolGroups.Skills);
+        ToolLimits.IsLong(runScriptDef).ShouldBeTrue();
         new ReadFileTool().Definition.Name.ShouldBe("read_file");
         new WriteFileTool().Definition.Name.ShouldBe("write_file");
         new EditFileTool().Definition.Name.ShouldBe("edit_file");

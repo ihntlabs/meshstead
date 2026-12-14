@@ -164,9 +164,16 @@ public static class SkillReviewFriction
             {
                 if (call is not { State: StepCallState.Done, Outcome: ToolOutcome.Succeeded } || StepWithholding.IsWithheld(call))
                     continue;
-                if (!string.Equals(call.Tool, SkillTools.View, StringComparison.Ordinal)) continue;
-                if (ReadSkillName(call.ArgumentsJson) is { Length: > 0 } viewed)
-                    names.Add(viewed);
+                if (string.Equals(call.Tool, SkillTools.View, StringComparison.Ordinal))
+                {
+                    if (ReadStringProperty(call.ArgumentsJson, "name") is { Length: > 0 } viewed)
+                        names.Add(viewed);
+                }
+                else if (string.Equals(call.Tool, SkillTools.RunScript, StringComparison.Ordinal))
+                {
+                    if (ReadStringProperty(call.ArgumentsJson, "skill") is { Length: > 0 } ranSkill)
+                        names.Add(ranSkill);
+                }
             }
         }
 
@@ -183,13 +190,13 @@ public static class SkillReviewFriction
         return names;
     }
 
-    private static string? ReadSkillName(string argumentsJson)
+    private static string? ReadStringProperty(string argumentsJson, string property)
     {
         try
         {
             using var doc = JsonDocument.Parse(argumentsJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-            return doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+            return doc.RootElement.TryGetProperty(property, out var n) && n.ValueKind == JsonValueKind.String
                 ? n.GetString()?.Trim()
                 : null;
         }

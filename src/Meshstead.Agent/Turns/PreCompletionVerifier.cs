@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 
 namespace Meshstead.Turns;
@@ -32,6 +33,7 @@ public static class PreCompletionVerifier
     {
         "terminal",
         "execute_code",
+        SkillTools.RunScript,
     };
 
     private static readonly HashSet<string> CodeOrConfigExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -143,7 +145,8 @@ public static class PreCompletionVerifier
     public static PreCompletionVerdict Evaluate(
         IReadOnlyList<TurnStepRecord> currentTurnSteps,
         IReadOnlyList<ToolDefinition> offeredTools,
-        bool alreadyNudged)
+        bool alreadyNudged,
+        IReadOnlyList<string>? verificationCommands = null)
     {
         if (alreadyNudged || currentTurnSteps.Count == 0 || !HasVerificationTool(offeredTools))
             return PreCompletionVerdict.None;
@@ -152,7 +155,7 @@ public static class PreCompletionVerifier
         if (unverified.Count == 0)
             return PreCompletionVerdict.None;
 
-        return new PreCompletionVerdict(true, unverified, FormatNudge(unverified));
+        return new PreCompletionVerdict(true, unverified, FormatNudge(unverified, verificationCommands));
     }
 
     /// <summary>
@@ -161,20 +164,28 @@ public static class PreCompletionVerifier
     /// </summary>
     public static string? BuildNudgePromptNote(
         IReadOnlyList<TurnStepRecord> currentTurnSteps,
-        IReadOnlyList<ToolDefinition> offeredTools)
+        IReadOnlyList<ToolDefinition> offeredTools,
+        IReadOnlyList<string>? verificationCommands = null)
     {
         if (currentTurnSteps.Count == 0 || !HasVerificationTool(offeredTools))
             return null;
 
         var unverified = CollectUnverifiedEditedFiles(currentTurnSteps);
-        return unverified.Count == 0 ? null : FormatNudge(unverified);
+        return unverified.Count == 0 ? null : FormatNudge(unverified, verificationCommands);
     }
 
-    private static string FormatNudge(IReadOnlyList<string> unverifiedPaths)
+    private static string FormatNudge(IReadOnlyList<string> unverifiedPaths, IReadOnlyList<string>? verificationCommands = null)
     {
         var shown = unverifiedPaths.Take(MaxListedPaths).Select(p => $"`{PromptBuilder.OneLine(p)}`").ToList();
         var more = unverifiedPaths.Count > MaxListedPaths ? $" (+{unverifiedPaths.Count - MaxListedPaths} more)" : "";
         var filesSummary = string.Join(", ", shown) + more;
+        if (verificationCommands is { Count: > 0 })
+        {
+            var cmds = string.Join(", ", verificationCommands.Select(c => $"`{PromptBuilder.OneLine(c)}`"));
+            return "## Verification check before finishing\n" +
+                $"You edited {filesSummary} without running a verification command afterward. " +
+                $"Before giving your final reply, run the workspace's declared verification check ({cmds}) via `terminal`, `execute_code`, or `skill_run_script` to verify your edits work cleanly, then report the observed result.";
+        }
         return "## Verification check before finishing\n" +
             $"You edited {filesSummary} without running a verification command afterward. " +
             "Before giving your final reply, run a quick build, typecheck, lint, or test command (via `terminal` or `execute_code`) to verify your edits work cleanly, then report the observed result.";

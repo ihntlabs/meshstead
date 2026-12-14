@@ -246,7 +246,11 @@ public static class DecideNextHandler
         var autoMailCalConfigTools = isPrivateInteractiveSpeakerTurn && hasMailOrCalTicked
             ? new[] { MailCalConfigTools.RequestConfig }
             : Array.Empty<string>();
-        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. autoKnowledgeTools, .. autoMailCalConfigTools, .. gated ? new[] { JobTools.Check } : []]),
+        var hasSandboxExec = ticked.Any(t => t.Name is "terminal" or "execute_code");
+        var autoSkillTools = agent.Tools.Contains(SkillTools.View) && hasSandboxExec
+            ? new[] { SkillTools.RunScript }
+            : Array.Empty<string>();
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. autoKnowledgeTools, .. autoMailCalConfigTools, .. autoSkillTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name)
                 && (loaded.SearchReady || t.Name != SearchSetting.ToolName)
@@ -386,6 +390,7 @@ public static class DecideNextHandler
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         long? lastInput = loaded.Thread?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
         var chatOffRecord = loaded.Thread?.OffRecord == true;
+        IReadOnlyList<string> declaredVerifyCommands = [];
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
@@ -489,6 +494,7 @@ public static class DecideNextHandler
                 discoveredInstructions = touchedPaths.Count > 0
                     ? await workspaceInstructions.ReadAsync(ctx, touchedPaths, timeout.Token)
                     : await workspaceInstructions.ReadAsync(ctx, timeout.Token);
+                declaredVerifyCommands = WorkspaceInstructions.ExtractVerificationCommands(discoveredInstructions);
             }
             // What was remembered for this conversation's one scope, read at every step like the skills.
             IReadOnlyList<Memory> memories = [];
@@ -631,7 +637,7 @@ public static class DecideNextHandler
 
             // Pre-completion verification reminder: shown on the follow-up step right after a verification nudge until verified.
             var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged
-                ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered)
+                ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered, declaredVerifyCommands)
                 : null;
 
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
@@ -1008,7 +1014,7 @@ public static class DecideNextHandler
                 }
                 if (!atLimit && !optional && stop is null && posted is not null
                     && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName)
-                    && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged).ShouldNudge)
+                    && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged, declaredVerifyCommands).ShouldNudge)
                 {
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));

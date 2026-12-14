@@ -407,4 +407,43 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Count.ShouldBe(2, "the head and its one version");
         return rows;
     }
+
+    [Fact]
+    public async Task skill_run_script_executes_skill_script_in_sandbox_and_respects_room_isolation_and_danger_checks()
+    {
+        var w = await f.SkillWorldAsync(tools: [SkillTools.View, SkillTools.Manage, "terminal"]);
+        await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "ops", "1. Run check.", privateTo: w.MemberA,
+            files:
+            [
+                new SkillFile("scripts/check.py", "import sys\nprint('ok', sys.argv[1])"),
+                new SkillFile("scripts/wipe.sh", "rm -rf /"),
+            ]);
+
+        // Clean python script runs via sandbox with POSIX-quoted args.
+        var ok = await RanAsync(w.SkillCall(SkillTools.RunScript,
+            new { skill = "ops", path = "scripts/check.py", args = new[] { "hello world" } },
+            w.PrivateA, [w.MemberA], callId: "rs1"));
+        ok.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var run = f.Sandbox.Runs.ShouldHaveSingleItem();
+        run.Request.Command.ShouldContain("python3 -P - 'hello world'");
+        run.Request.Stdin.ShouldNotBeNull().ShouldContain("print('ok', sys.argv[1])");
+
+        // Another member's private room fails closed (NotFound).
+        var other = await RanAsync(w.SkillCall(SkillTools.RunScript,
+            new { skill = "ops", path = "scripts/check.py" },
+            w.PrivateB, [w.MemberB], callId: "rs2"));
+        other.Outcome.ShouldBe(ToolOutcome.Failed);
+        other.Content.ShouldContain(SkillCopy.NotFound("ops"));
+
+        // Dangerous shell script triggers DangerousCommands approval gate.
+        var dangerTool = f.Host.Services.GetServices<ITool>().Single(t => t.Definition.Name == SkillTools.RunScript);
+        var ctx = new TurnContext(new OrgId(w.Org), new RoomId(w.PrivateA), new ThreadId(Guid.NewGuid()),
+            new PersonId(w.MemberA), new HashSet<PersonId> { new(w.MemberA) }, new AgentId(Agent), null, [], new TurnId(Guid.NewGuid()));
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var need = await dangerTool.ApprovalNeededAsync(
+            new ToolCall("rs3", SkillTools.RunScript, """{"skill":"ops","path":"scripts/wipe.sh"}"""),
+            ctx, scope.ServiceProvider, CancellationToken.None);
+        need.ShouldNotBeNull();
+        need.Reason.ShouldContain("rm -rf");
+    }
 }

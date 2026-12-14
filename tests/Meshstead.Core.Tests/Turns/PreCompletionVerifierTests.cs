@@ -202,4 +202,65 @@ public class PreCompletionVerifierTests
         record.InputTokens = 9_600;
         PreCompletionVerifier.HasVerificationHeadroom(record, currentStep: 2, settings, start.AddMinutes(1), "Jules").ShouldBeFalse();
     }
+
+    [Fact]
+    public void skill_run_script_settles_unverified_edits_and_declared_commands_shape_nudge()
+    {
+        var offered = new[] { Tool("edit_file"), Tool(Meshstead.Skills.SkillTools.RunScript) };
+        var steps = new[] { Step(1, DoneCall("edit_file", "src/App.cs")) };
+
+        var declared = WorkspaceInstructions.ExtractVerificationCommands(
+        [
+            new WorkspaceInstructionFile("AGENTS.md", "---\nverify:\n  - dotnet test\n  - pnpm lint\n---\n<!-- meshstead:verify pnpm typecheck -->\n<!-- meshstead:verify dotnet test -->", false),
+            new WorkspaceInstructionFile("sub/AGENTS.md", "<!-- meshstead:verify extra-ignored-fourth -->", false),
+        ]);
+
+        declared.ShouldBe(["dotnet test", "pnpm lint", "pnpm typecheck"]);
+
+        var verdict = PreCompletionVerifier.Evaluate(steps, offered, alreadyNudged: false, declared);
+        verdict.ShouldNudge.ShouldBeTrue();
+        verdict.NudgeMessage.ShouldNotBeNull();
+        verdict.NudgeMessage.ShouldContain("`dotnet test`");
+        verdict.NudgeMessage.ShouldContain("`pnpm lint`");
+        verdict.NudgeMessage.ShouldContain("`pnpm typecheck`");
+        verdict.NudgeMessage.ShouldContain("skill_run_script");
+
+        var afterScript = new[]
+        {
+            Step(1, DoneCall("edit_file", "src/App.cs")),
+            Step(2, DoneCall(Meshstead.Skills.SkillTools.RunScript, "scripts/check.py")),
+        };
+        PreCompletionVerifier.Evaluate(afterScript, offered, alreadyNudged: false, declared).ShouldNudge.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void platform_prompt_and_skill_friction_recognize_skill_run_script()
+    {
+        var promptWithExec = PlatformPrompt.Skills(["skill_view", "terminal"], [])!.Text;
+        promptWithExec.ShouldContain("skill_run_script");
+
+        var promptWriteOnly = PlatformPrompt.Skills(["skill_view", "write_file"], [])!.Text;
+        promptWriteOnly.ShouldContain("write it into your workspace");
+
+        var turnId = Guid.NewGuid();
+        var at = new DateTimeOffset(2026, 12, 13, 12, 0, 0, TimeSpan.Zero);
+        var report = Meshstead.Skills.SkillReviewFriction.Extract(
+            [new TurnRecord { Id = turnId, Agent = "jules", StartedAt = at, LastActivityAt = at }],
+            [],
+            [
+                new TurnStepRecord
+                {
+                    TurnId = turnId,
+                    Step = 1,
+                    Version = 2,
+                    Agent = "jules",
+                    Calls = [new StepCall { Tool = Meshstead.Skills.SkillTools.RunScript, ArgumentsJson = """{"skill":"deploy","path":"scripts/check.py"}""", State = StepCallState.Done, Outcome = ToolOutcome.Succeeded, Content = "ok" }],
+                },
+            ],
+            "jules",
+            new HashSet<string> { Meshstead.Skills.SkillTools.RunScript },
+            reviewedTo: 0);
+
+        report.SkillUsage["deploy"].Uses.ShouldBe(1);
+    }
 }
