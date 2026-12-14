@@ -192,4 +192,203 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     await flush()
     expect(calls).toContain('PUT /api/admin/personal-devices')
   })
+
+  it('renders the install meshstead-node card with OS toggle, copyable command, GitHub Releases link, and CUA details', async () => {
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { write },
+      configurable: true,
+    })
+    Object.defineProperty(navigator, 'permissions', {
+      value: {
+        query: vi.fn().mockResolvedValue({
+          state: 'granted',
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }),
+      },
+      configurable: true,
+    })
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        items: Record<string, Blob>
+        constructor(items: Record<string, Blob>) {
+          this.items = items
+        }
+      },
+    )
+
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: { allowPersonalDevices: true, devices: [] },
+      },
+    })
+
+    const installCard = wrapper.get('[data-install-node-card]')
+    expect(installCard.text()).toContain('1. Install meshstead-node')
+    expect(wrapper.text()).toContain('2. Pair a device')
+
+    const unixTab = wrapper.get('[data-install-tab="unix"]')
+    const windowsTab = wrapper.get('[data-install-tab="windows"]')
+    expect(unixTab.attributes('role')).toBe('tab')
+    expect(windowsTab.attributes('role')).toBe('tab')
+    expect(unixTab.attributes('aria-selected')).toBe('true')
+    expect(windowsTab.attributes('aria-selected')).toBe('false')
+
+    expect(wrapper.get('[data-install-command]').text()).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
+    )
+
+    const releasesLink = wrapper.get('[data-github-releases-link]')
+    expect(releasesLink.attributes('href')).toBe('https://github.com/jeffcj/meshstead/releases')
+    expect(releasesLink.attributes('target')).toBe('_blank')
+    expect(releasesLink.attributes('rel')).toBe('noopener noreferrer')
+    expect(installCard.text()).toContain('SHA256SUMS.txt')
+
+    const cuaDetails = wrapper.get('[data-cua-install-details]')
+    expect(cuaDetails.text()).toContain('Optional desktop control (CUA)')
+    expect(cuaDetails.text()).toContain('https://cua.ai/driver/install.sh')
+    expect(cuaDetails.text()).toContain('meshstead-node cua doctor')
+    expect(cuaDetails.text()).toContain('meshstead-node policy set-cua lease')
+
+    // Switching OS tabs updates the install command cleanly
+    await windowsTab.trigger('click')
+    expect(unixTab.attributes('aria-selected')).toBe('false')
+    expect(windowsTab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-install-command]').text()).toBe(
+      'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+    )
+    expect(wrapper.get('[data-cua-setup-commands]').text()).toContain('https://cua.ai/driver/install.ps1')
+
+    const copyBtn = wrapper.get('[data-copy-install-command]')
+    expect(copyBtn.text()).toContain('Copy command')
+    await copyBtn.trigger('click')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    const copiedItem = write.mock.calls[0]?.[0]?.[0] as { items: Record<string, Blob | string> }
+    const plain = copiedItem.items['text/plain']
+    const copiedText = typeof plain === 'string' ? plain : await new Response(plain).text()
+    expect(copiedText).toBe(
+      'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+    )
+    expect(copyBtn.text()).toContain('Copied')
+  })
+
+  it('auto-selects Windows install tab when userAgent indicates Windows', async () => {
+    const originalUa = navigator.userAgent
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      configurable: true,
+    })
+
+    try {
+      const { wrapper } = await mountDevices({
+        'GET /api/me/devices': {
+          status: 200,
+          body: { allowPersonalDevices: true, devices: [] },
+        },
+      })
+
+      expect(wrapper.get('[data-install-tab="windows"]').attributes('aria-selected')).toBe('true')
+      expect(wrapper.get('[data-install-command]').text()).toBe(
+        'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+      )
+    } finally {
+      Object.defineProperty(navigator, 'userAgent', {
+        value: originalUa,
+        configurable: true,
+      })
+    }
+  })
+
+  it('surfaces cuaPosture Lease and Ask in device posture summary while hiding Off or omitted', async () => {
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd-lease',
+              name: 'Lease Workstation',
+              slug: 'lease-workstation',
+              tokenPrefix: 'msn_lease123',
+              os: 'macOS 15',
+              arch: 'Arm64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Ask',
+              cuaPosture: 'Lease',
+              allowedRootCount: 1,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+            {
+              id: 'd-ask',
+              name: 'Ask Laptop',
+              slug: 'ask-laptop',
+              tokenPrefix: 'msn_ask12345',
+              os: 'Linux',
+              arch: 'X64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'Off',
+              shellPosture: 'Off',
+              cuaPosture: 'Ask',
+              allowedRootCount: 0,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+            {
+              id: 'd-off',
+              name: 'Off Laptop',
+              slug: 'off-laptop',
+              tokenPrefix: 'msn_off12345',
+              os: 'Linux',
+              arch: 'X64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'Ask',
+              shellPosture: 'Off',
+              cuaPosture: 'Off',
+              allowedRootCount: 0,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+            {
+              id: 'd-omitted',
+              name: 'Omitted Laptop',
+              slug: 'omitted-laptop',
+              tokenPrefix: 'msn_omit1234',
+              os: 'Linux',
+              arch: 'X64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: false,
+              inGraceWindow: false,
+              filesPosture: 'Ask',
+              shellPosture: 'Off',
+              allowedRootCount: 0,
+              connectedAt: null,
+            },
+          ],
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-device-id="d-lease"] [data-device-posture]').text()).toContain('CUA: Lease')
+    expect(wrapper.get('[data-device-id="d-ask"] [data-device-posture]').text()).toContain('CUA: Ask')
+    expect(wrapper.get('[data-device-id="d-off"] [data-device-posture]').text()).not.toContain('CUA:')
+    expect(wrapper.get('[data-device-id="d-omitted"] [data-device-posture]').text()).not.toContain('CUA:')
+  })
 })

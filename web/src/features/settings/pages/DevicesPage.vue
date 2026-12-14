@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
-import { useId } from 'vue'
+import { Check, ChevronRight, Copy, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
+import { computed, shallowRef, useId } from 'vue'
+import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -38,6 +40,44 @@ const {
 
 const deviceNameInputId = useId()
 const renameInputId = useId()
+const unixTabId = useId()
+const windowsTabId = useId()
+const installPanelId = useId()
+
+type InstallPlatform = 'unix' | 'windows'
+
+const INSTALL_COMMANDS: Record<InstallPlatform, string> = {
+  unix: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
+  windows: 'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+}
+
+const CUA_INSTALL_COMMANDS: Record<InstallPlatform, string> = {
+  unix: 'curl -fsSL https://cua.ai/driver/install.sh | sh',
+  windows: 'irm https://cua.ai/driver/install.ps1 | iex',
+}
+
+const GITHUB_RELEASES_URL = 'https://github.com/jeffcj/meshstead/releases'
+
+function detectDefaultPlatform(): InstallPlatform {
+  if (typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent)) {
+    return 'windows'
+  }
+  return 'unix'
+}
+
+const installPlatform = shallowRef<InstallPlatform>(detectDefaultPlatform())
+const installCommand = computed(() => INSTALL_COMMANDS[installPlatform.value])
+const cuaInstallCommand = computed(() => CUA_INSTALL_COMMANDS[installPlatform.value])
+const { copy: copyInstallText, copied: installCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
+
+async function copyInstallCommand() {
+  try {
+    await copyInstallText(installCommand.value)
+    toast.success('Copied install command to clipboard.')
+  } catch {
+    toast.error('Could not copy install command to clipboard.')
+  }
+}
 
 function formatDateTime(iso: string | null) {
   if (!iso) return 'Never'
@@ -67,19 +107,23 @@ function postureSummary(d: UserDeviceView): string {
     : d.shellPosture === 'Ask'
       ? 'Shell: Ask locally'
       : 'Shell: Off'
-  const screen = d.screenPosture === 'Allow'
-    ? 'Screen: Allow'
-    : d.screenPosture === 'Ask'
-      ? 'Screen: Ask locally'
-      : null
-  return screen ? `${files} · ${shell} · ${screen}` : `${files} · ${shell}`
+  const parts = [files, shell]
+  if (d.screenPosture === 'Allow') {
+    parts.push('Screen: Allow')
+  } else if (d.screenPosture === 'Ask') {
+    parts.push('Screen: Ask locally')
+  }
+  if (d.cuaPosture && d.cuaPosture !== 'Off') {
+    parts.push(`CUA: ${d.cuaPosture}`)
+  }
+  return parts.join(' · ')
 }
 </script>
 
 <template>
   <AdminPage
     title="Devices"
-    description="Pair your own laptop or workstation with meshstead-node for local file access inside your private 1-on-1 chats."
+    description="Pair your own laptop or workstation with meshstead-node for local files, shell, screenshots, or optional desktop control inside your private 1-on-1 chats."
   >
     <p
       v-if="loadError"
@@ -102,9 +146,128 @@ function postureSummary(d: UserDeviceView): string {
       </p>
     </div>
 
+    <Card data-install-node-card>
+      <CardHeader>
+        <CardTitle>
+          1. Install <code class="font-mono text-base font-semibold">meshstead-node</code>
+        </CardTitle>
+        <CardDescription>
+          Install the standalone companion binary on your laptop or workstation, then pair and run it below.
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="space-y-4">
+        <div
+          role="tablist"
+          aria-label="Operating system"
+          class="inline-flex rounded-xl border bg-muted/40 p-1"
+        >
+          <button
+            :id="unixTabId"
+            type="button"
+            role="tab"
+            data-install-tab="unix"
+            :aria-selected="installPlatform === 'unix'"
+            :aria-controls="installPanelId"
+            :class="[
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+              installPlatform === 'unix'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            @click="installPlatform = 'unix'"
+          >
+            macOS / Linux
+          </button>
+          <button
+            :id="windowsTabId"
+            type="button"
+            role="tab"
+            data-install-tab="windows"
+            :aria-selected="installPlatform === 'windows'"
+            :aria-controls="installPanelId"
+            :class="[
+              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+              installPlatform === 'windows'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            @click="installPlatform = 'windows'"
+          >
+            Windows
+          </button>
+        </div>
+
+        <div
+          :id="installPanelId"
+          role="tabpanel"
+          :aria-labelledby="installPlatform === 'unix' ? unixTabId : windowsTabId"
+          class="space-y-2.5"
+        >
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <pre
+              data-install-command
+              class="flex-1 overflow-x-auto rounded-xl border bg-muted/40 px-3 py-2.5 font-mono text-xs leading-relaxed text-foreground"
+            ><code>{{ installCommand }}</code></pre>
+            <Button
+              type="button"
+              variant="outline"
+              data-copy-install-command
+              class="shrink-0 pointer-coarse:min-h-11"
+              @click="copyInstallCommand"
+            >
+              <Check v-if="installCopied" data-icon="inline-start" />
+              <Copy v-else data-icon="inline-start" />
+              {{ installCopied ? 'Copied' : 'Copy command' }}
+            </Button>
+          </div>
+
+          <p class="text-xs text-muted-foreground">
+            Prefer a manual install? Download standalone NativeAOT binaries and verify
+            <code class="font-mono">SHA256SUMS.txt</code> on
+            <a
+              :href="GITHUB_RELEASES_URL"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-github-releases-link
+              class="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:py-1"
+            >
+              GitHub Releases
+              <ExternalLink class="size-3" aria-hidden="true" />
+            </a>.
+          </p>
+        </div>
+
+        <details
+          data-cua-install-details
+          class="group rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground"
+        >
+          <summary
+            class="flex cursor-pointer list-none items-center gap-1.5 font-medium text-foreground select-none focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden"
+          >
+            <ChevronRight class="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+            Optional desktop control (CUA)
+          </summary>
+          <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+            <p>
+              Desktop control is off by default. To enable it locally, install
+              <code class="font-mono">cua-driver</code>
+              (<code class="font-mono">https://cua.ai/driver/install.sh</code> on macOS/Linux or
+              <code class="font-mono">https://cua.ai/driver/install.ps1</code> on Windows), verify setup, and opt into a local lease:
+            </p>
+            <pre
+              data-cua-setup-commands
+              class="overflow-x-auto rounded-lg border bg-card px-3 py-2 font-mono text-xs leading-relaxed text-foreground"
+            ><code>{{ cuaInstallCommand }}
+meshstead-node cua doctor
+meshstead-node policy set-cua lease</code></pre>
+          </div>
+        </details>
+      </CardContent>
+    </Card>
+
     <Card>
       <CardHeader>
-        <CardTitle>Pair a device</CardTitle>
+        <CardTitle>2. Pair a device</CardTitle>
         <CardDescription>
           Generate a single-use 5-minute command and run it on your computer. Your device enforces its own local
           <code class="font-mono text-xs">policy.json</code> and only responds inside your private 1-on-1 chats.
