@@ -29,3 +29,9 @@ deploy/.env
 .agents/rules/local.md
 .agents/skills/*
 !.agents/skills/meshstead-*/
+
+# Meshstead Node desktop app (Tauri)
+node-app/src-tauri/target/
+node-app/src-tauri/gen/
+node-app/src-tauri/binaries/*
+!node-app/src-tauri/binaries/.gitkeep
