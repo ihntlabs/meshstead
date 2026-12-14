@@ -22,7 +22,7 @@ describe('App.vue', () => {
       },
     })
 
-    const wrapper = mount(App, { props: { transport: mock.transport } })
+    const wrapper = mount(App, { props: { transport: mock.transport }, attachTo: document.body })
     await flush()
 
     expect(wrapper.find('[data-pair-card]').exists()).toBe(true)
@@ -75,7 +75,7 @@ describe('App.vue', () => {
       ],
     })
 
-    const wrapper = mount(App, { props: { transport: mock.transport } })
+    const wrapper = mount(App, { props: { transport: mock.transport }, attachTo: document.body })
     await flush()
 
     expect(wrapper.find('[data-cua-lease-banner]').exists()).toBe(true)
@@ -101,5 +101,45 @@ describe('App.vue', () => {
       type: 'update_policy',
       policy: { files: 'AllowInRoots' },
     })
+
+    wrapper.unmount()
+  })
+
+  it('intercepts F5 and Ctrl+R to refresh state without reloading, and guards contextmenu', async () => {
+    const mock = createMockTransport()
+    const wrapper = mount(App, { props: { transport: mock.transport }, attachTo: document.body })
+    await flush()
+
+    const initialSnapshots = (mock.transport.getSnapshot as ReturnType<typeof import('vitest').vi.fn>).mock.calls.length
+    const f5 = new KeyboardEvent('keydown', { key: 'F5', cancelable: true })
+    window.dispatchEvent(f5)
+    await flush()
+
+    expect(f5.defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-connection-badge]').text()).toContain('Online')
+    expect((mock.transport.getSnapshot as ReturnType<typeof import('vitest').vi.fn>).mock.calls.length).toBe(
+      initialSnapshots + 1,
+    )
+    expect(mock.sentCommands.filter((c) => c.type === 'get_state').length).toBeGreaterThanOrEqual(2)
+
+    const ctrlR = new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, cancelable: true })
+    window.dispatchEvent(ctrlR)
+    await flush()
+    expect(ctrlR.defaultPrevented).toBe(true)
+    expect((mock.transport.getSnapshot as ReturnType<typeof import('vitest').vi.fn>).mock.calls.length).toBe(
+      initialSnapshots + 2,
+    )
+
+    const headerMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    wrapper.find('header').element.dispatchEvent(headerMenu)
+    expect(headerMenu.defaultPrevented).toBe(true)
+
+    const inputEl = document.createElement('input')
+    wrapper.element.appendChild(inputEl)
+    const inputMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    inputEl.dispatchEvent(inputMenu)
+    expect(inputMenu.defaultPrevented).toBe(false)
+
+    wrapper.unmount()
   })
 })
