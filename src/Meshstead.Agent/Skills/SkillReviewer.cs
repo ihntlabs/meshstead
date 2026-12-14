@@ -30,9 +30,13 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
     public const int MaxPromptChars = 160_000;
     public const int MinTranscriptChars = 20_000;
 
-    public async Task RunAsync(SkillReview claim, SkillReviewCase found, ConversationContext context, CancellationToken ct)
+    public Task RunAsync(SkillReview claim, SkillReviewCase found, ConversationContext context, CancellationToken ct) =>
+        RunAsync(claim, found, context, turns: null, ct);
+
+    public async Task RunAsync(SkillReview claim, SkillReviewCase found, ConversationContext context, IReadOnlyList<TurnRecord>? turns,
+        CancellationToken ct)
     {
-        var run = new Run(claim, found, context);
+        var run = new Run(claim, found, context, turns ?? []);
         var outcome = SkillReview.Failed;
         try
         {
@@ -58,9 +62,18 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
     {
         var (found, context) = (run.Found, run.Context);
         var use = found.Use;
-        // The first entry of the agent's chain not being passed over runs the whole review. Neither a failed call nor a provider that can't
-        // be used moves it inside its run (several calls, low stakes): it is passed over for a while, and the next review picks the backup.
-        var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
+        // Use the org-wide reviewer model override when configured and available; otherwise use the agent's primary chain.
+        AgentDefinition agent;
+        if (found.ReviewerModelOverride is { } reviewOverride
+            && skips.Skipped(reviewOverride.Provider, reviewOverride.Model) is null
+            && await providers.HasProviderAsync(reviewOverride.Provider, ct))
+        {
+            agent = found.Agent.WithProviderChoice(reviewOverride);
+        }
+        else
+        {
+            agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
+        }
         run.Entry = agent;
 
         var held = await HeldAsync(ct);
@@ -74,14 +87,32 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             people = (await q.Query<Person>().Where(p => p.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
             agents = (await q.Query<AgentDefinition>().Where(a => a.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(a => a.Id, a => a.DisplayName);
         }
+        var knownTools = catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var friction = SkillReviewFriction.Extract(run.Turns, context.Messages, context.Steps, found.Agent.Id, knownTools,
+            run.Claim.UpToVersion, found.OffRecordFrom);
+        run.SkillUsage = friction.SkillUsage;
+
+        var now = clock.GetUtcNow();
+        var effectiveLines = index.Lines.Select(line =>
+        {
+            if (!friction.SkillUsage.TryGetValue(line.Name, out var delta)) return line;
+            var lastUsed = line.LastUsedAt is { } prev && prev > delta.LastUsedAt ? prev : delta.LastUsedAt;
+            return line with
+            {
+                UseCount = line.UseCount + delta.Uses,
+                FrictionUseCount = line.FrictionUseCount + delta.FrictionUses,
+                LastUsedAt = lastUsed,
+            };
+        }).ToList();
+
         // What the fixed text and the list of skills take: the conversation has what is left of half the prompt, and the rest is for the calls.
-        var empty = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, "").Sum(m => m.Text.Length);
+        var empty = SkillReviewPrompt.Build(agent.DisplayName, effectiveLines, "", now).Sum(m => m.Text.Length);
         // Four characters to a token, as CompactionInput counts.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var transcript = SkillReviewTranscript.Build(context.Messages, context.Steps, agent.Id, found.Room.People.ToHashSet(), Author,
-            catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, run.Claim.UpToVersion,
+            knownTools, held, run.Claim.UpToVersion,
             (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)),
-            found.OffRecordFrom);
+            found.OffRecordFrom, friction.Notes);
         run.Citable = transcript.Citable;
 
         IChatClient client;
@@ -103,7 +134,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             ],
             ToolMode = ChatToolMode.Auto,
         };
-        var prompt = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, transcript.Text);
+        var prompt = SkillReviewPrompt.Build(agent.DisplayName, effectiveLines, transcript.Text, now);
         var size = prompt.Sum(m => m.Text.Length) + SkillTools.ViewSchema.Length + SkillTools.ReviewManageSchema.Length
             + SkillTools.ViewDescription.Length + SkillTools.ManageDescription.Length;
         // Three quarters of the model's window at most, so there is room for its answer.
@@ -248,6 +279,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             {
                 await using var marks = store.LightweightSession();
                 await SkillStore.MarkReviewedAsync(marks, reach, [.. run.Viewed.Values.OfType<Guid>()], now, CancellationToken.None);
+                await SkillStore.RecordTelemetryAsync(marks, run.Found.Use, run.Found.Org, run.SkillUsage, CancellationToken.None);
                 await SkillStore.PurgeRemovedAsync(marks, run.Found.Use.Agent, reach, now, CancellationToken.None);
                 await marks.SaveChangesAsync();
             }
@@ -277,11 +309,13 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         return new Guid(bytes);
     }
 
-    private sealed class Run(SkillReview claim, SkillReviewCase found, ConversationContext context)
+    private sealed class Run(SkillReview claim, SkillReviewCase found, ConversationContext context, IReadOnlyList<TurnRecord> turns)
     {
         public SkillReview Claim { get; } = claim;
         public SkillReviewCase Found { get; } = found;
         public ConversationContext Context { get; } = context;
+        public IReadOnlyList<TurnRecord> Turns { get; } = turns;
+        public IReadOnlyDictionary<string, SkillUsageDelta> SkillUsage { get; set; } = new Dictionary<string, SkillUsageDelta>(StringComparer.Ordinal);
         public IReadOnlyDictionary<int, MessageRecord> Citable { get; set; } = new Dictionary<int, MessageRecord>();
         public long UpToVersion { get; set; } = claim.UpToVersion;
         /// <summary>The version of each skill as this review last read or wrote it, by name.</summary>

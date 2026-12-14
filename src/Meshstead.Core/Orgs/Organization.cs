@@ -1,3 +1,5 @@
+using Meshstead.Agents;
+
 namespace Meshstead.Orgs;
 
 /// <summary>Everyone sharing an install: the top level (a circle, a team). v1 serves one org per install.</summary>
@@ -45,6 +47,12 @@ public sealed class Organization
     /// Defaults to <c>true</c> (zero-config out of the box); admins can toggle this as an org-wide kill-switch.
     /// </summary>
     public bool AllowPersonalDevices { get; set; } = true;
+
+    /// <summary>
+    /// Optional org-wide provider and model override for quiet-thread background skill reviews.
+    /// Null uses each agent's own provider chain.
+    /// </summary>
+    public ProviderChoice? SkillReviewModel { get; set; }
 
     /// <summary>True when <paramref name="pluginId"/> is null/empty or not present in <see cref="DisabledPlugins"/>.</summary>
     public bool IsPluginEnabled(string? pluginId) =>

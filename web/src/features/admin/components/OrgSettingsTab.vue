@@ -11,21 +11,43 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { getAdminOrg, renameAdminOrg, setAdminPersonalDevices } from '../api'
+import {
+  getAdminOrg,
+  listProviderModels,
+  listProviders,
+  renameAdminOrg,
+  setAdminPersonalDevices,
+  setAdminSkillReviewModel,
+  type SkillReviewModel,
+} from '../api'
 
 const queryClient = useQueryClient()
 const session = useSession()
 
 const query = useQuery({ queryKey: keys.adminOrg.detail(), queryFn: getAdminOrg })
+const providersQuery = useQuery({ queryKey: keys.providers.all(), queryFn: listProviders })
 
 const name = shallowRef('')
 const saveError = shallowRef<string | null>(null)
 const devicesError = shallowRef<string | null>(null)
+const reviewModelError = shallowRef<string | null>(null)
 const hydrated = shallowRef(false)
 const allowPersonalDevices = shallowRef(true)
+const reviewProvider = shallowRef('')
+const reviewModel = shallowRef('')
 
 const personalDevicesToggleId = useId()
 const personalDevicesDescId = useId()
+const reviewProviderId = useId()
+const reviewModelId = useId()
+
+const modelsQuery = useQuery({
+  queryKey: computed(() => ['admin', 'provider-models', reviewProvider.value] as const),
+  queryFn: () => listProviderModels(reviewProvider.value),
+  enabled: computed(() => reviewProvider.value !== ''),
+})
+
+const availableModels = computed(() => modelsQuery.data.value?.models ?? [])
 
 watch(
   () => query.data.value,
@@ -35,6 +57,8 @@ watch(
     if (hydrated.value) return
     hydrated.value = true
     name.value = v.name
+    reviewProvider.value = v.skillReviewModel?.provider ?? ''
+    reviewModel.value = v.skillReviewModel?.model ?? ''
   },
   { immediate: true },
 )
@@ -80,6 +104,46 @@ const personalDevicesMutation = useMutation({
     toast.error(message)
   },
 })
+
+const reviewModelMutation = useMutation({
+  mutationFn: (choice: SkillReviewModel | null) => setAdminSkillReviewModel(choice),
+  onMutate: () => {
+    reviewModelError.value = null
+  },
+  onSuccess: (updated) => {
+    reviewProvider.value = updated.skillReviewModel?.provider ?? ''
+    reviewModel.value = updated.skillReviewModel?.model ?? ''
+    toast.success(
+      updated.skillReviewModel
+        ? `Skill review model set to ${updated.skillReviewModel.provider} · ${updated.skillReviewModel.model}.`
+        : 'Skill review model reset to each agent’s own model.',
+    )
+    void queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() })
+  },
+  onError: (e) => {
+    const message = e instanceof ApiError ? e.message : 'Could not update skill review model.'
+    reviewModelError.value = message
+    toast.error(message)
+  },
+})
+
+const canSaveReviewModel = computed(() => {
+  if (reviewModelMutation.isPending.value) return false
+  if (!reviewProvider.value) return true
+  return reviewModel.value.trim().length > 0
+})
+
+function onReviewProviderChange(event: Event) {
+  const next = (event.target as HTMLSelectElement).value
+  reviewProvider.value = next
+  reviewModel.value = ''
+}
+
+function submitReviewModel() {
+  const provider = reviewProvider.value.trim()
+  const model = reviewModel.value.trim()
+  reviewModelMutation.mutate(provider ? { provider, model } : null)
+}
 
 const loadError = computed(() =>
   query.error.value ? (query.error.value instanceof ApiError ? query.error.value.message : `Could not load ${nouns.org} settings.`) : null,
@@ -169,6 +233,65 @@ function onTogglePersonalDevices(event: Event) {
             </FieldDescription>
           </Field>
         </div>
+      </CardContent>
+    </Card>
+
+    <Card data-skill-review-model-card>
+      <CardHeader>
+        <CardTitle>Skill review model</CardTitle>
+        <CardDescription>
+          Optionally pick a stronger model for background quiet-thread skill reviews while keeping daily chats on each agent’s own model.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div v-if="query.isPending.value" class="flex flex-col gap-3" aria-busy="true" aria-label="Loading skill review model setting">
+          <Skeleton class="h-10 w-full rounded-xl" />
+        </div>
+        <form v-else @submit.prevent="submitReviewModel">
+          <FieldGroup>
+            <p v-if="reviewModelError" data-skill-review-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+              {{ reviewModelError }}
+            </p>
+            <Field>
+              <FieldLabel :for="reviewProviderId">Provider</FieldLabel>
+              <select
+                :id="reviewProviderId"
+                data-skill-review-provider
+                :value="reviewProvider"
+                class="h-10 w-full rounded-xl border bg-card px-3 text-sm pointer-coarse:min-h-11"
+                @change="onReviewProviderChange"
+              >
+                <option value="">Same as each agent (default)</option>
+                <option v-for="p in providersQuery.data.value ?? []" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </Field>
+            <Field v-if="reviewProvider">
+              <FieldLabel :for="reviewModelId">Model</FieldLabel>
+              <select
+                v-if="availableModels.length > 0"
+                :id="reviewModelId"
+                v-model="reviewModel"
+                data-skill-review-model
+                class="h-10 w-full rounded-xl border bg-card px-3 text-sm pointer-coarse:min-h-11"
+                required
+              >
+                <option value="" disabled>Select a model…</option>
+                <option v-for="m in availableModels" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <Input
+                v-else
+                :id="reviewModelId"
+                v-model="reviewModel"
+                data-skill-review-model
+                placeholder="Enter model name"
+                required
+              />
+            </Field>
+            <Button type="submit" size="lg" data-skill-review-save class="self-start pointer-coarse:min-h-11" :disabled="!canSaveReviewModel">
+              {{ reviewModelMutation.isPending.value ? 'Saving…' : 'Save review model' }}
+            </Button>
+          </FieldGroup>
+        </form>
       </CardContent>
     </Card>
   </div>

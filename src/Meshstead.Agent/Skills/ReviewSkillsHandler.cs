@@ -48,7 +48,7 @@ public static class ReviewSkillsHandler
         var dueAt = busy ? now + settings.Quiet : context.Messages.Count == 0 ? now : context.Messages.Max(m => m.At) + settings.Quiet;
         if (last is not null) dueAt = Later(dueAt, last.LastRunAt + SkillLimits.ReviewInterval);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
-        if (!HasSomethingToLearn(context, found.Agent.Id, last?.UpToVersion ?? 0, found.OffRecordFrom)) return [];
+        if (!HasSomethingToLearn(context, found.Agent.Id, last?.UpToVersion ?? 0, found.OffRecordFrom, turns)) return [];
 
         SkillReview claim;
         try
@@ -72,7 +72,7 @@ public static class ReviewSkillsHandler
             return [];
         }
 
-        await reviewer.RunAsync(claim, found, context, ct);
+        await reviewer.RunAsync(claim, found, context, turns, ct);
         return [];
     }
 
@@ -81,10 +81,13 @@ public static class ReviewSkillsHandler
     /// does). A question and its answer alone teach nothing.
     /// </summary>
     internal static bool HasSomethingToLearn(ConversationContext context, string agent, long reviewedTo,
-        DateTimeOffset? offRecordFrom = null)
+        DateTimeOffset? offRecordFrom = null, IReadOnlyList<TurnRecord>? turns = null)
     {
         if (SkillReviewTranscript.Calls(context.Messages, context.Steps, agent, offRecordFrom)
             .Any(s => s.Step.Version > reviewedTo && s.Calls.Any(c => c.Outcome is Tools.ToolOutcome.Succeeded or Tools.ToolOutcome.Failed)))
+            return true;
+        if (turns is not null && SkillReviewFriction.Extract(turns, context.Messages, context.Steps, agent,
+                new HashSet<string>(StringComparer.Ordinal), reviewedTo, offRecordFrom).HasNewFriction)
             return true;
         var said = context.Messages
             .Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent && !m.OffRecord && (offRecordFrom is null || m.At < offRecordFrom))
@@ -98,7 +101,8 @@ public static class ReviewSkillsHandler
 }
 
 /// <summary>A conversation an agent may review now, read in one session: its thread, its room, the agent, and who is in the room.</summary>
-public sealed record SkillReviewCase(ConversationThread Thread, Room Room, AgentDefinition Agent, OrgSnapshot Org, SkillUse Use)
+public sealed record SkillReviewCase(ConversationThread Thread, Room Room, AgentDefinition Agent, OrgSnapshot Org, SkillUse Use,
+    ProviderChoice? ReviewerModelOverride = null)
 {
     /// <summary>From when agents' words and calls are left out because the chat went off the record: both private and shared rooms.</summary>
     public DateTimeOffset? OffRecordFrom => Thread.FirstOffRecordAt;
@@ -114,10 +118,11 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
         if (!AgentId.TryParse(agentName, out var agentId) || !room.Agents.Contains(agentName)) return null;
         if (await q.LoadAsync<AgentDefinition>(agentName, ct) is not { SkillReviewOff: false } agent || agent.OrgId != room.OrgId
             || !agent.Tools.Contains(SkillTools.Manage)) return null;
-        if (await q.LoadAsync<Organization>(room.OrgId, ct) is not { SkillReviewOff: false }) return null;
+        if (await q.LoadAsync<Organization>(room.OrgId, ct) is not { SkillReviewOff: false } orgDoc) return null;
         var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
         return new SkillReviewCase(thread, room, agent, org,
-            new SkillUse(org.Id, agentId, new RoomId(room.Id), room.People.Select(p => new PersonId(p)).ToHashSet()));
+            new SkillUse(org.Id, agentId, new RoomId(room.Id), room.People.Select(p => new PersonId(p)).ToHashSet()),
+            orgDoc.SkillReviewModel);
     }
 
     /// <summary>
@@ -128,5 +133,6 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
         later is not null && later.Room.Id == Room.Id && later.Use.Audience.SetEquals(Use.Audience)
         && VisibilityPolicy.UsableFor(Use.Audience, Visibility.Of(Scope.Org(Use.Org)), later.Org)
         && later.Thread.FirstOffRecordAt == Thread.FirstOffRecordAt
-        && later.Agent.Provider == Agent.Provider && later.Agent.Model == Agent.Model;
+        && later.Agent.Provider == Agent.Provider && later.Agent.Model == Agent.Model
+        && later.ReviewerModelOverride == ReviewerModelOverride;
 }

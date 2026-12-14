@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Setup;
@@ -9,7 +10,7 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record OrgSettingsView(Guid Id, string Name, bool AllowPersonalDevices = true);
+public sealed record OrgSettingsView(Guid Id, string Name, bool AllowPersonalDevices = true, ProviderChoice? SkillReviewModel = null);
 
 public sealed record RenameOrgRequest(string Name);
 
@@ -21,7 +22,7 @@ public static class GetOrgSettingsEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/org")]
     public static OrgSettingsView Get([NotBody] Organization? org, [NotBody] Person caller) =>
-        new(caller.OrgId, org?.Name ?? "", org?.AllowPersonalDevices ?? true);
+        new(caller.OrgId, org?.Name ?? "", org?.AllowPersonalDevices ?? true, org?.SkillReviewModel);
 }
 
 public static class PutOrgSettingsEndpoint
@@ -48,10 +49,10 @@ public static class PutOrgSettingsEndpoint
     {
         var trimmed = cmd.Name.Trim();
         if (string.Equals(org.Name, trimmed, StringComparison.Ordinal))
-            return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices), Storage.Nothing<Organization>(), Storage.Nothing<OrgAudit>());
+            return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel), Storage.Nothing<Organization>(), Storage.Nothing<OrgAudit>());
 
         org.Name = trimmed;
         var audit = OrgAudit.Of(org.Id, OrgAuditKind.OrgRenamed, caller.Id, clock.GetUtcNow());
-        return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices), Storage.Update(org), Storage.Insert(audit));
+        return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel), Storage.Update(org), Storage.Insert(audit));
     }
 }

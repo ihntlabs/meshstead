@@ -26,8 +26,19 @@ public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 public sealed record SkillText(string Name, string Description, string Body, IReadOnlyList<SkillFile> Files,
     Guid? Version = null);
 
+/// <summary>Quiet-thread usage and friction counts attributed to a skill since the last review.</summary>
+public sealed record SkillUsageDelta(int Uses, int FrictionUses, DateTimeOffset LastUsedAt);
+
 /// <summary>One skill as a review is shown it.</summary>
-public sealed record SkillReviewLine(string Name, string Description);
+public sealed record SkillReviewLine(
+    string Name,
+    string Description,
+    long BodyBytes = 0,
+    int UseCount = 0,
+    int FrictionUseCount = 0,
+    DateTimeOffset? LastUsedAt = null,
+    DateTimeOffset? CreatedAt = null,
+    bool HumanBacked = false);
 
 /// <summary>The skills a review may use.</summary>
 public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines);
@@ -79,9 +90,50 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// <summary>The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s).</summary>
     public static async Task<SkillReviewIndex> ReviewIndexAsync(IQuerySession query, SkillUse use, OrgSnapshot org, CancellationToken ct)
     {
-        var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values;
+        var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values.ToList();
+        HashSet<Guid> humanBackedIds = [];
+        if (skills.Count > 0)
+        {
+            var ids = skills.Select(s => s.Id).ToArray();
+            humanBackedIds = (await query.Query<SkillVersion>()
+                .Where(v => v.SkillId.IsOneOf(ids) && v.UndoneAt == null
+                    && (v.By == SkillAuthor.Person || v.By == SkillAuthor.Import || v.Evidence == SkillEvidence.PersonCorrection))
+                .Select(v => v.SkillId)
+                .Distinct()
+                .ToListAsync(ct))
+                .ToHashSet();
+        }
         return new SkillReviewIndex(
-            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description))]);
+            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(
+                s.Name,
+                s.Description,
+                s.BodyBytes,
+                s.UseCount,
+                s.FrictionUseCount,
+                s.LastUsedAt,
+                s.CreatedAt,
+                s.Imported || humanBackedIds.Contains(s.Id)))]);
+    }
+
+    /// <summary>
+    /// Records quiet-thread skill usage and friction counts onto usable stored skills; the caller saves.
+    /// Skips deltas older than <see cref="Skill.TelemetryResetAt"/> so a freshly edited skill starts clean.
+    /// </summary>
+    public static async Task RecordTelemetryAsync(IDocumentSession session, SkillUse use, OrgSnapshot org,
+        IReadOnlyDictionary<string, SkillUsageDelta> deltas, CancellationToken ct)
+    {
+        if (deltas.Count == 0) return;
+        var winners = Winners(await UsableAsync(session, use, org, name: null, ct), use);
+        foreach (var (name, delta) in deltas)
+        {
+            if (delta.Uses <= 0 && delta.FrictionUses <= 0) continue;
+            if (!winners.TryGetValue(name, out var skill) || skill.DeletedAt is not null) continue;
+            if (skill.TelemetryResetAt is { } resetAt && delta.LastUsedAt < resetAt) continue;
+            skill.UseCount += delta.Uses;
+            skill.FrictionUseCount += delta.FrictionUses;
+            skill.LastUsedAt = skill.LastUsedAt is { } prev && prev > delta.LastUsedAt ? prev : delta.LastUsedAt;
+            session.Update(skill);
+        }
     }
 
     /// <summary>
@@ -625,6 +677,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (SameContent(version, current)) return (SkillActAnswer.Done, new SkillChange { Head = skill });
 
         Stamp(skill, version, removed: false, now);
+        skill.UseCount = 0;
+        skill.FrictionUseCount = 0;
+        skill.TelemetryResetAt = now;
         return (SkillActAnswer.Done, new SkillChange { Head = skill, Version = version, PruneThrough = Oldest(version) });
     }
 
@@ -1442,6 +1497,13 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 {
                     head = stored;
                     draft = content;
+                    if (kind == SkillChangeKind.Deleted
+                        && w.By == SkillAuthor.Reviewer
+                        && w.Evidence != SkillEvidence.PersonCorrection
+                        && (head.Imported || await IsHumanBackedAsync(session, head.Id, ct)))
+                    {
+                        return Refused(SkillCopy.ProtectedFromAutoPrune(name));
+                    }
                 }
                 else if (kind == SkillChangeKind.Deleted)
                 {
@@ -1509,6 +1571,13 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return await session.Query<Skill>().AnyAsync(s => s.OrgId == orgId && s.Agent == agent && s.LiveKey == key, ct);
     }
 
+    // Whether any active (non-undone) version of this skill was authored by a person, imported, or backed by a person's correction.
+    private Task<bool> IsHumanBackedAsync(IQuerySession query, Guid skillId, CancellationToken ct) =>
+        query.Query<SkillVersion>().AnyAsync(
+            v => v.SkillId == skillId && v.UndoneAt == null
+                && (v.By == SkillAuthor.Person || v.By == SkillAuthor.Import || v.Evidence == SkillEvidence.PersonCorrection),
+            ct);
+
     // Rule 7: this agent's live skills of this one reach.
     private async Task<int> LiveCountAsync(SkillUse use, SkillReach reach, CancellationToken ct)
     {
@@ -1533,6 +1602,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.CurrentVersion = change;
         head.ReviewedAt = null; // a review looked at the version before; one that wrote this marks it as it ends
         head.UpdatedAt = now;
+        if (!isNew && kind is SkillChangeKind.Patched or SkillChangeKind.FileWritten or SkillChangeKind.FileRemoved)
+        {
+            head.UseCount = 0;
+            head.FrictionUseCount = 0;
+            head.TelemetryResetAt = now;
+        }
 
         var version = new SkillVersion
         {

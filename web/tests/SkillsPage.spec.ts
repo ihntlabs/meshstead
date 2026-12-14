@@ -672,4 +672,30 @@ describe('SkillsPage grouping, sharing & library import', () => {
     expect(diff.text()).toContain('echo v1')
     expect(diff.text()).toContain('echo v2')
   })
+
+  it('shows_usage_counts_and_high_friction_warning_badge_when_telemetry_present', async () => {
+    const { wrapper } = await mountPage({
+      'GET /api/agents/jules/skills': {
+        status: 200,
+        body: {
+          skills: [
+            { ...row, useCount: 4, frictionUseCount: 2, lastUsedAt: '2026-12-12T10:00:00Z' },
+          ],
+          hiddenCount: 0,
+          bundled: [],
+        },
+      },
+      'GET /api/skills/s1': {
+        status: 200,
+        body: detail({ useCount: 4, frictionUseCount: 2, lastUsedAt: '2026-12-12T10:00:00Z' }),
+      },
+    })
+
+    expect(wrapper.get('[data-where]').text()).toContain('used 4×')
+    expect(wrapper.get('[data-friction-badge]').text()).toContain('Needs review · 2/4 friction')
+
+    await click('[data-skill] button')
+    expect(document.querySelector('[data-skill-usage-summary]')!.textContent).toContain('Used 4×')
+    expect(document.querySelector('[data-detail-friction-badge]')!.textContent).toContain('Needs review · 2/4 friction')
+  })
 })

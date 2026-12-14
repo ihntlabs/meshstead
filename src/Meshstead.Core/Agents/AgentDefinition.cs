@@ -109,6 +109,15 @@ public sealed class AgentDefinition
     {
         if (entry == 0) return this;
         var choice = Chain[entry];
+        return WithProviderChoice(choice);
+    }
+
+    /// <summary>
+    /// A copy of this agent configured to call <paramref name="choice"/> instead of its primary provider and model,
+    /// with <see cref="ContextWindow"/> cleared so the target model's own window applies.
+    /// </summary>
+    public AgentDefinition WithProviderChoice(ProviderChoice choice)
+    {
         var copy = (AgentDefinition)MemberwiseClone();
         copy.Provider = choice.Provider;
         copy.Model = choice.Model;

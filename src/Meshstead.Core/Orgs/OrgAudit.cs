@@ -21,6 +21,7 @@ public enum OrgAuditKind
     OAuthClientsUpdated = 11,
     CostGovernanceUpdated = 12,
     PersonalDevicesToggled = 13,
+    SkillReviewModelUpdated = 14,
 }
 
 /// <summary>
