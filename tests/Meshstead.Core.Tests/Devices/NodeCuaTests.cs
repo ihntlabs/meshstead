@@ -496,19 +496,132 @@ public sealed class NodeCuaTests : IDisposable
         captureRes.BinaryLength.ShouldBe(MinimalValidPng.Length);
         captureRes.BinaryData.ShouldBe(MinimalValidPng);
 
-        // Default delivery_mode must be "background".
+        // capture (get_window_state) must NEVER send delivery_mode or app.
         transport.LastToolCallArgs.ShouldNotBeNull();
+        transport.LastToolCallArgs.Value.TryGetProperty("delivery_mode", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.TryGetProperty("app", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.GetProperty("include_screenshot").GetBoolean().ShouldBeTrue();
+
+        // Input action (type) defaults delivery_mode to "background" when omitted.
+        transport.NextTextResponse = "typed";
+        transport.NextImageBase64 = null;
+        var defaultTypeRes = await runner.ExecuteAsync(
+            new NodeToolRequest("type-default", NodeToolNames.Cua, """{"action":"type","text":"hi"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        defaultTypeRes.Ok.ShouldBeTrue();
         transport.LastToolCallArgs.Value.GetProperty("delivery_mode").GetString().ShouldBe("background");
 
         // Explicit foreground is preserved.
-        transport.NextTextResponse = "typed";
-        transport.NextImageBase64 = null;
         var typeRes = await runner.ExecuteAsync(
             new NodeToolRequest("type-1", NodeToolNames.Cua, """{"action":"type","text":"hello","delivery_mode":"foreground"}""", "jules", 30),
             null,
             CancellationToken.None);
         typeRes.Ok.ShouldBeTrue();
         transport.LastToolCallArgs.Value.GetProperty("delivery_mode").GetString().ShouldBe("foreground");
+    }
+
+    [Fact]
+    public async Task mcp_client_adapts_arguments_to_input_schema_and_wraps_target()
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease }, _fakeHome, _configDir);
+        var schemas = new Dictionary<string, string>
+        {
+            ["get_window_state"] = """{"type":"object","properties":{"window_id":{"type":"integer"},"pid":{"type":"integer"},"include_screenshot":{"type":"boolean"}}}""",
+            ["click"] = """{"type":"object","required":["target"],"properties":{"target":{"type":"object"},"x":{"type":"number"},"y":{"type":"number"},"delivery_mode":{"type":"string"}}}""",
+        };
+        var transport = new FakeCuaTransport(["get_window_state", "click"], schemas);
+        await using var client = new CuaDriverMcpClient(policy, transport);
+
+        // Unknown args (delivery_mode, app) are stripped from get_window_state.
+        using var capArgs = JsonDocument.Parse("""{"window_id":331144,"pid":32156,"include_screenshot":true,"delivery_mode":"background","app":"chrome.exe"}""");
+        var capRes = await client.CallToolAsync("get_window_state", capArgs.RootElement, CancellationToken.None);
+        capRes.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.ShouldNotBeNull();
+        transport.LastToolCallArgs.Value.TryGetProperty("delivery_mode", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.TryGetProperty("app", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.GetProperty("window_id").GetInt32().ShouldBe(331144);
+
+        // Input tools expecting "target" wrap pid + window_id into {"kind":"window","pid":...,"window_id":...}.
+        using var clickArgs = JsonDocument.Parse("""{"pid":32156,"window_id":331144,"x":12,"y":34,"delivery_mode":"background","app":"chrome.exe"}""");
+        var clickRes = await client.CallToolAsync("click", clickArgs.RootElement, CancellationToken.None);
+        clickRes.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.Value.TryGetProperty("pid", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.TryGetProperty("window_id", out _).ShouldBeFalse();
+        transport.LastToolCallArgs.Value.TryGetProperty("app", out _).ShouldBeFalse();
+        var target = transport.LastToolCallArgs.Value.GetProperty("target");
+        target.GetProperty("kind").GetString().ShouldBe("window");
+        target.GetProperty("pid").GetInt32().ShouldBe(32156);
+        target.GetProperty("window_id").GetInt32().ShouldBe(331144);
+    }
+
+    [Fact]
+    public async Task runner_parses_plaintext_list_windows_filters_overlay_and_fills_cached_pid()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var policy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease }, _fakeHome, _configDir);
+        var leases = new NodeCuaLeaseManager(clock);
+        leases.Grant(TimeSpan.FromMinutes(5), "jules");
+
+        var transport = new FakeCuaTransport(["list_windows", "get_window_state", "click"])
+        {
+            ListWindowsJson = """
+                ✅ Found 3 window(s):
+                - chrome.exe (pid 32156) "Chat · Meshstead - Google Chrome" [window_id: 331144]
+                - cua-driver.exe (pid 10796) "Cua.AgentCursorOverlay.default" [window_id: 328024]
+                - 1Password.exe (pid 202) "Main Vault" [window_id: 2002]
+                """,
+        };
+        await using var client = new CuaDriverMcpClient(policy, transport, clock: clock);
+        var runner = new NodeCuaRunner(policy, new FakeApprovalBroker(NodeApprovalDecision.AllowOnce), leases, client, clock: clock);
+
+        var listRes = await runner.ExecuteAsync(
+            new NodeToolRequest("pt-1", NodeToolNames.Cua, """{"action":"list_windows"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        listRes.Ok.ShouldBeTrue();
+        listRes.Content.ShouldContain("chrome.exe");
+        listRes.Content.ShouldNotContain("1Password");
+        listRes.Content.ShouldNotContain("AgentCursorOverlay");
+
+        // Capture with window_id only should automatically fill cached pid=32156.
+        var capRes = await runner.ExecuteAsync(
+            new NodeToolRequest("pt-2", NodeToolNames.Cua, """{"action":"capture","window_id":"331144"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        capRes.Ok.ShouldBeTrue();
+        transport.LastToolCallArgs.ShouldNotBeNull();
+        transport.LastToolCallArgs.Value.GetProperty("pid").GetInt32().ShouldBe(32156);
+        transport.LastToolCallArgs.Value.GetProperty("window_id").GetInt64().ShouldBe(331144);
+
+        // Targeting 1Password parsed from plain-text output must fail closed with AppBlocked.
+        var blocked = await runner.ExecuteAsync(
+            new NodeToolRequest("pt-3", NodeToolNames.Cua, """{"action":"capture","window_id":"2002"}""", "jules", 30),
+            null,
+            CancellationToken.None);
+        blocked.Ok.ShouldBeFalse();
+        blocked.ErrorCode.ShouldBe(NodeToolErrorCode.AppBlocked);
+    }
+
+    [Fact]
+    public async Task discover_driver_finds_windows_programs_cua_path_and_status_includes_cua_hint()
+    {
+        var expectedPath = Path.Combine(@"C:\Users\jeff\AppData\Local", "Programs", "Cua", "cua-driver", "bin", "cua-driver.exe");
+        var found = CuaDriverMcpClient.DiscoverDriverPath(
+            configuredPath: null,
+            isWindows: true,
+            pathEnv: null,
+            homeDir: @"C:\Users\jeff",
+            localAppData: @"C:\Users\jeff\AppData\Local",
+            fileExists: p => string.Equals(p, expectedPath, StringComparison.OrdinalIgnoreCase));
+        found.ShouldBe(expectedPath);
+
+        var policy = NodePolicy.Create(new NodePolicyConfig { Cua = NodeCuaPosture.Lease }, _fakeHome, _configDir);
+        var executor = new NodeFileToolExecutor(policy, new FakeApprovalBroker(NodeApprovalDecision.AllowOnce), "JJ-SURFACE");
+        var status = await executor.ExecuteAsync(new NodeToolRequest("st-1", NodeToolNames.Status, "{}", "jules", 15), null, CancellationToken.None);
+        status.Ok.ShouldBeTrue();
+        status.Content.ShouldContain("CUA policy: Lease");
+        status.Content.ShouldContain("independently of Screen policy");
     }
 
     [Fact]
@@ -682,7 +795,9 @@ public sealed class NodeCuaTests : IDisposable
         }
     }
 
-    private sealed class FakeCuaTransport(IReadOnlyList<string> advertisedTools) : ICuaDriverTransport
+    private sealed class FakeCuaTransport(
+        IReadOnlyList<string> advertisedTools,
+        IReadOnlyDictionary<string, string>? toolSchemas = null) : ICuaDriverTransport
     {
         private readonly ConcurrentQueue<string?> _responses = new();
         private bool _running;
@@ -732,7 +847,12 @@ public sealed class NodeCuaTests : IDisposable
             }
             else if (method == "tools/list")
             {
-                var toolsJson = string.Join(",", advertisedTools.Select(t => "{\"name\":\"" + t + "\"}"));
+                var toolsJson = string.Join(",", advertisedTools.Select(t =>
+                {
+                    if (toolSchemas is not null && toolSchemas.TryGetValue(t, out var schema))
+                        return "{\"name\":\"" + t + "\",\"inputSchema\":" + schema + "}";
+                    return "{\"name\":\"" + t + "\"}";
+                }));
                 _responses.Enqueue("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"tools\":[" + toolsJson + "]}}");
             }
             else if (method == "tools/call")

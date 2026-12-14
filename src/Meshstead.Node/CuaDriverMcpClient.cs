@@ -233,6 +233,8 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
     private bool _initialized;
     private int _nextId;
     private List<string> _discoveredTools = [];
+    private Dictionary<string, HashSet<string>> _toolSchemaProperties = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, HashSet<string>> _toolRequiredProperties = new(StringComparer.OrdinalIgnoreCase);
 
     public CuaDriverMcpClient(
         NodePolicy policy,
@@ -343,7 +345,10 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
         }
 
         if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            fallbackDirs.Add(Path.Combine(localAppData, "Programs", "Cua", "cua-driver", "bin"));
             fallbackDirs.Add(Path.Combine(localAppData, "cua", "bin"));
+        }
 
         foreach (var dir in fallbackDirs)
         {
@@ -404,12 +409,13 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
                 await EnsureInitializedLockedAsync(linked.Token).ConfigureAwait(false);
 
                 var resolvedName = ResolveToolName(canonicalToolName);
+                var adaptedArgs = AdaptArgumentsLocked(resolvedName, arguments);
                 var reqId = ++_nextId;
                 var req = new McpToolCallRequest(
                     "2.0",
                     reqId,
                     "tools/call",
-                    new McpToolCallParams(resolvedName, arguments));
+                    new McpToolCallParams(resolvedName, adaptedArgs));
                 var reqJson = JsonSerializer.Serialize(req, NodeProtocolJsonContext.Default.McpToolCallRequest);
 
                 await _transport.WriteLineAsync(reqJson, linked.Token).ConfigureAwait(false);
@@ -587,6 +593,8 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
             throw new InvalidOperationException($"MCP tools/list failed ({listErr.Code}): {listErr.Message}");
 
         var tools = new List<string>();
+        var schemaProps = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var schemaRequired = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         if (listResp.Result is { } listResultElem)
         {
             var parsed = JsonSerializer.Deserialize(listResultElem, NodeProtocolJsonContext.Default.McpToolsListResult);
@@ -594,13 +602,36 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
             {
                 foreach (var tool in parsed.Tools)
                 {
-                    if (!string.IsNullOrWhiteSpace(tool.Name))
-                        tools.Add(tool.Name.Trim());
+                    if (string.IsNullOrWhiteSpace(tool.Name)) continue;
+                    var toolName = tool.Name.Trim();
+                    tools.Add(toolName);
+                    if (tool.InputSchema is { ValueKind: JsonValueKind.Object } schema)
+                    {
+                        if (schema.TryGetProperty("properties", out var propsObj) && propsObj.ValueKind == JsonValueKind.Object)
+                        {
+                            var propSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var p in propsObj.EnumerateObject())
+                                propSet.Add(p.Name);
+                            schemaProps[toolName] = propSet;
+                        }
+                        if (schema.TryGetProperty("required", out var reqArr) && reqArr.ValueKind == JsonValueKind.Array)
+                        {
+                            var reqSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var r in reqArr.EnumerateArray())
+                            {
+                                if (r.ValueKind == JsonValueKind.String && r.GetString() is { Length: > 0 } reqName)
+                                    reqSet.Add(reqName);
+                            }
+                            schemaRequired[toolName] = reqSet;
+                        }
+                    }
                 }
             }
         }
 
         _discoveredTools = tools;
+        _toolSchemaProperties = schemaProps;
+        _toolRequiredProperties = schemaRequired;
         _initialized = true;
     }
 
@@ -728,10 +759,83 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
             ImageMediaType: imageMediaType);
     }
 
+    private JsonElement AdaptArgumentsLocked(string resolvedToolName, JsonElement arguments)
+    {
+        if (arguments.ValueKind != JsonValueKind.Object
+            || !_toolSchemaProperties.TryGetValue(resolvedToolName, out var allowedProps)
+            || allowedProps.Count == 0)
+        {
+            return arguments;
+        }
+
+        var wrapWindowTarget = allowedProps.Contains("target")
+            && !allowedProps.Contains("window_id")
+            && !arguments.TryGetProperty("target", out _);
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+
+            if (wrapWindowTarget)
+            {
+                var hasPid = arguments.TryGetProperty("pid", out var pidEl) && pidEl.ValueKind == JsonValueKind.Number;
+                var hasWin = arguments.TryGetProperty("window_id", out var winEl) && winEl.ValueKind != JsonValueKind.Null;
+                if (hasPid || hasWin)
+                {
+                    writer.WritePropertyName("target");
+                    writer.WriteStartObject();
+                    writer.WriteString("kind", "window");
+                    if (hasPid)
+                    {
+                        writer.WritePropertyName("pid");
+                        pidEl.WriteTo(writer);
+                    }
+                    if (hasWin)
+                    {
+                        writer.WritePropertyName("window_id");
+                        winEl.WriteTo(writer);
+                    }
+                    writer.WriteEndObject();
+                }
+                else if (_toolRequiredProperties.TryGetValue(resolvedToolName, out var req) && req.Contains("target"))
+                {
+                    writer.WritePropertyName("target");
+                    writer.WriteStartObject();
+                    writer.WriteString("kind", "desktop");
+                    writer.WriteString("display_id", "primary");
+                    writer.WriteEndObject();
+                }
+            }
+
+            foreach (var prop in arguments.EnumerateObject())
+            {
+                if (wrapWindowTarget && (string.Equals(prop.Name, "pid", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(prop.Name, "window_id", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (!allowedProps.Contains(prop.Name))
+                    continue;
+
+                writer.WritePropertyName(prop.Name);
+                prop.Value.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        using var doc = JsonDocument.Parse(buffer.ToArray());
+        return doc.RootElement.Clone();
+    }
+
     private void ResetLocked()
     {
         _initialized = false;
         _discoveredTools = [];
+        _toolSchemaProperties = new(StringComparer.OrdinalIgnoreCase);
+        _toolRequiredProperties = new(StringComparer.OrdinalIgnoreCase);
         _transport.KillAndReset();
     }
 }

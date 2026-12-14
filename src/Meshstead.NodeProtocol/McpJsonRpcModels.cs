@@ -62,7 +62,8 @@ public sealed record McpJsonRpcResponse(
 /// <summary>Single tool entry returned by MCP <c>tools/list</c>.</summary>
 public sealed record McpToolDescriptor(
     [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("description")] string? Description = null);
+    [property: JsonPropertyName("description")] string? Description = null,
+    [property: JsonPropertyName("inputSchema")] JsonElement? InputSchema = null);
 
 /// <summary>Result payload returned by MCP <c>tools/list</c>.</summary>
 public sealed record McpToolsListResult(
