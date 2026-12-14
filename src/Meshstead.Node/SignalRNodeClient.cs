@@ -18,12 +18,13 @@ public delegate Task<WebSocket> NodeWebSocketConnector(Uri hubUri, string bearer
 /// </summary>
 public sealed class SignalRNodeClient
 {
-    public const string ClientVersion = "0.3.0-phase3";
+    public const string ClientVersion = "0.4.0-phase4";
 
     private readonly Uri _hubUri;
     private readonly NodeCredentials _credentials;
     private readonly NodePolicy _policy;
     private readonly NodeFileToolExecutor _executor;
+    private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeWebSocketConnector _connector;
     private readonly Action<string>? _log;
     private readonly TimeProvider _clock;
@@ -47,11 +48,13 @@ public sealed class SignalRNodeClient
         Action<string>? log = null,
         TimeSpan? disconnectGrace = null,
         TimeProvider? clock = null,
-        NodeCallLedger? ledger = null)
+        NodeCallLedger? ledger = null,
+        NodeCuaLeaseManager? cuaLeaseManager = null)
     {
         _credentials = credentials;
         _policy = policy;
         _executor = executor;
+        _cuaLeaseManager = cuaLeaseManager ?? executor.CuaLeaseManager;
         _hubUri = BuildHubWebSocketUri(credentials.ServerUrl, credentials.HubPath);
         _connector = connector ?? DefaultConnectAsync;
         _log = log;
@@ -75,7 +78,8 @@ public sealed class SignalRNodeClient
         _policy.ToPosture(),
         pendingApprovals,
         _connectedSince,
-        _lastError);
+        _lastError,
+        _cuaLeaseManager.TryGetActive(out var leaseExpiresAt) ? leaseExpiresAt : null);
 
     public static Uri BuildHubWebSocketUri(string serverUrl, string hubPath)
     {
@@ -144,7 +148,7 @@ public sealed class SignalRNodeClient
             RuntimeInformation.OSArchitecture.ToString(),
             Environment.MachineName,
             _policy.ToPosture(),
-            NodeToolNames.Phase3All);
+            NodeToolNames.Phase4All);
         await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
 
         CancelDisconnectGraceTimer();
@@ -160,7 +164,7 @@ public sealed class SignalRNodeClient
         await FlushPendingLedgerUpdatesAsync(ws, ct).ConfigureAwait(false);
 
         onConnected?.TrySetResult();
-        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, shell: {_policy.ShellPosture}, screen: {_policy.ScreenPosture}, roots: {_policy.AllowedRoots.Count}).");
+        _log?.Invoke($"Connected to {_hubUri} as '{_credentials.DeviceName}' (files: {_policy.FilesPosture}, shell: {_policy.ShellPosture}, screen: {_policy.ScreenPosture}, cua: {_policy.CuaPosture}, roots: {_policy.AllowedRoots.Count}).");
 
         // 3. Receive loop + periodic keepalive ping.
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -189,6 +193,9 @@ public sealed class SignalRNodeClient
                 if (ReferenceEquals(_activeSocket, ws))
                     _activeSocket = null;
             }
+
+            if (_cuaLeaseManager.Revoke("Disconnected from server"))
+                _log?.Invoke("Revoked active CUA desktop control lease on disconnect.");
 
             await sessionCts.CancelAsync().ConfigureAwait(false);
             if (ct.IsCancellationRequested)
@@ -363,6 +370,8 @@ public sealed class SignalRNodeClient
                     && cancelReq is not null)
                 {
                     _ledger.CancelCall(cancelReq.CallKey);
+                    if (_cuaLeaseManager.Revoke($"Cancelled tool call {cancelReq.CallKey}: {cancelReq.Reason}"))
+                        _log?.Invoke($"Revoked active CUA desktop control lease on CancelTool ({cancelReq.CallKey}).");
                 }
                 return true;
 

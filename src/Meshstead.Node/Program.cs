@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,6 +28,7 @@ public static class Program
             "run" => await RunAsync(storage, rest).ConfigureAwait(false),
             "status" => await StatusAsync(storage).ConfigureAwait(false),
             "policy" => Policy(storage, rest),
+            "cua" => await CuaAsync(storage, rest).ConfigureAwait(false),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
             "service" => Service(storage, rest),
             _ => Unknown(command),
@@ -54,8 +56,10 @@ public static class Program
                   Connect outbound to /hubs/node and serve local device_* tools under policy.json.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
-              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
+              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
+              cua <doctor|revoke>
+                  Verify cua-driver MCP health (`doctor`) or immediately revoke any active CUA desktop control lease (`revoke`).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
               service <install|uninstall|status> [--binary <path>] [--print-only]
@@ -211,11 +215,15 @@ public static class Program
 
         var policy = storage.LoadImmutablePolicy(out var policyWarn);
         if (policyWarn is not null)
-            Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off, screen: Off).");
+            Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off, screen: Off, cua: Off).");
 
         var nativePrompts = policy.NativePrompts ? new NativePromptLauncher() : null;
         var approvals = new LocalApprovalQueue(
             nativePromptHandler: nativePrompts is not null ? nativePrompts.PromptAsync : null);
+        var cuaLeaseManager = new NodeCuaLeaseManager();
+        await using var cuaDriver = new CuaDriverMcpClient(
+            policy,
+            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
         var executor = new NodeFileToolExecutor(
             policy,
             approvals,
@@ -230,13 +238,16 @@ public static class Program
                     Console.WriteLine($"  {prompt.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
                 Console.WriteLine($"  Approve with: meshstead-node approve {prompt.ApprovalId}");
                 Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
-            });
+            },
+            cuaLeaseManager: cuaLeaseManager,
+            cuaDriver: cuaDriver);
 
         var client = new SignalRNodeClient(
             credentials,
             policy,
             executor,
-            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"),
+            cuaLeaseManager: cuaLeaseManager);
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -248,7 +259,8 @@ public static class Program
         await using var control = new LocalControlServer(
             storage.ControlSocketPath,
             () => client.GetStatus(approvals.PendingCount),
-            approvals);
+            approvals,
+            cuaLeaseManager);
         try
         {
             storage.EnsureConfigDir();
@@ -287,7 +299,9 @@ public static class Program
             Console.WriteLine($"Server:    {s.ServerUrl}");
             Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
             Console.WriteLine($"Daemon:    running ({s.State})");
-            Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, screen={s.Posture.Screen}, allowedRoots={s.Posture.AllowedRootCount}");
+            Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, screen={s.Posture.Screen}, cua={s.Posture.Cua}, allowedRoots={s.Posture.AllowedRootCount}");
+            if (s.CuaLeaseExpiresAt is { } leaseExp)
+                Console.WriteLine($"CUA Lease: active until {leaseExp.ToLocalTime():HH:mm:ss}");
             Console.WriteLine($"Pending:   {s.PendingApprovals} approval(s)");
             if (!string.IsNullOrWhiteSpace(s.LastError))
                 Console.WriteLine($"LastError: {s.LastError}");
@@ -299,7 +313,7 @@ public static class Program
         Console.WriteLine($"Server:    {creds.ServerUrl}");
         Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
         Console.WriteLine("Daemon:    not running");
-        Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, screen={policy.ScreenPosture}, allowedRoots={policy.AllowedRoots.Count}");
+        Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, screen={policy.ScreenPosture}, cua={policy.CuaPosture}, allowedRoots={policy.AllowedRoots.Count}");
         if (warn is not null)
             Console.WriteLine($"Warning:   {warn}");
         return 0;
@@ -405,6 +419,104 @@ public static class Program
                 Console.WriteLine($"Updated screen policy to {current.Screen}. Restart `meshstead-node run` to apply.");
                 return 0;
 
+            case "set-cua":
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-cua <off|ask|lease>");
+                    return 2;
+                }
+                switch (args[1].ToLowerInvariant())
+                {
+                    case "off":
+                        current.Cua = NodeCuaPosture.Off;
+                        break;
+                    case "ask":
+                        current.Cua = NodeCuaPosture.Ask;
+                        break;
+                    case "lease":
+                        current.Cua = NodeCuaPosture.Lease;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid CUA posture '{args[1]}'. Expected off, ask, or lease.");
+                        return 2;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated CUA policy to {current.Cua}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "set-cua-lease-minutes":
+                if (args.Length < 2
+                    || !int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var leaseMins)
+                    || leaseMins < NodeLimits.MinCuaLeaseMinutes
+                    || leaseMins > NodeLimits.MaxCuaLeaseMinutes)
+                {
+                    Console.Error.WriteLine($"Usage: meshstead-node policy set-cua-lease-minutes <{NodeLimits.MinCuaLeaseMinutes}-{NodeLimits.MaxCuaLeaseMinutes}>");
+                    return 2;
+                }
+                current.CuaLeaseMinutes = leaseMins;
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated CUA lease duration to {current.CuaLeaseMinutes} minute(s). Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "allow-cua-app":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy allow-cua-app <name>");
+                    return 2;
+                }
+                var allowApp = args[1].Trim();
+                if (NodePolicy.IsHardBlockedCuaApp(allowApp))
+                {
+                    Console.Error.WriteLine($"Application '{allowApp}' is permanently blocked for security and cannot be added to cuaAllowedApps.");
+                    return 2;
+                }
+                if (!current.CuaAllowedApps.Contains(allowApp, StringComparer.OrdinalIgnoreCase))
+                    current.CuaAllowedApps.Add(allowApp);
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Added allowed CUA app: {allowApp}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "disallow-cua-app":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy disallow-cua-app <name>");
+                    return 2;
+                }
+                var disallowApp = args[1].Trim();
+                var removedAllowApp = current.CuaAllowedApps.RemoveAll(a => string.Equals(a, disallowApp, StringComparison.OrdinalIgnoreCase));
+                storage.SavePolicyConfig(current);
+                Console.WriteLine(removedAllowApp > 0
+                    ? $"Removed allowed CUA app: {disallowApp}. Restart `meshstead-node run` to apply."
+                    : $"CUA app not in allowlist: {disallowApp}.");
+                return 0;
+
+            case "deny-cua-app":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy deny-cua-app <name>");
+                    return 2;
+                }
+                var denyApp = args[1].Trim();
+                if (!current.CuaDeniedApps.Contains(denyApp, StringComparer.OrdinalIgnoreCase))
+                    current.CuaDeniedApps.Add(denyApp);
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Added denied CUA app: {denyApp}. Restart `meshstead-node run` to apply.");
+                return 0;
+
+            case "undeny-cua-app":
+                if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy undeny-cua-app <name>");
+                    return 2;
+                }
+                var undenyApp = args[1].Trim();
+                var removedDenyApp = current.CuaDeniedApps.RemoveAll(a => string.Equals(a, undenyApp, StringComparison.OrdinalIgnoreCase));
+                storage.SavePolicyConfig(current);
+                Console.WriteLine(removedDenyApp > 0
+                    ? $"Removed denied CUA app: {undenyApp}. Restart `meshstead-node run` to apply."
+                    : $"CUA app not in denylist: {undenyApp}.");
+                return 0;
+
             case "allow-env":
                 if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]))
                 {
@@ -491,6 +603,71 @@ public static class Program
 
             default:
                 Console.Error.WriteLine($"Unknown policy subcommand '{sub}'.");
+                return 2;
+        }
+    }
+
+    private static async Task<int> CuaAsync(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node cua <doctor|revoke>");
+            return 2;
+        }
+
+        var sub = args[0].ToLowerInvariant();
+        switch (sub)
+        {
+            case "doctor":
+            {
+                var policy = storage.LoadImmutablePolicy(out var warn);
+                Console.WriteLine($"CUA posture:       {policy.CuaPosture}");
+                Console.WriteLine($"CUA lease minutes: {policy.CuaLeaseMinutes}");
+                Console.WriteLine($"Allowed apps:      {(policy.CuaAllowedApps.Count == 0 ? "(all non-blocked)" : string.Join(", ", policy.CuaAllowedApps))}");
+                Console.WriteLine($"Denied apps:       {(policy.CuaDeniedApps.Count == 0 ? "(none beyond built-in sensitive apps)" : string.Join(", ", policy.CuaDeniedApps))}");
+                if (warn is not null)
+                    Console.WriteLine($"Policy warning:    {warn}");
+
+                var discovered = CuaDriverMcpClient.DiscoverDriverPath(policy.CuaDriverPath);
+                if (string.IsNullOrWhiteSpace(discovered))
+                {
+                    Console.Error.WriteLine("Driver:            NOT FOUND");
+                    Console.Error.WriteLine("Install cua-driver:");
+                    Console.Error.WriteLine("  macOS / Linux: curl -fsSL https://cua.ai/driver/install.sh | sh");
+                    Console.Error.WriteLine("  Windows:       irm https://cua.ai/driver/install.ps1 | iex");
+                    return 1;
+                }
+
+                Console.WriteLine($"Driver:            {discovered}");
+                await using var client = new CuaDriverMcpClient(policy);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(NodeLimits.CuaCallTimeoutSeconds));
+                var report = await client.RunDoctorAsync(cts.Token).ConfigureAwait(false);
+                Console.WriteLine($"MCP health:        {(report.Healthy ? "OK" : "FAILED")} — {report.Message}");
+                if (report.DiscoveredTools.Count > 0)
+                    Console.WriteLine($"MCP tools:         {string.Join(", ", report.DiscoveredTools)}");
+
+                if (report.Healthy && policy.CuaPosture == NodeCuaPosture.Off)
+                    Console.WriteLine("Next step:         meshstead-node policy set-cua lease (or ask)");
+
+                return report.Healthy ? 0 : 1;
+            }
+
+            case "revoke":
+            {
+                var reply = await LocalControlServer.SendCommandAsync(
+                    storage.ControlSocketPath,
+                    new NodeControlCommand("revoke-cua")).ConfigureAwait(false);
+                if (reply is null)
+                {
+                    Console.Error.WriteLine("No running meshstead-node daemon found.");
+                    return 1;
+                }
+                Console.WriteLine(reply.Message ?? (reply.Ok ? "OK" : "Failed"));
+                return reply.Ok ? 0 : 1;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown cua subcommand '{sub}'. Expected doctor or revoke.");
                 return 2;
         }
     }

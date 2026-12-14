@@ -23,7 +23,10 @@ public static class NodeLimits
     /// <summary>Maximum UTF-8 bytes captured across stdout+stderr for <c>device_exec</c> (256 KB).</summary>
     public const int MaxExecOutputBytes = 256 * 1024;
 
-    /// <summary>Maximum decoded PNG bytes accepted for <c>device_screenshot</c> (10 MiB).</summary>
+    /// <summary>Maximum UTF-8 bytes returned for generic tool text output (256 KB).</summary>
+    public const int MaxToolOutputBytes = 256 * 1024;
+
+    /// <summary>Maximum decoded PNG bytes accepted for <c>device_screenshot</c> and <c>device_cua</c> captures (10 MiB).</summary>
     public const int MaxScreenshotBytes = 10 * 1024 * 1024;
 
     /// <summary>Maximum raw binary bytes carried per SignalR <c>ReportToolChunk</c> frame (256 KiB raw -> ~341 KiB Base64 &lt; 512 KiB frame limit).</summary>
@@ -31,6 +34,21 @@ public static class NodeLimits
 
     /// <summary>Default timeout for local <c>device_screenshot</c> capture (60 seconds).</summary>
     public const int ScreenshotTimeoutSeconds = 60;
+
+    /// <summary>Default CUA desktop-control lease duration in minutes.</summary>
+    public const int DefaultCuaLeaseMinutes = 5;
+
+    /// <summary>Minimum allowed CUA lease duration in minutes.</summary>
+    public const int MinCuaLeaseMinutes = 1;
+
+    /// <summary>Maximum allowed CUA lease duration in minutes.</summary>
+    public const int MaxCuaLeaseMinutes = 15;
+
+    /// <summary>Default timeout for a <c>device_cua</c> tool request (60 seconds).</summary>
+    public const int DefaultCuaTimeoutSeconds = 60;
+
+    /// <summary>Strict per-call timeout for a single <c>cua-driver</c> MCP JSON-RPC call (30 seconds).</summary>
+    public const int CuaCallTimeoutSeconds = 30;
 
     public const int DefaultExecTimeoutSeconds = 180;
     public const int MaxExecTimeoutSeconds = 600;
