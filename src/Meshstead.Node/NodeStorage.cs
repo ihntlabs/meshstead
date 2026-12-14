@@ -254,19 +254,19 @@ public sealed class NodeStorage
         if (NodePolicy.CheckConfigPermissions(PolicyPath, ConfigDir) is { } permError)
         {
             error = permError;
-            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
+            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off, Cua = NodeCuaPosture.Off };
         }
 
         try
         {
             var json = File.ReadAllText(PolicyPath, Encoding.UTF8);
             return JsonSerializer.Deserialize(json, NodeProtocolJsonContext.Indented.NodePolicyConfig)
-                ?? new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
+                ?? new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off, Cua = NodeCuaPosture.Off };
         }
         catch (Exception ex)
         {
             error = $"Could not parse policy.json (failing closed to Off): {ex.Message}";
-            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off };
+            return new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off, Cua = NodeCuaPosture.Off };
         }
     }
 

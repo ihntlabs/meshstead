@@ -149,15 +149,21 @@ public sealed class LocalControlServer : IAsyncDisposable
     private readonly string _socketPath;
     private readonly Func<NodeDaemonStatus> _getStatus;
     private readonly LocalApprovalQueue _approvals;
+    private readonly NodeCuaLeaseManager? _cuaLeaseManager;
     private Socket? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
 
-    public LocalControlServer(string socketPath, Func<NodeDaemonStatus> getStatus, LocalApprovalQueue approvals)
+    public LocalControlServer(
+        string socketPath,
+        Func<NodeDaemonStatus> getStatus,
+        LocalApprovalQueue approvals,
+        NodeCuaLeaseManager? cuaLeaseManager = null)
     {
         _socketPath = socketPath;
         _getStatus = getStatus;
         _approvals = approvals;
+        _cuaLeaseManager = cuaLeaseManager;
     }
 
     public void Start()
@@ -234,8 +240,20 @@ public sealed class LocalControlServer : IAsyncDisposable
             "status" => new NodeControlReply(true, Status: _getStatus(), PendingApprovals: _approvals.ListPending()),
             "list-approvals" => new NodeControlReply(true, PendingApprovals: _approvals.ListPending()),
             "decide" => Decide(cmd),
+            "revoke-cua" => RevokeCua(),
             _ => new NodeControlReply(false, $"Unknown action '{cmd.Action}'."),
         };
+    }
+
+    private NodeControlReply RevokeCua()
+    {
+        if (_cuaLeaseManager is null)
+            return new NodeControlReply(true, "No active CUA desktop control lease.");
+
+        var revoked = _cuaLeaseManager.Revoke("Revoked locally via meshstead-node cua revoke");
+        return new NodeControlReply(
+            true,
+            revoked ? "Active CUA desktop control lease revoked." : "No active CUA desktop control lease.");
     }
 
     private NodeControlReply Decide(NodeControlCommand cmd)

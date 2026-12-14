@@ -57,6 +57,7 @@ public static class StepWithholding
             Withheld = c.Withheld,
             ApprovedBy = c.ApprovedBy,
             ApprovedMode = c.ApprovedMode,
+            Images = !IsWithheld(c) && c.Images is { Count: > 0 } ? [.. c.Images] : null,
         })],
     };
 }

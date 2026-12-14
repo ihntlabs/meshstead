@@ -84,6 +84,17 @@ public abstract record ToolOutput;
 public sealed record FileOutput(string ArtifactId, string Title, string? FileExtension = null) : ToolOutput;
 
 /// <summary>
+/// A validated image stored in <c>IArtifactFileStore</c> for this thread, fed visually to the LLM without rendering a chat
+/// attachment or counting against <c>MaxFilesPerTurn</c>.
+/// </summary>
+public sealed record PromptImageOutput(string ArtifactId, string FileName, string MediaType) : ToolOutput;
+
+/// <summary>
+/// A validated image artifact reference carried on a completed tool call so vision-capable models can inspect it.
+/// </summary>
+public sealed record StepImageRef(string ArtifactId, string FileName, string MediaType);
+
+/// <summary>
 /// A change to a skill that the call made, by the id of the version it wrote. Only <c>skill_manage</c>'s is shown (as a
 /// <c>skill-change</c> part, the in-turn notice); from any other tool it is an output of a kind this server doesn't know.
 /// </summary>

@@ -42,6 +42,7 @@ public sealed class NodeConnectionRegistry
         public NodeFilesPosture FilesPosture { get; set; } = NodeFilesPosture.Off;
         public NodeShellPosture ShellPosture { get; set; } = NodeShellPosture.Off;
         public NodeScreenPosture ScreenPosture { get; set; } = NodeScreenPosture.Off;
+        public NodeCuaPosture CuaPosture { get; set; } = NodeCuaPosture.Off;
         public int AllowedRootCount { get; set; }
         public bool Paused { get; set; }
         public string? Os { get; set; }
@@ -161,6 +162,7 @@ public sealed class NodeConnectionRegistry
             state.FilesPosture = hello.Posture.Files;
             state.ShellPosture = hello.Posture.Shell;
             state.ScreenPosture = hello.Posture.Screen;
+            state.CuaPosture = hello.Posture.Cua;
             state.AllowedRootCount = hello.Posture.AllowedRootCount;
             state.Os = hello.Os;
             state.Arch = hello.Arch;
@@ -486,7 +488,7 @@ public sealed class NodeConnectionRegistry
     }
 
     /// <summary>
-    /// Appends a single bounded Base64 binary chunk for an active <c>device_screenshot</c> pending call.
+    /// Appends a single bounded Base64 binary chunk for an active <c>device_screenshot</c> or <c>device_cua</c> pending call.
     /// Enforces sequential ordering, strict 10 MiB total size cap, and PNG magic-byte verification on chunk 0.
     /// </summary>
     public void RecordCallChunk(string connectionId, NodeToolChunk chunk)
@@ -516,9 +518,10 @@ public sealed class NodeConnectionRegistry
             if (pending.BinaryFailure is not null)
                 return;
 
-            if (!string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal))
+            if (!string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
+                && !string.Equals(pending.Tool, NodeToolNames.Cua, StringComparison.Ordinal))
             {
-                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot calls.");
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot and device_cua calls.");
                 return;
             }
 
@@ -788,5 +791,6 @@ public sealed class NodeConnectionRegistry
         s.ConnectedAt,
         s.DisconnectedAt,
         s.Paused,
-        (NodeBridgeScreenPosture)(int)s.ScreenPosture);
+        (NodeBridgeScreenPosture)(int)s.ScreenPosture,
+        (NodeBridgeCuaPosture)(int)s.CuaPosture);
 }

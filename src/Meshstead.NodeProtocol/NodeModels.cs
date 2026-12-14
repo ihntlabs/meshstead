@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Meshstead.NodeProtocol;
@@ -26,6 +28,14 @@ public enum NodeScreenPosture
     Allow = 2,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<NodeCuaPosture>))]
+public enum NodeCuaPosture
+{
+    Off = 0,
+    Ask = 1,
+    Lease = 2,
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<NodeToolErrorCode>))]
 public enum NodeToolErrorCode
 {
@@ -46,6 +56,8 @@ public enum NodeToolErrorCode
     TimedOut = 14,
     ProcessFailed = 15,
     Paused = 16,
+    DriverUnavailable = 17,
+    AppBlocked = 18,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<NodeApprovalDecision>))]
@@ -60,7 +72,8 @@ public sealed record NodePosture(
     NodeFilesPosture Files,
     NodeShellPosture Shell,
     int AllowedRootCount,
-    NodeScreenPosture Screen = NodeScreenPosture.Off);
+    NodeScreenPosture Screen = NodeScreenPosture.Off,
+    NodeCuaPosture Cua = NodeCuaPosture.Off);
 
 /// <summary>Initial handshake payload sent by <c>meshstead-node</c> after SignalR handshake completes.</summary>
 public sealed record NodeHello(
@@ -138,6 +151,11 @@ public sealed class NodePolicyConfig
     public NodeFilesPosture Files { get; set; } = NodeFilesPosture.Ask;
     public NodeShellPosture Shell { get; set; } = NodeShellPosture.Off;
     public NodeScreenPosture Screen { get; set; } = NodeScreenPosture.Off;
+    public NodeCuaPosture Cua { get; set; } = NodeCuaPosture.Off;
+    public int CuaLeaseMinutes { get; set; } = NodeLimits.DefaultCuaLeaseMinutes;
+    public List<string> CuaAllowedApps { get; set; } = [];
+    public List<string> CuaDeniedApps { get; set; } = [];
+    public string? CuaDriverPath { get; set; }
     public List<string> AllowInRoots { get; set; } = [];
     public List<string> ExtraDenyPaths { get; set; } = [];
     public List<string> ExtraAskPaths { get; set; } = [];
@@ -168,7 +186,8 @@ public sealed record NodeDaemonStatus(
     NodePosture Posture,
     int PendingApprovals,
     DateTimeOffset? ConnectedSince,
-    string? LastError);
+    string? LastError,
+    DateTimeOffset? CuaLeaseExpiresAt = null);
 
 /// <summary>Local IPC command sent from CLI subcommands to the running <c>meshstead-node run</c> daemon.</summary>
 public sealed record NodeControlCommand(
@@ -222,6 +241,50 @@ public sealed record DeviceScreenshotArgs(
     [property: JsonPropertyName("display")] int? Display = null,
     [property: JsonPropertyName("title")] string? Title = null);
 
+/// <summary>AOT-safe JSON converter accepting either string or numeric JSON tokens as a string (e.g. window_id, since).</summary>
+public sealed class FlexibleStringJsonConverter : JsonConverter<string?>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType switch
+        {
+            JsonTokenType.Null => null,
+            JsonTokenType.String => reader.GetString(),
+            JsonTokenType.Number => reader.TryGetInt64(out var i)
+                ? i.ToString(CultureInfo.InvariantCulture)
+                : reader.GetDouble().ToString(CultureInfo.InvariantCulture),
+            _ => throw new JsonException($"Expected string or number token, got {reader.TokenType}."),
+        };
+
+    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
+    {
+        if (value is null) writer.WriteNullValue();
+        else writer.WriteStringValue(value);
+    }
+}
+
+/// <summary>Arguments for opt-in <c>device_cua</c> desktop control via <c>cua-driver</c> MCP.</summary>
+public sealed record DeviceCuaArgs(
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("pid")] int? Pid = null,
+    [property: JsonPropertyName("window_id"), JsonConverter(typeof(FlexibleStringJsonConverter))] string? WindowId = null,
+    [property: JsonPropertyName("app")] string? App = null,
+    [property: JsonPropertyName("query")] string? Query = null,
+    [property: JsonPropertyName("include_screenshot")] bool? IncludeScreenshot = null,
+    [property: JsonPropertyName("since"), JsonConverter(typeof(FlexibleStringJsonConverter))] string? Since = null,
+    [property: JsonPropertyName("element_token")] string? ElementToken = null,
+    [property: JsonPropertyName("x")] double? X = null,
+    [property: JsonPropertyName("y")] double? Y = null,
+    [property: JsonPropertyName("text")] string? Text = null,
+    [property: JsonPropertyName("clear")] bool? Clear = null,
+    [property: JsonPropertyName("key")] string? Key = null,
+    [property: JsonPropertyName("keys")] IReadOnlyList<string>? Keys = null,
+    [property: JsonPropertyName("delta_x")] double? DeltaX = null,
+    [property: JsonPropertyName("delta_y")] double? DeltaY = null,
+    [property: JsonPropertyName("delivery_mode")] string? DeliveryMode = null,
+    [property: JsonPropertyName("ms")] int? Ms = null,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("share")] bool? Share = null);
+
 /// <summary>Tool names for paired device tools.</summary>
 public static class NodeToolNames
 {
@@ -232,6 +295,7 @@ public static class NodeToolNames
     public const string WriteFile = "device_write_file";
     public const string Exec = "device_exec";
     public const string Screenshot = "device_screenshot";
+    public const string Cua = "device_cua";
 
     public static readonly string[] Phase1All =
     [
@@ -261,6 +325,18 @@ public static class NodeToolNames
         WriteFile,
         Exec,
         Screenshot,
+    ];
+
+    public static readonly string[] Phase4All =
+    [
+        Status,
+        ListFiles,
+        ReadFile,
+        EditFile,
+        WriteFile,
+        Exec,
+        Screenshot,
+        Cua,
     ];
 }
 

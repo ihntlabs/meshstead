@@ -8,20 +8,52 @@ namespace Meshstead.Node;
 
 /// <summary>
 /// Executes paired-device tools (<c>device_status</c>, <c>device_list_files</c>, <c>device_read_file</c>,
-/// <c>device_edit_file</c>, <c>device_write_file</c>, <c>device_exec</c>) locally on the user's machine
-/// under the immutable <see cref="NodePolicy"/>, <see cref="SafeFileOpener"/> (<c>O_NOFOLLOW</c>),
-/// <see cref="NodeExecRunner"/>, <see cref="ILocalApprovalBroker"/>, and <see cref="NodeSecretScrubber"/>.
+/// <c>device_edit_file</c>, <c>device_write_file</c>, <c>device_exec</c>, <c>device_screenshot</c>, <c>device_cua</c>)
+/// locally on the user's machine under the immutable <see cref="NodePolicy"/>, <see cref="SafeFileOpener"/>
+/// (<c>O_NOFOLLOW</c>), <see cref="NodeExecRunner"/>, <see cref="NodeScreenshotRunner"/>, <see cref="NodeCuaRunner"/>,
+/// <see cref="ILocalApprovalBroker"/>, and <see cref="NodeSecretScrubber"/>.
 /// </summary>
-public sealed class NodeFileToolExecutor(
-    NodePolicy policy,
-    ILocalApprovalBroker approvals,
-    string deviceName,
-    string? ownToken = null,
-    Action<NodeApprovalPrompt>? onLocalPrompt = null,
-    ScreenshotCaptureHandler? screenshotCapture = null)
+public sealed class NodeFileToolExecutor
 {
-    private readonly NodeExecRunner _execRunner = new(policy, approvals, ownToken, onLocalPrompt);
-    private readonly NodeScreenshotRunner _screenshotRunner = new(policy, approvals, ownToken, onLocalPrompt, screenshotCapture);
+    private readonly NodePolicy policy;
+    private readonly ILocalApprovalBroker approvals;
+    private readonly string deviceName;
+    private readonly string? ownToken;
+    private readonly Action<NodeApprovalPrompt>? onLocalPrompt;
+    private readonly NodeExecRunner _execRunner;
+    private readonly NodeScreenshotRunner _screenshotRunner;
+    private readonly NodeCuaLeaseManager _cuaLeaseManager;
+    private readonly NodeCuaRunner _cuaRunner;
+
+    public NodeFileToolExecutor(
+        NodePolicy policy,
+        ILocalApprovalBroker approvals,
+        string deviceName,
+        string? ownToken = null,
+        Action<NodeApprovalPrompt>? onLocalPrompt = null,
+        ScreenshotCaptureHandler? screenshotCapture = null,
+        NodeCuaLeaseManager? cuaLeaseManager = null,
+        CuaDriverMcpClient? cuaDriver = null,
+        NodeCuaRunner? cuaRunner = null)
+    {
+        this.policy = policy;
+        this.approvals = approvals;
+        this.deviceName = deviceName;
+        this.ownToken = ownToken;
+        this.onLocalPrompt = onLocalPrompt;
+        _execRunner = new NodeExecRunner(policy, approvals, ownToken, onLocalPrompt);
+        _screenshotRunner = new NodeScreenshotRunner(policy, approvals, ownToken, onLocalPrompt, screenshotCapture);
+        _cuaLeaseManager = cuaLeaseManager ?? new NodeCuaLeaseManager();
+        _cuaRunner = cuaRunner ?? new NodeCuaRunner(
+            policy,
+            approvals,
+            _cuaLeaseManager,
+            cuaDriver ?? new CuaDriverMcpClient(policy),
+            ownToken,
+            onLocalPrompt);
+    }
+
+    public NodeCuaLeaseManager CuaLeaseManager => _cuaLeaseManager;
 
     public async Task<NodeToolResponse> ExecuteAsync(
         NodeToolRequest request,
@@ -39,6 +71,7 @@ public sealed class NodeFileToolExecutor(
                 NodeToolNames.WriteFile => await ExecuteWriteFileAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.Exec => await _execRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.Screenshot => await _screenshotRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
+                NodeToolNames.Cua => await _cuaRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 _ => new NodeToolResponse(
                     request.CallKey,
                     Ok: false,
@@ -101,6 +134,9 @@ public sealed class NodeFileToolExecutor(
         sb.AppendLine($"Files policy: {policy.FilesPosture}");
         sb.AppendLine($"Shell policy: {policy.ShellPosture}");
         sb.AppendLine($"Screen policy: {policy.ScreenPosture}");
+        sb.AppendLine($"CUA policy: {policy.CuaPosture}");
+        if (_cuaLeaseManager.TryGetActive(out var leaseExpiresAt))
+            sb.AppendLine($"CUA lease: active until {leaseExpiresAt:O}");
         if (policy.AllowedRoots.Count > 0)
         {
             sb.AppendLine($"Allowed roots ({policy.AllowedRoots.Count}):");

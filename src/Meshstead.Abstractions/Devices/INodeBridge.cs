@@ -21,6 +21,13 @@ public enum NodeBridgeScreenPosture
     Allow = 2,
 }
 
+public enum NodeBridgeCuaPosture
+{
+    Off = 0,
+    Ask = 1,
+    Lease = 2,
+}
+
 /// <summary>Live or recently-disconnected (within 60s prompt-cache grace window) paired device summary.</summary>
 public sealed record NodeBridgeDevice(
     Guid DeviceId,
@@ -39,7 +46,8 @@ public sealed record NodeBridgeDevice(
     DateTimeOffset? ConnectedAt = null,
     DateTimeOffset? DisconnectedAt = null,
     bool Paused = false,
-    NodeBridgeScreenPosture ScreenPosture = NodeBridgeScreenPosture.Off);
+    NodeBridgeScreenPosture ScreenPosture = NodeBridgeScreenPosture.Off,
+    NodeBridgeCuaPosture CuaPosture = NodeBridgeCuaPosture.Off);
 
 public sealed record NodeBridgeCallRequest(
     Guid DeviceId,

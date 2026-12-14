@@ -1062,6 +1062,317 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
         dupRes.ErrorCode.ShouldBe("InvalidBinary");
     }
 
+    [Fact]
+    public async Task device_cua_enforces_wall1_streams_chunked_png_and_surfaces_cua_posture_and_pause_revokes_lease()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var other = (await f.AddPersonAsync(admin, "Other")).PersonId;
+        await f.CreateAgentAsync(admin);
+
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var sharedRoomId = await f.CreateSharedRoomAsync(member, "Shared Room", [other], ["jules"]);
+        var paired = await PairDeviceAsync(member, "CUA Laptop");
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(member))!.OrgId;
+
+        var threadId = Guid.NewGuid();
+        var turnId = Guid.NewGuid();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Events.StartStream<ConversationThread>(threadId,
+                new ThreadStarted(threadId, privateRoomId, orgId, "Private CUA Thread", member));
+            await session.SaveChangesAsync();
+        }
+
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(threadId),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(turnId));
+
+        var sharedCtx = privateCtx with
+        {
+            Room = new RoomId(sharedRoomId),
+            Audience = new HashSet<PersonId> { new(admin), new(member), new(other) },
+        };
+
+        // 1. Default cua: Off surfaces cuaPosture: "Off" and refuses device_cua with actionable CLI hints.
+        var offPolicy = NodePolicy.Create(new NodePolicyConfig { Files = NodeFilesPosture.AllowInRoots, AllowInRoots = [_projectDir] }, _fakeHome, _configDir);
+        var offClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            offPolicy,
+            new NodeFileToolExecutor(offPolicy, new LocalApprovalQueue(), paired.DeviceName, paired.Token),
+            TestServerWebSocketConnector());
+
+        using (var offCts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runTask = Task.Run(() => offClient.RunOnceAsync(offCts.Token, connected));
+            await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitUntilAsync(async () =>
+            {
+                var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+                return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.CuaPosture == "Off") == true;
+            });
+
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var tool = new DeviceCuaTool();
+            var call = new ToolCall("cua-off", DeviceCuaTool.Name, """{"action":"list_windows"}""");
+            var need = await tool.ApprovalNeededAsync(call, privateCtx, scope.ServiceProvider, offCts.Token);
+            need.ShouldNotBeNull();
+            need.Failure.ShouldNotBeNull();
+            need.Failure.ShouldContain("meshstead-node policy set-cua lease");
+            need.Failure.ShouldContain("meshstead-node cua doctor");
+
+            var inv = await tool.InvokeAsync(call, privateCtx, scope.ServiceProvider, offCts.Token);
+            inv.Outcome.ShouldBe(ToolOutcome.Failed);
+            inv.Content.ShouldContain("meshstead-node policy set-cua lease");
+
+            await offCts.CancelAsync();
+            try { await runTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
+
+        // 2. Opt-in cua: Lease surfaces cuaPosture: "Lease", enforces Wall-1 (shared rooms & subagents),
+        //    streams chunked PNG, validates PNG magic bytes, and attaches PromptImageOutput (default) vs FileOutput (share: true).
+        var multiChunkPng = BuildMultiChunkValidPng(300 * 1024);
+        var leasePolicy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Files = NodeFilesPosture.Off,
+            Cua = NodeCuaPosture.Lease,
+            CuaLeaseMinutes = 10,
+        }, _fakeHome, _configDir);
+        var leaseManager = new NodeCuaLeaseManager();
+        var stubTransport = new StubCuaDriverTransport(
+            ["list_windows", "get_window_state", "click"],
+            Convert.ToBase64String(multiChunkPng));
+        await using var cuaDriver = new CuaDriverMcpClient(leasePolicy, stubTransport);
+        var autoApprovals = new AutoAllowLocalApprovalBroker();
+        var cuaExecutor = new NodeFileToolExecutor(
+            leasePolicy,
+            autoApprovals,
+            paired.DeviceName,
+            paired.Token,
+            cuaLeaseManager: leaseManager,
+            cuaDriver: cuaDriver);
+        var leaseClient = new SignalRNodeClient(
+            new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, paired.DeviceName, paired.Token, paired.TokenPrefix, DateTimeOffset.UtcNow),
+            leasePolicy,
+            cuaExecutor,
+            TestServerWebSocketConnector());
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var leaseConnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var leaseRunTask = Task.Run(() => leaseClient.RunOnceAsync(cts.Token, leaseConnected));
+        await leaseConnected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await WaitUntilAsync(async () =>
+        {
+            var res = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/me/devices"); s.StatusCodeShouldBe(200); });
+            return res.ReadAsJson<MyDevicesResponse>()?.Devices.Any(d => d.Id == paired.DeviceId && d.Online && d.CuaPosture == "Lease") == true;
+        });
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var sp = scope.ServiceProvider;
+            var callScope = sp.GetRequiredService<ToolCallScope>();
+            callScope.TurnId = turnId;
+            callScope.CallId = "cua-1";
+            callScope.Budget = TimeSpan.FromSeconds(60);
+
+            var tool = new DeviceCuaTool();
+
+            // Wall 1: shared room MUST be refused.
+            var sharedRes = await tool.InvokeAsync(new ToolCall("cua-shared", DeviceCuaTool.Name, """{"action":"capture"}"""), sharedCtx, sp, cts.Token);
+            sharedRes.Outcome.ShouldBe(ToolOutcome.Failed);
+            sharedRes.Content.ShouldBe(NodeAccess.PrivateRoomOnlyRefusal);
+
+            // Wall 1: subagent (DelegationDepth > 0) MUST be refused.
+            callScope.DelegationDepth = 1;
+            var subRes = await tool.InvokeAsync(new ToolCall("cua-sub", DeviceCuaTool.Name, """{"action":"capture"}"""), privateCtx, sp, cts.Token);
+            subRes.Outcome.ShouldBe(ToolOutcome.Failed);
+            subRes.Content.ShouldBe(NodeAccess.PrivateRoomOnlyRefusal);
+            callScope.DelegationDepth = 0;
+
+            // Default capture (share omitted / false) -> ApprovalNeededAsync returns null (no double prompt)
+            // and InvokeAsync attaches PromptImageOutput (model-only vision, 0 chat parts).
+            var captureCall = new ToolCall("cua-cap-1", DeviceCuaTool.Name, """{"action":"capture","window_id":"1001"}""");
+            (await tool.ApprovalNeededAsync(captureCall, privateCtx, sp, cts.Token)).ShouldBeNull();
+
+            var captureRes = await tool.InvokeAsync(captureCall, privateCtx, sp, cts.Token);
+            captureRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            captureRes.Visibility.ShouldBe(Visibility.Of(Scope.Person(new PersonId(member))));
+            captureRes.Content.ShouldContain("elem_1");
+            captureRes.Outputs.Count.ShouldBe(1);
+            var promptImg = captureRes.Outputs[0].ShouldBeOfType<PromptImageOutput>();
+            promptImg.MediaType.ShouldBe("image/png");
+            promptImg.FileName.ShouldEndWith(".png");
+
+            // Lease was granted locally once.
+            autoApprovals.PromptCount.ShouldBe(1);
+            leaseManager.TryGetActive(out _).ShouldBeTrue();
+
+            // Stored bytes match the chunked PNG byte-for-byte.
+            var fileStore = sp.GetRequiredService<IArtifactFileStore>();
+            await using (var read = await fileStore.OpenReadAsync(threadId, promptImg.ArtifactId, cts.Token))
+            {
+                read.ShouldNotBeNull();
+                using var ms = new MemoryStream();
+                await read.CopyToAsync(ms, cts.Token);
+                ms.ToArray().ShouldBe(multiChunkPng);
+            }
+
+            // ToolOutputChecks produces 0 chat Parts and 1 StepImageRef for PromptImageOutput.
+            var execCmd1 = new ExecuteTool(threadId, turnId, 1, captureCall, TurnContextWire.From(privateCtx), DateTimeOffset.UtcNow.AddMinutes(1));
+            var checked1 = await ToolOutputChecks.CheckAsync(captureRes.Outputs, execCmd1, tool.Definition, sp, cts.Token);
+            checked1.Notes.ShouldBeEmpty();
+            checked1.Parts.ShouldBeEmpty();
+            checked1.Images.Count.ShouldBe(1);
+            checked1.Images[0].ArtifactId.ShouldBe(promptImg.ArtifactId);
+            checked1.Images[0].MediaType.ShouldBe("image/png");
+
+            // Explicit share: true -> attaches FileOutput (renders in chat AND feeds vision to LLM), reuses active lease without reprompting.
+            callScope.CallId = "cua-cap-2";
+            var shareCall = new ToolCall("cua-cap-2", DeviceCuaTool.Name, """{"action":"capture","window_id":"1001","share":true}""");
+            var shareRes = await tool.InvokeAsync(shareCall, privateCtx, sp, cts.Token);
+            shareRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            shareRes.Outputs.Count.ShouldBe(1);
+            var fileOut = shareRes.Outputs[0].ShouldBeOfType<FileOutput>();
+            fileOut.FileExtension.ShouldBe("png");
+            autoApprovals.PromptCount.ShouldBe(1);
+
+            var execCmd2 = new ExecuteTool(threadId, turnId, 2, shareCall, TurnContextWire.From(privateCtx), DateTimeOffset.UtcNow.AddMinutes(1));
+            var checked2 = await ToolOutputChecks.CheckAsync(shareRes.Outputs, execCmd2, tool.Definition, sp, cts.Token);
+            checked2.Notes.ShouldBeEmpty();
+            checked2.Parts.Count.ShouldBe(1);
+            checked2.Images.Count.ShouldBe(1);
+            checked2.Images[0].ArtifactId.ShouldBe(fileOut.ArtifactId);
+        }
+
+        // 3. Registry strictly rejects bad PNG magic bytes on device_cua binary chunks too.
+        var registry = f.Host.Services.GetRequiredService<NodeConnectionRegistry>();
+        registry.TryGetLiveConnectionId(paired.DeviceId, out var connId).ShouldBeTrue();
+        var badPending = registry.RegisterPendingCall(paired.DeviceId, orgId, member, threadId, turnId, privateRoomId, paired.DeviceName, NodeToolNames.Cua, "bad-cua-magic", null);
+        registry.RecordCallChunk(connId, new NodeToolChunk("bad-cua-magic", 0, 1, Convert.ToBase64String(Encoding.UTF8.GetBytes("not-a-png-payload")), "image/png"));
+        registry.CompleteCall(connId, new NodeToolResponse("bad-cua-magic", Ok: true, Content: "done", HasBinary: true, BinaryMediaType: "image/png", BinaryLength: 17));
+        var badResult = await badPending.Tcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        badResult.Ok.ShouldBeFalse();
+        badResult.ErrorCode.ShouldBe("InvalidBinary");
+        badResult.ErrorMessage.ShouldNotBeNull();
+        badResult.ErrorMessage.ShouldContain("PNG magic-byte");
+
+        // 4. Pausing the device via PUT /api/me/devices/{id}/paused sends CancelTool and revokes the active CUA lease.
+        leaseManager.TryGetActive(out _).ShouldBeTrue();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Put.Json(new SetDevicePausedRequest(true)).ToUrl($"/api/me/devices/{paired.DeviceId}/paused");
+            s.StatusCodeShouldBe(200);
+        });
+        await WaitUntilAsync(() => Task.FromResult(!leaseManager.TryGetActive(out _)));
+
+        await cts.CancelAsync();
+        try { await leaseRunTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+    }
+
+    private sealed class AutoAllowLocalApprovalBroker : ILocalApprovalBroker
+    {
+        public int PromptCount { get; private set; }
+
+        public async Task<NodeApprovalDecision> RequestApprovalAsync(
+            string callKey,
+            string tool,
+            string summary,
+            string? path,
+            string? detail,
+            string? agentName,
+            TimeSpan timeout,
+            Func<NodeApprovalPrompt, Task>? onPrompted,
+            CancellationToken ct)
+        {
+            PromptCount++;
+            var now = DateTimeOffset.UtcNow;
+            var prompt = new NodeApprovalPrompt("ap-" + PromptCount, callKey, tool, summary, path, detail, agentName, now, now + timeout);
+            if (onPrompted is not null)
+                await onPrompted(prompt);
+            return NodeApprovalDecision.AllowOnce;
+        }
+    }
+
+    private sealed class StubCuaDriverTransport(IReadOnlyList<string> advertisedTools, string pngBase64) : ICuaDriverTransport
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string?> _responses = new();
+        private bool _running;
+
+        public bool IsRunning => _running;
+        public string? BinaryPath => "/fake/bin/cua-driver";
+
+        public Task EnsureStartedAsync(CancellationToken ct)
+        {
+            _running = true;
+            return Task.CompletedTask;
+        }
+
+        public Task WriteLineAsync(string jsonLine, CancellationToken ct)
+        {
+            using var doc = JsonDocument.Parse(jsonLine);
+            var root = doc.RootElement;
+            var method = root.GetProperty("method").GetString()!;
+            var id = root.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : 0;
+
+            if (method == "initialize")
+            {
+                _responses.Enqueue("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"stub-cua\",\"version\":\"1.0\"}}}");
+            }
+            else if (method == "tools/list")
+            {
+                var toolsJson = string.Join(",", advertisedTools.Select(t => "{\"name\":\"" + t + "\"}"));
+                _responses.Enqueue("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"tools\":[" + toolsJson + "]}}");
+            }
+            else if (method == "tools/call")
+            {
+                var name = root.GetProperty("params").GetProperty("name").GetString()!;
+                var items = new List<McpContentItem>
+                {
+                    new("text", Text: name == "list_windows"
+                        ? """[{"pid":101,"window_id":1001,"app":"Notes","title":"Scratch"}]"""
+                        : """{"elements":[{"token":"elem_1","role":"button","label":"Save"}]}"""),
+                };
+                if (name == "get_window_state")
+                    items.Add(new McpContentItem("image", Data: pngBase64, MimeType: "image/png"));
+
+                var resultJson = JsonSerializer.Serialize(
+                    new McpToolCallResult(items, IsError: false),
+                    NodeProtocolJsonContext.Default.McpToolCallResult);
+                _responses.Enqueue("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + resultJson + "}");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<string?> ReadLineAsync(CancellationToken ct) =>
+            Task.FromResult(_responses.TryDequeue(out var line) ? line : null);
+
+        public void KillAndReset()
+        {
+            _running = false;
+            while (_responses.TryDequeue(out _)) { }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _running = false;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static byte[] BuildMultiChunkValidPng(int totalBytes)
     {
         byte[] header =

@@ -289,13 +289,15 @@ public static class DecideNextHandler
             var hasActiveFilesDevice = availableDevices.Any(d => d.FilesPosture != NodeBridgeFilesPosture.Off);
             var hasActiveShellDevice = availableDevices.Any(d => d.ShellPosture != NodeBridgeShellPosture.Off);
             var hasActiveScreenDevice = availableDevices.Any(d => d.ScreenPosture != NodeBridgeScreenPosture.Off);
-            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice || hasActiveScreenDevice;
+            var hasActiveCuaDevice = availableDevices.Any(d => d.CuaPosture != NodeBridgeCuaPosture.Off);
+            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice || hasActiveScreenDevice || hasActiveCuaDevice;
             baseTools = baseTools
                 .Where(t => t.Group != ToolGroups.Device && !NodeAccess.IsDeviceToolName(t.Name)
                     ? true
                     : t.Name == "device_status" ? hasActiveAnyDevice
                     : t.Name == "device_exec" ? hasActiveShellDevice
                     : t.Name == "device_screenshot" ? hasActiveScreenDevice
+                    : t.Name == "device_cua" ? hasActiveCuaDevice
                     : hasActiveFilesDevice)
                 .ToList();
         }
@@ -616,8 +618,12 @@ public static class DecideNextHandler
             IReadOnlyList<NetworkDestinationLine> networkDestinations = [];
             if (networkDestinationReader is not null && offered.Any(t => t.Name is "terminal" or "execute_code" or "process"))
                 networkDestinations = await networkDestinationReader.ListForOrgAsync(ctx.Org, timeout.Token);
+            var effectiveArtifactSettings = artifactSettings ?? new ArtifactSettings();
             var promptAttachments = await PromptAttachmentLoader.LoadAsync(
-                history, cmd.ThreadId, artifactFiles, artifactSettings ?? new ArtifactSettings(), timeout.Token);
+                history, cmd.ThreadId, artifactFiles, effectiveArtifactSettings, timeout.Token);
+            var filteredOwnSteps = StepWithholding.Apply(steps, exempt: s => ownTurnExempt && s.TurnId == ctx.Turn.Value);
+            var stepImages = await PromptAttachmentLoader.LoadStepImagesAsync(
+                filteredOwnSteps, cmd.ThreadId, artifactFiles, effectiveArtifactSettings, timeout.Token);
 
             var boardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
             var maxAgentHops = boardCardId is not null
@@ -662,7 +668,8 @@ public static class DecideNextHandler
                     speakerProfile: loaded.SpeakerProfile,
                     networkDestinations: networkDestinations,
                     archivedOutputs: context.Summary?.ArchivedOutputs,
-                    verificationNudgeNote: verificationNudgeNote);
+                    verificationNudgeNote: verificationNudgeNote,
+                    stepImages: stepImages);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;

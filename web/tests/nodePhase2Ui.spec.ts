@@ -167,4 +167,78 @@ describe('Phase 2 Chat Device HUD & Local Approval Banner', () => {
     await wrapper.get('[data-node-approval-cancel]').trigger('click')
     expect(wrapper.emitted('cancel')?.[0]).toEqual([banner])
   })
+
+  it('surfaces cuaPosture in DeviceHeaderPill when enabled and hides it when Off', async () => {
+    stubApi({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd1',
+              name: 'MacBook Pro',
+              slug: 'macbook-pro',
+              tokenPrefix: 'msn_12345678',
+              os: 'macOS 15',
+              arch: 'Arm64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Ask',
+              cuaPosture: 'Lease',
+              allowedRootCount: 1,
+              connectedAt: '2026-12-12T12:00:00Z',
+              paused: false,
+            },
+            {
+              id: 'd2',
+              name: 'Linux Box',
+              slug: 'linux-box',
+              tokenPrefix: 'msn_87654321',
+              os: 'Linux',
+              arch: 'X64',
+              clientVersion: '0.4.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'Ask',
+              shellPosture: 'Off',
+              cuaPosture: 'Off',
+              allowedRootCount: 0,
+              connectedAt: '2026-12-12T12:00:00Z',
+              paused: false,
+            },
+          ],
+        },
+      },
+    })
+
+    const wrapper = mount(DeviceHeaderPill, {
+      props: { isPrivateRoom: true },
+      global: {
+        plugins: [makePinia(), makeRouter(), queryPlugin(testQueryClient())],
+        stubs: {
+          Popover: { template: '<div><slot /></div>' },
+          PopoverTrigger: { template: '<div><slot /></div>' },
+          PopoverContent: { template: '<div data-popover-content><slot /></div>' },
+          Sheet: { template: '<div><slot /></div>' },
+          SheetContent: { template: '<div data-sheet-content><slot /></div>' },
+          SheetHeader: { template: '<div><slot /></div>' },
+          SheetTitle: { template: '<h3><slot /></h3>' },
+          SheetDescription: { template: '<p><slot /></p>' },
+        },
+      },
+    })
+
+    await flush()
+    await flush()
+
+    expect(wrapper.get('[data-device-hud-item="d1"]').text()).toContain('CUA: Lease')
+    expect(wrapper.get('[data-device-hud-item="d2"]').text()).not.toContain('CUA:')
+  })
 })

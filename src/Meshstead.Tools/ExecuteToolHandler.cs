@@ -273,6 +273,7 @@ public static class ExecuteToolHandler
         // What it shows besides its text, checked here; only a result that succeeded shows anything. What wasn't shown is
         // said in the text, before its length is checked. The parts take the reply's visibility.
         List<PartOutput> parts = [];
+        List<StepImageRef> images = [];
         var notes = "";
         if (result.Outcome != ToolOutcome.Succeeded)
             await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
@@ -280,17 +281,19 @@ public static class ExecuteToolHandler
         {
             try
             {
-                (parts, notes) = await ToolOutputChecks.CheckAsync(result.Outputs ?? [], cmd, def, services, ct);
+                (parts, notes, images) = await ToolOutputChecks.CheckAsync(result.Outputs ?? [], cmd, def, services, ct);
             }
             catch (Exception)
             {
                 // Stopped while checking (each file's own failure is a note): the result still goes back, showing none of them.
                 await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
                 parts = [];
+                images = [];
                 notes = ToolOutputChecks.Unchecked;
             }
         }
         var shown = parts.Count > 0 ? parts : null;
+        var stepImages = images.Count > 0 ? images : null;
 
         var raw = result.Content ?? "";
         if (notes.Length > 0)
@@ -299,11 +302,11 @@ public static class ExecuteToolHandler
         var (text, windowCut) = await CleanAsync(raw, cmd, services, settings, logger);
         var cap = ResultCap(settings, cmd);
         if (text.Length <= cap && !windowCut)
-            return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, running);
+            return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown, Images = stepImages }, running);
 
         // Too long for the prompt: cut, and kept whole as an artifact.
         var cut = Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
-            with { Parts = shown };
+            with { Parts = shown, Images = stepImages };
         return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, settings, cap, clock, logger, ct), running);
     }
 

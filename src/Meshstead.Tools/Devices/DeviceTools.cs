@@ -18,6 +18,7 @@ internal enum DeviceCapabilityRequirement
     Files = 1,
     Shell = 2,
     Screen = 3,
+    Cua = 4,
 }
 
 /// <summary>
@@ -145,7 +146,39 @@ internal static class DeviceToolRunner
         if (requirement == DeviceCapabilityRequirement.Screen && chosen.ScreenPosture == NodeBridgeScreenPosture.Off)
             return (null, $"Local screen capture is disabled on '{chosen.Name}' (policy screen: Off). Opt in locally with `meshstead-node policy set-screen ask`.");
 
+        if (requirement == DeviceCapabilityRequirement.Cua && chosen.CuaPosture == NodeBridgeCuaPosture.Off)
+            return (null, $"Local desktop control (CUA) is disabled on '{chosen.Name}' (policy cua: Off). Opt in locally with `meshstead-node policy set-cua lease` and check setup with `meshstead-node cua doctor`.");
+
         return (new ResolvedDeviceCall(chosen, call.ArgumentsJson), null);
+    }
+
+    internal static string? SlugifyDeviceName(string? deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName))
+            return null;
+        var slug = new StringBuilder(32);
+        var lastHyphen = false;
+        foreach (var ch in deviceName)
+        {
+            if (slug.Length >= 24) break;
+            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
+            {
+                slug.Append(ch);
+                lastHyphen = false;
+            }
+            else if (ch is >= 'A' and <= 'Z')
+            {
+                slug.Append((char)(ch + 32));
+                lastHyphen = false;
+            }
+            else if (slug.Length > 0 && !lastHyphen)
+            {
+                slug.Append('-');
+                lastHyphen = true;
+            }
+        }
+        var stem = slug.ToString().Trim('-');
+        return string.IsNullOrEmpty(stem) ? null : stem;
     }
 
     public static async Task<(NodeBridgeCallResult? Result, string? Error, NodeBridgeDevice? Device)> InvokeRawAsync(
@@ -737,37 +770,12 @@ public sealed class DeviceScreenshotTool : ITool
                 : $"{cleaned}.png";
         }
 
-        if (!string.IsNullOrWhiteSpace(deviceName))
+        if (DeviceToolRunner.SlugifyDeviceName(deviceName) is { } stem)
         {
-            var slug = new StringBuilder(32);
-            var lastHyphen = false;
-            foreach (var ch in deviceName)
-            {
-                if (slug.Length >= 24) break;
-                if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
-                {
-                    slug.Append(ch);
-                    lastHyphen = false;
-                }
-                else if (ch is >= 'A' and <= 'Z')
-                {
-                    slug.Append((char)(ch + 32));
-                    lastHyphen = false;
-                }
-                else if (slug.Length > 0 && !lastHyphen)
-                {
-                    slug.Append('-');
-                    lastHyphen = true;
-                }
-            }
-            var stem = slug.ToString().Trim('-');
-            if (!string.IsNullOrEmpty(stem))
-            {
-                var candidate = display is > 1
-                    ? string.Create(CultureInfo.InvariantCulture, $"{stem}-display-{display.Value}.png")
-                    : $"{stem}-screenshot.png";
-                return ArtifactTitles.Clean(candidate, fallback);
-            }
+            var candidate = display is > 1
+                ? string.Create(CultureInfo.InvariantCulture, $"{stem}-display-{display.Value}.png")
+                : $"{stem}-screenshot.png";
+            return ArtifactTitles.Clean(candidate, fallback);
         }
 
         return fallback;
@@ -824,6 +832,264 @@ public sealed class DeviceScreenshotTool : ITool
                 }
             }
 
+            return true;
+        }
+        catch (JsonException)
+        {
+            error = "The arguments were not valid JSON.";
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// <c>device_cua</c>: opt-in local desktop control via <c>cua-driver</c> MCP (<c>cua: Off</c> by default in <c>policy.json</c>).
+/// Implements the role-split single-prompt design: local <c>meshstead-node</c> owns the <c>Lease</c>/<c>Ask</c> approval
+/// dialog so there is never a double prompt. When a CUA action returns a Set-of-Marks PNG screenshot, validates strict PNG
+/// magic bytes via <see cref="ChatAttachmentPolicy"/>, persists to <see cref="IArtifactFileStore"/>, and attaches a
+/// <see cref="PromptImageOutput"/> by default (model-only vision inspection) or a <see cref="FileOutput"/> when
+/// <c>share: true</c> is requested and under <see cref="ArtifactSettings.MaxFilesPerTurn"/>.
+/// </summary>
+public sealed class DeviceCuaTool : ITool
+{
+    public const string Name = "device_cua";
+
+    private static readonly HashSet<string> SupportedActions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "list_windows",
+        "capture",
+        "click",
+        "double_click",
+        "right_click",
+        "type",
+        "press_key",
+        "hotkey",
+        "scroll",
+        "wait",
+        "revoke_lease",
+    };
+
+    private const string Schema =
+        """{"type":"object","properties":{"action":{"type":"string","enum":["list_windows","capture","click","double_click","right_click","type","press_key","hotkey","scroll","wait","revoke_lease"],"description":"Desktop control action to execute via cua-driver."},"device":{"type":"string","description":"Optional paired device slug or ID. Required only when multiple devices are online."},"pid":{"type":"integer","description":"Target process ID from list_windows."},"window_id":{"type":"string","description":"Target window ID from list_windows."},"app":{"type":"string","description":"Target application name filter or identifier."},"query":{"type":"string","description":"Optional title or app filter for list_windows."},"include_screenshot":{"type":"boolean","description":"Include an annotated Set-of-Marks PNG screenshot on capture. Defaults to true."},"since":{"type":"string","description":"Optional change token/revision from a prior capture for incremental diffs."},"element_token":{"type":"string","description":"Preferred Set-of-Marks element token from capture for click, type, or scroll."},"x":{"type":"number","description":"Fallback horizontal coordinate when element_token is unavailable."},"y":{"type":"number","description":"Fallback vertical coordinate when element_token is unavailable."},"text":{"type":"string","description":"Text to type for action 'type'."},"clear":{"type":"boolean","description":"Clear existing input before typing. Defaults to false."},"key":{"type":"string","description":"Key name for action 'press_key' (e.g. Enter, Tab, Escape)."},"keys":{"type":"array","items":{"type":"string"},"description":"Key combination for action 'hotkey' (e.g. ['Control','c'])."},"delta_x":{"type":"number","description":"Horizontal scroll delta for action 'scroll'."},"delta_y":{"type":"number","description":"Vertical scroll delta for action 'scroll'."},"delivery_mode":{"type":"string","enum":["background","foreground"],"description":"Input delivery mode. Defaults to 'background' to avoid stealing focus; pass 'foreground' only when required."},"ms":{"type":"integer","minimum":0,"maximum":30000,"description":"Wait duration in milliseconds for action 'wait' (0 to 30000)."},"reason":{"type":"string","description":"Short human-readable reason shown in the local lease/approval prompt or recorded on revoke_lease."},"share":{"type":"boolean","description":"When true, also renders a captured PNG inline in this private chat bubble (counts toward MaxFilesPerTurn). Defaults to false (model-only vision inspection)."}},"required":["action"]}""";
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Controls desktop application windows on the user's paired local device via cua-driver MCP (strictly opt-in via local policy.json cua: Ask or Lease). Start with list_windows, then capture for Set-of-Marks element tokens, and prefer element_token actions with default delivery_mode 'background'. Available only in a private 1-on-1 chat.",
+        Schema,
+        ToolEffect.Write,
+        DeviceToolRunner.ScreenshotTimeout,
+        Group: ToolGroups.Device);
+
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var (_, error) = await DeviceToolRunner.PrepareAsync(call, ctx, services, DeviceCapabilityRequirement.Cua, ct).ConfigureAwait(false);
+        if (error is not null)
+            return ApprovalNeed.Fails(error);
+
+        if (!TryReadArgs(call.ArgumentsJson, out _, out _, out var argError))
+            return ApprovalNeed.Fails(argError);
+
+        // Role-split single-prompt design: local meshstead-node owns the Lease/Ask approval dialog,
+        // so the server never shows a second approval card.
+        return null;
+    }
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var visibility = Visibility.Of(Scope.Person(ctx.Speaker));
+        if (!TryReadArgs(call.ArgumentsJson, out var action, out var share, out var argError))
+            return ToolResult.Fail(argError, visibility);
+
+        var (result, error, device) = await DeviceToolRunner.InvokeRawAsync(
+            call,
+            ctx,
+            services,
+            DeviceCapabilityRequirement.Cua,
+            ct).ConfigureAwait(false);
+        if (error is not null || result is null)
+            return ToolResult.Fail(error ?? NodeAccess.PrivateRoomOnlyRefusal, visibility);
+        if (!result.Ok)
+            return ToolResult.Fail(result.ErrorMessage ?? $"Device tool '{Name}' failed ({result.ErrorCode ?? "unknown"}).", visibility);
+
+        var imageBytes = result.BinaryData;
+        if (imageBytes is not { Length: > 0 })
+            return ToolResult.Ok(result.Content, visibility);
+
+        var artifactSettings = services.GetService<ArtifactSettings>() ?? new ArtifactSettings();
+        var chatArtifacts = services.GetService<ChatArtifactStore>();
+        var files = services.GetService<IArtifactFileStore>();
+        if (files is null)
+            return ToolResult.Fail("Artifact storage is not configured on this server.", visibility);
+
+        var (sharedThisTurn, used) = chatArtifacts is not null
+            ? await chatArtifacts.UsageAsync(ctx.Thread.Value, ctx.Turn.Value, ct).ConfigureAwait(false)
+            : (0, 0L);
+
+        var remainingBytes = artifactSettings.MaxThreadBytes - used;
+        if (remainingBytes <= 0)
+            return ToolResult.Fail($"This conversation has reached its {FileSizes.Text(artifactSettings.MaxThreadBytes)} shared-file limit.", visibility);
+
+        var attachAsFile = share && sharedThisTurn < artifactSettings.MaxFilesPerTurn;
+        var maxAllowed = attachAsFile
+            ? Math.Min(DeviceToolRunner.MaxScreenshotBytes, Math.Min(artifactSettings.MaxFileBytes, remainingBytes))
+            : Math.Min(
+                DeviceToolRunner.MaxScreenshotBytes,
+                Math.Min(Math.Min(artifactSettings.MaxPromptAttachmentBytes, ToolOutputChecks.MaxPromptImageBytes), remainingBytes));
+
+        if (imageBytes.Length > maxAllowed)
+        {
+            return ToolResult.Fail(
+                $"The captured CUA screenshot ({FileSizes.Text(imageBytes.Length)}) exceeds the {FileSizes.Text(maxAllowed)} limit.",
+                visibility);
+        }
+
+        // Strict PNG magic-byte verification via ChatAttachmentPolicy (never trusts declared MIME alone).
+        await using (var verifyStream = new MemoryStream(imageBytes, writable: false))
+        {
+            var (validated, validationError) = await ChatAttachmentPolicy.ValidateAsync(
+                verifyStream,
+                "image/png",
+                "cua-capture.png",
+                imageBytes.Length,
+                ct).ConfigureAwait(false);
+            if (validationError is not null || validated is not { MediaType: "image/png" })
+            {
+                return ToolResult.Fail(
+                    validationError ?? "CUA screenshot bytes failed strict PNG signature validation.",
+                    visibility);
+            }
+        }
+
+        var id = ArtifactIds.New();
+        try
+        {
+            await using var writeStream = new MemoryStream(imageBytes, writable: false);
+            var stored = await files.WriteAsync(ctx.Thread.Value, id, writeStream, maxAllowed, ct).ConfigureAwait(false);
+            if (stored is null)
+                return ToolResult.Fail("The captured CUA screenshot could not be stored within the file size limit.", visibility);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var logger = services.GetService<ILogger<DeviceCuaTool>>();
+            logger?.LogWarning("device_cua call {CallId} could not persist PNG for thread {ThreadId}: {Error}",
+                call.CallId, ctx.Thread.Value, ex.GetType().Name);
+            return ToolResult.Fail("The captured CUA screenshot could not be saved.", visibility);
+        }
+
+        var title = BuildTitle(device?.Name, action);
+        ToolOutput output = attachAsFile
+            ? new FileOutput(id, title, "png")
+            : new PromptImageOutput(id, title, "image/png");
+
+        var content = string.IsNullOrWhiteSpace(result.Content)
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"Captured CUA window PNG '{title}' ({FileSizes.Text(imageBytes.Length)}, image/png) from {device?.Name ?? "paired device"}.")
+            : result.Content;
+        if (share && !attachAsFile)
+        {
+            content += $"\n\n[Note: This reply already reached the {FileRun.Number(artifactSettings.MaxFilesPerTurn)} shared-file limit, so '{title}' was attached for vision inspection only.]";
+        }
+
+        return ToolResult.Ok(content, visibility) with
+        {
+            Outputs = [output],
+        };
+    }
+
+    private static string BuildTitle(string? deviceName, string action)
+    {
+        var safeAction = string.IsNullOrWhiteSpace(action) ? "capture" : action.ToLowerInvariant().Replace('_', '-');
+        var fallback = $"cua-{safeAction}.png";
+
+        if (DeviceToolRunner.SlugifyDeviceName(deviceName) is { } stem)
+            return ArtifactTitles.Clean($"{stem}-cua-{safeAction}.png", fallback);
+
+        return ArtifactTitles.Clean(fallback, "cua-capture.png");
+    }
+
+    private static bool TryReadArgs(
+        string? argumentsJson,
+        out string action,
+        out bool share,
+        out string error)
+    {
+        action = "";
+        share = false;
+        error = "";
+
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            error = "Provide \"action\" (list_windows, capture, click, double_click, right_click, type, press_key, hotkey, scroll, wait, revoke_lease).";
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(argumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = "The arguments must be a JSON object.";
+                return false;
+            }
+
+            if (!doc.RootElement.TryGetProperty("action", out var actionEl)
+                || actionEl.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(actionEl.GetString()))
+            {
+                error = "Provide \"action\" (list_windows, capture, click, double_click, right_click, type, press_key, hotkey, scroll, wait, revoke_lease).";
+                return false;
+            }
+
+            var rawAction = actionEl.GetString()!.Trim().ToLowerInvariant();
+            if (!SupportedActions.Contains(rawAction))
+            {
+                error = $"Unsupported device_cua action '{rawAction}'.";
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("text", out var textEl)
+                && textEl.ValueKind == JsonValueKind.String
+                && DeviceToolRunner.HoldsRedactionMarker(textEl.GetString()))
+            {
+                error = WriteFileTool.MaskedContent;
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("delivery_mode", out var dmEl) && dmEl.ValueKind != JsonValueKind.Null)
+            {
+                if (dmEl.ValueKind != JsonValueKind.String
+                    || dmEl.GetString()?.Trim().ToLowerInvariant() is not ("background" or "foreground"))
+                {
+                    error = "\"delivery_mode\" must be \"background\" or \"foreground\".";
+                    return false;
+                }
+            }
+
+            if (doc.RootElement.TryGetProperty("ms", out var msEl) && msEl.ValueKind != JsonValueKind.Null)
+            {
+                if (msEl.ValueKind != JsonValueKind.Number || !msEl.TryGetInt32(out var ms) || ms < 0 || ms > 30_000)
+                {
+                    error = "\"ms\" must be an integer between 0 and 30000.";
+                    return false;
+                }
+            }
+
+            if (doc.RootElement.TryGetProperty("share", out var shareEl) && shareEl.ValueKind != JsonValueKind.Null)
+            {
+                if (shareEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    error = "\"share\" must be a boolean.";
+                    return false;
+                }
+                share = shareEl.GetBoolean();
+            }
+
+            action = rawAction;
             return true;
         }
         catch (JsonException)

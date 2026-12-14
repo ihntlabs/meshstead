@@ -30,6 +30,8 @@ public sealed class StepCall
     public Guid? ApprovedBy { get; set; }
     /// <summary>How far the grant reached (<see cref="ApprovalDecided.Mode"/>, <see cref="ApprovalModes"/>); null whenever <see cref="ApprovedBy"/> is.</summary>
     public string? ApprovedMode { get; set; }
+    /// <summary>Validated image artifacts returned by this call for model vision inspection; null when none or withheld.</summary>
+    public List<StepImageRef>? Images { get; set; }
 }
 
 /// <summary>
@@ -106,6 +108,7 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.Content = c.Content;
                 done.Scope = c.Scope;
                 done.Truncated = c.Truncated;
+                done.Images = c.Images is { Count: > 0 } ? [.. c.Images] : null;
                 break;
             case ApprovalRequested r when snapshot?.Calls.Find(x => x.CallId == r.CallId) is { } asked:
                 asked.State = StepCallState.AwaitingApproval;

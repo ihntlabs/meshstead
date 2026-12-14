@@ -1,6 +1,6 @@
 # `meshstead-node` — Local Device Bridge
 
-`meshstead-node` is an optional, single-binary companion app you run on your own laptop or workstation. It connects *outbound* over WebSocket to your Meshstead server (`/hubs/node`), letting your agents work with local files, run local commands, or capture screenshots **strictly inside your private 1-on-1 chats**.
+`meshstead-node` is an optional, single-binary companion app you run on your own laptop or workstation. It connects *outbound* over WebSocket to your Meshstead server (`/hubs/node`), letting your agents work with local files, run local commands, capture screenshots, or control opt-in desktop windows (`device_cua`) **strictly inside your private 1-on-1 chats**.
 
 If you never pair a device, nothing changes on your server: zero extra containers, zero extra environment variables, zero reverse-proxy rules, and all `device_*` tools stay hidden from agent prompts.
 
@@ -15,7 +15,7 @@ If you never pair a device, nothing changes on your server: zero extra container
    - Org administrators can disable personal devices org-wide at any time in **Settings → Organization**.
 2. **Wall 2 — Unbypassable local `policy.json` (device-enforced):**
    - Your machine owns `~/.config/meshstead-node/policy.json` (`0600` in a `0700` directory; `%APPDATA%\meshstead-node\policy.json` on Windows). If permissions are loosened on Unix, the daemon fails closed to `Off`.
-   - Defaults are conservative: **`files: Ask`**, **`shell: Off`**, **`screen: Off`**.
+   - Defaults are conservative: **`files: Ask`**, **`shell: Off`**, **`screen: Off`**, **`cua: Off`**.
    - Filesystem roots (`/`, `C:\`), `$HOME`, credential stores (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, OS keychains, `~/.config/meshstead-node`), dotfiles (`.env*`, `.netrc`, `.npmrc`), and persistence hooks (`.git/hooks/**`, `.git/config`, shell rc files, `systemd`/`LaunchAgents`) are protected against silent reads/writes and symlink TOCTOU swaps.
 3. **Wall 3 — Clean environment & secret scrubbing:**
    - `device_exec` runs with a minimal environment allowlist (plus optional `allowedEnv` entries you explicitly permit) and never accepts server Vault/UserSecret `secrets` parameters.
@@ -25,9 +25,25 @@ If you never pair a device, nothing changes on your server: zero extra container
 
 ## 1. Install
 
-### Prebuilt NativeAOT Binaries
+### Quick Install One-Liners (Recommended)
 
-Download the archive for your platform from **GitHub Releases** (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`), verify its checksum against `SHA256SUMS.txt`, and place `meshstead-node` (or `meshstead-node.exe`) on your `PATH`.
+Downloads the NativeAOT binary for your platform from **GitHub Releases** (`https://github.com/jeffcj/meshstead/releases`), verifies its SHA-256 checksum against `SHA256SUMS.txt`, and installs `meshstead-node` onto your `PATH`:
+
+```bash
+# macOS / Linux (installs to ~/.local/bin)
+curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh
+```
+
+```powershell
+# Windows PowerShell (installs to %LOCALAPPDATA%\meshstead-node\bin)
+irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex
+```
+
+Pin a specific release tag with `MESHSTEAD_NODE_VERSION=node-v0.4.0` (or `--version node-v0.4.0` / `-Version node-v0.4.0`).
+
+### Manual Prebuilt NativeAOT Binaries
+
+Download the archive for your platform directly from **GitHub Releases** (`https://github.com/jeffcj/meshstead/releases` — `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`), verify its checksum against `SHA256SUMS.txt`, and place `meshstead-node` (or `meshstead-node.exe`) on your `PATH`.
 
 ```bash
 # Example (Linux x64)
@@ -85,6 +101,12 @@ meshstead-node policy allow-env GOPATH
 
 # Opt-in screen capture (device_screenshot): off | ask | allow (default: off)
 meshstead-node policy set-screen ask
+
+# Opt-in desktop CUA control (device_cua): off | ask | lease (default: off)
+meshstead-node policy set-cua lease
+meshstead-node policy set-cua-lease-minutes 10
+meshstead-node policy allow-cua-app "Notes"
+meshstead-node policy deny-cua-app "Slack"
 
 # Toggle native OS approval dialogs (macOS osascript, Windows/WSL2 MessageBox, Linux zenity)
 meshstead-node policy set-prompts on
@@ -148,5 +170,67 @@ Once your device is online and unpaused in a private 1-on-1 chat, agents can use
 | `device_write_file` | `files: Ask` or `AllowInRoots` | Writes UTF-8 text files (256 KB cap) |
 | `device_exec` | `shell: Ask` or `Allow` | Runs local shell commands with process-group teardown and clean env |
 | `device_screenshot` | `screen: Ask` or `Allow` *(opt-in)* | Captures a PNG (`screencapture`, `grim`/`scrot`/`gnome-screenshot`, or PowerShell `CopyFromScreen`), strictly validates PNG magic bytes, and attaches it privately (`Scope.Person`) |
+| `device_cua` | `cua: Ask` or `Lease` *(opt-in)* | Window-level desktop automation via local `cua-driver` MCP (`list_windows`, `capture`, `click`, `double_click`, `right_click`, `type`, `press_key`, `hotkey`, `scroll`, `wait`, `revoke_lease`) with Set-of-Marks vision feedback |
 
 Use the **Device pill** in your private chat header (or **Settings → Devices**) to **Pause**, **Resume**, **Rename**, or **Revoke** a device immediately.
+
+---
+
+## 6. Opt-In Desktop CUA (`device_cua` + `cua-driver`)
+
+`device_cua` bridges your private 1-on-1 agent to a local [`cua-driver`](https://cua.ai) MCP process on your machine so the agent can inspect windows, see Set-of-Marks screenshots, and interact with desktop applications without stealing your mouse or keyboard focus.
+
+### Prerequisites & Setup
+
+1. **Install `cua-driver`** on your workstation:
+
+   ```bash
+   # macOS / Linux
+   curl -fsSL https://cua.ai/driver/install.sh | sh
+   ```
+
+   ```powershell
+   # Windows PowerShell
+   irm https://cua.ai/driver/install.ps1 | iex
+   ```
+
+2. **Verify driver health** (locates `cua-driver`, checks Accessibility / Screen Recording permissions, and performs an MCP handshake):
+
+   ```bash
+   meshstead-node cua doctor
+   ```
+
+3. **Opt in via local `policy.json`** (`cua` defaults to `Off`) and restart `meshstead-node`:
+
+   ```bash
+   # Lease mode: prompts once locally per time-boxed lease window (default 10 min, max 15 min)
+   meshstead-node policy set-cua lease
+   meshstead-node policy set-cua-lease-minutes 10
+
+   # Or Ask mode: prompts locally before every desktop action
+   meshstead-node policy set-cua ask
+
+   # Optional app scoping (empty allowlist allows non-blocked apps; denylist always wins)
+   meshstead-node policy allow-cua-app "Firefox"
+   meshstead-node policy deny-cua-app "Slack"
+   ```
+
+### Lease Model & Instant Revocation
+
+- **Single-prompt UX (no double prompts):** `device_cua` never pops a duplicate server approval card — your local `meshstead-node` owns the `Lease` or `Ask` confirmation dialog.
+- **Time-boxed leases:** Under `cua: Lease`, approving once grants a 1–15 minute lease (default 10 minutes). Every subsequent `device_cua` call in that window executes smoothly without nagging until the lease expires.
+- **Instant kill-switches:** Active leases are revoked immediately when you:
+  - Run `meshstead-node cua revoke` on your computer
+  - Click **Pause** on the device pill in chat or **Settings → Devices** (cancels in-flight calls and sends `CancelTool`)
+  - Ask the agent to call `device_cua(action: "revoke_lease")`
+  - Disconnect or stop `meshstead-node`
+
+### Hard-Blocked Applications
+
+Regardless of `CuaAllowedApps`, `meshstead-node` **always** hides from `list_windows` and hard-blocks (`AppBlocked`) password managers, credential stores, OS privilege/auth prompts, and `meshstead-node` itself (e.g., 1Password, Bitwarden, KeePass/KeePassXC, LastPass, Dashlane, Enpass, Proton Pass, Keychain Access, Passwords, Credential Manager, Seahorse, `polkit`, `sudo`/`gksudo`, UAC/`consent.exe`, `SecurityAgent`, `AuthHost`).
+
+### Vision & Chat Ergonomics
+
+- By default (`share: false`), PNG screenshots captured during CUA loops are validated for strict PNG magic bytes and attached as model-only `PromptImageOutput` vision inputs — the agent sees the annotated Set-of-Marks window on its next step without flooding your chat bubble or consuming `MaxFilesPerTurn`.
+- Pass `share: true` when you explicitly want the captured PNG rendered inline in your private chat.
+- Actions default to `delivery_mode: "background"` so automation avoids stealing your active window focus unless `"foreground"` is explicitly requested.

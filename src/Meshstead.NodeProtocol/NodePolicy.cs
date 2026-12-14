@@ -59,9 +59,38 @@ public sealed class NodePolicy
         ".kshrc",
     };
 
+    private static readonly string[] HardBlockedCuaAppTerms =
+    [
+        "1password",
+        "bitwarden",
+        "keepass",
+        "keepassxc",
+        "lastpass",
+        "dashlane",
+        "enpass",
+        "proton pass",
+        "keychain access",
+        "passwords",
+        "credential manager",
+        "seahorse",
+        "polkit",
+        "gksudo",
+        "sudo",
+        "uac",
+        "consent.exe",
+        "securityagent",
+        "authhost",
+        "meshstead-node",
+    ];
+
     private readonly NodeFilesPosture _filesPosture;
     private readonly NodeShellPosture _shellPosture;
     private readonly NodeScreenPosture _screenPosture;
+    private readonly NodeCuaPosture _cuaPosture;
+    private readonly int _cuaLeaseMinutes;
+    private readonly IReadOnlyList<string> _cuaAllowedApps;
+    private readonly IReadOnlyList<string> _cuaDeniedApps;
+    private readonly string? _cuaDriverPath;
     private readonly string _homeDir;
     private readonly string _configDir;
     private readonly IReadOnlyList<string> _allowedRoots;
@@ -76,6 +105,11 @@ public sealed class NodePolicy
         NodeFilesPosture filesPosture,
         NodeShellPosture shellPosture,
         NodeScreenPosture screenPosture,
+        NodeCuaPosture cuaPosture,
+        int cuaLeaseMinutes,
+        IReadOnlyList<string> cuaAllowedApps,
+        IReadOnlyList<string> cuaDeniedApps,
+        string? cuaDriverPath,
         string homeDir,
         string configDir,
         IReadOnlyList<string> allowedRoots,
@@ -89,6 +123,11 @@ public sealed class NodePolicy
         _filesPosture = filesPosture;
         _shellPosture = shellPosture;
         _screenPosture = screenPosture;
+        _cuaPosture = cuaPosture;
+        _cuaLeaseMinutes = cuaLeaseMinutes;
+        _cuaAllowedApps = cuaAllowedApps;
+        _cuaDeniedApps = cuaDeniedApps;
+        _cuaDriverPath = cuaDriverPath;
         _homeDir = homeDir;
         _configDir = configDir;
         _allowedRoots = allowedRoots;
@@ -103,16 +142,21 @@ public sealed class NodePolicy
     public NodeFilesPosture FilesPosture => _filesPosture;
     public NodeShellPosture ShellPosture => _shellPosture;
     public NodeScreenPosture ScreenPosture => _screenPosture;
+    public NodeCuaPosture CuaPosture => _cuaPosture;
+    public int CuaLeaseMinutes => _cuaLeaseMinutes;
+    public IReadOnlyList<string> CuaAllowedApps => _cuaAllowedApps;
+    public IReadOnlyList<string> CuaDeniedApps => _cuaDeniedApps;
+    public string? CuaDriverPath => _cuaDriverPath;
     public IReadOnlyList<string> AllowedRoots => _allowedRoots;
     public IReadOnlySet<string> AllowedEnv => _allowedEnv;
     public bool NativePrompts => _nativePrompts;
     public int ApprovalTimeoutSeconds => _approvalTimeoutSeconds;
 
-    public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count, _screenPosture);
+    public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count, _screenPosture, _cuaPosture);
 
-    /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off).</summary>
+    /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off, cua Off).</summary>
     public static NodePolicy FailClosed(string? homeDir = null, string? configDir = null) =>
-        Create(new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off }, homeDir, configDir);
+        Create(new NodePolicyConfig { Files = NodeFilesPosture.Off, Shell = NodeShellPosture.Off, Screen = NodeScreenPosture.Off, Cua = NodeCuaPosture.Off }, homeDir, configDir);
 
     /// <summary>
     /// Validates Unix file/directory permissions on <paramref name="policyPath"/> (must be <c>0600</c> or stricter,
@@ -240,10 +284,40 @@ public sealed class NodePolicy
             15,
             300);
 
+        var cuaLeaseMinutes = Math.Clamp(
+            config.CuaLeaseMinutes <= 0 ? NodeLimits.DefaultCuaLeaseMinutes : config.CuaLeaseMinutes,
+            NodeLimits.MinCuaLeaseMinutes,
+            NodeLimits.MaxCuaLeaseMinutes);
+
+        var cuaAllowedApps = new List<string>();
+        foreach (var app in config.CuaAllowedApps ?? [])
+        {
+            var trimmed = app?.Trim();
+            if (!string.IsNullOrEmpty(trimmed) && !IsHardBlockedCuaApp(trimmed))
+                cuaAllowedApps.Add(trimmed);
+        }
+
+        var cuaDeniedApps = new List<string>();
+        foreach (var app in config.CuaDeniedApps ?? [])
+        {
+            var trimmed = app?.Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+                cuaDeniedApps.Add(trimmed);
+        }
+
+        var cuaDriverPath = string.IsNullOrWhiteSpace(config.CuaDriverPath)
+            ? null
+            : ExpandHome(config.CuaDriverPath.Trim(), canonicalHome);
+
         return new NodePolicy(
             config.Files,
             config.Shell,
             config.Screen,
+            config.Cua,
+            cuaLeaseMinutes,
+            cuaAllowedApps,
+            cuaDeniedApps,
+            cuaDriverPath,
             canonicalHome,
             canonicalConfigDir,
             roots,
@@ -392,6 +466,88 @@ public sealed class NodePolicy
         NodeScreenPosture.Ask => new PolicyEvaluation(PolicyDecision.Ask, null, "Local policy (screen: Ask) requires explicit approval before capturing the screen."),
         _ => new PolicyEvaluation(PolicyDecision.Deny, null, "Local screen capture is disabled by policy (screen: Off). Opt in locally with `meshstead-node policy set-screen ask`."),
     };
+
+    /// <summary>
+    /// Returns true when <paramref name="appName"/> or <paramref name="windowTitle"/> matches a permanently
+    /// hard-blocked sensitive application (password managers, OS keychains, privilege elevation prompts, or
+    /// <c>meshstead-node</c> itself). Hard-blocked apps can NEVER be overridden by <see cref="CuaAllowedApps"/>.
+    /// </summary>
+    public static bool IsHardBlockedCuaApp(string? appName, string? windowTitle = null) =>
+        MatchesAnyTerm(appName, windowTitle, HardBlockedCuaAppTerms);
+
+    /// <summary>Returns true when the window/app is blocked either by hard-blocked sensitive app rules or <see cref="CuaDeniedApps"/>.</summary>
+    public bool IsCuaAppDenied(string? appName, string? windowTitle = null) =>
+        IsHardBlockedCuaApp(appName, windowTitle) || MatchesAnyTerm(appName, windowTitle, _cuaDeniedApps);
+
+    /// <summary>
+    /// Evaluates whether a local <c>device_cua</c> desktop-control action is permitted under <c>policy.json</c>.
+    /// Defaults to <see cref="NodeCuaPosture.Off"/>; hard-blocked sensitive apps are always denied regardless of allowlists.
+    /// </summary>
+    public PolicyEvaluation EvaluateCua(string action, string? appName = null, string? windowTitle = null)
+    {
+        if (_cuaPosture == NodeCuaPosture.Off)
+        {
+            return new PolicyEvaluation(
+                PolicyDecision.Deny,
+                null,
+                "Desktop control (CUA) is disabled by policy (cua: Off). Opt in locally with `meshstead-node policy set-cua lease` or `meshstead-node policy set-cua ask`.");
+        }
+
+        if (IsHardBlockedCuaApp(appName, windowTitle))
+        {
+            return new PolicyEvaluation(
+                PolicyDecision.Deny,
+                null,
+                "Target application or window is permanently blocked for desktop control (sensitive credential, elevation, or node-control app).");
+        }
+
+        if (MatchesAnyTerm(appName, windowTitle, _cuaDeniedApps))
+        {
+            return new PolicyEvaluation(
+                PolicyDecision.Deny,
+                null,
+                "Target application or window is blocked by local policy (cuaDeniedApps).");
+        }
+
+        var normalizedAction = (action ?? "").Trim().ToLowerInvariant();
+        if (_cuaAllowedApps.Count > 0
+            && normalizedAction is not ("list_windows" or "wait" or "revoke_lease")
+            && !MatchesAnyTerm(appName, windowTitle, _cuaAllowedApps))
+        {
+            return new PolicyEvaluation(
+                PolicyDecision.Deny,
+                null,
+                "Target application or window is not in local policy cuaAllowedApps.");
+        }
+
+        if (normalizedAction == "revoke_lease")
+            return new PolicyEvaluation(PolicyDecision.Allow, null, "Revoking an active CUA lease is always allowed.");
+
+        return _cuaPosture switch
+        {
+            NodeCuaPosture.Ask => new PolicyEvaluation(PolicyDecision.Ask, null, "Local policy (cua: Ask) requires explicit approval for each desktop control action."),
+            NodeCuaPosture.Lease => new PolicyEvaluation(PolicyDecision.Allow, null, "Allowed under local policy (cua: Lease)."),
+            _ => new PolicyEvaluation(PolicyDecision.Deny, null, "Desktop control (CUA) is disabled by policy (cua: Off)."),
+        };
+    }
+
+    private static bool MatchesAnyTerm(string? appName, string? windowTitle, IReadOnlyList<string> terms)
+    {
+        if (terms.Count == 0) return false;
+        var hasApp = !string.IsNullOrWhiteSpace(appName);
+        var hasTitle = !string.IsNullOrWhiteSpace(windowTitle);
+        if (!hasApp && !hasTitle) return false;
+
+        foreach (var term in terms)
+        {
+            if (string.IsNullOrWhiteSpace(term)) continue;
+            if (hasApp && appName!.Contains(term, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (hasTitle && windowTitle!.Contains(term, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     private static bool IsAlwaysDeniedFileName(string fileName)
     {
