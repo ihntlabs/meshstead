@@ -1,3 +1,4 @@
+import { useEventListener } from '@vueuse/core'
 import { computed, onMounted, onUnmounted, shallowRef } from 'vue'
 import {
   createBrowserPreviewTransport,
@@ -190,39 +191,71 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
     }
   }
 
+  async function refreshState() {
+    try {
+      const snapshot = await transport.getSnapshot()
+      sidecarRunning.value = snapshot.sidecarRunning
+      sidecarError.value = snapshot.sidecarError
+      recentLogs.value = [...snapshot.recentLogs]
+      pendingApprovals.value = [...snapshot.pendingApprovals]
+      if (snapshot.latestStatus) applyEvent(snapshot.latestStatus)
+      if (snapshot.latestPolicy) applyEvent(snapshot.latestPolicy)
+
+      if (snapshot.sidecarRunning) {
+        await transport.sendCommand({ type: 'get_state' }).catch(() => {})
+      }
+      return snapshot
+    } catch {
+      return null
+    }
+  }
+
   async function initialize() {
-    unlisteners.push(await transport.onBridgeEvent(applyEvent))
-    unlisteners.push(
-      await transport.onSidecarState((running) => {
-        sidecarRunning.value = running
-        if (running) {
-          sidecarError.value = null
-        }
-      }),
-    )
-    unlisteners.push(await transport.onDeepLink((url) => applyDeepLink(url)))
+    const snapshot = await refreshState()
 
-    const snapshot = await transport.getSnapshot()
-    sidecarRunning.value = snapshot.sidecarRunning
-    sidecarError.value = snapshot.sidecarError
-    recentLogs.value = [...snapshot.recentLogs]
-    pendingApprovals.value = [...snapshot.pendingApprovals]
-    if (snapshot.latestStatus) applyEvent(snapshot.latestStatus)
-    if (snapshot.latestPolicy) applyEvent(snapshot.latestPolicy)
+    try {
+      unlisteners.push(await transport.onBridgeEvent(applyEvent))
+      unlisteners.push(
+        await transport.onSidecarState((running) => {
+          sidecarRunning.value = running
+          if (running) {
+            sidecarError.value = null
+          }
+        }),
+      )
+      unlisteners.push(await transport.onDeepLink((url) => applyDeepLink(url)))
+    } catch {
+      // Event bridge may be unavailable in non-Tauri environments.
+    }
 
-    const dl = (await transport.takePendingDeepLink()) ?? snapshot.pendingDeepLink
-    applyDeepLink(dl)
+    try {
+      const dl = (await transport.takePendingDeepLink()) ?? snapshot?.pendingDeepLink ?? null
+      applyDeepLink(dl)
+    } catch {
+      // Ignore if unavailable.
+    }
 
     try {
       autostartEnabled.value = await transport.getAutostart()
     } catch {
       autostartEnabled.value = false
     }
-
-    if (snapshot.sidecarRunning) {
-      await transport.sendCommand({ type: 'get_state' }).catch(() => {})
-    }
   }
+
+  useEventListener(window, 'keydown', (e: KeyboardEvent) => {
+    if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) {
+      e.preventDefault()
+      void refreshState()
+    }
+  })
+
+  useEventListener(window, 'contextmenu', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null
+    if (target?.closest('input, textarea, pre, code')) {
+      return
+    }
+    e.preventDefault()
+  })
 
   onMounted(() => {
     void initialize()
@@ -350,6 +383,7 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
     bannerSuccess,
     isPaired,
     isConnected,
+    refreshState,
     initialize,
     pair,
     unpair,
