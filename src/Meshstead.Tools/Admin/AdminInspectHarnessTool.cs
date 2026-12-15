@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Channels;
+using Meshstead.Connections;
 using Meshstead.ImageGen;
 using Meshstead.Knowledge;
 using Meshstead.Memories;
@@ -13,6 +14,7 @@ using Meshstead.Search;
 using Meshstead.Tools.Mcp;
 using Meshstead.Voice;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools.Admin;
 
@@ -37,7 +39,7 @@ public sealed class AdminInspectHarnessTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, channels, plugins, boards, external memory, and MCP servers) without secrets. Admin-only.",
+        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, channels, plugins, boards, OAuth apps, external memory, and MCP servers) without secrets. Admin-only.",
         Schema,
         ToolEffect.Read,
         ToolLimits.Ordinary,
@@ -73,6 +75,7 @@ public sealed class AdminInspectHarnessTool : ITool
         var externalMemoryRead = batch.Load<ExternalMemoryConfig>(orgId);
         var channelsRead = batch.Query<ChannelConfig>().Where(c => c.OrgId == orgId).ToList();
         var boardsRead = batch.Query<WorkBoard>().Where(b => b.OrgId == orgId).ToList();
+        var oauthRead = batch.Load<OAuthClientsConfig>(orgId);
         await batch.Execute(ct);
 
         var people = (await peopleRead)
@@ -270,6 +273,55 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
+        var oauthConfig = await oauthRead;
+        var oauthCatalog = services.GetService<IOAuthAppCatalog>();
+        var oauthFallback = services.GetService<IOptions<OAuthClientFallbackOptions>>()?.Value;
+        var oauthApps = (oauthCatalog?.All ?? [])
+            .OrderBy(d => d.Id, StringComparer.Ordinal)
+            .Select(d =>
+            {
+                var entry = oauthConfig?.EntryOf(d.Id);
+                if (entry is not null)
+                {
+                    var hasSecret = !string.IsNullOrEmpty(entry.EncryptedClientSecret);
+                    var configured = entry.Enabled && !string.IsNullOrWhiteSpace(entry.ClientId) && hasSecret;
+                    return new
+                    {
+                        id = d.Id,
+                        displayName = d.DisplayName,
+                        configured,
+                        enabled = entry.Enabled,
+                        source = "org",
+                        callbackPath = d.CallbackPath,
+                    };
+                }
+
+                var fb = oauthFallback?.EntryOf(d.Id);
+                if (fb is not null && !string.IsNullOrWhiteSpace(fb.ClientId) && !string.IsNullOrWhiteSpace(fb.ClientSecret))
+                {
+                    return new
+                    {
+                        id = d.Id,
+                        displayName = d.DisplayName,
+                        configured = true,
+                        enabled = true,
+                        source = "env",
+                        callbackPath = d.CallbackPath,
+                    };
+                }
+
+                return new
+                {
+                    id = d.Id,
+                    displayName = d.DisplayName,
+                    configured = false,
+                    enabled = false,
+                    source = "none",
+                    callbackPath = d.CallbackPath,
+                };
+            })
+            .ToList();
+
         var payload = new
         {
             people,
@@ -282,6 +334,7 @@ public sealed class AdminInspectHarnessTool : ITool
             channels,
             plugins,
             boards,
+            oauthApps,
             externalMemory,
             mcpServers,
             networkDestinations,

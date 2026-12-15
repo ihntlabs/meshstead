@@ -6,7 +6,7 @@ namespace Meshstead.Skills;
 /// </summary>
 public sealed class MeshsteadBundledSkills : IBundledSkills
 {
-    public const string Version = "2026.2";
+    public const string Version = "2026.3";
     public const string GuideName = "meshstead-guide";
     public const string IntegrationsName = "meshstead-integrations";
 
@@ -19,7 +19,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
             []),
         new BundledSkill(
             IntegrationsName,
-            "How to connect AI providers, Mail & Calendar (Google OAuth or IMAP/SMTP + CalDAV), Telegram/Discord/Slack channels, MCP servers, Home Assistant, browser vault, and SSH.",
+            "How to connect GitHub (PAT vs OAuth app), AI providers, Mail & Calendar, Telegram/Discord/Slack, MCP servers, Home Assistant (direct or LAN bridge), browser vault, and SSH.",
             IntegrationsBody,
             []),
     ];
@@ -37,7 +37,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         - **Devices** — Pair a personal laptop or workstation via `meshstead-node`.
         - **Jobs** — View and manage recurring or one-shot scheduled automations (`jobs_list`, `job_manage`).
         - **Knowledge, Memory & Skills** — Tabs for **Knowledge** (collections & documents), **Memory** (pinned notes and learned memories), **Skills** (reusable procedures), and (admin) **External memory**.
-        - **Integrations & Credentials** — Tabs for **Connections** (OAuth, Git/GitHub, Home Assistant), **Secrets** (personal encrypted secrets & SSH keys), **Mail & Calendar**, and (admin) **Plugins & MCP**.
+        - **Integrations & Credentials** — Tabs for **Connections** (OAuth, Git/GitHub, Home Assistant), **Secrets** (personal encrypted secrets & SSH keys), **Mail & Calendar**, and (admin) **Plugins & MCP**, **OAuth apps**, **Webhooks**, and **LAN Bridges**.
         - **Workspace & Network** — **Network activity** (outbound request logs), plus (admin) **Sandbox** and **Network rules** (allowlist).
         - **Safety & Approvals** — **Personal approvals** (standing rules), plus (admin) **Organization approvals**.
 
@@ -94,6 +94,8 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
             - **Windows (PowerShell)**: `irm https://cua.ai/driver/install.ps1 | iex`
           - Verify driver health with `meshstead-node cua doctor`, opt in with `meshstead-node policy set-cua lease` (or `ask`), restart `meshstead-node`, and revoke any active lease anytime with `meshstead-node cua revoke` (or pause the device in chat / **Settings → Devices**).
           - **CUA best-practice loop**: Call `device_cua(action: "list_windows")` first, then `device_cua(action: "capture", ...)` to obtain Set-of-Marks `element_token`s and visual window context (kept model-only unless `share: true`), and interact via `element_token` (`click`, `type`, `scroll`) using default `delivery_mode: "background"` so focus is not stolen unless `"foreground"` is required. If `cua-driver` returns `"Sent, effect not verified"`, the input was delivered without an automatic re-capture — call `capture` to inspect the updated UI rather than blindly retrying. Global chords (`hotkey`/`press_key` without `pid`/`window_id`) automatically target the desktop shell window when required by the driver. Password managers and OS auth prompts are hard-blocked locally.
+        - **Local App MCP Bridge (`device_mcp_*`)**: Opt-in workstation MCP servers (featured **Blender** preset + Godot, Unity, FreeCAD, Ableton, custom stdio or loopback HTTP/SSE) projected into private 1-on-1 chats with `meshstead-node mcp`, Blender Doctor (`127.0.0.1:9876`), per-app timed leases (`1–15m`), and `LocalAppsPanel` in the desktop tray app.
+        - **Home / Org LAN Bridge Mode (`--profile lan-bridge`)**: Headless `meshstead-node` profile (Pi/NAS, Docker, or Home Assistant Add-on) with desktop capabilities (`files`/`shell`/`screen`/`cua`) hard-locked `Off`, letting hosted instances reach LAN Home Assistant and LAN MCP servers over `/hubs/node`, managed under **Settings → Integrations & Credentials → LAN Bridges**.
 
         ## Skill Scripts & Declarative Workspace Verification
         - **Skill scripts (`skill_run_script`)**: Skills can bundle helper scripts under `scripts/` (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`) and run them directly in the workspace sandbox without copying them by hand.
@@ -104,7 +106,19 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         $"""
         _Bundled skill version: {Version}_
 
-        Use this guide whenever a user or admin asks how to connect an AI provider, email/calendar, messaging channel, MCP server, Home Assistant, website login, or SSH host. Never ask anyone to paste API keys, tokens, or passwords into chat.
+        Use this guide whenever a user or admin asks how to connect GitHub, an AI provider, email/calendar, messaging channel, MCP server, Home Assistant, website login, or SSH host. Never ask anyone to paste API keys, tokens, or passwords into chat.
+
+        ## GitHub & Git Connections (PAT vs. OAuth App)
+        - Connect GitHub per-person under **Settings → Integrations & Credentials → Connections** (not under AI **Providers** or **Secrets**). Once connected, both `git` (`clone`, `fetch`, `push`) and `gh` CLI in workspaces use that person's credential automatically without writing tokens into the workspace (no GitHub MCP server is needed when the agent has workspace tools).
+        - **Personal Access Token (PAT) — recommended default for solo/small installs and least-privilege repo scoping:**
+          - Requires zero admin setup and works immediately.
+          - Prefer a **Fine-grained PAT** (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens) scoped to only the repositories the agent needs, with `Contents` (Read & write), `Pull requests` (Read & write), `Actions` (Read), `Commit statuses` (Read), and optionally `Issues` (Read & write).
+          - Note: fine-grained PATs cannot call GitHub's legacy Checks API, so `gh pr checks` may fail; use `gh run` instead. A **Classic PAT** with `repo` also supports `gh pr checks`, but reaches every repository you can access.
+        - **GitHub OAuth App — best for multi-user orgs/teams wanting one-click connect:**
+          - An org admin configures it once under **Settings → Integrations & Credentials → OAuth apps**: register a GitHub OAuth App with callback URL `<server-url>/api/oauth/connections/github/callback`, save the Client ID and Client Secret, and enable it.
+          - Members then see a one-click **Connect with GitHub** button under **Connections** with `repo` (all repositories) or `public_repo` (public repositories only).
+          - Trade-off: GitHub OAuth Apps do not support per-repository scoping like fine-grained PATs. Enabling OAuth never disables PATs.
+        - **Live check for admins:** When an admin asks which option to use, call `admin_inspect_harness` and check `oauthApps` (`github`) to see whether a GitHub OAuth App is already configured and enabled before recommending one-click OAuth vs. a PAT.
 
         ## AI Providers & Capabilities
         - **Hosted presets** (URL-pinned against phishing): Anthropic, OpenAI, OpenRouter, Google Gemini, DeepSeek, Groq, Mistral, xAI.
@@ -135,6 +149,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         ## Home Assistant
         - Enable the bundled `home_assistant` plugin under **Settings → Integrations & Credentials → Plugins & MCP** (or via `admin_manage_capabilities`).
         - Each person connects their Home Assistant URL (local LAN or Nabu Casa) and long-lived access token under **Settings → Integrations & Credentials → Connections**.
+        - For cloud-hosted Meshstead instances reaching a LAN-only Home Assistant without port forwarding, admins can pair a headless **Home / Org LAN Bridge** (`meshstead-node --profile lan-bridge`, Docker, or Home Assistant Add-on) under **Settings → Integrations & Credentials → LAN Bridges**.
         - Sensitive domains (`lock`, `alarm_control_panel`, `cover`, `valve`, `siren`, `script`, `automation`, etc.) always require explicit approval before executing.
 
         ## Browser Vault (`request_credentials` + `vault_fill`)
