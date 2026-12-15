@@ -8,6 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import * as chatApi from './api'
+import { listThreadUiParts } from './uiPartsApi'
 import { clearPendingDraft } from './lib/pendingDraft'
 import { useChatDirectory } from './useChatDirectory'
 import { useChatHub } from './useChatHub'
@@ -1161,16 +1162,18 @@ export const useChat = defineStore('chat', () => {
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
-      const [files, previews, citations] = await Promise.all([
+      const [files, previews, citations, uiParts] = await Promise.all([
         chatApi.listFiles(threadId).catch(() => null),
         chatApi.listThreadPreviews(threadId).catch(() => null),
         chatApi.listThreadCitations(threadId).catch(() => null),
+        listThreadUiParts(threadId).catch(() => null),
       ])
-      if ((files || previews || citations) && currentThreadId.value === threadId) {
+      if ((files || previews || citations || uiParts) && currentThreadId.value === threadId) {
         const fetched = [
           ...(Array.isArray(files) ? files : []),
           ...(Array.isArray(previews) ? previews : []),
           ...(Array.isArray(citations) ? citations : []),
+          ...(Array.isArray(uiParts) ? uiParts : []),
         ]
         const newest = fetched.reduce((max, p) => Math.max(max, p.seq), -Infinity)
         parts.value = filesByTurn([...fetched, ...Object.values(parts.value).flat().filter((p) => p.seq > newest)])

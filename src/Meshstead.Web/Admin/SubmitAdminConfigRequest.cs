@@ -1149,7 +1149,7 @@ public static class SubmitAdminConfigRequestEndpoint
         if (server.Tools is not { Count: > 0 }) return null;
         var agent = await session.LoadAsync<AgentDefinition>(agentId, ct);
         if (agent is null || agent.OrgId != orgId) return null;
-        var toolNames = server.EnabledTools().Select(t => t.ToolName).ToList();
+        var toolNames = server.EnabledModelTools().Select(t => t.ToolName).ToList();
         if (toolNames.Count == 0) return null;
         var merged = agent.Tools.Concat(toolNames).Distinct(StringComparer.Ordinal).OrderBy(t => t, StringComparer.Ordinal).ToList();
         if (merged.Count == agent.Tools.Count) return null;

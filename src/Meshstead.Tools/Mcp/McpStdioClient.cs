@@ -36,6 +36,16 @@ public interface IMcpStdioClient
         string? workspaceKeyOverride = null,
         IMcpElicitationHandler? elicitationHandler = null);
 
+    Task<McpResourceResult?> ReadResourceAsync(
+        OrgId org,
+        RoomId? room,
+        McpServer server,
+        IReadOnlyDictionary<string, string> env,
+        string resourceUri,
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null) =>
+        Task.FromResult<McpResourceResult?>(null);
+
     /// <summary>Evicts and cleanly shuts down any pooled persistent sessions for the given org and server slug.</summary>
     Task EvictAsync(OrgId org, string slug, CancellationToken ct = default) => Task.CompletedTask;
 }
@@ -268,8 +278,13 @@ def main():
 
     def send_rpc(payload):
         line = json.dumps(payload, separators=(",", ":")) + "\\n"
-        proc.stdin.write(line)
-        proc.stdin.flush()
+        try:
+            proc.stdin.write(line)
+            proc.stdin.flush()
+        except BrokenPipeError:
+            tail = stderr_tail(drain=True)
+            suffix = f": {tail}" if tail else ""
+            raise RuntimeError(f"MCP server exited with code {proc.poll()}{suffix}")
 
     stop_flag = False
 
@@ -365,7 +380,8 @@ def main():
         server_sock, port = bind_loopback()
         init_id = next_id
         next_id += 1
-        caps = {"elicitation": {}} if allow_elicitation else {}
+        ui_ext = {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}
+        caps = {"elicitation": {}, "extensions": ui_ext} if allow_elicitation else {"extensions": ui_ext}
         send_rpc({
             "jsonrpc": "2.0",
             "id": init_id,
@@ -393,6 +409,16 @@ def main():
                 },
             })
             ready_payload["result"] = recv_id(call_id, req_timeout)
+        elif spec.get("op") == "read_resource" and spec.get("uri"):
+            rid = next_id
+            next_id += 1
+            send_rpc({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "method": "resources/read",
+                "params": {"uri": spec.get("uri") or ""},
+            })
+            ready_payload["result"] = recv_id(rid, req_timeout)
 
         ready_pipe.write(json.dumps(ready_payload, separators=(",", ":")) + "\\n")
         ready_pipe.flush()
@@ -518,6 +544,26 @@ def main():
                                 },
                             })
                             res = recv_id(cid, t_out, conn=conn, allow_elicitation=allow_elicitation)
+                            last_activity = time.monotonic()
+                            send_conn(conn, {"ok": True, "result": res})
+                        except ValueError as exc:
+                            is_dead = proc.poll() is not None
+                            send_conn(conn, {"ok": False, "error": str(exc), "dead": is_dead})
+                            if is_dead:
+                                stop_flag = True
+                                break
+                    elif rop == "read_resource":
+                        try:
+                            t_out = float(req.get("reqTimeoutSeconds") or req_timeout)
+                            rid = next_id
+                            next_id += 1
+                            send_rpc({
+                                "jsonrpc": "2.0",
+                                "id": rid,
+                                "method": "resources/read",
+                                "params": {"uri": req.get("uri") or ""},
+                            })
+                            res = recv_id(rid, t_out)
                             last_activity = time.monotonic()
                             send_conn(conn, {"ok": True, "result": res})
                         except ValueError as exc:
@@ -720,8 +766,13 @@ def main():
 
     def send(payload):
         line = json.dumps(payload, separators=(",", ":")) + "\n"
-        proc.stdin.write(line)
-        proc.stdin.flush()
+        try:
+            proc.stdin.write(line)
+            proc.stdin.flush()
+        except BrokenPipeError:
+            tail = stderr_tail(drain=True)
+            suffix = f": {tail}" if tail else ""
+            raise RuntimeError(f"MCP server exited with code {proc.poll()}{suffix}")
 
     def recv_id(expected_id, timeout_s):
         deadline = time.monotonic() + timeout_s
@@ -767,8 +818,8 @@ def main():
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}},
                 "clientInfo": {"name": "Meshstead", "version": "1.0"},
             },
         })
@@ -805,6 +856,15 @@ def main():
                     "name": spec.get("tool") or "",
                     "arguments": spec.get("arguments") or {},
                 },
+            })
+            res = recv_id(2, req_timeout)
+            emit({"ok": True, "result": res})
+        elif op == "read_resource":
+            send({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": {"uri": spec.get("uri") or ""},
             })
             res = recv_id(2, req_timeout)
             emit({"ok": True, "result": res})
@@ -1096,6 +1156,173 @@ if __name__ == "__main__":
         }
     }
 
+    public async Task<McpResourceResult?> ReadResourceAsync(
+        OrgId org,
+        RoomId? room,
+        McpServer server,
+        IReadOnlyDictionary<string, string> env,
+        string resourceUri,
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (!McpRules.TryNormalizeUiResourceUri(resourceUri, out var normalizedUri))
+            return null;
+        if (string.IsNullOrWhiteSpace(server.Command))
+            throw new McpClientException("MCP stdio server has no command configured.");
+
+        var effectivePlain = plainEnv ?? server.PlainEnv;
+        var args = server.Args ?? [];
+        var fpNoElicit = ComputeConfigFingerprint(server.Command, args, effectivePlain, env, allowElicitation: false);
+        var fpWithElicit = ComputeConfigFingerprint(server.Command, args, effectivePlain, env, allowElicitation: true);
+
+        var sessionKey = new SessionKey(org.Value, room?.Value, server.Slug);
+        var breakerKey = BreakerKey(sessionKey);
+        var wsKey = WorkspaceKey.ForMcp(org.Value, server.Slug);
+
+        SessionSlot slot;
+        while (true)
+        {
+            slot = _sessions.GetOrAdd(sessionKey, static _ => new SessionSlot());
+            await slot.Gate.WaitAsync(ct);
+            if (!slot.Removed)
+                break;
+            slot.Gate.Release();
+        }
+        var enteredBreaker = false;
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+            if (slot.Live is { } existing
+                && !string.Equals(existing.ConfigFingerprint, fpNoElicit, StringComparison.Ordinal)
+                && !string.Equals(existing.ConfigFingerprint, fpWithElicit, StringComparison.Ordinal))
+            {
+                _log.LogInformation("MCP stdio server {Slug} in org {OrgId} config changed; recycling session.", server.Slug, org.Value);
+                slot.Live = null;
+                await ShutdownSessionAsync(existing, new McpSecretScrubber(env, existing.AuthToken), ct);
+            }
+
+            if (slot.Live is { } live)
+            {
+                var liveScrubber = new McpSecretScrubber(env, live.AuthToken);
+                using var window = await OpenWindowAsync(wsKey, org, room, ct);
+                var (outcome, result, deadError) = await TryReadResourceOverLiveSessionAsync(
+                    live, normalizedUri, liveScrubber, ct);
+
+                switch (outcome)
+                {
+                    case LiveCallOutcome.Success:
+                        live.LastUsedAt = _time.GetUtcNow();
+                        _breaker.RecordSuccess(breakerKey, org, server.Slug);
+                        return result;
+
+                    case LiveCallOutcome.ServerErrorAlive:
+                        live.LastUsedAt = _time.GetUtcNow();
+                        _breaker.RecordSuccess(breakerKey, org, server.Slug);
+                        throw new McpClientException(deadError!);
+
+                    case LiveCallOutcome.ServerDiedDuringCall:
+                        slot.Live = null;
+                        await ShutdownSessionAsync(live, liveScrubber, CancellationToken.None);
+                        _breaker.RecordFailure(breakerKey, org, server.Slug, deadError!);
+                        throw new McpClientException(deadError!);
+
+                    case LiveCallOutcome.TransportLostBeforeCall:
+                        slot.Live = null;
+                        await ShutdownSessionAsync(live, liveScrubber, CancellationToken.None);
+                        _breaker.RecordFailure(breakerKey, org, server.Slug, deadError ?? "MCP stdio session disconnected unexpectedly.");
+                        break;
+                }
+            }
+
+            if (!_breaker.TryEnter(breakerKey, org, server.Slug, out var breakerError))
+                throw new McpClientException(breakerError!);
+            enteredBreaker = true;
+
+            var authToken = GenerateAuthToken();
+            var scrubber = new McpSecretScrubber(env, authToken);
+
+            var idleSeconds = _options.IdleTimeout > TimeSpan.Zero
+                ? Math.Max(10, (int)Math.Ceiling(_options.IdleTimeout.TotalSeconds) + 30)
+                : 630;
+            var callTimeoutSeconds = Math.Clamp((int)Math.Ceiling(_options.CallTimeout.TotalSeconds), 10, SandboxLimits.MaxTimeoutSeconds);
+            var commandSeconds = Math.Max(5, callTimeoutSeconds - 5);
+            var reqTimeoutSeconds = Math.Max(5, commandSeconds - 10);
+            var initTimeoutSeconds = Math.Max(5, commandSeconds - 10);
+            var shutdownGraceSeconds = Math.Clamp(_options.ShutdownGrace.TotalSeconds, 0.2, 10.0);
+
+            var payload = JsonSerializer.Serialize(new
+            {
+                op = "read_resource",
+                bridge = true,
+                allowElicitation = false,
+                command = server.Command,
+                args,
+                env = effectivePlain is { Count: > 0 } ? effectivePlain : null,
+                uri = normalizedUri,
+                authToken,
+                idleTimeoutSeconds = idleSeconds,
+                initTimeoutSeconds,
+                reqTimeoutSeconds,
+                shutdownGraceSeconds,
+            });
+
+            JsonDocument doc;
+            try
+            {
+                doc = await ExecuteDriverAsync(
+                    org, room, server.Slug, payload, env, scrubber,
+                    callTimeoutSeconds, commandSeconds, ct, wsKey);
+            }
+            catch (McpClientException ex)
+            {
+                _breaker.RecordFailure(breakerKey, org, server.Slug, ex.Message);
+                enteredBreaker = false;
+                throw;
+            }
+            catch (Exception)
+            {
+                if (enteredBreaker) _breaker.ReleaseProbe(breakerKey);
+                enteredBreaker = false;
+                throw;
+            }
+
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.TryGetProperty("mode", out var modeProp)
+                    && modeProp.ValueKind == JsonValueKind.String
+                    && string.Equals(modeProp.GetString(), "bridge", StringComparison.Ordinal)
+                    && root.TryGetProperty("port", out var portProp)
+                    && portProp.TryGetInt32(out var port)
+                    && port is >= 1 and <= 65535)
+                {
+                    var pid = root.TryGetProperty("pid", out var pidProp) && pidProp.TryGetInt32(out var p) ? p : 0;
+                    slot.Live = new LiveSession(wsKey, port, authToken, pid, fpNoElicit, _time.GetUtcNow());
+                }
+
+                if (!root.TryGetProperty("result", out var resEl) || resEl.ValueKind != JsonValueKind.Object)
+                {
+                    const string invalidMsg = "The MCP server returned an invalid resources/read response.";
+                    _breaker.RecordFailure(breakerKey, org, server.Slug, invalidMsg);
+                    enteredBreaker = false;
+                    throw new McpClientException(invalidMsg);
+                }
+
+                _breaker.RecordSuccess(breakerKey, org, server.Slug);
+                enteredBreaker = false;
+                return McpJsonRpc.TryParseResourceResult(resEl, normalizedUri);
+            }
+        }
+        finally
+        {
+            if (enteredBreaker)
+                _breaker.ReleaseProbe(breakerKey);
+            slot.Gate.Release();
+        }
+    }
+
     public async Task EvictAsync(OrgId org, string slug, CancellationToken ct = default)
     {
         var slugPrefix = slug + "@";
@@ -1325,6 +1552,108 @@ if __name__ == "__main__":
                 if (!root.TryGetProperty("result", out var resEl) || resEl.ValueKind != JsonValueKind.Object)
                     return (LiveCallOutcome.ServerErrorAlive, null, "The MCP server returned an invalid tools/call response.");
                 return (LiveCallOutcome.Success, ParseCallResult(resEl), null);
+            }
+
+            var err = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
+                ? McpTextSanitizer.Sanitize(scrubber.Scrub(errProp.GetString()))
+                : "The MCP stdio server failed.";
+            var isDead = root.TryGetProperty("dead", out var deadProp) && deadProp.ValueKind == JsonValueKind.True;
+            return (isDead ? LiveCallOutcome.ServerDiedDuringCall : LiveCallOutcome.ServerErrorAlive,
+                null, string.IsNullOrWhiteSpace(err) ? "The MCP stdio server failed." : err);
+        }
+    }
+
+    private async Task<(LiveCallOutcome Outcome, McpResourceResult? Result, string? Error)> TryReadResourceOverLiveSessionAsync(
+        LiveSession session,
+        string resourceUri,
+        McpSecretScrubber scrubber,
+        CancellationToken ct)
+    {
+        var reqTimeoutSeconds = Math.Clamp((int)Math.Ceiling(_options.CallTimeout.TotalSeconds) - 10, 5, SandboxLimits.MaxTimeoutSeconds);
+        var reqJson = JsonSerializer.Serialize(new
+        {
+            op = "read_resource",
+            uri = resourceUri,
+            reqTimeoutSeconds,
+        });
+
+        var hadExistingStream = session.HasOpenStream;
+        if (!hadExistingStream)
+        {
+            var connected = await EnsureSessionStreamAsync(session, scrubber, ct);
+            if (!connected.Ok)
+                return (LiveCallOutcome.TransportLostBeforeCall, null, connected.Error);
+        }
+
+        string? responseLine;
+        try
+        {
+            responseLine = await SendAndReceiveInteractiveAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), elicitationHandler: null, ct);
+            if (responseLine is null && hadExistingStream)
+                throw new IOException("Cached MCP stdio stream reached EOF.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await session.CloseTransportAsync();
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return (LiveCallOutcome.ServerDiedDuringCall, null, "Timed out waiting for the MCP stdio server.");
+        }
+        catch (Exception ex) when (hadExistingStream && ex is IOException or SocketException or WebSocketException or ObjectDisposedException)
+        {
+            await session.CloseTransportAsync();
+            var reconnected = await EnsureSessionStreamAsync(session, scrubber, ct);
+            if (!reconnected.Ok)
+                return (LiveCallOutcome.TransportLostBeforeCall, null, reconnected.Error);
+
+            try
+            {
+                responseLine = await SendAndReceiveInteractiveAsync(session, reqJson, TimeSpan.FromSeconds(reqTimeoutSeconds + 5), elicitationHandler: null, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await session.CloseTransportAsync();
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return (LiveCallOutcome.ServerDiedDuringCall, null, "Timed out waiting for the MCP stdio server.");
+            }
+            catch (Exception ex2)
+            {
+                return (LiveCallOutcome.ServerDiedDuringCall, null, scrubber.Scrub($"MCP stdio session failed: {ex2.Message}"));
+            }
+        }
+        catch (Exception ex)
+        {
+            var reason = scrubber.Scrub(ex.Message);
+            return (LiveCallOutcome.ServerDiedDuringCall,
+                null, string.IsNullOrWhiteSpace(reason) ? "MCP stdio session closed unexpectedly." : reason);
+        }
+
+        if (responseLine is null)
+            return (LiveCallOutcome.ServerDiedDuringCall, null, "MCP stdio session closed unexpectedly.");
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(responseLine);
+        }
+        catch (JsonException)
+        {
+            return (LiveCallOutcome.ServerDiedDuringCall, null, "The MCP sandbox bridge returned malformed JSON.");
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.TryGetProperty("ok", out var okProp) && okProp.ValueKind == JsonValueKind.True)
+            {
+                if (!root.TryGetProperty("result", out var resEl) || resEl.ValueKind != JsonValueKind.Object)
+                    return (LiveCallOutcome.ServerErrorAlive, null, "The MCP server returned an invalid resources/read response.");
+                return (LiveCallOutcome.Success, McpJsonRpc.TryParseResourceResult(resEl, resourceUri), null);
             }
 
             var err = root.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String
@@ -1619,8 +1948,13 @@ if __name__ == "__main__":
     {
         var isError = resEl.TryGetProperty("isError", out var errProp)
             && errProp.ValueKind == JsonValueKind.True;
-        var (text, images) = McpJsonRpc.ExtractContent(resEl);
-        return new McpCallResult(isError, text, images.Count > 0 ? images : null);
+        var payload = McpJsonRpc.ExtractCallPayload(resEl);
+        return new McpCallResult(
+            isError,
+            payload.Text,
+            payload.Images.Count > 0 ? payload.Images : null,
+            payload.StructuredContentJson,
+            payload.CardJsons.Count > 0 ? payload.CardJsons : null);
     }
 
     private static string GenerateAuthToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

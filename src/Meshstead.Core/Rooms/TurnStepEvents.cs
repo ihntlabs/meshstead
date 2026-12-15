@@ -247,6 +247,18 @@ public static class TurnPartKinds
 
     /// <summary>The version of <see cref="KnowledgeCitation"/>'s data.</summary>
     public const int KnowledgeCitationVersion = 1;
+
+    /// <summary>A structured declarative UI card; its data is <see cref="Meshstead.UiCards.UiCardPartData"/>.</summary>
+    public const string UiCard = "ui-card";
+
+    /// <summary>The version of <see cref="UiCard"/>'s data.</summary>
+    public const int UiCardVersion = 1;
+
+    /// <summary>An interactive sandboxed MCP App (SEP-1865); its data is <see cref="Meshstead.Mcp.McpAppPartData"/>.</summary>
+    public const string McpApp = "mcp-app";
+
+    /// <summary>The version of <see cref="McpApp"/>'s data.</summary>
+    public const int McpAppVersion = 1;
 }
 
 /// <summary>Extends an active tool call's turn lease while it is paused on interactive MCP elicitation.</summary>

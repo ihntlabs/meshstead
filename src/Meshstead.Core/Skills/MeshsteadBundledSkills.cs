@@ -71,6 +71,10 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         - Use `scratchpad` for multi-step work to maintain working notes and a structured task checklist.
         - The checklist renders live in the chat UI and persists across thread compaction so long tasks do not lose track of completed and remaining items.
 
+        ## Structured UI Cards (`render_card`)
+        - Use `render_card` when a structured inline visual summary is clearer than prose (KPIs/metrics, key-value details, compact tables, status lists, callouts, markdown notes, or safe follow-up buttons: `send_prompt`, `open_url`, `copy`).
+        - Cards are validated against a strict 16 KiB schema, scrubbed of held secrets before persistence, and degrade cleanly to readable summaries on external channels.
+
         ## Knowledge Collections, Kanban Boards & Jobs
         - **Knowledge collections**: Shared, room, or personal document collections managed under **Knowledge, Memory & Skills → Knowledge** and queried with `knowledge_search`, `knowledge_list`, and `knowledge_read`.
         - **Kanban Boards**: Track multi-step work with `board_list`, `card_create`, `card_update`, `card_move`, `card_assign`, `card_comment`, and `card_dispatch` (admins manage boards via `admin_manage_boards`).
@@ -145,6 +149,7 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         - Supports **HTTP** MCP servers (`auth_kind`: `none`, `bearer`, `header`, or `oauth`) and sandboxed **stdio** servers (`npx`, `uvx`, etc., with `plain_env` and encrypted `secret_env_keys`).
         - Admins can search and wire servers in chat via `mcp_search_registry`, `mcp_register_server`, `mcp_enable_tools`, `admin_manage_mcp`, and `admin_request_config(target: "mcp_server")`, or in **Settings → Integrations & Credentials → Plugins & MCP**.
         - Agents discover deferred specialty and MCP tools on demand with `tool_search` (active core, workspace, mail/calendar, and online `device_*` tools are already declared in your tool list).
+        - **MCP Apps (`ui://`, SEP-1865) & Cards**: Tools advertising `_meta.ui.resourceUri` (`ui://...`) fetch their HTML bundle via `resources/read` and render inline in a sandboxed iframe with strict CSP and host-confirmed `tools/call` for write, destructive, or untrusted servers (`_meta.ui.visibility: ["app"]` keeps app-only helpers hidden from the LLM). MCP tools can also return declarative `application/vnd.meshstead.card+json` resources rendered as inline UI cards.
 
         ## Home Assistant
         - Enable the bundled `home_assistant` plugin under **Settings → Integrations & Credentials → Plugins & MCP** (or via `admin_manage_capabilities`).

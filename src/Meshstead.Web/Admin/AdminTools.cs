@@ -72,7 +72,7 @@ public static class AdminToolsEndpoint
 
         foreach (var server in data.McpServers.Where(s => s.Enabled))
         {
-            foreach (var spec in server.EnabledTools())
+            foreach (var spec in server.EnabledModelTools())
             {
                 var def = McpRules.ToToolDefinition(server, spec);
                 list.Add(new ToolListing(def.Name, def.Description, def.Effect, null, def.Group, false));

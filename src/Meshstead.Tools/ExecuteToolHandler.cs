@@ -48,8 +48,9 @@ public static class ExecuteToolHandler
         return await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
     }
 
-    private static async Task<object?> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
-        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
+    internal static async Task<object?> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
+        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct,
+        Func<OrgId, string, CancellationToken, Task<(Meshstead.Mcp.McpServer Server, Meshstead.Mcp.McpToolSpec Spec)?>>? mcpToolLookup = null)
     {
         // Read with care: everything that can fail is inside the try, so that even a malformed message is answered.
         var room = Visibility.Of(Scope.Room(new RoomId(cmd.Context?.Room ?? Guid.Empty)));
@@ -92,8 +93,12 @@ public static class ExecuteToolHandler
                 }
             }
             else if (name.StartsWith("mcp_", StringComparison.Ordinal)
-                && await services.GetRequiredService<McpServerStore>().FindToolAsync(ctx.Org, name, ct) is { } foundMcp)
+                && await (mcpToolLookup is not null
+                    ? mcpToolLookup(ctx.Org, name, ct)
+                    : services.GetRequiredService<McpServerStore>().FindToolAsync(ctx.Org, name, ct)) is { } foundMcp)
             {
+                if (!foundMcp.Spec.ModelVisible)
+                    return Reply(cmd, ToolOutcome.Refused, $"Tool '{name}' is restricted to interactive app requests and cannot be called directly by the model.", room);
                 tool = new McpDynamicTool(foundMcp.Server, foundMcp.Spec);
             }
             else if (DeviceMcpNaming.IsDeviceMcpToolName(name))

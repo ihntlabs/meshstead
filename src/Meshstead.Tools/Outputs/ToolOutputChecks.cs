@@ -4,9 +4,12 @@ using System.Text.Json;
 using Meshstead.Artifacts;
 using Meshstead.ImageGen;
 using Meshstead.Knowledge;
+using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Skills;
+using Meshstead.UiCards;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -47,6 +50,12 @@ public static class ToolOutputChecks
 
     /// <summary>Hard upper bound for a single LLM-only prompt image (10 MiB).</summary>
     public const long MaxPromptImageBytes = 10_485_760;
+
+    /// <summary>Maximum number of structured UI cards accepted from a single tool call.</summary>
+    public const int MaxUiCardsPerCall = 4;
+
+    /// <summary>Maximum number of MCP App parts accepted from a single tool call.</summary>
+    public const int MaxMcpAppsPerCall = 4;
 
     private const int HeadBytes = 512;
 
@@ -91,8 +100,28 @@ public static class ToolOutputChecks
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var seenPromptImages = new HashSet<string>(StringComparer.Ordinal);
         var seenStepImages = new HashSet<string>(StringComparer.Ordinal);
+        var seenMcpAppArtifacts = new HashSet<string>(StringComparer.Ordinal);
         var seenCitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var citationCount = 0;
+        var uiCardCount = 0;
+        var mcpAppCount = 0;
+        var fileCount = 0;
+        HeldSecrets? heldSecrets = null;
+        var secretsLoaded = false;
+        var secretsFailed = false;
+
+        async Task<(Func<string, string>? Scrubber, bool Failed)> GetScrubberAsync()
+        {
+            if (!secretsLoaded)
+            {
+                secretsLoaded = true;
+                (heldSecrets, secretsFailed) = await LoadHeldSecretsAsync(services, logger);
+            }
+            if (secretsFailed) return (null, true);
+            var held = heldSecrets;
+            return (text => AnswerText.Clean(text, held, out _, out _), false);
+        }
+
         // Ids that already name a file: never shown again, and never deleted (they are another part's bytes).
         var claimed = await ClaimedAsync(outputs, services, logger, claimedLookup, ct);
 
@@ -115,6 +144,184 @@ public static class ToolOutputChecks
                     parts.Add(kc);
                     citationCount++;
                 }
+                continue;
+            }
+            if (output is UiCardOutput uiCard
+                && (tool.Name == RenderCardTool.Name || tool.Name.StartsWith("mcp_", StringComparison.Ordinal)))
+            {
+                if (uiCardCount >= MaxUiCardsPerCall)
+                {
+                    notes.Add($"A UI card was not shown: this result already shows {MaxUiCardsPerCall} cards, the most one result may show.");
+                    continue;
+                }
+
+                var (scrubber, failed) = await GetScrubberAsync();
+                if (failed || scrubber is null)
+                {
+                    notes.Add("A UI card could not be checked for secrets and was not shown.");
+                    continue;
+                }
+
+                if (!UiCardPartData.TryParse(uiCard.Json, out var cardData, out var cardError, forceUntrusted: uiCard.Untrusted ? true : null))
+                {
+                    notes.Add($"A UI card was not shown: {cardError}");
+                    continue;
+                }
+
+                UiCardPartData scrubbedCard;
+                try
+                {
+                    scrubbedCard = cardData.Scrub(scrubber);
+                }
+                catch (Exception e)
+                {
+                    logger.LogError("UI card from tool {Tool} could not be scrubbed ({Error}); it is not shown", tool.Name, e.GetType().Name);
+                    notes.Add("A UI card could not be checked for secrets and was not shown.");
+                    continue;
+                }
+
+                var cardJson = scrubbedCard.ToJson();
+                if (Encoding.UTF8.GetByteCount(cardJson) > UiCardPartData.MaxJsonBytes)
+                {
+                    notes.Add($"A UI card was not shown: serialized card exceeds the {UiCardPartData.MaxJsonBytes} byte limit.");
+                    continue;
+                }
+
+                parts.Add(new PartOutput(
+                    "uc-" + Guid.NewGuid().ToString("N")[..12],
+                    TurnPartKinds.UiCard,
+                    TurnPartKinds.UiCardVersion,
+                    scrubbedCard.Summary(),
+                    cardJson));
+                uiCardCount++;
+                continue;
+            }
+            if (output is McpAppOutput mcpApp && tool.Name.StartsWith("mcp_", StringComparison.Ordinal))
+            {
+                var hasArtifact = !string.IsNullOrEmpty(mcpApp.ArtifactId);
+                var validAppArtifactId = hasArtifact && ArtifactIds.IsValid(mcpApp.ArtifactId);
+                var appTitle = ArtifactTitles.Clean(mcpApp.Title, mcpApp.RemoteToolName);
+                if (validAppArtifactId && !seenMcpAppArtifacts.Add(mcpApp.ArtifactId!))
+                {
+                    continue;
+                }
+
+                async Task CleanupRejectedAppBlobAsync()
+                {
+                    if (validAppArtifactId
+                        && claimed is not null
+                        && !claimed.Contains(mcpApp.ArtifactId!)
+                        && !seen.Contains(mcpApp.ArtifactId!)
+                        && !seenPromptImages.Contains(mcpApp.ArtifactId!))
+                    {
+                        await DeleteQuietlyAsync(files, cmd.ThreadId, mcpApp.ArtifactId!, logger);
+                    }
+                }
+
+                if (mcpAppCount >= MaxMcpAppsPerCall)
+                {
+                    notes.Add($"The MCP app '{appTitle}' was not shown: this result already shows {MaxMcpAppsPerCall} apps, the most one result may show.");
+                    await CleanupRejectedAppBlobAsync();
+                    continue;
+                }
+
+                if (hasArtifact)
+                {
+                    if (!validAppArtifactId)
+                    {
+                        notes.Add($"The MCP app '{appTitle}' was not shown: its resource artifact id is invalid.");
+                        continue;
+                    }
+                    if (claimed is null)
+                    {
+                        if (!notes.Contains(Unchecked)) notes.Add(Unchecked);
+                        continue;
+                    }
+                    if (claimed.Contains(mcpApp.ArtifactId!))
+                    {
+                        notes.Add($"The MCP app '{appTitle}' was not shown: {AlreadyUsed}.");
+                        continue;
+                    }
+
+                    var (resourceOk, resourceReason) = await VerifyMcpAppResourceAsync(
+                        files, cmd.ThreadId, mcpApp.ArtifactId!, McpRules.MaxAppResourceBytes, logger, ct);
+                    if (!resourceOk)
+                    {
+                        notes.Add($"The MCP app '{appTitle}' was not shown: {resourceReason}.");
+                        await CleanupRejectedAppBlobAsync();
+                        continue;
+                    }
+                }
+
+                var (scrubber, failed) = await GetScrubberAsync();
+                if (failed || scrubber is null)
+                {
+                    notes.Add($"The MCP app '{appTitle}' could not be checked for secrets and was not shown.");
+                    await CleanupRejectedAppBlobAsync();
+                    continue;
+                }
+
+                var csp = McpAppPartData.TryParseCspJson(mcpApp.CspJson);
+                var appData = McpAppPartData.CreateValidated(
+                    mcpApp.ServerId,
+                    mcpApp.ServerSlug,
+                    mcpApp.ServerName,
+                    mcpApp.RemoteToolName,
+                    mcpApp.ResourceUri,
+                    mcpApp.Title,
+                    mcpApp.ArtifactId,
+                    mcpApp.MimeType,
+                    csp,
+                    mcpApp.ClipboardWrite,
+                    mcpApp.PrefersBorder,
+                    mcpApp.ToolInputJson,
+                    mcpApp.ToolResultText,
+                    mcpApp.StructuredContentJson,
+                    mcpApp.IsError,
+                    mcpApp.Untrusted,
+                    mcpApp.Source);
+
+                if (appData is null)
+                {
+                    notes.Add($"The MCP app '{appTitle}' was not shown: its metadata is invalid.");
+                    await CleanupRejectedAppBlobAsync();
+                    continue;
+                }
+
+                McpAppPartData scrubbedApp;
+                try
+                {
+                    scrubbedApp = appData.Scrub(scrubber);
+                }
+                catch (Exception e)
+                {
+                    logger.LogError("MCP app from tool {Tool} could not be scrubbed ({Error}); it is not shown", tool.Name, e.GetType().Name);
+                    notes.Add($"The MCP app '{appTitle}' could not be checked for secrets and was not shown.");
+                    await CleanupRejectedAppBlobAsync();
+                    continue;
+                }
+
+                parts.Add(new PartOutput(
+                    "ma-" + Guid.NewGuid().ToString("N")[..16],
+                    TurnPartKinds.McpApp,
+                    TurnPartKinds.McpAppVersion,
+                    scrubbedApp.Summary(),
+                    scrubbedApp.ToJson()));
+                mcpAppCount++;
+                continue;
+            }
+            if (output is McpAppOutput rejectedApp)
+            {
+                if (!string.IsNullOrEmpty(rejectedApp.ArtifactId)
+                    && ArtifactIds.IsValid(rejectedApp.ArtifactId)
+                    && claimed is not null
+                    && !claimed.Contains(rejectedApp.ArtifactId)
+                    && !seen.Contains(rejectedApp.ArtifactId)
+                    && !seenPromptImages.Contains(rejectedApp.ArtifactId))
+                {
+                    await DeleteQuietlyAsync(files, cmd.ThreadId, rejectedApp.ArtifactId, logger);
+                }
+                notes.Add(UnknownKind);
                 continue;
             }
             if (output is PromptImageOutput promptImage)
@@ -194,7 +401,7 @@ public static class ToolOutputChecks
                 notes.Add($"The file '{title}' was not shown: {AlreadyUsed}.");
                 continue;
             }
-            else if (parts.Count >= settings.MaxFilesPerTurn)
+            else if (fileCount >= settings.MaxFilesPerTurn)
             {
                 reason = $"this result already shows {settings.MaxFilesPerTurn} files, the most one result may show";
             }
@@ -208,6 +415,7 @@ public static class ToolOutputChecks
             if (data is not null)
             {
                 parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson()));
+                fileCount++;
                 if (ChatAttachmentPolicy.IsImage(data.MediaType) && seenStepImages.Add(data.ArtifactId))
                 {
                     images.Add(new StepImageRef(data.ArtifactId, data.Title, data.MediaType));
@@ -290,6 +498,7 @@ public static class ToolOutputChecks
 
         var ids = outputs.OfType<FileOutput>().Select(o => o.ArtifactId)
             .Concat(outputs.OfType<PromptImageOutput>().Select(o => o.ArtifactId))
+            .Concat(outputs.OfType<McpAppOutput>().Where(o => !string.IsNullOrEmpty(o.ArtifactId)).Select(o => o.ArtifactId!))
             .Where(id => ArtifactIds.IsValid(id) && !claimed.Contains(id))
             .Distinct(StringComparer.Ordinal);
         foreach (var id in ids)
@@ -449,6 +658,7 @@ public static class ToolOutputChecks
     {
         var ids = outputs.OfType<FileOutput>().Select(o => o.ArtifactId)
             .Concat(outputs.OfType<PromptImageOutput>().Select(o => o.ArtifactId))
+            .Concat(outputs.OfType<McpAppOutput>().Where(o => !string.IsNullOrEmpty(o.ArtifactId)).Select(o => o.ArtifactId!))
             .Where(ArtifactIds.IsValid)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
@@ -471,6 +681,61 @@ public static class ToolOutputChecks
         {
             logger.LogError("Whether a tool's files already exist could not be checked ({Error}); none is shown or deleted", e.GetType().Name);
             return null;
+        }
+    }
+
+    private static async Task<(HeldSecrets? Held, bool Failed)> LoadHeldSecretsAsync(IServiceProvider services, ILogger logger)
+    {
+        try
+        {
+            var listed = new List<string>();
+            foreach (var source in services.GetServices<IKnownSecrets>())
+                listed.AddRange(source.ForContent(await source.ListAsync(CancellationToken.None)));
+            return (HeldSecrets.Of(listed), false);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning("Held secrets could not be listed while checking tool outputs ({Error}); structured outputs are not shown", e.GetType().Name);
+            return (null, true);
+        }
+    }
+
+    private static async Task<(bool Valid, string? Reason)> VerifyMcpAppResourceAsync(
+        IArtifactFileStore files,
+        Guid threadId,
+        string id,
+        long maxBytes,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = await files.OpenReadAsync(threadId, id, ct);
+            if (stream is null)
+                return (false, "its resource bytes were not found");
+
+            var buffer = new byte[Math.Min(81_920, (int)Math.Max(1, Math.Min(maxBytes, int.MaxValue)))];
+            long size = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                size += read;
+                if (size > maxBytes)
+                    return (false, $"its resource is larger than {FileSizes.Text(maxBytes)}, the most one MCP app may be");
+            }
+
+            return size == 0
+                ? (false, "its resource bytes are empty")
+                : (true, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning("MCP app resource {ArtifactId} could not be read ({Error})", id, e.GetType().Name);
+            return (false, "its resource bytes could not be read");
         }
     }
 

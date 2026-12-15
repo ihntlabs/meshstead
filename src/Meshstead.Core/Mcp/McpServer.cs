@@ -1,5 +1,8 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using Marten.Schema;
@@ -54,7 +57,10 @@ public sealed record McpToolSpec(
     string ParametersSchema,
     ToolEffect Effect,
     bool ReadOnlyHint,
-    bool DestructiveHint);
+    bool DestructiveHint,
+    string? UiResourceUri = null,
+    bool ModelVisible = true,
+    bool AppVisible = true);
 
 /// <summary>
 /// An org-level MCP server (Streamable HTTP or sandboxed stdio command) and its cached discovered tools.
@@ -97,6 +103,10 @@ public sealed class McpServer
         Enabled
             ? (Tools ?? []).Where(t => IsToolEnabled(t.RemoteName))
             : [];
+
+    /// <summary>Enabled tools that may be advertised to and invoked directly by the LLM (excludes app-only helper tools).</summary>
+    public IEnumerable<McpToolSpec> EnabledModelTools() =>
+        EnabledTools().Where(t => t.ModelVisible);
 }
 
 /// <summary>Validation and tool-name normalization helpers for MCP servers.</summary>
@@ -116,6 +126,9 @@ public static partial class McpRules
     public const int MaxToolDescriptionLength = 1_024;
     public const int MaxSecretBytes = 8_192;
     public const int MaxResponseBytes = 8_388_608;
+    public const int MaxAppResourceBytes = 524_288;
+    public const int MaxUiResourceUriLength = 512;
+    public const int MaxCspOriginLength = 256;
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]{1,19}\z")]
     private static partial Regex ValidSlugRegex();
@@ -534,4 +547,252 @@ public static partial class McpRules
             EffectiveToolEffect(server, spec),
             TimeSpan.FromSeconds(60),
             GroupName(server.Name));
+
+    /// <summary>
+    /// Validates and normalizes an MCP App UI resource URI (<c>ui://...</c>, SEP-1865).
+    /// Must start with <c>ui://</c> (normalized lowercase), be at most <see cref="MaxUiResourceUriLength"/> characters,
+    /// carry a non-empty host without embedded userinfo, and contain no whitespace, control, format/bidi, or HTML-delimiter characters.
+    /// </summary>
+    public static bool TryNormalizeUiResourceUri(string? raw, [NotNullWhen(true)] out string? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length is < 6 or > MaxUiResourceUriLength) return false;
+        if (!trimmed.StartsWith("ui://", StringComparison.OrdinalIgnoreCase)) return false;
+
+        foreach (var rune in trimmed.EnumerateRunes())
+        {
+            var v = rune.Value;
+            if (v <= 0x20 || v is >= 0x7F and <= 0x9F || v is 0x2028 or 0x2029) return false;
+            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format) return false;
+            if (v is '<' or '>' or '"' or '\'' or '`' or '\\') return false;
+        }
+
+        var normalized = "ui://" + trimmed[5..];
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var parsed)
+            || !string.Equals(parsed.Scheme, "ui", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(parsed.Host)
+            || !string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            return false;
+        }
+
+        uri = normalized;
+        return true;
+    }
+
+    /// <summary>
+    /// Validates and normalizes a single CSP source origin from untrusted MCP App metadata (<c>_meta.ui.csp</c>).
+    /// Accepts only bare origins: <c>https://host[:port]</c>, <c>https://*.host[:port]</c>, <c>wss://host[:port]</c>,
+    /// and <c>wss://*.host[:port]</c> (plus <c>http://localhost[:port]</c>, <c>https://localhost[:port]</c>,
+    /// <c>ws://localhost[:port]</c>, <c>wss://localhost[:port]</c> only when <paramref name="allowLocalhost"/> is true).
+    /// Rejects paths, queries, fragments, userinfo, semicolons, quotes, whitespace, wildcards (<c>*</c>, <c>*.tld</c>),
+    /// CSP keywords (<c>'self'</c>), non-origin schemes (<c>data:</c>, <c>blob:</c>), and private/loopback/link-local IPs.
+    /// </summary>
+    public static bool TrySanitizeCspOrigin(string? raw, [NotNullWhen(true)] out string? origin, bool allowLocalhost = false)
+    {
+        origin = null;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length > MaxCspOriginLength) return false;
+
+        foreach (var rune in trimmed.EnumerateRunes())
+        {
+            var v = rune.Value;
+            if (v <= 0x20 || v >= 0x7F) return false;
+            if (v is ';' or '\'' or '"' or ',' or '\\' or '?' or '#' or '@' or '<' or '>' or '`') return false;
+        }
+
+        var schemeEnd = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd <= 0) return false;
+
+        var scheme = trimmed[..schemeEnd].ToLowerInvariant();
+        var isLocalOnlyScheme = scheme is "http" or "ws";
+        if (scheme is not ("https" or "wss") && !(allowLocalhost && isLocalOnlyScheme))
+            return false;
+
+        var authority = trimmed[(schemeEnd + 3)..];
+        if (authority.Length == 0 || authority.Contains('/')) return false;
+
+        string hostPart;
+        int? port = null;
+
+        if (authority.StartsWith('['))
+        {
+            var closeBracket = authority.IndexOf(']');
+            if (closeBracket <= 1) return false;
+            hostPart = authority[..(closeBracket + 1)].ToLowerInvariant();
+            var rest = authority[(closeBracket + 1)..];
+            if (rest.Length > 0)
+            {
+                if (!rest.StartsWith(':') || !TryParsePort(rest[1..], out var p)) return false;
+                port = p;
+            }
+        }
+        else
+        {
+            var colon = authority.LastIndexOf(':');
+            if (colon >= 0)
+            {
+                if (authority.IndexOf(':') != colon) return false;
+                if (!TryParsePort(authority[(colon + 1)..], out var p)) return false;
+                port = p;
+                hostPart = authority[..colon].ToLowerInvariant();
+            }
+            else
+            {
+                hostPart = authority.ToLowerInvariant();
+            }
+        }
+
+        if (hostPart.Length == 0) return false;
+
+        if (isLocalOnlyScheme)
+        {
+            if (!string.Equals(hostPart, "localhost", StringComparison.Ordinal))
+                return false;
+            origin = port.HasValue
+                ? $"{scheme}://localhost:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+                : $"{scheme}://localhost";
+            return true;
+        }
+
+        if (string.Equals(hostPart, "localhost", StringComparison.Ordinal))
+        {
+            if (!allowLocalhost) return false;
+            origin = port.HasValue
+                ? $"{scheme}://localhost:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+                : $"{scheme}://localhost";
+            return true;
+        }
+
+        if (hostPart.StartsWith("*.", StringComparison.Ordinal))
+        {
+            var baseHost = hostPart[2..];
+            if (baseHost.Contains('*') || !IsValidPublicDnsHostname(baseHost, requireMultiLabel: true))
+                return false;
+            origin = port.HasValue
+                ? $"{scheme}://*.{baseHost}:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+                : $"{scheme}://*.{baseHost}";
+            return true;
+        }
+
+        if (hostPart.Contains('*')) return false;
+
+        if (hostPart.StartsWith('[') && hostPart.EndsWith(']'))
+        {
+            var ipText = hostPart[1..^1];
+            if (ipText.Contains('%') || !IPAddress.TryParse(ipText, out var v6) || v6.AddressFamily != AddressFamily.InterNetworkV6)
+                return false;
+            if (!IsPublicIpAddress(v6)) return false;
+            origin = port.HasValue
+                ? $"{scheme}://[{v6}]:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+                : $"{scheme}://[{v6}]";
+            return true;
+        }
+
+        if (IPAddress.TryParse(hostPart, out var ip))
+        {
+            if (ip.AddressFamily != AddressFamily.InterNetwork || !IsPublicIpAddress(ip))
+                return false;
+            var canonicalIp = ip.ToString();
+            // Reject shorthand/non-dotted IPv4 literals (e.g., 2130706433 or 127.1).
+            if (!string.Equals(canonicalIp, hostPart, StringComparison.Ordinal))
+                return false;
+            origin = port.HasValue
+                ? $"{scheme}://{canonicalIp}:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+                : $"{scheme}://{canonicalIp}";
+            return true;
+        }
+
+        if (!IsValidPublicDnsHostname(hostPart, requireMultiLabel: true))
+            return false;
+
+        origin = port.HasValue
+            ? $"{scheme}://{hostPart}:{port.Value.ToString(CultureInfo.InvariantCulture)}"
+            : $"{scheme}://{hostPart}";
+        return true;
+    }
+
+    private static bool TryParsePort(string text, out int port)
+    {
+        port = 0;
+        if (text.Length is 0 or > 5) return false;
+        if (text.Length > 1 && text[0] == '0') return false;
+        foreach (var ch in text)
+        {
+            if (!char.IsAsciiDigit(ch)) return false;
+        }
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port)
+            && port is >= 1 and <= 65535;
+    }
+
+    private static bool IsValidPublicDnsHostname(string host, bool requireMultiLabel)
+    {
+        if (host.Length is 0 or > 253) return false;
+        if (host.EndsWith(".localhost", StringComparison.Ordinal)
+            || string.Equals(host, "localhost", StringComparison.Ordinal)
+            || host.EndsWith(".local", StringComparison.Ordinal)
+            || host.EndsWith(".internal", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var labels = host.Split('.');
+        if (requireMultiLabel && labels.Length < 2) return false;
+
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (label[0] == '-' || label[^1] == '-') return false;
+            foreach (var ch in label)
+            {
+                if (!char.IsAsciiLetterLower(ch) && !char.IsAsciiDigit(ch) && ch != '-')
+                    return false;
+            }
+        }
+
+        // Reject all-numeric TLD (blocks octal/hex IPv4 forms such as 0177.0.0.1).
+        var tld = labels[^1];
+        if (tld.All(char.IsAsciiDigit)) return false;
+
+        return true;
+    }
+
+    private static bool IsPublicIpAddress(IPAddress address) => address.AddressFamily switch
+    {
+        AddressFamily.InterNetwork => IsPublicIpv4(address.GetAddressBytes()),
+        AddressFamily.InterNetworkV6 => IsPublicIpv6(address),
+        _ => false,
+    };
+
+    private static bool IsPublicIpv4(byte[] b) => !(
+        b[0] == 0
+        || b[0] == 10
+        || b[0] == 127
+        || (b[0] == 100 && (b[1] & 0xC0) == 64)
+        || (b[0] == 169 && b[1] == 254)
+        || (b[0] == 172 && (b[1] & 0xF0) == 16)
+        || (b[0] == 192 && b[1] == 168)
+        || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+        || (b[0] == 192 && b[1] == 0 && b[2] == 2)
+        || (b[0] == 198 && b[1] == 51 && b[2] == 100)
+        || (b[0] == 203 && b[1] == 0 && b[2] == 113)
+        || (b[0] == 198 && (b[1] & 0xFE) == 18)
+        || b[0] >= 224);
+
+    private static bool IsPublicIpv6(IPAddress address)
+    {
+        if (address.ScopeId != 0) return false;
+        if (address.IsIPv4MappedToIPv6) return IsPublicIpv4(address.MapToIPv4().GetAddressBytes());
+        var b = address.GetAddressBytes();
+        if ((b[0] & 0xE0) != 0x20) return false;
+        if (b[0] == 0x20 && b[1] == 0x02) return false;
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return false;
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return false;
+        return true;
+    }
 }

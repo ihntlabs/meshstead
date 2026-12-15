@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BookOpen, ExternalLink, Globe, Monitor } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { getDocumentContent } from '@/features/knowledge/api'
 import DocumentViewerModal from '@/features/knowledge/components/DocumentViewerModal.vue'
@@ -8,8 +8,12 @@ import type { KnowledgeDocumentDetail } from '@/features/knowledge/types'
 import { artifactUrl } from '../api'
 import type { FilePartData, KnowledgeCitationPartData, PreviewPartData, PreviewTarget, TurnPart } from '../types'
 import { Button } from '@/shared/ui/button'
+import { parseUiCardPart } from './cards/parseUiCard'
+import type { UiCardPartData } from './cards/types'
 import FileTextPreview from './FileTextPreview.vue'
 import ImageViewer from './ImageViewer.vue'
+import { parseMcpAppPart } from './mcp-apps/parseMcpApp'
+import type { McpAppPartData } from './mcp-apps/types'
 
 /**
  * The files a turn shared, drawn under its answer. A well-formed version 1 file or preview part draws by its
@@ -19,7 +23,10 @@ const props = withDefaults(defineProps<{ threadId: string; parts: TurnPart[]; pr
   previewEnabled: false,
 })
 
-const emit = defineEmits<{ openPreview: [target: PreviewTarget, newTab: boolean] }>()
+const emit = defineEmits<{ openPreview: [target: PreviewTarget, newTab: boolean]; actionPrompt: [text: string, autoSend: boolean] }>()
+
+const UiCardPart = defineAsyncComponent(() => import('./cards/UiCardPart.vue'))
+const McpAppPart = defineAsyncComponent(() => import('./mcp-apps/McpAppPart.vue'))
 
 /** The file part's data: kind `file`, version 1, every field present. Null for anything else. */
 function fileData(part: TurnPart): FilePartData | null {
@@ -94,6 +101,8 @@ function fileSize(bytes: number): string {
 type Item =
   | { key: string; view: 'summary'; summary: string }
   | { key: string; view: 'preview'; data: PreviewPartData }
+  | { key: string; view: 'ui-card'; data: UiCardPartData }
+  | { key: string; view: 'mcp-app'; partId: string; data: McpAppPartData }
   | { key: string; view: FilePartData['display']; data: FilePartData }
 
 const citations = computed<KnowledgeCitationPartData[]>(() => {
@@ -114,6 +123,10 @@ const items = computed<Item[]>(() =>
   props.parts
     .filter((p) => !citationData(p))
     .map((p) => {
+      const card = parseUiCardPart(p)
+      if (card) return { key: p.part.partId, view: 'ui-card' as const, data: card }
+      const app = parseMcpAppPart(p)
+      if (app) return { key: p.part.partId, view: 'mcp-app' as const, partId: p.part.partId, data: app }
       const pv = previewData(p)
       if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
       const data = fileData(p)
@@ -234,6 +247,18 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
           <span v-else class="text-xs text-muted-foreground">Preview off</span>
         </div>
       </div>
+      <UiCardPart
+        v-else-if="item.view === 'ui-card'"
+        :data="item.data"
+        @action-prompt="(text, autoSend) => emit('actionPrompt', text, autoSend)"
+      />
+      <McpAppPart
+        v-else-if="item.view === 'mcp-app'"
+        :thread-id="threadId"
+        :part-id="item.partId"
+        :data="item.data"
+        @action-prompt="(text, autoSend) => emit('actionPrompt', text, autoSend)"
+      />
       <p v-else-if="item.view === 'summary'" class="text-sm text-muted-foreground break-words">{{ item.summary }}</p>
     </template>
 

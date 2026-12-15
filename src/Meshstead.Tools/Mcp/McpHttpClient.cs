@@ -12,7 +12,20 @@ public sealed record McpSyncResult(IReadOnlyList<McpToolSpec> Tools);
 
 public sealed record McpImageContent(string MimeType, string Base64Data);
 
-public sealed record McpCallResult(bool IsError, string Content, IReadOnlyList<McpImageContent>? Images = null);
+public sealed record McpCallResult(
+    bool IsError,
+    string Content,
+    IReadOnlyList<McpImageContent>? Images = null,
+    string? StructuredContentJson = null,
+    IReadOnlyList<string>? CardJsons = null);
+
+public sealed record McpResourceResult(
+    string Uri,
+    string MimeType,
+    string Html,
+    string? CspJson = null,
+    bool ClipboardWrite = false,
+    bool PrefersBorder = true);
 
 public sealed class McpClientException(string message, int? statusCode = null, string? wwwAuthenticate = null) : Exception(message)
 {
@@ -41,6 +54,13 @@ public interface IMcpClient
         string argumentsJson,
         CancellationToken ct,
         IMcpElicitationHandler? elicitationHandler = null);
+
+    Task<McpResourceResult?> ReadResourceAsync(
+        McpServer server,
+        string? secret,
+        IReadOnlyList<ApprovedDestination> destinations,
+        string resourceUri,
+        CancellationToken ct) => Task.FromResult<McpResourceResult?>(null);
 }
 
 public sealed class McpHttpClient(
@@ -164,8 +184,13 @@ public sealed class McpHttpClient(
             var isError = rpc.Result.TryGetProperty("isError", out var errProp)
                 && errProp.ValueKind == JsonValueKind.True;
 
-            var (contentText, images) = McpJsonRpc.ExtractContent(rpc.Result);
-            return new McpCallResult(isError, contentText, images.Count > 0 ? images : null);
+            var payload = McpJsonRpc.ExtractCallPayload(rpc.Result);
+            return new McpCallResult(
+                isError,
+                payload.Text,
+                payload.Images.Count > 0 ? payload.Images : null,
+                payload.StructuredContentJson,
+                payload.CardJsons.Count > 0 ? payload.CardJsons : null);
         }
         catch (McpTransientHttpException ex)
         {
@@ -176,6 +201,63 @@ public sealed class McpHttpClient(
         catch (McpClientException)
         {
             // Alive server returned a JSON-RPC / protocol error: server itself is reachable.
+            _health.RecordSuccess(breakerKey, org, server.Slug);
+            enteredBreaker = false;
+            throw;
+        }
+        finally
+        {
+            if (enteredBreaker)
+                _health.ReleaseProbe(breakerKey);
+        }
+    }
+
+    public async Task<McpResourceResult?> ReadResourceAsync(
+        McpServer server,
+        string? secret,
+        IReadOnlyList<ApprovedDestination> destinations,
+        string resourceUri,
+        CancellationToken ct)
+    {
+        if (!McpRules.TryNormalizeUiResourceUri(resourceUri, out var normalizedUri))
+            return null;
+
+        if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
+            throw new McpClientException(urlError!);
+
+        var paramsJson = JsonSerializer.Serialize(new { uri = normalizedUri });
+
+        var org = new OrgId(server.OrgId);
+        var breakerKey = $"http:{server.OrgId:N}:{server.Slug}";
+        if (!_health.TryEnter(breakerKey, org, server.Slug, out var breakerError))
+            throw new McpClientException(breakerError!);
+
+        var enteredBreaker = true;
+        try
+        {
+            using var http = CreateClient(destinations);
+            var (sessionId, protocolVersion) = await RunWithTransientRetryAsync(
+                innerCt => InitializeAsync(
+                    http, endpoint, server.AuthKind, server.AuthHeaderName, secret, 1,
+                    advertiseElicitation: false, innerCt),
+                ct);
+
+            var rpc = await PostJsonRpcAsync(http, endpoint, server.AuthKind, server.AuthHeaderName, secret, sessionId, protocolVersion,
+                BuildRpcJson(2, "resources/read", paramsJson), expectResult: true, expectedId: 2, elicitationHandler: null, ct);
+
+            _health.RecordSuccess(breakerKey, org, server.Slug);
+            enteredBreaker = false;
+
+            return McpJsonRpc.TryParseResourceResult(rpc.Result, normalizedUri);
+        }
+        catch (McpTransientHttpException ex)
+        {
+            _health.RecordFailure(breakerKey, org, server.Slug, McpTextSanitizer.Sanitize(ex.Message));
+            enteredBreaker = false;
+            throw new McpClientException(ex.Message);
+        }
+        catch (McpClientException)
+        {
             _health.RecordSuccess(breakerKey, org, server.Slug);
             enteredBreaker = false;
             throw;
@@ -222,7 +304,13 @@ public sealed class McpHttpClient(
         bool advertiseElicitation,
         CancellationToken ct)
     {
-        object capabilities = advertiseElicitation ? new { elicitation = new { } } : new { };
+        var extensions = new Dictionary<string, object>
+        {
+            ["io.modelcontextprotocol/ui"] = new { mimeTypes = new[] { McpAppPartData.DefaultMimeType } },
+        };
+        object capabilities = advertiseElicitation
+            ? new { elicitation = new { }, extensions }
+            : new { extensions };
         var initParams = JsonSerializer.Serialize(new
         {
             protocolVersion = ProtocolVersion,

@@ -111,7 +111,7 @@ public sealed class ToolSearchTool : ITool
         {
             if (!server.Enabled) continue;
             if (server.AuthKind == McpAuthKind.OAuth && !isOwnPrivate) continue;
-            foreach (var spec in server.EnabledTools())
+            foreach (var spec in server.EnabledModelTools())
             {
                 if (wanted.Contains(spec.ToolName))
                     candidates.Add(UnifiedToolSearchCandidate.FromMcp(server, spec));

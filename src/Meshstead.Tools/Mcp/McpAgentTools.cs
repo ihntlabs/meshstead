@@ -826,9 +826,9 @@ public sealed class McpEnableToolsTool : ITool
         List<string> resolved;
         if (requestedNames.Count == 0)
         {
-            resolved = [.. server.EnabledTools().Select(t => t.ToolName).Distinct(StringComparer.Ordinal)];
+            resolved = [.. server.EnabledModelTools().Select(t => t.ToolName).Distinct(StringComparer.Ordinal)];
             if (resolved.Count == 0)
-                return (null, $"All tools on MCP server \"{server.Name}\" ({slug}) are currently disabled. Enable at least one in Admin → Integrations first.");
+                return (null, $"All model-callable tools on MCP server \"{server.Name}\" ({slug}) are currently disabled. Enable at least one in Admin → Integrations first.");
         }
         else
         {
@@ -844,6 +844,8 @@ public sealed class McpEnableToolsTool : ITool
                     return (null, $"Tool \"{trimmed}\" is not offered by MCP server \"{server.Slug}\".");
                 if (!server.IsToolEnabled(spec.RemoteName))
                     return (null, $"MCP tool \"{spec.RemoteName}\" is currently disabled on server \"{server.Slug}\". Enable it in Admin → Integrations first.");
+                if (!spec.ModelVisible)
+                    return (null, $"MCP tool \"{spec.RemoteName}\" on server \"{server.Slug}\" is restricted to interactive app requests and cannot be assigned to an agent.");
                 if (seen.Add(spec.ToolName))
                     resolvedSet.Add(spec.ToolName);
             }
