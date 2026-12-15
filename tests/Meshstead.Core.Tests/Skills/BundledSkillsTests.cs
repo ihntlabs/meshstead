@@ -39,6 +39,11 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("Jobs");
         guide.Body.ShouldContain("Knowledge, Memory & Skills");
         guide.Body.ShouldContain("Integrations & Credentials");
+        guide.Body.ShouldContain("OAuth apps");
+        guide.Body.ShouldContain("Webhooks");
+        guide.Body.ShouldContain("LAN Bridges");
+        guide.Body.ShouldContain("device_mcp_*");
+        guide.Body.ShouldContain("--profile lan-bridge");
         guide.Body.ShouldContain("Workspace & Network");
         guide.Body.ShouldContain("Safety & Approvals");
         guide.Body.ShouldContain("Members & Rooms");
@@ -117,6 +122,14 @@ public class BundledSkillsTests
         integrations.Body.ShouldContain("network_allow_endpoints");
         integrations.Body.ShouldContain("tool_search");
         integrations.Body.ShouldNotContain("mcp_tool_search");
+
+        // GitHub PAT vs OAuth App guidance
+        integrations.Body.ShouldContain("Fine-grained PAT");
+        integrations.Body.ShouldContain("OAuth apps");
+        integrations.Body.ShouldContain("/api/oauth/connections/github/callback");
+        integrations.Body.ShouldContain("gh run");
+        integrations.Body.ShouldContain("admin_inspect_harness");
+        integrations.Body.ShouldContain("oauthApps");
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Connections;
 using Meshstead.Knowledge;
 using Meshstead.Mcp;
 using Meshstead.Memories;
@@ -39,6 +40,7 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
         const string secretSearchKey = "bsa-secret-key-should-never-leak-12345";
         const string secretProviderKey = "sk-provider-secret-should-never-leak-67890";
         const string secretExtMemKey = "ext-mem-secret-should-never-leak-abcde";
+        const string secretOAuthClientSecret = "gho-oauth-secret-should-never-leak-99999";
 
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
@@ -90,6 +92,20 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
                 Enabled = true,
                 Tools = [new McpToolSpec("ping", "mcp_demo_ping", "Ping", "{}", ToolEffect.Read, true, false)],
             });
+            session.Store(new OAuthClientsConfig
+            {
+                OrgId = orgId,
+                Apps =
+                {
+                    ["github"] = new OAuthAppEntry
+                    {
+                        Enabled = true,
+                        ClientId = "Iv1.testclientid",
+                        EncryptedClientSecret = protector.Protect(secretOAuthClientSecret),
+                        ClientSecretLast4 = "9999",
+                    },
+                },
+            });
             await session.SaveChangesAsync();
         }
 
@@ -116,8 +132,11 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
         okRes.Content.ShouldNotContain(secretSearchKey);
         okRes.Content.ShouldNotContain(secretProviderKey);
         okRes.Content.ShouldNotContain(secretExtMemKey);
+        okRes.Content.ShouldNotContain(secretOAuthClientSecret);
         okRes.Content.ShouldNotContain("protectedKey", Case.Insensitive);
         okRes.Content.ShouldNotContain("encryptedApiKey", Case.Insensitive);
+        okRes.Content.ShouldNotContain("encryptedClientSecret", Case.Insensitive);
+        okRes.Content.ShouldNotContain("clientSecret", Case.Insensitive);
 
         using var doc = JsonDocument.Parse(okRes.Content);
         var root = doc.RootElement;
@@ -129,6 +148,11 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
         root.GetProperty("capabilities").GetProperty("search").GetProperty("kind").GetString().ShouldBe(SearchSetting.Brave);
         root.GetProperty("externalMemory").GetProperty("isolatePrivateByAgent").GetBoolean().ShouldBeTrue();
         root.GetProperty("mcpServers").EnumerateArray().Any(m => m.GetProperty("slug").GetString() == "demo").ShouldBeTrue();
+        var ghOAuth = root.GetProperty("oauthApps").EnumerateArray().Single(o => o.GetProperty("id").GetString() == "github");
+        ghOAuth.GetProperty("configured").GetBoolean().ShouldBeTrue();
+        ghOAuth.GetProperty("enabled").GetBoolean().ShouldBeTrue();
+        ghOAuth.GetProperty("source").GetString().ShouldBe("org");
+        ghOAuth.GetProperty("callbackPath").GetString().ShouldBe("/api/oauth/connections/github/callback");
     }
 
     [Fact]

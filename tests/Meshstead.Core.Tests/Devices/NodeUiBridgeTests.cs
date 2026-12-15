@@ -218,7 +218,12 @@ public sealed class NodeUiBridgeTests : IDisposable
         var events = new List<UiBridgeEvent>();
         using var output = new EventCapturingWriter(events);
 
-        await using var host = new NodeUiBridgeHost(storage, input, output, clock: clock);
+        await using var host = new NodeUiBridgeHost(
+            storage,
+            input,
+            output,
+            clock: clock,
+            mcpClientFactory: cfg => new NodeMcpClient(cfg.Slug, new StubMcpTransport()));
         var runTask = host.RunAsync(CancellationToken.None);
         await output.WaitForAsync(e => e.Type == "status", TimeSpan.FromSeconds(5));
 
@@ -331,5 +336,29 @@ public sealed class NodeUiBridgeTests : IDisposable
         private DateTimeOffset _now = initial;
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class StubMcpTransport : INodeMcpTransport
+    {
+        public bool IsConnected { get; private set; }
+        public Task EnsureConnectedAsync(CancellationToken ct) { IsConnected = true; return Task.CompletedTask; }
+
+        public Task<McpJsonRpcResponse> SendRequestAsync(string requestJson, int expectedId, CancellationToken ct)
+        {
+            using var doc = JsonDocument.Parse(requestJson);
+            var id = doc.RootElement.GetProperty("id").GetInt32();
+            var method = doc.RootElement.GetProperty("method").GetString();
+            var resultJson = method switch
+            {
+                "initialize" => """{"protocolVersion":"2024-11-05"}""",
+                "tools/list" => """{"tools":[]}""",
+                _ => """{"content":[]}""",
+            };
+            return Task.FromResult(new McpJsonRpcResponse("2.0", id, JsonDocument.Parse(resultJson).RootElement));
+        }
+
+        public Task SendNotificationAsync(string notificationJson, CancellationToken ct) => Task.CompletedTask;
+        public void Reset() => IsConnected = false;
+        public ValueTask DisposeAsync() { Reset(); return ValueTask.CompletedTask; }
     }
 }

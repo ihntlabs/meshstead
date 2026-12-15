@@ -50,7 +50,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         Func<string, string, string?, CancellationToken, Task<NodePairClient.ExchangeOutcome>>? pairHandler = null,
         BridgeConnectLoop? connectLoopOverride = null,
         CuaDriverMcpClient? cuaDriverOverride = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        Func<LocalMcpServerConfig, NodeMcpClient>? mcpClientFactory = null)
     {
         _storage = storage ?? throw new ArgumentNullException(nameof(storage));
         _input = input ?? Console.In;
@@ -69,7 +70,7 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         _policyHolder = new NodePolicyHolder(initialPolicy);
         _cuaLeaseManager = new NodeCuaLeaseManager(_clock);
         _mcpLeaseManager = new NodeMcpLeaseManager(_clock);
-        _mcpManager = new NodeMcpManager(_policyHolder, clock: _clock, log: EmitLog);
+        _mcpManager = new NodeMcpManager(_policyHolder, clientFactory: mcpClientFactory, clock: _clock, log: EmitLog);
         _approvals = new LocalApprovalQueue(
             _clock,
             nativePromptHandler: null,
