@@ -896,6 +896,7 @@ builder.Host.UseWolverine(opts =>
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
     opts.PublishMessage<OrgPersonalDevicesDisabled>().ToLocalQueue(OrgPersonalDevicesDisabled.Queue);
+    opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);

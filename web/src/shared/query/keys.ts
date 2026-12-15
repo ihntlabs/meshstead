@@ -82,6 +82,12 @@ export const keys = {
     /** The signed-in person's paired companion devices and org toggle posture. */
     mine: () => ['devices', 'mine'] as const,
   },
+  lanBridges: {
+    /** Every org-scoped LAN bridge admin query. */
+    root: () => ['admin', 'lan-bridges'] as const,
+    /** Org LAN bridges list and AllowLanBridges setting. */
+    list: () => ['admin', 'lan-bridges', 'list'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

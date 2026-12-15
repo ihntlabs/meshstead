@@ -103,6 +103,11 @@ public static class ExecuteToolHandler
                     return Reply(cmd, ToolOutcome.Failed, deviceMcpErr ?? NodeAccess.PrivateRoomOnlyRefusal, room);
                 tool = deviceMcpTool;
             }
+            else if (name.StartsWith(Devices.BridgeMcpDynamicTool.Prefix, StringComparison.Ordinal)
+                && await Devices.BridgeMcpDynamicTool.FindToolAsync(name, ctx, services, ct) is { } foundBridgeMcp)
+            {
+                tool = foundBridgeMcp;
+            }
             else
             {
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);

@@ -34,6 +34,7 @@ public static class Program
             "run" => await RunAsync(storage, rest).ConfigureAwait(false),
             "status" => await StatusAsync(storage).ConfigureAwait(false),
             "policy" => Policy(storage, rest),
+            "bridge" => await BridgeAsync(storage, rest).ConfigureAwait(false),
             "cua" => await CuaAsync(storage, rest).ConfigureAwait(false),
             "mcp" => await McpAsync(storage, rest).ConfigureAwait(false),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
@@ -55,23 +56,25 @@ public static class Program
             meshstead-node — Local Device Bridge for Meshstead
 
             Commands:
-              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>]
-                  Exchange a one-time pairing code from Settings -> Devices and save credentials (OS keychain or 0600 fallback).
+              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]
+                  Exchange a one-time pairing code and save credentials (OS keychain or 0600 fallback).
               unpair
                   Remove locally stored credentials from the OS keychain and credentials.json.
-              run [--home <config-dir>]
-                  Connect outbound to /hubs/node and serve local device_* tools under policy.json.
+              run [--home <config-dir>] [--profile <personal|lan-bridge>] [--ui-bridge]
+                  Connect outbound to /hubs/node and serve local device_* or LAN bridge tools under policy.json.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
               policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
+              bridge <init | set-ha <url> [--token <tok> | --token-env <ENV>] [--read-only <on|off>] | add-mcp <slug> (--http <url> | --stdio <cmd>) | remove-mcp <slug> | doctor>
+                  Configure and diagnose Home Assistant and LAN MCP servers for --profile lan-bridge.
               cua <doctor|revoke>
                   Verify cua-driver MCP health (`doctor`) or immediately revoke any active CUA desktop control lease (`revoke`).
               mcp <list|presets|add|remove|set-posture|doctor|revoke>
                   Configure, diagnose (e.g. Blender Doctor), and manage local application MCP servers.
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
-              service <install|uninstall|status> [--binary <path>] [--print-only]
+              service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge>] [--print-only]
                   Install, inspect, or remove the background user service (systemd --user, launchd, or Windows Scheduled Task).
             """);
     }
@@ -81,6 +84,7 @@ public static class Program
         string? serverUrl = null;
         string? code = null;
         string? name = null;
+        var profile = NodeDeviceProfile.Personal;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -92,6 +96,14 @@ public static class Program
             else if (arg is "--name" or "-n" && i + 1 < args.Length)
             {
                 name = args[++i];
+            }
+            else if (arg is "--profile" && i + 1 < args.Length)
+            {
+                if (!TryParseProfile(args[++i], out profile))
+                {
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    return 2;
+                }
             }
             else if (!arg.StartsWith('-') && serverUrl is null)
             {
@@ -106,7 +118,7 @@ public static class Program
 
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(code))
         {
-            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>]");
+            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]");
             return 2;
         }
 
@@ -120,9 +132,23 @@ public static class Program
         var credentials = outcome.Credentials;
         storage.SaveCredentials(credentials);
         if (!File.Exists(storage.PolicyPath))
-            storage.SavePolicyConfig(new NodePolicyConfig());
+        {
+            var initial = CreateInitialPolicyConfig(profile);
+            storage.SavePolicyConfig(initial);
+        }
+        else if (profile == NodeDeviceProfile.LanBridge)
+        {
+            var existing = storage.LoadPolicyConfig(out _);
+            existing.Profile = NodeDeviceProfile.LanBridge;
+            existing.Files = NodeFilesPosture.Off;
+            existing.Shell = NodeShellPosture.Off;
+            existing.Screen = NodeScreenPosture.Off;
+            existing.Cua = NodeCuaPosture.Off;
+            existing.LanBridge ??= new LanBridgePolicyConfig();
+            storage.SavePolicyConfig(existing);
+        }
 
-        Console.WriteLine($"Paired device '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
+        Console.WriteLine($"Paired {(profile == NodeDeviceProfile.LanBridge ? "LAN bridge" : "device")} '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
         var custodyNote = storage.LastTokenStorage switch
         {
             "keychain" => $"Token stored in OS keychain; metadata saved to {storage.CredentialsPath} (mode 0600).",
@@ -130,8 +156,17 @@ public static class Program
             _ => $"Credentials saved to {storage.CredentialsPath} (mode 0600).",
         };
         Console.WriteLine(custodyNote);
-        Console.WriteLine("Start the daemon with: meshstead-node run");
-        Console.WriteLine("Or install as a background service: meshstead-node service install");
+        if (profile == NodeDeviceProfile.LanBridge)
+        {
+            Console.WriteLine("Configure Home Assistant: meshstead-node bridge set-ha <ha-url> --token <long-lived-token>");
+            Console.WriteLine("Start the bridge with:    meshstead-node run --profile lan-bridge");
+            Console.WriteLine("Or install as a service:  meshstead-node service install --profile lan-bridge");
+        }
+        else
+        {
+            Console.WriteLine("Start the daemon with: meshstead-node run");
+            Console.WriteLine("Or install as a background service: meshstead-node service install");
+        }
         return 0;
     }
 
@@ -149,11 +184,27 @@ public static class Program
     private static async Task<int> RunAsync(NodeStorage storage, string[] args)
     {
         var uiBridge = false;
+        NodeDeviceProfile? requestedProfile = null;
+        if (Environment.GetEnvironmentVariable("MESHSTEAD_NODE_PROFILE") is { Length: > 0 } envProf
+            && TryParseProfile(envProf, out var parsedEnvProf))
+        {
+            requestedProfile = parsedEnvProf;
+        }
+
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--home" && i + 1 < args.Length)
             {
                 storage = new NodeStorage(configDir: args[++i], keychain: NodeKeychain.CreateDefault());
+            }
+            else if (args[i] == "--profile" && i + 1 < args.Length)
+            {
+                if (!TryParseProfile(args[++i], out var p))
+                {
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    return 2;
+                }
+                requestedProfile = p;
             }
             else if (args[i] == "--ui-bridge")
             {
@@ -186,27 +237,92 @@ public static class Program
         }
         if (credentials is null)
         {
-            Console.Error.WriteLine("This machine is not paired yet. Run `meshstead-node pair <url> --code <MSN-...>` first.");
-            return 1;
+            var envUrl = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_SERVER_URL");
+            var envCode = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_PAIR_CODE");
+            if (!string.IsNullOrWhiteSpace(envUrl) && !string.IsNullOrWhiteSpace(envCode))
+            {
+                var envName = Environment.GetEnvironmentVariable("MESHSTEAD_BRIDGE_NAME");
+                var pairOutcome = await NodePairClient.ExchangeAsync(envUrl.Trim(), envCode.Trim(), envName).ConfigureAwait(false);
+                if (!pairOutcome.Ok || pairOutcome.Credentials is null)
+                {
+                    Console.Error.WriteLine(pairOutcome.Error ?? "Environment-driven pairing failed.");
+                    return 1;
+                }
+                credentials = pairOutcome.Credentials;
+                storage.SaveCredentials(credentials);
+                if (!File.Exists(storage.PolicyPath))
+                {
+                    var bootProfile = requestedProfile ?? NodeDeviceProfile.LanBridge;
+                    storage.SavePolicyConfig(CreateInitialPolicyConfig(bootProfile));
+                }
+                Console.WriteLine($"Bootstrapped pairing for '{credentials.DeviceName}' ({credentials.DeviceId}) from environment.");
+            }
+            else
+            {
+                Console.Error.WriteLine("This machine is not paired yet. Run `meshstead-node pair <url> --code <MSN-...>` first.");
+                return 1;
+            }
         }
 
         var policy = storage.LoadImmutablePolicy(out var policyWarn);
         if (policyWarn is not null)
             Console.Error.WriteLine($"WARNING: {policyWarn} Running fail-closed (files: Off, shell: Off, screen: Off, cua: Off).");
 
-        var nativePrompts = policy.NativePrompts ? new NativePromptLauncher() : null;
+        if (requestedProfile == NodeDeviceProfile.LanBridge && policy.Profile != NodeDeviceProfile.LanBridge)
+        {
+            var cfg = storage.LoadPolicyConfig(out _);
+            cfg.Profile = NodeDeviceProfile.LanBridge;
+            cfg.Files = NodeFilesPosture.Off;
+            cfg.Shell = NodeShellPosture.Off;
+            cfg.Screen = NodeScreenPosture.Off;
+            cfg.Cua = NodeCuaPosture.Off;
+            cfg.LanBridge ??= new LanBridgePolicyConfig();
+            policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+        }
+
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        };
+
+        var nativePrompts = policy.Profile == NodeDeviceProfile.Personal && policy.NativePrompts
+            ? new NativePromptLauncher()
+            : null;
         var approvals = new LocalApprovalQueue(
             nativePromptHandler: nativePrompts is not null ? nativePrompts.PromptAsync : null);
         var cuaLeaseManager = new NodeCuaLeaseManager();
         var mcpLeaseManager = new NodeMcpLeaseManager();
         var policyHolder = new NodePolicyHolder(policy);
-        await using var cuaDriver = new CuaDriverMcpClient(
-            policyHolder,
-            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
-        await using var mcpManager = new NodeMcpManager(
-            policyHolder,
-            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
-        await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
+
+        NodeLanBridgeRunner? lanBridgeRunner = null;
+        CuaDriverMcpClient? cuaDriver = null;
+        NodeMcpManager? mcpManager = null;
+
+        if (policy.Profile == NodeDeviceProfile.LanBridge)
+        {
+            lanBridgeRunner = new NodeLanBridgeRunner(
+                policy,
+                storage,
+                log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"),
+                extraSecrets: [credentials.Token]);
+            await lanBridgeRunner.ProbeAsync(cts.Token).ConfigureAwait(false);
+        }
+        else
+        {
+            cuaDriver = new CuaDriverMcpClient(
+                policyHolder,
+                log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+            mcpManager = new NodeMcpManager(
+                policyHolder,
+                log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+            await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        await using var _cuaDispose = cuaDriver;
+        await using var _mcpDispose = mcpManager;
+        await using var _bridgeDispose = lanBridgeRunner;
         var executor = new NodeFileToolExecutor(
             policyHolder,
             approvals,
@@ -234,14 +350,8 @@ public static class Program
             log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"),
             cuaLeaseManager: cuaLeaseManager,
             mcpLeaseManager: mcpLeaseManager,
-            mcpManager: mcpManager);
-
-        using var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
-        {
-            e.Cancel = true;
-            cts.Cancel();
-        };
+            mcpManager: mcpManager,
+            lanBridgeRunner: lanBridgeRunner);
 
         await using var control = new LocalControlServer(
             storage.ControlSocketPath,
@@ -922,12 +1032,21 @@ public static class Program
         var action = args[0].ToLowerInvariant();
         string? binaryPath = null;
         var printOnly = false;
+        var profile = NodeDeviceProfile.Personal;
         for (var i = 1; i < args.Length; i++)
         {
             if (args[i] is "--binary" or "-b" && i + 1 < args.Length)
                 binaryPath = args[++i];
             else if (args[i] == "--print-only")
                 printOnly = true;
+            else if (args[i] == "--profile" && i + 1 < args.Length)
+            {
+                if (!TryParseProfile(args[++i], out profile))
+                {
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    return 2;
+                }
+            }
             else
             {
                 Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
@@ -937,6 +1056,7 @@ public static class Program
 
         var manager = new NodeServiceManager(homeDir: storage.HomeDir);
         var customHome = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_HOME");
+        var isLanBridge = profile == NodeDeviceProfile.LanBridge;
 
         switch (action)
         {
@@ -949,7 +1069,7 @@ public static class Program
                     Console.Error.WriteLine("Could not determine the meshstead-node executable path; pass --binary <path>.");
                     return 1;
                 }
-                var installRes = manager.Install(exe, customHome, printOnly);
+                var installRes = manager.Install(exe, customHome, printOnly, lanBridge: isLanBridge);
                 if (printOnly && installRes.RenderedManifest is not null)
                 {
                     Console.WriteLine(installRes.RenderedManifest);
@@ -982,6 +1102,249 @@ public static class Program
 
             default:
                 Console.Error.WriteLine($"Unknown service subcommand '{action}'. Expected install, uninstall, or status.");
+                return 2;
+        }
+    }
+
+    private static bool TryParseProfile(string value, out NodeDeviceProfile profile)
+    {
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "personal":
+                profile = NodeDeviceProfile.Personal;
+                return true;
+            case "lan-bridge":
+            case "lan_bridge":
+            case "lanbridge":
+                profile = NodeDeviceProfile.LanBridge;
+                return true;
+            default:
+                profile = NodeDeviceProfile.Personal;
+                return false;
+        }
+    }
+
+    private static NodePolicyConfig CreateInitialPolicyConfig(NodeDeviceProfile profile)
+    {
+        if (profile != NodeDeviceProfile.LanBridge)
+            return new NodePolicyConfig();
+
+        return new NodePolicyConfig
+        {
+            Profile = NodeDeviceProfile.LanBridge,
+            Files = NodeFilesPosture.Off,
+            Shell = NodeShellPosture.Off,
+            Screen = NodeScreenPosture.Off,
+            Cua = NodeCuaPosture.Off,
+            LanBridge = new LanBridgePolicyConfig(),
+        };
+    }
+
+    private static async Task<int> BridgeAsync(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node bridge <init|set-ha|add-mcp|remove-mcp|doctor>");
+            return 2;
+        }
+
+        var sub = args[0].ToLowerInvariant();
+        var rest = args[1..];
+        var config = File.Exists(storage.PolicyPath)
+            ? storage.LoadPolicyConfig(out _)
+            : CreateInitialPolicyConfig(NodeDeviceProfile.LanBridge);
+
+        switch (sub)
+        {
+            case "init":
+                config.Profile = NodeDeviceProfile.LanBridge;
+                config.Files = NodeFilesPosture.Off;
+                config.Shell = NodeShellPosture.Off;
+                config.Screen = NodeScreenPosture.Off;
+                config.Cua = NodeCuaPosture.Off;
+                config.LanBridge ??= new LanBridgePolicyConfig();
+                storage.SavePolicyConfig(config);
+                Console.WriteLine($"Initialized LAN bridge policy at {storage.PolicyPath} (mode 0600).");
+                return 0;
+
+            case "set-ha":
+            {
+                if (rest.Length == 0 || rest[0].StartsWith('-'))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node bridge set-ha <url> [--token <token> | --token-env <ENV>] [--read-only <on|off>]");
+                    return 2;
+                }
+                var haUrl = rest[0].Trim();
+                if (!NodePolicy.TryValidateLocalMcpHttpUrl(haUrl, allowLan: true, out var validated, out var urlErr) || validated is null)
+                {
+                    Console.Error.WriteLine(urlErr ?? "Invalid Home Assistant URL.");
+                    return 2;
+                }
+
+                string? token = null;
+                string? tokenEnv = null;
+                bool? readOnly = null;
+                for (var i = 1; i < rest.Length; i++)
+                {
+                    if (rest[i] == "--token" && i + 1 < rest.Length) token = rest[++i];
+                    else if (rest[i] == "--token-env" && i + 1 < rest.Length) tokenEnv = rest[++i];
+                    else if (rest[i] == "--read-only" && i + 1 < rest.Length)
+                    {
+                        var val = rest[++i].ToLowerInvariant();
+                        readOnly = val is "on" or "true" or "1";
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{rest[i]}'.");
+                        return 2;
+                    }
+                }
+
+                config.Profile = NodeDeviceProfile.LanBridge;
+                config.Files = NodeFilesPosture.Off;
+                config.Shell = NodeShellPosture.Off;
+                config.Screen = NodeScreenPosture.Off;
+                config.Cua = NodeCuaPosture.Off;
+                config.LanBridge ??= new LanBridgePolicyConfig();
+                config.LanBridge.HomeAssistant ??= new LanBridgeHomeAssistantConfig();
+                var ha = config.LanBridge.HomeAssistant;
+                ha.Enabled = true;
+                ha.Url = validated.ToString().TrimEnd('/');
+                if (readOnly is { } ro) ha.ReadOnly = ro;
+                if (!string.IsNullOrWhiteSpace(tokenEnv))
+                {
+                    ha.TokenEnv = tokenEnv.Trim();
+                    ha.Token = null;
+                }
+                else if (!string.IsNullOrWhiteSpace(token))
+                {
+                    if (storage.Keychain.Kind != NodeKeychainKind.None
+                        && storage.Keychain.TryStore(NodeLanBridgeRunner.HaTokenKeychainAccount, token.Trim(), out _, out _))
+                    {
+                        ha.Token = null;
+                        Console.WriteLine($"Stored Home Assistant token in OS keychain ({storage.Keychain.StorageLabel}).");
+                    }
+                    else
+                    {
+                        ha.Token = token.Trim();
+                    }
+                }
+                storage.SavePolicyConfig(config);
+                Console.WriteLine($"Configured Home Assistant at {ha.Url} (read_only: {ha.ReadOnly}).");
+                return 0;
+            }
+
+            case "add-mcp":
+            {
+                if (rest.Length == 0 || rest[0].StartsWith('-'))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node bridge add-mcp <slug> (--http <url> | --stdio <command>) [--name <name>] [--arg <arg>...] [--auth-header <name>] [--auth-token <token>] [--vision-only]");
+                    return 2;
+                }
+                var slug = rest[0].Trim().ToLowerInvariant();
+                string? httpUrl = null;
+                string? stdioCmd = null;
+                string? name = null;
+                string? authHeader = null;
+                string? authToken = null;
+                var visionOnly = false;
+                var mcpArgs = new List<string>();
+                for (var i = 1; i < rest.Length; i++)
+                {
+                    if (rest[i] == "--http" && i + 1 < rest.Length) httpUrl = rest[++i];
+                    else if (rest[i] == "--stdio" && i + 1 < rest.Length) stdioCmd = rest[++i];
+                    else if (rest[i] == "--name" && i + 1 < rest.Length) name = rest[++i];
+                    else if (rest[i] == "--arg" && i + 1 < rest.Length) mcpArgs.Add(rest[++i]);
+                    else if (rest[i] == "--auth-header" && i + 1 < rest.Length) authHeader = rest[++i];
+                    else if (rest[i] == "--auth-token" && i + 1 < rest.Length) authToken = rest[++i];
+                    else if (rest[i] == "--vision-only") visionOnly = true;
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{rest[i]}'.");
+                        return 2;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(httpUrl) == string.IsNullOrWhiteSpace(stdioCmd))
+                {
+                    Console.Error.WriteLine("Specify exactly one of --http <url> or --stdio <command>.");
+                    return 2;
+                }
+
+                if (!string.IsNullOrWhiteSpace(httpUrl)
+                    && !NodePolicy.TryValidateLocalMcpHttpUrl(httpUrl, allowLan: true, out _, out var mcpUrlErr))
+                {
+                    Console.Error.WriteLine(mcpUrlErr ?? "Invalid LAN MCP URL.");
+                    return 2;
+                }
+
+                config.Profile = NodeDeviceProfile.LanBridge;
+                config.Files = NodeFilesPosture.Off;
+                config.Shell = NodeShellPosture.Off;
+                config.Screen = NodeScreenPosture.Off;
+                config.Cua = NodeCuaPosture.Off;
+                config.LanBridge ??= new LanBridgePolicyConfig();
+                config.LanBridge.McpServers.RemoveAll(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                config.LanBridge.McpServers.Add(new LocalMcpServerConfig
+                {
+                    Slug = slug,
+                    Name = string.IsNullOrWhiteSpace(name) ? slug : name.Trim(),
+                    Transport = !string.IsNullOrWhiteSpace(httpUrl) ? NodeLocalMcpTransport.Http : NodeLocalMcpTransport.Stdio,
+                    Url = httpUrl?.Trim(),
+                    Command = stdioCmd?.Trim(),
+                    Args = mcpArgs,
+                    AuthHeaderName = authHeader?.Trim(),
+                    AuthToken = authToken,
+                    Posture = NodeLocalMcpPosture.Allow,
+                    VisionOnly = visionOnly,
+                });
+                storage.SavePolicyConfig(config);
+                Console.WriteLine($"Added LAN MCP server '{slug}' to {storage.PolicyPath}.");
+                return 0;
+            }
+
+            case "remove-mcp":
+            {
+                if (rest.Length == 0)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node bridge remove-mcp <slug>");
+                    return 2;
+                }
+                var slug = rest[0].Trim();
+                var removed = config.LanBridge?.McpServers.RemoveAll(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                if (removed == 0)
+                {
+                    Console.Error.WriteLine($"LAN MCP server '{slug}' was not found.");
+                    return 1;
+                }
+                storage.SavePolicyConfig(config);
+                Console.WriteLine($"Removed LAN MCP server '{slug}'.");
+                return 0;
+            }
+
+            case "doctor":
+            {
+                var policy = storage.LoadImmutablePolicy(out var warn);
+                if (warn is not null)
+                    Console.Error.WriteLine($"WARNING: {warn}");
+
+                await using var runner = new NodeLanBridgeRunner(policy, storage);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                await runner.ProbeAsync(cts.Token).ConfigureAwait(false);
+
+                Console.WriteLine($"Profile: {policy.Profile}");
+                foreach (var svc in runner.AdvertisedServices)
+                    Console.WriteLine($"  Service [{svc.Type}] {svc.Name}: {(svc.Healthy ? "OK" : $"ERROR ({svc.Error})")} (read_only={svc.ReadOnly})");
+                foreach (var mcp in runner.AdvertisedMcpServers)
+                    Console.WriteLine($"  MCP [{mcp.Slug}] {mcp.Name}: {(mcp.Healthy ? $"OK ({mcp.Tools?.Count ?? 0} tools)" : $"ERROR ({mcp.Error})")}");
+
+                var allHealthy = runner.AdvertisedServices.All(s => s.Healthy)
+                    && runner.AdvertisedMcpServers.All(m => m.Healthy);
+                return allHealthy ? 0 : 1;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown bridge subcommand '{sub}'.");
                 return 2;
         }
     }

@@ -6,6 +6,7 @@ import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
 
 const IntegrationsPage = defineAsyncComponent(() => import('@/features/admin/pages/IntegrationsPage.vue'))
+const LanBridgesTab = defineAsyncComponent(() => import('@/features/admin/pages/LanBridgesTab.vue'))
 const OAuthAppsTab = defineAsyncComponent(() => import('@/features/admin/pages/OAuthAppsTab.vue'))
 const WebhooksTab = defineAsyncComponent(() => import('@/features/admin/pages/WebhooksTab.vue'))
 const ConnectionsPage = defineAsyncComponent(() => import('./ConnectionsPage.vue'))
@@ -23,6 +24,7 @@ const tabs = computed<PageTab[]>(() => {
   ]
   if (isAdmin.value) {
     base.push({ id: 'plugins', label: 'Plugins & MCP' })
+    base.push({ id: 'lan-bridges', label: 'LAN Bridges' })
     base.push({ id: 'oauth', label: 'OAuth apps' })
     base.push({ id: 'webhooks', label: 'Webhooks' })
   }
@@ -41,6 +43,7 @@ const activeTab = useQueryTab(tabs)
     <SecretsPage v-if="activeTab === 'secrets'" />
     <MailCalPage v-else-if="activeTab === 'mail-cal'" />
     <IntegrationsPage v-else-if="isAdmin && activeTab === 'plugins'" />
+    <LanBridgesTab v-else-if="isAdmin && activeTab === 'lan-bridges'" />
     <OAuthAppsTab v-else-if="isAdmin && activeTab === 'oauth'" />
     <WebhooksTab v-else-if="isAdmin && activeTab === 'webhooks'" />
     <ConnectionsPage v-else />

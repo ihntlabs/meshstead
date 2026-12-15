@@ -35,6 +35,7 @@ public sealed class NodeConnectionRegistry
         public Guid DeviceId { get; init; }
         public Guid OrgId { get; init; }
         public Guid PersonId { get; init; }
+        public NodeDeviceKind Kind { get; set; } = NodeDeviceKind.Personal;
         public string Name { get; set; } = "";
         public string Slug { get; set; } = "";
         public string? ConnectionId { get; set; }
@@ -45,6 +46,8 @@ public sealed class NodeConnectionRegistry
         public NodeCuaPosture CuaPosture { get; set; } = NodeCuaPosture.Off;
         public IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers { get; set; }
         public int AllowedRootCount { get; set; }
+        public IReadOnlyList<Meshstead.Devices.NodeBridgeServiceInfo>? BridgeServices { get; set; }
+        public IReadOnlyList<NodeBridgeMcpServerInfo>? BridgeMcpServers { get; set; }
         public bool Paused { get; set; }
         public string? Os { get; set; }
         public string? Arch { get; set; }
@@ -114,6 +117,7 @@ public sealed class NodeConnectionRegistry
                     _byConnection.Remove(oldConn);
                     superseded = existing.HubContext;
                 }
+                existing.Kind = device.Kind;
                 existing.Name = device.Name;
                 existing.Slug = NodeCrypto.ToSlug(device.Name, device.Id);
                 existing.ConnectionId = context.ConnectionId;
@@ -134,6 +138,7 @@ public sealed class NodeConnectionRegistry
                     DeviceId = device.Id,
                     OrgId = device.OrgId,
                     PersonId = device.PersonId,
+                    Kind = device.Kind,
                     Name = device.Name,
                     Slug = NodeCrypto.ToSlug(device.Name, device.Id),
                     ConnectionId = context.ConnectionId,
@@ -165,6 +170,18 @@ public sealed class NodeConnectionRegistry
             state.ScreenPosture = hello.Posture.Screen;
             state.CuaPosture = hello.Posture.Cua;
             state.AllowedRootCount = hello.Posture.AllowedRootCount;
+            state.BridgeServices = hello.Profile == NodeDeviceProfile.LanBridge
+                ? hello.BridgeServices?.Select(s => new Meshstead.Devices.NodeBridgeServiceInfo(
+                    s.Type,
+                    s.Slug,
+                    s.Name,
+                    s.Healthy,
+                    s.ReadOnly,
+                    s.Error)).ToList()
+                : null;
+            state.BridgeMcpServers = hello.Profile == NodeDeviceProfile.LanBridge
+                ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
+                : null;
             state.McpServers = hello.Profile == NodeDeviceProfile.Personal
                 ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
                 : null;
@@ -339,7 +356,7 @@ public sealed class NodeConnectionRegistry
             PruneExpiredGraceLocked(now);
             foreach (var s in _devices.Values)
             {
-                if (s.OrgId != orgId || s.PersonId != personId) continue;
+                if (s.Kind != NodeDeviceKind.Personal || s.OrgId != orgId || s.PersonId != personId) continue;
                 var online = s.ConnectionId is not null;
                 var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
                 if (!online && !inGrace) continue;
@@ -347,6 +364,38 @@ public sealed class NodeConnectionRegistry
             }
         }
         return list;
+    }
+
+    public IReadOnlyList<LanBridgeDevice> GetAvailableLanBridges(Guid orgId)
+    {
+        var now = _clock.GetUtcNow();
+        var list = new List<LanBridgeDevice>();
+        lock (_lock)
+        {
+            PruneExpiredGraceLocked(now);
+            foreach (var s in _devices.Values)
+            {
+                if (s.Kind != NodeDeviceKind.LanBridge || s.OrgId != orgId) continue;
+                var online = s.ConnectionId is not null;
+                var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+                if (!online && !inGrace) continue;
+                list.Add(ToLanBridgeSnapshot(s, online, inGrace));
+            }
+        }
+        return list;
+    }
+
+    public LanBridgeDevice? GetLanBridgeOverlay(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.LanBridge) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return ToLanBridgeSnapshot(s, online, inGrace);
+        }
     }
 
     public NodeBridgeDevice? GetLiveOverlay(Guid deviceId)
@@ -522,12 +571,13 @@ public sealed class NodeConnectionRegistry
             if (pending.BinaryFailure is not null)
                 return;
 
-            var isMcpCall = DeviceMcpNaming.IsDeviceMcpToolName(pending.Tool);
+            var isMcpCall = DeviceMcpNaming.IsDeviceMcpToolName(pending.Tool)
+                || pending.Tool.StartsWith("bridge_mcp_", StringComparison.Ordinal);
             if (!isMcpCall
                 && !string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
                 && !string.Equals(pending.Tool, NodeToolNames.Cua, StringComparison.Ordinal))
             {
-                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, and device_mcp_* calls.");
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, device_mcp_*, and bridge_mcp_* calls.");
                 return;
             }
 
@@ -725,13 +775,13 @@ public sealed class NodeConnectionRegistry
         ctx?.Abort();
     }
 
-    /// <summary>Immediately aborts all devices belonging to a deactivated person.</summary>
+    /// <summary>Immediately aborts all personal devices belonging to a deactivated person.</summary>
     public void AbortPerson(Guid personId)
     {
         List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
         lock (_lock)
         {
-            foreach (var state in _devices.Values.Where(s => s.PersonId == personId).ToList())
+            foreach (var state in _devices.Values.Where(s => s.Kind == NodeDeviceKind.Personal && s.PersonId == personId).ToList())
             {
                 _pausedDevices.Remove(state.DeviceId);
                 _devices.Remove(state.DeviceId);
@@ -749,13 +799,13 @@ public sealed class NodeConnectionRegistry
         }
     }
 
-    /// <summary>Immediately aborts all devices in an org when <c>Organization.AllowPersonalDevices</c> is turned off.</summary>
+    /// <summary>Immediately aborts all personal devices in an org when <c>Organization.AllowPersonalDevices</c> is turned off.</summary>
     public void AbortOrg(Guid orgId)
     {
         List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
         lock (_lock)
         {
-            foreach (var state in _devices.Values.Where(s => s.OrgId == orgId).ToList())
+            foreach (var state in _devices.Values.Where(s => s.Kind == NodeDeviceKind.Personal && s.OrgId == orgId).ToList())
             {
                 _devices.Remove(state.DeviceId);
                 if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
@@ -768,6 +818,29 @@ public sealed class NodeConnectionRegistry
             timer?.Dispose();
             waiter?.TrySetCanceled();
             FailCallsForDevice(id, "OrgDisabled", NodeAccess.OrgDisabledRefusal);
+            ctx?.Abort();
+        }
+    }
+
+    /// <summary>Immediately aborts all LAN bridges in an org when <c>Organization.AllowLanBridges</c> is turned off.</summary>
+    public void AbortOrgBridges(Guid orgId)
+    {
+        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
+        lock (_lock)
+        {
+            foreach (var state in _devices.Values.Where(s => s.Kind == NodeDeviceKind.LanBridge && s.OrgId == orgId).ToList())
+            {
+                _devices.Remove(state.DeviceId);
+                if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
+                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));
+                state.CallDisconnectTimer = null;
+            }
+        }
+        foreach (var (id, ctx, waiter, timer) in removed)
+        {
+            timer?.Dispose();
+            waiter?.TrySetCanceled();
+            FailCallsForDevice(id, "OrgLanBridgesDisabled", NodeAccess.LanBridgeDisabledRefusal);
             ctx?.Abort();
         }
     }
@@ -800,6 +873,17 @@ public sealed class NodeConnectionRegistry
             _devices.Remove(state.DeviceId);
         }
     }
+
+    private static bool MatchesImageSignature(byte[] data, string mediaType) => mediaType switch
+    {
+        "image/png" => data.Length >= PngSignature.Length && data.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature),
+        "image/jpeg" => data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF,
+        "image/gif" => data.Length >= 4 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'8',
+        "image/webp" => data.Length >= 12
+            && data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F'
+            && data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P',
+        _ => false,
+    };
 
     private static NodeBridgeDevice ToSnapshot(DeviceState s, bool online, bool inGrace) => new(
         s.DeviceId,
@@ -857,4 +941,20 @@ public sealed class NodeConnectionRegistry
         }
         return list;
     }
+
+    private static LanBridgeDevice ToLanBridgeSnapshot(DeviceState s, bool online, bool inGrace) => new(
+        s.DeviceId,
+        s.OrgId,
+        s.Name,
+        s.Slug,
+        online,
+        inGrace,
+        s.Paused,
+        s.BridgeServices,
+        s.BridgeMcpServers,
+        s.Os,
+        s.Arch,
+        s.ClientVersion,
+        s.ConnectedAt,
+        s.DisconnectedAt);
 }

@@ -49,6 +49,12 @@ public sealed class Organization
     public bool AllowPersonalDevices { get; set; } = true;
 
     /// <summary>
+    /// Whether organization-scoped <c>meshstead-node --profile lan-bridge</c> bridges may connect and serve LAN tools.
+    /// Defaults to <c>true</c>; admins can toggle this as an org-wide kill-switch.
+    /// </summary>
+    public bool AllowLanBridges { get; set; } = true;
+
+    /// <summary>
     /// Optional org-wide provider and model override for quiet-thread background skill reviews.
     /// Null uses each agent's own provider chain.
     /// </summary>

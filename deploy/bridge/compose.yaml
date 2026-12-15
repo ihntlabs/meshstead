@@ -1,0 +1,19 @@
+services:
+  meshstead-bridge:
+    build:
+      context: ../..
+      dockerfile: deploy/bridge/Dockerfile
+    restart: unless-stopped
+    environment:
+      # Required on first start to pair automatically (generate in Settings -> Integrations -> LAN Bridges):
+      MESHSTEAD_NODE_SERVER_URL: "${MESHSTEAD_NODE_SERVER_URL}"
+      MESHSTEAD_NODE_PAIR_CODE: "${MESHSTEAD_NODE_PAIR_CODE:-}"
+      MESHSTEAD_BRIDGE_NAME: "${MESHSTEAD_BRIDGE_NAME:-Home LAN Bridge}"
+      # Home Assistant connection on your LAN:
+      MESHSTEAD_BRIDGE_HA_URL: "${MESHSTEAD_BRIDGE_HA_URL:-http://homeassistant.local:8123}"
+      MESHSTEAD_BRIDGE_HA_TOKEN: "${MESHSTEAD_BRIDGE_HA_TOKEN:-}"
+    volumes:
+      - meshstead-bridge-data:/data
+
+volumes:
+  meshstead-bridge-data:

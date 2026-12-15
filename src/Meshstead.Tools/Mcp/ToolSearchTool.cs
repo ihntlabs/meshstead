@@ -6,6 +6,7 @@ using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Rooms;
+using Meshstead.Tools.Devices;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools.Mcp;
@@ -165,6 +166,21 @@ public sealed class ToolSearchTool : ITool
                     }
                 }
             }
+        }
+
+        // 4. Eligible LAN bridge MCP tools (strictly scoped by LanBridgeScope for this room/initiator/subagent depth).
+        if (nodeBridge is not null)
+        {
+            await using var bridgeQ = db.QuerySession();
+            var bridgeTools = await BridgeMcpDynamicTool.CollectEligibleToolsAsync(
+                ctx,
+                nodeBridge,
+                bridgeQ,
+                callScope?.ParentSubagentRunId,
+                callScope?.DelegationDepth ?? 0,
+                ct).ConfigureAwait(false);
+            foreach (var bt in bridgeTools)
+                candidates.Add(UnifiedToolSearchCandidate.FromBuiltIn(bt.Definition));
         }
 
         if (candidates.Count == 0)

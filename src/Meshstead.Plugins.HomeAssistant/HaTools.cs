@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Meshstead.Connections;
+using Meshstead.Devices;
 using Meshstead.Tools;
 
 namespace Meshstead.Plugins.HomeAssistant;
@@ -46,7 +47,75 @@ internal static partial class HaTools
 
     public static bool IsSensitive(string domain) => SensitiveDomains.Contains(domain);
 
-    public static Visibility PersonVisibility(TurnContext ctx) => Visibility.Of(Scope.Person(ctx.Speaker));
+    public static bool IsPrivateSinglePersonTurn(TurnContext ctx) =>
+        ctx.Audience.Count == 1
+        && ctx.Audience.Contains(ctx.Speaker)
+        && Initiators.BySpeaker(ctx.InitiatedBy, ctx.Speaker);
+
+    public static Visibility TurnVisibility(TurnContext ctx) =>
+        ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker)
+            ? Visibility.Of(Scope.Person(ctx.Speaker))
+            : Visibility.Of(Scope.Room(ctx.Room));
+
+    public static Scope ApprovalScope(TurnContext ctx) =>
+        ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker)
+            ? Scope.Person(ctx.Speaker)
+            : Scope.Room(ctx.Room);
+
+    public static IReadOnlyList<(LanBridgeDevice Bridge, NodeBridgeServiceInfo Service)> FindHaBridges(
+        TurnContext ctx,
+        IServiceProvider services)
+    {
+        if (services.GetService(typeof(INodeBridge)) is not INodeBridge nodeBridge)
+            return [];
+
+        var bridges = nodeBridge.GetAvailableLanBridges(ctx.Org.Value);
+        var matches = new List<(LanBridgeDevice, NodeBridgeServiceInfo)>();
+        foreach (var b in bridges)
+        {
+            if (b.Paused || (!b.Online && !b.InGraceWindow)) continue;
+            var ha = b.Services?.FirstOrDefault(s =>
+                string.Equals(s.Type, KindId, StringComparison.OrdinalIgnoreCase) && s.Healthy);
+            if (ha is not null)
+                matches.Add((b, ha));
+        }
+        return matches;
+    }
+
+    public static async Task<ToolResult> InvokeBridgeAsync(
+        INodeBridge nodeBridge,
+        IReadOnlyList<(LanBridgeDevice Bridge, NodeBridgeServiceInfo Service)> candidates,
+        TurnContext ctx,
+        string bridgeTool,
+        string argumentsJson,
+        Visibility vis,
+        CancellationToken ct)
+    {
+        NodeBridgeCallResult? lastResult = null;
+        foreach (var (bridge, _) in candidates)
+        {
+            var req = new LanBridgeCallRequest(
+                bridge.DeviceId,
+                ctx,
+                Guid.NewGuid().ToString("N"),
+                bridgeTool,
+                argumentsJson,
+                ctx.ActingAgent?.Value ?? ctx.Agent.Value,
+                (int)Timeout.TotalSeconds);
+
+            var result = await nodeBridge.InvokeLanBridgeAsync(req, onStatus: null, ct);
+            if (result.Ok)
+                return ToolResult.Ok(result.Content, vis);
+
+            lastResult = result;
+            if (!string.Equals(result.ErrorCode, "NotEligibleTurn", StringComparison.Ordinal))
+                break;
+        }
+
+        return ToolResult.Fail(
+            lastResult?.ErrorMessage ?? "Home Assistant LAN bridge call failed.",
+            vis);
+    }
 
     public static bool TryParseJsonObject(string json, out JsonElement root)
     {
@@ -142,7 +211,7 @@ public sealed class HaListEntitiesTool : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = HaTools.PersonVisibility(ctx);
+        var vis = HaTools.TurnVisibility(ctx);
         if (!HaTools.TryParseJsonObject(call.ArgumentsJson, out var root))
             return ToolResult.Fail("The arguments must be a JSON object.", vis);
 
@@ -163,8 +232,23 @@ public sealed class HaListEntitiesTool : ITool
                 return ToolResult.Fail("\"limit\" must be an integer between 1 and 100.", vis);
         }
 
-        var (use, refusal) = await HaTools.OpenAsync(services, ct);
-        if (use is null) return ToolResult.Fail(refusal!, vis);
+        ConnectionUse? use = null;
+        string? directRefusal = null;
+        if (HaTools.IsPrivateSinglePersonTurn(ctx))
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+
+        if (use is null)
+        {
+            var bridgeCandidates = HaTools.FindHaBridges(ctx, services);
+            if (bridgeCandidates.Count > 0 && services.GetService(typeof(INodeBridge)) is INodeBridge nodeBridge)
+                return await HaTools.InvokeBridgeAsync(nodeBridge, bridgeCandidates, ctx, "bridge_ha_list_entities", call.ArgumentsJson, vis, ct);
+
+            if (directRefusal is not null)
+                return ToolResult.Fail(directRefusal, vis);
+
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+            if (use is null) return ToolResult.Fail(directRefusal!, vis);
+        }
 
         using (use)
         {
@@ -241,7 +325,7 @@ public sealed class HaGetStateTool : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = HaTools.PersonVisibility(ctx);
+        var vis = HaTools.TurnVisibility(ctx);
         if (!HaTools.TryParseJsonObject(call.ArgumentsJson, out var root))
             return ToolResult.Fail("The arguments must be a JSON object.", vis);
 
@@ -249,8 +333,23 @@ public sealed class HaGetStateTool : ITool
         if (badId || !HaTools.IsValidEntityId(entityId))
             return ToolResult.Fail("\"entity_id\" must look like \"domain.entity_name\" (lowercase letters, digits, underscores).", vis);
 
-        var (use, refusal) = await HaTools.OpenAsync(services, ct);
-        if (use is null) return ToolResult.Fail(refusal!, vis);
+        ConnectionUse? use = null;
+        string? directRefusal = null;
+        if (HaTools.IsPrivateSinglePersonTurn(ctx))
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+
+        if (use is null)
+        {
+            var bridgeCandidates = HaTools.FindHaBridges(ctx, services);
+            if (bridgeCandidates.Count > 0 && services.GetService(typeof(INodeBridge)) is INodeBridge nodeBridge)
+                return await HaTools.InvokeBridgeAsync(nodeBridge, bridgeCandidates, ctx, "bridge_ha_get_state", call.ArgumentsJson, vis, ct);
+
+            if (directRefusal is not null)
+                return ToolResult.Fail(directRefusal, vis);
+
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+            if (use is null) return ToolResult.Fail(directRefusal!, vis);
+        }
 
         using (use)
         {
@@ -307,8 +406,49 @@ public sealed class HaCallServiceTool : ITool
         if (!TryParseCall(call.ArgumentsJson, out var parsed, out var error))
             return ApprovalNeed.Fails(error!);
 
-        var (use, refusal) = await HaTools.OpenAsync(services, ct);
-        if (use is null) return ApprovalNeed.Fails(refusal!);
+        ConnectionUse? use = null;
+        string? directRefusal = null;
+        if (HaTools.IsPrivateSinglePersonTurn(ctx))
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+
+        if (use is null)
+        {
+            var bridgeCandidates = HaTools.FindHaBridges(ctx, services);
+            if (bridgeCandidates.Count > 0)
+            {
+                var (bridge, haService) = bridgeCandidates[0];
+                if (haService.ReadOnly)
+                    return ApprovalNeed.Fails($"Home Assistant on LAN bridge '{bridge.Name}' is configured as read-only.");
+
+                var bridgeHome = HaText.Flat(haService.Name, 80);
+                if (string.IsNullOrEmpty(bridgeHome)) bridgeHome = HomeAssistantKind.Unnamed;
+                var bridgeTarget = parsed.EntityId ?? bridgeHome;
+                var bridgeScope = HaTools.ApprovalScope(ctx);
+
+                if (HaTools.IsSensitive(parsed.Domain))
+                {
+                    return new ApprovalNeed(
+                        $"Run sensitive Home Assistant action {parsed.Domain}.{parsed.Service} on {bridgeTarget} in {bridgeHome}",
+                        bridgeScope);
+                }
+
+                return new ApprovalNeed(
+                    $"Run Home Assistant action {parsed.Domain}.{parsed.Service} on {bridgeTarget} in {bridgeHome}",
+                    bridgeScope)
+                {
+                    TurnKey = $"bridge:{bridge.DeviceId:N}:{parsed.Domain}.{parsed.Service}",
+                    TurnLabel = $"Run {parsed.Domain}.{parsed.Service} in {bridgeHome} for this reply",
+                    StandingKey = $"bridge:{bridge.DeviceId:N}:{bridgeHome}:{parsed.Domain}.{parsed.Service}",
+                    StandingLabel = $"Always allow {parsed.Domain}.{parsed.Service} in {bridgeHome}",
+                };
+            }
+
+            if (directRefusal is not null)
+                return ApprovalNeed.Fails(directRefusal);
+
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+            if (use is null) return ApprovalNeed.Fails(directRefusal!);
+        }
 
         using (use)
         {
@@ -339,12 +479,27 @@ public sealed class HaCallServiceTool : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = HaTools.PersonVisibility(ctx);
+        var vis = HaTools.TurnVisibility(ctx);
         if (!TryParseCall(call.ArgumentsJson, out var parsed, out var error))
             return ToolResult.Fail(error!, vis);
 
-        var (use, refusal) = await HaTools.OpenAsync(services, ct);
-        if (use is null) return ToolResult.Fail(refusal!, vis);
+        ConnectionUse? use = null;
+        string? directRefusal = null;
+        if (HaTools.IsPrivateSinglePersonTurn(ctx))
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+
+        if (use is null)
+        {
+            var bridgeCandidates = HaTools.FindHaBridges(ctx, services);
+            if (bridgeCandidates.Count > 0 && services.GetService(typeof(INodeBridge)) is INodeBridge nodeBridge)
+                return await HaTools.InvokeBridgeAsync(nodeBridge, bridgeCandidates, ctx, "bridge_ha_call_service", call.ArgumentsJson, vis, ct);
+
+            if (directRefusal is not null)
+                return ToolResult.Fail(directRefusal, vis);
+
+            (use, directRefusal) = await HaTools.OpenAsync(services, ct);
+            if (use is null) return ToolResult.Fail(directRefusal!, vis);
+        }
 
         using (use)
         {

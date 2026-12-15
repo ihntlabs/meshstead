@@ -12,18 +12,46 @@ public sealed class UserDeviceStore(IQuerySession session)
     public async Task<IReadOnlyList<UserDevice>> ListActiveForPersonAsync(Guid orgId, Guid personId, CancellationToken ct)
     {
         var list = await session.Query<UserDevice>()
-            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null)
+            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null && d.Kind == NodeDeviceKind.Personal)
             .OrderByDescending(d => d.CreatedAt)
             .ToListAsync(ct);
         return list;
     }
 
-    /// <summary>Enqueues an active-device listing for <paramref name="personId"/> inside a caller's <see cref="IBatchedQuery"/>.</summary>
+    /// <summary>Enqueues an active personal-device listing for <paramref name="personId"/> inside a caller's <see cref="IBatchedQuery"/>.</summary>
     public static Task<IReadOnlyList<UserDevice>> ListActiveForPerson(IBatchedQuery batch, Guid orgId, Guid personId) =>
         batch.Query<UserDevice>()
-            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null)
+            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null && d.Kind == NodeDeviceKind.Personal)
             .OrderByDescending(d => d.CreatedAt)
             .ToList();
+
+    /// <summary>Lists all active organization-scoped LAN bridge devices for <paramref name="orgId"/>.</summary>
+    public async Task<IReadOnlyList<UserDevice>> ListActiveLanBridgesForOrgAsync(Guid orgId, CancellationToken ct)
+    {
+        var list = await session.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.RevokedAt == null && d.Kind == NodeDeviceKind.LanBridge)
+            .OrderByDescending(d => d.CreatedAt)
+            .ToListAsync(ct);
+        return list;
+    }
+
+    /// <summary>Enqueues an active LAN-bridge listing for <paramref name="orgId"/> inside a caller's <see cref="IBatchedQuery"/>.</summary>
+    public static Task<IReadOnlyList<UserDevice>> ListActiveLanBridgesForOrg(IBatchedQuery batch, Guid orgId) =>
+        batch.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.RevokedAt == null && d.Kind == NodeDeviceKind.LanBridge)
+            .OrderByDescending(d => d.CreatedAt)
+            .ToList();
+
+    /// <summary>Loads an active organization-scoped LAN bridge by ID, or <c>null</c> if missing, revoked, or not a LAN bridge.</summary>
+    public async Task<UserDevice?> FindActiveLanBridgeAsync(Guid orgId, Guid deviceId, CancellationToken ct)
+    {
+        var device = await session.LoadAsync<UserDevice>(deviceId, ct);
+        return FilterLanBridge(device, orgId);
+    }
+
+    /// <summary>Applies org, active-status, and <see cref="NodeDeviceKind.LanBridge"/> scoping to a device loaded via <see cref="FindById(IBatchedQuery, Guid)"/>.</summary>
+    public static UserDevice? FilterLanBridge(UserDevice? device, Guid orgId) =>
+        device is { RevokedAt: null, Kind: NodeDeviceKind.LanBridge } && device.OrgId == orgId ? device : null;
 
     /// <summary>Enqueues an org-wide active paired-device existence check inside a caller's <see cref="IBatchedQuery"/>.</summary>
     public static Task<bool> AnyActiveInOrg(IBatchedQuery batch, Guid orgId) =>
@@ -35,14 +63,14 @@ public sealed class UserDeviceStore(IQuerySession session)
     public static Task<UserDevice?> FindById(IBatchedQuery batch, Guid deviceId) =>
         batch.Load<UserDevice>(deviceId);
 
-    /// <summary>Applies org, person, and active-status scoping to a device loaded via <see cref="FindById(IBatchedQuery, Guid)"/>.</summary>
+    /// <summary>Applies org, person, personal-kind, and active-status scoping to a device loaded via <see cref="FindById(IBatchedQuery, Guid)"/>.</summary>
     public static UserDevice? FilterOwned(UserDevice? device, Guid orgId, Guid personId) =>
-        device is { RevokedAt: null } && device.OrgId == orgId && device.PersonId == personId ? device : null;
+        device is { RevokedAt: null, Kind: NodeDeviceKind.Personal } && device.OrgId == orgId && device.PersonId == personId ? device : null;
 
-    /// <summary>Enqueues an active-device listing for person deactivation inside a caller's <see cref="IBatchedQuery"/>.</summary>
+    /// <summary>Enqueues an active personal-device listing for person deactivation inside a caller's <see cref="IBatchedQuery"/>.</summary>
     public static Task<IReadOnlyList<UserDevice>> ListActiveForDeactivation(IBatchedQuery batch, Guid orgId, Guid personId) =>
         batch.Query<UserDevice>()
-            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null)
+            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null && d.Kind == NodeDeviceKind.Personal)
             .ToList();
 
     public async Task<UserDevice?> FindOwnedAsync(Guid orgId, Guid personId, Guid deviceId, CancellationToken ct)
@@ -70,7 +98,7 @@ public sealed class UserDeviceStore(IQuerySession session)
     public async Task<IReadOnlyList<UserDevice>> ListActiveForDeactivationAsync(Guid orgId, Guid personId, CancellationToken ct)
     {
         var list = await session.Query<UserDevice>()
-            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null)
+            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.RevokedAt == null && d.Kind == NodeDeviceKind.Personal)
             .ToListAsync(ct);
         return list;
     }

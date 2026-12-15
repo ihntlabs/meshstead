@@ -108,6 +108,7 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:integrations:secrets', group: 'Settings', label: 'Secrets', subtitle: 'Integrations & Credentials', keywords: 'env credentials keys', to: '/settings/integrations?tab=secrets' },
   { id: 'settings:integrations:mail-cal', group: 'Settings', label: 'Mail & Calendar', subtitle: 'Integrations & Credentials', keywords: 'email imap smtp caldav', to: '/settings/integrations?tab=mail-cal' },
   { id: 'settings:integrations:plugins', group: 'Settings', label: 'Plugins & MCP', subtitle: 'Integrations & Credentials', keywords: 'mcp servers plugins tools', adminOnly: true, to: '/settings/integrations?tab=plugins' },
+  { id: 'settings:integrations:lan-bridges', group: 'Settings', label: 'LAN Bridges', subtitle: 'Integrations & Credentials', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/settings/integrations?tab=lan-bridges' },
 
   // Workspace & Network
   { id: 'settings:workspace:activity', group: 'Settings', label: 'Network activity', subtitle: 'Workspace & Network', keywords: 'outbound requests logs', to: '/settings/workspace?tab=activity' },

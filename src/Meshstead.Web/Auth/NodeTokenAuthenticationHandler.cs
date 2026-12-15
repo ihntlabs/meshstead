@@ -29,6 +29,7 @@ public sealed class NodeTokenAuthenticationHandler(
     public const string NodeDeviceIdClaim = "meshstead:node_device_id";
     public const string NodePersonIdClaim = "meshstead:node_person_id";
     public const string NodeOrgIdClaim = "meshstead:node_org_id";
+    public const string NodeKindClaim = "meshstead:node_kind";
     private const string BearerPrefix = "Bearer ";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -58,12 +59,23 @@ public sealed class NodeTokenAuthenticationHandler(
         await batch.Execute(Context.RequestAborted);
 
         var person = await personRead;
-        if (person is null || person.DisabledAt is not null || person.OrgId != device.OrgId || !Enum.IsDefined(person.Role))
-            return AuthenticateResult.Fail("Device owner is not an active person in the org.");
-
         var org = await orgRead;
-        if (org is null || !org.AllowPersonalDevices)
-            return AuthenticateResult.Fail("Personal devices are disabled for this organization.");
+        if (org is null)
+            return AuthenticateResult.Fail("Device organization was not found.");
+
+        if (device.Kind == NodeDeviceKind.LanBridge)
+        {
+            if (!org.AllowLanBridges)
+                return AuthenticateResult.Fail("LAN bridges are disabled for this organization.");
+        }
+        else
+        {
+            if (person is null || person.DisabledAt is not null || person.OrgId != device.OrgId || !Enum.IsDefined(person.Role))
+                return AuthenticateResult.Fail("Device owner is not an active person in the org.");
+
+            if (!org.AllowPersonalDevices)
+                return AuthenticateResult.Fail("Personal devices are disabled for this organization.");
+        }
 
         var now = clock.GetUtcNow();
         if (device.LastSeenAt is null || now - device.LastSeenAt > TimeSpan.FromMinutes(1))
@@ -85,8 +97,9 @@ public sealed class NodeTokenAuthenticationHandler(
         var claims = new List<Claim>
         {
             new(NodeDeviceIdClaim, device.Id.ToString()),
-            new(NodePersonIdClaim, person.Id.ToString()),
+            new(NodePersonIdClaim, device.PersonId.ToString()),
             new(NodeOrgIdClaim, org.Id.ToString()),
+            new(NodeKindClaim, device.Kind.ToString()),
         };
 
         var identity = new ClaimsIdentity(claims, Scheme.Name);
