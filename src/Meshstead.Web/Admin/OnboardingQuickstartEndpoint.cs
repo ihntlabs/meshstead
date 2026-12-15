@@ -7,6 +7,7 @@ using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Providers.Gemini;
 using Meshstead.Search;
 using Meshstead.Secrets;
 using Meshstead.Skills;
@@ -68,6 +69,7 @@ public static class OnboardingQuickstartEndpoint
     public const string DefaultAgentRole = "Everyday assistant and workspace setup guide";
     public const string DefaultChatGptModel = "gpt-5.2";
     public const string DefaultAnthropicModel = "claude-sonnet-4-6";
+    public const string DefaultGeminiModel = "gemini-2.5-pro";
     public const string DefaultOllamaUrl = "http://localhost:11434/v1";
     public const string DefaultLmStudioUrl = "http://localhost:1234/v1";
 
@@ -262,21 +264,25 @@ public static class OnboardingQuickstartEndpoint
         }
         else
         {
-            if (rawKind is not null and not (ProviderKinds.OpenAiCompatible or ProviderKinds.Anthropic))
-                return (Refusals.BadRequest($"A provider's kind is '{ProviderKinds.OpenAiCompatible}' or '{ProviderKinds.Anthropic}'."), null);
+            if (rawKind is not null and not (ProviderKinds.OpenAiCompatible or ProviderKinds.Anthropic or ProviderKinds.Gemini))
+                return (Refusals.BadRequest($"A provider's kind is '{ProviderKinds.OpenAiCompatible}', '{ProviderKinds.Anthropic}', or '{ProviderKinds.Gemini}'."), null);
 
             kind = rawKind ?? ProviderKinds.OpenAiCompatible;
             providerName = TrimOrNull(cmd.ProviderName)
                 ?? (presetId is "ollama" or "lmstudio"
                     ? presetId
-                    : kind == ProviderKinds.Anthropic ? "anthropic" : "local");
+                    : kind == ProviderKinds.Anthropic ? "anthropic"
+                    : kind == ProviderKinds.Gemini ? "gemini"
+                    : "local");
 
             effectiveBaseUrl = TrimOrNull(cmd.BaseUrl)
                 ?? (presetId switch
                 {
                     "ollama" => DefaultOllamaUrl,
                     "lmstudio" => DefaultLmStudioUrl,
-                    _ => kind == ProviderKinds.Anthropic ? AnthropicEndpoint.DefaultBaseUrl : "",
+                    _ => kind == ProviderKinds.Anthropic ? AnthropicEndpoint.DefaultBaseUrl
+                        : kind == ProviderKinds.Gemini ? GeminiEndpoint.DefaultBaseUrl
+                        : "",
                 });
 
             if (!ProviderRules.ValidBaseUrl(effectiveBaseUrl))
@@ -288,6 +294,8 @@ public static class OnboardingQuickstartEndpoint
 
             if (kind == ProviderKinds.Anthropic)
                 defaultModel = DefaultAnthropicModel;
+            else if (kind == ProviderKinds.Gemini)
+                defaultModel = DefaultGeminiModel;
         }
 
         if (!ProviderRules.ValidName(providerName))

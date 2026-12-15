@@ -82,6 +82,7 @@ const kindLabel = computed(() => {
   if (!p) return null
   if (p.kind === 'chatgpt-account') return 'ChatGPT account'
   if (p.kind === 'anthropic') return 'Anthropic'
+  if (p.kind === 'gemini') return 'Google Gemini'
   if (p.kind !== 'openai-compatible') return p.kind
   return presetFor(p.baseUrl)?.label ?? 'OpenAI-compatible endpoint'
 })
@@ -417,7 +418,7 @@ function drop() {
                 type="button"
                 variant="outline"
                 size="lg"
-                :disabled="busy || locked || isTesting || (chosen.kind !== 'anthropic' && !form.baseUrl.trim())"
+                :disabled="busy || locked || isTesting || (chosen.kind !== 'anthropic' && chosen.kind !== 'gemini' && !form.baseUrl.trim())"
                 @click="runTest"
               >
                 {{ isTesting ? 'Testing…' : 'Test connection' }}

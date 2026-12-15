@@ -39,6 +39,9 @@ public static class ErrorDecisions
         // llama.cpp's server: "request (… tokens) exceeds the available context size (… tokens)", "… larger than the max
         // context size …" (HTTP 400, exceed_context_size_error) and "Context size has been exceeded." (a decode failure).
         "context size",
+        // Google Gemini: "The input token count (X) exceeds the maximum number of tokens allowed (Y)."
+        "input token count",
+        "exceeds the maximum number of tokens",
     ];
 
     /// <summary>HTTP status codes that are worth another attempt.</summary>

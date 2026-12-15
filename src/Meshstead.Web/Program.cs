@@ -720,6 +720,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Skills.SkillUpgradeInitialData>()
     .InitializeWith<Meshstead.Web.Admin.ProviderCallRecordInitialData>()
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
+    .InitializeWith<GeminiProviderUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

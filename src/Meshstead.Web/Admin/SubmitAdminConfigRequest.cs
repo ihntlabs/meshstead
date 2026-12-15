@@ -16,6 +16,7 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
+using Meshstead.Providers.Gemini;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Rooms;
 using Meshstead.Search;
@@ -283,10 +284,14 @@ public static class SubmitAdminConfigRequestEndpoint
         {
             kind = string.Equals(req.ProviderKind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
                 ? ProviderKinds.Anthropic
-                : ProviderKinds.OpenAiCompatible;
+                : string.Equals(req.ProviderKind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
+                    ? ProviderKinds.Gemini
+                    : ProviderKinds.OpenAiCompatible;
             effectiveUrl = TrimOrNull(body.EndpointUrl)
                 ?? TrimOrNull(req.EndpointUrl)
-                ?? (kind == ProviderKinds.Anthropic ? AnthropicEndpoint.DefaultBaseUrl : "");
+                ?? (kind == ProviderKinds.Anthropic ? AnthropicEndpoint.DefaultBaseUrl
+                    : kind == ProviderKinds.Gemini ? GeminiEndpoint.DefaultBaseUrl
+                    : "");
 
             if (!ProviderRules.ValidBaseUrl(effectiveUrl))
                 return (Refusals.BadRequest("A provider's address is an absolute http or https URL."), null);

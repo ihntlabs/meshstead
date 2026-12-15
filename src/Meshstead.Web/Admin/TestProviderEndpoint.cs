@@ -1,5 +1,6 @@
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
+using Meshstead.Providers.Gemini;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
@@ -37,6 +38,7 @@ public static class TestProviderEndpoint
         var kind = cmd.Kind.Trim();
         if (!string.Equals(kind, ProviderKinds.OpenAiCompatible, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(kind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(kind, ProviderKinds.Echo, StringComparison.OrdinalIgnoreCase))
         {
             return Refusals.BadRequest($"Unsupported provider kind '{kind}'.");
@@ -88,7 +90,8 @@ public static class TestProviderEndpoint
                 return Refusals.BadRequest(urlErr);
         }
 
-        if (string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+        if ((string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(kind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase))
             && !string.IsNullOrWhiteSpace(cmd.BaseUrl))
         {
             if (!ProviderRules.ValidBaseUrl(cmd.BaseUrl.Trim()))
@@ -116,7 +119,9 @@ public static class TestProviderEndpoint
         var effectiveBaseUrl = string.IsNullOrWhiteSpace(cmd.BaseUrl)
             && string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
             ? AnthropicEndpoint.DefaultBaseUrl
-            : cmd.BaseUrl?.Trim();
+            : string.IsNullOrWhiteSpace(cmd.BaseUrl) && string.Equals(kind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
+                ? GeminiEndpoint.DefaultBaseUrl
+                : cmd.BaseUrl?.Trim();
 
         return tester.TestAsync(kind, effectiveBaseUrl, effectiveKey, ct);
     }
@@ -126,6 +131,8 @@ public static class TestProviderEndpoint
         var trimmed = baseUrl?.Trim().TrimEnd('/') ?? "";
         if (trimmed.Length == 0 && string.Equals(kind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase))
             trimmed = AnthropicEndpoint.DefaultBaseUrl.TrimEnd('/');
+        else if (trimmed.Length == 0 && string.Equals(kind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase))
+            trimmed = GeminiEndpoint.DefaultBaseUrl.TrimEnd('/');
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
             return $"{uri.Scheme.ToLowerInvariant()}://{uri.Authority.ToLowerInvariant()}{uri.AbsolutePath.TrimEnd('/')}{uri.Query}";
         return trimmed.ToLowerInvariant();

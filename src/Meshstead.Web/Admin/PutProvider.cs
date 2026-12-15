@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.Http;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Providers.Gemini;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
@@ -42,8 +43,8 @@ public static class PutProviderEndpoint
         if (!ProviderRules.ValidName(name))
             return new ProblemDetails { Status = 400, Title = "A provider name is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
         if (ProviderRules.NotConfigured(name, directory) is { } configured) return configured;
-        if (cmd.Kind is not (ProviderKinds.OpenAiCompatible or ProviderKinds.Anthropic))
-            return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}' or '{ProviderKinds.Anthropic}'." };
+        if (cmd.Kind is not (ProviderKinds.OpenAiCompatible or ProviderKinds.Anthropic or ProviderKinds.Gemini))
+            return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}', '{ProviderKinds.Anthropic}', or '{ProviderKinds.Gemini}'." };
         if (!ValidBaseUrl(cmd))
             return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
 
@@ -121,25 +122,29 @@ public static class PutProviderEndpoint
     }
 
     internal static string EffectiveBaseUrl(PutProvider cmd) =>
-        string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Anthropic
-            ? AnthropicEndpoint.DefaultBaseUrl
-            : cmd.BaseUrl!.Trim();
+        string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Anthropic ? AnthropicEndpoint.DefaultBaseUrl
+        : string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Gemini ? GeminiEndpoint.DefaultBaseUrl
+        : cmd.BaseUrl!.Trim();
 
     internal static bool SameBaseUrl(string? existingUrl, string existingKind, string? newUrl, string newKind)
     {
         var a = ProviderPresets.NormalizeUrlForCompare(
             string.IsNullOrWhiteSpace(existingUrl) && string.Equals(existingKind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
                 ? AnthropicEndpoint.DefaultBaseUrl
-                : existingUrl);
+                : string.IsNullOrWhiteSpace(existingUrl) && string.Equals(existingKind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
+                    ? GeminiEndpoint.DefaultBaseUrl
+                    : existingUrl);
         var b = ProviderPresets.NormalizeUrlForCompare(
             string.IsNullOrWhiteSpace(newUrl) && string.Equals(newKind, ProviderKinds.Anthropic, StringComparison.OrdinalIgnoreCase)
                 ? AnthropicEndpoint.DefaultBaseUrl
-                : newUrl);
+                : string.IsNullOrWhiteSpace(newUrl) && string.Equals(newKind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
+                    ? GeminiEndpoint.DefaultBaseUrl
+                    : newUrl);
         return string.Equals(a, b, StringComparison.Ordinal);
     }
 
     private static bool ValidBaseUrl(PutProvider cmd) =>
-        (cmd.Kind == ProviderKinds.Anthropic && string.IsNullOrWhiteSpace(cmd.BaseUrl))
+        (cmd.Kind is ProviderKinds.Anthropic or ProviderKinds.Gemini && string.IsNullOrWhiteSpace(cmd.BaseUrl))
         || ProviderRules.ValidBaseUrl(cmd.BaseUrl);
 
     private static bool MayBeKeyless(PutProvider cmd) =>
