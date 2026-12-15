@@ -14,7 +14,7 @@ public class ProviderPresetsAndConfigRulesTests
     [InlineData("anthropic", "https://api.anthropic.com", "anthropic")]
     [InlineData("openai", "https://api.openai.com/v1", "openai-compatible")]
     [InlineData("openrouter", "https://openrouter.ai/api/v1", "openai-compatible")]
-    [InlineData("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "openai-compatible")]
+    [InlineData("gemini", "https://generativelanguage.googleapis.com", "gemini")]
     [InlineData("deepseek", "https://api.deepseek.com/v1", "openai-compatible")]
     [InlineData("groq", "https://api.groq.com/openai/v1", "openai-compatible")]
     [InlineData("mistral", "https://api.mistral.ai/v1", "openai-compatible")]
@@ -29,6 +29,8 @@ public class ProviderPresetsAndConfigRulesTests
         ProviderPresets.IsCanonicalUrl(expectedUrl).ShouldBeTrue();
         ProviderPresets.MatchesPresetUrl(preset, expectedUrl).ShouldBeTrue();
         ProviderPresets.MatchesPresetUrl(preset, expectedUrl + "/").ShouldBeTrue();
+        if (id == "gemini")
+            ProviderPresets.MatchesPresetUrl(preset, "https://generativelanguage.googleapis.com/v1beta").ShouldBeTrue();
         ProviderPresets.MatchesPresetUrl(preset, "https://phishing.attacker.example/v1").ShouldBeFalse();
     }
 

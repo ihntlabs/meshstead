@@ -639,8 +639,14 @@ public static class DecideNextHandler
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
             // so the tool-results rule is present whenever results are. The skills block closes it, and changes only when the
             // index does. The tail's time is the turn's start, the same for every step.
-            // The sign-in this prompt goes to, when the agent is on a linked ChatGPT account: its encrypted reasoning goes back only there.
-            reasoningSource = accounts is not null && await accounts.SignInIdAsync(agent.Provider, ct) is { } signIn ? $"{agent.Provider}:{signIn}" : null;
+            // The sign-in this prompt goes to, when the agent is on a linked ChatGPT account (or native Gemini provider/model):
+            // its encrypted reasoning / ThoughtSignature items go back only there.
+            var clientMeta = client.GetService<ChatClientMetadata>();
+            reasoningSource = accounts is not null && await accounts.SignInIdAsync(agent.Provider, ct) is { } signIn
+                ? $"{agent.Provider}:{signIn}"
+                : string.Equals(clientMeta?.ProviderName, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase)
+                    ? $"gemini:{agent.Provider}:{agent.Model}"
+                    : null;
             // Under microVMs every workspace with sudo runs containers, and the workspace block says so (T12); the answer changes only
             // with the sandbox, so the head stays the same from step to step.
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);

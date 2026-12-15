@@ -36,6 +36,8 @@ public static class ProviderErrors
             if (content is null || content.ToMemory().IsEmpty) return null;
             using var json = JsonDocument.Parse(content);
             var root = json.RootElement;
+            if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0 && root[0].ValueKind == JsonValueKind.Object)
+                root = root[0];
             if (root.ValueKind != JsonValueKind.Object) return null;
             if (root.TryGetProperty("error", out var error))
             {

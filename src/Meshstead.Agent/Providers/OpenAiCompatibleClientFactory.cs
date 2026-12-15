@@ -7,6 +7,7 @@ using OpenAI;
 using Meshstead.Agents;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
+using Meshstead.Providers.Gemini;
 
 namespace Meshstead.Providers;
 
@@ -52,6 +53,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         var p = await directory.FindAsync(provider, ct);
         if (IsChatGpt(p)) return (await ChatGptModelsAsync(p!, ct)).FirstOrDefault(m => m.Slug == model).Window;
         if (p is { Kind: ProviderKinds.Anthropic }) return await AnthropicWindowAsync(p, model, ct);
+        if (p is { Kind: ProviderKinds.Gemini }) return await GeminiWindowAsync(p, model, ct);
         // Echo takes any name and has no window; unknown providers are refused elsewhere.
         if (p is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { } baseUrl }) return null;
         var key = EffectiveApiKey(p);
@@ -103,6 +105,28 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         }
     }
 
+    private async Task<int?> GeminiWindowAsync(ResolvedProvider p, string model, CancellationToken ct)
+    {
+        if (p.KeyUnreadable || string.IsNullOrWhiteSpace(p.ApiKey)) return null;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            var client = GeminiEndpoint.CreateClient(p.ApiKey, p.BaseUrl, http);
+            var info = await client.Models.GetAsync(GeminiEndpoint.NormalizeModelId(model), cancellationToken: timeout.Token);
+            return info.InputTokenLimit is > 0 ? info.InputTokenLimit : GeminiEndpoint.DefaultWindowFor(model);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return GeminiEndpoint.DefaultWindowFor(model);
+        }
+    }
+
     public async Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
@@ -118,6 +142,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
             }
         }
         if (p is { Kind: ProviderKinds.Anthropic }) return await AnthropicModelsAsync(p, ct);
+        if (p is { Kind: ProviderKinds.Gemini }) return await GeminiModelsAsync(p, ct);
         if (p is not { Kind: ProviderKinds.OpenAiCompatible })
             return new ProviderModels(null); // echo takes any name; unknown providers are refused elsewhere
         if (p.KeyUnreadable) return new ProviderModels(null, ProviderDirectory.UnreadableKey(provider));
@@ -163,6 +188,52 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return new ProviderModels(null, $"The provider didn't answer within {ListTimeout.TotalSeconds:0} seconds.");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new ProviderModels(null, ProviderErrors.Scrub(ProviderErrors.Describe(e), p.ApiKey));
+        }
+    }
+
+    private async Task<ProviderModels> GeminiModelsAsync(ResolvedProvider p, CancellationToken ct)
+    {
+        if (p.KeyUnreadable) return new ProviderModels(null, ProviderDirectory.UnreadableKey(p.Name));
+        if (string.IsNullOrWhiteSpace(p.ApiKey)) return new ProviderModels(null, $"Provider '{p.Name}' has no ApiKey.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            var client = GeminiEndpoint.CreateClient(p.ApiKey, p.BaseUrl, http);
+            var ids = new List<string>();
+            var pager = await client.Models.ListAsync(new Google.GenAI.Types.ListModelsConfig { PageSize = 100 }, timeout.Token);
+            var pages = 0;
+            while (pages < 5)
+            {
+                pages++;
+                foreach (var m in pager.CurrentPage)
+                {
+                    if (string.IsNullOrWhiteSpace(m.Name)) continue;
+                    if (m.SupportedActions is { Count: > 0 } actions
+                        && !actions.Any(a => string.Equals(a, "generateContent", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+                    var id = GeminiEndpoint.NormalizeModelId(m.Name);
+                    if (id.Length > 0) ids.Add(id);
+                }
+                if (!pager.HasMorePages || !await pager.NextPageAsync()) break;
+            }
+            return new ProviderModels(ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ProviderModels(null, $"The provider didn't answer within {ListTimeout.TotalSeconds:0} seconds.");
+        }
+        catch (Google.GenAI.ApiException e)
+        {
+            var detail = e.StatusCode > 0 ? $"HTTP {e.StatusCode}: {e.Message}" : e.Message;
+            return new ProviderModels(null, ProviderErrors.Scrub(detail, p.ApiKey));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -218,7 +289,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
     public async Task<bool> HasProviderAsync(string provider, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
-        return p is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo or ProviderKinds.Anthropic } || IsChatGpt(p);
+        return p is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo or ProviderKinds.Anthropic or ProviderKinds.Gemini } || IsChatGpt(p);
     }
 
     /// <summary>A ChatGPT account is only ever one an admin linked in the app: a configured entry of that kind is unsupported.</summary>
@@ -272,6 +343,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
             ProviderKinds.Echo => new ScrubbingChatClient(new EchoChatClient(), null),
             ProviderKinds.OpenAiCompatible => Chat(agent, p),
             ProviderKinds.Anthropic => AnthropicChat(agent, p),
+            ProviderKinds.Gemini => GeminiChat(agent, p),
             ProviderKinds.ChatGptAccount when IsChatGpt(p) => new ScrubbingChatClient(new StreamingOnlyChatClient(
                 new MultimodalContentChatClient(
                     new ChatGptChatClient(agent.Model, (failed, token) => accounts!.CredentialAsync(p.Name, failed, token), http),
@@ -287,6 +359,20 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         try
         {
             return new ScrubbingChatClient(new AnthropicChatClient(agent.Model, p.ApiKey, p.BaseUrl, http), p.ApiKey);
+        }
+        catch (Exception e) when (e is not ProviderException)
+        {
+            throw Unusable(ProviderErrors.Scrub(ProviderErrors.Describe(e), p.ApiKey));
+        }
+    }
+
+    private IChatClient GeminiChat(AgentDefinition agent, ResolvedProvider p)
+    {
+        if (p.KeyUnreadable) throw Unusable(ProviderDirectory.UnreadableKey(p.Name));
+        if (string.IsNullOrWhiteSpace(p.ApiKey)) throw Unusable($"Provider '{p.Name}' has no ApiKey.");
+        try
+        {
+            return new ScrubbingChatClient(new GeminiChatClient(agent.Model, p.ApiKey, p.BaseUrl, http), p.ApiKey);
         }
         catch (Exception e) when (e is not ProviderException)
         {
@@ -324,6 +410,15 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         {
             var probe = new ResolvedProvider("test", ProviderKinds.Anthropic, baseUrl, apiKey, "stored", !string.IsNullOrEmpty(apiKey), null, KeyUnreadable: false);
             var res = await AnthropicModelsAsync(probe, ct);
+            return res.Error is null
+                ? new ProviderTestResult(true, res.Models?.Count ?? 0, null)
+                : new ProviderTestResult(false, 0, res.Error);
+        }
+
+        if (string.Equals(kind, ProviderKinds.Gemini, StringComparison.OrdinalIgnoreCase))
+        {
+            var probe = new ResolvedProvider("test", ProviderKinds.Gemini, baseUrl, apiKey, "stored", !string.IsNullOrEmpty(apiKey), null, KeyUnreadable: false);
+            var res = await GeminiModelsAsync(probe, ct);
             return res.Error is null
                 ? new ProviderTestResult(true, res.Models?.Count ?? 0, null)
                 : new ProviderTestResult(false, 0, res.Error);

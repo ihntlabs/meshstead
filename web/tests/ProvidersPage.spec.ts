@@ -14,6 +14,7 @@ async function mountPage(providers: unknown[]) {
     'PUT /api/admin/providers/deepseek': { status: 204 },
     'PUT /api/admin/providers/openrouter': { status: 204 },
     'PUT /api/admin/providers/anthropic': { status: 204 },
+    'PUT /api/admin/providers/gemini': { status: 204 },
     'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
     'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
     'GET /api/admin/providers': { status: 200, body: [] },
@@ -372,6 +373,42 @@ describe('ProvidersPage', () => {
     expect(JSON.parse(put![1]!.body as string)).toEqual({
       kind: 'anthropic',
       baseUrl: 'https://api.anthropic.com',
+      apiKey: null,
+    })
+  })
+
+  it('gemini_preset_fills_and_submits_gemini_kind', async () => {
+    const { wrapper, fetchMock } = await mountPage([])
+    await pickKind(wrapper, 'Google Gemini')
+    expect(value(wrapper, 'provider-name')).toBe('gemini')
+    expect(value(wrapper, 'provider-base-url')).toBe('https://generativelanguage.googleapis.com')
+
+    await wrapper.get('input#provider-key').setValue('AIzaSy-secret-key-1234')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(String(put![0])).toContain('/api/admin/providers/gemini')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      apiKey: 'AIzaSy-secret-key-1234',
+      create: true,
+    })
+  })
+
+  it('editing_a_gemini_provider_keeps_its_kind_and_label', async () => {
+    const gemini = { name: 'gemini', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', source: 'stored', keySet: true, keyLast4: '1234', keyUnreadable: false }
+    const { wrapper, fetchMock } = await mountPage([gemini])
+
+    expect(wrapper.get('[data-provider-kind]').text()).toBe('Google Gemini')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
       apiKey: null,
     })
   })

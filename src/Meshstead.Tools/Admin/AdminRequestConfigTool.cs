@@ -57,7 +57,7 @@ public sealed partial class AdminRequestConfigTool : ITool
             },
             "provider_kind": {
               "type": "string",
-              "enum": ["openai-compatible", "anthropic", "chatgpt-account"],
+              "enum": ["openai-compatible", "anthropic", "gemini", "chatgpt-account"],
               "description": "Provider kind when preset is custom."
             },
             "base_url": {
@@ -370,7 +370,9 @@ public sealed partial class AdminRequestConfigTool : ITool
             return "Provider name must be 2–32 lowercase letters, digits, or dashes starting with a letter.";
         req.ProviderKind = string.Equals(rawProvKind?.Trim(), "anthropic", StringComparison.OrdinalIgnoreCase)
             ? "anthropic"
-            : "openai-compatible";
+            : string.Equals(rawProvKind?.Trim(), "gemini", StringComparison.OrdinalIgnoreCase)
+                ? "gemini"
+                : "openai-compatible";
 
         if (!string.IsNullOrWhiteSpace(rawUrl))
         {

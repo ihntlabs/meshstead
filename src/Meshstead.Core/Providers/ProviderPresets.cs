@@ -33,7 +33,7 @@ public static class ProviderPresets
         new("anthropic", "Anthropic", PresetCategory.LlmProvider, "anthropic", "https://api.anthropic.com", "claude-sonnet-4-6"),
         new("openai", "OpenAI", PresetCategory.LlmProvider, "openai-compatible", "https://api.openai.com/v1", "gpt-5.2"),
         new("openrouter", "OpenRouter", PresetCategory.LlmProvider, "openai-compatible", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4-6"),
-        new("gemini", "Google Gemini", PresetCategory.LlmProvider, "openai-compatible", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-pro"),
+        new("gemini", "Google Gemini", PresetCategory.LlmProvider, "gemini", "https://generativelanguage.googleapis.com", "gemini-2.5-pro"),
         new("deepseek", "DeepSeek", PresetCategory.LlmProvider, "openai-compatible", "https://api.deepseek.com/v1", "deepseek-chat"),
         new("groq", "Groq", PresetCategory.LlmProvider, "openai-compatible", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
         new("mistral", "Mistral", PresetCategory.LlmProvider, "openai-compatible", "https://api.mistral.ai/v1", "mistral-large-latest"),
@@ -52,6 +52,8 @@ public static class ProviderPresets
             .Concat(
             [
                 NormalizeUrlForCompare("https://generativelanguage.googleapis.com/v1beta"),
+                NormalizeUrlForCompare("https://generativelanguage.googleapis.com/v1"),
+                NormalizeUrlForCompare("https://generativelanguage.googleapis.com/v1beta/openai"),
                 NormalizeUrlForCompare("https://api.anthropic.com/v1"),
             ])
             .Where(u => u.Length > 0)
@@ -94,6 +96,13 @@ public static class ProviderPresets
         // Anthropic accepts either https://api.anthropic.com or https://api.anthropic.com/v1
         if (string.Equals(preset.Id, "anthropic", StringComparison.OrdinalIgnoreCase)
             && string.Equals(b, NormalizeUrlForCompare("https://api.anthropic.com/v1"), StringComparison.Ordinal))
+        {
+            return true;
+        }
+        // Gemini accepts root, /v1beta, or /v1
+        if (string.Equals(preset.Id, "gemini", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(b, NormalizeUrlForCompare("https://generativelanguage.googleapis.com/v1beta"), StringComparison.Ordinal)
+                || string.Equals(b, NormalizeUrlForCompare("https://generativelanguage.googleapis.com/v1"), StringComparison.Ordinal)))
         {
             return true;
         }

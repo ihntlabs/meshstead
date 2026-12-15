@@ -48,4 +48,5 @@ public static class ProviderKinds
     /// <summary>A linked ChatGPT account (stored only, at most one per org).</summary>
     public const string ChatGptAccount = "chatgpt-account";
     public const string Anthropic = "anthropic";
+    public const string Gemini = "gemini";
 }

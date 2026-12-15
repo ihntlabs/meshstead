@@ -3,7 +3,7 @@
  * OpenAI-compatible provider, while Anthropic saves as `anthropic` and ChatGPT signs in as `chatgpt-account`.
  * The id is also the name it suggests.
  */
-export type ProviderKind = 'openai-compatible' | 'anthropic' | 'chatgpt-account'
+export type ProviderKind = 'openai-compatible' | 'anthropic' | 'gemini' | 'chatgpt-account'
 export type ProviderPreset = { id: string; label: string; baseUrl: string | null; group: 'hosted' | 'local' | 'account' | 'other'; kind?: ProviderKind }
 
 export const providerPresets: ProviderPreset[] = [
@@ -13,7 +13,7 @@ export const providerPresets: ProviderPreset[] = [
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', group: 'hosted' },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', group: 'hosted' },
   { id: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai/v1', group: 'hosted' },
-  { id: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', group: 'hosted' },
+  { id: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com', group: 'hosted', kind: 'gemini' },
   { id: 'xai', label: 'xAI', baseUrl: 'https://api.x.ai/v1', group: 'hosted' },
   { id: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', group: 'local' },
   { id: 'lmstudio', label: 'LM Studio', baseUrl: 'http://localhost:1234/v1', group: 'local' },
