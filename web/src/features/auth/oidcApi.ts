@@ -58,52 +58,6 @@ export type OidcDiscoveryTestView = {
   jwkCount: number
 }
 
-export type OidcProviderPreset = {
-  id: 'entra' | 'google' | 'okta' | 'authentik' | 'custom'
-  label: string
-  displayName: string
-  issuerHint: string
-  defaultScopes: string[]
-}
-
-export const OIDC_PRESETS: OidcProviderPreset[] = [
-  {
-    id: 'entra',
-    label: 'Microsoft Entra ID',
-    displayName: 'Microsoft',
-    issuerHint: 'https://login.microsoftonline.com/<tenant-id>/v2.0',
-    defaultScopes: ['openid', 'profile', 'email'],
-  },
-  {
-    id: 'google',
-    label: 'Google Workspace',
-    displayName: 'Google',
-    issuerHint: 'https://accounts.google.com',
-    defaultScopes: ['openid', 'profile', 'email'],
-  },
-  {
-    id: 'okta',
-    label: 'Okta',
-    displayName: 'Okta',
-    issuerHint: 'https://<your-domain>.okta.com/oauth2/default',
-    defaultScopes: ['openid', 'profile', 'email'],
-  },
-  {
-    id: 'authentik',
-    label: 'Authentik / Pocket ID',
-    displayName: 'SSO',
-    issuerHint: 'https://auth.example.com/application/o/meshstead/',
-    defaultScopes: ['openid', 'profile', 'email'],
-  },
-  {
-    id: 'custom',
-    label: 'Custom OIDC',
-    displayName: 'Single sign-on',
-    issuerHint: 'https://idp.example.com',
-    defaultScopes: ['openid', 'profile', 'email'],
-  },
-]
-
 export const getOidcStatus = () => api<OidcPublicStatus>('/api/auth/oidc/status')
 
 export const getMyOidcStatus = () => api<MyOidcStatus>('/api/me/oidc')

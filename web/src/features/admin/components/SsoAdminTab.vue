@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy } from '@lucide/vue'
+import { Check, ChevronRight, Copy, Eye, EyeOff } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, watch } from 'vue'
@@ -8,18 +8,20 @@ import { problemMessage } from '@/features/auth/messages'
 import {
   deleteAdminOidc,
   getAdminOidc,
-  OIDC_PRESETS,
   putAdminOidc,
   testAdminOidc,
+  type OidcAdminView,
   type OidcDiscoveryTestView,
-  type OidcProviderPreset,
 } from '@/features/auth/oidcApi'
 import { keys } from '@/shared/query/keys'
+import { Badge, type BadgeVariants } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Separator } from '@/shared/ui/separator'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
 
@@ -33,16 +35,30 @@ const displayName = shallowRef('Single sign-on')
 const issuerUrl = shallowRef('')
 const clientId = shallowRef('')
 const clientSecret = shallowRef('')
+const showSecret = shallowRef(false)
 const scopesText = shallowRef('openid profile email')
 const domainsText = shallowRef('')
 const autoProvisionUsers = shallowRef(false)
-const selectedPreset = shallowRef<OidcProviderPreset['id']>('custom')
-const issuerHint = shallowRef('https://idp.example.com')
+const advancedOpen = shallowRef(false)
 
 const busy = shallowRef<'save' | 'delete' | 'test' | null>(null)
 const error = shallowRef('')
 const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
 const testResult = shallowRef<OidcDiscoveryTestView | null>(null)
+
+const statusBadge = computed<{ label: string; variant: BadgeVariants['variant'] }>(() => {
+  const val = config.value
+  if (val?.enabled && val.ssoOnly) return { label: 'SSO-only', variant: 'default' }
+  if (val?.enabled) return { label: 'Enabled', variant: 'secondary' }
+  if (val?.configured) return { label: 'Disabled', variant: 'outline' }
+  return { label: 'Not configured', variant: 'outline' }
+})
+
+const secretPlaceholder = computed(() =>
+  config.value?.clientSecretSet
+    ? `Saved (••••${config.value.clientSecretLast4 ?? ''}) — leave blank to keep`
+    : 'Optional for public PKCE clients',
+)
 
 const confirmKind = shallowRef<'enable-sso-only' | 'disable-oidc' | 'remove-oidc' | null>(null)
 const confirmOpen = computed({
@@ -95,6 +111,23 @@ const confirmDescription = computed(() => {
   }
 })
 
+function isDefaultScopes(scopes: string[]): boolean {
+  const normalized = scopes.map((s) => s.trim().toLowerCase()).filter(Boolean)
+  return (
+    normalized.length === 3 &&
+    normalized[0] === 'openid' &&
+    normalized[1] === 'profile' &&
+    normalized[2] === 'email'
+  )
+}
+
+function hasCustomAdvanced(val: OidcAdminView): boolean {
+  const display = val.providerDisplay.trim()
+  const customDisplay = display !== '' && display !== 'Single sign-on'
+  const customScopes = val.scopes.length > 0 && !isDefaultScopes(val.scopes)
+  return customDisplay || customScopes || val.allowedEmailDomains.length > 0 || val.autoProvisionUsers
+}
+
 watch(
   config,
   (val) => {
@@ -105,9 +138,11 @@ watch(
     issuerUrl.value = val.issuerUrl
     clientId.value = val.clientId
     clientSecret.value = ''
+    showSecret.value = false
     scopesText.value = val.scopes.join(' ')
     domainsText.value = val.allowedEmailDomains.join(', ')
     autoProvisionUsers.value = val.autoProvisionUsers
+    advancedOpen.value = hasCustomAdvanced(val)
   },
   { immediate: true },
 )
@@ -116,11 +151,8 @@ watch(enabled, (isEnabled) => {
   if (!isEnabled) ssoOnly.value = false
 })
 
-function applyPreset(preset: OidcProviderPreset) {
-  selectedPreset.value = preset.id
-  displayName.value = preset.displayName
-  scopesText.value = preset.defaultScopes.join(' ')
-  issuerHint.value = preset.issuerHint
+function onAdvancedToggle(event: Event) {
+  advancedOpen.value = (event.target as HTMLDetailsElement).open
 }
 
 async function copyCallbackUrl() {
@@ -171,6 +203,7 @@ async function performSave() {
       autoProvisionUsers: autoProvisionUsers.value,
     })
     clientSecret.value = ''
+    showSecret.value = false
     toast.success('Single sign-on settings saved.')
     await queryClient.invalidateQueries({ queryKey: keys.oidcAdmin.root() })
   } catch (e) {
@@ -234,104 +267,186 @@ async function handleConfirm() {
 
     <template v-else-if="config">
       <Card>
-        <CardHeader>
+        <CardHeader class="gap-x-3">
           <CardTitle>OpenID Connect (OIDC) single sign-on</CardTitle>
           <CardDescription>
-            Allow members to sign in with Entra ID, Google Workspace, Okta, Authentik, Pocket ID, or any standard OIDC provider.
+            Connect Entra ID, Google Workspace, Okta, Authentik, Pocket ID, or any standard OIDC provider.
           </CardDescription>
+          <CardAction>
+            <Badge :variant="statusBadge.variant" data-sso-status>
+              {{ statusBadge.label }}
+            </Badge>
+          </CardAction>
         </CardHeader>
-        <CardContent class="flex flex-col gap-5">
-          <div class="flex flex-col gap-2">
-            <span class="text-sm font-medium">Provider preset</span>
-            <div class="flex flex-wrap gap-2">
-              <Button
-                v-for="preset in OIDC_PRESETS"
-                :key="preset.id"
-                type="button"
-                size="sm"
-                :variant="selectedPreset === preset.id ? 'default' : 'outline'"
-                :data-preset="preset.id"
-                @click="applyPreset(preset)"
-              >
-                {{ preset.label }}
-              </Button>
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-1.5 rounded-xl border bg-secondary/40 p-3">
-            <span class="text-xs font-medium text-muted-foreground">Redirect / Callback URL (register this in your identity provider)</span>
-            <div class="flex items-center gap-2">
-              <code class="flex-1 truncate text-xs font-mono" data-callback-url>{{ config.callbackUrl }}</code>
-              <Button type="button" size="sm" variant="outline" data-copy-callback @click="copyCallbackUrl">
-                <Check v-if="copied" class="size-3.5" />
-                <Copy v-else class="size-3.5" />
-                {{ copied ? 'Copied' : 'Copy' }}
-              </Button>
-            </div>
-          </div>
-
-          <form data-form="oidc-admin" class="flex flex-col gap-4" @submit.prevent="requestSave">
-            <label class="flex items-center gap-2.5 text-sm font-medium">
-              <input id="oidc-enabled" v-model="enabled" type="checkbox" class="size-4 rounded border-border" />
-              Enable single sign-on on the sign-in page
-            </label>
-
-            <div class="flex flex-col gap-1">
-              <label class="flex items-center gap-2.5 text-sm font-medium">
-                <input
-                  id="oidc-sso-only"
-                  v-model="ssoOnly"
-                  type="checkbox"
-                  class="size-4 rounded border-border"
-                  :disabled="!enabled"
-                />
-                Require single sign-on (SSO-only)
-              </label>
-              <p class="pl-6 text-xs text-muted-foreground">
-                Disables local password and passkey sign-in for everyone. You must link your own SSO account before enabling this.
-              </p>
-            </div>
-
-            <FieldGroup>
+        <CardContent>
+          <form data-form="oidc-admin" class="flex flex-col gap-5" @submit.prevent="requestSave">
+            <FieldGroup data-connection-fields>
               <Field>
-                <FieldLabel for="oidc-display-name">Button label</FieldLabel>
-                <Input id="oidc-display-name" v-model="displayName" maxlength="100" placeholder="Okta" />
+                <FieldLabel for="oidc-callback-url">Callback URL</FieldLabel>
+                <div class="flex items-center gap-2">
+                  <Input
+                    id="oidc-callback-url"
+                    :model-value="config.callbackUrl"
+                    readonly
+                    data-callback-url
+                    class="flex-1 bg-muted/40 font-mono text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="h-11 shrink-0"
+                    data-copy-callback
+                    @click="copyCallbackUrl"
+                  >
+                    <Check v-if="copied" class="size-3.5" aria-hidden="true" />
+                    <Copy v-else class="size-3.5" aria-hidden="true" />
+                    {{ copied ? 'Copied' : 'Copy' }}
+                  </Button>
+                </div>
+                <FieldDescription>Register this redirect URL in your identity provider.</FieldDescription>
               </Field>
+
               <Field>
                 <FieldLabel for="oidc-issuer">Issuer URL</FieldLabel>
-                <Input id="oidc-issuer" v-model="issuerUrl" :placeholder="issuerHint" />
-                <FieldDescription>Must use https:// (discovery reads /.well-known/openid-configuration).</FieldDescription>
+                <Input
+                  id="oidc-issuer"
+                  v-model="issuerUrl"
+                  type="url"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="https://idp.example.com"
+                />
+                <FieldDescription>Uses /.well-known/openid-configuration over https://.</FieldDescription>
               </Field>
+
               <Field>
                 <FieldLabel for="oidc-client-id">Client ID</FieldLabel>
-                <Input id="oidc-client-id" v-model="clientId" autocomplete="off" />
-              </Field>
-              <Field>
-                <FieldLabel for="oidc-client-secret">Client secret</FieldLabel>
                 <Input
-                  id="oidc-client-secret"
-                  v-model="clientSecret"
-                  type="password"
-                  autocomplete="new-password"
-                  :placeholder="config.clientSecretSet ? `Saved (••••${config.clientSecretLast4 ?? ''}) — leave blank to keep` : 'Optional for public PKCE clients'"
+                  id="oidc-client-id"
+                  v-model="clientId"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                 />
               </Field>
+
               <Field>
-                <FieldLabel for="oidc-scopes">Scopes</FieldLabel>
-                <Input id="oidc-scopes" v-model="scopesText" placeholder="openid profile email" />
-              </Field>
-              <Field>
-                <FieldLabel for="oidc-domains">Allowed email domains</FieldLabel>
-                <Input id="oidc-domains" v-model="domainsText" placeholder="example.com, subsidiary.com (leave blank for any)" />
+                <FieldLabel for="oidc-client-secret">Client secret</FieldLabel>
+                <div class="relative">
+                  <Input
+                    id="oidc-client-secret"
+                    v-model="clientSecret"
+                    :type="showSecret ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    class="pr-11 pointer-coarse:pr-12"
+                    :placeholder="secretPlaceholder"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground hover:text-foreground pointer-coarse:right-0"
+                    :aria-pressed="showSecret"
+                    :aria-label="showSecret ? 'Hide client secret' : 'Show client secret'"
+                    @click="showSecret = !showSecret"
+                  >
+                    <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
+                    <Eye v-else class="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
               </Field>
             </FieldGroup>
 
-            <label class="flex items-center gap-2.5 text-sm">
-              <input id="oidc-auto-provision" v-model="autoProvisionUsers" type="checkbox" class="size-4 rounded border-border" />
-              Automatically create a member account on first SSO sign-in
-            </label>
+            <Separator />
 
-            <div v-if="testResult" data-test-result class="rounded-xl border bg-secondary/30 px-3.5 py-2.5 text-sm">
+            <fieldset data-signin-controls>
+              <legend class="mb-3 text-sm font-semibold">Sign-in</legend>
+              <div class="flex flex-col gap-3">
+                <div class="flex items-center gap-3">
+                  <Checkbox id="oidc-enabled" v-model="enabled" />
+                  <label for="oidc-enabled" class="cursor-pointer text-sm font-medium leading-snug select-none">
+                    Enable single sign-on on the sign-in page
+                  </label>
+                </div>
+
+                <div class="flex items-start gap-3">
+                  <Checkbox id="oidc-sso-only" v-model="ssoOnly" :disabled="!enabled" class="mt-0.5" />
+                  <div class="flex flex-col gap-1">
+                    <label
+                      for="oidc-sso-only"
+                      class="text-sm font-medium leading-snug select-none"
+                      :class="enabled ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground'"
+                    >
+                      Require single sign-on (SSO-only)
+                    </label>
+                    <p class="text-xs text-muted-foreground">
+                      Disables local password and passkey sign-in. Link your own SSO account before enabling.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <details
+              :open="advancedOpen"
+              data-advanced-options
+              class="group rounded-xl border border-border/70 bg-muted/20"
+              @toggle="onAdvancedToggle"
+            >
+              <summary
+                class="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium select-none focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+              >
+                <ChevronRight
+                  class="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90"
+                  aria-hidden="true"
+                />
+                <span>Advanced options</span>
+                <span class="ml-auto hidden text-xs font-normal text-muted-foreground sm:inline group-open:hidden">
+                  Button label, scopes, domains
+                </span>
+              </summary>
+              <div class="border-t border-border/60 px-4 py-4">
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel for="oidc-display-name">Button label</FieldLabel>
+                    <Input id="oidc-display-name" v-model="displayName" maxlength="100" placeholder="Single sign-on" />
+                  </Field>
+                  <Field>
+                    <FieldLabel for="oidc-scopes">Scopes</FieldLabel>
+                    <Input
+                      id="oidc-scopes"
+                      v-model="scopesText"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      placeholder="openid profile email"
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel for="oidc-domains">Allowed email domains</FieldLabel>
+                    <Input
+                      id="oidc-domains"
+                      v-model="domainsText"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      placeholder="example.com, subsidiary.com"
+                    />
+                  </Field>
+                  <div class="flex items-center gap-3">
+                    <Checkbox id="oidc-auto-provision" v-model="autoProvisionUsers" />
+                    <label for="oidc-auto-provision" class="cursor-pointer text-sm leading-snug select-none">
+                      Automatically create a member account on first SSO sign-in
+                    </label>
+                  </div>
+                </FieldGroup>
+              </div>
+            </details>
+
+            <div v-if="testResult" data-test-result role="status" class="rounded-xl border bg-secondary/30 px-3.5 py-2.5 text-sm">
               <template v-if="testResult.reachable">
                 Discovery reachable ({{ testResult.latencyMs }} ms); {{ testResult.jwkCount }} signing key(s) found.
               </template>
@@ -342,7 +457,7 @@ async function handleConfirm() {
 
             <p v-if="error" data-error role="alert" class="text-sm font-semibold text-destructive">{{ error }}</p>
 
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Button type="submit" :disabled="busy !== null">
                 <Spinner v-if="busy === 'save'" data-icon="inline-start" />
                 Save settings
@@ -352,10 +467,10 @@ async function handleConfirm() {
                 Test discovery
               </Button>
               <Button
-                v-if="config.configured"
+                v-if="config?.configured"
                 type="button"
                 variant="ghost"
-                class="text-destructive"
+                class="ml-auto text-destructive"
                 data-delete-oidc
                 :disabled="busy !== null"
                 @click="requestRemove"
