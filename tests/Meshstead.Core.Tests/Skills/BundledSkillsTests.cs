@@ -64,6 +64,7 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("danger:force-push");
         guide.Body.ShouldContain("Reasoning Effort");
         guide.Body.ShouldContain("scratchpad");
+        guide.Body.ShouldContain("render_card");
         guide.Body.ShouldContain("knowledge_search");
         guide.Body.ShouldContain("board_list");
         guide.Body.ShouldContain("card_dispatch");
@@ -122,6 +123,9 @@ public class BundledSkillsTests
         integrations.Body.ShouldContain("network_allow_endpoints");
         integrations.Body.ShouldContain("tool_search");
         integrations.Body.ShouldNotContain("mcp_tool_search");
+        integrations.Body.ShouldContain("ui://");
+        integrations.Body.ShouldContain("SEP-1865");
+        integrations.Body.ShouldContain("application/vnd.meshstead.card+json");
 
         // GitHub PAT vs OAuth App guidance
         integrations.Body.ShouldContain("Fine-grained PAT");

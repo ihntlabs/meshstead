@@ -118,6 +118,36 @@ public sealed record KnowledgeCitationOutput(
     string? HeadingPath = null) : ToolOutput;
 
 /// <summary>
+/// A structured declarative UI card rendered inline in chat (<c>ui-card</c> part). Accepted from <c>render_card</c>
+/// or MCP tools; validated and secret-scrubbed by <c>ToolOutputChecks</c>.
+/// </summary>
+public sealed record UiCardOutput(string Json, bool Untrusted = false) : ToolOutput;
+
+/// <summary>
+/// An interactive MCP App (<c>mcp-app</c> part, SEP-1865) produced by an MCP tool whose metadata declares a
+/// <c>ui://</c> resource. Accepted only from MCP tools; <see cref="ArtifactId"/> (when present) references the
+/// fetched HTML bundle in <c>IArtifactFileStore</c>, validated and secret-scrubbed by <c>ToolOutputChecks</c>.
+/// </summary>
+public sealed record McpAppOutput(
+    Guid ServerId,
+    string ServerSlug,
+    string ServerName,
+    string RemoteToolName,
+    string ResourceUri,
+    string Title,
+    string? ArtifactId,
+    string MimeType,
+    string? CspJson,
+    bool ClipboardWrite,
+    bool PrefersBorder,
+    string? ToolInputJson,
+    string? ToolResultText,
+    string? StructuredContentJson,
+    bool IsError,
+    bool Untrusted,
+    string Source = "org-mcp") : ToolOutput;
+
+/// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of
 /// the stored resource the call changes, resolved by the tool itself; who may approve follows from it.
 /// A need made with <see cref="Fails"/> says instead that the call can't go ahead at all.

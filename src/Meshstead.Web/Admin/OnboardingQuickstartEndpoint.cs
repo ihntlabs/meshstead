@@ -101,6 +101,7 @@ public static class OnboardingQuickstartEndpoint
     [
         // Everyday generalist & personal assistance
         "current_time",
+        RenderCardTool.Name,
         SearchSetting.ToolName,
         "web_fetch",
         MemoryTools.Save,

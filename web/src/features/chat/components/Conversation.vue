@@ -390,6 +390,11 @@ function useStarter(text: string) {
   void composer.value?.focus()
 }
 
+function onTurnActionPrompt(text: string, autoSend: boolean) {
+  if (autoSend && !chat.composerDisabled) handleComposerSend(text)
+  else { draft.value = text; void composer.value?.focus() }
+}
+
 /**
  * Words another page left for this room (Jobs "Edit in chat" or Web Share Target): typed into the active composer draft as
  * soon as the room's landing thread has settled, once, and the caret waits at the end of them.
@@ -716,6 +721,7 @@ watch(
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
+                @action-prompt="onTurnActionPrompt"
               />
             </template>
           </div>
@@ -749,6 +755,7 @@ watch(
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
+                @action-prompt="onTurnActionPrompt"
               />
             </div>
           </template>

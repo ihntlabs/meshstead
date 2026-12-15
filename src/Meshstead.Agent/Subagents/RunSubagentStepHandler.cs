@@ -175,7 +175,7 @@ public static class RunSubagentStepHandler
                 {
                     if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth)
                         continue;
-                    foreach (var spec in server.EnabledTools())
+                    foreach (var spec in server.EnabledModelTools())
                     {
                         if (allowedSet.Contains(spec.ToolName))
                             offered.Add(McpRules.ToToolDefinition(server, spec));

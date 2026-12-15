@@ -102,6 +102,7 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ExternalMemoryKeySecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
         services.AddSingleton<ITool, ScratchpadTool>();
+        services.AddSingleton<ITool, RenderCardTool>();
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();

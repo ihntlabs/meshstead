@@ -4,10 +4,12 @@ using Meshstead.Addressing;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Delivery;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Turns;
+using Meshstead.UiCards;
 
 namespace Meshstead.Web.Chat;
 
@@ -93,7 +95,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
         // Only what a reload would show too: a part the projection rejects has no file to fetch.
-        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part) || IsPreview(part) || IsKnowledgeCitation(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
+        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part) || IsPreview(part) || IsKnowledgeCitation(part) || IsUiCard(part) || IsMcpApp(part))
+            || registry.InThread(ctx.Thread.Value).Count == 0)
+            return;
 
         OrgSnapshot org;
         await using (var q = store.QuerySession())
@@ -117,6 +121,16 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     private static bool IsKnowledgeCitation(TurnPartAdded part) =>
         part is { Kind: TurnPartKinds.KnowledgeCitation, KindVersion: TurnPartKinds.KnowledgeCitationVersion }
         && Meshstead.Knowledge.KnowledgeCitationPartData.TryParse(part.DataJson) is not null;
+
+    /// <summary>A structured declarative UI card part, version 1.</summary>
+    private static bool IsUiCard(TurnPartAdded part) =>
+        part is { Kind: TurnPartKinds.UiCard, KindVersion: TurnPartKinds.UiCardVersion }
+        && UiCardPartData.TryParse(part.DataJson) is not null;
+
+    /// <summary>An interactive sandboxed MCP App part, version 1.</summary>
+    private static bool IsMcpApp(TurnPartAdded part) =>
+        part is { Kind: TurnPartKinds.McpApp, KindVersion: TurnPartKinds.McpAppVersion }
+        && McpAppPartData.TryParse(part.DataJson) is not null;
 
     /// <summary>The turn ended: clients drop its bubble. To the turn's audience still in the room.</summary>
     public Task TurnCompleted(TurnContext ctx) =>

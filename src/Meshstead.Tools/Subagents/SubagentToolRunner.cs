@@ -88,6 +88,14 @@ public sealed class SubagentToolRunner(
         else if (name.StartsWith("mcp_", StringComparison.Ordinal)
             && await services.GetRequiredService<McpServerStore>().FindToolAsync(request.Context.Org, name, ct) is { } foundMcp)
         {
+            if (!foundMcp.Spec.ModelVisible)
+            {
+                return new SubagentToolExecutionResult(
+                    ToolOutcome.Refused,
+                    $"Tool '{name}' is restricted to interactive app requests and cannot be called directly by the model.",
+                    roomScope,
+                    false);
+            }
             tool = new McpDynamicTool(foundMcp.Server, foundMcp.Spec);
         }
         else if (name.StartsWith(Devices.BridgeMcpDynamicTool.Prefix, StringComparison.Ordinal)

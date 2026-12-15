@@ -219,7 +219,7 @@ public static class DecideNextHandler
         {
             if (server.AuthKind == Meshstead.Mcp.McpAuthKind.OAuth && !isOwnPrivate)
                 continue;
-            foreach (var spec in server.EnabledTools())
+            foreach (var spec in server.EnabledModelTools())
             {
                 if (wantedTools.Contains(spec.ToolName))
                     mcpTicked.Add(McpRules.ToToolDefinition(server, spec));

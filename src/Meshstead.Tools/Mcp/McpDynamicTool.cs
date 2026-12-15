@@ -1,6 +1,9 @@
+using System.Text;
+using Meshstead.Artifacts;
 using Meshstead.Connections;
 using Meshstead.Mcp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools.Mcp;
 
@@ -72,13 +75,16 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 
         var store = services.GetRequiredService<McpServerStore>();
         var callScope = services.GetService<ToolCallScope>();
-        var allowElicitation = server.Trust != McpTrustLevel.Untrusted
-            && callScope?.ParentSubagentRunId is null
-            && McpRules.IsInteractiveTurn(ctx);
+        var isInteractiveMainTurn = callScope?.ParentSubagentRunId is null && McpRules.IsInteractiveTurn(ctx);
+        var allowElicitation = server.Trust != McpTrustLevel.Untrusted && isInteractiveMainTurn;
         IMcpElicitationHandler? elicitationHandler = allowElicitation
             && services.GetService<IMcpElicitationCoordinator>() is { } coordinator
             ? new CoordinatorElicitationAdapter(coordinator, server, spec, ctx, callScope)
             : null;
+        string? uiResourceUri = null;
+        var hasAppResource = isInteractiveMainTurn
+            && McpRules.TryNormalizeUiResourceUri(spec.UiResourceUri, out uiResourceUri)
+            && services.GetService<IArtifactFileStore>() is not null;
 
         if (server.Transport == McpTransportKind.Stdio)
         {
@@ -93,23 +99,31 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             }
 
             var stdioClient = services.GetRequiredService<IMcpStdioClient>();
+            McpCallResult result;
             try
             {
-                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct, server.PlainEnv, elicitationHandler: elicitationHandler);
-                return await ToToolResultAsync(result, ctx, services, visibility, ct);
+                result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct, server.PlainEnv, elicitationHandler: elicitationHandler);
             }
             catch (McpClientException ex)
             {
                 return ToolResult.Fail(ex.Message, visibility);
             }
+
+            var appResource = await TryReadAppResourceAsync(
+                result,
+                hasAppResource,
+                services,
+                innerCt => stdioClient.ReadResourceAsync(ctx.Org, ctx.Room, server, env, uiResourceUri!, innerCt, server.PlainEnv),
+                ct);
+            return await ToToolResultAsync(result, ctx, services, visibility, ct, call.ArgumentsJson, appResource);
         }
 
         if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
             return ToolResult.Fail(urlError!, visibility);
 
         IReadOnlyList<ApprovedDestination> destinations = [];
-        var destStore = services.GetRequiredService<InternalDestinations>();
-        if (await destStore.FindAsync(ctx.Org, endpoint.Host, endpoint.Port, ct) is { Addresses.Count: > 0 } approved)
+        if (services.GetService<InternalDestinations>() is { } destStore
+            && await destStore.FindAsync(ctx.Org, endpoint.Host, endpoint.Port, ct) is { Addresses.Count: > 0 } approved)
             destinations = [ApprovedDestination.Of(approved)];
 
         var client = services.GetRequiredService<IMcpClient>();
@@ -124,20 +138,23 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             if (resolved.AccessToken is null)
                 return ToolResult.Fail(resolved.Failure ?? $"You haven't connected your account to MCP server \"{server.Name}\".", visibility);
 
+            var activeToken = resolved.AccessToken;
+            var alreadyRefreshed = false;
+            McpCallResult result;
             try
             {
-                var result = await client.CallToolAsync(server, resolved.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
-                return await ToToolResultAsync(result, ctx, services, visibility, ct);
+                result = await client.CallToolAsync(server, activeToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
             }
             catch (McpClientException ex) when (ex.StatusCode == 401)
             {
                 var refreshed = await tokenManager.GetAccessTokenAsync(ctx.Org, ctx.Speaker, server, forceRefresh: true, ct);
                 if (refreshed.AccessToken is null)
                     return ToolResult.Fail(refreshed.Failure ?? ex.Message, visibility);
+                activeToken = refreshed.AccessToken;
+                alreadyRefreshed = true;
                 try
                 {
-                    var retried = await client.CallToolAsync(server, refreshed.AccessToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
-                    return await ToToolResultAsync(retried, ctx, services, visibility, ct);
+                    result = await client.CallToolAsync(server, activeToken, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
                 }
                 catch (McpClientException retryEx)
                 {
@@ -148,20 +165,78 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             {
                 return ToolResult.Fail(ex.Message, visibility);
             }
+
+            var appResource = await TryReadAppResourceAsync(
+                result,
+                hasAppResource,
+                services,
+                async innerCt =>
+                {
+                    try
+                    {
+                        return await client.ReadResourceAsync(server, activeToken, destinations, uiResourceUri!, innerCt);
+                    }
+                    catch (McpClientException ex) when (ex.StatusCode == 401 && !alreadyRefreshed)
+                    {
+                        var refreshed = await tokenManager.GetAccessTokenAsync(ctx.Org, ctx.Speaker, server, forceRefresh: true, innerCt);
+                        if (refreshed.AccessToken is null) return null;
+                        return await client.ReadResourceAsync(server, refreshed.AccessToken, destinations, uiResourceUri!, innerCt);
+                    }
+                },
+                ct);
+            return await ToToolResultAsync(result, ctx, services, visibility, ct, call.ArgumentsJson, appResource);
         }
 
         var secret = await store.OpenSecretAsync(server, ct);
         if (server.AuthKind != McpAuthKind.None && secret is null)
             return ToolResult.Fail($"The auth secret for MCP server \"{server.Name}\" could not be read.", visibility);
 
+        McpCallResult callResult;
         try
         {
-            var result = await client.CallToolAsync(server, secret, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
-            return await ToToolResultAsync(result, ctx, services, visibility, ct);
+            callResult = await client.CallToolAsync(server, secret, destinations, spec.RemoteName, call.ArgumentsJson, ct, elicitationHandler);
         }
         catch (McpClientException ex)
         {
             return ToolResult.Fail(ex.Message, visibility);
+        }
+
+        var httpAppResource = await TryReadAppResourceAsync(
+            callResult,
+            hasAppResource,
+            services,
+            innerCt => client.ReadResourceAsync(server, secret, destinations, uiResourceUri!, innerCt),
+            ct);
+        return await ToToolResultAsync(callResult, ctx, services, visibility, ct, call.ArgumentsJson, httpAppResource);
+    }
+
+    private async Task<McpResourceResult?> TryReadAppResourceAsync(
+        McpCallResult callResult,
+        bool enabled,
+        IServiceProvider services,
+        Func<CancellationToken, Task<McpResourceResult?>> fetch,
+        CancellationToken ct)
+    {
+        if (!enabled || callResult.IsError)
+            return null;
+
+        try
+        {
+            return await fetch(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Meshstead.Tools.Mcp.DynamicTool");
+            logger?.LogWarning(
+                "Could not read MCP App resource for server {Slug} tool {Tool} ({Error}); continuing with text result.",
+                server.Slug,
+                spec.RemoteName,
+                ex.GetType().Name);
+            return null;
         }
     }
 
@@ -176,11 +251,89 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             coordinator.RequestAsync(server, spec, ctx, scope, message, schema, ct);
     }
 
-    internal Task<ToolResult> ToToolResultAsync(
+    internal async Task<ToolResult> ToToolResultAsync(
         McpCallResult result,
         TurnContext ctx,
         IServiceProvider services,
         Visibility visibility,
-        CancellationToken ct) =>
-        McpImageAttacher.ToToolResultAsync(result, spec.RemoteName, ctx, services, visibility, ct);
+        CancellationToken ct,
+        string? argumentsJson = null,
+        McpResourceResult? appResource = null)
+    {
+        var toolResult = await McpImageAttacher.ToToolResultAsync(result, spec.RemoteName, ctx, services, visibility, ct);
+        if (toolResult.Outcome != ToolOutcome.Succeeded)
+            return toolResult;
+
+        List<ToolOutput>? extraOutputs = null;
+
+        if (result.CardJsons is { Count: > 0 })
+        {
+            extraOutputs ??= [];
+            var untrusted = server.Trust == McpTrustLevel.Untrusted;
+            foreach (var cardJson in result.CardJsons)
+                extraOutputs.Add(new UiCardOutput(cardJson, Untrusted: untrusted));
+        }
+
+        if (appResource is not null && !string.IsNullOrEmpty(appResource.Html))
+        {
+            var files = services.GetService<IArtifactFileStore>();
+            if (files is not null)
+            {
+                var htmlBytes = Encoding.UTF8.GetBytes(appResource.Html);
+                if (htmlBytes.Length is >= 1 and <= McpRules.MaxAppResourceBytes)
+                {
+                    var artifactId = ArtifactIds.New();
+                    try
+                    {
+                        await using var ms = new MemoryStream(htmlBytes, writable: false);
+                        var stored = await files.WriteAsync(ctx.Thread.Value, artifactId, ms, McpRules.MaxAppResourceBytes, ct);
+                        if (stored is not null)
+                        {
+                            extraOutputs ??= [];
+                            var untrusted = server.Trust == McpTrustLevel.Untrusted;
+                            extraOutputs.Add(new McpAppOutput(
+                                ServerId: server.Id,
+                                ServerSlug: server.Slug,
+                                ServerName: server.Name,
+                                RemoteToolName: spec.RemoteName,
+                                ResourceUri: appResource.Uri,
+                                Title: spec.RemoteName,
+                                ArtifactId: artifactId,
+                                MimeType: appResource.MimeType,
+                                CspJson: appResource.CspJson,
+                                ClipboardWrite: appResource.ClipboardWrite && !untrusted,
+                                PrefersBorder: appResource.PrefersBorder,
+                                ToolInputJson: argumentsJson,
+                                ToolResultText: result.Content,
+                                StructuredContentJson: result.StructuredContentJson,
+                                IsError: result.IsError,
+                                Untrusted: untrusted,
+                                Source: McpAppPartData.DefaultSource));
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        var logger = services.GetService<ILoggerFactory>()?.CreateLogger("Meshstead.Tools.Mcp.DynamicTool");
+                        logger?.LogWarning(
+                            "Could not persist MCP App HTML snapshot for server {Slug} tool {Tool} ({Error}); continuing with text result.",
+                            server.Slug,
+                            spec.RemoteName,
+                            ex.GetType().Name);
+                    }
+                }
+            }
+        }
+
+        if (extraOutputs is not { Count: > 0 })
+            return toolResult;
+
+        var combined = toolResult.Outputs.Count > 0
+            ? [.. toolResult.Outputs, .. extraOutputs]
+            : (IReadOnlyList<ToolOutput>)extraOutputs;
+        return toolResult with { Outputs = combined };
+    }
 }
