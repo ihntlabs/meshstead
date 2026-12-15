@@ -59,15 +59,33 @@ public sealed record McpJsonRpcResponse(
     [property: JsonPropertyName("result")] JsonElement? Result = null,
     [property: JsonPropertyName("error")] McpJsonRpcError? Error = null);
 
+/// <summary>AOT-safe JSON-RPC 2.0 MCP <c>tools/list</c> params with optional pagination cursor.</summary>
+public sealed record McpToolsListParams(
+    [property: JsonPropertyName("cursor")] string? Cursor = null);
+
+/// <summary>AOT-safe JSON-RPC 2.0 MCP <c>tools/list</c> request with cursor support.</summary>
+public sealed record McpToolsListRequest(
+    [property: JsonPropertyName("jsonrpc")] string JsonRpc,
+    [property: JsonPropertyName("id")] int Id,
+    [property: JsonPropertyName("method")] string Method,
+    [property: JsonPropertyName("params")] McpToolsListParams Params);
+
+/// <summary>AOT-safe JSON-RPC 2.0 MCP tool behavioral annotations.</summary>
+public sealed record McpToolAnnotations(
+    [property: JsonPropertyName("readOnlyHint")] bool? ReadOnlyHint = null,
+    [property: JsonPropertyName("destructiveHint")] bool? DestructiveHint = null);
+
 /// <summary>Single tool entry returned by MCP <c>tools/list</c>.</summary>
 public sealed record McpToolDescriptor(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("description")] string? Description = null,
-    [property: JsonPropertyName("inputSchema")] JsonElement? InputSchema = null);
+    [property: JsonPropertyName("inputSchema")] JsonElement? InputSchema = null,
+    [property: JsonPropertyName("annotations")] McpToolAnnotations? Annotations = null);
 
 /// <summary>Result payload returned by MCP <c>tools/list</c>.</summary>
 public sealed record McpToolsListResult(
-    [property: JsonPropertyName("tools")] List<McpToolDescriptor>? Tools = null);
+    [property: JsonPropertyName("tools")] List<McpToolDescriptor>? Tools = null,
+    [property: JsonPropertyName("nextCursor")] string? NextCursor = null);
 
 /// <summary>Single content item returned by MCP <c>tools/call</c>.</summary>
 public sealed record McpContentItem(

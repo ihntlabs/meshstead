@@ -445,6 +445,183 @@ public sealed class NodePolicyAndProtocolTests : IDisposable
         fallback.ErrorCode.ShouldBe(NodeToolErrorCode.TooLarge);
     }
 
+    [Fact]
+    public void lan_bridge_profile_hard_locks_desktop_capabilities_and_ignores_personal_mcp_servers()
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Profile = NodeDeviceProfile.LanBridge,
+            Files = NodeFilesPosture.AllowInRoots,
+            Shell = NodeShellPosture.Allow,
+            Screen = NodeScreenPosture.Allow,
+            Cua = NodeCuaPosture.Lease,
+            AllowInRoots = [_projectDir],
+            LocalMcpServers =
+            [
+                new LocalMcpServerConfig { Slug = "blender", Name = "Blender", Posture = NodeLocalMcpPosture.Allow },
+            ],
+            LanBridge = new LanBridgePolicyConfig
+            {
+                HomeAssistant = new LanBridgeHomeAssistantConfig { Enabled = true, Url = "http://192.168.1.50:8123", ReadOnly = true },
+                McpServers = [new LocalMcpServerConfig { Slug = "zigbee", Name = "Zigbee", Posture = NodeLocalMcpPosture.Allow }],
+            },
+        }, _fakeHome, _configDir);
+
+        policy.Profile.ShouldBe(NodeDeviceProfile.LanBridge);
+        policy.FilesPosture.ShouldBe(NodeFilesPosture.Off);
+        policy.ShellPosture.ShouldBe(NodeShellPosture.Off);
+        policy.ScreenPosture.ShouldBe(NodeScreenPosture.Off);
+        policy.CuaPosture.ShouldBe(NodeCuaPosture.Off);
+        policy.AllowedRoots.ShouldBeEmpty();
+        policy.LocalMcpServers.ShouldBeEmpty();
+        policy.EvaluateLocalMcp("blender", "get_scene_info").Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateFile(Path.Combine(_projectDir, "a.txt"), NodeFileOp.Read).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateShell(null).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateScreen().Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateCua("click").Decision.ShouldBe(PolicyDecision.Deny);
+
+        var posture = policy.ToPosture();
+        posture.Profile.ShouldBe(NodeDeviceProfile.LanBridge);
+        posture.LocalMcpServerCount.ShouldBe(0);
+        posture.BridgeServiceCount.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:8765/mcp", false, true)]
+    [InlineData("http://localhost:3000/mcp", false, true)]
+    [InlineData("https://[::1]:8443/mcp", false, true)]
+    [InlineData("http://192.168.1.50:8123", false, false)]
+    [InlineData("http://homeassistant.local:8123", false, false)]
+    [InlineData("http://192.168.1.50:8123", true, true)]
+    [InlineData("http://10.0.0.5:8080/mcp", true, true)]
+    [InlineData("http://homeassistant.local:8123", true, true)]
+    [InlineData("http://169.254.169.254/latest/meta-data/", false, false)]
+    [InlineData("http://169.254.169.254/latest/meta-data/", true, false)]
+    [InlineData("http://[::ffff:169.254.169.254]/latest/meta-data/", true, false)]
+    [InlineData("http://[fd00:ec2::254]/latest/meta-data/", true, false)]
+    [InlineData("http://metadata.google.internal/computeMetadata/v1/", true, false)]
+    [InlineData("http://8.8.8.8/mcp", true, false)]
+    [InlineData("file:///etc/passwd", true, false)]
+    [InlineData("ftp://127.0.0.1/mcp", false, false)]
+    public void validate_local_mcp_http_url_enforces_loopback_vs_lan_and_blocks_metadata(
+        string url, bool allowLan, bool expectedValid)
+    {
+        var eval = NodePolicy.ValidateLocalMcpHttpUrl(url, allowLan);
+        (eval.Decision == PolicyDecision.Allow).ShouldBe(expectedValid, eval.Reason);
+    }
+
+    [Fact]
+    public void evaluate_local_mcp_and_working_directory_enforce_posture_and_hard_denies()
+    {
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            LocalMcpServers =
+            [
+                new LocalMcpServerConfig
+                {
+                    Slug = "blender",
+                    Name = "Blender",
+                    Posture = NodeLocalMcpPosture.Lease,
+                    DisabledTools = ["execute_code"],
+                    AllowedTools = ["get_scene_info", "execute_code", "render_viewport"],
+                },
+            ],
+        }, _fakeHome, _configDir);
+
+        policy.EvaluateLocalMcp("blender", "get_scene_info").Decision.ShouldBe(PolicyDecision.Allow);
+        policy.EvaluateLocalMcp("blender", "execute_code").Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateLocalMcp("blender", "unlisted_tool").Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateLocalMcp("unknown", "any").Decision.ShouldBe(PolicyDecision.Deny);
+
+        policy.EvaluateLocalMcpWorkingDirectory(Path.Combine(_fakeHome, ".ssh")).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateLocalMcpWorkingDirectory(Path.Combine(_fakeHome, ".config", "meshstead-node")).Decision.ShouldBe(PolicyDecision.Deny);
+        policy.EvaluateLocalMcpWorkingDirectory(_projectDir).Decision.ShouldBe(PolicyDecision.Allow);
+    }
+
+    [Fact]
+    public void local_mcp_presets_features_blender_first_with_expected_defaults()
+    {
+        LocalMcpPresets.All.Count.ShouldBe(6);
+        LocalMcpPresets.All[0].Id.ShouldBe("blender");
+        LocalMcpPresets.All[0].Featured.ShouldBeTrue();
+        LocalMcpPresets.All[0].Command.ShouldBe("uvx");
+        LocalMcpPresets.All[0].Args.ShouldBe(["blender-mcp"]);
+        LocalMcpPresets.All[0].DefaultEnv.ShouldContainKey("BLENDER_HOST");
+        LocalMcpPresets.All[0].DefaultEnv.ShouldContainKey("BLENDER_PORT");
+        LocalMcpPresets.All[0].DefaultPosture.ShouldBe(NodeLocalMcpPosture.Lease);
+        LocalMcpPresets.All[0].DefaultLeaseMinutes.ShouldBe(10);
+
+        LocalMcpPresets.Find("godot").ShouldNotBeNull();
+        LocalMcpPresets.Find("unity").ShouldNotBeNull();
+        LocalMcpPresets.Find("freecad").ShouldNotBeNull();
+        LocalMcpPresets.Find("ableton").ShouldNotBeNull();
+        LocalMcpPresets.Find("custom").ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void node_hello_payload_capper_enforces_server_tool_schema_and_byte_limits()
+    {
+        var oversizedSchema = "{\"type\":\"object\",\"description\":\"" + new string('x', NodeLimits.MaxMcpToolSchemaBytes + 1024) + "\"}";
+        var oversizedDesc = new string('d', NodeLimits.MaxMcpDescriptionLength + 500);
+
+        var servers = Enumerable.Range(1, NodeLimits.MaxMcpServersPerNode + 3)
+            .Select(si => new NodeAdvertisedMcpServer(
+                Slug: $"srv-{si}",
+                Name: $"Server {si}",
+                Posture: NodeLocalMcpPosture.Ask,
+                Tools: Enumerable.Range(1, NodeLimits.MaxMcpToolsPerServer + 10)
+                    .Select(ti => new NodeAdvertisedMcpTool(
+                        RemoteName: $"tool_{ti}",
+                        Description: oversizedDesc,
+                        InputSchemaJson: oversizedSchema))
+                    .ToList()))
+            .ToList();
+
+        var hello = new NodeHello(
+            ProtocolVersion: NodeLimits.ProtocolVersion,
+            ClientVersion: "0.2.1",
+            Os: "linux",
+            Arch: "x64",
+            Hostname: "host",
+            Posture: new NodePosture(NodeFilesPosture.Off, NodeShellPosture.Off, 0),
+            Capabilities: ["device_status"],
+            McpServers: servers);
+
+        var capped = NodeMcpPayloadCapper.CapHello(hello);
+        capped.McpServers.ShouldNotBeNull();
+        capped.McpServers.Count.ShouldBeLessThanOrEqualTo(NodeLimits.MaxMcpServersPerNode);
+        foreach (var s in capped.McpServers)
+        {
+            if (s.Tools is null) continue;
+            s.Tools.Count.ShouldBeLessThanOrEqualTo(NodeLimits.MaxMcpToolsPerServer);
+            foreach (var t in s.Tools)
+            {
+                if (t.Description is not null)
+                    t.Description.Length.ShouldBeLessThanOrEqualTo(NodeLimits.MaxMcpDescriptionLength);
+                t.InputSchemaJson.ShouldBeNull();
+            }
+        }
+
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(capped, NodeProtocolJsonContext.Default.NodeHello);
+        bytes.Length.ShouldBeLessThanOrEqualTo(NodeLimits.MaxMcpHelloPayloadBytes);
+    }
+
+    [Fact]
+    public void image_magic_bytes_validates_png_jpeg_and_webp_strictly()
+    {
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0];
+        byte[] webp = [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50];
+        byte[] bad = [0x00, 0x01, 0x02, 0x03];
+
+        ImageMagicBytes.IsValidImage(png, "image/png").ShouldBeTrue();
+        ImageMagicBytes.IsValidImage(jpeg, "image/jpeg").ShouldBeTrue();
+        ImageMagicBytes.IsValidImage(jpeg, "image/jpg").ShouldBeTrue();
+        ImageMagicBytes.IsValidImage(webp, "image/webp").ShouldBeTrue();
+        ImageMagicBytes.IsValidImage(png, "image/jpeg").ShouldBeFalse();
+        ImageMagicBytes.IsValidImage(bad).ShouldBeFalse();
+    }
+
     private sealed class CapturingWebSocket : System.Net.WebSockets.WebSocket
     {
         public List<byte[]> SentFrames { get; } = [];
