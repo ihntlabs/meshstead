@@ -39,6 +39,7 @@ const debouncedQuery = refDebounced(query, 200)
 const activeIndex = ref(0)
 const navigating = ref(false)
 const inputWrapper = useTemplateRef<HTMLElement>('inputWrapper')
+const resultsContainer = useTemplateRef<HTMLElement>('resultsContainer')
 
 function resolveQueryClient() {
   try {
@@ -94,6 +95,9 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:account:api-keys', group: 'Settings', label: 'API keys', subtitle: 'Account & Channels', keywords: 'tokens personal api', to: '/settings/account?tab=api-keys' },
   { id: 'settings:account:org-channels', group: 'Settings', label: 'Organization bots', subtitle: 'Account & Channels', keywords: 'telegram discord slack admin bots', adminOnly: true, to: '/settings/account?tab=org-channels' },
 
+  // Devices
+  { id: 'settings:devices', group: 'Settings', label: 'Devices', subtitle: 'Companion devices & pairing', keywords: 'devices laptop workstation pair meshstead-node', to: '/settings/devices' },
+
   // Jobs
   { id: 'settings:jobs', group: 'Settings', label: 'Jobs', subtitle: 'Scheduled tasks & automations', keywords: 'cron schedule tasks', to: '/settings/jobs' },
 
@@ -109,6 +113,8 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:integrations:mail-cal', group: 'Settings', label: 'Mail & Calendar', subtitle: 'Integrations & Credentials', keywords: 'email imap smtp caldav', to: '/settings/integrations?tab=mail-cal' },
   { id: 'settings:integrations:plugins', group: 'Settings', label: 'Plugins & MCP', subtitle: 'Integrations & Credentials', keywords: 'mcp servers plugins tools', adminOnly: true, to: '/settings/integrations?tab=plugins' },
   { id: 'settings:integrations:lan-bridges', group: 'Settings', label: 'LAN Bridges', subtitle: 'Integrations & Credentials', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/settings/integrations?tab=lan-bridges' },
+  { id: 'settings:integrations:oauth', group: 'Settings', label: 'OAuth apps', subtitle: 'Integrations & Credentials', keywords: 'oauth apps google github client id secret', adminOnly: true, to: '/settings/integrations?tab=oauth' },
+  { id: 'settings:integrations:webhooks', group: 'Settings', label: 'Webhooks', subtitle: 'Integrations & Credentials', keywords: 'webhooks inbound github linear events', adminOnly: true, to: '/settings/integrations?tab=webhooks' },
 
   // Workspace & Network
   { id: 'settings:workspace:activity', group: 'Settings', label: 'Network activity', subtitle: 'Workspace & Network', keywords: 'outbound requests logs', to: '/settings/workspace?tab=activity' },
@@ -126,6 +132,7 @@ const settingsDestinations: JumpItem[] = [
   { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'Members & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
   { id: 'admin:people:org', group: 'Settings', label: 'Organization settings', subtitle: 'Members & Rooms', keywords: 'org organization name rename settings', adminOnly: true, to: '/admin/people?tab=org' },
   { id: 'admin:people:system-email', group: 'Settings', label: 'System email', subtitle: 'Members & Rooms', keywords: 'smtp email invites recovery', adminOnly: true, to: '/admin/people?tab=system-email' },
+  { id: 'admin:people:audit', group: 'Settings', label: 'Audit log', subtitle: 'Members & Rooms', keywords: 'audit log security history events', adminOnly: true, to: '/admin/people?tab=audit' },
 
   // Agents, Models & Usage (Admin)
   { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents, Models & Usage', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },
@@ -224,7 +231,9 @@ const allItems = computed<JumpItem[]>(() => {
   return [...rooms, ...agents, ...people, ...boards, ...lists, ...settings]
 })
 
-const filteredItems = computed(() => {
+const GROUP_ORDER: JumpGroup[] = ['Rooms', 'Agents', 'Direct messages', 'Work boards', 'Shared lists', 'Threads', 'Messages', 'Settings']
+
+const matchedItems = computed(() => {
   const q = query.value.trim().toLowerCase()
   const staticMatches = !q
     ? allItems.value
@@ -282,22 +291,39 @@ const filteredItems = computed(() => {
 })
 
 const groupedItems = computed(() => {
-  const groups: { group: JumpGroup; items: { item: JumpItem; index: number }[] }[] = []
-  const byGroup = new Map<JumpGroup, { item: JumpItem; index: number }[]>()
-  filteredItems.value.forEach((item, index) => {
+  const byGroup = new Map<JumpGroup, JumpItem[]>()
+  for (const item of matchedItems.value) {
     const list = byGroup.get(item.group) ?? []
-    list.push({ item, index })
+    list.push(item)
     byGroup.set(item.group, list)
-  })
-  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Work boards', 'Shared lists', 'Threads', 'Messages', 'Settings'] as JumpGroup[]) {
+  }
+  const groups: { group: JumpGroup; items: { item: JumpItem; index: number }[] }[] = []
+  let nextIndex = 0
+  for (const group of GROUP_ORDER) {
     const items = byGroup.get(group)
-    if (items?.length) groups.push({ group, items })
+    if (items?.length) {
+      groups.push({
+        group,
+        items: items.map((item) => ({ item, index: nextIndex++ })),
+      })
+    }
   }
   return groups
 })
 
+const filteredItems = computed(() => groupedItems.value.flatMap((section) => section.items.map((entry) => entry.item)))
+
 watch(filteredItems, () => {
   activeIndex.value = 0
+})
+
+watch(activeIndex, async () => {
+  if (!open.value) return
+  await nextTick()
+  const activeEl = resultsContainer.value?.querySelector<HTMLElement>('[data-active="true"]')
+  if (typeof activeEl?.scrollIntoView === 'function') {
+    activeEl.scrollIntoView({ block: 'nearest' })
+  }
 })
 
 watch(open, async (isOpen) => {
@@ -396,7 +422,7 @@ function toggleRoomScope() {
         </span>
       </div>
 
-      <div class="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Quick jump results">
+      <div ref="resultsContainer" class="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Quick jump results">
         <p v-if="!filteredItems.length" class="px-3 py-6 text-center text-sm text-muted-foreground">
           No matching rooms, agents, people, or settings.
         </p>

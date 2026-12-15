@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import BrandMark from './BrandMark.vue'
+
+withDefaults(defineProps<{ wide?: boolean }>(), { wide: false })
 </script>
 
 <template>
   <main class="auth-field relative flex min-h-dvh items-center px-4 py-10 sm:px-8">
-    <div class="auth-stack relative mx-auto flex w-full max-w-[26rem] flex-col gap-8 sm:rounded-4xl sm:border sm:bg-card/85 sm:p-10 sm:shadow-lift sm:backdrop-blur-sm">
+    <div
+      class="auth-stack relative mx-auto flex w-full flex-col gap-8 sm:rounded-4xl sm:border sm:bg-card/85 sm:p-10 sm:shadow-lift sm:backdrop-blur-sm"
+      :class="wide ? 'max-w-2xl' : 'max-w-[26rem]'"
+    >
       <div class="flex items-center gap-3">
         <BrandMark :size="52" />
         <span class="font-serif text-2xl font-semibold tracking-[-0.01em]">Meshstead</span>

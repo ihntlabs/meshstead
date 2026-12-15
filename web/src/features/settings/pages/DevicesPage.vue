@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronRight, Copy, Download, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { Check, ChevronRight, Copy, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, useId } from 'vue'
 import { toast } from 'vue-sonner'
@@ -77,7 +77,7 @@ const activeTabId = computed(() => {
   return linuxTabId
 })
 const desktopDownloadLabel = computed(() =>
-  installPlatform.value === 'windows' ? 'Download for Windows (.exe)' : 'Download for macOS (.dmg)',
+  installPlatform.value === 'windows' ? 'View Windows installer on GitHub' : 'View macOS installer on GitHub',
 )
 const installCommand = computed(() => INSTALL_COMMANDS[installPlatform.value])
 const cuaInstallCommand = computed(() => CUA_INSTALL_COMMANDS[installPlatform.value])
@@ -253,7 +253,7 @@ function postureSummary(d: UserDeviceView): string {
                 data-desktop-download-link
                 class="shrink-0 pointer-coarse:min-h-11"
               >
-                <Download data-icon="inline-start" />
+                <ExternalLink data-icon="inline-start" />
                 {{ desktopDownloadLabel }}
               </Button>
             </div>
@@ -641,9 +641,10 @@ meshstead-node policy set-cua lease</code></pre>
       :title="`Revoke ${confirmingRevoke?.name ?? 'device'}?`"
       description="This immediately disconnects the device and invalidates its token. You can pair it again later with a new code."
       confirm-label="Revoke device"
-      destructive
+      confirming-label="Revoking…"
+      confirm-test-id="confirm-revoke-device"
       :busy="confirmRevoke.isPending.value"
-      @cancel="confirmingRevoke = null"
+      @update:open="(open) => { if (!open) confirmingRevoke = null }"
       @confirm="confirmingRevoke && confirmRevoke.mutate(confirmingRevoke.id)"
     />
   </AdminPage>

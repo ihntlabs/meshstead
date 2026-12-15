@@ -190,10 +190,12 @@ async function openSyncSection() {
                 size="sm"
                 variant="destructive"
                 data-delete-collection
+                aria-label="Delete collection"
+                title="Delete collection"
                 :disabled="deleteCollectionMutation.isPending.value"
                 @click="confirmingDeleteCollection = { id: selectedCollection.id, name: selectedCollection.name }"
               >
-                <Trash2 class="size-3.5" />
+                <Trash2 class="size-3.5" aria-hidden="true" />
               </Button>
             </div>
           </CardHeader>

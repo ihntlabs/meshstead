@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { Download, GitCompare } from '@lucide/vue'
+import { AlertCircle, Download, GitCompare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
 import {
   deleteSkill,
@@ -308,6 +310,12 @@ const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' :
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 const isHighFriction = (row: SkillRow) => (row.frictionUseCount ?? 0) >= 2 && (row.frictionUseCount ?? 0) * 2 >= (row.useCount ?? 1)
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
+const loadError = computed(() => {
+  const e = open.error.value
+  if (!e) return null
+  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return null
+  return message(e)
+})
 </script>
 
 <template>
@@ -319,7 +327,31 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something 
       </DialogHeader>
       <p v-if="act.error.value" data-act-error role="alert" class="text-sm font-semibold text-destructive">{{ message(act.error.value) }}</p>
 
-      <template v-if="shown && step === 'read'">
+      <div
+        v-if="!shown && open.isPending.value"
+        data-skill-loading
+        class="flex flex-col gap-3 py-2"
+        aria-busy="true"
+        aria-label="Loading skill details"
+      >
+        <Skeleton class="h-4 w-2/3" />
+        <Skeleton class="h-32 w-full rounded-xl" />
+        <Skeleton class="h-4 w-1/2" />
+      </div>
+
+      <template v-else-if="!shown && loadError">
+        <Alert variant="destructive" data-skill-load-error>
+          <AlertCircle class="size-4" />
+          <AlertTitle>Could not load skill</AlertTitle>
+          <AlertDescription>{{ loadError }}</AlertDescription>
+        </Alert>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="emit('close')">Close</Button>
+          <Button type="button" data-skill-retry @click="open.refetch()">Try again</Button>
+        </DialogFooter>
+      </template>
+
+      <template v-else-if="shown && step === 'read'">
         <div v-if="groupRows.length > 1" data-scope-switcher class="flex flex-wrap gap-1.5">
           <Button
             v-for="r in groupRows"

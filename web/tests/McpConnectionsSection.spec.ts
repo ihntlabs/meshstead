@@ -19,6 +19,7 @@ async function mountSection(responses: Record<string, { status: number; body?: u
 
   const wrapper = mount(McpConnectionsSection, {
     global: { plugins: [router, queryPlugin(qc)] },
+    attachTo: document.body,
   })
   await flush()
   await nextTick()
@@ -87,7 +88,14 @@ describe('McpConnectionsSection', () => {
 
     await wrapper.get('[data-mcp-oauth-disconnect="linear"]').trigger('click')
     await flush()
+    expect(calls).not.toContain('DELETE /api/me/mcp/oauth/linear')
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-disconnect-mcp-oauth"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    await flush()
     expect(calls).toContain('DELETE /api/me/mcp/oauth/linear')
+    wrapper.unmount()
+    document.body.innerHTML = ''
   })
 
   it('clears_oauth_query_params_in_ConnectionsPage', async () => {

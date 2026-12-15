@@ -511,6 +511,9 @@ function onScroll() {
 function jumpToLatest() {
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
 }
+function targetPersonName(personId: string): string | undefined {
+  return chat.people.find((p) => p.id === personId)?.displayName
+}
 
 /**
  * Rows animate in only when they arrive live. A thread opening (or reloading) lays its history
@@ -703,6 +706,7 @@ watch(
                 v-else-if="row.item.kind === 'mailCalConfig'"
                 :config-request="row.item.mailCalConfigRequest"
                 :agent-name="chat.agentName(row.item.mailCalConfigRequest.agent)"
+                :target-name="targetPersonName(row.item.mailCalConfigRequest.targetPersonId)"
                 :busy="chat.isMailCalConfigPending(row.item.mailCalConfigRequest.id)"
                 :error="chat.mailCalConfigError(row.item.mailCalConfigRequest.id)"
                 @submit="onMailCalConfigSubmit(row.item.mailCalConfigRequest.id, $event)"

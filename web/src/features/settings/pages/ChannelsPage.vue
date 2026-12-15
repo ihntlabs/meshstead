@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MessageSquare } from '@lucide/vue'
+import { ExternalLink, MessageSquare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,6 +9,7 @@ import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -175,6 +176,11 @@ const channelBusy = computed(
     || channelTestMutation.isPending.value
     || unlinkMutation.isPending.value,
 )
+
+function formatDate(iso: string | null) {
+  if (!iso) return 'Never'
+  return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
 </script>
 
 <template>
@@ -220,16 +226,90 @@ const channelBusy = computed(
               Connect {{ selectedChannel.displayName }} to chat with agents and receive updates.
             </CardDescription>
           </CardHeader>
-          <CardContent class="text-sm text-muted-foreground">
+          <CardContent class="flex flex-col gap-4 text-sm text-muted-foreground">
             <p v-if="!selectedChannel.configured">
               {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Account &amp; Channels → Organization bots.
             </p>
-            <p v-else-if="selectedChannel.linked">
-              Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}.
-            </p>
-            <p v-else>
-              Ready to link with {{ selectedChannel.displayName }}.
-            </p>
+            <template v-else-if="selectedChannel.linked">
+              <p class="font-medium text-foreground">
+                Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}<span v-if="selectedChannel.botHandle" class="font-normal text-muted-foreground"> · via @{{ selectedChannel.botHandle }}</span>.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-generic-channel-delivery-toggle
+                  :disabled="channelBusy"
+                  @click="deliveryToggleMutation.mutate({ channelId: selectedChannel.channelId, enabled: !selectedChannel.deliveryEnabled })"
+                >
+                  {{ selectedChannel.deliveryEnabled ? `Notifications in ${selectedChannel.displayName}: On` : `Notifications in ${selectedChannel.displayName}: Off` }}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-generic-channel-test
+                  :disabled="channelBusy"
+                  @click="channelTestMutation.mutate(selectedChannel.channelId)"
+                >
+                  Send a test
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-generic-channel-unlink
+                  :disabled="channelBusy"
+                  @click="confirmingUnlinkChannel = selectedChannel.channelId"
+                >
+                  Unlink
+                </Button>
+              </div>
+            </template>
+            <template v-else>
+              <p>
+                Generate a one-time link code and send it to
+                <span v-if="selectedChannel.botHandle" class="font-mono text-foreground">@{{ selectedChannel.botHandle }}</span>
+                <span v-else>the {{ selectedChannel.displayName }} bot</span>
+                to connect your account.
+              </p>
+              <div
+                v-if="linkCodes[selectedChannel.channelId]"
+                data-generic-channel-link-code
+                class="flex flex-col gap-2 rounded-xl border bg-muted/40 p-3.5 text-sm text-foreground"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-mono text-base font-semibold tracking-wider">{{ linkCodes[selectedChannel.channelId]!.code }}</span>
+                  <span class="text-xs text-muted-foreground">Expires {{ formatDate(linkCodes[selectedChannel.channelId]!.expiresAt) }}</span>
+                </div>
+                <p class="text-xs text-muted-foreground">
+                  Send <span class="font-mono">/link {{ linkCodes[selectedChannel.channelId]!.code }}</span> to
+                  <span v-if="selectedChannel.botHandle" class="font-mono">@{{ selectedChannel.botHandle }}</span><span v-else>the bot</span>
+                  in {{ selectedChannel.displayName }}.
+                </p>
+                <div v-if="linkCodes[selectedChannel.channelId]!.deepLinkUrl" class="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    as="a"
+                    :href="linkCodes[selectedChannel.channelId]!.deepLinkUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    size="sm"
+                    data-generic-channel-deep-link
+                  >
+                    <ExternalLink class="size-3.5" />
+                    <span>Open in {{ selectedChannel.displayName }}</span>
+                  </Button>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  data-generic-channel-link-button
+                  :disabled="channelBusy"
+                  @click="linkMutation.mutate(selectedChannel.channelId)"
+                >
+                  {{ linkCodes[selectedChannel.channelId] ? 'Generate new code' : `Link ${selectedChannel.displayName}` }}
+                </Button>
+              </div>
+            </template>
           </CardContent>
         </Card>
       </section>

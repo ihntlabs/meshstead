@@ -14,6 +14,7 @@ const props = defineProps<{
   collectionId: string
   path: string
   canManage: boolean
+  embeddingsEnabled?: boolean
 }>()
 
 const queryClient = useQueryClient()
@@ -32,6 +33,14 @@ const missingChunks = computed(() => {
   if (!data) return 0
   return Math.max(0, data.totalChunks - data.embeddedChunks - data.staleChunks)
 })
+const canReembed = computed(() =>
+  props.embeddingsEnabled !== false && Boolean(chunksData.value?.embeddingsConfigured),
+)
+const reembedDisabledReason = computed(() =>
+  canReembed.value
+    ? undefined
+    : 'Configure an embedding model in Admin → Capabilities to enable re-embedding.',
+)
 
 const reembedMutation = useMutation({
   mutationFn: () => reembedDocument(props.collectionId, props.path),
@@ -92,7 +101,8 @@ const chunkStatusLabel = (status: KnowledgeChunkStatus) => {
           variant="outline"
           class="min-h-8 shrink-0 pointer-coarse:min-h-11"
           data-reembed-document
-          :disabled="reembedMutation.isPending.value"
+          :disabled="!canReembed || reembedMutation.isPending.value"
+          :title="reembedDisabledReason"
           @click="reembedMutation.mutate()"
         >
           <Sparkles class="mr-1.5 size-3.5" />

@@ -12,6 +12,7 @@ import type { MailCalAccessMode, MailCalConfigRequest, MailCalConfigSubmitPayloa
 const props = defineProps<{
   configRequest: MailCalConfigRequest
   agentName: string
+  targetName?: string
   busy?: boolean
   error?: string | null
 }>()
@@ -106,6 +107,12 @@ const trustNote = computed(
 )
 
 const displayedError = computed(() => localError.value || props.error || null)
+
+const waitingMessage = computed(() =>
+  props.targetName
+    ? `Waiting for ${props.targetName} to connect their account.`
+    : 'Waiting for the requested person to connect their account.',
+)
 
 function onSubmit() {
   localError.value = null
@@ -468,6 +475,24 @@ function onSubmit() {
         </Button>
       </div>
     </form>
+
+    <div
+      v-else-if="configRequest.status === 'pending'"
+      class="flex flex-wrap items-center justify-between gap-2 text-sm text-notice-foreground/80"
+    >
+      <p data-mailcal-config-waiting>{{ waitingMessage }}</p>
+      <Button
+        v-if="configRequest.canCancel"
+        data-mailcal-config-cancel
+        type="button"
+        size="sm"
+        variant="outline"
+        :disabled="busy"
+        @click="$emit('cancel')"
+      >
+        Cancel
+      </Button>
+    </div>
 
     <p
       v-else-if="configRequest.status === 'submitted'"

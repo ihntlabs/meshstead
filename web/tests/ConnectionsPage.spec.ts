@@ -284,6 +284,9 @@ describe('ConnectionsPage', () => {
     // The removal lands and the list is read again: this time the server answers with the card unconnected.
     routes['GET /api/me/git/connections'] = { status: 200, body: [githubCard()] }
     await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    await flush()
+    expect(stub.calls.filter((c) => c === 'DELETE /api/me/git/connections/c1')).toHaveLength(0)
+    ;(document.body.querySelector('[data-testid="confirm-remove-git-connection"]') as HTMLButtonElement).click()
     for (let i = 0; i < 4; i++) await flush()
     expect(stub.calls.filter((c) => c === 'DELETE /api/me/git/connections/c1')).toHaveLength(1)
     expect(stub.calls.filter((c) => c === 'GET /api/me/git/connections')).toHaveLength(2)
@@ -330,6 +333,8 @@ describe('ConnectionsPage', () => {
     await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
     await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
     await flush()
+    ;(document.body.querySelector('[data-testid="confirm-remove-git-connection"]') as HTMLButtonElement).click()
+    await flush()
 
     expect(disabled(wrapper, 'button[type="submit"]')).toBe(true)
     await submit(cardOf(wrapper, 'github'))
@@ -372,6 +377,8 @@ describe('ConnectionsPage', () => {
     // The server goes wrong after the first read: a refetch (here, the removal's) now fails.
     routes['GET /api/me/git/connections'] = { status: 500, body: { title: 'The connections could not be read again.' } }
     await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    await flush()
+    ;(document.body.querySelector('[data-testid="confirm-remove-git-connection"]') as HTMLButtonElement).click()
     for (let i = 0; i < 6; i++) await flush()
 
     // The stale card stays, and the error line above it says why.
@@ -600,6 +607,8 @@ describe('Service connections', () => {
     const card = cardOf(wrapper, 'home_assistant')
     await card.get('#token-home_assistant').setValue(NEW_TOKEN)
     await card.get('button[data-remove]').trigger('click')
+    await flush()
+    ;(document.body.querySelector('[data-testid="confirm-remove-service-connection"]') as HTMLButtonElement).click()
     await flush()
 
     expect(card.get('button[type="submit"]').attributes('disabled')).toBeDefined()

@@ -77,7 +77,7 @@ function submit() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>{{ collection ? 'Edit collection' : 'New knowledge collection' }}</DialogTitle>
         <DialogDescription>

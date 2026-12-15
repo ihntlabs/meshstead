@@ -132,6 +132,11 @@ describe('ChannelsAdminPage', () => {
     expect(calls).toContain('PUT /api/admin/channels/telegram')
 
     await wrapper.get('[data-telegram-remove]').trigger('click')
+    await flush()
+    expect(calls).not.toContain('DELETE /api/admin/channels/telegram')
+    const confirmRemoveBtn = document.body.querySelector('[data-testid="confirm-remove-telegram-bot"]') as HTMLButtonElement | null
+    expect(confirmRemoveBtn).not.toBeNull()
+    confirmRemoveBtn!.click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/admin/channels/telegram')
 

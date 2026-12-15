@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ExternalLink, Hash, MessageCircle, Send, Trash2 } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -39,6 +40,7 @@ const secondaryToken = defineModel<string>('secondaryToken', { default: '' })
 const CHANNEL_META: Record<
   BotChannelKind,
   {
+    label: string
     title: string
     primaryLabel: string
     primaryId: string
@@ -57,6 +59,7 @@ const CHANNEL_META: Record<
   }
 > = {
   telegram: {
+    label: 'Telegram',
     title: 'Telegram bot (Organization)',
     primaryLabel: 'Bot token',
     primaryId: 'telegram-bot-token',
@@ -71,6 +74,7 @@ const CHANNEL_META: Record<
     removeAttr: 'data-telegram-remove',
   },
   discord: {
+    label: 'Discord',
     title: 'Discord bot (Organization)',
     primaryLabel: 'Bot token',
     primaryId: 'discord-bot-token',
@@ -85,6 +89,7 @@ const CHANNEL_META: Record<
     removeAttr: 'data-discord-remove',
   },
   slack: {
+    label: 'Slack',
     title: 'Slack bot (Organization)',
     primaryLabel: 'Bot token (xoxb-)',
     primaryId: 'slack-bot-token',
@@ -129,6 +134,36 @@ const submitDisabled = computed(() => {
   }
   return missingPrimary
 })
+
+const confirmRemoveOpen = ref(false)
+const awaitingRemove = ref(false)
+
+const removeDescription = computed(() => {
+  const linked = props.status.linkedCount
+  const scope = linked > 0 ? `all ${linked} linked ${linked === 1 ? 'member' : 'members'}` : 'all linked members'
+  return `Removing the ${meta.value.label} bot deletes its saved tokens and immediately disconnects ${scope}.`
+})
+
+async function confirmRemove() {
+  if (props.busy) return
+  awaitingRemove.value = true
+  emit('remove')
+  await nextTick()
+  if (awaitingRemove.value && !props.busy) {
+    awaitingRemove.value = false
+    confirmRemoveOpen.value = false
+  }
+}
+
+watch(
+  () => props.busy,
+  (now, prev) => {
+    if (prev && !now && awaitingRemove.value) {
+      awaitingRemove.value = false
+      confirmRemoveOpen.value = false
+    }
+  },
+)
 </script>
 
 <template>
@@ -227,8 +262,9 @@ const submitDisabled = computed(() => {
             v-bind="{ [meta.removeAttr]: '' }"
             type="button"
             variant="outline"
+            class="text-destructive hover:bg-destructive/10"
             :disabled="busy"
-            @click="emit('remove')"
+            @click="confirmRemoveOpen = true"
           >
             <Trash2 class="size-3.5" />
             <span>Remove</span>
@@ -237,4 +273,16 @@ const submitDisabled = computed(() => {
       </form>
     </CardContent>
   </Card>
+
+  <ConfirmDialog
+    v-model:open="confirmRemoveOpen"
+    :title="`Remove ${meta.label} bot?`"
+    :description="removeDescription"
+    confirm-label="Remove bot"
+    confirming-label="Removing…"
+    variant="destructive"
+    :busy="busy"
+    :confirm-test-id="`confirm-remove-${channel}-bot`"
+    @confirm="confirmRemove"
+  />
 </template>

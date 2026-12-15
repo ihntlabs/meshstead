@@ -157,14 +157,14 @@ watch(
     }
 
     // Same card refreshed via 15s poll or SignalR: preserve unsaved local edits and in-progress comment/criterion drafts.
-    // Column and assignee always follow the server so rejected moves/assignments snap back immediately.
+    // Column, priority, and assignee always follow the server so rejected changes snap back immediately.
     column.value = card.column
+    priority.value = card.priority
     selectedAssignee.value = serverSelectedAssignee
 
     const prev = lastSynced
     if (!prev || title.value === prev.title || title.value === card.title) title.value = card.title
     if (!prev || description.value === prev.description || description.value === card.description) description.value = card.description
-    if (!prev || priority.value === prev.priority || priority.value === card.priority) priority.value = card.priority
     if (!prev || labelsText.value === prev.labelsText || labelsText.value === serverLabelsText) labelsText.value = serverLabelsText
     if (!prev || blockedReason.value === prev.blockedReason || blockedReason.value === serverBlockedReason) blockedReason.value = serverBlockedReason
     if (!prev || notifyAssignee.value === prev.notifyAssignee || notifyAssignee.value === serverNotifyAssignee) notifyAssignee.value = serverNotifyAssignee
@@ -198,6 +198,7 @@ watch(
   (now, prev) => {
     if (prev && !now && props.card) {
       column.value = props.card.column
+      priority.value = props.card.priority
       selectedAssignee.value = props.card.assignee ? `${props.card.assignee.kind}:${props.card.assignee.id}` : ''
     }
   },
@@ -288,6 +289,11 @@ function onMoveColumn() {
     column: column.value,
     reason: column.value === 'Blocked' ? blockedReason.value.trim() || null : null,
   })
+}
+
+function onPriorityChange() {
+  if (!props.card) return
+  emit('update', props.card.id, { priority: priority.value })
 }
 
 function onAssigneeChange() {
@@ -391,7 +397,7 @@ function submitComment() {
           </div>
           <div class="flex flex-col gap-1">
             <Label for="detail-priority">Priority</Label>
-            <select id="detail-priority" v-model="priority" class="h-9 rounded-lg border bg-background px-2.5 text-sm">
+            <select id="detail-priority" v-model="priority" data-detail-priority class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onPriorityChange">
               <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
             </select>
           </div>

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ExternalLink, Plug, Unlink } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { disconnectMcpOAuth, listMyMcpOAuth, startMcpOAuth, type McpOAuthConnectionView } from '../oauthApi'
 
 const queryClient = useQueryClient()
@@ -28,14 +29,18 @@ const loadError = computed(() =>
 )
 const startingSlug = ref<string | null>(null)
 
+const confirmingDisconnect = shallowRef<McpOAuthConnectionView | null>(null)
+
 const disconnectMutation = useMutation(
   {
     mutationFn: (slug: string) => disconnectMcpOAuth(slug),
     onSuccess: async (_res, slug) => {
+      confirmingDisconnect.value = null
       await queryClient.invalidateQueries({ queryKey: keys.connections.mcpOAuth() })
       toast.success(`Disconnected ${slug}.`)
     },
     onError: (err) => {
+      confirmingDisconnect.value = null
       toast.error(err instanceof ApiError ? err.message : 'Could not disconnect MCP OAuth connection.')
     },
   },
@@ -124,7 +129,7 @@ function formatDate(iso: string | null) {
             variant="outline"
             :disabled="disconnectMutation.isPending.value"
             :data-mcp-oauth-disconnect="item.slug"
-            @click="disconnectMutation.mutate(item.slug)"
+            @click="confirmingDisconnect = item"
           >
             <Unlink class="size-3.5" />
             Disconnect
@@ -144,5 +149,17 @@ function formatDate(iso: string | null) {
         </p>
       </CardContent>
     </Card>
+
+    <ConfirmDialog
+      :open="confirmingDisconnect !== null"
+      :title="`Disconnect ${confirmingDisconnect?.name ?? 'MCP server'}?`"
+      description="Your OAuth tokens for this MCP server will be revoked and agents will stop accessing it in your private chats until you reconnect."
+      confirm-label="Disconnect"
+      confirming-label="Disconnecting…"
+      confirm-test-id="confirm-disconnect-mcp-oauth"
+      :busy="disconnectMutation.isPending.value"
+      @update:open="(open) => { if (!open) confirmingDisconnect = null }"
+      @confirm="confirmingDisconnect && disconnectMutation.mutate(confirmingDisconnect.slug)"
+    />
   </section>
 </template>

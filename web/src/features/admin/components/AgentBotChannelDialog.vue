@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Bot, ExternalLink } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -39,6 +40,7 @@ const emit = defineEmits<{
 const CHANNEL_ATTRS: Record<
   BotChannelKind,
   {
+    label: string
     cardAttr: string
     rowAttr: string
     statusAttr: string
@@ -54,6 +56,7 @@ const CHANNEL_ATTRS: Record<
   }
 > = {
   telegram: {
+    label: 'Telegram',
     cardAttr: 'data-agent-bots',
     rowAttr: 'data-agent-bot',
     statusAttr: 'data-agent-bot-status',
@@ -66,6 +69,7 @@ const CHANNEL_ATTRS: Record<
     removeAttr: 'data-agent-remove',
   },
   discord: {
+    label: 'Discord',
     cardAttr: 'data-discord-agent-bots',
     rowAttr: 'data-discord-agent-bot',
     statusAttr: 'data-discord-agent-bot-status',
@@ -78,6 +82,7 @@ const CHANNEL_ATTRS: Record<
     removeAttr: 'data-discord-agent-remove',
   },
   slack: {
+    label: 'Slack',
     cardAttr: 'data-slack-agent-bots',
     rowAttr: 'data-slack-agent-bot',
     statusAttr: 'data-slack-agent-bot-status',
@@ -109,6 +114,54 @@ function isSaveDisabled(slot: AgentBotSlotView) {
   }
   return missingPrimary
 }
+
+const pendingRemoveSlot = ref<AgentBotSlotView | null>(null)
+const awaitingRemove = ref(false)
+
+const confirmRemoveOpen = computed({
+  get: () => pendingRemoveSlot.value !== null,
+  set: (value: boolean) => {
+    if (!value) {
+      pendingRemoveSlot.value = null
+      awaitingRemove.value = false
+    }
+  },
+})
+
+const pendingAgentName = computed(() => {
+  const slot = pendingRemoveSlot.value
+  if (!slot) return ''
+  return props.agentNameById.get(slot.agentId) ?? slot.agentId
+})
+
+const removeDescription = computed(() => {
+  const slot = pendingRemoveSlot.value
+  if (!slot) return ''
+  const handle = slot.botHandle ? ` (@${slot.botHandle})` : ''
+  return `Removing the dedicated ${attrs.value.label} bot${handle} for ${pendingAgentName.value} deletes its saved tokens and disconnects direct messages to this bot.`
+})
+
+async function confirmRemove() {
+  const slot = pendingRemoveSlot.value
+  if (!slot || props.busy) return
+  awaitingRemove.value = true
+  emit('remove', slot.agentId)
+  await nextTick()
+  if (awaitingRemove.value && !props.busy) {
+    awaitingRemove.value = false
+    pendingRemoveSlot.value = null
+  }
+}
+
+watch(
+  () => props.busy,
+  (now, prev) => {
+    if (prev && !now && awaitingRemove.value) {
+      awaitingRemove.value = false
+      pendingRemoveSlot.value = null
+    }
+  },
+)
 </script>
 
 <template>
@@ -211,8 +264,9 @@ function isSaveDisabled(slot: AgentBotSlotView) {
             type="button"
             variant="outline"
             size="sm"
+            class="text-destructive hover:bg-destructive/10"
             :disabled="busy"
-            @click="emit('remove', slot.agentId)"
+            @click="pendingRemoveSlot = slot"
           >
             Remove
           </Button>
@@ -220,4 +274,16 @@ function isSaveDisabled(slot: AgentBotSlotView) {
       </div>
     </CardContent>
   </Card>
+
+  <ConfirmDialog
+    v-model:open="confirmRemoveOpen"
+    :title="pendingAgentName ? `Remove ${pendingAgentName}'s ${attrs.label} bot?` : `Remove ${attrs.label} agent bot?`"
+    :description="removeDescription"
+    confirm-label="Remove bot"
+    confirming-label="Removing…"
+    variant="destructive"
+    :busy="busy"
+    :confirm-test-id="`confirm-remove-${channel}-agent-bot`"
+    @confirm="confirmRemove"
+  />
 </template>

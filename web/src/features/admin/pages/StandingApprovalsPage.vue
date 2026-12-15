@@ -67,7 +67,16 @@ const error = computed(() => {
             <td class="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{{ row.tool }} · {{ row.where }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ date(row.createdAt) }}</td>
             <td class="px-4 py-2.5 text-right">
-              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-revoke @click="takeBack.mutate(row.id)">Revoke</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                class="min-h-9 pointer-coarse:min-h-11"
+                data-revoke
+                :disabled="takeBack.isPending.value"
+                @click="takeBack.mutate(row.id)"
+              >
+                {{ takeBack.isPending.value && takeBack.variables.value === row.id ? 'Revoking…' : 'Revoke' }}
+              </Button>
             </td>
           </tr>
         </tbody>

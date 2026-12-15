@@ -4,6 +4,7 @@ import { computed, reactive, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { connectService, listServiceConnections, removeServiceConnection, type ServiceConnectionView } from '../connectionsApi'
 import { startConnectionOAuth } from '../oauthApi'
 import ServiceConnectionCard from './ServiceConnectionCard.vue'
@@ -50,9 +51,17 @@ const connect = useMutation({
   },
 })
 
+const confirmingRemove = shallowRef<ServiceConnectionView | null>(null)
+
 const remove = useMutation({
   mutationFn: (id: string) => removeServiceConnection(id),
-  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
+  onSuccess: () => {
+    confirmingRemove.value = null
+    return queryClient.invalidateQueries({ queryKey: keys.connections.root() })
+  },
+  onError: () => {
+    confirmingRemove.value = null
+  },
 })
 
 const busy = computed(() => connect.isPending.value || remove.isPending.value || startingOAuthKind.value !== null)
@@ -116,9 +125,21 @@ function cardError(card: ServiceConnectionView): string | null {
         @update:address="addresses[card.kind] = $event"
         @update:secret="secrets[card.kind] = $event"
         @save="save(card)"
-        @remove="card.id && remove.mutate(card.id)"
+        @remove="confirmingRemove = card"
         @oauth-connect="handleOAuthConnect(card, $event)"
       />
     </ul>
+
+    <ConfirmDialog
+      :open="confirmingRemove !== null"
+      :title="`Remove ${confirmingRemove?.displayName ?? 'service connection'}?`"
+      description="Agents will lose access to this service in your private chats until you connect it again."
+      confirm-label="Remove connection"
+      confirming-label="Removing…"
+      confirm-test-id="confirm-remove-service-connection"
+      :busy="remove.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRemove = null }"
+      @confirm="confirmingRemove?.id && remove.mutate(confirmingRemove.id)"
+    />
   </section>
 </template>

@@ -107,42 +107,45 @@ const withPassword = () =>
           </AlertDescription>
         </Alert>
 
-        <Field v-if="!isReset && !invite.hasEmail">
-          <FieldLabel for="invite-email">Email (optional)</FieldLabel>
-          <Input id="invite-email" v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" />
-          <FieldDescription>Optional. Used for account recovery, security alerts, and sign-in once verified.</FieldDescription>
-        </Field>
+        <form data-way="password" class="flex flex-col gap-6" @submit.prevent="withPassword">
+          <Field v-if="!isReset && !invite.hasEmail">
+            <FieldLabel for="invite-email">Email (optional)</FieldLabel>
+            <Input id="invite-email" v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" />
+            <FieldDescription>Optional. Used for account recovery, security alerts, and sign-in once verified.</FieldDescription>
+          </Field>
 
-        <div class="flex flex-col gap-2">
-          <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">
-            <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
-            <KeyRound v-else data-icon="inline-start" />
-            {{ isReset ? 'Add a new passkey' : 'Create passkey' }}
-          </Button>
-          <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
-        </div>
-        <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
-          <h2 class="font-serif text-lg font-semibold">
-            {{ isReset ? 'Or set a new password' : 'Or username and password' }}
-          </h2>
-          <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
-            Username: <span class="font-mono">{{ invite.name }}</span>
-          </p>
-          <FieldGroup>
-            <Field v-if="!invite.hasName">
-              <FieldLabel for="invite-name">Username</FieldLabel>
-              <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
-            </Field>
-            <Field>
-              <FieldLabel for="invite-password">{{ isReset ? 'New password' : 'Password' }}</FieldLabel>
-              <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
-              <FieldDescription>At least 10 characters.</FieldDescription>
-            </Field>
-          </FieldGroup>
-          <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
-            <Spinner v-if="busy === 'password'" data-icon="inline-start" />
-            {{ isReset ? 'Reset password & sign in' : 'Create account' }}
-          </Button>
+          <div class="flex flex-col gap-2">
+            <Button type="button" size="lg" data-way="passkey" :disabled="busy !== null" @click="withPasskey">
+              <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
+              <KeyRound v-else data-icon="inline-start" />
+              {{ isReset ? 'Add a new passkey' : 'Create passkey' }}
+            </Button>
+            <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
+          </div>
+
+          <div class="flex flex-col gap-4">
+            <h2 class="font-serif text-lg font-semibold">
+              {{ isReset ? 'Or set a new password' : 'Or username and password' }}
+            </h2>
+            <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
+              Username: <span class="font-mono">{{ invite.name }}</span>
+            </p>
+            <FieldGroup>
+              <Field v-if="!invite.hasName">
+                <FieldLabel for="invite-name">Username</FieldLabel>
+                <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+              </Field>
+              <Field>
+                <FieldLabel for="invite-password">{{ isReset ? 'New password' : 'Password' }}</FieldLabel>
+                <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
+                <FieldDescription>At least 10 characters.</FieldDescription>
+              </Field>
+            </FieldGroup>
+            <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
+              <Spinner v-if="busy === 'password'" data-icon="inline-start" />
+              {{ isReset ? 'Reset password & sign in' : 'Create account' }}
+            </Button>
+          </div>
         </form>
       </template>
     </template>

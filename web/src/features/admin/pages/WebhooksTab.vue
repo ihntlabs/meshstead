@@ -21,6 +21,12 @@ const { copy, isSupported } = useClipboard({ legacy: true })
 const editorOpen = ref(false)
 const editing = ref<AdminWebhookView | null>(null)
 const deleting = ref<AdminWebhookView | null>(null)
+const deleteDialogOpen = computed({
+  get: () => Boolean(deleting.value),
+  set: (value: boolean) => {
+    if (!value && !deleteMutation.isPending.value) deleting.value = null
+  },
+})
 const rotating = ref<AdminWebhookView | null>(null)
 const rotateCustomSecret = ref('')
 const revealedSecret = ref<{ name: string; endpointUrl: string; secret: string; overlapUntil?: string | null } | null>(null)
@@ -174,7 +180,7 @@ async function revokePrevious(w: AdminWebhookView) {
 }
 
 async function confirmDelete() {
-  if (!deleting.value) return
+  if (!deleting.value || deleteMutation.isPending.value) return
   const target = deleting.value
   try {
     await deleteMutation.mutateAsync(target.id)
@@ -466,12 +472,14 @@ async function copyText(key: string, value: string, label: string) {
     </Dialog>
 
     <ConfirmDialog
-      :open="Boolean(deleting)"
+      v-model:open="deleteDialogOpen"
       title="Delete inbound webhook?"
       :description="deleting ? `Delete ${deleting.name}? Any Arrival Jobs bound to it will stop receiving deliveries.` : ''"
       confirm-label="Delete"
-      destructive
-      @update:open="(v) => { if (!v) deleting = null }"
+      confirming-label="Deleting…"
+      confirm-test-id="confirm-delete-webhook"
+      variant="destructive"
+      :busy="deleteMutation.isPending.value"
       @confirm="confirmDelete"
     />
   </div>
