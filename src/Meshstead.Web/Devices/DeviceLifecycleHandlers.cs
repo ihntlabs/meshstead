@@ -18,6 +18,13 @@ public static class OrgPersonalDevicesDisabledHandler
         registry.AbortOrg(m.OrgId);
 }
 
+/// <summary>Cuts all live LAN bridge <c>/hubs/node</c> connections for an org when LAN bridges are disabled.</summary>
+public static class OrgLanBridgesDisabledHandler
+{
+    public static void Handle(OrgLanBridgesDisabled m, NodeConnectionRegistry registry) =>
+        registry.AbortOrgBridges(m.OrgId);
+}
+
 /// <summary>Cuts the live <c>/hubs/node</c> connection for a revoked paired device.</summary>
 public static class UserDeviceRevokedHandler
 {

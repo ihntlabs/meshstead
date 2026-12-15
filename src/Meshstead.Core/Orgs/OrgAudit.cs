@@ -22,6 +22,7 @@ public enum OrgAuditKind
     CostGovernanceUpdated = 12,
     PersonalDevicesToggled = 13,
     SkillReviewModelUpdated = 14,
+    LanBridgesToggled = 15,
 }
 
 /// <summary>

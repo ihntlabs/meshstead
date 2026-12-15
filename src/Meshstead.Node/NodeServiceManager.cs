@@ -90,29 +90,30 @@ public sealed class NodeServiceManager
             _ => null,
         };
 
-    public string RenderManifest(string executablePath, string? customConfigDir = null) =>
+    public string RenderManifest(string executablePath, string? customConfigDir = null, bool lanBridge = false) =>
         _platform switch
         {
-            ServicePlatform.LinuxSystemd => RenderSystemdUnit(executablePath, customConfigDir),
-            ServicePlatform.MacOsLaunchd => RenderLaunchdPlist(executablePath, _homeDir, customConfigDir),
-            ServicePlatform.WindowsScheduledTask => RenderWindowsTaskXml(executablePath, customConfigDir),
+            ServicePlatform.LinuxSystemd => RenderSystemdUnit(executablePath, customConfigDir, lanBridge),
+            ServicePlatform.MacOsLaunchd => RenderLaunchdPlist(executablePath, _homeDir, customConfigDir, lanBridge),
+            ServicePlatform.WindowsScheduledTask => RenderWindowsTaskXml(executablePath, customConfigDir, lanBridge),
             _ => throw new NotSupportedException($"Unsupported service platform '{_platform}'."),
         };
 
-    public static string RenderSystemdUnit(string executablePath, string? customConfigDir = null)
+    public static string RenderSystemdUnit(string executablePath, string? customConfigDir = null, bool lanBridge = false)
     {
         ValidatePath(executablePath, nameof(executablePath));
         var escapedExe = EscapeSystemdArg(executablePath);
+        var runArgs = lanBridge ? "run --profile lan-bridge" : "run";
 
         var sb = new StringBuilder();
         sb.AppendLine("[Unit]");
-        sb.AppendLine("Description=Meshstead Node Local Device Bridge");
+        sb.AppendLine(lanBridge ? "Description=Meshstead Node LAN Bridge" : "Description=Meshstead Node Local Device Bridge");
         sb.AppendLine("After=network-online.target");
         sb.AppendLine("Wants=network-online.target");
         sb.AppendLine();
         sb.AppendLine("[Service]");
         sb.AppendLine("Type=simple");
-        sb.AppendLine($"ExecStart={escapedExe} run");
+        sb.AppendLine($"ExecStart={escapedExe} {runArgs}");
         sb.AppendLine("Restart=on-failure");
         sb.AppendLine("RestartSec=5");
         if (!string.IsNullOrWhiteSpace(customConfigDir))
@@ -127,7 +128,7 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public static string RenderLaunchdPlist(string executablePath, string homeDir, string? customConfigDir = null)
+    public static string RenderLaunchdPlist(string executablePath, string homeDir, string? customConfigDir = null, bool lanBridge = false)
     {
         ValidatePath(executablePath, nameof(executablePath));
         ValidatePath(homeDir, nameof(homeDir));
@@ -144,6 +145,11 @@ public sealed class NodeServiceManager
         sb.AppendLine("  <array>");
         sb.AppendLine($"    <string>{EscapeXml(executablePath)}</string>");
         sb.AppendLine("    <string>run</string>");
+        if (lanBridge)
+        {
+            sb.AppendLine("    <string>--profile</string>");
+            sb.AppendLine("    <string>lan-bridge</string>");
+        }
         sb.AppendLine("  </array>");
         if (!string.IsNullOrWhiteSpace(customConfigDir))
         {
@@ -172,15 +178,15 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public static string RenderWindowsTaskXml(string executablePath, string? customConfigDir = null)
+    public static string RenderWindowsTaskXml(string executablePath, string? customConfigDir = null, bool lanBridge = false)
     {
         ValidatePath(executablePath, nameof(executablePath));
 
-        var arguments = "run";
+        var arguments = lanBridge ? "run --profile lan-bridge" : "run";
         if (!string.IsNullOrWhiteSpace(customConfigDir))
         {
             ValidatePath(customConfigDir, nameof(customConfigDir));
-            arguments = $"run --home {EscapeWindowsArgument(customConfigDir)}";
+            arguments = $"{arguments} --home {EscapeWindowsArgument(customConfigDir)}";
         }
 
         var sb = new StringBuilder();
@@ -226,12 +232,12 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public ServiceOperationResult Install(string executablePath, string? customConfigDir = null, bool printOnly = false)
+    public ServiceOperationResult Install(string executablePath, string? customConfigDir = null, bool printOnly = false, bool lanBridge = false)
     {
         string manifest;
         try
         {
-            manifest = RenderManifest(executablePath, customConfigDir);
+            manifest = RenderManifest(executablePath, customConfigDir, lanBridge);
         }
         catch (ArgumentException ex)
         {

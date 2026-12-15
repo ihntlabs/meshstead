@@ -90,6 +90,11 @@ public sealed class SubagentToolRunner(
         {
             tool = new McpDynamicTool(foundMcp.Server, foundMcp.Spec);
         }
+        else if (name.StartsWith(Devices.BridgeMcpDynamicTool.Prefix, StringComparison.Ordinal)
+            && await Devices.BridgeMcpDynamicTool.FindToolAsync(name, request.Context, services, ct) is { } foundBridgeMcp)
+        {
+            tool = foundBridgeMcp;
+        }
         else
         {
             return new SubagentToolExecutionResult(

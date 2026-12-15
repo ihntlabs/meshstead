@@ -56,13 +56,21 @@ public static class ExchangeDevicePairCodeEndpoint
         if (loaded.Code is null || !loaded.Code.IsUsableAt(now))
             return new ProblemDetails { Status = StatusCodes.Status401Unauthorized, Title = InvalidCodeTitle };
 
-        if (loaded.Person is null || loaded.Person.DisabledAt is not null || loaded.Person.OrgId != loaded.Code.OrgId || !Enum.IsDefined(loaded.Person.Role))
-            return new ProblemDetails { Status = StatusCodes.Status401Unauthorized, Title = InvalidCodeTitle };
+        if (loaded.Code.Kind == NodeDeviceKind.LanBridge)
+        {
+            if (loaded.Org is null || !loaded.Org.AllowLanBridges)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = NodeAccess.LanBridgeDisabledRefusal };
+        }
+        else
+        {
+            if (loaded.Person is null || loaded.Person.DisabledAt is not null || loaded.Person.OrgId != loaded.Code.OrgId || !Enum.IsDefined(loaded.Person.Role))
+                return new ProblemDetails { Status = StatusCodes.Status401Unauthorized, Title = InvalidCodeTitle };
 
-        if (loaded.Org is null || !loaded.Org.AllowPersonalDevices)
-            return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = NodeAccess.OrgDisabledRefusal };
+            if (loaded.Org is null || !loaded.Org.AllowPersonalDevices)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = NodeAccess.OrgDisabledRefusal };
+        }
 
-        var chosenName = ResolveName(cmd.Name, loaded.Code.SuggestedName);
+        var chosenName = ResolveName(cmd.Name, loaded.Code.SuggestedName, loaded.Code.Kind);
         if (chosenName.Length > UserDevice.MaxNameLength)
             return Refusals.BadRequest($"Device name must be at most {UserDevice.MaxNameLength} characters.");
 
@@ -82,12 +90,16 @@ public static class ExchangeDevicePairCodeEndpoint
         code.UsedAt = now;
 
         var (rawToken, displayPrefix, tokenHash) = NodeCrypto.GenerateDeviceToken();
-        var deviceName = ResolveName(cmd.Name, code.SuggestedName);
+        var deviceName = ResolveName(cmd.Name, code.SuggestedName, code.Kind);
         var device = new UserDevice
         {
             Id = Guid.NewGuid(),
             OrgId = code.OrgId,
             PersonId = code.PersonId,
+            Kind = code.Kind,
+            BridgeScope = code.Kind == NodeDeviceKind.LanBridge
+                ? (code.InitialBridgeScope ?? new LanBridgeScope())
+                : null,
             Name = deviceName,
             TokenHash = tokenHash,
             TokenPrefix = displayPrefix,
@@ -113,11 +125,11 @@ public static class ExchangeDevicePairCodeEndpoint
         return (response, Storage.Update(code), Storage.Insert(device), outgoing);
     }
 
-    private static string ResolveName(string? requestName, string? suggestedName)
+    private static string ResolveName(string? requestName, string? suggestedName, NodeDeviceKind kind)
     {
         if (!string.IsNullOrWhiteSpace(requestName)) return requestName.Trim();
         if (!string.IsNullOrWhiteSpace(suggestedName)) return suggestedName.Trim();
-        return "My device";
+        return kind == NodeDeviceKind.LanBridge ? "Home LAN Bridge" : "My device";
     }
 
     private static string? Truncate(string? value, int max)

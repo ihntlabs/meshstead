@@ -23,7 +23,7 @@ public sealed class NodeHub(
 {
     public override async Task OnConnectedAsync()
     {
-        if (!TryGetClaims(out var deviceId, out var personId, out var orgId))
+        if (!TryGetClaims(out var deviceId, out var personId, out var orgId, out var kind))
         {
             Context.Abort();
             return;
@@ -31,70 +31,116 @@ public sealed class NodeHub(
 
         await using var query = store.QuerySession();
         var deviceStore = new UserDeviceStore(query);
-        var device = await deviceStore.FindOwnedAsync(orgId, personId, deviceId, Context.ConnectionAborted);
-        if (device is null)
+        UserDevice? device;
+
+        if (kind == NodeDeviceKind.LanBridge)
         {
-            Context.Abort();
-            return;
+            var batch = query.CreateBatchQuery();
+            var deviceRead = UserDeviceStore.FindById(batch, deviceId);
+            var orgRead = batch.Load<Organization>(orgId);
+            await batch.Execute(Context.ConnectionAborted);
+
+            device = UserDeviceStore.FilterLanBridge(await deviceRead, orgId);
+            var org = await orgRead;
+            if (device is null || org is null || !org.AllowLanBridges)
+            {
+                Context.Abort();
+                return;
+            }
         }
-
-        var batch = query.CreateBatchQuery();
-        var personRead = batch.Load<Person>(personId);
-        var orgRead = batch.Load<Organization>(orgId);
-        await batch.Execute(Context.ConnectionAborted);
-
-        var person = await personRead;
-        var org = await orgRead;
-        if (person is null || person.DisabledAt is not null || person.OrgId != orgId || !Enum.IsDefined(person.Role)
-            || org is null || !org.AllowPersonalDevices)
+        else
         {
-            Context.Abort();
-            return;
+            device = await deviceStore.FindOwnedAsync(orgId, personId, deviceId, Context.ConnectionAborted);
+            if (device is null)
+            {
+                Context.Abort();
+                return;
+            }
+
+            var batch = query.CreateBatchQuery();
+            var personRead = batch.Load<Person>(personId);
+            var orgRead = batch.Load<Organization>(orgId);
+            await batch.Execute(Context.ConnectionAborted);
+
+            var person = await personRead;
+            var org = await orgRead;
+            if (person is null || person.DisabledAt is not null || person.OrgId != orgId || !Enum.IsDefined(person.Role)
+                || org is null || !org.AllowPersonalDevices)
+            {
+                Context.Abort();
+                return;
+            }
         }
 
         registry.RegisterConnection(Context, device);
-        logger.LogInformation("Paired device {DeviceId} connected to /hubs/node.", deviceId);
-        await chatNotifier.NotifyDevicesChangedAsync(personId, Context.ConnectionAborted);
+        logger.LogInformation("Paired {Kind} device {DeviceId} connected to /hubs/node.", kind, deviceId);
+        if (kind == NodeDeviceKind.Personal)
+            await chatNotifier.NotifyDevicesChangedAsync(personId, Context.ConnectionAborted);
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var personId = registry.OnDisconnected(Context.ConnectionId);
-        if (personId is { } pid)
+        if (personId is { } pid
+            && (!TryGetClaims(out _, out _, out _, out var kind) || kind == NodeDeviceKind.Personal))
+        {
             await chatNotifier.NotifyDevicesChangedAsync(pid, CancellationToken.None);
+        }
         await base.OnDisconnectedAsync(exception);
     }
 
     /// <summary>Called by <c>meshstead-node</c> right after connect to advertise coarse non-secret posture and OS metadata.</summary>
     public async Task Hello(NodeHello hello)
     {
-        if (hello is null || hello.ProtocolVersion != NodeLimits.ProtocolVersion)
+        if (hello is null || hello.ProtocolVersion != NodeLimits.ProtocolVersion
+            || !TryGetClaims(out var deviceId, out _, out _, out var kind))
         {
             Context.Abort();
             return;
         }
 
+        if (kind == NodeDeviceKind.LanBridge)
+        {
+            if (hello.Profile != NodeDeviceProfile.LanBridge
+                || hello.Posture.Profile != NodeDeviceProfile.LanBridge
+                || hello.Posture.Files != NodeFilesPosture.Off
+                || hello.Posture.Shell != NodeShellPosture.Off
+                || hello.Posture.Screen != NodeScreenPosture.Off
+                || hello.Posture.Cua != NodeCuaPosture.Off
+                || hello.Posture.AllowedRootCount != 0
+                || hello.Posture.LocalMcpServerCount != 0
+                || (hello.Capabilities is not null && hello.Capabilities.Any(NodeAccess.IsDeviceToolName)))
+            {
+                logger.LogWarning("LAN bridge {DeviceId} advertised disallowed desktop posture or personal MCP servers; aborting.", deviceId);
+                Context.Abort();
+                return;
+            }
+        }
+        else if (hello.Profile == NodeDeviceProfile.LanBridge || hello.Posture.Profile == NodeDeviceProfile.LanBridge)
+        {
+            logger.LogWarning("Personal device {DeviceId} advertised LanBridge profile; aborting.", deviceId);
+            Context.Abort();
+            return;
+        }
+
         var personId = registry.RecordHello(Context.ConnectionId, hello);
-        if (personId is { } pid)
+        if (personId is { } pid && kind == NodeDeviceKind.Personal)
             await chatNotifier.NotifyDevicesChangedAsync(pid, Context.ConnectionAborted);
 
-        if (TryGetClaims(out var deviceId, out _, out _))
+        try
         {
-            try
-            {
-                await using var write = store.LightweightSession();
-                write.Patch<UserDevice>(d => d.Id == deviceId && d.RevokedAt == null)
-                    .Set(d => d.Os, Truncate(hello.Os, 120))
-                    .Set(d => d.Arch, Truncate(hello.Arch, 32))
-                    .Set(d => d.ClientVersion, Truncate(hello.ClientVersion, 40))
-                    .Set(d => d.LastSeenAt, clock.GetUtcNow());
-                await write.SaveChangesAsync(Context.ConnectionAborted);
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "Best-effort device metadata update failed for {DeviceId}.", deviceId);
-            }
+            await using var write = store.LightweightSession();
+            write.Patch<UserDevice>(d => d.Id == deviceId && d.RevokedAt == null)
+                .Set(d => d.Os, Truncate(hello.Os, 120))
+                .Set(d => d.Arch, Truncate(hello.Arch, 32))
+                .Set(d => d.ClientVersion, Truncate(hello.ClientVersion, 40))
+                .Set(d => d.LastSeenAt, clock.GetUtcNow());
+            await write.SaveChangesAsync(Context.ConnectionAborted);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Best-effort device metadata update failed for {DeviceId}.", deviceId);
         }
     }
 
@@ -124,13 +170,18 @@ public sealed class NodeHub(
         return Task.CompletedTask;
     }
 
-    private bool TryGetClaims(out Guid deviceId, out Guid personId, out Guid orgId)
+    private bool TryGetClaims(out Guid deviceId, out Guid personId, out Guid orgId, out NodeDeviceKind kind)
     {
         deviceId = Guid.Empty;
         personId = Guid.Empty;
         orgId = Guid.Empty;
+        kind = NodeDeviceKind.Personal;
         var user = Context.User;
         if (user is null) return false;
+        var kindStr = user.FindFirst(NodeTokenAuthenticationHandler.NodeKindClaim)?.Value;
+        if (!string.IsNullOrEmpty(kindStr) && !Enum.TryParse(kindStr, out kind))
+            return false;
+
         return Guid.TryParse(user.FindFirst(NodeTokenAuthenticationHandler.NodeDeviceIdClaim)?.Value, out deviceId)
             && Guid.TryParse(user.FindFirst(NodeTokenAuthenticationHandler.NodePersonIdClaim)?.Value, out personId)
             && Guid.TryParse(user.FindFirst(NodeTokenAuthenticationHandler.NodeOrgIdClaim)?.Value, out orgId);

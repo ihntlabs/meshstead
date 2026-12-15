@@ -3,7 +3,29 @@ using Marten.Schema;
 namespace Meshstead.Devices;
 
 /// <summary>
-/// A paired personal <c>meshstead-node</c> device belonging to a single <see cref="Orgs.Person"/>.
+/// Room visibility mode for an organization-scoped <see cref="NodeDeviceKind.LanBridge"/> device.
+/// </summary>
+public enum LanBridgeRoomScopeMode
+{
+    AllOrgRooms = 0,
+    SelectedRooms = 1,
+}
+
+/// <summary>
+/// Server-enforced Wall-1 scope policy for a <see cref="NodeDeviceKind.LanBridge"/> device.
+/// </summary>
+public sealed class LanBridgeScope
+{
+    public LanBridgeRoomScopeMode RoomScope { get; set; } = LanBridgeRoomScopeMode.AllOrgRooms;
+    public List<Guid> AllowedRoomIds { get; set; } = [];
+    public bool AllowScheduledJobs { get; set; } = true;
+    public bool AllowExternalChannels { get; set; } = true;
+    public bool AllowSubagents { get; set; } = false;
+}
+
+/// <summary>
+/// A paired <c>meshstead-node</c> device: either a personal companion belonging to a single <see cref="Orgs.Person"/>
+/// or an organization-scoped <see cref="NodeDeviceKind.LanBridge"/>.
 /// Read only through <see cref="UserDeviceStore"/> (enforced by <c>ReadPathTests</c>).
 /// </summary>
 public sealed class UserDevice
@@ -13,6 +35,8 @@ public sealed class UserDevice
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
     public Guid PersonId { get; set; }
+    public NodeDeviceKind Kind { get; set; } = NodeDeviceKind.Personal;
+    public LanBridgeScope? BridgeScope { get; set; }
     public string Name { get; set; } = "";
     public string TokenHash { get; set; } = "";
     public string TokenPrefix { get; set; } = "";
@@ -41,6 +65,8 @@ public sealed class DevicePairingCode
     public string Id { get; set; } = "";
     public Guid OrgId { get; set; }
     public Guid PersonId { get; set; }
+    public NodeDeviceKind Kind { get; set; } = NodeDeviceKind.Personal;
+    public LanBridgeScope? InitialBridgeScope { get; set; }
     public string? SuggestedName { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }

@@ -37,6 +37,7 @@ public sealed class SignalRNodeClient
     private readonly NodePolicyHolder _policyHolder;
     private NodePolicy _policy => _policyHolder.Current;
     private readonly NodeFileToolExecutor _executor;
+    private readonly NodeLanBridgeRunner? _lanBridgeRunner;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeMcpLeaseManager? _mcpLeaseManager;
     private readonly NodeMcpManager? _mcpManager;
@@ -68,7 +69,8 @@ public sealed class SignalRNodeClient
         NodeCuaLeaseManager? cuaLeaseManager = null,
         Action? onStateChanged = null,
         NodeMcpLeaseManager? mcpLeaseManager = null,
-        NodeMcpManager? mcpManager = null)
+        NodeMcpManager? mcpManager = null,
+        NodeLanBridgeRunner? lanBridgeRunner = null)
         : this(
             credentials,
             new NodePolicyHolder(policy),
@@ -81,7 +83,8 @@ public sealed class SignalRNodeClient
             cuaLeaseManager,
             onStateChanged,
             mcpLeaseManager,
-            mcpManager) { }
+            mcpManager,
+            lanBridgeRunner) { }
 
     public SignalRNodeClient(
         NodeCredentials credentials,
@@ -95,11 +98,13 @@ public sealed class SignalRNodeClient
         NodeCuaLeaseManager? cuaLeaseManager = null,
         Action? onStateChanged = null,
         NodeMcpLeaseManager? mcpLeaseManager = null,
-        NodeMcpManager? mcpManager = null)
+        NodeMcpManager? mcpManager = null,
+        NodeLanBridgeRunner? lanBridgeRunner = null)
     {
         _credentials = credentials;
         _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         _executor = executor;
+        _lanBridgeRunner = lanBridgeRunner;
         _cuaLeaseManager = cuaLeaseManager ?? executor.CuaLeaseManager;
         _mcpLeaseManager = mcpLeaseManager ?? executor.McpLeaseManager;
         _mcpManager = mcpManager ?? executor.McpManager;
@@ -127,7 +132,30 @@ public sealed class SignalRNodeClient
         if (ws is null || ws.State != WebSocketState.Open)
             return false;
 
-        var hello = NodeMcpPayloadCapper.CapHello(new NodeHello(
+        var hello = BuildHello();
+        await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
+        _onStateChanged?.Invoke();
+        return true;
+    }
+
+    private NodeHello BuildHello()
+    {
+        if (_policy.Profile == NodeDeviceProfile.LanBridge && _lanBridgeRunner is not null)
+        {
+            return NodeMcpPayloadCapper.CapHello(new NodeHello(
+                NodeLimits.ProtocolVersion,
+                ClientVersion,
+                RuntimeInformation.OSDescription,
+                RuntimeInformation.OSArchitecture.ToString(),
+                Environment.MachineName,
+                _policy.ToPosture(),
+                _lanBridgeRunner.GetCapabilities(),
+                McpServers: _lanBridgeRunner.AdvertisedMcpServers,
+                BridgeServices: _lanBridgeRunner.AdvertisedServices,
+                Profile: NodeDeviceProfile.LanBridge));
+        }
+
+        return NodeMcpPayloadCapper.CapHello(new NodeHello(
             NodeLimits.ProtocolVersion,
             ClientVersion,
             RuntimeInformation.OSDescription,
@@ -137,9 +165,6 @@ public sealed class SignalRNodeClient
             NodeToolNames.Phase4All,
             McpServers: _mcpManager?.GetAdvertisedServers(),
             Profile: _policy.Profile));
-        await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
-        _onStateChanged?.Invoke();
-        return true;
     }
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(
@@ -216,16 +241,7 @@ public sealed class SignalRNodeClient
         }
 
         // 2. Send NodeHello with coarse posture.
-        var hello = NodeMcpPayloadCapper.CapHello(new NodeHello(
-            NodeLimits.ProtocolVersion,
-            ClientVersion,
-            RuntimeInformation.OSDescription,
-            RuntimeInformation.OSArchitecture.ToString(),
-            Environment.MachineName,
-            _policy.ToPosture(),
-            NodeToolNames.Phase4All,
-            McpServers: _mcpManager?.GetAdvertisedServers(),
-            Profile: _policy.Profile));
+        var hello = BuildHello();
         await SendRawAsync(ws, SignalRFraming.EncodeHello(hello), ct).ConfigureAwait(false);
 
         CancelDisconnectGraceTimer();
@@ -485,14 +501,21 @@ public sealed class SignalRNodeClient
         NodeToolResponse response;
         try
         {
-            response = await _executor.ExecuteAsync(
-                req,
-                async status =>
-                {
-                    _ledger.RecordStatus(req.CallKey, status);
-                    await TrySendStatusToCurrentSocketAsync(status).ConfigureAwait(false);
-                },
-                callCts!.Token).ConfigureAwait(false);
+            if (_policy.Profile == NodeDeviceProfile.LanBridge && _lanBridgeRunner is not null)
+            {
+                response = await _lanBridgeRunner.ExecuteAsync(req, callCts!.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                response = await _executor.ExecuteAsync(
+                    req,
+                    async status =>
+                    {
+                        _ledger.RecordStatus(req.CallKey, status);
+                        await TrySendStatusToCurrentSocketAsync(status).ConfigureAwait(false);
+                    },
+                    callCts!.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {

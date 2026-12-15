@@ -267,3 +267,31 @@ meshstead-node mcp remove <slug>           # Remove a local MCP server
 
 - **Postures (`Off` / `Ask` / `Lease` / `Allow`):** `Ask` prompts locally on every call; `Lease` prompts once per configurable `1–15` minute window (and revokes immediately on disconnect, `CancelTool`, or `mcp revoke`); `Allow` runs without local prompts (server-side destructive approval cards still apply when `DestructiveHint == true`).
 - **Multimodal images (`PNG`, `JPEG`, `WebP`):** Returned images are validated by strict magic bytes (`ImageMagicBytes` + `ChatAttachmentPolicy`), persisted as `FileOutput` inline in chat while `!visionOnly && sharedThisTurn < MaxFilesPerTurn`, and automatically fall back to model-only `PromptImageOutput` when `MaxFilesPerTurn` is reached or `visionOnly: true` is enabled.
+
+---
+
+## LAN Bridge Mode (`--profile lan-bridge`)
+
+Use **LAN Bridge Mode** when your Meshstead server is hosted remotely (e.g. a VPS or cloud VM) and you want agents in shared household/team rooms or scheduled jobs to reach your **Home Assistant** instance or **local-network MCP servers** over an outbound-only WebSocket—without opening inbound firewall ports or exposing Home Assistant to the internet.
+
+### Security Model
+
+- **Org-scoped, admin-managed:** Paired from **Settings → Integrations → LAN Bridges** by an org admin. Bridge tokens survive individual admin deactivation and are governed by the org-wide `AllowLanBridges` kill-switch.
+- **No desktop tools:** In `lan-bridge` profile, `Files`, `Shell`, `Screen`, `CUA`, and personal `LocalMcpServers` are permanently locked to `Off` on both client and server.
+- **Wall-1 `LanBridgeScope`:** Each bridge can be scoped to `AllOrgRooms` or `SelectedRooms`, plus independent toggles for `AllowScheduledJobs`, `AllowExternalChannels`, and `AllowSubagents`.
+- **Sensitive Home Assistant guardrails:** `lock`, `alarm_control_panel`, `cover`, `valve`, `siren`, `homeassistant`, `hassio`, `update`, `script`, `automation`, `shell_command`, `rest_command`, `notify`, and `camera` always require explicit per-call human approval (never silent `TurnKey`/`StandingKey`, even in YOLO jobs). Locally, `meshstead-node` also enforces `ReadOnly`, `AllowedDomains`, and `DeniedDomains`.
+
+### Setup Options
+
+1. **Docker Compose (`deploy/bridge/`):**
+   Set `MESHSTEAD_NODE_SERVER_URL`, `MESHSTEAD_NODE_PAIR_CODE`, `MESHSTEAD_BRIDGE_HA_URL`, and `MESHSTEAD_BRIDGE_HA_TOKEN` in `.env` and run `docker compose -f deploy/bridge/compose.yaml up -d`.
+2. **Home Assistant Add-on (`deploy/ha-addon/`):**
+   Install the add-on, configure `server_url` and `pair_code`, and start it. `homeassistant_api: true` automatically wires `http://supervisor/core` and `$SUPERVISOR_TOKEN`.
+3. **Raspberry Pi / Linux CLI:**
+   ```bash
+   meshstead-node pair https://your-meshstead.example.com --code MSN-XXXX-YYYY --profile lan-bridge
+   meshstead-node bridge set-ha http://homeassistant.local:8123 --token "<long-lived-ha-token>"
+   meshstead-node bridge add-mcp zigbee --http http://192.168.1.50:8080/mcp --name "Zigbee2MQTT"
+   meshstead-node bridge doctor
+   meshstead-node service install --profile lan-bridge
+   ```

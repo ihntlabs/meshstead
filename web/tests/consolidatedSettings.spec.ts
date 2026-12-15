@@ -107,7 +107,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/plugins': { status: 200, body: [] },
       'GET /api/admin/mcp': { status: 200, body: [] },
     })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar', 'Plugins & MCP', 'OAuth apps', 'Webhooks'])
+    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar', 'Plugins & MCP', 'LAN Bridges', 'OAuth apps', 'Webhooks'])
     expect(admin.wrapper.text()).toContain('Built-in plugins')
 
     await admin.wrapper.get('[data-tab="secrets"]').trigger('click')

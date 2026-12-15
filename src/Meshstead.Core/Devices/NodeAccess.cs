@@ -18,8 +18,69 @@ public static class NodeAccess
     public const string OrgDisabledRefusal =
         "Personal device access is disabled for your organization.";
 
+    public const string LanBridgeDisabledRefusal =
+        "Organization LAN bridge access is disabled for your organization.";
+
     public static bool IsDeviceToolName(string? name) =>
         !string.IsNullOrEmpty(name) && name.StartsWith("device_", StringComparison.Ordinal);
+
+    public static bool IsLanBridgeToolName(string? name) =>
+        !string.IsNullOrEmpty(name)
+        && (name.StartsWith("bridge_ha_", StringComparison.Ordinal)
+            || name.StartsWith("bridge_mcp_", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Evaluates whether <paramref name="bridge"/> may serve a turn in <paramref name="room"/>
+    /// given <paramref name="org"/>, <paramref name="ctx"/>, and subagent delegation depth.
+    /// </summary>
+    public static bool IsLanBridgeEligibleTurn(
+        TurnContext ctx,
+        Room? room,
+        Organization? org,
+        UserDevice? bridge,
+        Guid? parentSubagentRunId = null,
+        int delegationDepth = 0,
+        bool isExternalChannel = false)
+    {
+        if (org is not null && !org.AllowLanBridges)
+            return false;
+
+        if (bridge is not { RevokedAt: null, Kind: NodeDeviceKind.LanBridge } || bridge.OrgId != ctx.Org.Value)
+            return false;
+
+        if (room is not { Archived: false, Gone: false, DeletingAt: null } || room.OrgId != ctx.Org.Value)
+            return false;
+
+        var scope = bridge.BridgeScope ?? new LanBridgeScope();
+
+        if (scope.RoomScope == LanBridgeRoomScopeMode.SelectedRooms
+            && !scope.AllowedRoomIds.Contains(room.Id))
+        {
+            return false;
+        }
+
+        if ((parentSubagentRunId is not null
+             || delegationDepth > 0
+             || ctx.InitiatedBy.Any(i => i.Kind == InitiatorKind.Subagent))
+            && !scope.AllowSubagents)
+        {
+            return false;
+        }
+
+        if ((Initiators.ByJob(ctx.InitiatedBy) || Initiators.ByBoardCard(ctx.InitiatedBy))
+            && !scope.AllowScheduledJobs)
+        {
+            return false;
+        }
+
+        if ((isExternalChannel || ctx.InitiatedBy.Any(i => i.Kind == InitiatorKind.Process))
+            && !scope.AllowExternalChannels)
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Evaluates the full Wall-1 turn gate:

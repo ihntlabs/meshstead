@@ -345,6 +345,14 @@ public static class DecideNextHandler
                     deviceMcpServerSummaries.Add(new McpServerSummary(slug, info.Name, info.Count));
             }
         }
+        if (nodeBridge is not null)
+        {
+            await using var bridgeQ = store.QuerySession();
+            var bridgeMcpTools = await BridgeMcpCatalog.CollectEligibleAsync(
+                ctx, nodeBridge, bridgeQ, parentSubagentRunId: null, delegationDepth: 0, ct);
+            if (bridgeMcpTools.Count > 0)
+                mcpTicked = [.. mcpTicked, .. bridgeMcpTools.Select(t => t.Definition)];
+        }
         var agentTools = baseTools.Concat(mcpTicked).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
