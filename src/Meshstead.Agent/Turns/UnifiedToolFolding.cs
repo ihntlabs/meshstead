@@ -77,7 +77,8 @@ public static class UnifiedToolFolding
         ToolDefinition? toolSearchTool = null,
         bool pinBoards = false,
         bool pinKnowledge = false,
-        bool pinJobCheck = false)
+        bool pinJobCheck = false,
+        IReadOnlyList<McpServerSummary>? extraMcpServerSummaries = null)
     {
         var eagerBuiltIn = new List<ToolDefinition>(baseTools.Count);
         var foldableBuiltIn = new List<ToolDefinition>();
@@ -101,7 +102,7 @@ public static class UnifiedToolFolding
         // Delegate to McpToolFolding when only MCP tools are foldable so MCP-only behavior stays identical.
         if (foldableBuiltIn.Count == 0)
         {
-            var mcpFold = McpToolFolding.Fold(mcpServers, mcpTicked, steps, windowTokens, settings);
+            var mcpFold = McpToolFolding.Fold(mcpServers, mcpTicked, steps, windowTokens, settings, extraMcpServerSummaries);
             if (!mcpFold.Folded)
                 return new UnifiedFoldResult(false, [.. baseTools, .. mcpTicked], 0, 0, null);
 
@@ -167,6 +168,7 @@ public static class UnifiedToolFolding
                         s.Slug,
                         s.Name,
                         (s.Tools ?? []).Count(spec => mcpByName.ContainsKey(spec.ToolName) && !unfoldedSet.Contains(spec.ToolName))))
+                    .Concat(extraMcpServerSummaries ?? [])
                     .Where(s => s.ToolCount > 0)
                     .OrderBy(s => s.Slug, StringComparer.Ordinal)
                     .ToList();

@@ -8,6 +8,10 @@ import {
 } from '@/lib/bridgeClient'
 import type {
   CuaDoctorResult,
+  LocalMcpPreset,
+  LocalMcpServerConfig,
+  McpDoctorResult,
+  NodeAdvertisedMcpServer,
   NodeApprovalDecision,
   NodeApprovalPrompt,
   NodeDaemonStatus,
@@ -37,6 +41,9 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
   const pendingApprovals = shallowRef<NodeApprovalPrompt[]>([])
   const recentLogs = shallowRef<string[]>([])
   const cuaDoctor = shallowRef<CuaDoctorResult | null>(null)
+  const mcpServers = shallowRef<NodeAdvertisedMcpServer[]>([])
+  const mcpPresets = shallowRef<LocalMcpPreset[]>([])
+  const mcpDoctorResults = shallowRef<Record<string, McpDoctorResult>>({})
   const pendingPairLink = shallowRef<PairDeepLink | null>(null)
   const sidecarRunning = shallowRef<boolean>(true)
   const sidecarError = shallowRef<string | null>(null)
@@ -76,6 +83,9 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
         if (ev.cuaDriverPath !== undefined) {
           cuaDriverPath.value = ev.cuaDriverPath ?? null
         }
+        if (ev.mcpServers !== undefined && ev.mcpServers !== null) {
+          mcpServers.value = [...ev.mcpServers]
+        }
         break
 
       case 'policy':
@@ -114,6 +124,27 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
         }
         if (ev.cuaDriverPath !== undefined) {
           cuaDriverPath.value = ev.cuaDriverPath ?? null
+        }
+        break
+
+      case 'mcp_presets':
+        if (ev.mcpPresets) {
+          mcpPresets.value = [...ev.mcpPresets]
+        }
+        break
+
+      case 'mcp_doctor':
+        if (ev.slug) {
+          mcpDoctorResults.value = {
+            ...mcpDoctorResults.value,
+            [ev.slug]: {
+              slug: ev.slug,
+              ok: Boolean(ev.ok),
+              message: ev.message ?? '',
+              checks: ev.doctorChecks ? [...ev.doctorChecks] : [],
+              tools: ev.doctorTools ? [...ev.doctorTools] : [],
+            },
+          }
         }
         break
 
@@ -203,6 +234,7 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
 
       if (snapshot.sidecarRunning) {
         await transport.sendCommand({ type: 'get_state' }).catch(() => {})
+        await transport.sendCommand({ type: 'mcp_presets' }).catch(() => {})
       }
       return snapshot
     } catch {
@@ -338,6 +370,62 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
     return sendWithResult('cua_doctor', { type: 'cua_doctor' })
   }
 
+  function loadMcpPresets() {
+    return sendWithResult('mcp_presets', { type: 'mcp_presets' })
+  }
+
+  function addMcpServer(presetId?: string, mcpServer?: LocalMcpServerConfig, slug?: string) {
+    return sendWithResult(`add_mcp:${presetId ?? mcpServer?.slug ?? 'custom'}`, {
+      type: 'add_mcp_server',
+      presetId,
+      mcpServer,
+      slug,
+    })
+  }
+
+  function removeMcpServer(slug: string) {
+    return sendWithResult(`remove_mcp:${slug}`, {
+      type: 'remove_mcp_server',
+      slug,
+    })
+  }
+
+  function runMcpDoctor(slug?: string) {
+    return sendWithResult(`mcp_doctor:${slug ?? 'all'}`, {
+      type: 'mcp_doctor',
+      slug,
+    })
+  }
+
+  function revokeMcpLease(slug?: string) {
+    return sendWithResult(`revoke_mcp:${slug ?? 'all'}`, {
+      type: 'revoke_mcp_lease',
+      slug,
+    })
+  }
+
+  function refreshMcpTools(slug?: string) {
+    return sendWithResult(`refresh_mcp:${slug ?? 'all'}`, {
+      type: 'refresh_mcp_tools',
+      slug,
+    })
+  }
+
+  function updateMcpServer(updated: LocalMcpServerConfig) {
+    if (!policy.value) return Promise.resolve({ ok: false, message: 'Policy not loaded.' })
+    const list = [...(policy.value.localMcpServers ?? [])]
+    const idx = list.findIndex((s) => s.slug.toLowerCase() === updated.slug.toLowerCase())
+    if (idx >= 0) {
+      list[idx] = updated
+    } else {
+      list.push(updated)
+    }
+    return updatePolicy({
+      ...policy.value,
+      localMcpServers: list,
+    })
+  }
+
   function reconnect() {
     return sendWithResult('reconnect', { type: 'reconnect' })
   }
@@ -374,6 +462,9 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
     pendingApprovals,
     recentLogs,
     cuaDoctor,
+    mcpServers,
+    mcpPresets,
+    mcpDoctorResults,
     pendingPairLink,
     sidecarRunning,
     sidecarError,
@@ -393,6 +484,13 @@ export function useNodeBridge(customTransport?: BridgeTransport) {
     decideApproval,
     revokeCua,
     runCuaDoctor,
+    loadMcpPresets,
+    addMcpServer,
+    removeMcpServer,
+    runMcpDoctor,
+    revokeMcpLease,
+    refreshMcpTools,
+    updateMcpServer,
     reconnect,
     toggleAutostart,
     restartSidecar,

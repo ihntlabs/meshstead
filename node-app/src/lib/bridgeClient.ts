@@ -83,6 +83,7 @@ export function createBrowserPreviewTransport(): BridgeTransport {
           allowedEnv: [],
           nativePrompts: true,
           approvalTimeoutSeconds: 90,
+          localMcpServers: [],
         },
       },
       pendingApprovals: [],

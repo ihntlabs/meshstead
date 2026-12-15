@@ -1,5 +1,13 @@
 import { api } from '@/shared/api/client'
 
+export type UserDeviceMcpServerView = {
+  slug: string
+  name: string
+  posture: 'Off' | 'Ask' | 'Lease' | 'Allow' | string
+  toolCount: number
+  healthy: boolean
+}
+
 export type UserDeviceView = {
   id: string
   name: string
@@ -19,6 +27,7 @@ export type UserDeviceView = {
   allowedRootCount: number
   connectedAt: string | null
   paused?: boolean
+  mcpServers?: UserDeviceMcpServerView[] | null
 }
 
 export type MyDevicesResponse = {

@@ -2,7 +2,74 @@ export type NodeFilesPosture = 'Off' | 'Ask' | 'AllowInRoots'
 export type NodeShellPosture = 'Off' | 'Ask' | 'Allow'
 export type NodeScreenPosture = 'Off' | 'Ask' | 'Allow'
 export type NodeCuaPosture = 'Off' | 'Ask' | 'Lease'
+export type NodeLocalMcpPosture = 'Off' | 'Ask' | 'Lease' | 'Allow'
+export type NodeLocalMcpTransport = 'Stdio' | 'Http'
 export type NodeApprovalDecision = 'AllowOnce' | 'Deny'
+
+export interface LocalMcpServerConfig {
+  slug: string
+  name: string
+  preset?: string | null
+  transport: NodeLocalMcpTransport
+  command?: string | null
+  args: string[]
+  env: Record<string, string>
+  url?: string | null
+  authHeaderName?: string | null
+  authToken?: string | null
+  workingDirectory?: string | null
+  posture: NodeLocalMcpPosture
+  leaseMinutes: number
+  visionOnly: boolean
+  disabledTools: string[]
+  allowedTools: string[]
+}
+
+export interface LocalMcpPreset {
+  id: string
+  name: string
+  description: string
+  transport: NodeLocalMcpTransport
+  command?: string | null
+  args: string[]
+  defaultEnv: Record<string, string>
+  defaultPosture: NodeLocalMcpPosture
+  defaultLeaseMinutes: number
+  visionOnly: boolean
+  featured: boolean
+}
+
+export interface NodeAdvertisedMcpTool {
+  remoteName: string
+  description?: string | null
+  inputSchemaJson?: string | null
+  readOnlyHint?: boolean | null
+  destructiveHint?: boolean | null
+}
+
+export interface NodeAdvertisedMcpServer {
+  slug: string
+  name: string
+  posture: NodeLocalMcpPosture
+  visionOnly: boolean
+  healthy: boolean
+  error?: string | null
+  tools?: NodeAdvertisedMcpTool[] | null
+}
+
+export interface McpDoctorCheck {
+  name: string
+  ok: boolean
+  detail: string
+}
+
+export interface McpDoctorResult {
+  slug: string
+  ok: boolean
+  message: string
+  checks: McpDoctorCheck[]
+  tools: string[]
+}
 
 export interface NodePosture {
   files: NodeFilesPosture
@@ -10,6 +77,7 @@ export interface NodePosture {
   allowedRootCount: number
   screen: NodeScreenPosture
   cua: NodeCuaPosture
+  localMcpServerCount?: number
 }
 
 export interface NodePolicyConfig {
@@ -27,6 +95,7 @@ export interface NodePolicyConfig {
   allowedEnv: string[]
   nativePrompts: boolean
   approvalTimeoutSeconds: number
+  localMcpServers?: LocalMcpServerConfig[]
 }
 
 export interface NodeApprovalPrompt {
@@ -52,6 +121,7 @@ export interface NodeDaemonStatus {
   connectedSince?: string | null
   lastError?: string | null
   cuaLeaseExpiresAt?: string | null
+  mcpLeaseExpiries?: Record<string, string> | null
 }
 
 export interface UiBridgeCommand {
@@ -63,6 +133,12 @@ export interface UiBridgeCommand {
     | 'decide'
     | 'revoke_cua'
     | 'cua_doctor'
+    | 'mcp_presets'
+    | 'add_mcp_server'
+    | 'remove_mcp_server'
+    | 'mcp_doctor'
+    | 'revoke_mcp_lease'
+    | 'refresh_mcp_tools'
     | 'reconnect'
     | 'shutdown'
   requestId?: string
@@ -73,6 +149,9 @@ export interface UiBridgeCommand {
   approvalId?: string
   decision?: NodeApprovalDecision
   leaseMinutes?: number
+  slug?: string
+  presetId?: string
+  mcpServer?: LocalMcpServerConfig
 }
 
 export interface UiBridgeEvent {
@@ -82,6 +161,8 @@ export interface UiBridgeEvent {
     | 'approval_requested'
     | 'approval_resolved'
     | 'cua_doctor'
+    | 'mcp_presets'
+    | 'mcp_doctor'
     | 'command_result'
     | 'log'
   requestId?: string | null
@@ -97,6 +178,10 @@ export interface UiBridgeEvent {
   approvalId?: string | null
   decision?: NodeApprovalDecision | null
   doctorTools?: string[] | null
+  mcpPresets?: LocalMcpPreset[] | null
+  mcpServers?: NodeAdvertisedMcpServer[] | null
+  doctorChecks?: McpDoctorCheck[] | null
+  slug?: string | null
 }
 
 export interface BridgeSnapshot {

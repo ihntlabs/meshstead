@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using Marten;
 using JasperFx;
+using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Secrets;
+using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
 using Meshstead.Turns;
 using Microsoft.Extensions.DependencyInjection;
@@ -93,6 +95,13 @@ public static class ExecuteToolHandler
                 && await services.GetRequiredService<McpServerStore>().FindToolAsync(ctx.Org, name, ct) is { } foundMcp)
             {
                 tool = new McpDynamicTool(foundMcp.Server, foundMcp.Spec);
+            }
+            else if (DeviceMcpNaming.IsDeviceMcpToolName(name))
+            {
+                var (deviceMcpTool, deviceMcpErr) = await DeviceMcpDynamicTool.ResolveForTurnAsync(cmd.Call, ctx, services, ct);
+                if (deviceMcpErr is not null || deviceMcpTool is null)
+                    return Reply(cmd, ToolOutcome.Failed, deviceMcpErr ?? NodeAccess.PrivateRoomOnlyRefusal, room);
+                tool = deviceMcpTool;
             }
             else
             {

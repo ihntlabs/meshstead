@@ -85,7 +85,7 @@ function remainingSeconds(expiresAt: string): number {
           Allow once
         </button>
         <button
-          v-if="item.tool === 'device_cua'"
+          v-if="item.tool === 'device_cua' || item.tool.startsWith('device_mcp_')"
           type="button"
           data-approval-allow-lease
           :disabled="busyAction === `decide:${item.approvalId}`"

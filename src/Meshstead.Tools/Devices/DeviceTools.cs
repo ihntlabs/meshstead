@@ -41,11 +41,9 @@ internal static class DeviceToolRunner
 
     public sealed record ResolvedDeviceCall(NodeBridgeDevice Device, string ArgumentsJson);
 
-    public static async Task<(ResolvedDeviceCall? Resolved, string? Error)> PrepareAsync(
-        ToolCall call,
+    public static async Task<(IReadOnlyList<NodeBridgeDevice>? Devices, string? Error)> CheckWall1EligibilityAsync(
         TurnContext ctx,
         IServiceProvider services,
-        DeviceCapabilityRequirement requirement,
         CancellationToken ct)
     {
         var callScope = services.GetService<ToolCallScope>();
@@ -73,6 +71,20 @@ internal static class DeviceToolRunner
         var devices = bridge.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value);
         if (devices.Count == 0)
             return (null, "No paired device is currently online. Run `meshstead-node run` on your computer first.");
+
+        return (devices, null);
+    }
+
+    public static async Task<(ResolvedDeviceCall? Resolved, string? Error)> PrepareAsync(
+        ToolCall call,
+        TurnContext ctx,
+        IServiceProvider services,
+        DeviceCapabilityRequirement requirement,
+        CancellationToken ct)
+    {
+        var (devices, eligibilityError) = await CheckWall1EligibilityAsync(ctx, services, ct).ConfigureAwait(false);
+        if (eligibilityError is not null || devices is null)
+            return (null, eligibilityError ?? NodeAccess.PrivateRoomOnlyRefusal);
 
         string? requestedDevice = null;
         if (!string.IsNullOrWhiteSpace(call.ArgumentsJson))
@@ -192,6 +204,18 @@ internal static class DeviceToolRunner
         var (resolved, error) = await PrepareAsync(call, ctx, services, requirement, ct).ConfigureAwait(false);
         if (error is not null || resolved is null)
             return (null, error ?? NodeAccess.PrivateRoomOnlyRefusal, null);
+
+        return await InvokeDeviceAsync(resolved, call, ctx, services, ct, dangerWarnings).ConfigureAwait(false);
+    }
+
+    public static async Task<(NodeBridgeCallResult? Result, string? Error, NodeBridgeDevice? Device)> InvokeDeviceAsync(
+        ResolvedDeviceCall resolved,
+        ToolCall call,
+        TurnContext ctx,
+        IServiceProvider services,
+        CancellationToken ct,
+        IReadOnlyList<string>? dangerWarnings = null)
+    {
 
         var bridge = services.GetService<INodeBridge>() ?? NullNodeBridge.Instance;
         var approvalNotifier = services.GetService<INodeApprovalNotifier>() ?? NullNodeApprovalNotifier.Instance;

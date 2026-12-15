@@ -234,3 +234,36 @@ Regardless of `CuaAllowedApps`, `meshstead-node` **always** hides from `list_win
 - By default (`share: false`), PNG screenshots captured during CUA loops are validated for strict PNG magic bytes and attached as model-only `PromptImageOutput` vision inputs — the agent sees the annotated Set-of-Marks window on its next step without flooding your chat bubble or consuming `MaxFilesPerTurn`.
 - Pass `share: true` when you explicitly want the captured PNG rendered inline in your private chat.
 - Actions default to `delivery_mode: "background"` so automation avoids stealing your active window focus unless `"foreground"` is explicitly requested.
+
+---
+
+## Local App MCP Bridge (Desktop Co-Creation, Blender, Godot, Unity)
+
+`meshstead-node` can host local **stdio** or **loopback HTTP** MCP servers (such as `blender-mcp`, `godot-mcp`, `freecad-mcp`, `ableton-mcp`, or custom local apps) and project their tools as `device_mcp_<serverSlug>_<tool>` inside **strictly private 1-on-1 chats** (Wall-1 enforced; large toolsets automatically fold behind `tool_search`).
+
+### Quick Start: Blender Co-Creation
+
+1. Install `uv` (providing `uvx`) and enable the `blender-mcp` addon inside Blender (`Edit → Preferences → Add-ons → Blender MCP`, then click **Connect to Claude/MCP** in the 3D Viewport sidebar `N`).
+2. Add the Blender preset (or use the **Local Apps** tab in the desktop companion):
+   ```bash
+   meshstead-node mcp add blender
+   meshstead-node mcp doctor blender
+   ```
+   `meshstead-node mcp doctor blender` verifies `uvx`, detects the Blender binary, checks the `127.0.0.1:9876` TCP listener, and performs a live MCP `initialize` + `tools/list`.
+
+### CLI Commands
+
+```bash
+meshstead-node mcp presets                 # List built-in presets (Blender, Godot, Unity, FreeCAD, Ableton, Custom)
+meshstead-node mcp list                    # Show configured local MCP servers
+meshstead-node mcp add <preset-id>         # Add a preset (or --slug <slug> --command <cmd> / --url <loopback-url>)
+meshstead-node mcp set-posture <slug> <off|ask|lease|allow>
+meshstead-node mcp doctor [slug]           # Run health & MCP handshake diagnostics
+meshstead-node mcp revoke [slug]           # Immediately revoke active local MCP lease(s)
+meshstead-node mcp remove <slug>           # Remove a local MCP server
+```
+
+### Posture & Multimodal Image Handling
+
+- **Postures (`Off` / `Ask` / `Lease` / `Allow`):** `Ask` prompts locally on every call; `Lease` prompts once per configurable `1–15` minute window (and revokes immediately on disconnect, `CancelTool`, or `mcp revoke`); `Allow` runs without local prompts (server-side destructive approval cards still apply when `DestructiveHint == true`).
+- **Multimodal images (`PNG`, `JPEG`, `WebP`):** Returned images are validated by strict magic bytes (`ImageMagicBytes` + `ChatAttachmentPolicy`), persisted as `FileOutput` inline in chat while `!visionOnly && sharedThisTurn < MaxFilesPerTurn`, and automatically fall back to model-only `PromptImageOutput` when `MaxFilesPerTurn` is reached or `visionOnly: true` is enabled.

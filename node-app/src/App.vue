@@ -3,6 +3,7 @@ import { RotateCcw } from '@lucide/vue'
 import { shallowRef } from 'vue'
 import ActivityPanel from '@/components/ActivityPanel.vue'
 import ApprovalQueueCard from '@/components/ApprovalQueueCard.vue'
+import LocalAppsPanel from '@/components/LocalAppsPanel.vue'
 import PairCard from '@/components/PairCard.vue'
 import PermissionsPanel from '@/components/PermissionsPanel.vue'
 import StatusHeader from '@/components/StatusHeader.vue'
@@ -23,6 +24,9 @@ const {
   pendingApprovals,
   recentLogs,
   cuaDoctor,
+  mcpServers,
+  mcpPresets,
+  mcpDoctorResults,
   pendingPairLink,
   sidecarRunning,
   sidecarError,
@@ -39,13 +43,19 @@ const {
   decideApproval,
   revokeCua,
   runCuaDoctor,
+  addMcpServer,
+  removeMcpServer,
+  runMcpDoctor,
+  revokeMcpLease,
+  refreshMcpTools,
+  updateMcpServer,
   reconnect,
   toggleAutostart,
   restartSidecar,
   dismissPendingPairLink,
 } = useNodeBridge(props.transport)
 
-const activeTab = shallowRef<'permissions' | 'activity'>('permissions')
+const activeTab = shallowRef<'permissions' | 'apps' | 'activity'>('permissions')
 </script>
 
 <template>
@@ -55,6 +65,7 @@ const activeTab = shallowRef<'permissions' | 'activity'>('permissions')
       :sidecar-running="sidecarRunning"
       :busy-action="busyAction"
       @revoke-cua="revokeCua()"
+      @revoke-mcp-lease="revokeMcpLease($event)"
     />
 
     <main class="flex-1 space-y-4 overflow-y-auto p-4">
@@ -110,7 +121,7 @@ const activeTab = shallowRef<'permissions' | 'activity'>('permissions')
       />
 
       <template v-if="isPaired">
-        <div role="tablist" aria-label="Companion sections" class="grid grid-cols-2 gap-1 rounded-xl border bg-muted/50 p-1">
+        <div role="tablist" aria-label="Companion sections" class="grid grid-cols-3 gap-1 rounded-xl border bg-muted/50 p-1">
           <button
             type="button"
             role="tab"
@@ -125,6 +136,21 @@ const activeTab = shallowRef<'permissions' | 'activity'>('permissions')
             @click="activeTab = 'permissions'"
           >
             Permissions
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-tab="apps"
+            :aria-selected="activeTab === 'apps'"
+            :class="[
+              'cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              activeTab === 'apps'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            ]"
+            @click="activeTab = 'apps'"
+          >
+            Local Apps
           </button>
           <button
             type="button"
@@ -156,6 +182,23 @@ const activeTab = shallowRef<'permissions' | 'activity'>('permissions')
           @remove-folder="removeAllowedFolder($event)"
           @run-cua-doctor="runCuaDoctor()"
           @toggle-autostart="toggleAutostart($event)"
+        />
+
+        <LocalAppsPanel
+          v-else-if="activeTab === 'apps'"
+          :configured-servers="policy?.localMcpServers ?? []"
+          :advertised-servers="mcpServers"
+          :presets="mcpPresets"
+          :doctor-results="mcpDoctorResults"
+          :lease-expiries="status?.mcpLeaseExpiries ?? {}"
+          :busy-action="busyAction"
+          @add-preset="addMcpServer($event)"
+          @add-custom="addMcpServer(undefined, $event, $event.slug)"
+          @update-server="updateMcpServer($event)"
+          @remove-server="removeMcpServer($event)"
+          @run-doctor="runMcpDoctor($event)"
+          @refresh-tools="refreshMcpTools($event)"
+          @revoke-lease="revokeMcpLease($event)"
         />
 
         <ActivityPanel

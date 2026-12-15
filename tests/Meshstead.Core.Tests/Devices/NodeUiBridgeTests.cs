@@ -208,6 +208,58 @@ public sealed class NodeUiBridgeTests : IDisposable
         exitCode.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task bridge_handles_local_mcp_presets_add_policy_preserve_lease_revoke_and_remove()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var storage = new NodeStorage(_configDir, _fakeHome, NullNodeKeychain.Instance);
+
+        using var input = new AsyncQueueTextReader();
+        var events = new List<UiBridgeEvent>();
+        using var output = new EventCapturingWriter(events);
+
+        await using var host = new NodeUiBridgeHost(storage, input, output, clock: clock);
+        var runTask = host.RunAsync(CancellationToken.None);
+        await output.WaitForAsync(e => e.Type == "status", TimeSpan.FromSeconds(5));
+
+        // 1. mcp_presets returns Blender first.
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("mcp_presets", RequestId: "r-presets")));
+        var presetsEv = await output.WaitForAsync(e => e.Type == "mcp_presets" && e.RequestId == "r-presets", TimeSpan.FromSeconds(5));
+        presetsEv.McpPresets.ShouldNotBeNull();
+        presetsEv.McpPresets[0].Id.ShouldBe("blender");
+
+        // 2. add_mcp_server adds Blender preset.
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("add_mcp_server", RequestId: "r-add", PresetId: "blender")));
+        var addRes = await output.WaitForAsync(e => e.Type == "command_result" && e.RequestId == "r-add", TimeSpan.FromSeconds(5));
+        addRes.Ok.ShouldBe(true);
+        host.PolicyHolder.Current.LocalMcpServers.Count.ShouldBe(1);
+        host.PolicyHolder.Current.LocalMcpServers[0].Slug.ShouldBe("blender");
+
+        // 3. update_policy without localMcpServers preserves existing localMcpServers.
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("update_policy", RequestId: "r-pol", Policy: new NodePolicyConfig { Files = NodeFilesPosture.Ask })));
+        var polRes = await output.WaitForAsync(e => e.Type == "command_result" && e.RequestId == "r-pol", TimeSpan.FromSeconds(5));
+        polRes.Ok.ShouldBe(true);
+        host.PolicyHolder.Current.LocalMcpServers.Count.ShouldBe(1);
+
+        // 4. revoke_mcp_lease revokes active MCP lease.
+        host.McpLeaseManager.Grant("blender", TimeSpan.FromMinutes(10));
+        host.McpLeaseManager.TryGetActive("blender", out _).ShouldBeTrue();
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("revoke_mcp_lease", RequestId: "r-rev", Slug: "blender")));
+        var revRes = await output.WaitForAsync(e => e.Type == "command_result" && e.RequestId == "r-rev", TimeSpan.FromSeconds(5));
+        revRes.Ok.ShouldBe(true);
+        host.McpLeaseManager.TryGetActive("blender", out _).ShouldBeFalse();
+
+        // 5. remove_mcp_server removes blender.
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("remove_mcp_server", RequestId: "r-rm", Slug: "blender")));
+        var rmRes = await output.WaitForAsync(e => e.Type == "command_result" && e.RequestId == "r-rm", TimeSpan.FromSeconds(5));
+        rmRes.Ok.ShouldBe(true);
+        host.PolicyHolder.Current.LocalMcpServers.ShouldBeEmpty();
+
+        input.Enqueue(SerializeCmd(new UiBridgeCommand("shutdown", RequestId: "r-stop")));
+        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+        exitCode.ShouldBe(0);
+    }
+
     private static string SerializeCmd(UiBridgeCommand cmd) =>
         JsonSerializer.Serialize(cmd, NodeProtocolJsonContext.Default.UiBridgeCommand);
 

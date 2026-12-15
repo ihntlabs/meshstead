@@ -25,6 +25,9 @@ public sealed class NodeFileToolExecutor
     private readonly NodeScreenshotRunner _screenshotRunner;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeCuaRunner _cuaRunner;
+    private readonly NodeMcpLeaseManager _mcpLeaseManager;
+    private readonly NodeMcpManager _mcpManager;
+    private readonly NodeMcpRunner _mcpRunner;
 
     public NodeFileToolExecutor(
         NodePolicy policy,
@@ -35,7 +38,10 @@ public sealed class NodeFileToolExecutor
         ScreenshotCaptureHandler? screenshotCapture = null,
         NodeCuaLeaseManager? cuaLeaseManager = null,
         CuaDriverMcpClient? cuaDriver = null,
-        NodeCuaRunner? cuaRunner = null)
+        NodeCuaRunner? cuaRunner = null,
+        NodeMcpLeaseManager? mcpLeaseManager = null,
+        NodeMcpManager? mcpManager = null,
+        NodeMcpRunner? mcpRunner = null)
         : this(
             new NodePolicyHolder(policy),
             approvals,
@@ -45,7 +51,10 @@ public sealed class NodeFileToolExecutor
             screenshotCapture,
             cuaLeaseManager,
             cuaDriver,
-            cuaRunner) { }
+            cuaRunner,
+            mcpLeaseManager,
+            mcpManager,
+            mcpRunner) { }
 
     public NodeFileToolExecutor(
         NodePolicyHolder policyHolder,
@@ -56,7 +65,10 @@ public sealed class NodeFileToolExecutor
         ScreenshotCaptureHandler? screenshotCapture = null,
         NodeCuaLeaseManager? cuaLeaseManager = null,
         CuaDriverMcpClient? cuaDriver = null,
-        NodeCuaRunner? cuaRunner = null)
+        NodeCuaRunner? cuaRunner = null,
+        NodeMcpLeaseManager? mcpLeaseManager = null,
+        NodeMcpManager? mcpManager = null,
+        NodeMcpRunner? mcpRunner = null)
     {
         _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         this.approvals = approvals;
@@ -73,9 +85,19 @@ public sealed class NodeFileToolExecutor
             cuaDriver ?? new CuaDriverMcpClient(policyHolder),
             ownToken,
             onLocalPrompt);
+        _mcpLeaseManager = mcpLeaseManager ?? new NodeMcpLeaseManager();
+        _mcpManager = mcpManager ?? new NodeMcpManager(policyHolder, ownToken: ownToken);
+        _mcpRunner = mcpRunner ?? new NodeMcpRunner(
+            approvals,
+            _mcpLeaseManager,
+            _mcpManager,
+            ownToken,
+            onLocalPrompt);
     }
 
     public NodeCuaLeaseManager CuaLeaseManager => _cuaLeaseManager;
+    public NodeMcpLeaseManager McpLeaseManager => _mcpLeaseManager;
+    public NodeMcpManager McpManager => _mcpManager;
 
     public async Task<NodeToolResponse> ExecuteAsync(
         NodeToolRequest request,
@@ -94,6 +116,7 @@ public sealed class NodeFileToolExecutor
                 NodeToolNames.Exec => await _execRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.Screenshot => await _screenshotRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 NodeToolNames.Cua => await _cuaRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
+                _ when NodeToolNames.IsLocalMcpTool(request.Tool) => await _mcpRunner.ExecuteAsync(request, onStatus, ct).ConfigureAwait(false),
                 _ => new NodeToolResponse(
                     request.CallKey,
                     Ok: false,
@@ -163,6 +186,18 @@ public sealed class NodeFileToolExecutor
         sb.AppendLine($"CUA policy: {policy.CuaPosture}{cuaHint}");
         if (_cuaLeaseManager.TryGetActive(out var leaseExpiresAt))
             sb.AppendLine($"CUA lease: active until {leaseExpiresAt:O}");
+        var advertisedMcp = _mcpManager.GetAdvertisedServers();
+        if (advertisedMcp.Count > 0)
+        {
+            var mcpLeases = _mcpLeaseManager.GetActiveExpiries();
+            sb.AppendLine($"Local MCP servers ({advertisedMcp.Count}):");
+            foreach (var srv in advertisedMcp)
+            {
+                var health = srv.Healthy ? "healthy" : $"error: {srv.Error ?? "unhealthy"}";
+                var leaseNote = mcpLeases.TryGetValue(srv.Slug, out var exp) ? $", lease until {exp:O}" : "";
+                sb.AppendLine($"  - {srv.Name} ({srv.Slug}): {srv.Posture}, {srv.Tools?.Count ?? 0} tool(s), {health}{leaseNote}");
+            }
+        }
         if (policy.AllowedRoots.Count > 0)
         {
             sb.AppendLine($"Allowed roots ({policy.AllowedRoots.Count}):");
