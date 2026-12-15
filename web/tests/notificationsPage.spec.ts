@@ -154,6 +154,11 @@ describe('NotificationsPage', () => {
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/me/push/test?deviceId=d1'))).toBe(true)
 
     await wrapper.get('[data-device="d2"] button').trigger('click')
+    await flush()
+    expect(calls).not.toContain('DELETE /api/me/push/devices/d2')
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-remove-push-device"]') as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/me/push/devices/d2')
   })

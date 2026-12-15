@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
@@ -48,6 +48,7 @@ const kindOptions: { id: MailCalAccountKind; label: string }[] = [
   { id: 'google', label: 'Google' },
 ]
 
+const idPrefix = useId()
 const labelPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 const scope = shallowRef<'org' | 'agent'>('org')
@@ -338,9 +339,9 @@ function handleGoogleOAuth() {
           </div>
 
           <div v-if="scope === 'agent'" class="flex flex-col gap-1.5">
-            <Label for="mail-cal-agent-select">Owning agent</Label>
+            <Label :for="`${idPrefix}-agent-select`">Owning agent</Label>
             <select
-              id="mail-cal-agent-select"
+              :id="`${idPrefix}-agent-select`"
               v-model="agentId"
               data-mail-cal-agent-select
               :disabled="busy || editing !== null"
@@ -372,9 +373,9 @@ function handleGoogleOAuth() {
 
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-label">Account label</Label>
+            <Label :for="`${idPrefix}-label`">Account label</Label>
             <Input
-              id="mail-cal-label"
+              :id="`${idPrefix}-label`"
               v-model="label"
               data-mail-cal-label
               placeholder="personal"
@@ -384,9 +385,9 @@ function handleGoogleOAuth() {
             />
           </div>
           <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-address">Account email / username</Label>
+            <Label :for="`${idPrefix}-address`">Account email / username</Label>
             <Input
-              id="mail-cal-address"
+              :id="`${idPrefix}-address`"
               v-model="accountAddress"
               data-mail-cal-address
               type="text"
@@ -398,9 +399,9 @@ function handleGoogleOAuth() {
         </div>
 
         <div v-if="needsEndpoint" class="flex flex-col gap-1.5">
-          <Label for="mail-cal-endpoint">{{ endpointLabel }}</Label>
+          <Label :for="`${idPrefix}-endpoint`">{{ endpointLabel }}</Label>
           <Input
-            id="mail-cal-endpoint"
+            :id="`${idPrefix}-endpoint`"
             v-model="endpoint"
             data-mail-cal-endpoint
             :placeholder="endpointPlaceholder"
@@ -426,9 +427,9 @@ function handleGoogleOAuth() {
 
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-username">IMAP username (optional)</Label>
+              <Label :for="`${idPrefix}-username`">IMAP username (optional)</Label>
               <Input
-                id="mail-cal-username"
+                :id="`${idPrefix}-username`"
                 v-model="username"
                 data-mail-cal-username
                 placeholder="Defaults to account address"
@@ -437,9 +438,9 @@ function handleGoogleOAuth() {
               />
             </div>
             <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-password">Password / app password</Label>
+              <Label :for="`${idPrefix}-password`">Password / app password</Label>
               <Input
-                id="mail-cal-password"
+                :id="`${idPrefix}-password`"
                 v-model="password"
                 data-mail-cal-password
                 type="password"
@@ -452,9 +453,9 @@ function handleGoogleOAuth() {
 
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-smtp-endpoint">SMTP server (optional host:port)</Label>
+              <Label :for="`${idPrefix}-smtp-endpoint`">SMTP server (optional host:port)</Label>
               <Input
-                id="mail-cal-smtp-endpoint"
+                :id="`${idPrefix}-smtp-endpoint`"
                 v-model="smtpEndpoint"
                 data-mail-cal-smtp-endpoint
                 placeholder="smtp.example.com:465"
@@ -477,9 +478,9 @@ function handleGoogleOAuth() {
 
         <template v-else-if="kind === 'jmap'">
           <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-bearer">Bearer / API token</Label>
+            <Label :for="`${idPrefix}-bearer`">Bearer / API token</Label>
             <Input
-              id="mail-cal-bearer"
+              :id="`${idPrefix}-bearer`"
               v-model="bearerToken"
               data-mail-cal-bearer-token
               type="password"
@@ -493,9 +494,9 @@ function handleGoogleOAuth() {
         <template v-else-if="isCalDav">
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-username">Username (optional)</Label>
+              <Label :for="`${idPrefix}-username`">Username (optional)</Label>
               <Input
-                id="mail-cal-username"
+                :id="`${idPrefix}-username`"
                 v-model="username"
                 data-mail-cal-username
                 placeholder="Defaults to account address"
@@ -504,9 +505,9 @@ function handleGoogleOAuth() {
               />
             </div>
             <div class="flex flex-col gap-1.5">
-              <Label for="mail-cal-password">Password / app password</Label>
+              <Label :for="`${idPrefix}-password`">Password / app password</Label>
               <Input
-                id="mail-cal-password"
+                :id="`${idPrefix}-password`"
                 v-model="password"
                 data-mail-cal-password
                 type="password"
@@ -517,9 +518,9 @@ function handleGoogleOAuth() {
             </div>
           </div>
           <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-calendar-id">Default calendar path / ID (optional)</Label>
+            <Label :for="`${idPrefix}-calendar-id`">Default calendar path / ID (optional)</Label>
             <Input
-              id="mail-cal-calendar-id"
+              :id="`${idPrefix}-calendar-id`"
               v-model="defaultCalendarId"
               data-mail-cal-default-calendar
               placeholder="/calendars/alice/default/"
@@ -564,9 +565,9 @@ function handleGoogleOAuth() {
             <div class="mt-3 flex flex-col gap-3">
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
-                  <Label for="mail-cal-client-id">OAuth Client ID</Label>
+                  <Label :for="`${idPrefix}-client-id`">OAuth Client ID</Label>
                   <Input
-                    id="mail-cal-client-id"
+                    :id="`${idPrefix}-client-id`"
                     v-model="clientId"
                     data-mail-cal-client-id
                     placeholder="123456.apps.googleusercontent.com"
@@ -575,9 +576,9 @@ function handleGoogleOAuth() {
                   />
                 </div>
                 <div class="flex flex-col gap-1.5">
-                  <Label for="mail-cal-client-secret">OAuth Client Secret</Label>
+                  <Label :for="`${idPrefix}-client-secret`">OAuth Client Secret</Label>
                   <Input
-                    id="mail-cal-client-secret"
+                    :id="`${idPrefix}-client-secret`"
                     v-model="clientSecret"
                     data-mail-cal-client-secret
                     type="password"
@@ -589,9 +590,9 @@ function handleGoogleOAuth() {
               </div>
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
-                  <Label for="mail-cal-refresh-token">OAuth Refresh Token</Label>
+                  <Label :for="`${idPrefix}-refresh-token`">OAuth Refresh Token</Label>
                   <Input
-                    id="mail-cal-refresh-token"
+                    :id="`${idPrefix}-refresh-token`"
                     v-model="refreshToken"
                     data-mail-cal-refresh-token
                     type="password"
@@ -601,9 +602,9 @@ function handleGoogleOAuth() {
                   />
                 </div>
                 <div class="flex flex-col gap-1.5">
-                  <Label for="mail-cal-bearer">Access / Bearer Token (optional)</Label>
+                  <Label :for="`${idPrefix}-bearer`">Access / Bearer Token (optional)</Label>
                   <Input
-                    id="mail-cal-bearer"
+                    :id="`${idPrefix}-bearer`"
                     v-model="bearerToken"
                     data-mail-cal-bearer-token
                     type="password"
@@ -614,9 +615,9 @@ function handleGoogleOAuth() {
                 </div>
               </div>
               <div class="flex flex-col gap-1.5">
-                <Label for="mail-cal-calendar-id">Default calendar ID (optional)</Label>
+                <Label :for="`${idPrefix}-calendar-id`">Default calendar ID (optional)</Label>
                 <Input
-                  id="mail-cal-calendar-id"
+                  :id="`${idPrefix}-calendar-id`"
                   v-model="defaultCalendarId"
                   data-mail-cal-default-calendar
                   placeholder="primary"
@@ -629,9 +630,9 @@ function handleGoogleOAuth() {
         </template>
 
         <div v-if="kind !== 'caldav'" class="flex flex-col gap-1.5">
-          <Label for="mail-cal-access-mode">Mail access mode</Label>
+          <Label :for="`${idPrefix}-access-mode`">Mail access mode</Label>
           <select
-            id="mail-cal-access-mode"
+            :id="`${idPrefix}-access-mode`"
             v-model="mailAccessMode"
             data-mail-cal-access-mode-select
             :disabled="busy"

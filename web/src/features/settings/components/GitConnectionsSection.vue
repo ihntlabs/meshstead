@@ -5,6 +5,7 @@ import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -39,9 +40,17 @@ const connect = useMutation({
     return queryClient.invalidateQueries({ queryKey: keys.connections.root() })
   },
 })
+const confirmingRemove = shallowRef<GitConnectionView | null>(null)
+
 const remove = useMutation({
   mutationFn: (id: string) => removeGitConnection(id),
-  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
+  onSuccess: () => {
+    confirmingRemove.value = null
+    return queryClient.invalidateQueries({ queryKey: keys.connections.root() })
+  },
+  onError: () => {
+    confirmingRemove.value = null
+  },
 })
 
 const busy = computed(() => connect.isPending.value || remove.isPending.value)
@@ -162,12 +171,24 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
             data-remove
             class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
             :disabled="busy"
-            @click="remove.mutate(card.id!)"
+            @click="confirmingRemove = card"
           >
             Remove
           </Button>
         </form>
       </li>
     </ul>
+
+    <ConfirmDialog
+      :open="confirmingRemove !== null"
+      :title="`Remove ${confirmingRemove?.displayName ?? 'Git connection'}?`"
+      description="Your saved token will be deleted and workspace commands will no longer authenticate with this Git provider until you reconnect."
+      confirm-label="Remove connection"
+      confirming-label="Removing…"
+      confirm-test-id="confirm-remove-git-connection"
+      :busy="remove.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRemove = null }"
+      @confirm="confirmingRemove?.id && remove.mutate(confirmingRemove.id)"
+    />
   </section>
 </template>

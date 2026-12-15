@@ -75,7 +75,7 @@ const optionClass =
 
 <template>
   <Dialog :open="true" @update:open="(open) => { if (!open) emit('cancel') }">
-    <DialogContent class="sm:max-w-md" :show-close-button="false">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md" :show-close-button="false">
       <form class="grid gap-4" @submit.prevent="name.trim() && !create.isPending.value && create.mutate()">
         <DialogHeader>
           <DialogTitle>New room</DialogTitle>

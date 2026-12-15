@@ -83,6 +83,10 @@ export function useLists() {
     void router.push({ path: '/lists', query: route.query })
   }
 
+  function clearFilter() {
+    void router.push({ path: selectedListId.value ? `/lists/${selectedListId.value}` : '/lists', query: {} })
+  }
+
   function syncDetail(detail: SharedListDetail) {
     queryClient.setQueryData(keys.lists.detail(detail.id), detail)
     void queryClient.invalidateQueries({ queryKey: keys.lists.all(roomFilter.value) })
@@ -152,6 +156,7 @@ export function useLists() {
     scopeFilter,
     selectList,
     clearSelection,
+    clearFilter,
     createMutation,
     renameMutation,
     deleteMutation,

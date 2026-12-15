@@ -53,6 +53,12 @@ const scopeForm = reactive<{
 const renameTarget = ref<AdminLanBridgeView | null>(null)
 const renameDraft = ref('')
 const revokeTarget = ref<AdminLanBridgeView | null>(null)
+const revokeDialogOpen = computed({
+  get: () => Boolean(revokeTarget.value),
+  set: (value: boolean) => {
+    if (!value && !revokeMutation.isPending.value) revokeTarget.value = null
+  },
+})
 
 const pairNameId = useId()
 const renameInputId = useId()
@@ -133,9 +139,13 @@ async function saveRename() {
 }
 
 async function confirmRevoke() {
-  if (!revokeTarget.value) return
-  await revokeMutation.mutateAsync(revokeTarget.value.id)
-  revokeTarget.value = null
+  if (!revokeTarget.value || revokeMutation.isPending.value) return
+  try {
+    await revokeMutation.mutateAsync(revokeTarget.value.id)
+    revokeTarget.value = null
+  } catch {
+    // Error toast is handled by useLanBridges.
+  }
 }
 
 function statusBadge(bridge: AdminLanBridgeView) {
@@ -459,12 +469,14 @@ function scopeSummary(bridge: AdminLanBridgeView) {
 
     <!-- Revoke Confirmation -->
     <ConfirmDialog
-      :open="Boolean(revokeTarget)"
+      v-model:open="revokeDialogOpen"
       title="Revoke LAN bridge?"
-      :description="`Revoking '${revokeTarget?.name}' will immediately disconnect it and invalidate its token.`"
+      :description="revokeTarget ? `Revoking '${revokeTarget.name}' will immediately disconnect it and invalidate its token.` : ''"
       confirm-label="Revoke"
-      destructive
-      @update:open="(v) => !v && (revokeTarget = null)"
+      confirming-label="Revoking…"
+      confirm-test-id="confirm-revoke-lan-bridge"
+      variant="destructive"
+      :busy="revokeMutation.isPending.value"
       @confirm="confirmRevoke"
     />
   </div>

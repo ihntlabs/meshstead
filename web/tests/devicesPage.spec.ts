@@ -41,7 +41,7 @@ async function mountDevices(routes: Record<string, Route>) {
         DialogFooter: { template: '<div><slot /></div>' },
         ConfirmDialog: {
           props: ['open', 'title'],
-          emits: ['confirm', 'cancel'],
+          emits: ['confirm', 'update:open'],
           template: '<div v-if="open" data-confirm-dialog><button data-confirm-yes @click="$emit(\'confirm\')">Yes</button></div>',
         },
       },
@@ -259,16 +259,16 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(cuaDetails.text()).toContain('meshstead-node cua doctor')
     expect(cuaDetails.text()).toContain('meshstead-node policy set-cua lease')
 
-    // Switching to macOS shows the .dmg download button
+    // Switching to macOS shows the GitHub releases installer link
     await macosTab.trigger('click')
     expect(macosTab.attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('Download for macOS (.dmg)')
+    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('View macOS installer on GitHub')
 
-    // Switching to Windows shows the .exe download button + CLI fallback
+    // Switching to Windows shows the GitHub releases installer link + CLI fallback
     await windowsTab.trigger('click')
     expect(linuxTab.attributes('aria-selected')).toBe('false')
     expect(windowsTab.attributes('aria-selected')).toBe('true')
-    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('Download for Windows (.exe)')
+    expect(wrapper.get('[data-desktop-download-link]').text()).toContain('View Windows installer on GitHub')
     expect(wrapper.get('[data-install-command]').text()).toBe(
       'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
     )

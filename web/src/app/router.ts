@@ -46,6 +46,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/settings/connections', redirect: '/settings/integrations?tab=connections' },
       { path: '/settings/network', redirect: '/settings/workspace' },
       { path: '/settings/notifications', redirect: '/settings/account?tab=notifications' },
+      { path: '/settings/profile', redirect: '/settings/account?tab=profile' },
       { path: '/settings/secrets', redirect: '/settings/integrations?tab=secrets' },
       { path: '/settings/sign-in', redirect: '/settings/account?tab=sign-in' },
       { path: '/settings/skills', redirect: '/settings/memory?tab=skills' },

@@ -3,6 +3,8 @@ import { ListChecks, Plus } from '@lucide/vue'
 import { computed, shallowRef } from 'vue'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
+import { ApiError } from '@/shared/api/client'
+import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
@@ -20,8 +22,10 @@ const {
   sharedRooms,
   selectedListId,
   roomFilter,
+  scopeFilter,
   selectList,
   clearSelection,
+  clearFilter,
   createMutation,
   renameMutation,
   deleteMutation,
@@ -32,6 +36,18 @@ const {
 } = useLists()
 
 const createOpen = shallowRef(false)
+
+const activeFilterLabel = computed(() => {
+  if (roomFilter.value) {
+    const roomName =
+      sharedRooms.value.find((r) => r.id === roomFilter.value)?.name ??
+      roomLists.value[0]?.roomName ??
+      'selected room'
+    return `Filtered to room: ${roomName}`
+  }
+  if (scopeFilter.value === 'person') return 'Filtered to personal lists'
+  return null
+})
 
 const activeError = computed(
   () =>
@@ -79,25 +95,49 @@ function handleCreate(payload: { name: string; scope: 'person' | 'room'; roomId?
         </Button>
       </div>
 
+    <div
+      v-if="activeFilterLabel"
+      data-lists-filter-bar
+      class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/40 px-3 py-2 text-sm"
+    >
+      <Badge variant="secondary" data-lists-filter-chip>{{ activeFilterLabel }}</Badge>
+      <Button type="button" variant="outline" size="sm" data-clear-lists-filter @click="clearFilter">
+        Show all lists
+      </Button>
+    </div>
+
     <div v-if="listsQuery.isPending.value" class="grid gap-4 md:grid-cols-[18rem_1fr]">
       <Skeleton class="h-64 rounded-xl" />
       <Skeleton class="h-96 rounded-xl" />
     </div>
+
+    <Alert v-else-if="listsQuery.isError.value" variant="destructive" data-lists-error>
+      <AlertTitle>Couldn't load lists</AlertTitle>
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-3">
+        <span>{{ listsQuery.error.value instanceof ApiError ? listsQuery.error.value.message : 'Something went wrong while loading your lists.' }}</span>
+        <Button type="button" variant="outline" size="sm" @click="listsQuery.refetch()">Try again</Button>
+      </AlertDescription>
+    </Alert>
 
     <Empty v-else-if="filteredLists.length === 0" class="rounded-2xl border border-dashed border-border bg-card/50 p-10">
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <ListChecks class="size-6" />
         </EmptyMedia>
-        <EmptyTitle>No lists yet</EmptyTitle>
+        <EmptyTitle>{{ activeFilterLabel ? 'No lists in this view' : 'No lists yet' }}</EmptyTitle>
         <EmptyDescription>
-          Create a shopping, packing, or project checklist here, or ask an agent in chat to start one.
+          {{ activeFilterLabel ? 'No lists match the active filter. Show all lists or create a new one.' : 'Create a shopping, packing, or project checklist here, or ask an agent in chat to start one.' }}
         </EmptyDescription>
       </EmptyHeader>
-      <Button type="button" class="mt-4" @click="createOpen = true">
-        <Plus class="mr-1.5 size-4" />
-        New list
-      </Button>
+      <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+        <Button v-if="activeFilterLabel" type="button" variant="outline" @click="clearFilter">
+          Show all lists
+        </Button>
+        <Button type="button" @click="createOpen = true">
+          <Plus class="mr-1.5 size-4" />
+          New list
+        </Button>
+      </div>
     </Empty>
 
     <div v-else class="grid min-h-0 flex-1 gap-4 md:grid-cols-[18rem_1fr]">

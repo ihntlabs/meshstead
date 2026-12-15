@@ -106,7 +106,7 @@ function submit() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
       <DialogHeader>
         <DialogTitle>{{ isNew ? 'New document' : document?.title || 'Document' }}</DialogTitle>
         <DialogDescription v-if="!isNew && document">
@@ -205,6 +205,7 @@ function submit() {
           :collection-id="effectiveCollectionId"
           :path="document.path"
           :can-manage="canManage"
+          :embeddings-enabled="embeddingsEnabled"
         />
       </div>
 
@@ -232,13 +233,16 @@ function submit() {
         </DialogFooter>
       </form>
 
-      <DialogFooter v-if="!isNew && document && !editing && canManage" class="justify-between sm:justify-between">
-        <Button type="button" variant="destructive" size="sm" data-delete-document @click="confirmingDeleteDoc = true">
+      <DialogFooter
+        v-if="!isNew && document && !editing"
+        :class="canManage ? 'justify-between sm:justify-between' : ''"
+      >
+        <Button v-if="canManage" type="button" variant="destructive" size="sm" data-delete-document @click="confirmingDeleteDoc = true">
           Delete
         </Button>
         <div class="flex gap-2">
-          <Button type="button" variant="outline" @click="emit('update:open', false)">Close</Button>
-          <Button type="button" @click="editing = true">Edit</Button>
+          <Button type="button" variant="outline" data-close-document @click="emit('update:open', false)">Close</Button>
+          <Button v-if="canManage" type="button" @click="editing = true">Edit</Button>
         </div>
       </DialogFooter>
 

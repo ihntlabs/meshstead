@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
+import { AlertCircle, Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useClipboard } from '@vueuse/core'
 import { computed, ref, shallowRef } from 'vue'
@@ -7,6 +7,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { api, ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -36,6 +37,16 @@ const isAdmin = computed(() => session.me?.role === 'Admin')
 
 const apiKeys = computed(() => keysQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
+const agentNameById = computed(() => new Map(agents.value.map((a) => [a.id, a.displayName])))
+const loadError = computed(() => {
+  const e = keysQuery.error.value
+  if (!e) return null
+  return e instanceof ApiError ? e.message : 'Your API keys could not be loaded.'
+})
+
+function agentDisplayName(id: string) {
+  return agentNameById.value.get(id) ?? id
+}
 
 const name = ref('')
 const defaultAgentId = ref('')
@@ -205,6 +216,12 @@ function formatDate(iso: string | null) {
           <Skeleton class="h-12 w-full" />
         </div>
 
+        <Alert v-else-if="keysQuery.isError.value" variant="destructive" data-api-keys-error>
+          <AlertCircle class="size-4" />
+          <AlertTitle>Could not load API keys</AlertTitle>
+          <AlertDescription>{{ loadError }}</AlertDescription>
+        </Alert>
+
         <Empty v-else-if="apiKeys.length === 0">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -229,8 +246,8 @@ function formatDate(iso: string | null) {
                 <Badge v-if="k.scopes?.includes('admin')" variant="destructive" class="text-xs">
                   Admin
                 </Badge>
-                <Badge v-if="k.defaultAgentId" variant="outline" class="text-xs">
-                  Agent: {{ k.defaultAgentId }}
+                <Badge v-if="k.defaultAgentId" variant="outline" class="text-xs" data-api-key-agent>
+                  Agent: {{ agentDisplayName(k.defaultAgentId) }}
                 </Badge>
               </div>
               <p class="text-xs text-muted-foreground">

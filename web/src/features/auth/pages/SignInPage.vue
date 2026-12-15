@@ -3,6 +3,7 @@ import { KeyRound, ShieldCheck } from '@lucide/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
+import { ApiError } from '@/shared/api/client'
 import AuthLayout from '@/shared/ui/AuthLayout.vue'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
@@ -63,7 +64,7 @@ function withOidc() {
   window.location.assign(`/api/auth/oidc/start?returnUrl=${encodeURIComponent(next)}`)
 }
 
-async function run(way: 'passkey' | 'password', step: () => Promise<void>, message: (e: unknown) => string) {
+async function run(way: 'passkey' | 'password', step: () => Promise<void>, message: (e: unknown) => string): Promise<unknown> {
   busy.value = way
   error.value = ''
   try {
@@ -71,8 +72,10 @@ async function run(way: 'passkey' | 'password', step: () => Promise<void>, messa
     await session.load(true)
     const next = safeNext()
     await router.replace(next)
+    return null
   } catch (e) {
     error.value = message(e)
+    return e
   } finally {
     busy.value = null
   }
@@ -81,9 +84,9 @@ async function run(way: 'passkey' | 'password', step: () => Promise<void>, messa
 const withPasskey = () => run('passkey', signInWithPasskey, (e) => passkeyErrorMessage(e, 'use'))
 
 async function withPassword() {
-  await run('password', () => signInWithPassword(name.value, password.value), problemMessage)
-  // A refused password is typed again, not edited.
-  if (error.value) password.value = ''
+  const err = await run('password', () => signInWithPassword(name.value, password.value), problemMessage)
+  // Clear the password only when credentials are rejected (401); keep it on transient network/5xx/rate-limit errors.
+  if (err instanceof ApiError && err.status === 401) password.value = ''
 }
 
 function toggleRecovery() {

@@ -575,6 +575,24 @@ function onSubmit() {
       </div>
     </form>
 
+    <div
+      v-else-if="configRequest.status === 'pending'"
+      class="flex flex-wrap items-center justify-between gap-2 text-sm text-notice-foreground/80"
+    >
+      <p data-admin-config-waiting>Waiting for an organization administrator to complete this setup.</p>
+      <Button
+        v-if="configRequest.canCancel"
+        data-admin-config-cancel
+        type="button"
+        size="sm"
+        variant="outline"
+        :disabled="busy"
+        @click="$emit('cancel')"
+      >
+        Cancel
+      </Button>
+    </div>
+
     <p
       v-else-if="configRequest.status === 'submitted'"
       data-admin-config-outcome

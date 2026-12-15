@@ -18,6 +18,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import ChatMenu from '../components/ChatMenu.vue'
+import ChatMobileToolsMenu from '../components/ChatMobileToolsMenu.vue'
 import Conversation from '../components/Conversation.vue'
 import DeviceHeaderPill from '../components/DeviceHeaderPill.vue'
 import PromptCachePill from '../components/PromptCachePill.vue'
@@ -328,23 +329,25 @@ const subtitle = computed(() => {
             <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
-          <DeviceHeaderPill
-            v-if="chat.currentRoom?.kind === 'Private'"
-            :is-private-room="true"
-          />
-          <PromptCachePill
-            v-if="chat.currentThread?.promptCache?.length"
-            :entries="chat.currentThread.promptCache"
-            :agent-name="chat.agentName"
-          />
-          <span
-            v-if="sharedMemoryAgents.length"
-            data-shared-memory-pill
-            :title="sharedMemoryTooltip"
-            class="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
-          >
-            Shared memory
-          </span>
+          <div class="hidden md:contents">
+            <DeviceHeaderPill
+              v-if="chat.currentRoom?.kind === 'Private'"
+              :is-private-room="true"
+            />
+            <PromptCachePill
+              v-if="chat.currentThread?.promptCache?.length"
+              :entries="chat.currentThread.promptCache"
+              :agent-name="chat.agentName"
+            />
+            <span
+              v-if="sharedMemoryAgents.length"
+              data-shared-memory-pill
+              :title="sharedMemoryTooltip"
+              class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+            >
+              Shared memory
+            </span>
+          </div>
           <Button
             v-if="!wide && isSharedRoom"
             variant="ghost"
@@ -359,11 +362,6 @@ const subtitle = computed(() => {
               {{ sideThreads.length }}
             </Badge>
           </Button>
-          <RoomMenu
-            v-if="chat.currentRoom && (isDirectRoom || (!wide && isSharedRoom))"
-            :key="`header-${chat.currentRoom.id}`"
-            :room="chat.currentRoom"
-          />
           <Button
             variant="ghost"
             size="icon"
@@ -374,17 +372,25 @@ const subtitle = computed(() => {
           >
             <Search />
           </Button>
-          <ChatMenu
-            v-if="chat.currentThread && !isMainStream && !composingNew"
-            :key="`header-thread-${chat.currentThread.id}`"
-            :thread="chat.currentThread"
-            @hidden="router.replace(`/rooms/${roomId}`)"
+          <ChatMobileToolsMenu
+            :show-lists="Boolean(chat.currentRoom)"
+            :show-members="Boolean(isSharedRoom && chat.currentRoom)"
+            :member-count="roomMemberCount"
+            :members-open="membersVisible"
+            :show-screen="Boolean(activeThreadId && roomAgents.length)"
+            :screen-open="screenOpen"
+            :show-files="Boolean(activeThreadId)"
+            :files-open="filesOpen"
+            @open-lists="chat.currentRoom && router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
+            @toggle-members="toggleMembersPanel"
+            @toggle-screen="toggleScreenPanel"
+            @toggle-files="toggleFilesPanel"
           />
           <Button
             v-if="chat.currentRoom"
             variant="ghost"
             size="icon"
-            class="rounded-pill"
+            class="hidden rounded-pill md:inline-flex"
             aria-label="Lists"
             data-open-lists
             @click="router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
@@ -395,7 +401,7 @@ const subtitle = computed(() => {
             v-if="isSharedRoom && chat.currentRoom"
             :variant="membersVisible ? 'secondary' : 'ghost'"
             size="sm"
-            class="h-9 gap-1.5 rounded-pill px-2.5"
+            class="hidden h-9 gap-1.5 rounded-pill px-2.5 md:inline-flex"
             aria-label="Members"
             data-open-members
             :aria-expanded="membersVisible"
@@ -408,7 +414,7 @@ const subtitle = computed(() => {
             v-if="activeThreadId && roomAgents.length"
             :variant="screenOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="rounded-pill"
+            class="hidden rounded-pill md:inline-flex"
             aria-label="Agent screen"
             data-open-screen
             :aria-expanded="screenOpen"
@@ -420,13 +426,24 @@ const subtitle = computed(() => {
             v-if="activeThreadId"
             :variant="filesOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="rounded-pill"
+            class="hidden rounded-pill md:inline-flex"
             aria-label="Files"
             :aria-expanded="filesOpen"
             @click="toggleFilesPanel"
           >
             <FolderOpen />
           </Button>
+          <RoomMenu
+            v-if="chat.currentRoom && (isDirectRoom || (!wide && isSharedRoom && (isMainStream || composingNew)))"
+            :key="`header-${chat.currentRoom.id}`"
+            :room="chat.currentRoom"
+          />
+          <ChatMenu
+            v-if="chat.currentThread && !isMainStream && !composingNew"
+            :key="`header-thread-${chat.currentThread.id}`"
+            :thread="chat.currentThread"
+            @hidden="router.replace(`/rooms/${roomId}`)"
+          />
           <NavButton />
         </header>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
@@ -439,8 +456,9 @@ const subtitle = computed(() => {
 
       <Sheet v-if="!wide && isSharedRoom" v-model:open="threadsSheetOpen">
         <SheetContent side="right" class="flex w-80 max-w-[90vw] flex-col p-0">
-          <SheetHeader class="border-b px-4 py-3">
-            <SheetTitle>{{ chat.currentRoom?.name }} threads</SheetTitle>
+          <SheetHeader class="flex flex-row items-center justify-between gap-2 border-b px-4 py-3 pr-12">
+            <SheetTitle class="min-w-0 truncate">{{ chat.currentRoom?.name }} threads</SheetTitle>
+            <RoomMenu v-if="chat.currentRoom" :key="`sheet-${chat.currentRoom.id}`" :room="chat.currentRoom" />
           </SheetHeader>
           <div class="min-h-0 flex-1 overflow-y-auto p-3">
             <ThreadList

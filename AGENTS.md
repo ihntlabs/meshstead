@@ -23,6 +23,7 @@ Before modifying an unfamiliar subsystem, read [docs/codebase-map.md](docs/codeb
 - **Semantic CSS tokens only:** `web/src/shared/styles/main.css` resets Tailwind's default palette (`--color-*: initial;`). Never use raw Tailwind palette classes (`bg-emerald-500`, `text-sky-700`, `bg-black/40`, `text-white/80`, etc.) — they emit dead CSS. Always use semantic tokens (`bg-primary`, `text-muted-foreground`, `bg-status-success`, etc.).
 - **Server state via TanStack Query:** Define query keys in `web/src/shared/query/keys.ts` and invalidate via `useQueryClient()`. Never import `@/shared/query/client` directly inside `web/src/features/**` UI components.
 - **Composables & thin pages:** Use `@vueuse/core` (`useLocalStorage`, `useClipboard`, `useEventListener`, `useTimestamp`, etc.) instead of hand-rolled browser APIs. Keep route pages thin (`BoardsPage.vue` + `useBoards.ts` pattern) and decompose large features into composables + focused subcomponents.
+- **UX craft guardrails:** Follow [.agents/skills/meshstead-ux-craft/SKILL.md](.agents/skills/meshstead-ux-craft/SKILL.md) (alongside [.agents/skills/meshstead-vue-patterns/SKILL.md](.agents/skills/meshstead-vue-patterns/SKILL.md)) for form controls, secret/identifier hygiene, summary-first settings, `<ConfirmDialog>` safety, mobile ergonomics, and `useId()` / 400-LOC hygiene.
 
 ## 3. Product & Self-Hosting Principles
 

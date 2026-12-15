@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Bell, BellOff, Mail, Smartphone, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
@@ -11,6 +11,7 @@ import { detectPushSupport, disableBrowserPush, enableBrowserPush, getCurrentPus
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { deletePushDevice, getPushStatus, sendTestPush, syncPushDevice } from '../pushApi'
@@ -109,6 +110,8 @@ const testMutation = useMutation({
   },
 })
 
+const confirmingRemoveDevice = shallowRef<{ id: string; label: string } | null>(null)
+
 const removeMutation = useMutation({
   mutationFn: async (deviceId: string) => {
     error.value = null
@@ -121,10 +124,12 @@ const removeMutation = useMutation({
     }
   },
   onSuccess: () => {
+    confirmingRemoveDevice.value = null
     toast.success('Device removed.')
     return queryClient.invalidateQueries({ queryKey: keys.notifications.root() })
   },
   onError: (e) => {
+    confirmingRemoveDevice.value = null
     error.value = e instanceof ApiError ? e.message : 'Could not remove that device.'
   },
 })
@@ -252,7 +257,7 @@ function formatDate(iso: string | null) {
               size="sm"
               :disabled="busy"
               :aria-label="`Remove ${device.label}`"
-              @click="removeMutation.mutate(device.id)"
+              @click="confirmingRemoveDevice = { id: device.id, label: device.label }"
             >
               <Trash2 class="size-3.5" />
               <span>Remove</span>
@@ -277,7 +282,7 @@ function formatDate(iso: string | null) {
           </p>
           <p v-else-if="!digest.emailSet" data-digest-email-hint class="rounded-xl border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
             Add an email address in
-            <RouterLink to="/settings/profile" class="underline underline-offset-4 hover:text-foreground">Profile settings</RouterLink>
+            <RouterLink to="/settings/account?tab=profile" class="underline underline-offset-4 hover:text-foreground">Profile settings</RouterLink>
             to receive offline email digests.
           </p>
           <div class="flex flex-wrap items-center gap-2">
@@ -298,5 +303,17 @@ function formatDate(iso: string | null) {
         Telegram, Discord, and other messaging app updates are managed under <RouterLink to="/settings/channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Account & Channels → Channels</RouterLink>.
       </p>
     </template>
+
+    <ConfirmDialog
+      :open="confirmingRemoveDevice !== null"
+      :title="`Remove ${confirmingRemoveDevice?.label ?? 'device'}?`"
+      description="This browser or device will stop receiving push notifications until you turn them back on from it."
+      confirm-label="Remove device"
+      confirming-label="Removing…"
+      confirm-test-id="confirm-remove-push-device"
+      :busy="removeMutation.isPending.value"
+      @update:open="(open) => { if (!open) confirmingRemoveDevice = null }"
+      @confirm="confirmingRemoveDevice && removeMutation.mutate(confirmingRemoveDevice.id)"
+    />
   </AdminPage>
 </template>
