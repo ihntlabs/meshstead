@@ -130,7 +130,8 @@ public static class CompactThreadHandler
         }
 
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
-        var tailBudget = (int)(window * compaction.TailShare);
+        var effectiveWindow = CompactionPolicy.EffectiveWindow(window, compaction);
+        var tailBudget = (int)(effectiveWindow * compaction.TailShare);
 
         // The summary call is sized to the model that makes it: the configured summarizer, else the agent's own model.
         // An agent's own window setting applies only to its own model; any other is looked up as the provider reports it.

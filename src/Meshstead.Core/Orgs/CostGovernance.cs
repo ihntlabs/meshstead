@@ -95,7 +95,16 @@ public static class ModelPricingCatalog
         ("o3-mini", new(1.10m, 0.275m, 4.40m)),
         ("o3", new(2.00m, 0.50m, 8.00m)),
 
-        // Google Gemini 2.5 / 2.0
+        // Google Gemini 4 / 3 / 2.5 / 2.0
+        ("gemini-4-carbon", new(4.00m, 0.20m, 20.00m)),
+        ("gemini-4-argon", new(4.00m, 0.20m, 20.00m)),
+        ("gemini-4-neon", new(3.00m, 0.15m, 15.00m)),
+        ("gemini-4-hydrogen", new(1.50m, 0.075m, 7.50m)),
+        ("gemini-3.8-flash", new(0.75m, 0.075m, 3.75m)),
+        ("gemini-3.5-flash-lite", new(0.30m, 0.03m, 2.50m)),
+        ("gemini-3.1-pro", new(2.00m, 0.20m, 12.00m)),
+        ("gemini-3-pro", new(2.00m, 0.20m, 12.00m)),
+        ("gemini-3-flash", new(0.50m, 0.05m, 3.00m)),
         ("gemini-2.5-pro", new(1.25m, 0.3125m, 10.00m)),
         ("gemini-2.5-flash-lite", new(0.10m, 0.025m, 0.40m)),
         ("gemini-2.5-flash", new(0.30m, 0.075m, 2.50m)),

@@ -54,6 +54,12 @@ public sealed class CompactionSettings
 
     /// <summary>Share of the context window (in estimated chars) above which MCP tool schemas fold behind <c>tool_search</c>.</summary>
     public double McpFoldContextShare { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultContextShareThreshold;
+
+    /// <summary>
+    /// Soft cap on the window used for pruning and compaction thresholds so 1M+ context models do not
+    /// balloon past long-context pricing cliffs (0 disables capping).
+    /// </summary>
+    public int MaxCompactionWindow { get; set; } = 256_000;
 }
 
 /// <summary>The arithmetic of when to compact.</summary>
@@ -61,6 +67,13 @@ public static class CompactionPolicy
 {
     /// <summary>A rough token count: a token is about four characters.</summary>
     public static int Estimate(string text) => (text.Length + 3) / 4;
+
+    /// <summary>
+    /// Returns the window size used for pruning and compaction thresholds, capped at
+    /// <see cref="CompactionSettings.MaxCompactionWindow"/> when positive.
+    /// </summary>
+    public static int EffectiveWindow(int modelWindow, CompactionSettings settings) =>
+        settings.MaxCompactionWindow > 0 ? Math.Min(modelWindow, settings.MaxCompactionWindow) : modelWindow;
 
     /// <summary>
     /// True when the last call's input (<paramref name="lastInputTokens"/>, or nothing when it is unknown) plus what

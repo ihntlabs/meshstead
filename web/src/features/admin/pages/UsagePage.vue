@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, AlertTriangle, CalendarClock, DollarSign } from '@lucide/vue'
+import { Activity, AlertTriangle, CalendarClock, DollarSign, Layers } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
 import { toast } from 'vue-sonner'
@@ -78,6 +78,24 @@ const fmtUsd = (n: number) =>
 
 const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((sum, row) => sum + pick(row), 0)
 
+const cacheHitPct = (cached: number, input: number): string => {
+  if (input <= 0) return '—'
+  const pct = Math.min(100, Math.max(0, (cached / input) * 100))
+  return `${pct.toFixed(0)}%`
+}
+
+const cacheTotals = computed(() => {
+  const rows = costs.value?.byModel ?? []
+  return rows.reduce(
+    (acc, row) => {
+      acc.input += row.inputTokens
+      acc.cached += row.cachedInputTokens
+      return acc
+    },
+    { input: 0, cached: 0 },
+  )
+})
+
 function alertLabel(alert: SpendCapAlertRow): string {
   const scopeText =
     alert.scope === 'org_daily'
@@ -111,7 +129,7 @@ function alertLabel(alert: SpendCapAlertRow): string {
       </div>
     </div>
 
-    <div v-if="costs" data-cost-summary class="grid gap-3 sm:grid-cols-3">
+    <div v-if="costs" data-cost-summary class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Card>
         <CardHeader class="pb-2">
           <CardDescription class="flex items-center gap-1.5 text-xs font-medium">
@@ -139,6 +157,18 @@ function alertLabel(alert: SpendCapAlertRow): string {
           <CardTitle data-cost-window class="text-2xl tabular-nums">{{ fmtUsd(costs.windowUsd) }}</CardTitle>
         </CardHeader>
       </Card>
+      <Card>
+        <CardHeader class="pb-2">
+          <CardDescription class="flex items-center gap-1.5 text-xs font-medium">
+            <Layers class="size-3.5 text-muted-foreground" />
+            Prompt cache hit rate
+          </CardDescription>
+          <CardTitle data-cost-cache-rate class="text-2xl tabular-nums">{{ cacheHitPct(cacheTotals.cached, cacheTotals.input) }}</CardTitle>
+          <CardDescription v-if="cacheTotals.input > 0" class="text-xs tabular-nums">
+            {{ fmt(cacheTotals.cached) }} / {{ fmt(cacheTotals.input) }} input tokens
+          </CardDescription>
+        </CardHeader>
+      </Card>
     </div>
 
     <CostGovernanceCard />
@@ -150,13 +180,15 @@ function alertLabel(alert: SpendCapAlertRow): string {
       </CardHeader>
       <CardContent>
         <div class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Estimated cost by model">
-          <table class="w-full min-w-[38rem] border-collapse text-sm tabular-nums">
+          <table class="w-full min-w-[46rem] border-collapse text-sm tabular-nums">
             <thead>
               <tr class="border-b bg-muted/60 text-left text-muted-foreground">
                 <th scope="col" class="px-4 py-2.5 font-semibold">Provider / Model</th>
                 <th scope="col" class="px-4 py-2.5 font-semibold">Pricing</th>
                 <th scope="col" class="px-4 py-2.5 text-right font-semibold">Calls</th>
                 <th scope="col" class="px-4 py-2.5 text-right font-semibold">Input</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Cached</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Hit %</th>
                 <th scope="col" class="px-4 py-2.5 text-right font-semibold">Output</th>
                 <th scope="col" class="px-4 py-2.5 text-right font-semibold">Est. USD</th>
               </tr>
@@ -171,6 +203,8 @@ function alertLabel(alert: SpendCapAlertRow): string {
                 </td>
                 <td class="px-4 py-2.5 text-right">{{ fmt(row.calls) }}</td>
                 <td class="px-4 py-2.5 text-right">{{ fmt(row.inputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(row.cachedInputTokens) }}</td>
+                <td class="px-4 py-2.5 text-right">{{ cacheHitPct(row.cachedInputTokens, row.inputTokens) }}</td>
                 <td class="px-4 py-2.5 text-right">{{ fmt(row.outputTokens) }}</td>
                 <td class="px-4 py-2.5 text-right font-semibold">{{ fmtUsd(row.estimatedUsd) }}</td>
               </tr>
@@ -309,7 +343,7 @@ function alertLabel(alert: SpendCapAlertRow): string {
     </Empty>
     <!-- Wide numbers scroll sideways inside the card on a phone, rather than squeezing. -->
     <div v-else-if="data" class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Usage by day and model">
-      <table class="w-full min-w-[38rem] border-collapse text-sm tabular-nums">
+      <table class="w-full min-w-[42rem] border-collapse text-sm tabular-nums">
         <thead>
           <tr class="border-b bg-muted/60 text-left text-muted-foreground">
             <th scope="col" class="px-4 py-2.5 font-semibold">Day</th>
@@ -319,6 +353,7 @@ function alertLabel(alert: SpendCapAlertRow): string {
             <th scope="col" class="px-4 py-2.5 text-right font-semibold">Input</th>
             <th scope="col" class="px-4 py-2.5 text-right font-semibold">Output</th>
             <th scope="col" class="px-4 py-2.5 text-right font-semibold">Cached</th>
+            <th scope="col" class="px-4 py-2.5 text-right font-semibold">Hit %</th>
           </tr>
         </thead>
         <tbody>
@@ -330,6 +365,7 @@ function alertLabel(alert: SpendCapAlertRow): string {
             <td class="px-4 py-2.5 text-right">{{ fmt(row.inputTokens) }}</td>
             <td class="px-4 py-2.5 text-right">{{ fmt(row.outputTokens) }}</td>
             <td class="px-4 py-2.5 text-right">{{ fmt(row.cachedInputTokens) }}</td>
+            <td class="px-4 py-2.5 text-right">{{ cacheHitPct(row.cachedInputTokens, row.inputTokens) }}</td>
           </tr>
           <tr data-total class="bg-muted/60 font-semibold">
             <td colspan="3" class="px-4 py-3">Total</td>
@@ -337,6 +373,7 @@ function alertLabel(alert: SpendCapAlertRow): string {
             <td class="px-4 py-3 text-right">{{ fmt(total((row) => row.inputTokens)) }}</td>
             <td class="px-4 py-3 text-right">{{ fmt(total((row) => row.outputTokens)) }}</td>
             <td class="px-4 py-3 text-right">{{ fmt(total((row) => row.cachedInputTokens)) }}</td>
+            <td class="px-4 py-3 text-right">{{ cacheHitPct(total((row) => row.cachedInputTokens), total((row) => row.inputTokens)) }}</td>
           </tr>
         </tbody>
       </table>

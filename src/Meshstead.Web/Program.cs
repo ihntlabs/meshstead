@@ -192,6 +192,7 @@ builder.Services.AddSingleton(_ =>
         EnableMcpToolFolding = s.GetValue("EnableMcpToolFolding", defaults.EnableMcpToolFolding),
         McpFoldMinTools = s.GetValue("McpFoldMinTools", defaults.McpFoldMinTools),
         McpFoldContextShare = s.GetValue("McpFoldContextShare", defaults.McpFoldContextShare),
+        MaxCompactionWindow = s.GetValue("MaxCompactionWindow", defaults.MaxCompactionWindow),
     };
 });
 // What overflow errors taught about models' windows; kept until restart.

@@ -208,17 +208,31 @@ public static partial class PromptBuilder
         }
         if (toolsOffered && WorkspaceInstructions.FormatBlock(workspaceInstructions) is { } instrBlock)
             messages.Add(new ChatMessage(ChatRole.User, instrBlock));
-        // Background context (memories, learned facts, people cards) sits BEFORE conversation history so the model
-        // treats it as reference data rather than the user's latest request.
+        // Stable background context (pinned memories, people cards) sits BEFORE conversation history so the model
+        // treats it as reference data while keeping the history prefix cache-stable. Dynamic per-turn learned recall
+        // is inserted immediately before the current turn's trigger message below so earlier turns stay byte-identical.
         if (memories is { Count: > 0 }) messages.Add(new ChatMessage(ChatRole.User, MemoryNotes(memories)));
-        if (learned is { Count: > 0 }) messages.Add(new ChatMessage(ChatRole.User, LearnedMemoriesBlock(learned)));
         if (cards is { Count: > 0 }) messages.Add(new ChatMessage(ChatRole.User, PeopleCardsBlock(cards)));
         // Fail closed even for steps the reader did not cut: a withheld call takes its step's words with it (StepWithholding).
         // The turn being decided keeps its own steps' words: they came from what this audience may see.
         bool Live(TurnStepRecord s) => ownTurnExempt && s.TurnId == ctx.Turn.Value;
         var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)], exempt: Live);
-        foreach (var entry in PromptHistory.Weave(history, own))
+        var woven = PromptHistory.Weave(history, own).ToList();
+        var learnedInsertAt = -1;
+        if (learned is { Count: > 0 })
         {
+            if (others is not null)
+                learnedInsertAt = woven.FindIndex(e => e.Message?.Id == others.TriggerId);
+            if (learnedInsertAt < 0)
+                learnedInsertAt = woven.FindLastIndex(e => e.Message is { } msg && !IsOwn(msg));
+            if (learnedInsertAt < 0)
+                messages.Add(new ChatMessage(ChatRole.User, LearnedMemoriesBlock(learned)));
+        }
+        for (var i = 0; i < woven.Count; i++)
+        {
+            if (i == learnedInsertAt && learned is { Count: > 0 })
+                messages.Add(new ChatMessage(ChatRole.User, LearnedMemoriesBlock(learned)));
+            var entry = woven[i];
             if (entry.Step is { } step)
             {
                 AddStep(messages, step, live: Live(step), Name, reasoningSource, agent.Provider, stepImages);

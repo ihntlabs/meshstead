@@ -2078,12 +2078,61 @@ public class PromptBuilderTests
         var msgIdx = prompt.ToList().FindIndex(m => m.Text.Contains("Kanban Card Dispatched"));
 
         memIdx.ShouldBeGreaterThan(0);
-        learnedIdx.ShouldBeGreaterThan(memIdx);
-        cardsIdx.ShouldBeGreaterThan(learnedIdx);
-        msgIdx.ShouldBeGreaterThan(cardsIdx);
+        cardsIdx.ShouldBeGreaterThan(memIdx);
+        learnedIdx.ShouldBeGreaterThan(cardsIdx);
+        msgIdx.ShouldBeGreaterThan(learnedIdx);
 
         Tail(prompt).ShouldContain("## Kanban card turn");
         Tail(regularPrompt).ShouldNotContain("## Kanban card turn");
+    }
+
+    [Fact]
+    public void learned_memories_sit_immediately_before_current_trigger_preserving_prior_history_prefix()
+    {
+        var msg1 = Msg(AuthorKind.Person, Jeff.Value.ToString(), "First question");
+        var reply1 = Msg(AuthorKind.Agent, "jules", "First answer");
+        var msg2 = Msg(AuthorKind.Person, Jeff.Value.ToString(), "Follow-up question");
+
+        var history1 = new List<MessageRecord> { msg1 };
+        var history2 = new List<MessageRecord> { msg1, reply1, msg2 };
+
+        var turn1 = PromptBuilder.Build(
+            Ctx(Jeff, Jeff),
+            Jules,
+            Names,
+            history1,
+            memories: ["Pinned memory"],
+            learned: ["fact A"],
+            cards: [("Jeff", ["Lives in US"])],
+            now: Noon);
+
+        var turn2 = PromptBuilder.Build(
+            Ctx(Jeff, Jeff),
+            Jules,
+            Names,
+            history2,
+            memories: ["Pinned memory"],
+            learned: ["fact B"],
+            cards: [("Jeff", ["Lives in US"])],
+            others: new OtherAgents("", [], msg2.Id, new Dictionary<string, TurnStatus>()),
+            now: Noon);
+
+        var list2 = turn2.ToList();
+        var msg1Idx = list2.FindIndex(m => m.Text.Contains("First question"));
+        var reply1Idx = list2.FindIndex(m => m.Text.Contains("First answer"));
+        var learnedIdx = list2.FindIndex(m => m.Text.Contains("fact B"));
+        var msg2Idx = list2.FindIndex(m => m.Text.Contains("Follow-up question"));
+
+        msg1Idx.ShouldBeGreaterThan(0);
+        reply1Idx.ShouldBeGreaterThan(msg1Idx);
+        learnedIdx.ShouldBeGreaterThan(reply1Idx);
+        msg2Idx.ShouldBe(learnedIdx + 1);
+
+        // Prior history prefix (head, pinned memories, cards, msg1) is untouched when learned recall changes.
+        var list1 = turn1.ToList();
+        for (var i = 0; i <= 2; i++)
+            list2[i].Text.ShouldBe(list1[i].Text);
+        list2[msg1Idx].Text.ShouldBe(list1.Single(m => m.Text.Contains("First question")).Text);
     }
 
     [Fact]
