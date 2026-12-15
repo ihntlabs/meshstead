@@ -171,4 +171,16 @@ public sealed class NodeBridge(
             await CancelAsync(deviceId, callKey, reason, ct).ConfigureAwait(false);
         }
     }
+
+    public IReadOnlyList<LanBridgeDevice> GetAvailableLanBridges(Guid orgId) => [];
+
+    public Task<NodeBridgeCallResult> InvokeLanBridgeAsync(
+        LanBridgeCallRequest request,
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeBridgeCallResult(
+            Ok: false,
+            Content: "",
+            ErrorCode: "BridgeNotSupported",
+            ErrorMessage: "LAN bridge invocation is not yet enabled on this server."));
 }

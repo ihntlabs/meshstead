@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace Meshstead.NodeProtocol;
@@ -83,6 +85,7 @@ public sealed class NodePolicy
         "meshstead-node",
     ];
 
+    private readonly NodeDeviceProfile _profile;
     private readonly NodeFilesPosture _filesPosture;
     private readonly NodeShellPosture _shellPosture;
     private readonly NodeScreenPosture _screenPosture;
@@ -100,8 +103,11 @@ public sealed class NodePolicy
     private readonly IReadOnlySet<string> _allowedEnv;
     private readonly bool _nativePrompts;
     private readonly int _approvalTimeoutSeconds;
+    private readonly IReadOnlyList<LocalMcpServerConfig> _localMcpServers;
+    private readonly LanBridgePolicyConfig? _lanBridge;
 
     private NodePolicy(
+        NodeDeviceProfile profile,
         NodeFilesPosture filesPosture,
         NodeShellPosture shellPosture,
         NodeScreenPosture screenPosture,
@@ -118,8 +124,11 @@ public sealed class NodePolicy
         IReadOnlyList<string> extraAskPrefixes,
         IReadOnlySet<string> allowedEnv,
         bool nativePrompts,
-        int approvalTimeoutSeconds)
+        int approvalTimeoutSeconds,
+        IReadOnlyList<LocalMcpServerConfig> localMcpServers,
+        LanBridgePolicyConfig? lanBridge)
     {
+        _profile = profile;
         _filesPosture = filesPosture;
         _shellPosture = shellPosture;
         _screenPosture = screenPosture;
@@ -137,8 +146,11 @@ public sealed class NodePolicy
         _allowedEnv = allowedEnv;
         _nativePrompts = nativePrompts;
         _approvalTimeoutSeconds = approvalTimeoutSeconds;
+        _localMcpServers = localMcpServers;
+        _lanBridge = lanBridge;
     }
 
+    public NodeDeviceProfile Profile => _profile;
     public NodeFilesPosture FilesPosture => _filesPosture;
     public NodeShellPosture ShellPosture => _shellPosture;
     public NodeScreenPosture ScreenPosture => _screenPosture;
@@ -151,8 +163,33 @@ public sealed class NodePolicy
     public IReadOnlySet<string> AllowedEnv => _allowedEnv;
     public bool NativePrompts => _nativePrompts;
     public int ApprovalTimeoutSeconds => _approvalTimeoutSeconds;
+    public IReadOnlyList<LocalMcpServerConfig> LocalMcpServers => _localMcpServers;
+    public LanBridgePolicyConfig? LanBridge => _lanBridge;
 
-    public NodePosture ToPosture() => new(_filesPosture, _shellPosture, _allowedRoots.Count, _screenPosture, _cuaPosture);
+    public NodePosture ToPosture()
+    {
+        var localMcpCount = _profile == NodeDeviceProfile.Personal
+            ? _localMcpServers.Count(s => s.Posture != NodeLocalMcpPosture.Off)
+            : 0;
+
+        var bridgeServiceCount = 0;
+        if (_profile == NodeDeviceProfile.LanBridge && _lanBridge is not null)
+        {
+            if (_lanBridge.HomeAssistant is { Enabled: true })
+                bridgeServiceCount++;
+            bridgeServiceCount += _lanBridge.McpServers.Count(s => s.Posture != NodeLocalMcpPosture.Off);
+        }
+
+        return new(
+            _filesPosture,
+            _shellPosture,
+            _allowedRoots.Count,
+            _screenPosture,
+            _cuaPosture,
+            localMcpCount,
+            bridgeServiceCount,
+            _profile);
+    }
 
     /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off, cua Off).</summary>
     public static NodePolicy FailClosed(string? homeDir = null, string? configDir = null) =>
@@ -309,24 +346,40 @@ public sealed class NodePolicy
             ? null
             : ExpandHome(config.CuaDriverPath.Trim(), canonicalHome);
 
+        var profile = config.Profile;
+        var isLanBridge = profile == NodeDeviceProfile.LanBridge;
+
+        // LanBridge hard-lock: desktop capabilities (Files, Shell, Screen, Cua) and personal LocalMcpServers
+        // are forcibly disabled regardless of raw policy.json contents.
+        var filesPosture = isLanBridge ? NodeFilesPosture.Off : config.Files;
+        var shellPosture = isLanBridge ? NodeShellPosture.Off : config.Shell;
+        var screenPosture = isLanBridge ? NodeScreenPosture.Off : config.Screen;
+        var cuaPosture = isLanBridge ? NodeCuaPosture.Off : config.Cua;
+        var effectiveRoots = isLanBridge ? [] : roots;
+        var localMcpServers = isLanBridge ? [] : NormalizeMcpServers(config.LocalMcpServers);
+        var lanBridge = isLanBridge ? NormalizeLanBridge(config.LanBridge) : null;
+
         return new NodePolicy(
-            config.Files,
-            config.Shell,
-            config.Screen,
-            config.Cua,
+            profile,
+            filesPosture,
+            shellPosture,
+            screenPosture,
+            cuaPosture,
             cuaLeaseMinutes,
             cuaAllowedApps,
             cuaDeniedApps,
             cuaDriverPath,
             canonicalHome,
             canonicalConfigDir,
-            roots,
+            effectiveRoots,
             hardDeny,
             writeDeny,
             extraAsk,
             allowedEnv,
             config.NativePrompts,
-            timeout);
+            timeout,
+            localMcpServers,
+            lanBridge);
     }
 
     public PolicyEvaluation EvaluateFile(string? rawPath, NodeFileOp op)
@@ -528,6 +581,350 @@ public sealed class NodePolicy
             NodeCuaPosture.Ask => new PolicyEvaluation(PolicyDecision.Ask, null, "Local policy (cua: Ask) requires explicit approval for each desktop control action."),
             NodeCuaPosture.Lease => new PolicyEvaluation(PolicyDecision.Allow, null, "Allowed under local policy (cua: Lease)."),
             _ => new PolicyEvaluation(PolicyDecision.Deny, null, "Desktop control (CUA) is disabled by policy (cua: Off)."),
+        };
+    }
+
+    /// <summary>
+    /// Evaluates whether a local MCP tool call (<c>device_mcp_{slug}_{tool}</c>) is permitted by <c>policy.json</c>.
+    /// Always denied when <see cref="Profile"/> is <see cref="NodeDeviceProfile.LanBridge"/>.
+    /// </summary>
+    public PolicyEvaluation EvaluateLocalMcp(string slug, string remoteToolName)
+    {
+        if (_profile == NodeDeviceProfile.LanBridge)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, "Personal local MCP servers are disabled in LanBridge profile.");
+
+        if (string.IsNullOrWhiteSpace(slug) || string.IsNullOrWhiteSpace(remoteToolName))
+            return new PolicyEvaluation(PolicyDecision.Deny, null, "MCP server slug and remote tool name are required.");
+
+        LocalMcpServerConfig? server = null;
+        foreach (var entry in _localMcpServers)
+        {
+            if (string.Equals(entry.Slug, slug.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                server = entry;
+                break;
+            }
+        }
+
+        if (server is null)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, $"Local MCP server '{slug}' is not configured.");
+
+        return EvaluateMcpServerTool(server, remoteToolName);
+    }
+
+    /// <summary>Evaluates a single configured MCP server and remote tool name against its posture and tool lists.</summary>
+    public static PolicyEvaluation EvaluateMcpServerTool(LocalMcpServerConfig server, string remoteToolName)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        if (server.Posture == NodeLocalMcpPosture.Off)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, $"MCP server '{server.Slug}' is disabled (posture: Off).");
+
+        var tool = remoteToolName.Trim();
+        foreach (var disabled in server.DisabledTools)
+        {
+            if (string.Equals(disabled, tool, StringComparison.OrdinalIgnoreCase))
+                return new PolicyEvaluation(PolicyDecision.Deny, null, $"Tool '{tool}' on MCP server '{server.Slug}' is disabled by policy.");
+        }
+
+        if (server.AllowedTools.Count > 0)
+        {
+            var matched = false;
+            foreach (var allowed in server.AllowedTools)
+            {
+                if (string.Equals(allowed, tool, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched)
+                return new PolicyEvaluation(PolicyDecision.Deny, null, $"Tool '{tool}' on MCP server '{server.Slug}' is not in allowedTools.");
+        }
+
+        return server.Posture switch
+        {
+            NodeLocalMcpPosture.Allow => new PolicyEvaluation(PolicyDecision.Allow, null, $"Allowed by local MCP policy ('{server.Slug}': Allow)."),
+            NodeLocalMcpPosture.Lease => new PolicyEvaluation(PolicyDecision.Allow, null, $"Allowed under local MCP policy ('{server.Slug}': Lease)."),
+            NodeLocalMcpPosture.Ask => new PolicyEvaluation(PolicyDecision.Ask, null, $"Local MCP server '{server.Slug}' requires explicit approval (posture: Ask)."),
+            _ => new PolicyEvaluation(PolicyDecision.Deny, null, $"MCP server '{server.Slug}' is disabled (posture: Off)."),
+        };
+    }
+
+    /// <summary>
+    /// Validates a stdio MCP server's configured working directory against hard-denied credential/node-config prefixes.
+    /// </summary>
+    public PolicyEvaluation EvaluateLocalMcpWorkingDirectory(string? workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+            return new PolicyEvaluation(PolicyDecision.Allow, null, "No working directory specified.");
+
+        if (workingDirectory.IndexOf('\0') >= 0)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, "Working directory contains invalid NUL character.");
+
+        var expanded = ExpandHome(workingDirectory.Trim(), _homeDir);
+        if (!Path.IsPathFullyQualified(expanded))
+            return new PolicyEvaluation(PolicyDecision.Deny, null, "MCP server working directory must be absolute (or start with ~/).");
+
+        string resolvedDir;
+        try
+        {
+            resolvedDir = CanonicalizePath(expanded, _homeDir);
+        }
+        catch (Exception ex)
+        {
+            return new PolicyEvaluation(PolicyDecision.Deny, null, $"Working directory could not be resolved safely: {ex.Message}");
+        }
+
+        foreach (var denied in _hardDenyPrefixes)
+        {
+            if (IsUnderPrefix(resolvedDir, denied))
+                return new PolicyEvaluation(PolicyDecision.Deny, resolvedDir, "Running MCP servers inside protected credential or node-config directories is blocked by local policy.");
+        }
+
+        return new PolicyEvaluation(PolicyDecision.Allow, resolvedDir, "Allowed MCP working directory.");
+    }
+
+    /// <summary>
+    /// Validates a Streamable HTTP MCP endpoint URL.
+    /// Personal mode (<paramref name="allowLan"/> = false) permits loopback (<c>127.0.0.1</c>, <c>localhost</c>, <c>[::1]</c>) only.
+    /// LAN bridge mode (<paramref name="allowLan"/> = true) permits RFC1918/ULA/LAN hosts + loopback, while ALWAYS rejecting
+    /// non-http(s) schemes and cloud metadata endpoints (<c>169.254.169.254</c>, <c>fd00:ec2::254</c>, <c>metadata.google.internal</c>).
+    /// </summary>
+    public static PolicyEvaluation ValidateLocalMcpHttpUrl(string? url, bool allowLan) =>
+        TryValidateLocalMcpHttpUrl(url, allowLan, out var uri, out var error)
+            ? new PolicyEvaluation(PolicyDecision.Allow, uri!.ToString(), "Allowed MCP HTTP URL.")
+            : new PolicyEvaluation(PolicyDecision.Deny, null, error);
+
+    public static bool TryValidateLocalMcpHttpUrl(string? url, bool allowLan, out Uri? validatedUri, out string error)
+    {
+        validatedUri = null;
+        error = "";
+        if (string.IsNullOrWhiteSpace(url) || url.IndexOf('\0') >= 0)
+        {
+            error = "MCP HTTP URL is required and must not contain NUL characters.";
+            return false;
+        }
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        {
+            error = "MCP HTTP URL must be a valid absolute URL.";
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"MCP HTTP URL scheme '{uri.Scheme}' is not allowed; only http and https are supported.";
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            error = "MCP HTTP URL must not contain embedded userinfo credentials.";
+            return false;
+        }
+
+        var host = uri.IdnHost.Trim().Trim('[', ']');
+        if (string.IsNullOrEmpty(host))
+        {
+            error = "MCP HTTP URL must specify a host.";
+            return false;
+        }
+
+        if (IsCloudMetadataHost(host))
+        {
+            error = $"MCP HTTP URL host '{host}' is blocked (cloud metadata endpoint).";
+            return false;
+        }
+
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+
+            if (IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip))
+            {
+                error = $"MCP HTTP URL IP '{ip}' (unspecified address) is not allowed.";
+                return false;
+            }
+
+            if (IsLinkLocalOrMetadataIp(ip))
+            {
+                error = $"MCP HTTP URL IP '{ip}' is blocked (link-local/metadata address).";
+                return false;
+            }
+
+            if (IPAddress.IsLoopback(ip))
+            {
+                validatedUri = uri;
+                return true;
+            }
+
+            if (!allowLan)
+            {
+                error = $"Personal-mode MCP HTTP URLs must target loopback (127.0.0.1, localhost, or [::1]); '{host}' is not allowed.";
+                return false;
+            }
+
+            if (!IsPrivateLanIp(ip))
+            {
+                error = $"LAN-bridge MCP HTTP URL IP '{ip}' must be a loopback or private LAN address.";
+                return false;
+            }
+
+            validatedUri = uri;
+            return true;
+        }
+
+        // Hostname (non-IP literal)
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(host, "localhost.", StringComparison.OrdinalIgnoreCase))
+        {
+            validatedUri = uri;
+            return true;
+        }
+
+        if (!allowLan)
+        {
+            error = $"Personal-mode MCP HTTP URLs must target loopback (127.0.0.1, localhost, or [::1]); '{host}' is not allowed.";
+            return false;
+        }
+
+        validatedUri = uri;
+        return true;
+    }
+
+    private static bool IsCloudMetadataHost(string host) =>
+        string.Equals(host, "169.254.169.254", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "169.254.170.2", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "100.100.100.200", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "fd00:ec2::254", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "metadata.google.internal", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".metadata.google.internal", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLinkLocalOrMetadataIp(IPAddress ip)
+    {
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            // 169.254.0.0/16 link-local (includes 169.254.169.254)
+            return b[0] == 169 && b[1] == 254;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal)
+                return true;
+
+            // fd00:ec2::254 AWS IPv6 IMDS
+            Span<byte> b = stackalloc byte[16];
+            if (ip.TryWriteBytes(b, out _))
+            {
+                if (b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2
+                    && b[4..14].IndexOfAnyExcept((byte)0) < 0
+                    && b[14] == 0x02 && b[15] == 0x54)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPrivateLanIp(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip))
+            return true;
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 10
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                || (b[0] == 192 && b[1] == 168);
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            // Unique Local Address fc00::/7
+            Span<byte> b = stackalloc byte[16];
+            return ip.TryWriteBytes(b, out _) && (b[0] & 0xFE) == 0xFC;
+        }
+
+        return false;
+    }
+
+    private static List<LocalMcpServerConfig> NormalizeMcpServers(List<LocalMcpServerConfig>? raw)
+    {
+        var list = new List<LocalMcpServerConfig>();
+        if (raw is null || raw.Count == 0)
+            return list;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in raw)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Slug))
+                continue;
+            var slug = item.Slug.Trim().ToLowerInvariant();
+            if (!seen.Add(slug))
+                continue;
+
+            list.Add(new LocalMcpServerConfig
+            {
+                Slug = slug,
+                Name = string.IsNullOrWhiteSpace(item.Name) ? slug : item.Name.Trim(),
+                Preset = string.IsNullOrWhiteSpace(item.Preset) ? null : item.Preset.Trim(),
+                Transport = item.Transport,
+                Command = string.IsNullOrWhiteSpace(item.Command) ? null : item.Command.Trim(),
+                Args = [.. (item.Args ?? [])],
+                Env = new Dictionary<string, string>(item.Env ?? [], StringComparer.Ordinal),
+                Url = string.IsNullOrWhiteSpace(item.Url) ? null : item.Url.Trim(),
+                AuthHeaderName = string.IsNullOrWhiteSpace(item.AuthHeaderName) ? null : item.AuthHeaderName.Trim(),
+                AuthToken = item.AuthToken,
+                WorkingDirectory = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? null : item.WorkingDirectory.Trim(),
+                Posture = item.Posture,
+                LeaseMinutes = Math.Clamp(
+                    item.LeaseMinutes <= 0 ? NodeLimits.DefaultMcpLeaseMinutes : item.LeaseMinutes,
+                    NodeLimits.MinCuaLeaseMinutes,
+                    NodeLimits.MaxCuaLeaseMinutes),
+                VisionOnly = item.VisionOnly,
+                DisabledTools = [.. (item.DisabledTools ?? [])],
+                AllowedTools = [.. (item.AllowedTools ?? [])],
+            });
+
+            if (list.Count >= NodeLimits.MaxMcpServersPerNode)
+                break;
+        }
+        return list;
+    }
+
+    private static LanBridgePolicyConfig? NormalizeLanBridge(LanBridgePolicyConfig? raw)
+    {
+        if (raw is null)
+            return new LanBridgePolicyConfig();
+
+        LanBridgeHomeAssistantConfig? ha = null;
+        if (raw.HomeAssistant is { } rawHa)
+        {
+            ha = new LanBridgeHomeAssistantConfig
+            {
+                Enabled = rawHa.Enabled,
+                Url = string.IsNullOrWhiteSpace(rawHa.Url) ? null : rawHa.Url.Trim(),
+                TokenEnv = string.IsNullOrWhiteSpace(rawHa.TokenEnv) ? null : rawHa.TokenEnv.Trim(),
+                Token = rawHa.Token,
+                ReadOnly = rawHa.ReadOnly,
+                AllowedDomains = [.. (rawHa.AllowedDomains ?? [])],
+                DeniedDomains = rawHa.DeniedDomains is { Count: > 0 }
+                    ? [.. rawHa.DeniedDomains]
+                    : ["hassio", "shell_command", "rest_command", "homeassistant"],
+            };
+        }
+
+        return new LanBridgePolicyConfig
+        {
+            HomeAssistant = ha,
+            McpServers = NormalizeMcpServers(raw.McpServers),
         };
     }
 

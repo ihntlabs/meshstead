@@ -223,7 +223,7 @@ public sealed class ProcessCuaDriverTransport(
 /// </summary>
 public sealed class CuaDriverMcpClient : IAsyncDisposable
 {
-    public const string McpProtocolVersion = "2024-11-05";
+    public const string McpProtocolVersion = McpJsonRpcHelpers.McpProtocolVersion;
 
     private readonly ICuaDriverTransport _transport;
     private readonly TimeSpan _callTimeout;
@@ -447,7 +447,14 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
                 if (parsed is null)
                     return new CuaMcpCallResult(Ok: true, Text: resultElem.GetRawText());
 
-                return ParseToolCallResult(parsed);
+                var shared = McpJsonRpcHelpers.ParseToolCallResult(parsed, requirePng: true, serverLabel: "cua-driver");
+                return new CuaMcpCallResult(
+                    shared.Ok,
+                    shared.Text,
+                    shared.ImageBytes,
+                    shared.ImageMediaType,
+                    shared.ErrorCode,
+                    shared.ErrorMessage);
             }
             catch (CuaDriverUnavailableException ex)
             {
@@ -572,29 +579,19 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
 
         // 1. initialize
         var initId = ++_nextId;
-        var initReq = new McpInitializeRequest(
-            "2.0",
-            initId,
-            "initialize",
-            new McpInitializeParams(
-                McpProtocolVersion,
-                new McpClientCapabilities(),
-                new McpClientInfo("meshstead-node", SignalRNodeClient.ClientVersion)));
-        var initJson = JsonSerializer.Serialize(initReq, NodeProtocolJsonContext.Default.McpInitializeRequest);
+        var initJson = McpJsonRpcHelpers.SerializeInitializeRequest(initId, SignalRNodeClient.ClientVersion);
         await _transport.WriteLineAsync(initJson, ct).ConfigureAwait(false);
         var initResp = await ReadResponseLockedAsync(initId, ct).ConfigureAwait(false);
         if (initResp.Error is { } initErr)
             throw new InvalidOperationException($"MCP initialize failed ({initErr.Code}): {initErr.Message}");
 
         // 2. notifications/initialized
-        var notif = new McpNotification("2.0", "notifications/initialized");
-        var notifJson = JsonSerializer.Serialize(notif, NodeProtocolJsonContext.Default.McpNotification);
+        var notifJson = McpJsonRpcHelpers.SerializeInitializedNotification();
         await _transport.WriteLineAsync(notifJson, ct).ConfigureAwait(false);
 
         // 3. tools/list
         var listId = ++_nextId;
-        var listReq = new McpSimpleRequest("2.0", listId, "tools/list");
-        var listJson = JsonSerializer.Serialize(listReq, NodeProtocolJsonContext.Default.McpSimpleRequest);
+        var listJson = McpJsonRpcHelpers.SerializeToolsListRequest(listId, cursor: null);
         await _transport.WriteLineAsync(listJson, ct).ConfigureAwait(false);
         var listResp = await ReadResponseLockedAsync(listId, ct).ConfigureAwait(false);
         if (listResp.Error is { } listErr)
@@ -643,129 +640,8 @@ public sealed class CuaDriverMcpClient : IAsyncDisposable
         _initialized = true;
     }
 
-    private async Task<McpJsonRpcResponse> ReadResponseLockedAsync(int expectedId, CancellationToken ct)
-    {
-        // Guard against runaway notification floods with a generous per-call read limit.
-        for (var i = 0; i < 256; i++)
-        {
-            var line = await _transport.ReadLineAsync(ct).ConfigureAwait(false);
-            if (line is null)
-                throw new EndOfStreamException("cua-driver MCP stdout closed unexpectedly (broken pipe).");
-
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            McpJsonRpcResponse? msg;
-            try
-            {
-                msg = JsonSerializer.Deserialize(line, NodeProtocolJsonContext.Default.McpJsonRpcResponse);
-            }
-            catch (JsonException)
-            {
-                // Ignore non-JSON log noise if a driver ever emits stray lines on stdout.
-                continue;
-            }
-
-            if (msg is null)
-                continue;
-
-            // Skip unsolicited JSON-RPC notifications (no id) or responses for other ids.
-            if (msg.Id is null || msg.Id != expectedId)
-                continue;
-
-            return msg;
-        }
-
-        throw new InvalidOperationException("cua-driver emitted too many frames without responding to the JSON-RPC request.");
-    }
-
-    private static CuaMcpCallResult ParseToolCallResult(McpToolCallResult result)
-    {
-        var textParts = new List<string>();
-        byte[]? imageBytes = null;
-        string? imageMediaType = null;
-
-        if (result.Content is { Count: > 0 })
-        {
-            foreach (var item in result.Content)
-            {
-                if (item is null) continue;
-                var type = item.Type?.Trim().ToLowerInvariant();
-                if (type == "text" && item.Text is not null)
-                {
-                    textParts.Add(item.Text);
-                }
-                else if (type == "image" && !string.IsNullOrWhiteSpace(item.Data) && imageBytes is null)
-                {
-                    var b64 = item.Data.Trim();
-                    var maxB64Len = ((NodeLimits.MaxScreenshotBytes + 2) / 3) * 4 + 64;
-                    if (b64.Length > maxB64Len)
-                    {
-                        return new CuaMcpCallResult(
-                            Ok: false,
-                            Text: "",
-                            ErrorCode: NodeToolErrorCode.TooLarge,
-                            ErrorMessage: string.Create(
-                                CultureInfo.InvariantCulture,
-                                $"CUA capture image exceeds the {NodeLimits.MaxScreenshotBytes} byte limit."));
-                    }
-
-                    byte[] decoded;
-                    try
-                    {
-                        decoded = Convert.FromBase64String(b64);
-                    }
-                    catch (FormatException)
-                    {
-                        return new CuaMcpCallResult(
-                            Ok: false,
-                            Text: "",
-                            ErrorCode: NodeToolErrorCode.BinaryFile,
-                            ErrorMessage: "cua-driver returned invalid Base64 image data.");
-                    }
-
-                    if (decoded.Length > NodeLimits.MaxScreenshotBytes)
-                    {
-                        return new CuaMcpCallResult(
-                            Ok: false,
-                            Text: "",
-                            ErrorCode: NodeToolErrorCode.TooLarge,
-                            ErrorMessage: string.Create(
-                                CultureInfo.InvariantCulture,
-                                $"CUA capture image ({decoded.Length} bytes) exceeds the {NodeLimits.MaxScreenshotBytes} byte limit."));
-                    }
-
-                    if (!NodeScreenshotRunner.HasValidPngSignature(decoded))
-                    {
-                        return new CuaMcpCallResult(
-                            Ok: false,
-                            Text: "",
-                            ErrorCode: NodeToolErrorCode.BinaryFile,
-                            ErrorMessage: "cua-driver image payload did not contain a valid PNG signature.");
-                    }
-
-                    imageBytes = decoded;
-                    imageMediaType = "image/png";
-                }
-            }
-        }
-
-        var combinedText = string.Join("\n", textParts);
-        if (result.IsError == true)
-        {
-            return new CuaMcpCallResult(
-                Ok: false,
-                Text: "",
-                ErrorCode: NodeToolErrorCode.ProcessFailed,
-                ErrorMessage: string.IsNullOrWhiteSpace(combinedText) ? "cua-driver reported tool failure." : combinedText);
-        }
-
-        return new CuaMcpCallResult(
-            Ok: true,
-            Text: combinedText,
-            ImageBytes: imageBytes,
-            ImageMediaType: imageMediaType);
-    }
+    private Task<McpJsonRpcResponse> ReadResponseLockedAsync(int expectedId, CancellationToken ct) =>
+        McpJsonRpcHelpers.ReadLineResponseAsync(_transport.ReadLineAsync, expectedId, "cua-driver", ct);
 
     private JsonElement AdaptArgumentsLocked(string resolvedToolName, JsonElement arguments)
     {

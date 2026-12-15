@@ -74,4 +74,28 @@ public static class NodeLimits
 
     public const int KeepAliveSeconds = 15;
     public const int MaxDeviceNameLength = 80;
+
+    /// <summary>Maximum number of local MCP servers advertised per paired node.</summary>
+    public const int MaxMcpServersPerNode = 10;
+
+    /// <summary>Maximum number of tools advertised per local MCP server.</summary>
+    public const int MaxMcpToolsPerServer = 64;
+
+    /// <summary>Maximum UTF-8 bytes for a single advertised MCP tool input schema.</summary>
+    public const int MaxMcpToolSchemaBytes = 16 * 1024;
+
+    /// <summary>Maximum UTF-8 bytes for the serialized <c>NodeHello</c> MCP advertisement payload.</summary>
+    public const int MaxMcpHelloPayloadBytes = 256 * 1024;
+
+    /// <summary>Maximum character length for an advertised MCP tool description.</summary>
+    public const int MaxMcpDescriptionLength = 1024;
+
+    /// <summary>Strict per-call timeout for a single local MCP JSON-RPC call (60 seconds).</summary>
+    public const int McpCallTimeoutSeconds = 60;
+
+    /// <summary>Maximum number of <c>tools/list</c> pagination pages traversed per MCP server.</summary>
+    public const int MaxMcpPaginationPages = 5;
+
+    /// <summary>Default local MCP lease duration in minutes.</summary>
+    public const int DefaultMcpLeaseMinutes = 10;
 }

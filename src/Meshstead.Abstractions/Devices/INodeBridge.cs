@@ -21,12 +21,42 @@ public enum NodeBridgeScreenPosture
     Allow = 2,
 }
 
+public enum NodeDeviceKind
+{
+    Personal = 0,
+    LanBridge = 1,
+}
+
 public enum NodeBridgeCuaPosture
 {
     Off = 0,
     Ask = 1,
     Lease = 2,
 }
+
+public sealed record NodeBridgeMcpToolInfo(
+    string RemoteName,
+    string? Description = null,
+    string? InputSchemaJson = null,
+    bool? ReadOnlyHint = null,
+    bool? DestructiveHint = null);
+
+public sealed record NodeBridgeMcpServerInfo(
+    string Slug,
+    string Name,
+    string Posture,
+    bool VisionOnly = false,
+    bool Healthy = true,
+    string? Error = null,
+    IReadOnlyList<NodeBridgeMcpToolInfo>? Tools = null);
+
+public sealed record NodeBridgeServiceInfo(
+    string Type,
+    string Slug,
+    string Name,
+    bool Healthy = true,
+    bool ReadOnly = false,
+    string? Error = null);
 
 /// <summary>Live or recently-disconnected (within 60s prompt-cache grace window) paired device summary.</summary>
 public sealed record NodeBridgeDevice(
@@ -47,7 +77,36 @@ public sealed record NodeBridgeDevice(
     DateTimeOffset? DisconnectedAt = null,
     bool Paused = false,
     NodeBridgeScreenPosture ScreenPosture = NodeBridgeScreenPosture.Off,
-    NodeBridgeCuaPosture CuaPosture = NodeBridgeCuaPosture.Off);
+    NodeBridgeCuaPosture CuaPosture = NodeBridgeCuaPosture.Off,
+    IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers = null);
+
+/// <summary>Live or recently-disconnected org-scoped LAN bridge node summary.</summary>
+public sealed record LanBridgeDevice(
+    Guid DeviceId,
+    Guid OrgId,
+    string Name,
+    string Slug,
+    bool Online,
+    bool InGraceWindow,
+    bool Paused = false,
+    IReadOnlyList<NodeBridgeServiceInfo>? Services = null,
+    IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers = null,
+    string? Os = null,
+    string? Arch = null,
+    string? ClientVersion = null,
+    DateTimeOffset? ConnectedAt = null,
+    DateTimeOffset? DisconnectedAt = null);
+
+public sealed record LanBridgeCallRequest(
+    Guid BridgeId,
+    TurnContext Turn,
+    string CallKey,
+    string Tool,
+    string ArgumentsJson,
+    string? AgentName,
+    int TimeoutSeconds,
+    Guid? ParentSubagentRunId = null,
+    int DelegationDepth = 0);
 
 public sealed record NodeBridgeCallRequest(
     Guid DeviceId,
@@ -135,6 +194,15 @@ public interface INodeBridge
 
     /// <summary>Cancels all in-flight tool calls currently running on a specific paired device (e.g. on pause).</summary>
     Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct);
+
+    /// <summary>Returns the organization's currently online or reconnect-grace org-scoped LAN bridges.</summary>
+    IReadOnlyList<LanBridgeDevice> GetAvailableLanBridges(Guid orgId);
+
+    /// <summary>Dispatches a single bridge tool call (<c>bridge_ha_*</c> or <c>bridge_mcp_*</c>) to an org-scoped LAN bridge.</summary>
+    Task<NodeBridgeCallResult> InvokeLanBridgeAsync(
+        LanBridgeCallRequest request,
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        CancellationToken ct);
 }
 
 /// <summary>Default no-op bridge used when no live SignalR host is registered (e.g. unit tests).</summary>
@@ -162,4 +230,16 @@ public sealed class NullNodeBridge : INodeBridge
 
     public Task CancelForDeviceAsync(Guid deviceId, string reason, CancellationToken ct) =>
         Task.CompletedTask;
+
+    public IReadOnlyList<LanBridgeDevice> GetAvailableLanBridges(Guid orgId) => [];
+
+    public Task<NodeBridgeCallResult> InvokeLanBridgeAsync(
+        LanBridgeCallRequest request,
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeBridgeCallResult(
+            Ok: false,
+            Content: "",
+            ErrorCode: "BridgeOffline",
+            ErrorMessage: "No LAN bridge is currently connected."));
 }
