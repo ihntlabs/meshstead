@@ -179,6 +179,7 @@ public sealed class LocalControlServer : IAsyncDisposable
     private readonly Func<NodeDaemonStatus> _getStatus;
     private readonly LocalApprovalQueue _approvals;
     private readonly NodeCuaLeaseManager? _cuaLeaseManager;
+    private readonly NodeMcpLeaseManager? _mcpLeaseManager;
     private Socket? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
@@ -187,12 +188,14 @@ public sealed class LocalControlServer : IAsyncDisposable
         string socketPath,
         Func<NodeDaemonStatus> getStatus,
         LocalApprovalQueue approvals,
-        NodeCuaLeaseManager? cuaLeaseManager = null)
+        NodeCuaLeaseManager? cuaLeaseManager = null,
+        NodeMcpLeaseManager? mcpLeaseManager = null)
     {
         _socketPath = socketPath;
         _getStatus = getStatus;
         _approvals = approvals;
         _cuaLeaseManager = cuaLeaseManager;
+        _mcpLeaseManager = mcpLeaseManager;
     }
 
     public void Start()
@@ -270,6 +273,7 @@ public sealed class LocalControlServer : IAsyncDisposable
             "list-approvals" => new NodeControlReply(true, PendingApprovals: _approvals.ListPending()),
             "decide" => Decide(cmd),
             "revoke-cua" => RevokeCua(),
+            "revoke-mcp" => RevokeMcp(cmd.ApprovalId),
             _ => new NodeControlReply(false, $"Unknown action '{cmd.Action}'."),
         };
     }
@@ -283,6 +287,23 @@ public sealed class LocalControlServer : IAsyncDisposable
         return new NodeControlReply(
             true,
             revoked ? "Active CUA desktop control lease revoked." : "No active CUA desktop control lease.");
+    }
+
+    private NodeControlReply RevokeMcp(string? slug)
+    {
+        if (_mcpLeaseManager is null)
+            return new NodeControlReply(true, "No active local MCP leases.");
+
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            var count = _mcpLeaseManager.RevokeAll("Revoked locally via meshstead-node mcp revoke");
+            return new NodeControlReply(true, count > 0 ? $"Revoked {count} local MCP lease(s)." : "No active local MCP leases.");
+        }
+
+        var revoked = _mcpLeaseManager.Revoke(slug.Trim(), "Revoked locally via meshstead-node mcp revoke");
+        return new NodeControlReply(
+            true,
+            revoked ? $"Active MCP lease for '{slug.Trim()}' revoked." : $"No active MCP lease for '{slug.Trim()}'.");
     }
 
     private NodeControlReply Decide(NodeControlCommand cmd)

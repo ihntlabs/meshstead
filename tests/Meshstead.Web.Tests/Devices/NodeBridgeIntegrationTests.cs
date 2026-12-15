@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Devices;
 using Meshstead.Messages;
@@ -11,8 +12,11 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Tools.Devices;
+using Meshstead.Tools.Mcp;
+using Meshstead.Turns;
 using Meshstead.Web.Devices;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Devices;
 
@@ -1418,5 +1422,205 @@ public sealed class NodeBridgeIntegrationTests(MeshsteadFixture f) : IAsyncLifet
             await Task.Delay(100);
         }
         throw new TimeoutException("Condition was not met before timeout.");
+    }
+
+    [Fact]
+    public async Task local_app_mcp_bridge_enforces_wall1_tool_search_isolation_and_multimodal_fallback()
+    {
+        var admin = (await f.SetupOrgAsync("Owner")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var other = (await f.AddPersonAsync(admin, "Other")).PersonId;
+        await f.CreateAgentAsync(admin, id: "jules", tools: [DeviceStatusTool.Name, ToolSearchTool.Name]);
+        var paired = await PairDeviceAsync(member, "Studio Rig");
+
+        Guid orgId;
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+            orgId = (await q.LoadAsync<Person>(member))!.OrgId;
+
+        var privateRoomId = await f.PrivateRoomAsync(member);
+        var sharedRoomId = await f.CreateSharedRoomAsync(member, "Team Room", [other], ["jules"]);
+        var privateThreadId = Guid.NewGuid();
+
+        // Connect live SignalRNodeClient with a stubbed Blender MCP server.
+        var pngBytes = BuildMultiChunkValidPng(256);
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            LocalMcpServers =
+            [
+                new LocalMcpServerConfig
+                {
+                    Slug = "blender",
+                    Name = "Blender",
+                    Command = "uvx",
+                    Posture = NodeLocalMcpPosture.Allow,
+                    VisionOnly = false,
+                },
+            ],
+        }, _fakeHome, _configDir);
+        var policyHolder = new NodePolicyHolder(policy);
+        await using var mcpManager = new NodeMcpManager(
+            policyHolder,
+            clientFactory: cfg => new NodeMcpClient(cfg.Slug, new StubLocalMcpTransport(pngBytes)));
+        await mcpManager.DiscoverAllAsync();
+
+        var approvals = new LocalApprovalQueue();
+        var creds = new NodeCredentials(f.Host.Server.BaseAddress.ToString().TrimEnd('/'), paired.HubPath, paired.DeviceId, "Studio Rig", paired.Token, "msn_test", DateTimeOffset.UtcNow);
+        var executor = new NodeFileToolExecutor(policyHolder, approvals, "Studio Rig", paired.Token, mcpManager: mcpManager);
+        var client = new SignalRNodeClient(creds, policyHolder, executor, TestServerWebSocketConnector(), mcpManager: mcpManager);
+
+        using var cts = new CancellationTokenSource();
+        var connectedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runTask = Task.Run(() => client.RunOnceAsync(cts.Token, connectedTcs), cts.Token);
+        await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var registry = f.Host.Services.GetRequiredService<NodeConnectionRegistry>();
+        await WaitUntilAsync(() => Task.FromResult(registry.GetAvailableDevices(orgId, member).Any(d => d.McpServers is { Count: > 0 })));
+
+        // 1. GET /api/me/devices projects coarse non-secret McpServers summary.
+        var devicesRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Get.Url("/api/me/devices");
+            s.StatusCodeShouldBe(200);
+        });
+        var myDevices = devicesRes.ReadAsJson<MyDevicesResponse>();
+        var devView = myDevices!.Devices.Single(d => d.Id == paired.DeviceId);
+        devView.McpServers.ShouldNotBeNull();
+        devView.McpServers.ShouldContain(m => m.Slug == "blender" && m.ToolCount == 1 && m.Healthy);
+
+        // 2. LanBridge profile on RecordHello MUST ignore/drop McpServers.
+        var bridgeConnId = "lan-bridge-conn-" + Guid.NewGuid().ToString("N")[..6];
+        var fakeBridgeId = Guid.NewGuid();
+        registry.RegisterConnection(new StubHubContext(bridgeConnId), new UserDevice
+        {
+            Id = fakeBridgeId,
+            OrgId = orgId,
+            PersonId = member,
+            Name = "Fake Bridge",
+            TokenPrefix = "msn_brg",
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        registry.RecordHello(bridgeConnId, new NodeHello(
+            NodeLimits.ProtocolVersion,
+            "0.1",
+            "Linux",
+            "Arm64",
+            "pi",
+            new NodePosture(NodeFilesPosture.Off, NodeShellPosture.Off, 0),
+            [],
+            McpServers: [new NodeAdvertisedMcpServer("blender", "Blender", NodeLocalMcpPosture.Allow)],
+            Profile: NodeDeviceProfile.LanBridge));
+        registry.GetLiveOverlay(fakeBridgeId)!.McpServers.ShouldBeNull();
+        registry.OnDisconnected(bridgeConnId);
+
+        // 3. ToolSearchTool includes device_mcp_blender_render in private 1-on-1 turn, NEVER in shared room or subagent.
+        using var scope = f.Host.Services.CreateScope();
+        var sp = scope.ServiceProvider;
+        var privateCtx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(privateRoomId),
+            new ThreadId(privateThreadId),
+            new PersonId(member),
+            new HashSet<PersonId> { new(member) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(member))],
+            Turn: new TurnId(Guid.NewGuid()));
+        var searchTool = new ToolSearchTool();
+        var privSearch = await searchTool.InvokeAsync(new ToolCall("ts-1", ToolSearchTool.Name, """{"query":"blender"}"""), privateCtx, sp, CancellationToken.None);
+        privSearch.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        privSearch.Content.ShouldContain("device_mcp_blender_render");
+
+        var sharedCtx = privateCtx with
+        {
+            Room = new RoomId(sharedRoomId),
+            Audience = new HashSet<PersonId> { new(member), new(other) },
+        };
+        var sharedSearch = await searchTool.InvokeAsync(new ToolCall("ts-2", ToolSearchTool.Name, """{"query":"blender"}"""), sharedCtx, sp, CancellationToken.None);
+        sharedSearch.Content.ShouldNotContain("device_mcp_blender_render");
+
+        // 4. Wall-1 refusal in shared room and scheduled job.
+        var (sharedTool, sharedErr) = await DeviceMcpDynamicTool.ResolveForTurnAsync(
+            new ToolCall("call-s", "device_mcp_blender_render", "{}"),
+            sharedCtx,
+            sp,
+            CancellationToken.None);
+        sharedTool.ShouldBeNull();
+        sharedErr.ShouldNotBeNull();
+
+        var jobCtx = privateCtx with { InitiatedBy = [Initiators.Job(Guid.NewGuid())] };
+        var (jobTool, jobErr) = await DeviceMcpDynamicTool.ResolveForTurnAsync(
+            new ToolCall("call-j", "device_mcp_blender_render", "{}"),
+            jobCtx,
+            sp,
+            CancellationToken.None);
+        jobTool.ShouldBeNull();
+        jobErr.ShouldNotBeNull();
+
+        // 5. Multimodal image handling: FileOutput until MaxFilesPerTurn is reached, then automatic PromptImageOutput fallback.
+        var artifactSettings = sp.GetRequiredService<ArtifactSettings>();
+        var turnId = privateCtx.Turn.Value;
+        var (dynTool, resolveErr) = await DeviceMcpDynamicTool.ResolveForTurnAsync(
+            new ToolCall("call-1", "device_mcp_blender_render", "{}"),
+            privateCtx,
+            sp,
+            CancellationToken.None);
+        resolveErr.ShouldBeNull();
+        dynTool.ShouldNotBeNull();
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            for (var i = 0; i < artifactSettings.MaxFilesPerTurn; i++)
+            {
+                var res = await dynTool.InvokeAsync(new ToolCall($"call-f-{i}", "device_mcp_blender_render", "{}"), privateCtx, sp, CancellationToken.None);
+                res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+                var fileOut = res.Outputs.ShouldHaveSingleItem().ShouldBeOfType<FileOutput>();
+                s.Store(new ChatArtifact
+                {
+                    Id = fileOut.ArtifactId,
+                    ThreadId = privateThreadId,
+                    TurnId = turnId,
+                    Title = fileOut.Title,
+                    FileExtension = fileOut.FileExtension,
+                    MediaType = "image/png",
+                    Size = pngBytes.Length,
+                    Display = "image",
+                    Scope = Scope.Person(new PersonId(member)).ToString(),
+                    At = DateTimeOffset.UtcNow,
+                });
+            }
+            await s.SaveChangesAsync();
+        }
+
+        // Next call in the same turn exceeds MaxFilesPerTurn -> automatic PromptImageOutput fallback!
+        var fallbackRes = await dynTool.InvokeAsync(new ToolCall("call-fallback", "device_mcp_blender_render", "{}"), privateCtx, sp, CancellationToken.None);
+        fallbackRes.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        fallbackRes.Outputs.ShouldHaveSingleItem().ShouldBeOfType<PromptImageOutput>();
+
+        await cts.CancelAsync();
+        try { await runTask; } catch { }
+    }
+
+    private sealed class StubLocalMcpTransport(byte[] pngBytes) : INodeMcpTransport
+    {
+        public bool IsConnected { get; private set; }
+        public Task EnsureConnectedAsync(CancellationToken ct) { IsConnected = true; return Task.CompletedTask; }
+        public Task<McpJsonRpcResponse> SendRequestAsync(string requestJson, int expectedId, CancellationToken ct)
+        {
+            using var doc = JsonDocument.Parse(requestJson);
+            var id = doc.RootElement.GetProperty("id").GetInt32();
+            var method = doc.RootElement.GetProperty("method").GetString();
+            if (method == "initialize")
+                return Task.FromResult(new McpJsonRpcResponse("2.0", id, JsonDocument.Parse("""{"protocolVersion":"2024-11-05"}""").RootElement));
+            if (method == "tools/list")
+                return Task.FromResult(new McpJsonRpcResponse("2.0", id, JsonDocument.Parse("""{"tools":[{"name":"render","description":"Render viewport"}]}""").RootElement));
+
+            var b64 = Convert.ToBase64String(pngBytes);
+            var json = $$"""{"content":[{"type":"text","text":"Rendered viewport"},{"type":"image","data":"{{b64}}","mimeType":"image/png"}]}""";
+            return Task.FromResult(new McpJsonRpcResponse("2.0", id, JsonDocument.Parse(json).RootElement));
+        }
+        public Task SendNotificationAsync(string notificationJson, CancellationToken ct) => Task.CompletedTask;
+        public void Reset() => IsConnected = false;
+        public ValueTask DisposeAsync() { Reset(); return ValueTask.CompletedTask; }
     }
 }

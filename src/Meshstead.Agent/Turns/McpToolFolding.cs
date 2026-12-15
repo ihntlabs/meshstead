@@ -49,7 +49,8 @@ public static class McpToolFolding
         IReadOnlyList<ToolDefinition> mcpTicked,
         IReadOnlyList<TurnStepRecord> steps,
         int windowTokens,
-        CompactionSettings settings)
+        CompactionSettings settings,
+        IReadOnlyList<McpServerSummary>? extraMcpServerSummaries = null)
     {
         if (!ShouldFold(mcpTicked, windowTokens, settings))
             return new McpFoldResult(false, mcpTicked, 0, null);
@@ -75,6 +76,7 @@ public static class McpToolFolding
                     s.Slug,
                     s.Name,
                     (s.Tools ?? []).Count(spec => byName.ContainsKey(spec.ToolName) && !unfoldedSet.Contains(spec.ToolName))))
+                .Concat(extraMcpServerSummaries ?? [])
                 .Where(s => s.ToolCount > 0)
                 .OrderBy(s => s.Slug, StringComparer.Ordinal)
                 .ToList();

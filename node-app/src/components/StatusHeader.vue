@@ -12,6 +12,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   revokeCua: []
+  revokeMcpLease: [slug: string]
 }>()
 
 const now = useTimestamp()
@@ -52,6 +53,21 @@ const cuaRemainingLabel = computed(() => {
   const mins = Math.floor(totalSec / 60)
   const secs = totalSec % 60
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
+})
+
+const activeMcpLeases = computed(() => {
+  const expiries = props.status?.mcpLeaseExpiries
+  if (!expiries) return []
+  const items: Array<{ slug: string; remaining: string }> = []
+  for (const [slug, expiresAt] of Object.entries(expiries)) {
+    const ms = Date.parse(expiresAt) - now.value
+    if (!Number.isFinite(ms) || ms <= 0) continue
+    const totalSec = Math.ceil(ms / 1000)
+    const mins = Math.floor(totalSec / 60)
+    const secs = totalSec % 60
+    items.push({ slug, remaining: mins > 0 ? `${mins}m ${secs}s` : `${secs}s` })
+  }
+  return items
 })
 </script>
 
@@ -105,6 +121,30 @@ const cuaRemainingLabel = computed(() => {
       >
         <ShieldOff class="size-3.5" aria-hidden="true" />
         Revoke CUA
+      </button>
+    </div>
+
+    <div
+      v-for="lease in activeMcpLeases"
+      :key="lease.slug"
+      :data-mcp-lease-banner="lease.slug"
+      class="flex items-center justify-between gap-2 rounded-xl border border-status-warning/40 bg-accent/70 px-3 py-2 text-xs text-accent-foreground"
+    >
+      <div class="flex min-w-0 items-center gap-2">
+        <MonitorUp class="size-4 shrink-0 text-status-warning" aria-hidden="true" />
+        <span class="truncate font-medium">
+          {{ lease.slug }} MCP lease active ({{ lease.remaining }} left)
+        </span>
+      </div>
+      <button
+        type="button"
+        :data-revoke-mcp-button="lease.slug"
+        :disabled="busyAction === `revoke_mcp:${lease.slug}`"
+        class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-destructive/40 bg-card px-2.5 py-1 text-xs font-semibold text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+        @click="emit('revokeMcpLease', lease.slug)"
+      >
+        <ShieldOff class="size-3.5" aria-hidden="true" />
+        Revoke
       </button>
     </div>
   </header>

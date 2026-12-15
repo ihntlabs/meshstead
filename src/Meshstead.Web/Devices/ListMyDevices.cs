@@ -5,6 +5,13 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Devices;
 
+public sealed record UserDeviceMcpServerView(
+    string Slug,
+    string Name,
+    string Posture,
+    int ToolCount,
+    bool Healthy);
+
 public sealed record UserDeviceView(
     Guid Id,
     string Name,
@@ -23,7 +30,8 @@ public sealed record UserDeviceView(
     DateTimeOffset? ConnectedAt,
     bool Paused = false,
     string ScreenPosture = "Off",
-    string CuaPosture = "Off");
+    string CuaPosture = "Off",
+    IReadOnlyList<UserDeviceMcpServerView>? McpServers = null);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -68,7 +76,15 @@ public static class ListMyDevicesEndpoint
                 live?.ConnectedAt,
                 registry.IsPaused(d.Id),
                 (live?.ScreenPosture ?? NodeBridgeScreenPosture.Off).ToString(),
-                (live?.CuaPosture ?? NodeBridgeCuaPosture.Off).ToString());
+                (live?.CuaPosture ?? NodeBridgeCuaPosture.Off).ToString(),
+                live?.McpServers?
+                    .Select(m => new UserDeviceMcpServerView(
+                        m.Slug,
+                        m.Name,
+                        m.Posture,
+                        m.Tools?.Count ?? 0,
+                        m.Healthy))
+                    .ToList());
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

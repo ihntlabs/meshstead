@@ -277,6 +277,7 @@ public static class DecideNextHandler
         }
         // Layer 1 Wall-1 gate for meshstead-node device_* tools: dormant/hidden unless this is the speaker's
         // direct private 1-on-1 turn AND they have an online (or <60s grace), non-paused paired device whose posture is not Off.
+        var deviceMcpServerSummaries = new List<McpServerSummary>();
         if (baseTools.Any(t => t.Group == ToolGroups.Device || NodeAccess.IsDeviceToolName(t.Name)))
         {
             var nodeEligible = nodeBridge is not null
@@ -290,7 +291,9 @@ public static class DecideNextHandler
             var hasActiveShellDevice = availableDevices.Any(d => d.ShellPosture != NodeBridgeShellPosture.Off);
             var hasActiveScreenDevice = availableDevices.Any(d => d.ScreenPosture != NodeBridgeScreenPosture.Off);
             var hasActiveCuaDevice = availableDevices.Any(d => d.CuaPosture != NodeBridgeCuaPosture.Off);
-            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice || hasActiveScreenDevice || hasActiveCuaDevice;
+            var hasActiveMcpDevice = availableDevices.Any(d =>
+                d.McpServers?.Any(s => !string.Equals(s.Posture, "Off", StringComparison.OrdinalIgnoreCase) && s.Tools is { Count: > 0 }) == true);
+            var hasActiveAnyDevice = hasActiveFilesDevice || hasActiveShellDevice || hasActiveScreenDevice || hasActiveCuaDevice || hasActiveMcpDevice;
             baseTools = baseTools
                 .Where(t => t.Group != ToolGroups.Device && !NodeAccess.IsDeviceToolName(t.Name)
                     ? true
@@ -300,6 +303,47 @@ public static class DecideNextHandler
                     : t.Name == "device_cua" ? hasActiveCuaDevice
                     : hasActiveFilesDevice)
                 .ToList();
+
+            if (hasActiveMcpDevice)
+            {
+                var slugDeviceCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in availableDevices)
+                {
+                    if (d.McpServers is null) continue;
+                    foreach (var s in d.McpServers)
+                    {
+                        if (string.Equals(s.Posture, "Off", StringComparison.OrdinalIgnoreCase) || s.Tools is not { Count: > 0 })
+                            continue;
+                        slugDeviceCounts[s.Slug] = slugDeviceCounts.GetValueOrDefault(s.Slug) + 1;
+                    }
+                }
+
+                var seenDeviceMcp = new HashSet<string>(StringComparer.Ordinal);
+                var summaryCounts = new Dictionary<string, (string Name, int Count)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in availableDevices)
+                {
+                    if (d.McpServers is null) continue;
+                    foreach (var s in d.McpServers)
+                    {
+                        if (string.Equals(s.Posture, "Off", StringComparison.OrdinalIgnoreCase) || s.Tools is not { Count: > 0 })
+                            continue;
+                        var multiDevice = slugDeviceCounts.GetValueOrDefault(s.Slug) > 1;
+                        foreach (var spec in s.Tools)
+                        {
+                            var def = DeviceMcpNaming.BuildToolDefinition(s, spec, includeDeviceSelector: multiDevice);
+                            if (seenDeviceMcp.Add(def.Name))
+                            {
+                                mcpTicked.Add(def);
+                                var current = summaryCounts.GetValueOrDefault(s.Slug, (Name: s.Name, Count: 0));
+                                summaryCounts[s.Slug] = (current.Name, current.Count + 1);
+                            }
+                        }
+                    }
+                }
+
+                foreach (var (slug, info) in summaryCounts)
+                    deviceMcpServerSummaries.Add(new McpServerSummary(slug, info.Name, info.Count));
+            }
         }
         var agentTools = baseTools.Concat(mcpTicked).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
@@ -442,7 +486,8 @@ public static class DecideNextHandler
                     toolSearchTool: toolSearchDef,
                     pinBoards: Initiators.BoardCardOf(ctx.InitiatedBy) is not null,
                     pinKnowledge: agent.KnowledgeCollectionIds.Count > 0,
-                    pinJobCheck: gated);
+                    pinJobCheck: gated,
+                    extraMcpServerSummaries: deviceMcpServerSummaries);
                 if (fold.Folded)
                 {
                     offered = fold.OfferedTools;

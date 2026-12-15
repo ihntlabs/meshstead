@@ -31,6 +31,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     private readonly Lock _sessionLock = new();
     private readonly NodePolicyHolder _policyHolder;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
+    private readonly NodeMcpLeaseManager _mcpLeaseManager;
+    private readonly NodeMcpManager _mcpManager;
     private readonly LocalApprovalQueue _approvals;
     private readonly CuaDriverMcpClient _cuaDriver;
     private readonly bool _ownsCuaDriver;
@@ -66,6 +68,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
 
         _policyHolder = new NodePolicyHolder(initialPolicy);
         _cuaLeaseManager = new NodeCuaLeaseManager(_clock);
+        _mcpLeaseManager = new NodeMcpLeaseManager(_clock);
+        _mcpManager = new NodeMcpManager(_policyHolder, clock: _clock, log: EmitLog);
         _approvals = new LocalApprovalQueue(
             _clock,
             nativePromptHandler: null,
@@ -89,6 +93,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
 
     public LocalApprovalQueue Approvals => _approvals;
     public NodeCuaLeaseManager CuaLeaseManager => _cuaLeaseManager;
+    public NodeMcpLeaseManager McpLeaseManager => _mcpLeaseManager;
+    public NodeMcpManager McpManager => _mcpManager;
     public NodePolicyHolder PolicyHolder => _policyHolder;
 
     public async Task<int> RunAsync(CancellationToken ct = default)
@@ -96,6 +102,19 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         _credentials = _storage.LoadCredentials(out var credErr);
         if (credErr is not null)
             EmitLog($"Credentials error: {credErr}");
+
+        try
+        {
+            await _mcpManager.DiscoverAllAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            EmitLog($"Local MCP startup discovery error: {ex.Message}");
+        }
 
         if (_credentials is not null)
             StartSession(_credentials);
@@ -148,6 +167,7 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         {
             await StopSessionAsync().ConfigureAwait(false);
             _cuaLeaseManager.Revoke("UI bridge stopped");
+            _mcpLeaseManager.RevokeAll("UI bridge stopped");
         }
 
         return 0;
@@ -217,6 +237,35 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 }
                 break;
 
+            case "mcp_presets":
+                EmitEvent(new UiBridgeEvent(
+                    "mcp_presets",
+                    RequestId: cmd.RequestId,
+                    Ok: true,
+                    McpPresets: LocalMcpPresets.All));
+                EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true));
+                break;
+
+            case "add_mcp_server":
+                await HandleAddMcpServerAsync(cmd, ct).ConfigureAwait(false);
+                break;
+
+            case "remove_mcp_server":
+                await HandleRemoveMcpServerAsync(cmd, ct).ConfigureAwait(false);
+                break;
+
+            case "mcp_doctor":
+                await HandleMcpDoctorAsync(cmd, ct).ConfigureAwait(false);
+                break;
+
+            case "revoke_mcp_lease":
+                HandleRevokeMcpLease(cmd);
+                break;
+
+            case "refresh_mcp_tools":
+                await HandleRefreshMcpToolsAsync(cmd, ct).ConfigureAwait(false);
+                break;
+
             case "reconnect":
                 if (_credentials is null)
                 {
@@ -271,6 +320,7 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     {
         await StopSessionAsync().ConfigureAwait(false);
         _cuaLeaseManager.Revoke("Device unpaired");
+        _mcpLeaseManager.RevokeAll("Device unpaired");
         _credentials = null;
 
         if (!_storage.DeleteCredentials(out var err))
@@ -307,6 +357,7 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
 
         var updatedConfig = new NodePolicyConfig
         {
+            Profile = _policyConfig.Profile,
             Files = cmd.Policy.Files,
             Shell = cmd.Policy.Shell,
             Screen = cmd.Policy.Screen,
@@ -327,8 +378,18 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 cmd.Policy.ApprovalTimeoutSeconds <= 0 ? NodeLimits.DefaultApprovalTimeoutSeconds : cmd.Policy.ApprovalTimeoutSeconds,
                 15,
                 300),
+            LocalMcpServers = cmd.Policy.LocalMcpServers is { Count: > 0 }
+                ? cmd.Policy.LocalMcpServers
+                : _policyConfig.LocalMcpServers,
+            LanBridge = _policyConfig.LanBridge,
         };
 
+        await ApplyAndPublishPolicyAsync(updatedConfig, ct).ConfigureAwait(false);
+        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true, Message: "Policy updated."));
+    }
+
+    private async Task ApplyAndPublishPolicyAsync(NodePolicyConfig updatedConfig, CancellationToken ct)
+    {
         _storage.SavePolicyConfig(updatedConfig);
         _policyConfig = updatedConfig;
         var nextPolicy = _storage.LoadImmutablePolicy(out var warn);
@@ -338,6 +399,14 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         _policyHolder.Update(nextPolicy);
         if (nextPolicy.CuaPosture == NodeCuaPosture.Off)
             _cuaLeaseManager.Revoke("CUA policy set to Off");
+
+        foreach (var srv in nextPolicy.LocalMcpServers)
+        {
+            if (srv.Posture == NodeLocalMcpPosture.Off)
+                _mcpLeaseManager.Revoke(srv.Slug, "Local MCP posture set to Off");
+        }
+
+        await _mcpManager.RefreshAsync(slug: null, ct).ConfigureAwait(false);
 
         SignalRNodeClient? client;
         lock (_sessionLock)
@@ -351,8 +420,185 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
 
         EmitPolicy();
         EmitStatus();
-        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true, Message: "Policy updated."));
     }
+
+    private async Task HandleAddMcpServerAsync(UiBridgeCommand cmd, CancellationToken ct)
+    {
+        LocalMcpServerConfig? candidate = null;
+        if (!string.IsNullOrWhiteSpace(cmd.PresetId))
+        {
+            var preset = LocalMcpPresets.Find(cmd.PresetId);
+            if (preset is null)
+            {
+                EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: $"Unknown MCP preset '{cmd.PresetId}'."));
+                return;
+            }
+            candidate = preset.ToConfig(cmd.Slug);
+            if (cmd.McpServer is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(cmd.McpServer.Name)) candidate.Name = cmd.McpServer.Name.Trim();
+                if (!string.IsNullOrWhiteSpace(cmd.McpServer.Command)) candidate.Command = cmd.McpServer.Command.Trim();
+                if (cmd.McpServer.Args is { Count: > 0 }) candidate.Args = [.. cmd.McpServer.Args];
+                if (!string.IsNullOrWhiteSpace(cmd.McpServer.Url)) candidate.Url = cmd.McpServer.Url.Trim();
+                if (cmd.McpServer.Env is { Count: > 0 }) candidate.Env = new Dictionary<string, string>(cmd.McpServer.Env, StringComparer.Ordinal);
+                candidate.Posture = cmd.McpServer.Posture;
+                candidate.LeaseMinutes = cmd.McpServer.LeaseMinutes;
+                candidate.VisionOnly = cmd.McpServer.VisionOnly;
+            }
+        }
+        else if (cmd.McpServer is not null)
+        {
+            candidate = cmd.McpServer;
+        }
+
+        if (candidate is null || string.IsNullOrWhiteSpace(candidate.Slug))
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: "A presetId or mcpServer with a slug is required."));
+            return;
+        }
+
+        var slug = candidate.Slug.Trim().ToLowerInvariant();
+        if (candidate.Transport == NodeLocalMcpTransport.Http
+            && !NodePolicy.TryValidateLocalMcpHttpUrl(candidate.Url, allowLan: false, out _, out var urlErr))
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: urlErr));
+            return;
+        }
+
+        if (candidate.Transport == NodeLocalMcpTransport.Stdio && string.IsNullOrWhiteSpace(candidate.Command))
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: $"MCP server '{slug}' requires a command."));
+            return;
+        }
+
+        var nextList = _policyConfig.LocalMcpServers
+            .Where(s => !string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (nextList.Count >= NodeLimits.MaxMcpServersPerNode)
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: $"Maximum of {NodeLimits.MaxMcpServersPerNode} local MCP servers reached."));
+            return;
+        }
+
+        candidate.Slug = slug;
+        if (string.IsNullOrWhiteSpace(candidate.Name))
+            candidate.Name = slug;
+        nextList.Add(candidate);
+
+        var updated = ClonePolicyConfig(_policyConfig, nextList);
+        await ApplyAndPublishPolicyAsync(updated, ct).ConfigureAwait(false);
+        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true, Slug: slug, Message: $"Added local app '{candidate.Name}'."));
+    }
+
+    private async Task HandleRemoveMcpServerAsync(UiBridgeCommand cmd, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(cmd.Slug))
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: "slug is required."));
+            return;
+        }
+
+        var slug = cmd.Slug.Trim();
+        var nextList = _policyConfig.LocalMcpServers
+            .Where(s => !string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (nextList.Count == _policyConfig.LocalMcpServers.Count)
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: $"Local MCP server '{slug}' not found."));
+            return;
+        }
+
+        _mcpLeaseManager.Revoke(slug, "Removed from local MCP servers");
+        var updated = ClonePolicyConfig(_policyConfig, nextList);
+        await ApplyAndPublishPolicyAsync(updated, ct).ConfigureAwait(false);
+        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true, Slug: slug, Message: $"Removed local app '{slug}'."));
+    }
+
+    private async Task HandleMcpDoctorAsync(UiBridgeCommand cmd, CancellationToken ct)
+    {
+        var targets = string.IsNullOrWhiteSpace(cmd.Slug)
+            ? _policyHolder.Current.LocalMcpServers.ToList()
+            : _policyHolder.Current.LocalMcpServers
+                .Where(s => string.Equals(s.Slug, cmd.Slug.Trim(), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+        if (targets.Count == 0)
+        {
+            EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: false, Message: "No matching local MCP server configured."));
+            return;
+        }
+
+        var allOk = true;
+        var messages = new List<string>();
+        foreach (var srv in targets)
+        {
+            var report = await NodeMcpDoctor.RunAsync(srv, _mcpManager, ct).ConfigureAwait(false);
+            if (!report.Healthy)
+                allOk = false;
+            messages.Add(report.Message);
+            EmitEvent(new UiBridgeEvent(
+                "mcp_doctor",
+                RequestId: cmd.RequestId,
+                Ok: report.Healthy,
+                Slug: report.Slug,
+                Message: report.Message,
+                DoctorChecks: report.Checks,
+                DoctorTools: report.DiscoveredTools));
+        }
+
+        EmitStatus();
+        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: allOk, Message: string.Join(" | ", messages)));
+    }
+
+    private void HandleRevokeMcpLease(UiBridgeCommand cmd)
+    {
+        var count = string.IsNullOrWhiteSpace(cmd.Slug)
+            ? _mcpLeaseManager.RevokeAll("Revoked from Meshstead Node UI")
+            : (_mcpLeaseManager.Revoke(cmd.Slug.Trim(), "Revoked from Meshstead Node UI") ? 1 : 0);
+        EmitStatus();
+        EmitEvent(new UiBridgeEvent(
+            "command_result",
+            RequestId: cmd.RequestId,
+            Ok: true,
+            Slug: cmd.Slug,
+            Message: count > 0 ? "Local MCP lease revoked." : "No active local MCP lease."));
+    }
+
+    private async Task HandleRefreshMcpToolsAsync(UiBridgeCommand cmd, CancellationToken ct)
+    {
+        await _mcpManager.RefreshAsync(cmd.Slug, ct).ConfigureAwait(false);
+        SignalRNodeClient? client;
+        lock (_sessionLock)
+            client = _activeClient;
+        if (client is not null)
+        {
+            try { await client.SendHelloUpdateAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) { EmitLog($"Could not push live MCP tool refresh: {ex.Message}"); }
+        }
+        EmitStatus();
+        EmitEvent(new UiBridgeEvent("command_result", RequestId: cmd.RequestId, Ok: true, Slug: cmd.Slug, Message: "Local MCP tools refreshed."));
+    }
+
+    private static NodePolicyConfig ClonePolicyConfig(NodePolicyConfig src, List<LocalMcpServerConfig> mcpServers) => new()
+    {
+        Profile = src.Profile,
+        Files = src.Files,
+        Shell = src.Shell,
+        Screen = src.Screen,
+        Cua = src.Cua,
+        CuaLeaseMinutes = src.CuaLeaseMinutes,
+        CuaAllowedApps = [.. src.CuaAllowedApps],
+        CuaDeniedApps = [.. src.CuaDeniedApps],
+        CuaDriverPath = src.CuaDriverPath,
+        AllowInRoots = [.. src.AllowInRoots],
+        ExtraDenyPaths = [.. src.ExtraDenyPaths],
+        ExtraAskPaths = [.. src.ExtraAskPaths],
+        AllowedEnv = [.. src.AllowedEnv],
+        NativePrompts = src.NativePrompts,
+        ApprovalTimeoutSeconds = src.ApprovalTimeoutSeconds,
+        LocalMcpServers = mcpServers,
+        LanBridge = src.LanBridge,
+    };
 
     private void HandleDecide(UiBridgeCommand cmd)
     {
@@ -384,7 +630,9 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 EmitStatus();
             },
             cuaLeaseManager: _cuaLeaseManager,
-            cuaDriver: _cuaDriver);
+            cuaDriver: _cuaDriver,
+            mcpLeaseManager: _mcpLeaseManager,
+            mcpManager: _mcpManager);
 
         Task loopTask;
         if (_connectLoopOverride is not null)
@@ -411,7 +659,9 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 log: EmitLog,
                 clock: _clock,
                 cuaLeaseManager: _cuaLeaseManager,
-                onStateChanged: EmitStatus);
+                onStateChanged: EmitStatus,
+                mcpLeaseManager: _mcpLeaseManager,
+                mcpManager: _mcpManager);
             lock (_sessionLock)
                 _activeClient = client;
             loopTask = Task.Run(() => client.RunForeverAsync(cts.Token));
@@ -468,7 +718,9 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 PendingApprovals: _approvals.PendingCount,
                 ConnectedSince: null,
                 LastError: null,
-                CuaLeaseExpiresAt: null);
+                CuaLeaseExpiresAt: null,
+                McpLeaseExpiries: _mcpLeaseManager.GetActiveExpiries(),
+                Profile: _policyHolder.Current.Profile);
         }
         else if (client is not null)
         {
@@ -486,7 +738,9 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 PendingApprovals: _approvals.PendingCount,
                 ConnectedSince: null,
                 LastError: null,
-                CuaLeaseExpiresAt: _cuaLeaseManager.TryGetActive(out var exp) ? exp : null);
+                CuaLeaseExpiresAt: _cuaLeaseManager.TryGetActive(out var exp) ? exp : null,
+                McpLeaseExpiries: _mcpLeaseManager.GetActiveExpiries(),
+                Profile: _policyHolder.Current.Profile);
         }
 
         var driverPath = CuaDriverMcpClient.DiscoverDriverPath(_policyHolder.Current.CuaDriverPath);
@@ -496,7 +750,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
             Version: SignalRNodeClient.ClientVersion,
             TokenStorage: _credentials?.TokenStorage ?? _storage.LastTokenStorage,
             CuaDriverInstalled: driverPath is not null,
-            CuaDriverPath: driverPath));
+            CuaDriverPath: driverPath,
+            McpServers: _mcpManager.GetAdvertisedServers()));
     }
 
     private void EmitPolicy() =>
@@ -518,6 +773,7 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopSessionAsync().ConfigureAwait(false);
+        await _mcpManager.DisposeAsync().ConfigureAwait(false);
         if (_ownsCuaDriver)
             await _cuaDriver.DisposeAsync().ConfigureAwait(false);
     }

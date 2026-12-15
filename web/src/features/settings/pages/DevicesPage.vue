@@ -547,6 +547,24 @@ meshstead-node policy set-cua lease</code></pre>
                 <span class="font-mono">{{ device.tokenPrefix }}…</span>
                 <span>Last seen {{ formatDateTime(device.lastSeenAt) }}</span>
               </div>
+
+              <div v-if="device.mcpServers?.length" data-device-mcp-servers class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <Badge
+                  v-for="app in device.mcpServers"
+                  :key="app.slug"
+                  variant="outline"
+                  :data-device-mcp-app="app.slug"
+                  :class="
+                    !app.healthy
+                      ? 'border-destructive/40 text-destructive'
+                      : app.posture === 'Off'
+                        ? 'text-muted-foreground'
+                        : 'border-status-success/40 text-status-success'
+                  "
+                >
+                  {{ app.name }} · {{ app.posture }} ({{ app.toolCount }})
+                </Badge>
+              </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:shrink-0">

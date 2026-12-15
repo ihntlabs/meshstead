@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -405,10 +407,55 @@ public static class NodeToolNames
     public const string BridgeHaCallService = "bridge_ha_call_service";
 
     public static string FormatLocalMcpToolName(string slug, string remoteToolName) =>
-        $"{LocalMcpPrefix}{slug}_{remoteToolName}";
+        BuildPrefixedMcpToolName(LocalMcpPrefix, slug, remoteToolName);
 
     public static string FormatBridgeMcpToolName(string slug, string remoteToolName) =>
-        $"{BridgeMcpPrefix}{slug}_{remoteToolName}";
+        BuildPrefixedMcpToolName(BridgeMcpPrefix, slug, remoteToolName);
+
+    private static string BuildPrefixedMcpToolName(string prefix, string slug, string remoteToolName)
+    {
+        var slugPart = NormalizeMcpSegment(slug, "app");
+        var toolPart = NormalizeMcpSegment(remoteToolName, "tool");
+        var full = $"{prefix}{slugPart}_{toolPart}";
+        if (full.Length <= 64)
+            return full;
+
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{slug}:{remoteToolName}"));
+        var shortHash = Convert.ToHexStringLower(hashBytes.AsSpan(0, 3));
+        var maxStem = 64 - 7;
+        var stem = full[..Math.Min(full.Length, maxStem)].TrimEnd('_');
+        return $"{stem}_{shortHash}";
+    }
+
+    private static string NormalizeMcpSegment(string? raw, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+
+        var sb = new StringBuilder(raw.Length);
+        var lastUnderscore = false;
+        foreach (var ch in raw.Trim())
+        {
+            var mapped = ch is >= 'a' and <= 'z' ? ch
+                : ch is >= 'A' and <= 'Z' ? (char)(ch + 32)
+                : ch is >= '0' and <= '9' ? ch
+                : '_';
+            if (mapped == '_')
+            {
+                if (sb.Length == 0 || lastUnderscore) continue;
+                lastUnderscore = true;
+                sb.Append('_');
+            }
+            else
+            {
+                lastUnderscore = false;
+                sb.Append(mapped);
+            }
+        }
+
+        var result = sb.ToString().TrimEnd('_');
+        return result.Length > 0 ? result : fallback;
+    }
 
     public static bool IsLocalMcpTool(string? toolName) =>
         !string.IsNullOrEmpty(toolName) && toolName.StartsWith(LocalMcpPrefix, StringComparison.Ordinal);

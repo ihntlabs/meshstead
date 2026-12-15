@@ -1,9 +1,11 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Devices;
 using Meshstead.Jobs;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
+using Meshstead.Rooms;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools.Mcp;
@@ -71,14 +73,20 @@ public sealed class ToolSearchTool : ITool
         var db = services.GetRequiredService<IDocumentStore>();
         AgentDefinition? agent;
         Organization? orgDoc;
+        Room? roomDoc;
+        Person? speakerDoc;
         await using (var q = db.QuerySession())
         {
             var batch = q.CreateBatchQuery();
             var agentTask = batch.Load<AgentDefinition>(ctx.Agent.Value);
             var orgTask = batch.Load<Organization>(ctx.Org.Value);
+            var roomTask = batch.Load<Room>(ctx.Room.Value);
+            var speakerTask = batch.Load<Person>(ctx.Speaker.Value);
             await batch.Execute(ct);
             agent = await agentTask;
             orgDoc = await orgTask;
+            roomDoc = await roomTask;
+            speakerDoc = await speakerTask;
         }
 
         if (agent is null || agent.OrgId != ctx.Org.Value)
@@ -106,6 +114,56 @@ public sealed class ToolSearchTool : ITool
             {
                 if (wanted.Contains(spec.ToolName))
                     candidates.Add(UnifiedToolSearchCandidate.FromMcp(server, spec));
+            }
+        }
+
+        // 3. Live local app MCP tools (device_mcp_*) ONLY when Wall-1 private 1-on-1 eligibility passes.
+        var callScope = services.GetService<ToolCallScope>();
+        var nodeBridge = services.GetService<INodeBridge>();
+        if (nodeBridge is not null
+            && wanted.Any(NodeAccess.IsDeviceToolName)
+            && NodeAccess.IsEligibleTurn(ctx, roomDoc, speakerDoc, orgDoc, callScope?.ParentSubagentRunId, callScope?.DelegationDepth ?? 0))
+        {
+            var availableDevices = nodeBridge.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value)
+                .Where(d => !d.Paused)
+                .ToList();
+            var slugCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in availableDevices)
+            {
+                if (d.McpServers is null) continue;
+                foreach (var s in d.McpServers)
+                {
+                    if (string.Equals(s.Posture, "Off", StringComparison.OrdinalIgnoreCase) || s.Tools is not { Count: > 0 })
+                        continue;
+                    slugCounts[s.Slug] = slugCounts.GetValueOrDefault(s.Slug) + 1;
+                }
+            }
+
+            var seenDeviceMcp = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var d in availableDevices)
+            {
+                if (d.McpServers is null) continue;
+                foreach (var s in d.McpServers)
+                {
+                    if (string.Equals(s.Posture, "Off", StringComparison.OrdinalIgnoreCase) || s.Tools is not { Count: > 0 })
+                        continue;
+                    var multiDevice = slugCounts.GetValueOrDefault(s.Slug) > 1;
+                    foreach (var spec in s.Tools)
+                    {
+                        var def = DeviceMcpNaming.BuildToolDefinition(s, spec, includeDeviceSelector: multiDevice);
+                        if (!seenDeviceMcp.Add(def.Name)) continue;
+                        candidates.Add(new UnifiedToolSearchCandidate(
+                            def.Name,
+                            s.Slug,
+                            def.Description,
+                            def.ParametersSchema,
+                            def.Effect,
+                            IsMcp: true,
+                            ServerSlug: s.Slug,
+                            ServerName: s.Name,
+                            RemoteName: spec.RemoteName));
+                    }
+                }
             }
         }
 

@@ -43,6 +43,7 @@ public sealed class NodeConnectionRegistry
         public NodeShellPosture ShellPosture { get; set; } = NodeShellPosture.Off;
         public NodeScreenPosture ScreenPosture { get; set; } = NodeScreenPosture.Off;
         public NodeCuaPosture CuaPosture { get; set; } = NodeCuaPosture.Off;
+        public IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers { get; set; }
         public int AllowedRootCount { get; set; }
         public bool Paused { get; set; }
         public string? Os { get; set; }
@@ -164,6 +165,9 @@ public sealed class NodeConnectionRegistry
             state.ScreenPosture = hello.Posture.Screen;
             state.CuaPosture = hello.Posture.Cua;
             state.AllowedRootCount = hello.Posture.AllowedRootCount;
+            state.McpServers = hello.Profile == NodeDeviceProfile.Personal
+                ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
+                : null;
             state.Os = hello.Os;
             state.Arch = hello.Arch;
             state.ClientVersion = hello.ClientVersion;
@@ -518,16 +522,24 @@ public sealed class NodeConnectionRegistry
             if (pending.BinaryFailure is not null)
                 return;
 
-            if (!string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
+            var isMcpCall = DeviceMcpNaming.IsDeviceMcpToolName(pending.Tool);
+            if (!isMcpCall
+                && !string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
                 && !string.Equals(pending.Tool, NodeToolNames.Cua, StringComparison.Ordinal))
             {
-                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot and device_cua calls.");
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, and device_mcp_* calls.");
                 return;
             }
 
-            if (!string.Equals(chunk.MediaType, "image/png", StringComparison.OrdinalIgnoreCase))
+            var normalizedMedia = NormalizeImageMediaType(chunk.MediaType);
+            if (!isMcpCall && !string.Equals(normalizedMedia, "image/png", StringComparison.Ordinal))
             {
                 FailBinaryLocked(pending, "Only image/png binary chunks are accepted.");
+                return;
+            }
+            if (isMcpCall && normalizedMedia is not ("image/png" or "image/jpeg" or "image/webp"))
+            {
+                FailBinaryLocked(pending, "Only image/png, image/jpeg, or image/webp binary chunks are accepted.");
                 return;
             }
 
@@ -557,12 +569,17 @@ public sealed class NodeConnectionRegistry
                 }
                 pending.BinaryConnectionId = connectionId;
                 pending.ExpectedChunks = chunk.TotalChunks;
-                pending.BinaryMediaType = "image/png";
+                pending.BinaryMediaType = normalizedMedia;
                 pending.BinaryBuffer = new MemoryStream();
             }
             else if (chunk.TotalChunks != pending.ExpectedChunks)
             {
                 FailBinaryLocked(pending, "Screenshot total chunk count changed mid-transfer.");
+                return;
+            }
+            else if (!string.Equals(normalizedMedia, pending.BinaryMediaType, StringComparison.Ordinal))
+            {
+                FailBinaryLocked(pending, "Image chunk media type changed mid-transfer.");
                 return;
             }
 
@@ -595,11 +612,21 @@ public sealed class NodeConnectionRegistry
                 return;
             }
 
-            if (chunk.ChunkIndex == 0
-                && (decoded.Length < PngSignature.Length || !decoded.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature)))
+            if (chunk.ChunkIndex == 0)
             {
-                FailBinaryLocked(pending, "Screenshot payload failed PNG magic-byte validation.");
-                return;
+                if (isMcpCall)
+                {
+                    if (!ImageMagicBytes.IsValidImage(decoded, normalizedMedia))
+                    {
+                        FailBinaryLocked(pending, "MCP image payload failed strict image magic-byte validation.");
+                        return;
+                    }
+                }
+                else if (decoded.Length < PngSignature.Length || !decoded.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature))
+                {
+                    FailBinaryLocked(pending, "Screenshot payload failed PNG magic-byte validation.");
+                    return;
+                }
             }
 
             pending.BinaryBuffer.Write(decoded, 0, decoded.Length);
@@ -792,5 +819,42 @@ public sealed class NodeConnectionRegistry
         s.DisconnectedAt,
         s.Paused,
         (NodeBridgeScreenPosture)(int)s.ScreenPosture,
-        (NodeBridgeCuaPosture)(int)s.CuaPosture);
+        (NodeBridgeCuaPosture)(int)s.CuaPosture,
+        s.McpServers);
+
+    private static string? NormalizeImageMediaType(string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType)) return null;
+        var norm = mediaType.Trim().ToLowerInvariant();
+        return norm == "image/jpg" ? "image/jpeg" : norm;
+    }
+
+    private static IReadOnlyList<NodeBridgeMcpServerInfo>? MapAdvertisedMcpServers(IReadOnlyList<NodeAdvertisedMcpServer>? servers)
+    {
+        if (servers is null) return null;
+        if (servers.Count == 0) return [];
+        var list = new List<NodeBridgeMcpServerInfo>(servers.Count);
+        foreach (var s in servers)
+        {
+            if (string.IsNullOrWhiteSpace(s.Slug)) continue;
+            var tools = s.Tools?
+                .Where(t => !string.IsNullOrWhiteSpace(t.RemoteName))
+                .Select(t => new NodeBridgeMcpToolInfo(
+                    t.RemoteName.Trim(),
+                    t.Description,
+                    t.InputSchemaJson,
+                    t.ReadOnlyHint,
+                    t.DestructiveHint))
+                .ToList();
+            list.Add(new NodeBridgeMcpServerInfo(
+                s.Slug.Trim().ToLowerInvariant(),
+                string.IsNullOrWhiteSpace(s.Name) ? s.Slug.Trim() : s.Name.Trim(),
+                s.Posture.ToString(),
+                s.VisionOnly,
+                s.Healthy,
+                s.Error,
+                tools));
+        }
+        return list;
+    }
 }

@@ -35,6 +35,7 @@ public static class Program
             "status" => await StatusAsync(storage).ConfigureAwait(false),
             "policy" => Policy(storage, rest),
             "cua" => await CuaAsync(storage, rest).ConfigureAwait(false),
+            "mcp" => await McpAsync(storage, rest).ConfigureAwait(false),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
             "service" => Service(storage, rest),
             _ => Unknown(command),
@@ -66,6 +67,8 @@ public static class Program
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
               cua <doctor|revoke>
                   Verify cua-driver MCP health (`doctor`) or immediately revoke any active CUA desktop control lease (`revoke`).
+              mcp <list|presets|add|remove|set-posture|doctor|revoke>
+                  Configure, diagnose (e.g. Blender Doctor), and manage local application MCP servers.
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
               service <install|uninstall|status> [--binary <path>] [--print-only]
@@ -195,11 +198,17 @@ public static class Program
         var approvals = new LocalApprovalQueue(
             nativePromptHandler: nativePrompts is not null ? nativePrompts.PromptAsync : null);
         var cuaLeaseManager = new NodeCuaLeaseManager();
+        var mcpLeaseManager = new NodeMcpLeaseManager();
+        var policyHolder = new NodePolicyHolder(policy);
         await using var cuaDriver = new CuaDriverMcpClient(
-            policy,
+            policyHolder,
             log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+        await using var mcpManager = new NodeMcpManager(
+            policyHolder,
+            log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+        await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
         var executor = new NodeFileToolExecutor(
-            policy,
+            policyHolder,
             approvals,
             credentials.DeviceName,
             credentials.Token,
@@ -214,14 +223,18 @@ public static class Program
                 Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
             },
             cuaLeaseManager: cuaLeaseManager,
-            cuaDriver: cuaDriver);
+            cuaDriver: cuaDriver,
+            mcpLeaseManager: mcpLeaseManager,
+            mcpManager: mcpManager);
 
         var client = new SignalRNodeClient(
             credentials,
-            policy,
+            policyHolder,
             executor,
             log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"),
-            cuaLeaseManager: cuaLeaseManager);
+            cuaLeaseManager: cuaLeaseManager,
+            mcpLeaseManager: mcpLeaseManager,
+            mcpManager: mcpManager);
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -234,7 +247,8 @@ public static class Program
             storage.ControlSocketPath,
             () => client.GetStatus(approvals.PendingCount),
             approvals,
-            cuaLeaseManager);
+            cuaLeaseManager,
+            mcpLeaseManager);
         try
         {
             storage.EnsureConfigDir();
@@ -642,6 +656,213 @@ public static class Program
 
             default:
                 Console.Error.WriteLine($"Unknown cua subcommand '{sub}'. Expected doctor or revoke.");
+                return 2;
+        }
+    }
+
+    private static async Task<int> McpAsync(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node mcp <list|presets|add|remove|set-posture|doctor|revoke>");
+            return 2;
+        }
+
+        var sub = args[0].ToLowerInvariant();
+        var rest = args[1..];
+        var current = storage.LoadPolicyConfig(out var loadErr);
+        if (loadErr is not null)
+        {
+            Console.Error.WriteLine(loadErr);
+            return 1;
+        }
+
+        switch (sub)
+        {
+            case "presets":
+                foreach (var preset in LocalMcpPresets.All)
+                {
+                    var badge = preset.Featured ? " [featured]" : "";
+                    var target = preset.Transport == NodeLocalMcpTransport.Http
+                        ? "http (loopback)"
+                        : $"{preset.Command ?? "<command>"} {string.Join(' ', preset.Args)}".Trim();
+                    Console.WriteLine($"{preset.Id,-10} {preset.Name}{badge} ({preset.DefaultPosture}, {target})");
+                    Console.WriteLine($"           {preset.Description}");
+                }
+                return 0;
+
+            case "list":
+                if (current.LocalMcpServers.Count == 0)
+                {
+                    Console.WriteLine("No local app MCP servers configured. Add one with: meshstead-node mcp add blender");
+                    return 0;
+                }
+                foreach (var srv in current.LocalMcpServers)
+                {
+                    var target = srv.Transport == NodeLocalMcpTransport.Http
+                        ? srv.Url ?? "(no url)"
+                        : $"{srv.Command} {string.Join(' ', srv.Args)}".Trim();
+                    Console.WriteLine($"{srv.Slug,-14} {srv.Name,-18} posture={srv.Posture} lease={srv.LeaseMinutes}m visionOnly={srv.VisionOnly} ({target})");
+                }
+                return 0;
+
+            case "add":
+            {
+                string? presetOrSlug = null;
+                string? slugOverride = null;
+                string? nameOverride = null;
+                string? commandOverride = null;
+                string? urlOverride = null;
+                var extraArgs = new List<string>();
+                NodeLocalMcpPosture? postureOverride = null;
+
+                for (var i = 0; i < rest.Length; i++)
+                {
+                    var arg = rest[i];
+                    if (arg == "--slug" && i + 1 < rest.Length) slugOverride = rest[++i];
+                    else if (arg == "--name" && i + 1 < rest.Length) nameOverride = rest[++i];
+                    else if (arg == "--command" && i + 1 < rest.Length) commandOverride = rest[++i];
+                    else if (arg == "--url" && i + 1 < rest.Length) urlOverride = rest[++i];
+                    else if (arg == "--arg" && i + 1 < rest.Length) extraArgs.Add(rest[++i]);
+                    else if (arg == "--posture" && i + 1 < rest.Length && Enum.TryParse<NodeLocalMcpPosture>(rest[++i], true, out var parsedP)) postureOverride = parsedP;
+                    else if (!arg.StartsWith('-') && presetOrSlug is null) presetOrSlug = arg;
+                }
+
+                LocalMcpServerConfig cfg;
+                if (presetOrSlug is not null && LocalMcpPresets.Find(presetOrSlug) is { } preset)
+                {
+                    cfg = preset.ToConfig(slugOverride);
+                }
+                else
+                {
+                    var slug = (slugOverride ?? presetOrSlug)?.Trim().ToLowerInvariant();
+                    if (string.IsNullOrWhiteSpace(slug))
+                    {
+                        Console.Error.WriteLine("Usage: meshstead-node mcp add <preset-id> [--slug <slug>] | --slug <slug> --command <cmd> [--arg <arg>] | --url <loopback-url>");
+                        return 2;
+                    }
+                    cfg = new LocalMcpServerConfig
+                    {
+                        Slug = slug,
+                        Name = nameOverride ?? slug,
+                        Transport = !string.IsNullOrWhiteSpace(urlOverride) ? NodeLocalMcpTransport.Http : NodeLocalMcpTransport.Stdio,
+                    };
+                }
+
+                if (!string.IsNullOrWhiteSpace(nameOverride)) cfg.Name = nameOverride.Trim();
+                if (!string.IsNullOrWhiteSpace(commandOverride)) { cfg.Command = commandOverride.Trim(); cfg.Transport = NodeLocalMcpTransport.Stdio; }
+                if (extraArgs.Count > 0) cfg.Args = extraArgs;
+                if (!string.IsNullOrWhiteSpace(urlOverride)) { cfg.Url = urlOverride.Trim(); cfg.Transport = NodeLocalMcpTransport.Http; }
+                if (postureOverride is { } p) cfg.Posture = p;
+
+                if (cfg.Transport == NodeLocalMcpTransport.Http && !NodePolicy.TryValidateLocalMcpHttpUrl(cfg.Url, allowLan: false, out _, out var urlErr))
+                {
+                    Console.Error.WriteLine(urlErr);
+                    return 2;
+                }
+                if (cfg.Transport == NodeLocalMcpTransport.Stdio && string.IsNullOrWhiteSpace(cfg.Command))
+                {
+                    Console.Error.WriteLine($"Stdio MCP server '{cfg.Slug}' requires --command.");
+                    return 2;
+                }
+
+                current.LocalMcpServers.RemoveAll(s => string.Equals(s.Slug, cfg.Slug, StringComparison.OrdinalIgnoreCase));
+                current.LocalMcpServers.Add(cfg);
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Saved local MCP server '{cfg.Name}' ({cfg.Slug}, posture={cfg.Posture}).");
+                return 0;
+            }
+
+            case "remove":
+            {
+                if (rest.Length == 0)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node mcp remove <slug>");
+                    return 2;
+                }
+                var slug = rest[0].Trim();
+                var count = current.LocalMcpServers.RemoveAll(s => string.Equals(s.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                if (count == 0)
+                {
+                    Console.Error.WriteLine($"Local MCP server '{slug}' not found.");
+                    return 1;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Removed local MCP server '{slug}'.");
+                return 0;
+            }
+
+            case "set-posture":
+            {
+                if (rest.Length < 2 || !Enum.TryParse<NodeLocalMcpPosture>(rest[1], true, out var nextPosture))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node mcp set-posture <slug> <off|ask|lease|allow>");
+                    return 2;
+                }
+                var srv = current.LocalMcpServers.FirstOrDefault(s => string.Equals(s.Slug, rest[0].Trim(), StringComparison.OrdinalIgnoreCase));
+                if (srv is null)
+                {
+                    Console.Error.WriteLine($"Local MCP server '{rest[0]}' not found.");
+                    return 1;
+                }
+                srv.Posture = nextPosture;
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated '{srv.Slug}' posture to {nextPosture}.");
+                return 0;
+            }
+
+            case "doctor":
+            {
+                var targetSlug = rest.Length > 0 ? rest[0].Trim() : null;
+                var targets = targetSlug is null
+                    ? current.LocalMcpServers
+                    : current.LocalMcpServers.Where(s => string.Equals(s.Slug, targetSlug, StringComparison.OrdinalIgnoreCase)).ToList();
+
+                if (targets.Count == 0)
+                {
+                    if (string.Equals(targetSlug, "blender", StringComparison.OrdinalIgnoreCase))
+                    {
+                        targets = [LocalMcpPresets.Blender.ToConfig()];
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine("No matching local MCP server configured. Run `meshstead-node mcp add blender` or pass `blender`.");
+                        return 1;
+                    }
+                }
+
+                var allHealthy = true;
+                foreach (var srv in targets)
+                {
+                    Console.WriteLine($"=== Local MCP Doctor: {srv.Name} ({srv.Slug}) ===");
+                    var report = await NodeMcpDoctor.RunAsync(srv).ConfigureAwait(false);
+                    foreach (var check in report.Checks)
+                        Console.WriteLine($"  [{(check.Ok ? "OK" : "FAIL")}] {check.Name}: {check.Detail}");
+                    if (report.DiscoveredTools.Count > 0)
+                        Console.WriteLine($"  Tools ({report.DiscoveredTools.Count}): {string.Join(", ", report.DiscoveredTools)}");
+                    if (!report.Healthy)
+                        allHealthy = false;
+                }
+                return allHealthy ? 0 : 1;
+            }
+
+            case "revoke":
+            {
+                var slug = rest.Length > 0 ? rest[0].Trim() : null;
+                var reply = await LocalControlServer.SendCommandAsync(
+                    storage.ControlSocketPath,
+                    new NodeControlCommand("revoke-mcp", ApprovalId: slug)).ConfigureAwait(false);
+                if (reply is null)
+                {
+                    Console.WriteLine("Daemon is not running (no active local MCP leases).");
+                    return 0;
+                }
+                Console.WriteLine(reply.Message ?? "Local MCP lease(s) revoked.");
+                return reply.Ok ? 0 : 1;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown mcp subcommand '{sub}'.");
                 return 2;
         }
     }

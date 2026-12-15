@@ -99,6 +99,11 @@ function postureSummary(device: UserDeviceView): string {
   if (device.cuaPosture && device.cuaPosture !== 'Off') {
     parts.push(`CUA: ${device.cuaPosture}`)
   }
+  const activeApps = (device.mcpServers ?? []).filter((m) => m.posture !== 'Off')
+  if (activeApps.length > 0) {
+    const appSummary = activeApps.map((m) => `${m.name} (${m.toolCount})`).join(', ')
+    parts.push(`Apps: ${appSummary}`)
+  }
   return parts.join(' · ')
 }
 </script>
