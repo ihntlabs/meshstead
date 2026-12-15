@@ -192,4 +192,72 @@ public class ToolOutputPrunerTests
         var repruned = ToolOutputPruner.Prune(archived.Steps, keepRecentSteps: 2, minOutputChars: 1);
         repruned.PrunedCalls.ShouldBe(0);
     }
+
+    [Fact]
+    public void effective_window_caps_huge_windows_and_respects_zero_disable()
+    {
+        var settings = new CompactionSettings { MaxCompactionWindow = 256_000 };
+        CompactionPolicy.EffectiveWindow(1_048_576, settings).ShouldBe(256_000);
+        CompactionPolicy.EffectiveWindow(200_000, settings).ShouldBe(200_000);
+        CompactionPolicy.EffectiveWindow(32_000, settings).ShouldBe(32_000);
+
+        settings.MaxCompactionWindow = 0;
+        CompactionPolicy.EffectiveWindow(1_048_576, settings).ShouldBe(1_048_576);
+    }
+
+    [Fact]
+    public void prune_with_exclude_turn_id_keeps_pruned_prefix_constant_during_active_turn()
+    {
+        var priorTurn = Guid.NewGuid();
+        var activeTurn = Guid.NewGuid();
+        var big = new string('x', 800);
+
+        static TurnStepRecord StepForTurn(Guid turnId, int stepNum, string content) => new()
+        {
+            Id = $"{turnId:N}:{stepNum}",
+            ThreadId = Guid.NewGuid(),
+            TurnId = turnId,
+            Step = stepNum,
+            Agent = "morgan",
+            InReplyTo = Guid.NewGuid(),
+            Calls =
+            [
+                new StepCall
+                {
+                    CallId = $"c{stepNum}",
+                    Tool = "web_fetch",
+                    ArgumentsJson = "{}",
+                    State = StepCallState.Done,
+                    Outcome = ToolOutcome.Succeeded,
+                    Content = content,
+                    Scope = "org",
+                },
+            ],
+        };
+
+        var p1 = StepForTurn(priorTurn, 1, big);
+        var p2 = StepForTurn(priorTurn, 2, big);
+        var p3 = StepForTurn(priorTurn, 3, big);
+        var a1 = StepForTurn(activeTurn, 1, big);
+        var a2 = StepForTurn(activeTurn, 2, big);
+
+        var step1List = new List<TurnStepRecord> { p1, p2, p3, a1 };
+        var step2List = new List<TurnStepRecord> { p1, p2, p3, a1, a2 };
+
+        ToolOutputPruner.CollectPrunableCalls(step1List, keepRecentSteps: 2, minOutputChars: 400, excludeTurnId: activeTurn)
+            .Select(x => x.Step.Id).ShouldBe([p1.Id]);
+        ToolOutputPruner.CollectPrunableCalls(step2List, keepRecentSteps: 2, minOutputChars: 400, excludeTurnId: activeTurn)
+            .Select(x => x.Step.Id).ShouldBe([p1.Id]);
+
+        var pruned1 = ToolOutputPruner.Prune(step1List, keepRecentSteps: 2, minOutputChars: 400, excludeTurnId: activeTurn);
+        var pruned2 = ToolOutputPruner.Prune(step2List, keepRecentSteps: 2, minOutputChars: 400, excludeTurnId: activeTurn);
+
+        pruned1.PrunedCalls.ShouldBe(1);
+        pruned2.PrunedCalls.ShouldBe(1);
+        // Prior-turn prefix is identical across steps of activeTurn, and activeTurn steps stay unpruned.
+        for (var i = 0; i < 3; i++)
+            pruned2.Steps[i].Calls[0].Content.ShouldBe(pruned1.Steps[i].Calls[0].Content);
+        pruned2.Steps[3].Calls[0].Content.ShouldBe(big);
+        pruned2.Steps[4].Calls[0].Content.ShouldBe(big);
+    }
 }

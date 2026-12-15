@@ -30,6 +30,25 @@ public class CostGovernanceTests
         var (unknown, unknownSrc) = ModelPricingCatalog.Resolve("custom-vendor", "mystery-model-9");
         unknownSrc.ShouldBe("unpriced");
         unknown.ShouldBeNull();
+
+        var (hydrogen, hydrogenSrc) = ModelPricingCatalog.Resolve("gemini", "gemini-4-hydrogen");
+        hydrogenSrc.ShouldBe("catalog");
+        hydrogen.ShouldNotBeNull();
+        hydrogen.InputPerMillionUsd.ShouldBe(1.50m);
+        hydrogen.CachedInputPerMillionUsd.ShouldBe(0.075m);
+        hydrogen.OutputPerMillionUsd.ShouldBe(7.50m);
+
+        var (carbon, carbonSrc) = ModelPricingCatalog.Resolve("gemini", "gemini-4-carbon");
+        carbonSrc.ShouldBe("catalog");
+        carbon.ShouldNotBeNull().InputPerMillionUsd.ShouldBe(4.00m);
+
+        var (g31, g31Src) = ModelPricingCatalog.Resolve("gemini", "gemini-3.1-pro");
+        g31Src.ShouldBe("catalog");
+        g31.ShouldNotBeNull().InputPerMillionUsd.ShouldBe(2.00m);
+
+        // 1M input with 800k cached (95% off) + 100k output on gemini-4-hydrogen:
+        // 200k * $1.50 ($0.30) + 800k * $0.075 ($0.06) + 100k * $7.50 ($0.75) = $1.11
+        ModelPricingCatalog.EstimateUsd(1_000_000, 800_000, 100_000, hydrogen).ShouldBe(1.11m);
     }
 
     [Fact]

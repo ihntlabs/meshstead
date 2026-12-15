@@ -70,7 +70,7 @@ public class GeminiChatClientTests
                 "cachedContentTokenCount": 80,
                 "candidatesTokenCount": 25,
                 "thoughtsTokenCount": 10,
-                "totalTokenCount": 145
+                "totalTokenCount": 155
               }
             }
             """;
@@ -108,7 +108,81 @@ public class GeminiChatClientTests
         response.Usage.ShouldNotBeNull();
         response.Usage.InputTokenCount.ShouldBe(120);
         response.Usage.CachedInputTokenCount.ShouldBe(80);
-        response.Usage.OutputTokenCount.ShouldBe(25);
+        response.Usage.OutputTokenCount.ShouldBe(35);
+        response.Usage.ReasoningTokenCount.ShouldBe(10);
+    }
+
+    [Fact]
+    public async Task Trailing_system_message_stays_at_end_of_contents_and_does_not_mutate_system_instruction()
+    {
+        const string okJson = """
+            {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}
+            """;
+        var fake = new FakeGemini(Json(HttpStatusCode.OK, okJson), Json(HttpStatusCode.OK, okJson));
+        var client = new GeminiChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        await client.GetResponseAsync(
+        [
+            new ChatMessage(ChatRole.System, "You are Morgan."),
+            new ChatMessage(ChatRole.User, "hi"),
+            new ChatMessage(ChatRole.Assistant, "hello"),
+            new ChatMessage(ChatRole.User, "next"),
+            new ChatMessage(ChatRole.System, "## This turn\nIt is 11:00 UTC."),
+        ]);
+
+        await client.GetResponseAsync(
+        [
+            new ChatMessage(ChatRole.System, "You are Morgan."),
+            new ChatMessage(ChatRole.User, "hi"),
+            new ChatMessage(ChatRole.Assistant, "hello"),
+            new ChatMessage(ChatRole.User, "next"),
+            new ChatMessage(ChatRole.System, "## This turn\nIt is 11:05 UTC."),
+        ]);
+
+        fake.Requests.Count.ShouldBe(2);
+        var body1 = fake.Requests[0].Body!.RootElement;
+        var body2 = fake.Requests[1].Body!.RootElement;
+
+        // SystemInstruction only contains the leading byte-stable head.
+        body1.GetProperty("systemInstruction").GetRawText().ShouldBe(body2.GetProperty("systemInstruction").GetRawText());
+        var sysParts1 = body1.GetProperty("systemInstruction").GetProperty("parts");
+        sysParts1.GetArrayLength().ShouldBe(1);
+        sysParts1[0].GetProperty("text").GetString().ShouldBe("You are Morgan.");
+
+        // Trailing volatile system note sits at the end of contents[] as a user turn, leaving prefix identical.
+        var contents1 = body1.GetProperty("contents");
+        var contents2 = body2.GetProperty("contents");
+        contents1.GetArrayLength().ShouldBe(4);
+        contents2.GetArrayLength().ShouldBe(4);
+        for (var i = 0; i < 3; i++)
+            contents1[i].GetRawText().ShouldBe(contents2[i].GetRawText());
+
+        contents1[3].GetProperty("role").GetString().ShouldBe("user");
+        contents1[3].GetProperty("parts")[0].GetProperty("text").GetString().ShouldBe("## This turn\nIt is 11:00 UTC.");
+        contents2[3].GetProperty("role").GetString().ShouldBe("user");
+        contents2[3].GetProperty("parts")[0].GetProperty("text").GetString().ShouldBe("## This turn\nIt is 11:05 UTC.");
+    }
+
+    [Fact]
+    public async Task Streaming_usage_folds_thoughts_token_count_into_output_token_count()
+    {
+        const string sse = """
+            data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Done."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":800,"candidatesTokenCount":20,"thoughtsTokenCount":45,"totalTokenCount":1065}}
+
+            """;
+        var fake = new FakeGemini(Sse(sse));
+        var client = new GeminiChatClient(Model, ApiKey, http: new HttpClient(fake));
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var u in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+            updates.Add(u);
+
+        var response = updates.ToChatResponse();
+        response.Usage.ShouldNotBeNull();
+        response.Usage.InputTokenCount.ShouldBe(1000);
+        response.Usage.CachedInputTokenCount.ShouldBe(800);
+        response.Usage.OutputTokenCount.ShouldBe(65);
+        response.Usage.ReasoningTokenCount.ShouldBe(45);
     }
 
     [Theory]

@@ -26,24 +26,33 @@ public static class ToolOutputPruner
     /// <summary>
     /// Collects all prunable <see cref="StepCall"/>s from steps older than the newest
     /// <paramref name="keepRecentSteps"/> steps whose output is at least <paramref name="minOutputChars"/> characters.
+    /// When <paramref name="excludeTurnId"/> is provided, steps belonging to that turn are never pruned and are
+    /// excluded from the <paramref name="keepRecentSteps"/> count so the pruned prefix stays cache-stable mid-turn.
     /// </summary>
     public static IReadOnlyList<(TurnStepRecord Step, StepCall Call)> CollectPrunableCalls(
         IReadOnlyList<TurnStepRecord> steps,
         int keepRecentSteps = 4,
-        int minOutputChars = 400)
+        int minOutputChars = 400,
+        Guid? excludeTurnId = null)
     {
         if (steps.Count == 0) return [];
 
         var keep = Math.Max(0, keepRecentSteps);
-        if (steps.Count <= keep) return [];
+        var prunableSlots = excludeTurnId is { } ex
+            ? Math.Max(0, steps.Count(s => s.TurnId != ex) - keep)
+            : Math.Max(0, steps.Count - keep);
+        if (prunableSlots == 0) return [];
 
-        var cutoff = steps.Count - keep;
         var minChars = Math.Max(ClearedOutput.Length + 1, minOutputChars);
         var collected = new List<(TurnStepRecord Step, StepCall Call)>();
+        var seen = 0;
 
-        for (var i = 0; i < cutoff; i++)
+        for (var i = 0; i < steps.Count && seen < prunableSlots; i++)
         {
             var step = steps[i];
+            if (excludeTurnId is { } exId && step.TurnId == exId)
+                continue;
+            seen++;
             foreach (var c in step.Calls)
             {
                 if (IsPrunable(c, minChars))
@@ -58,29 +67,41 @@ public static class ToolOutputPruner
     /// Prunes completed, non-withheld tool outputs from all steps older than the newest
     /// <paramref name="keepRecentSteps"/> steps whose output is at least <paramref name="minOutputChars"/> characters.
     /// When <paramref name="resolveArtifactId"/> returns an artifact ID, replaces the output with an archival pointer;
-    /// otherwise uses <see cref="ClearedOutput"/>.
+    /// otherwise uses <see cref="ClearedOutput"/>. When <paramref name="excludeTurnId"/> is provided, steps belonging
+    /// to that turn are left intact and excluded from <paramref name="keepRecentSteps"/>.
     /// </summary>
     public static ToolPruneResult Prune(
         IReadOnlyList<TurnStepRecord> steps,
         int keepRecentSteps = 4,
         int minOutputChars = 400,
-        Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null)
+        Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null,
+        Guid? excludeTurnId = null)
     {
         if (steps.Count == 0) return new ToolPruneResult(steps, 0, 0);
 
         var keep = Math.Max(0, keepRecentSteps);
-        if (steps.Count <= keep) return new ToolPruneResult(steps, 0, 0);
+        var prunableSlots = excludeTurnId is { } ex
+            ? Math.Max(0, steps.Count(s => s.TurnId != ex) - keep)
+            : Math.Max(0, steps.Count - keep);
+        if (prunableSlots == 0) return new ToolPruneResult(steps, 0, 0);
 
-        var cutoff = steps.Count - keep;
         var minChars = Math.Max(ClearedOutput.Length + 1, minOutputChars);
         var result = new List<TurnStepRecord>(steps.Count);
         var prunedCalls = 0;
         var savedChars = 0;
+        var seen = 0;
 
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
-            if (i >= cutoff || !HasPrunableCall(step, minChars))
+            if (excludeTurnId is { } exId && step.TurnId == exId)
+            {
+                result.Add(step);
+                continue;
+            }
+            var inPruneZone = seen < prunableSlots;
+            seen++;
+            if (!inPruneZone || !HasPrunableCall(step, minChars))
             {
                 result.Add(step);
                 continue;
@@ -155,7 +176,8 @@ public static class ToolOutputPruner
         int unprunedPromptTokens,
         int lastStepAddedTokens,
         int window,
-        CompactionSettings settings)
+        CompactionSettings settings,
+        Guid? excludeTurnId = null)
     {
         var savedBeforeAnchorChars = 0;
         for (var i = 0; i < currentSteps.Count; i++)
@@ -172,15 +194,16 @@ public static class ToolOutputPruner
         if (savedBeforeAnchorChars <= 0) return lastInput;
 
         // Check how much of stepsBeforeAnchor was already pruned at the previous model call that produced lastInput.
-        var prevPruned = Prune(previousCallSteps, settings.PruneKeepRecentSteps, settings.PruneMinOutputChars);
+        var prevPruned = Prune(previousCallSteps, settings.PruneKeepRecentSteps, settings.PruneMinOutputChars, excludeTurnId: excludeTurnId);
         var alreadyPrunedBeforeAnchorChars = 0;
         if (prevPruned.PrunedCalls > 0)
         {
             var trigger = settings.PruneThreshold > 0 && settings.PruneThreshold < settings.Threshold
                 ? settings.PruneThreshold
                 : settings.Threshold;
+            var effectiveWindow = CompactionPolicy.EffectiveWindow(window, settings);
             var prevUnprunedTokens = Math.Max(0, unprunedPromptTokens - lastStepAddedTokens);
-            var previousCallLikelyPruned = prevUnprunedTokens >= window * trigger
+            var previousCallLikelyPruned = prevUnprunedTokens >= effectiveWindow * trigger
                 || lastInput < prevUnprunedTokens - (prevPruned.SavedChars / 8);
             if (previousCallLikelyPruned)
             {

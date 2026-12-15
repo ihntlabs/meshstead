@@ -353,6 +353,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         compaction.EnableMcpToolFolding = defaults.EnableMcpToolFolding;
         compaction.McpFoldMinTools = defaults.McpFoldMinTools;
         compaction.McpFoldContextShare = defaults.McpFoldContextShare;
+        compaction.MaxCompactionWindow = defaults.MaxCompactionWindow;
         // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
         Host.Services.GetRequiredService<ContextWindows>().Clear();
         // A backstop, not the isolation: SettleHeldWorkAsync waits for the work a test left running. Anything it cannot

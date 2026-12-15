@@ -9,7 +9,10 @@ namespace Meshstead.Providers.Gemini;
 
 /// <summary>
 /// Wraps Google's official <see cref="Google.GenAI"/> <see cref="IChatClient"/> adapter for Meshstead:
-/// enforces <c>v1beta</c>, tags and repositions <c>ThoughtSignature</c> items across multi-step tool turns via
+/// enforces <c>v1beta</c>, keeps trailing volatile <see cref="ChatRole.System"/> messages at the end of
+/// <c>contents</c> (as <see cref="ChatRole.User"/>) so <c>systemInstruction</c> and the conversation prefix stay
+/// byte-identical for implicit prompt caching, folds <c>ThoughtsTokenCount</c> into <see cref="UsageDetails.OutputTokenCount"/>
+/// to match output billing, tags and repositions <c>ThoughtSignature</c> items across multi-step tool turns via
 /// <see cref="ReasoningAssembly"/>, maps <see cref="ReasoningOptions.Effort"/> per Gemini generation (2.5
 /// <c>ThinkingBudget</c> vs. 3+/4+ <c>ThinkingLevel</c>), and translates <see cref="ApiException"/> into
 /// <see cref="ProviderException"/> so HTTP 4xx errors are not misclassified as retryable transport failures.
@@ -147,10 +150,21 @@ public sealed class GeminiChatClient : DelegatingChatClient
 
     private static void NormalizeInboundResponse(ChatResponse response)
     {
+        NormalizeUsage(response.Usage);
         string? lastCallId = null;
         var thoughtIndex = 0;
         foreach (var message in response.Messages)
             NormalizeInboundContents(message.Contents, ref lastCallId, ref thoughtIndex);
+    }
+
+    /// <summary>
+    /// Folds Gemini's separate <see cref="UsageDetails.ReasoningTokenCount"/> (<c>ThoughtsTokenCount</c>) into
+    /// <see cref="UsageDetails.OutputTokenCount"/> so billed output tokens match OpenAI/Anthropic accounting.
+    /// </summary>
+    internal static void NormalizeUsage(UsageDetails? usage)
+    {
+        if (usage?.ReasoningTokenCount is > 0 and var thoughts)
+            usage.OutputTokenCount = (usage.OutputTokenCount ?? 0) + thoughts;
     }
 
     /// <summary>
@@ -195,6 +209,10 @@ public sealed class GeminiChatClient : DelegatingChatClient
                 case TextReasoningContent:
                     break;
 
+                case UsageContent uc:
+                    NormalizeUsage(uc.Details);
+                    break;
+
                 default:
                     lastCallId = null;
                     break;
@@ -203,15 +221,38 @@ public sealed class GeminiChatClient : DelegatingChatClient
     }
 
     /// <summary>
-    /// Repositions <c>fc:&lt;callId&gt;</c> signature items immediately after their matching
-    /// <see cref="FunctionCallContent"/> so <c>GoogleGenAIChatClient</c> attaches each <c>ThoughtSignature</c> directly
-    /// to its <c>FunctionCall</c> part on outbound replay.
+    /// Demotes any <see cref="ChatRole.System"/> message appearing after non-system messages to
+    /// <see cref="ChatRole.User"/> so <c>GoogleGenAIChatClient</c> does not hoist volatile trailing notes into
+    /// <c>systemInstruction</c> at token 0 (busting implicit prefix caching), and repositions <c>fc:&lt;callId&gt;</c>
+    /// signature items immediately after their matching <see cref="FunctionCallContent"/> so
+    /// <c>GoogleGenAIChatClient</c> attaches each <c>ThoughtSignature</c> directly to its <c>FunctionCall</c> part
+    /// on outbound replay.
     /// </summary>
     internal static List<AIChatMessage> PrepareMessages(IEnumerable<AIChatMessage> messages)
     {
         var result = new List<AIChatMessage>();
+        var sawNonSystem = false;
         foreach (var m in messages)
         {
+            if (m.Role == ChatRole.System)
+            {
+                if (!sawNonSystem)
+                {
+                    result.Add(m);
+                }
+                else
+                {
+                    result.Add(new AIChatMessage(ChatRole.User, m.Contents)
+                    {
+                        AuthorName = m.AuthorName,
+                        MessageId = m.MessageId,
+                        AdditionalProperties = m.AdditionalProperties,
+                    });
+                }
+                continue;
+            }
+
+            sawNonSystem = true;
             if (m.Role != ChatRole.Assistant || !HasFunctionCallSignatures(m.Contents))
             {
                 result.Add(m);

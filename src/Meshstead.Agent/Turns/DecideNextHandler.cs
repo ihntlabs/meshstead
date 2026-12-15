@@ -442,6 +442,7 @@ public static class DecideNextHandler
         // The window this call is sized for. Like the provider lookup, a failure here propagates; a provider that can't
         // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
+        var effectiveWindow = CompactionPolicy.EffectiveWindow(window, compaction);
         long? lastInput = loaded.Thread?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
         var chatOffRecord = loaded.Thread?.OffRecord == true;
         IReadOnlyList<string> declaredVerifyCommands = [];
@@ -757,15 +758,19 @@ public static class DecideNextHandler
             var unprunedPromptTokens = promptTokens;
             var added = lastInput is null ? null : CompactionInput.AddedSince(woven, agent.Id);
             var effectiveLastInput = lastInput;
-            if (CompactionPolicy.ShouldPrune(lastInput, added ?? 0, promptTokens, window, compaction))
+            if (CompactionPolicy.ShouldPrune(lastInput, added ?? 0, promptTokens, effectiveWindow, compaction))
             {
+                var atCompactionPressure = CompactionPolicy.ShouldCompact(null, promptTokens, effectiveWindow, compaction.Threshold)
+                    || (added is { } addedBeforePrune && CompactionPolicy.ShouldCompact(effectiveLastInput, addedBeforePrune, effectiveWindow, compaction.Threshold));
+                Guid? pruneExcludeTurnId = atCompactionPressure ? null : ctx.Turn.Value;
                 Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null;
                 if (!chatOffRecord && artifacts is not null)
                 {
                     var prunable = ToolOutputPruner.CollectPrunableCalls(
                         StepWithholding.Apply(steps),
                         compaction.PruneKeepRecentSteps,
-                        compaction.PruneMinOutputChars);
+                        compaction.PruneMinOutputChars,
+                        excludeTurnId: pruneExcludeTurnId);
                     if (prunable.Count > 0)
                     {
                         var toArchive = new List<ArchivedToolOutput>(prunable.Count);
@@ -807,7 +812,7 @@ public static class DecideNextHandler
                         }
                     }
                 }
-                var pruned = ToolOutputPruner.Prune(steps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars, resolveArtifactId);
+                var pruned = ToolOutputPruner.Prune(steps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars, resolveArtifactId, excludeTurnId: pruneExcludeTurnId);
                 if (pruned.PrunedCalls > 0)
                 {
                     prompt = BuildPromptFor(pruned.Steps);
@@ -838,7 +843,7 @@ public static class DecideNextHandler
                             var lastStepAddedTokens = latestStep is null ? 0 : CompactionInput.Tokens(new PromptEntry(null, latestStep));
                             effectiveLastInput = ToolOutputPruner.EstimateEffectiveLastInput(
                                 prevInput, steps, pruned.Steps, previousCallSteps, stepsBeforeAnchor,
-                                unprunedPromptTokens, lastStepAddedTokens, window, compaction);
+                                unprunedPromptTokens, lastStepAddedTokens, effectiveWindow, compaction, excludeTurnId: pruneExcludeTurnId);
                         }
                     }
                 }
@@ -860,8 +865,8 @@ public static class DecideNextHandler
             }
 
             var compactFirst = !cmd.Compacted && (
-                CompactionPolicy.ShouldCompact(null, promptTokens, window, compaction.Threshold)
-                || (added is { } since && CompactionPolicy.ShouldCompact(effectiveLastInput, since, window, compaction.Threshold)));
+                CompactionPolicy.ShouldCompact(null, promptTokens, effectiveWindow, compaction.Threshold)
+                || (added is { } since && CompactionPolicy.ShouldCompact(effectiveLastInput, since, effectiveWindow, compaction.Threshold)));
             if (!compactFirst)
             {
                 var meta = client.GetService<ChatClientMetadata>();

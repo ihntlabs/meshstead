@@ -90,7 +90,7 @@ describe('UsagePage', () => {
     expect(first).toContain('2026-11-10')
     expect(first).toContain('deepseek / deepseek-flash')
     expect(first).toContain('1,200')
-    expect(wrapper.get('tr[data-total]').findAll('td').map((c) => c.text())).toEqual(['Total', '5', '1,500', '350', '1,000'])
+    expect(wrapper.get('tr[data-total]').findAll('td').map((c) => c.text())).toEqual(['Total', '5', '1,500', '350', '1,000', '67%'])
   })
 
   it('says_so_when_there_is_nothing', async () => {
@@ -483,8 +483,11 @@ describe('UsagePage', () => {
     expect(wrapper.get('[data-cost-today]').text()).toBe('$4.25')
     expect(wrapper.get('[data-cost-mtd]').text()).toBe('$28.50')
     expect(wrapper.get('[data-cost-window]').text()).toBe('$31.75')
+    expect(wrapper.get('[data-cost-cache-rate]').text()).toBe('40%')
     expect(wrapper.get('[data-spend-alerts]').text()).toContain('Daily organization spend exceeded cap')
     expect(wrapper.get('[data-cost-by-model]').text()).toContain('anthropic / claude-sonnet-4')
+    expect(wrapper.get('[data-cost-by-model]').text()).toContain('200,000')
+    expect(wrapper.get('[data-cost-by-model]').text()).toContain('40%')
     expect(wrapper.get('[data-cost-by-person]').text()).toContain('Jeff')
 
     await wrapper.get('[data-cap-daily]').setValue('10')
