@@ -154,7 +154,7 @@ describe('OIDC SSO UI', () => {
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/me/oidc'))).toBe(true)
   })
 
-  it('supports presets, discovery test, and saving in SsoAdminTab', async () => {
+  it('renders status badge, inline callback URL, collapsed advanced options, secret toggle, discovery test, and save in SsoAdminTab', async () => {
     const { fetchMock } = stubApi({
       'GET /api/admin/oidc': {
         status: 200,
@@ -195,19 +195,62 @@ describe('OIDC SSO UI', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-callback-url]').text()).toBe('https://meshstead.example.org/api/auth/oidc/callback')
+    // No placebo presets and no raw browser checkboxes
+    expect(wrapper.findAll('[data-preset]')).toHaveLength(0)
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(0)
 
-    await wrapper.get('button[data-preset="entra"]').trigger('click')
-    expect((wrapper.get('#oidc-display-name').element as HTMLInputElement).value).toBe('Microsoft')
+    // Status badge in CardHeader
+    const statusBadge = wrapper.get('[data-sso-status]')
+    expect(statusBadge.text()).toBe('Not configured')
+    expect(statusBadge.attributes('data-variant')).toBe('outline')
 
-    await wrapper.get('#oidc-enabled').setValue(true)
+    // Inline read-only Callback URL input
+    const callbackInput = wrapper.get('input[data-callback-url]').element as HTMLInputElement
+    expect(callbackInput.readOnly).toBe(true)
+    expect(callbackInput.value).toBe('https://meshstead.example.org/api/auth/oidc/callback')
+
+    // Advanced options collapsed by default on fresh setup
+    const advancedDetails = wrapper.get('details[data-advanced-options]')
+    expect((advancedDetails.element as HTMLDetailsElement).open).toBe(false)
+
+    // Password reveal toggle
+    const secretInput = wrapper.get('#oidc-client-secret')
+    expect(secretInput.attributes('type')).toBe('password')
+    const toggleBtn = wrapper.get('button[aria-label="Show client secret"]')
+    expect(toggleBtn.attributes('aria-pressed')).toBe('false')
+    await toggleBtn.trigger('click')
+    expect(secretInput.attributes('type')).toBe('text')
+    expect(toggleBtn.attributes('aria-pressed')).toBe('true')
+    expect(toggleBtn.attributes('aria-label')).toBe('Hide client secret')
+    await toggleBtn.trigger('click')
+    expect(secretInput.attributes('type')).toBe('password')
+
+    // Enable SSO via design-system Checkbox (#oidc-enabled)
+    const enabledBox = wrapper.get('#oidc-enabled')
+    expect(enabledBox.attributes('role')).toBe('checkbox')
+    expect(wrapper.get('#oidc-sso-only').attributes('disabled')).toBeDefined()
+    await enabledBox.trigger('click')
+    expect(enabledBox.attributes('data-state')).toBe('checked')
+    expect(wrapper.get('#oidc-sso-only').attributes('disabled')).toBeUndefined()
+
+    // Open Advanced options to edit displayName, domains, and auto-provision
+    ;(advancedDetails.element as HTMLDetailsElement).open = true
+    await advancedDetails.trigger('toggle')
+    expect((advancedDetails.element as HTMLDetailsElement).open).toBe(true)
+    await wrapper.get('#oidc-display-name').setValue('Microsoft')
+    await wrapper.get('#oidc-domains').setValue('acme.com')
+    await wrapper.get('#oidc-auto-provision').trigger('click')
+
+    // Fill core connection fields and run discovery test
     await wrapper.get('#oidc-issuer').setValue('https://login.microsoftonline.com/tenant/v2.0')
     await wrapper.get('#oidc-client-id').setValue('client-123')
-    await wrapper.get('#oidc-domains').setValue('acme.com')
+    await wrapper.get('#oidc-client-secret').setValue('super-secret')
 
     await wrapper.get('button[data-test-oidc]').trigger('click')
     for (let i = 0; i < 3; i++) await flush()
-    expect(wrapper.get('[data-test-result]').text()).toContain('3 signing key(s) found')
+    const testResult = wrapper.get('[data-test-result]')
+    expect(testResult.attributes('role')).toBe('status')
+    expect(testResult.text()).toContain('3 signing key(s) found')
 
     await wrapper.get('form[data-form="oidc-admin"]').trigger('submit')
     for (let i = 0; i < 3; i++) await flush()
@@ -221,11 +264,13 @@ describe('OIDC SSO UI', () => {
       displayName: 'Microsoft',
       issuerUrl: 'https://login.microsoftonline.com/tenant/v2.0',
       clientId: 'client-123',
+      clientSecret: 'super-secret',
       allowedEmailDomains: ['acme.com'],
+      autoProvisionUsers: true,
     })
   })
 
-  it('shows ConfirmDialog with member counts and recovery-invite hint when toggling ssoOnly or disabling/removing OIDC', async () => {
+  it('auto-opens advanced options for saved custom values, reflects status badges, and confirms ssoOnly and remove', async () => {
     const { fetchMock, calls } = stubApi({
       'GET /api/admin/oidc': {
         status: 200,
@@ -255,8 +300,14 @@ describe('OIDC SSO UI', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
+    // Status badge reflects Enabled (secondary) and advanced options open automatically
+    const statusBadge = wrapper.get('[data-sso-status]')
+    expect(statusBadge.text()).toBe('Enabled')
+    expect(statusBadge.attributes('data-variant')).toBe('secondary')
+    expect((wrapper.get('details[data-advanced-options]').element as HTMLDetailsElement).open).toBe(true)
+
     // Enable SSO-only -> ConfirmDialog with unlinkedActiveMemberCount (3) and recovery-invite
-    await wrapper.get('#oidc-sso-only').setValue(true)
+    await wrapper.get('#oidc-sso-only').trigger('click')
     await wrapper.get('form[data-form="oidc-admin"]').trigger('submit')
     await flush()
 
@@ -276,5 +327,40 @@ describe('OIDC SSO UI', () => {
     ;(document.body.querySelector('[data-testid="confirm-oidc-action"]') as HTMLButtonElement).click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/admin/oidc')
+  })
+
+  it('shows Disabled and SSO-only status badge variants in SsoAdminTab', async () => {
+    const base = {
+      configured: true,
+      enabled: false,
+      ssoOnly: false,
+      unlinkedActiveMemberCount: 0,
+      oidcOnlyMemberCount: 0,
+      providerDisplay: 'Single sign-on',
+      issuerUrl: 'https://idp.example.com',
+      clientId: 'client-1',
+      clientSecretSet: false,
+      clientSecretLast4: null,
+      scopes: ['openid', 'profile', 'email'],
+      allowedEmailDomains: [],
+      autoProvisionUsers: false,
+      callbackUrl: 'https://meshstead.example.org/api/auth/oidc/callback',
+      updatedAt: '2026-06-01T00:00:00Z',
+    }
+
+    stubApi({ 'GET /api/admin/oidc': { status: 200, body: base } })
+    const disabledWrapper = mount(SsoAdminTab, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(disabledWrapper)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(disabledWrapper.get('[data-sso-status]').text()).toBe('Disabled')
+    expect(disabledWrapper.get('[data-sso-status]').attributes('data-variant')).toBe('outline')
+    expect((disabledWrapper.get('details[data-advanced-options]').element as HTMLDetailsElement).open).toBe(false)
+
+    stubApi({ 'GET /api/admin/oidc': { status: 200, body: { ...base, enabled: true, ssoOnly: true } } })
+    const ssoOnlyWrapper = mount(SsoAdminTab, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(ssoOnlyWrapper)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(ssoOnlyWrapper.get('[data-sso-status]').text()).toBe('SSO-only')
+    expect(ssoOnlyWrapper.get('[data-sso-status]').attributes('data-variant')).toBe('default')
   })
 })
