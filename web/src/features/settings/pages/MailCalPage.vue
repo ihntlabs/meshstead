@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Mail } from '@lucide/vue'
+import { Mail, Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,6 +9,7 @@ import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -52,13 +53,13 @@ const sharedAccounts = computed(() => sharedQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
 const agentName = (id: string | null) => (id ? agents.value.find((a) => a.id === id)?.displayName ?? id : null)
 
+const showPersonalForm = shallowRef(false)
+const showAdminForm = shallowRef(false)
 const editing = ref<MailCalAccountView | null>(null)
 const deleting = ref<MailCalAccountView | null>(null)
 const deleteDialogOpen = computed({
   get: () => deleting.value !== null,
-  set: (open: boolean) => {
-    if (!open) deleting.value = null
-  },
+  set: (open: boolean) => { if (!open) deleting.value = null },
 })
 const formResetSeq = shallowRef(0)
 const checkingId = shallowRef<string | null>(null)
@@ -72,11 +73,16 @@ const adminEditing = ref<MailCalAccountView | null>(null)
 const adminDeleting = ref<MailCalAccountView | null>(null)
 const adminDeleteDialogOpen = computed({
   get: () => adminDeleting.value !== null,
-  set: (open: boolean) => {
-    if (!open) adminDeleting.value = null
-  },
+  set: (open: boolean) => { if (!open) adminDeleting.value = null },
 })
 const adminFormResetSeq = shallowRef(0)
+
+const personalFormVisible = computed(() =>
+  editing.value !== null || showPersonalForm.value || (!query.isPending.value && accounts.value.length === 0),
+)
+const adminFormVisible = computed(() =>
+  adminEditing.value !== null || showAdminForm.value || (!sharedQuery.isPending.value && sharedAccounts.value.length === 0),
+)
 
 // Keep write-only credentials outside TanStack mutation variables.
 let pendingSave: { label: string; input: MailCalAccountInput } | null = null
@@ -92,6 +98,7 @@ const save = useMutation({
   onSuccess: async (saved) => {
     toast.success(editing.value ? `Updated '${saved.label}'.` : `Connected '${saved.label}'.`)
     editing.value = null
+    showPersonalForm.value = false
     formResetSeq.value += 1
     delete checkResults[saved.id]
     delete checkErrors[saved.id]
@@ -104,9 +111,7 @@ const save = useMutation({
 
 const toggleShared = useMutation({
   mutationFn: ({ id, allow }: { id: string; allow: boolean }) => setMailCalSharedRoomApproval(id, allow),
-  onMutate: ({ id }) => {
-    togglingSharedId.value = id
-  },
+  onMutate: ({ id }) => { togglingSharedId.value = id },
   onSuccess: async (updated) => {
     toast.success(
       updated.allowInSharedRoomsWithApproval
@@ -115,24 +120,18 @@ const toggleShared = useMutation({
     )
     await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
   },
-  onSettled: () => {
-    togglingSharedId.value = null
-  },
+  onSettled: () => { togglingSharedId.value = null },
 })
 
 const changeAccessMode = useMutation({
   mutationFn: ({ id, mode, isShared }: { id: string; mode: MailAccessMode; isShared: boolean }) =>
     isShared ? setAdminMailCalAccessMode(id, mode) : setMailCalAccessMode(id, mode),
-  onMutate: ({ id }) => {
-    togglingAccessId.value = id
-  },
+  onMutate: ({ id }) => { togglingAccessId.value = id },
   onSuccess: async (updated) => {
     toast.success(`Updated '${updated.label}' mail access mode.`)
     await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
   },
-  onSettled: () => {
-    togglingAccessId.value = null
-  },
+  onSettled: () => { togglingAccessId.value = null },
 })
 
 async function handleStartGoogleOAuth(payload: {
@@ -148,19 +147,18 @@ async function handleStartGoogleOAuth(payload: {
   startingGoogleOAuth.value = true
   try {
     const returnUrl = '/settings/integrations?tab=mail-cal'
-    const res =
-      payload.scope === 'personal'
-        ? await startGoogleMailCalOAuth({ ...payload, returnUrl })
-        : await startAdminGoogleMailCalOAuth({
-            scope: payload.scope,
-            agentId: payload.agentId,
-            label: payload.label,
-            mailAccessMode: payload.mailAccessMode,
-            includeMail: payload.includeMail,
-            includeCalendar: payload.includeCalendar,
-            defaultCalendarId: payload.defaultCalendarId,
-            returnUrl,
-          })
+    const res = payload.scope === 'personal'
+      ? await startGoogleMailCalOAuth({ ...payload, returnUrl })
+      : await startAdminGoogleMailCalOAuth({
+          scope: payload.scope,
+          agentId: payload.agentId,
+          label: payload.label,
+          mailAccessMode: payload.mailAccessMode,
+          includeMail: payload.includeMail,
+          includeCalendar: payload.includeCalendar,
+          defaultCalendarId: payload.defaultCalendarId,
+          returnUrl,
+        })
     window.location.assign(res.authorizeUrl)
   } catch (err) {
     toast.error(err instanceof ApiError ? err.message : 'Could not start Google OAuth flow.')
@@ -200,9 +198,7 @@ const check = useMutation({
   onError: (err, { id }) => {
     checkErrors[id] = err instanceof ApiError ? err.message : 'Connection test could not run.'
   },
-  onSettled: () => {
-    checkingId.value = null
-  },
+  onSettled: () => { checkingId.value = null },
 })
 
 const remove = useMutation({
@@ -219,9 +215,7 @@ const remove = useMutation({
     toast.success(`Removed '${removedLabel}'.`)
     await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
   },
-  onError: () => {
-    deleting.value = null
-  },
+  onError: () => { deleting.value = null },
 })
 
 const saveAdmin = useMutation({
@@ -234,6 +228,7 @@ const saveAdmin = useMutation({
   onSuccess: async (saved) => {
     toast.success(adminEditing.value ? `Updated '${saved.label}'.` : `Connected '${saved.label}'.`)
     adminEditing.value = null
+    showAdminForm.value = false
     adminFormResetSeq.value += 1
     delete checkResults[saved.id]
     delete checkErrors[saved.id]
@@ -258,30 +253,22 @@ const removeAdmin = useMutation({
     toast.success(`Removed '${removedLabel}'.`)
     await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
   },
-  onError: () => {
-    adminDeleting.value = null
-  },
+  onError: () => { adminDeleting.value = null },
 })
 
 const busy = computed(() => save.isPending.value || remove.isPending.value)
 const adminBusy = computed(() => saveAdmin.isPending.value || removeAdmin.isPending.value)
-
 const loadError = computed(() => {
   const e = query.error.value
-  if (!e) return null
-  return e instanceof ApiError ? e.message : 'Mail and calendar accounts could not be loaded.'
+  return e ? (e instanceof ApiError ? e.message : 'Mail and calendar accounts could not be loaded.') : null
 })
-
 const formError = computed(() => {
   const e = save.error.value ?? remove.error.value ?? toggleShared.error.value
-  if (!e) return null
-  return e instanceof ApiError ? e.message : 'Could not save account.'
+  return e ? (e instanceof ApiError ? e.message : 'Could not save account.') : null
 })
-
 const adminFormError = computed(() => {
   const e = saveAdmin.error.value ?? removeAdmin.error.value
-  if (!e) return null
-  return e instanceof ApiError ? e.message : 'Could not save account.'
+  return e ? (e instanceof ApiError ? e.message : 'Could not save account.') : null
 })
 
 function handleSave(payload: { label: string; input: MailCalAccountInput }) {
@@ -302,13 +289,9 @@ function startEdit(acct: MailCalAccountView) {
   editing.value = acct
 }
 
-function startDelete(acct: MailCalAccountView) {
-  remove.reset()
-  deleting.value = acct
-}
-
 function handleCancelEdit() {
   editing.value = null
+  showPersonalForm.value = false
   save.reset()
 }
 
@@ -318,13 +301,9 @@ function startAdminEdit(acct: MailCalAccountView) {
   adminEditing.value = acct
 }
 
-function startAdminDelete(acct: MailCalAccountView) {
-  removeAdmin.reset()
-  adminDeleting.value = acct
-}
-
 function handleCancelAdminEdit() {
   adminEditing.value = null
+  showAdminForm.value = false
   saveAdmin.reset()
 }
 </script>
@@ -334,16 +313,57 @@ function handleCancelAdminEdit() {
     title="Mail & Calendar"
     description="Connect personal accounts, organization shared accounts, or agent mailboxes for chats and arrival-triggered jobs."
   >
-    <p
-      v-if="loadError"
-      data-mail-cal-load-error
-      role="alert"
-      class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive"
-    >
+    <p v-if="loadError" data-mail-cal-load-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       {{ loadError }}
     </p>
+    <p v-if="formError && !personalFormVisible" data-mail-cal-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+      {{ formError }}
+    </p>
+
+    <div v-if="query.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading mail and calendar accounts">
+      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
+    </div>
+
+    <template v-else-if="accounts.length">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-serif text-base font-semibold text-foreground">Your accounts</h2>
+        <Button type="button" variant="outline" size="sm" data-mail-cal-add-toggle class="pointer-coarse:min-h-11" @click="editing ? handleCancelEdit() : (showPersonalForm = !showPersonalForm)">
+          <Plus v-if="!personalFormVisible" data-icon="inline-start" />
+          {{ personalFormVisible ? 'Hide form' : 'Add account' }}
+        </Button>
+      </div>
+      <ul class="flex flex-col gap-3">
+        <MailCalAccountCard
+          v-for="acct in accounts"
+          :key="acct.id"
+          :account="acct"
+          :busy="busy"
+          :checking="checkingId === acct.id"
+          :toggling-shared="togglingSharedId === acct.id"
+          :toggling-access-mode="togglingAccessId === acct.id"
+          :check-result="checkResults[acct.id] ?? null"
+          :check-error="checkErrors[acct.id] ?? null"
+          @edit="startEdit(acct)"
+          @check="check.mutate({ id: acct.id, isShared: false })"
+          @remove="remove.reset(); deleting = acct"
+          @toggle-shared-rooms="(allow) => toggleShared.mutate({ id: acct.id, allow })"
+          @change-access-mode="(mode) => changeAccessMode.mutate({ id: acct.id, mode, isShared: false })"
+        />
+      </ul>
+    </template>
+
+    <Empty v-else-if="query.data.value && !accounts.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Mail class="size-5" /></EmptyMedia>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No mail or calendar accounts connected</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">
+          Connect Google, Fastmail, iCloud, Outlook, or a custom IMAP/CalDAV/JMAP account below so agents can read mail, check schedules, or react to arrivals.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
 
     <MailCalAccountForm
+      v-if="personalFormVisible"
       :editing="editing"
       :busy="busy || startingGoogleOAuth"
       :error="formError"
@@ -355,71 +375,21 @@ function handleCancelAdminEdit() {
       @cancel="handleCancelEdit"
     />
 
-    <div
-      v-if="query.isPending.value"
-      class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft"
-      aria-busy="true"
-      aria-label="Loading mail and calendar accounts"
-    >
-      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
-    </div>
-
-    <Empty v-else-if="query.data.value && !accounts.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
-      <EmptyHeader>
-        <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Mail class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No mail or calendar accounts connected</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">
-          Connect a JMAP, IMAP/SMTP, CalDAV, or Google account above so agents can read mail, check schedules, or react to arrivals in your private chats and jobs.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-
-    <ul v-else-if="accounts.length" class="flex flex-col gap-3">
-      <MailCalAccountCard
-        v-for="acct in accounts"
-        :key="acct.id"
-        :account="acct"
-        :busy="busy"
-        :checking="checkingId === acct.id"
-        :toggling-shared="togglingSharedId === acct.id"
-        :toggling-access-mode="togglingAccessId === acct.id"
-        :check-result="checkResults[acct.id] ?? null"
-        :check-error="checkErrors[acct.id] ?? null"
-        @edit="startEdit(acct)"
-        @check="check.mutate({ id: acct.id, isShared: false })"
-        @remove="startDelete(acct)"
-        @toggle-shared-rooms="(allow) => toggleShared.mutate({ id: acct.id, allow })"
-        @change-access-mode="(mode) => changeAccessMode.mutate({ id: acct.id, mode, isShared: false })"
-      />
-    </ul>
-
     <section v-if="isAdmin || sharedAccounts.length" data-mail-cal-shared-section class="mt-4 flex flex-col gap-4 border-t pt-6">
-      <div class="flex flex-col gap-1">
-        <h2 class="font-serif text-lg font-semibold text-foreground">Organization &amp; agent accounts</h2>
-        <p class="text-sm text-muted-foreground">
-          <template v-if="isAdmin">
-            Organization accounts are shared across members; agent mailboxes belong exclusively to the selected agent.
-          </template>
-          <template v-else>
-            Organization and agent-owned mail &amp; calendar accounts managed by your organization's admins.
-          </template>
-        </p>
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="flex flex-col gap-1">
+          <h2 class="font-serif text-lg font-semibold text-foreground">Organization &amp; agent accounts</h2>
+          <p class="text-sm text-muted-foreground">
+            {{ isAdmin
+              ? 'Organization accounts are shared across members; agent mailboxes belong exclusively to the selected agent.'
+              : "Organization and agent-owned mail & calendar accounts managed by your organization's admins." }}
+          </p>
+        </div>
+        <Button v-if="isAdmin && sharedAccounts.length" type="button" variant="outline" size="sm" data-mail-cal-admin-add-toggle class="pointer-coarse:min-h-11" @click="adminEditing ? handleCancelAdminEdit() : (showAdminForm = !showAdminForm)">
+          <Plus v-if="!adminFormVisible" data-icon="inline-start" />
+          {{ adminFormVisible ? 'Hide form' : 'Add account' }}
+        </Button>
       </div>
-
-      <MailCalAccountForm
-        v-if="isAdmin"
-        mode="admin"
-        :agents="agents"
-        :editing="adminEditing"
-        :busy="adminBusy || startingGoogleOAuth"
-        :error="adminFormError"
-        :reset-seq="adminFormResetSeq"
-        :google-o-auth-enabled="googleOAuthEnabled"
-        :is-admin="isAdmin"
-        @save-admin="handleAdminSave"
-        @start-google-o-auth="handleStartGoogleOAuth"
-        @cancel="handleCancelAdminEdit"
-      />
 
       <ul v-if="sharedAccounts.length" class="flex flex-col gap-3" data-mail-cal-shared-list>
         <MailCalAccountCard
@@ -435,10 +405,25 @@ function handleCancelAdminEdit() {
           :check-error="checkErrors[acct.id] ?? null"
           @edit="startAdminEdit(acct)"
           @check="check.mutate({ id: acct.id, isShared: true })"
-          @remove="startAdminDelete(acct)"
+          @remove="removeAdmin.reset(); adminDeleting = acct"
           @change-access-mode="(mode) => changeAccessMode.mutate({ id: acct.id, mode, isShared: true })"
         />
       </ul>
+
+      <MailCalAccountForm
+        v-if="isAdmin && adminFormVisible"
+        mode="admin"
+        :agents="agents"
+        :editing="adminEditing"
+        :busy="adminBusy || startingGoogleOAuth"
+        :error="adminFormError"
+        :reset-seq="adminFormResetSeq"
+        :google-o-auth-enabled="googleOAuthEnabled"
+        :is-admin="isAdmin"
+        @save-admin="handleAdminSave"
+        @start-google-o-auth="handleStartGoogleOAuth"
+        @cancel="handleCancelAdminEdit"
+      />
     </section>
 
     <ConfirmDialog
@@ -452,7 +437,6 @@ function handleCancelAdminEdit() {
       :busy="remove.isPending.value"
       @confirm="deleting && remove.mutate(deleting.id)"
     />
-
     <ConfirmDialog
       v-model:open="adminDeleteDialogOpen"
       :title="`Delete '${adminDeleting?.label ?? ''}'?`"

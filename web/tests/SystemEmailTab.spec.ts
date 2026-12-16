@@ -44,11 +44,15 @@ describe('SystemEmailTab', () => {
   it('loads_existing_settings_and_shows_saved_password_hint', async () => {
     const { wrapper } = await mountTab()
 
-    expect((wrapper.get('input#system-email-host').element as HTMLInputElement).value).toBe('smtp.example.com')
-    expect((wrapper.get('input#system-email-port').element as HTMLInputElement).value).toBe('587')
-    expect((wrapper.get('input#system-email-username').element as HTMLInputElement).value).toBe('mailer@example.com')
-    expect((wrapper.get('input#system-email-from-address').element as HTMLInputElement).value).toBe('noreply@example.com')
-    expect((wrapper.get('input#system-email-from-name').element as HTMLInputElement).value).toBe('Meshstead')
+    expect(wrapper.get('[data-smtp-summary]').text()).toContain('smtp.example.com:587')
+    expect(wrapper.get('[data-smtp-summary]').text()).toContain('noreply@example.com')
+    await wrapper.get('[data-smtp-edit-toggle]').trigger('click')
+
+    expect((wrapper.get('[data-smtp-host]').element as HTMLInputElement).value).toBe('smtp.example.com')
+    expect((wrapper.get('[data-smtp-port]').element as HTMLInputElement).value).toBe('587')
+    expect((wrapper.get('[data-smtp-username]').element as HTMLInputElement).value).toBe('mailer@example.com')
+    expect((wrapper.get('[data-smtp-from-address]').element as HTMLInputElement).value).toBe('noreply@example.com')
+    expect((wrapper.get('[data-smtp-from-name]').element as HTMLInputElement).value).toBe('Meshstead')
     expect(wrapper.text()).toContain('Leave blank to keep saved password.')
   })
 
@@ -56,9 +60,10 @@ describe('SystemEmailTab', () => {
     const { wrapper, fetchMock, client } = await mountTab()
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
 
-    await wrapper.get('input#system-email-host').setValue('mail.internal')
-    await wrapper.get('input#system-email-port').setValue('465')
-    await chooseOption(wrapper.get('#system-email-security').element, 'Implicit TLS')
+    await wrapper.get('[data-smtp-edit-toggle]').trigger('click')
+    await wrapper.get('[data-smtp-host]').setValue('mail.internal')
+    await wrapper.get('[data-smtp-port]').setValue('465')
+    await chooseOption(wrapper.get('[data-smtp-security]').element, 'Implicit TLS')
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -83,8 +88,8 @@ describe('SystemEmailTab', () => {
   it('sends_test_email_and_displays_success_and_error_feedback', async () => {
     const { wrapper, fetchMock } = await mountTab()
 
-    await wrapper.get('input#system-email-test-to').setValue('admin@example.com')
-    const sendBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Send test email')!
+    await wrapper.get('[data-smtp-test-to]').setValue('admin@example.com')
+    const sendBtn = wrapper.get('[data-smtp-test-btn]')
     await sendBtn.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -97,7 +102,7 @@ describe('SystemEmailTab', () => {
     const failed = await mountTab({
       'POST /api/admin/system-email/test': { status: 200, body: { ok: false, error: 'SMTP connection refused' } },
     })
-    const failBtn = failed.wrapper.findAll('button').find((b) => b.text().trim() === 'Send test email')!
+    const failBtn = failed.wrapper.get('[data-smtp-test-btn]')
     await failBtn.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 

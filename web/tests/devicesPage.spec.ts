@@ -108,8 +108,11 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     await flush()
     expect(calls).toContain('PUT /api/me/devices/d1/paused')
 
-    await wrapper.get('input').setValue('Work Laptop')
-    await wrapper.get('form').trigger('submit')
+    // Pairing wizard is collapsed while devices exist; expand via Pair a device toggle.
+    expect(wrapper.find('[data-device-pair-panel]').exists()).toBe(false)
+    await wrapper.get('[data-toggle-pair-panel]').trigger('click')
+    await wrapper.get('[data-device-pair-panel] input').setValue('Work Laptop')
+    await wrapper.get('[data-device-pair-panel] form').trigger('submit')
     await flush()
     expect(wrapper.get('[data-pair-command]').text()).toContain('meshstead-node pair https://meshstead.local --code MSN-ABCD-EFGH')
     expect(wrapper.get('[data-open-pair-deeplink]').attributes('href')).toBe(

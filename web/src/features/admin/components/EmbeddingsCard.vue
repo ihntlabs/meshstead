@@ -27,18 +27,18 @@ const setting = useQuery({ queryKey: keys.embeddings.setting(), queryFn: getEmbe
 const providersQuery = useQuery({ queryKey: keys.providers.all(), queryFn: listProviderSettings })
 
 const view = computed(() => setting.data.value)
+const isEnabled = computed(() => Boolean(view.value?.enabled))
 const compatibleProviders = computed(() =>
   (providersQuery.data.value ?? []).filter((p) => p.kind === 'openai-compatible'),
 )
 
-const mode = ref<'off' | 'enabled'>('off')
+const expanded = ref(false)
 const provider = ref('')
 const model = ref('')
 
 function follow() {
   const v = view.value
   if (!v) return
-  mode.value = v.enabled ? 'enabled' : 'off'
   provider.value = v.provider ?? compatibleProviders.value[0]?.name ?? ''
   model.value = v.model ?? ''
 }
@@ -58,12 +58,37 @@ watch(
   { immediate: true },
 )
 
+const summaryLine = computed(() => {
+  const v = view.value
+  if (!v || !v.enabled) {
+    return 'Full-Text Only · Enables hybrid vector and full-text recall across built-in memory and knowledge collections.'
+  }
+  const parts = ['Hybrid (FTS + Vector)', v.provider, v.model].filter(Boolean)
+  return parts.join(' · ')
+})
+
 const refusal = ref<string | null>(null)
 const testResult = ref<EmbeddingsTestView | null>(null)
 
 function clearFeedback() {
   refusal.value = null
   testResult.value = null
+}
+
+function toggleExpanded() {
+  if (expanded.value) {
+    cancelEdit()
+  } else {
+    follow()
+    clearFeedback()
+    expanded.value = true
+  }
+}
+
+function cancelEdit() {
+  follow()
+  clearFeedback()
+  expanded.value = false
 }
 
 const save = useMutation({
@@ -79,6 +104,7 @@ const save = useMutation({
     await queryClient.refetchQueries({ queryKey: keys.embeddings.root() })
     await queryClient.invalidateQueries({ queryKey: keys.knowledge.capabilities() })
     follow()
+    expanded.value = false
   },
   onError: (e) => {
     if (e instanceof ApiError && e.status === 400) refusal.value = e.message
@@ -130,19 +156,62 @@ const loadError = computed(() =>
 </script>
 
 <template>
-  <Card>
-    <CardHeader class="flex flex-row flex-wrap items-start justify-between gap-2">
-      <div class="space-y-1">
-        <CardTitle>Semantic embeddings</CardTitle>
-        <CardDescription>
-          Enables hybrid vector and full-text recall across built-in memory and knowledge collections.
+  <Card data-capability-card="embeddings">
+    <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="min-w-0 space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <CardTitle>Semantic embeddings</CardTitle>
+          <Badge v-if="view" data-capability-status :variant="isEnabled ? 'default' : 'secondary'">
+            {{ isEnabled ? 'Enabled' : 'Off' }}
+          </Badge>
+          <Badge v-if="view" variant="outline">
+            {{ isEnabled ? 'Hybrid (FTS + Vector)' : 'Full-Text Only' }}
+          </Badge>
+        </div>
+        <CardDescription data-capability-summary>
+          {{ summaryLine }}
         </CardDescription>
       </div>
-      <Badge v-if="view" :variant="view.enabled ? 'default' : 'secondary'">
-        {{ view.enabled ? 'Hybrid (FTS + Vector)' : 'Full-Text Only' }}
-      </Badge>
+      <div v-if="view && !loadError" class="flex shrink-0 flex-wrap items-center gap-2">
+        <Button
+          v-if="isEnabled"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="pointer-coarse:min-h-11"
+          :disabled="busy"
+          @click="reembedAll.mutate()"
+        >
+          <Sparkles class="mr-1.5 size-3.5" aria-hidden="true" />
+          {{ reembedAll.isPending.value ? 'Queuing…' : 'Re-embed all knowledge' }}
+        </Button>
+        <Button
+          v-if="isEnabled"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="pointer-coarse:min-h-11"
+          :disabled="busy"
+          @click="save.mutate(false)"
+        >
+          Turn off
+        </Button>
+        <Button
+          type="button"
+          :variant="expanded ? 'secondary' : 'outline'"
+          size="sm"
+          data-capability-configure
+          class="pointer-coarse:min-h-11"
+          :aria-expanded="expanded"
+          :disabled="busy"
+          @click="toggleExpanded"
+        >
+          {{ expanded ? 'Close' : isEnabled ? 'Edit' : 'Configure' }}
+        </Button>
+      </div>
     </CardHeader>
-    <CardContent>
+
+    <CardContent v-if="loadError || setting.isPending.value || expanded" :class="expanded && !loadError && !setting.isPending.value ? 'border-t pt-5' : undefined">
       <p
         v-if="loadError"
         data-error
@@ -151,66 +220,48 @@ const loadError = computed(() =>
       >
         {{ loadError }}
       </p>
-      <div v-else-if="setting.isPending.value" class="flex flex-col gap-4" aria-busy="true">
-        <Skeleton class="h-11 w-full rounded-lg" />
-        <Skeleton class="h-11 w-full rounded-lg" />
+      <div v-else-if="setting.isPending.value" class="flex flex-col gap-3" aria-busy="true">
+        <Skeleton class="h-10 w-full rounded-lg" />
       </div>
-      <form v-else novalidate @submit.prevent="save.mutate(mode === 'enabled')">
+      <form v-else novalidate @submit.prevent="save.mutate(true)">
         <FieldGroup>
           <Field>
-            <FieldLabel for="embeddings-mode">Status</FieldLabel>
-            <Select v-model="mode" @update:model-value="clearFeedback">
-              <SelectTrigger id="embeddings-mode" class="w-full">
-                <SelectValue />
+            <FieldLabel for="embeddings-provider">Provider</FieldLabel>
+            <p v-if="compatibleProviders.length === 0" class="text-sm text-muted-foreground">
+              Add an OpenAI-compatible provider under Providers first (OpenAI, OpenRouter, LiteLLM, or local Ollama/LM Studio).
+            </p>
+            <Select v-else v-model="provider" @update:model-value="clearFeedback">
+              <SelectTrigger id="embeddings-provider" class="w-full">
+                <SelectValue placeholder="Choose a provider" />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="off">Off (Full-Text Search only)</SelectItem>
-                  <SelectItem value="enabled">Enabled (OpenAI-compatible provider)</SelectItem>
+                  <SelectItem v-for="p in compatibleProviders" :key="p.name" :value="p.name">
+                    {{ p.name }}
+                  </SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
+            <FieldDescription>
+              Local OpenAI-compatible servers such as Ollama or LM Studio work with or without an API key.
+            </FieldDescription>
           </Field>
 
-          <template v-if="mode === 'enabled'">
-            <Field>
-              <FieldLabel for="embeddings-provider">Provider</FieldLabel>
-              <p v-if="compatibleProviders.length === 0" class="text-sm text-muted-foreground">
-                Add an OpenAI-compatible provider under Providers first (OpenAI, OpenRouter, LiteLLM, or local Ollama/LM Studio).
-              </p>
-              <Select v-else v-model="provider" @update:model-value="clearFeedback">
-                <SelectTrigger id="embeddings-provider" class="w-full">
-                  <SelectValue placeholder="Choose a provider" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem v-for="p in compatibleProviders" :key="p.name" :value="p.name">
-                      {{ p.name }}
-                    </SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                Local OpenAI-compatible servers such as Ollama or LM Studio work with or without an API key.
-              </FieldDescription>
-            </Field>
-
-            <Field>
-              <FieldLabel for="embeddings-model">Embedding model</FieldLabel>
-              <Input
-                id="embeddings-model"
-                v-model="model"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="text-embedding-3-small or nomic-embed-text"
-                @input="clearFeedback"
-              />
-              <FieldDescription>
-                Changing models does not break existing results, though you should re-embed knowledge collections to index with the new model.
-              </FieldDescription>
-            </Field>
-          </template>
+          <Field>
+            <FieldLabel for="embeddings-model">Embedding model</FieldLabel>
+            <Input
+              id="embeddings-model"
+              v-model="model"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="text-embedding-3-small or nomic-embed-text"
+              @input="clearFeedback"
+            />
+            <FieldDescription>
+              Changing models does not break existing results, though you should re-embed knowledge collections to index with the new model.
+            </FieldDescription>
+          </Field>
 
           <FieldError v-if="refusal">{{ refusal }}</FieldError>
 
@@ -228,27 +279,36 @@ const loadError = computed(() =>
           </div>
 
           <div class="flex flex-wrap items-center gap-2 pt-1">
-            <Button type="submit" :disabled="busy || (mode === 'enabled' && compatibleProviders.length === 0)">
-              {{ save.isPending.value ? 'Saving…' : 'Save' }}
+            <Button type="submit" class="pointer-coarse:min-h-11" :disabled="busy || compatibleProviders.length === 0">
+              {{ save.isPending.value ? 'Saving…' : isEnabled ? 'Save' : 'Enable & save' }}
             </Button>
             <Button
-              v-if="mode === 'enabled'"
               type="button"
               variant="outline"
+              class="pointer-coarse:min-h-11"
               :disabled="busy || !provider || !model.trim()"
               @click="test.mutate()"
             >
               {{ test.isPending.value ? 'Testing…' : 'Test' }}
             </Button>
             <Button
-              v-if="view?.enabled"
+              v-if="isEnabled"
               type="button"
               variant="outline"
+              class="pointer-coarse:min-h-11"
               :disabled="busy"
-              @click="reembedAll.mutate()"
+              @click="save.mutate(false)"
             >
-              <Sparkles class="mr-1.5 size-3.5" />
-              {{ reembedAll.isPending.value ? 'Queuing…' : 'Re-embed all knowledge' }}
+              Turn off
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              class="pointer-coarse:min-h-11"
+              :disabled="busy"
+              @click="cancelEdit"
+            >
+              Cancel
             </Button>
           </div>
         </FieldGroup>

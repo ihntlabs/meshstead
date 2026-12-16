@@ -4,6 +4,7 @@ import { computed, reactive, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
@@ -25,6 +26,7 @@ const cards = computed(() => connections.data.value)
 // query data, and cleared after a successful save. A blank refusal is page-local too, so no card asks the server for nothing.
 const secrets = reactive<Record<string, string>>({})
 const blank = reactive<Record<string, boolean>>({})
+const editingKinds = reactive<Record<string, boolean>>({})
 
 const loadError = computed(() => {
   const e = connections.error.value
@@ -37,6 +39,7 @@ const connect = useMutation({
   mutationFn: ({ kind }: { kind: string }) => connectGit(kind, (secrets[kind] ?? '').trim()),
   onSuccess: (_data, { kind }) => {
     secrets[kind] = ''
+    editingKinds[kind] = false
     return queryClient.invalidateQueries({ queryKey: keys.connections.root() })
   },
 })
@@ -80,6 +83,10 @@ function cardError(card: GitConnectionView): string | null {
   return null
 }
 
+function isFormOpen(card: GitConnectionView): boolean {
+  return !card.account || Boolean(editingKinds[card.kind]) || Boolean(cardError(card))
+}
+
 async function handleOAuthConnect(card: GitConnectionView, scopePreset: string | null) {
   startingOAuthKind.value = card.kind
   try {
@@ -112,69 +119,107 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
 
     <ul v-else-if="cards" class="flex flex-col gap-4">
       <li v-for="card in cards" :key="card.kind" :data-connection="card.kind" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
-          <p v-if="card.account" data-connected class="text-sm text-muted-foreground">Connected as {{ card.account }} since {{ card.connectedAt ? date(card.connectedAt) : '' }}</p>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
+              <Badge v-if="card.account" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
+                Connected
+              </Badge>
+            </div>
+            <p v-if="card.account" data-connected class="text-sm text-muted-foreground">
+              Connected as {{ card.account }} since {{ card.connectedAt ? date(card.connectedAt) : '' }}
+            </p>
+          </div>
+
+          <div v-if="card.account" class="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-update-credentials
+              class="min-h-9 pointer-coarse:min-h-11"
+              :disabled="busy"
+              @click="editingKinds[card.kind] = !editingKinds[card.kind]"
+            >
+              {{ isFormOpen(card) ? 'Hide form' : 'Update credentials' }}
+            </Button>
+            <Button
+              v-if="card.id"
+              type="button"
+              variant="outline"
+              size="sm"
+              data-remove
+              class="min-h-9 text-destructive hover:bg-destructive/10 pointer-coarse:min-h-11"
+              :disabled="busy"
+              @click="confirmingRemove = card"
+            >
+              Remove
+            </Button>
+          </div>
         </div>
 
-        <!-- The setup help and link are the provider's own sentences; the page composes nothing with them. -->
-        <p class="text-sm leading-relaxed text-muted-foreground">{{ card.secretHelp }}</p>
-        <a v-if="card.helpUrl" data-help :href="card.helpUrl" target="_blank" rel="noopener noreferrer" class="w-fit text-sm text-primary underline-offset-4 hover:underline">
-          How to create a token
-        </a>
-
-        <p data-warning class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
-          While a command runs, any process or Git hook in the workspace can use this connection for anything the token allows,
-          including another member's process in a shared room. Meshstead does not narrow what the token itself allows. A token that can
-          push can also change or merge into main: only your provider's branch rules can stop that.
-        </p>
         <p v-if="card.account" data-lfs class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
           Git LFS is refused while this connection is active, rather than silently falling back to anonymous access.
         </p>
 
         <p v-if="cardError(card)" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ cardError(card) }}</p>
 
-        <OAuthConnectBanner
-          v-if="card.oauth?.available"
-          :kind="card.kind"
-          :display-name="card.displayName"
-          :connected="Boolean(card.account)"
-          :scope-options="card.oauth.scopeOptions"
-          :busy="busy || startingOAuthKind !== null"
-          @connect="handleOAuthConnect(card, $event)"
-        />
+        <template v-if="isFormOpen(card)">
+          <!-- The setup help and link are the provider's own sentences; the page composes nothing with them. -->
+          <p class="text-sm leading-relaxed text-muted-foreground">{{ card.secretHelp }}</p>
+          <a v-if="card.helpUrl" data-help :href="card.helpUrl" target="_blank" rel="noopener noreferrer" class="w-fit text-sm text-primary underline-offset-4 hover:underline">
+            How to create a token
+          </a>
 
-        <form class="flex flex-col gap-3 sm:flex-row" @submit.prevent="save(card)">
-          <Field class="min-w-0 flex-1">
-            <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
-            <SecretInput
-              :id="`token-${card.kind}`"
-              v-model="secrets[card.kind]"
-              autocomplete="off"
+          <p data-warning class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
+            While a command runs, any process or Git hook in the workspace can use this connection for anything the token allows,
+            including another member's process in a shared room. Meshstead does not narrow what the token itself allows. A token that can
+            push can also change or merge into main: only your provider's branch rules can stop that.
+          </p>
+
+          <OAuthConnectBanner
+            v-if="card.oauth?.available"
+            :kind="card.kind"
+            :display-name="card.displayName"
+            :connected="Boolean(card.account)"
+            :scope-options="card.oauth.scopeOptions"
+            :busy="busy || startingOAuthKind !== null"
+            @connect="handleOAuthConnect(card, $event)"
+          />
+
+          <form class="flex flex-col gap-3 sm:flex-row" @submit.prevent="save(card)">
+            <Field class="min-w-0 flex-1">
+              <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
+              <SecretInput
+                :id="`token-${card.kind}`"
+                v-model="secrets[card.kind]"
+                autocomplete="off"
+                :disabled="busy"
+              />
+              <FieldDescription v-if="card.account">Enter a new token to replace it.</FieldDescription>
+            </Field>
+            <!-- pointer-coarse:min-h-11 keeps the controls at a phone-usable height on touch screens. -->
+            <Button
+              type="submit"
+              class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
               :disabled="busy"
-            />
-            <FieldDescription v-if="card.account">Enter a new token to replace it.</FieldDescription>
-          </Field>
-          <!-- pointer-coarse:min-h-11 keeps the controls at a phone-usable height on touch screens. -->
-          <Button
-            type="submit"
-            class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
-            :disabled="busy"
-          >
-            {{ card.account ? 'Replace token' : 'Connect' }}
-          </Button>
-          <Button
-            v-if="card.id"
-            type="button"
-            variant="outline"
-            data-remove
-            class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
-            :disabled="busy"
-            @click="confirmingRemove = card"
-          >
-            Remove
-          </Button>
-        </form>
+            >
+              {{ card.account ? 'Replace token' : 'Connect' }}
+            </Button>
+            <Button
+              v-if="card.account"
+              type="button"
+              variant="ghost"
+              data-cancel-credentials
+              class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
+              :disabled="busy"
+              @click="editingKinds[card.kind] = false"
+            >
+              Cancel
+            </Button>
+          </form>
+        </template>
       </li>
     </ul>
 

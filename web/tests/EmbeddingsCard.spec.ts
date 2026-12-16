@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import EmbeddingsCard from '@/features/admin/components/EmbeddingsCard.vue'
-import { chooseOption, flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
 async function mountCard(routes: Record<string, Route> = {}) {
   const stub = stubApi({
@@ -53,8 +53,10 @@ describe('EmbeddingsCard', () => {
   it('shows Full-Text Only when disabled and allows configuring, testing, and saving an OpenAI-compatible provider', async () => {
     const { wrapper, fetchMock } = await mountCard()
     expect(wrapper.text()).toContain('Full-Text Only')
+    expect(wrapper.find('form').exists()).toBe(false)
 
-    await chooseOption(wrapper.get('#embeddings-mode').element, 'Enabled (OpenAI-compatible provider)')
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flush()
     await wrapper.get('#embeddings-model').setValue('nomic-embed-text')
 
     const testBtn = wrapper.findAll('button').find((b) => b.text() === 'Test')!

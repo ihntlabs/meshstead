@@ -16,11 +16,13 @@ const MemoryReconciliationCard = defineAsyncComponent(() => import('../component
     title="Capabilities"
     description="Organization-wide web search, voice, image generation, semantic embeddings, and external memory providers."
   >
-    <SearchCard />
-    <GifCard />
-    <VoiceCard />
-    <ImageGenCard />
-    <section class="flex flex-col gap-5 pt-2" aria-labelledby="capabilities-memory-heading">
+    <div class="flex flex-col gap-3">
+      <SearchCard />
+      <GifCard />
+      <VoiceCard />
+      <ImageGenCard />
+    </div>
+    <section class="flex flex-col gap-3 pt-2" aria-labelledby="capabilities-memory-heading">
       <div class="flex flex-col gap-1">
         <h2 id="capabilities-memory-heading" class="font-serif text-lg font-semibold tracking-[-0.01em]">
           Memory &amp; external providers

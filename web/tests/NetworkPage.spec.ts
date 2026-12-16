@@ -270,7 +270,7 @@ describe('NetworkPage', () => {
     await entry.get('[data-edit]').trigger('click')
     await flushPromises()
     expect(dialog()!.textContent).toContain('Edit 10.0.0.11:22')
-    const aliasInput = dialog()!.querySelector('#edit-network-alias') as HTMLInputElement
+    const aliasInput = dialog()!.querySelector('[data-edit-alias]') as HTMLInputElement
     aliasInput.value = 'appsvr2-prod'
     aliasInput.dispatchEvent(new Event('input'))
     const allSelects = wrapper.findAllComponents({ name: 'Select' })

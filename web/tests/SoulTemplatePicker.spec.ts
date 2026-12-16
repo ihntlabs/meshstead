@@ -33,7 +33,11 @@ describe('SoulTemplatePicker', () => {
     const { wrapper, calls } = await loaded()
 
     expect(calls).toContain('GET /api/admin/soul-templates')
-    expect(wrapper.text()).toContain('Templates')
+    expect(wrapper.find('[data-soul-templates-panel]').exists()).toBe(false)
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
+    await flush()
+
+    expect(wrapper.text()).toContain('Browse persona templates')
     expect(wrapper.text()).toContain('Coder')
     expect(wrapper.text()).toContain('Writes and runs code.')
     expect(wrapper.text()).toContain('List keeper')
@@ -42,6 +46,7 @@ describe('SoulTemplatePicker', () => {
 
   it('fills_an_empty_persona_without_asking', async () => {
     const { wrapper } = await loaded(mountPicker())
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
 
     await wrapper.findAll('[data-use-soul]')[0].trigger('click')
 
@@ -54,6 +59,7 @@ describe('SoulTemplatePicker', () => {
 
   it('applying_a_template_suggests_its_summary_as_the_role', async () => {
     const { wrapper } = await loaded(mountPicker())
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
 
     await wrapper.findAll('[data-use-soul]')[0].trigger('click')
 
@@ -62,6 +68,7 @@ describe('SoulTemplatePicker', () => {
 
   it('asks_before_replacing_an_existing_persona', async () => {
     const { wrapper } = await loaded(mountPicker('Write me first.'))
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
 
     await wrapper.findAll('[data-use-soul]')[0].trigger('click')
     await flush()
@@ -86,6 +93,7 @@ describe('SoulTemplatePicker', () => {
 
   it('a_whitespace_only_persona_counts_as_blank_and_needs_no_confirmation', async () => {
     const { wrapper } = await loaded(mountPicker('   \n  '))
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
 
     await wrapper.findAll('[data-use-soul]')[0].trigger('click')
 
@@ -96,11 +104,13 @@ describe('SoulTemplatePicker', () => {
   it('choosing_a_template_never_ticks_tools', async () => {
     // Choosing applies the soul and says nothing to the tools.
     const { wrapper } = await loaded(mountPicker())
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
     await wrapper.findAll('[data-use-soul]')[0].trigger('click')
     expect(wrapper.emitted('turnOn')).toBeUndefined()
 
     // One of the two suggested tools already ticked: "Turn these on" offers only the missing one.
     const some = await loaded(mountPicker('', ['terminal']))
+    await some.wrapper.get('[data-browse-soul-templates]').trigger('click')
     await some.wrapper.findAll('[data-use-soul]')[0].trigger('click')
     expect(some.wrapper.get('[data-turn-on]')).toBeTruthy()
     await some.wrapper.get('[data-turn-on]').trigger('click')
@@ -108,6 +118,7 @@ describe('SoulTemplatePicker', () => {
 
     // All suggested tools already ticked: no "Turn these on" button at all.
     const all = await loaded(mountPicker('', ['terminal', 'write_file']))
+    await all.wrapper.get('[data-browse-soul-templates]').trigger('click')
     await all.wrapper.findAll('[data-use-soul]')[0].trigger('click')
     expect(all.wrapper.text()).toContain('Recommended tools: terminal, write_file')
     expect(all.wrapper.find('[data-turn-on]').exists()).toBe(false)

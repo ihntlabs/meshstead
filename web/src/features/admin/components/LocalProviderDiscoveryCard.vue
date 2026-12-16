@@ -1,21 +1,37 @@
 <script setup lang="ts">
-import { Radar } from '@lucide/vue'
+import { ChevronDown, ChevronRight, Radar } from '@lucide/vue'
 import { useMutation } from '@tanstack/vue-query'
-import { computed, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import { discoverLocalProviders, type DiscoveredLocalRuntime } from '../api'
 
+const props = withDefaults(
+  defineProps<{
+    collapsedByDefault?: boolean
+  }>(),
+  { collapsedByDefault: false },
+)
+
 const emit = defineEmits<{
   select: [runtime: DiscoveredLocalRuntime]
 }>()
 
 const urlInputId = useId()
+const expanded = ref(!props.collapsedByDefault)
+const userToggled = ref(false)
 const discoveredRuntimes = shallowRef<DiscoveredLocalRuntime[] | null>(null)
 const customLocalUrl = ref('')
 const discoveryError = ref<string | null>(null)
+
+watch(
+  () => props.collapsedByDefault,
+  (collapsed) => {
+    if (!userToggled.value) expanded.value = !collapsed
+  },
+)
 
 const discoverMutation = useMutation({
   mutationFn: (customUrl?: string | null) => discoverLocalProviders(customUrl),
@@ -38,12 +54,21 @@ function runtimeLabel(kind: DiscoveredLocalRuntime['kind']) {
   return 'Local OpenAI-compatible'
 }
 
+function toggleExpanded() {
+  userToggled.value = true
+  expanded.value = !expanded.value
+}
+
 function runDiscover() {
+  userToggled.value = true
+  expanded.value = true
   discoverMutation.mutate(customLocalUrl.value)
 }
 
 onMounted(() => {
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('discover') === 'local') {
+    userToggled.value = true
+    expanded.value = true
     discoverMutation.mutate(null)
   }
 })
@@ -52,28 +77,38 @@ onMounted(() => {
 <template>
   <Card data-local-discovery-card class="shadow-soft">
     <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div class="flex flex-col gap-1">
-        <CardTitle class="flex items-center gap-2 text-base">
-          <Radar class="size-4 text-primary" aria-hidden="true" />
-          <span>Local runtimes (Ollama &amp; LM Studio)</span>
-        </CardTitle>
-        <p class="text-sm text-muted-foreground">
-          Automatically detect local models on this machine or a LAN host. Local providers do not require an API key.
-        </p>
-      </div>
+      <button
+        type="button"
+        data-local-discovery-toggle
+        class="flex min-h-9 min-w-0 flex-1 items-start gap-2 text-left pointer-coarse:min-h-11"
+        :aria-expanded="expanded"
+        @click="toggleExpanded"
+      >
+        <ChevronDown v-if="expanded" class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <ChevronRight v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <CardTitle class="flex items-center gap-2 text-base">
+            <Radar class="size-4 text-primary" aria-hidden="true" />
+            <span>Local runtimes (Ollama &amp; LM Studio)</span>
+          </CardTitle>
+          <p class="text-sm text-muted-foreground">
+            Automatically detect local models on this machine or a LAN host. Local providers do not require an API key.
+          </p>
+        </div>
+      </button>
       <Button
         type="button"
         variant="outline"
         size="sm"
         data-discover-local
-        class="min-h-10 shrink-0 pointer-coarse:min-h-11"
+        class="min-h-9 shrink-0 pointer-coarse:min-h-11"
         :disabled="isDiscovering"
         @click="runDiscover"
       >
         {{ isDiscovering ? 'Detecting…' : 'Detect local Ollama / LM Studio' }}
       </Button>
     </CardHeader>
-    <CardContent class="flex flex-col gap-3 pt-0">
+    <CardContent v-if="expanded" data-local-discovery-body class="flex flex-col gap-3 pt-0">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <label :for="urlInputId" class="sr-only">Optional local LAN address</label>
         <Input

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
@@ -22,6 +23,20 @@ const emit = defineEmits<{
   remove: []
   oauthConnect: [scopePreset: string | null]
 }>()
+
+const editingCredentials = shallowRef(false)
+
+watch(
+  () => [props.card.id, props.card.connectedAt] as const,
+  ([id, connectedAt], [prevId, prevConnectedAt]) => {
+    if (id && (id !== prevId || connectedAt !== prevConnectedAt)) {
+      editingCredentials.value = false
+    }
+  },
+)
+
+const isConnected = computed(() => Boolean(props.card.account))
+const showForm = computed(() => !isConnected.value || editingCredentials.value || Boolean(props.error))
 
 const addressModel = computed({
   get: () => props.address,
@@ -46,83 +61,118 @@ const submitLabel = computed(() =>
     :data-service-connection="card.kind"
     class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft sm:p-5"
   >
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
-      <div v-if="card.account" class="flex flex-col items-end gap-0.5 text-right text-sm text-muted-foreground">
-        <p data-connected>Connected as {{ card.account }} since {{ connectedDate }}</p>
-        <p v-if="card.address" data-address class="font-mono text-xs">{{ card.address }}</p>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
+          <Badge v-if="isConnected" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
+            Connected
+          </Badge>
+        </div>
+        <div v-if="card.account" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted-foreground">
+          <p data-connected>Connected as {{ card.account }} since {{ connectedDate }}</p>
+          <p v-if="card.address" data-address class="font-mono text-xs">{{ card.address }}</p>
+        </div>
       </div>
-    </div>
 
-    <p class="text-sm leading-relaxed text-muted-foreground">{{ card.secretHelp }}</p>
-    <a v-if="card.helpUrl" data-help :href="card.helpUrl" target="_blank" rel="noopener noreferrer" class="w-fit text-sm text-primary underline-offset-4 hover:underline">
-      How to make a token
-    </a>
-
-    <p data-scope-note class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
-      Agents can only use this connection in your private chat, and only at the address you connect. Sensitive actions still ask for your approval.
-    </p>
-
-    <p v-if="error" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ error }}</p>
-
-    <OAuthConnectBanner
-      v-if="card.oauth?.available"
-      :kind="card.kind"
-      :display-name="card.displayName"
-      :connected="Boolean(card.account)"
-      :scope-options="card.oauth.scopeOptions"
-      :busy="busy"
-      @connect="emit('oauthConnect', $event)"
-    />
-
-    <form class="flex flex-col gap-3" @submit.prevent="emit('save')">
-      <Field v-if="card.addressLabel" class="min-w-0">
-        <FieldLabel :for="`address-${card.kind}`">{{ card.addressLabel }}</FieldLabel>
-        <Input
-          :id="`address-${card.kind}`"
-          v-model="addressModel"
-          type="url"
-          inputmode="url"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="none"
-          spellcheck="false"
-          placeholder="http://192.168.1.20:8123"
-          :disabled="busy"
-        />
-        <FieldDescription v-if="card.addressHelp">{{ card.addressHelp }}</FieldDescription>
-      </Field>
-
-      <div class="flex flex-col gap-3 sm:flex-row">
-        <Field class="min-w-0 flex-1">
-          <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
-          <SecretInput
-            :id="`token-${card.kind}`"
-            v-model="secretModel"
-            autocomplete="off"
-            :disabled="busy"
-          />
-          <FieldDescription v-if="card.account">Enter a new token to replace it.</FieldDescription>
-        </Field>
+      <div v-if="isConnected" class="flex shrink-0 flex-wrap items-center gap-2">
         <Button
-          type="submit"
-          class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
+          type="button"
+          variant="outline"
+          size="sm"
+          data-update-credentials
+          class="min-h-9 pointer-coarse:min-h-11"
           :disabled="busy"
+          @click="editingCredentials = !editingCredentials"
         >
-          {{ submitLabel }}
+          {{ showForm ? 'Hide form' : 'Update credentials' }}
         </Button>
         <Button
           v-if="card.id"
           type="button"
           variant="outline"
+          size="sm"
           data-remove
-          class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
+          class="min-h-9 text-destructive hover:bg-destructive/10 pointer-coarse:min-h-11"
           :disabled="busy"
           @click="emit('remove')"
         >
           Remove
         </Button>
       </div>
-    </form>
+    </div>
+
+    <p v-if="error" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ error }}</p>
+
+    <template v-if="showForm">
+      <p class="text-sm leading-relaxed text-muted-foreground">{{ card.secretHelp }}</p>
+      <a v-if="card.helpUrl" data-help :href="card.helpUrl" target="_blank" rel="noopener noreferrer" class="w-fit text-sm text-primary underline-offset-4 hover:underline">
+        How to make a token
+      </a>
+
+      <p data-scope-note class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
+        Agents can only use this connection in your private chat, and only at the address you connect. Sensitive actions still ask for your approval.
+      </p>
+
+      <OAuthConnectBanner
+        v-if="card.oauth?.available"
+        :kind="card.kind"
+        :display-name="card.displayName"
+        :connected="Boolean(card.account)"
+        :scope-options="card.oauth.scopeOptions"
+        :busy="busy"
+        @connect="emit('oauthConnect', $event)"
+      />
+
+      <form class="flex flex-col gap-3" @submit.prevent="emit('save')">
+        <Field v-if="card.addressLabel" class="min-w-0">
+          <FieldLabel :for="`address-${card.kind}`">{{ card.addressLabel }}</FieldLabel>
+          <Input
+            :id="`address-${card.kind}`"
+            v-model="addressModel"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="http://192.168.1.20:8123"
+            :disabled="busy"
+          />
+          <FieldDescription v-if="card.addressHelp">{{ card.addressHelp }}</FieldDescription>
+        </Field>
+
+        <div class="flex flex-col gap-3 sm:flex-row">
+          <Field class="min-w-0 flex-1">
+            <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
+            <SecretInput
+              :id="`token-${card.kind}`"
+              v-model="secretModel"
+              autocomplete="off"
+              :disabled="busy"
+            />
+            <FieldDescription v-if="card.account">Enter a new token to replace it.</FieldDescription>
+          </Field>
+          <Button
+            type="submit"
+            class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
+            :disabled="busy"
+          >
+            {{ submitLabel }}
+          </Button>
+          <Button
+            v-if="isConnected"
+            type="button"
+            variant="ghost"
+            data-cancel-credentials
+            class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
+            :disabled="busy"
+            @click="editingCredentials = false"
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </template>
   </li>
 </template>

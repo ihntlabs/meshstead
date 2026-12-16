@@ -120,11 +120,15 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   it('lists_the_rooms_and_the_create_forms_pick_lists', async () => {
     const { wrapper } = await mountPage([room({ id: 'r1', name: 'Kitchen table', people: ['p1'] })])
 
-    const headings = wrapper.findAll('section h2').map((h) => h.text())
+    const headings = wrapper.findAll('h2').map((h) => h.text())
     expect(headings).toContain('Rooms')
     expect(wrapper.text()).toContain('Kitchen table')
-    // The create form offers everyone and every agent.
-    expect(wrapper.get('form').findAll('label').map((l) => l.text())).toEqual([
+    expect(wrapper.find('form').exists()).toBe(false)
+
+    // Open the New room dialog and verify it offers everyone and every agent.
+    await wrapper.get('[data-new-room]').trigger('click')
+    await until(() => expect(dialog()?.querySelector('form')).not.toBeNull())
+    expect([...dialog()!.querySelectorAll('form label')].map((l) => l.textContent?.trim())).toEqual([
       'Name',
       'Everyone in organizationAutomatically includes current and future members',
       'The gardener',
@@ -159,15 +163,20 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   it('creating_a_room_posts_it_and_refreshes_the_list', async () => {
     const { wrapper, calls, fetchMock } = await mountPage([])
 
-    await wrapper.get('input#room-name').setValue('Kitchen table')
-    await wrapper.get('form').trigger('submit')
+    await wrapper.get('[data-new-room]').trigger('click')
+    await until(() => expect(dialog()?.querySelector('input#room-name')).not.toBeNull())
+    const nameInput = dialog()!.querySelector<HTMLInputElement>('input#room-name')!
+    nameInput.value = 'Kitchen table'
+    nameInput.dispatchEvent(new Event('input'))
+    await flush()
+    dialog()!.querySelector<HTMLFormElement>('form#create-room-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     for (let i = 0; i < 4; i++) await flush()
 
     expect(calls).toContain('POST /api/rooms')
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(JSON.parse(post![1]!.body as string)).toEqual({ name: 'Kitchen table', people: [], agents: [] })
     expect(calls.filter((c) => c === 'GET /api/admin/rooms')).toHaveLength(2)
-    expect((wrapper.get('input#room-name').element as HTMLInputElement).value).toBe('')
+    expect(dialog()).toBeNull()
   })
 
   it('the_page_asks_for_no_room_settings', async () => {
@@ -483,13 +492,19 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       expect(card.get('[data-room-group]').text()).toBe('Engineering (all members)')
       expect(card.get('[data-room-agents]').text()).toContain('The cartographer')
 
-      await wrapper.get('input#room-name').setValue('Eng Standup')
-      wrapper.get('form').findComponent({ name: 'Select' }).vm.$emit('update:modelValue', 'g-eng')
+      await wrapper.get('[data-new-room]').trigger('click')
+      await until(() => expect(dialog()?.querySelector('input#room-name')).not.toBeNull())
+      const nameInput = dialog()!.querySelector<HTMLInputElement>('input#room-name')!
+      nameInput.value = 'Eng Standup'
+      nameInput.dispatchEvent(new Event('input'))
       await flush()
-      const checkboxes = wrapper.get('form').findAll('button[role="checkbox"]')
+      wrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', 'g-eng')
+      await flush()
+      const checkboxes = [...dialog()!.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]')]
       // Index 0: Everyone in org, Index 1: Open to everyone in this group
-      await checkboxes[1]!.trigger('click')
-      await wrapper.get('form').trigger('submit')
+      checkboxes[1]!.click()
+      await flush()
+      dialog()!.querySelector<HTMLFormElement>('form#create-room-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
       for (let i = 0; i < 4; i++) await flush()
 
       expect(calls).toContain('POST /api/rooms')

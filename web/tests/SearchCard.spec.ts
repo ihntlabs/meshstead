@@ -73,6 +73,10 @@ function pointerEvent(type: string, at = 0): Event {
 }
 
 const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find((b) => b.text() === label)
+const openConfig = async (wrapper: ReturnType<typeof mount>) => {
+  await wrapper.get('[data-capability-configure]').trigger('click')
+  await settle()
+}
 const save = (wrapper: ReturnType<typeof mount>) => button(wrapper, 'Save')!
 const keyInput = (wrapper: ReturnType<typeof mount>) => wrapper.get('input#search-key').element as HTMLInputElement
 const alerts = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('[role="alert"]').map((a) => a.text())
@@ -100,6 +104,7 @@ describe('SearchCard', () => {
 
   it('off_shows_no_field_no_notice_and_no_turn_off', async () => {
     const { wrapper } = await mountCard(off)
+    await openConfig(wrapper)
 
     expect(wrapper.find('input#search-key').exists()).toBe(false)
     expect(wrapper.find('input#search-url').exists()).toBe(false)
@@ -111,6 +116,7 @@ describe('SearchCard', () => {
 
   it('shows_the_key_field_for_brave_and_the_address_field_for_searxng', async () => {
     const { wrapper } = await mountCard(off)
+    await openConfig(wrapper)
 
     await choose(wrapper, 'Brave Search API')
     expect(wrapper.find('input#search-key').exists()).toBe(true)
@@ -127,6 +133,7 @@ describe('SearchCard', () => {
 
   it('brave_with_a_saved_key_shows_only_its_last_four', async () => {
     const { wrapper } = await mountCard(brave)
+    await openConfig(wrapper)
 
     expect(wrapper.get('#search-kind').text()).toBe('Brave Search API')
     expect(keyInput(wrapper).type).toBe('password')
@@ -137,12 +144,14 @@ describe('SearchCard', () => {
 
   it('a_saved_key_with_no_last_four_shows_a_plain_mask', async () => {
     const { wrapper } = await mountCard({ ...brave, keyLast4: null })
+    await openConfig(wrapper)
 
     expect(keyInput(wrapper).placeholder).toBe('••••')
   })
 
   it('searxng_with_an_address_fills_the_address_and_asks_for_no_key', async () => {
     const { wrapper } = await mountCard(searxng)
+    await openConfig(wrapper)
 
     expect(wrapper.get('#search-kind').text()).toBe('SearXNG (self-hosted)')
     expect((wrapper.get('input#search-url').element as HTMLInputElement).value).toBe('http://searxng:8080')
@@ -152,6 +161,7 @@ describe('SearchCard', () => {
 
   it('never_puts_the_key_in_the_field', async () => {
     const { wrapper, client } = await mountCard(brave)
+    await openConfig(wrapper)
 
     expect(keyInput(wrapper).value).toBe('')
     expect(wrapper.html()).not.toContain('value="')
@@ -160,6 +170,7 @@ describe('SearchCard', () => {
     expect(keyInput(wrapper).value).toBe(TYPED_KEY)
     await wrapper.get('form').trigger('submit')
     await settle()
+    await openConfig(wrapper)
     expect(keyInput(wrapper).value).toBe('')
     expect(wrapper.text()).not.toContain(TYPED_KEY)
     expect(wrapper.html()).not.toContain(TYPED_KEY)
@@ -171,6 +182,7 @@ describe('SearchCard', () => {
 
   it('never_echoes_a_key_it_was_sent_into_its_refusal', async () => {
     const { wrapper } = await mountCard(brave, { [PUT]: { status: 400, body: { title: SHORT_KEY } } })
+    await openConfig(wrapper)
 
     await wrapper.get('input#search-key').setValue('short')
     await wrapper.get('form').trigger('submit')
@@ -182,6 +194,7 @@ describe('SearchCard', () => {
 
   it('the_notice_for_the_chosen_service_is_always_shown', async () => {
     const { wrapper } = await mountCard(brave)
+    await openConfig(wrapper)
 
     expect(wrapper.get('[data-notice]').text()).toBe(NOTICE_BRAVE)
     expect(wrapper.text()).not.toContain('passes them on to the search engines')
@@ -196,6 +209,7 @@ describe('SearchCard', () => {
 
   it('the_notice_comes_before_the_save_button', async () => {
     const { wrapper } = await mountCard(searxng)
+    await openConfig(wrapper)
 
     const notice = wrapper.get('[data-notice]').element
     expect(notice.compareDocumentPosition(save(wrapper).element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -203,6 +217,7 @@ describe('SearchCard', () => {
 
   it('saving_brave_sends_the_key_and_says_so', async () => {
     const { wrapper, fetchMock } = await mountCard(off)
+    await openConfig(wrapper)
 
     await choose(wrapper, 'Brave Search API')
     await wrapper.get('input#search-key').setValue(TYPED_KEY)
@@ -215,6 +230,7 @@ describe('SearchCard', () => {
 
   it('an_empty_key_is_sent_as_null_so_the_stored_one_is_kept', async () => {
     const { wrapper, fetchMock } = await mountCard(brave)
+    await openConfig(wrapper)
 
     await wrapper.get('form').trigger('submit')
     await settle()
@@ -224,6 +240,7 @@ describe('SearchCard', () => {
 
   it('saving_searxng_sends_the_address_and_no_key', async () => {
     const { wrapper, fetchMock } = await mountCard(off)
+    await openConfig(wrapper)
 
     await choose(wrapper, 'SearXNG (self-hosted)')
     await wrapper.get('input#search-url').setValue('http://searxng:8080')
@@ -236,6 +253,7 @@ describe('SearchCard', () => {
 
   it('a_key_typed_for_brave_is_not_sent_once_searxng_is_chosen', async () => {
     const { wrapper, fetchMock } = await mountCard(off)
+    await openConfig(wrapper)
 
     await choose(wrapper, 'Brave Search API')
     await wrapper.get('input#search-key').setValue(TYPED_KEY)
@@ -255,6 +273,7 @@ describe('SearchCard', () => {
     )
     const wrapper = mount(SearchCard, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
     await settle()
+    await openConfig(wrapper)
 
     expect(save(wrapper).attributes('disabled')).toBeUndefined()
     await wrapper.get('form').trigger('submit')
@@ -268,7 +287,7 @@ describe('SearchCard', () => {
 
     release({ status: 204 })
     await settle()
-    expect(save(wrapper).attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-capability-configure]').attributes('disabled')).toBeUndefined()
     expect(toast.success).toHaveBeenCalledTimes(1)
   })
 
@@ -279,6 +298,7 @@ describe('SearchCard', () => {
     ['a bad address', 'searxng', BAD_ADDRESS, 'search-url'],
   ])('a_400_shows_its_sentence_for_%s', async (_name, kind, sentence, fieldId) => {
     const { wrapper } = await mountCard(off, { [PUT]: { status: 400, body: { title: sentence } } })
+    await openConfig(wrapper)
     await choose(wrapper, kind === 'brave' ? 'Brave Search API' : 'SearXNG (self-hosted)')
     await wrapper.get(kind === 'brave' ? 'input#search-key' : 'input#search-url').setValue(kind === 'brave' ? 'x y' : 'ftp://nope')
     await wrapper.get('form').trigger('submit')
@@ -294,6 +314,7 @@ describe('SearchCard', () => {
 
   it('a_refusal_clears_when_the_field_is_edited', async () => {
     const { wrapper } = await mountCard(searxng, { [PUT]: { status: 400, body: { title: BAD_ADDRESS } } })
+    await openConfig(wrapper)
 
     await wrapper.get('form').trigger('submit')
     await settle()
@@ -305,6 +326,7 @@ describe('SearchCard', () => {
 
   it('a_failure_that_is_not_a_refusal_is_a_toast_and_the_form_stays', async () => {
     const { wrapper } = await mountCard(brave, { [PUT]: { status: 500, body: { title: 'Something broke.' } } })
+    await openConfig(wrapper)
 
     await wrapper.get('input#search-key').setValue(TYPED_KEY)
     await wrapper.get('form').trigger('submit')
@@ -317,6 +339,7 @@ describe('SearchCard', () => {
 
   it('off_saves_off', async () => {
     const { wrapper, fetchMock } = await mountCard(brave)
+    await openConfig(wrapper)
 
     await choose(wrapper, 'Off')
     await wrapper.get('form').trigger('submit')
@@ -341,7 +364,7 @@ describe('SearchCard', () => {
 
     expect(putBody(stub.fetchMock)).toEqual({ kind: 'off', url: null, apiKey: null })
     expect(toast.success).toHaveBeenCalledWith('Web search turned off.')
-    expect(wrapper.get('#search-kind').text()).toBe('Off')
+    expect(wrapper.get('[data-capability-status]').text()).toBe('Off')
     expect(wrapper.find('input#search-key').exists()).toBe(false)
     expect(button(wrapper, 'Turn off')).toBeUndefined()
   })
@@ -352,6 +375,7 @@ describe('SearchCard', () => {
     stubApi({ [GET]: { status: 200, body: off }, [PUT]: { status: 204 } })
     const wrapper = mount(SearchCard, { global: { plugins: [queryPlugin(client)] }, attachTo: document.body })
     await settle()
+    await openConfig(wrapper)
     expect(client.getQueryState(keys.tools.all())!.isInvalidated).toBe(false)
 
     await choose(wrapper, 'SearXNG (self-hosted)')
