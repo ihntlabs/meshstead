@@ -76,7 +76,7 @@ const selectedChannelId = computed({
   get() {
     const q = typeof route.query.channel === 'string' ? route.query.channel : ''
     if (q && railItems.value.some((i) => i.id === q)) return q
-    const sorted = [...railItems.value].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+    const sorted = railItems.value.toSorted((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
     return sorted[0]?.id ?? 'telegram'
   },
   set(id: string) {

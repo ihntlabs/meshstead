@@ -8,6 +8,7 @@ import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { listStandingApprovals, revokeStandingApproval } from '../api'
 
@@ -56,12 +57,17 @@ const error = computed(() => {
         </div>
 
         <template v-else>
-          <div v-if="data && !data.active.length" class="flex items-center gap-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-            <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground" aria-hidden="true">
-              <ShieldCheck class="size-5" />
-            </span>
-            <p data-empty class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">No standing approvals.</p>
-          </div>
+          <Empty v-if="data && !data.active.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
+            <EmptyHeader>
+              <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground">
+                <ShieldCheck class="size-5" aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No standing approvals.</EmptyTitle>
+              <EmptyDescription class="text-muted-foreground">
+                Actions you choose to always allow during chats will appear here.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
 
           <ul v-else-if="data" class="flex flex-col gap-3">
             <li v-for="rule in data.active" :key="rule.id" data-rule class="flex items-center justify-between gap-3 rounded-2xl border bg-card p-4 shadow-soft">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Check, Copy, ExternalLink, Eye, EyeOff, KeyRound, Lock, Radar, RefreshCw, Sparkles } from '@lucide/vue'
+import { Check, Copy, ExternalLink, KeyRound, Lock, Radar, RefreshCw, Sparkles } from '@lucide/vue'
 import { useClipboard, useIntervalFn } from '@vueuse/core'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, useTemplateRef } from 'vue'
 import {
   cancelChatGptSignIn,
   discoverLocalProviders,
@@ -17,6 +17,8 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Spinner } from '@/shared/ui/spinner'
 
 const emit = defineEmits<{
@@ -30,16 +32,48 @@ type QuickstartPreset = {
   id: QuickstartPresetId
   label: string
   defaultModel: string
+  suggestedModels: string[]
   placeholder: string
   isAccount?: boolean
 }
 
 const PRESETS: QuickstartPreset[] = [
-  { id: 'anthropic', label: 'Anthropic', defaultModel: 'claude-sonnet-4-6', placeholder: 'sk-ant-…' },
-  { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.2', placeholder: 'sk-…' },
-  { id: 'openrouter', label: 'OpenRouter', defaultModel: 'anthropic/claude-sonnet-4-6', placeholder: 'sk-or-…' },
-  { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-pro', placeholder: 'AIza…' },
-  { id: 'chatgpt', label: 'ChatGPT Sign-In', defaultModel: 'gpt-5.2', placeholder: '', isAccount: true },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    defaultModel: 'claude-sonnet-4-6',
+    suggestedModels: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
+    placeholder: 'sk-ant-…',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    defaultModel: 'gpt-5.2',
+    suggestedModels: ['gpt-5.2', 'gpt-5-mini', 'gpt-4.1'],
+    placeholder: 'sk-…',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    defaultModel: 'anthropic/claude-sonnet-4-6',
+    suggestedModels: ['anthropic/claude-sonnet-4-6', 'openai/gpt-5.2', 'google/gemini-2.5-pro'],
+    placeholder: 'sk-or-…',
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-2.5-pro',
+    suggestedModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    placeholder: 'AIza…',
+  },
+  {
+    id: 'chatgpt',
+    label: 'ChatGPT Sign-In',
+    defaultModel: 'gpt-5.2',
+    suggestedModels: ['gpt-5.2'],
+    placeholder: '',
+    isAccount: true,
+  },
 ]
 
 const DEFAULT_AGENT_NAME = 'Jules'
@@ -73,7 +107,7 @@ const selectedLocalModels = ref<Record<string, string>>({})
 const selectedPresetId = ref<QuickstartPresetId>('anthropic')
 const apiKey = ref('')
 const model = ref(PRESETS[0]!.defaultModel)
-const showKey = ref(false)
+const presetButtonRefs = useTemplateRef<HTMLButtonElement[]>('presetButtonRefs')
 const busy = ref(false)
 const busyLocalUrl = ref<string | null>(null)
 const error = ref('')
@@ -147,6 +181,21 @@ function choosePreset(preset: QuickstartPreset) {
   apiKey.value = ''
   model.value = preset.defaultModel
   error.value = ''
+}
+
+function onPresetKeydown(e: KeyboardEvent, index: number) {
+  if (anyBusy.value) return
+  let nextIndex: number | null = null
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIndex = (index + 1) % PRESETS.length
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIndex = (index - 1 + PRESETS.length) % PRESETS.length
+  else if (e.key === 'Home') nextIndex = 0
+  else if (e.key === 'End') nextIndex = PRESETS.length - 1
+  if (nextIndex === null) return
+  e.preventDefault()
+  const nextPreset = PRESETS[nextIndex]
+  if (!nextPreset) return
+  choosePreset(nextPreset)
+  presetButtonRefs.value?.[nextIndex]?.focus()
 }
 
 function setLocalModel(baseUrl: string, value: string) {
@@ -372,15 +421,23 @@ async function onSkip() {
             <label :for="`${uid}-local-model-${rt.suggestedSlug}`" class="text-xs font-medium text-muted-foreground">
               Model
             </label>
-            <select
-              :id="`${uid}-local-model-${rt.suggestedSlug}`"
-              :value="selectedLocalModels[rt.baseUrl] ?? rt.models[0]"
-              data-quickstart-local-model
-              class="min-h-10 w-full rounded-xl border border-input bg-background px-3 py-1.5 font-mono text-xs text-foreground"
-              @change="setLocalModel(rt.baseUrl, ($event.target as HTMLSelectElement).value)"
+            <Select
+              :model-value="selectedLocalModels[rt.baseUrl] ?? rt.models[0]"
+              @update:model-value="(v) => setLocalModel(rt.baseUrl, String(v))"
             >
-              <option v-for="m in rt.models" :key="m" :value="m">{{ m }}</option>
-            </select>
+              <SelectTrigger
+                :id="`${uid}-local-model-${rt.suggestedSlug}`"
+                data-quickstart-local-model
+                class="min-h-10 w-full font-mono text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="m in rt.models" :key="m" :value="m" class="font-mono text-xs">
+                  {{ m }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div v-else-if="rt.models.length === 1" class="text-xs text-muted-foreground">
             Model: <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ rt.models[0] }}</code>
@@ -388,7 +445,11 @@ async function onSkip() {
           <Input
             v-else
             :model-value="selectedLocalModels[rt.baseUrl] ?? ''"
+            :aria-label="`${runtimeLabel(rt.kind)} model name`"
             data-quickstart-local-model
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             placeholder="Model name (e.g. qwen2.5:14b)"
             class="font-mono text-xs"
             @update:model-value="setLocalModel(rt.baseUrl, String($event))"
@@ -413,11 +474,13 @@ async function onSkip() {
     <div class="flex flex-col gap-3.5">
       <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Choose a cloud provider">
         <button
-          v-for="preset in PRESETS"
+          v-for="(preset, idx) in PRESETS"
           :key="preset.id"
+          ref="presetButtonRefs"
           type="button"
           role="radio"
           :aria-checked="selectedPresetId === preset.id"
+          :tabindex="selectedPresetId === preset.id ? 0 : -1"
           :data-quickstart-preset="preset.id"
           :class="[
             'flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-medium transition-colors',
@@ -428,6 +491,7 @@ async function onSkip() {
           ]"
           :disabled="anyBusy"
           @click="choosePreset(preset)"
+          @keydown="onPresetKeydown($event, idx)"
         >
           <KeyRound v-if="!preset.isAccount" class="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
           <span>{{ preset.label }}</span>
@@ -498,28 +562,17 @@ async function onSkip() {
         <FieldGroup class="gap-3">
           <Field>
             <FieldLabel :for="apiKeyInputId">{{ selectedPreset.label }} API key</FieldLabel>
-            <div class="relative flex items-center">
-              <Input
-                :id="apiKeyInputId"
-                v-model="apiKey"
-                :type="showKey ? 'text' : 'password'"
-                data-quickstart-apikey
-                :placeholder="selectedPreset.placeholder"
-                autocomplete="off"
-                spellcheck="false"
-                class="pr-11 font-mono text-sm"
-                required
-              />
-              <button
-                type="button"
-                class="absolute right-1 inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground"
-                :aria-label="showKey ? 'Hide API key' : 'Show API key'"
-                @click="showKey = !showKey"
-              >
-                <EyeOff v-if="showKey" class="size-4" />
-                <Eye v-else class="size-4" />
-              </button>
-            </div>
+            <SecretInput
+              :id="apiKeyInputId"
+              v-model="apiKey"
+              data-quickstart-apikey
+              :placeholder="selectedPreset.placeholder"
+              autocomplete="off"
+              show-label="Show API key"
+              hide-label="Hide API key"
+              class="font-mono text-sm"
+              required
+            />
             <FieldDescription class="flex items-center gap-1.5 text-xs">
               <Lock class="size-3 shrink-0" aria-hidden="true" />
               <span>Verified directly on your server and encrypted at rest.</span>
@@ -531,10 +584,34 @@ async function onSkip() {
             <Input
               :id="modelInputId"
               v-model="model"
+              :list="`${modelInputId}-suggestions`"
               data-quickstart-model
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               class="font-mono text-xs"
               :placeholder="selectedPreset.defaultModel"
             />
+            <datalist :id="`${modelInputId}-suggestions`">
+              <option v-for="suggested in selectedPreset.suggestedModels" :key="suggested" :value="suggested" />
+            </datalist>
+            <div v-if="selectedPreset.suggestedModels.length > 1" class="flex flex-wrap gap-1.5 pt-0.5">
+              <button
+                v-for="suggested in selectedPreset.suggestedModels"
+                :key="suggested"
+                type="button"
+                data-quickstart-model-suggestion
+                :class="[
+                  'inline-flex min-h-7 items-center rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors pointer-coarse:min-h-11',
+                  model === suggested
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                ]"
+                @click="model = suggested"
+              >
+                {{ suggested }}
+              </button>
+            </div>
           </Field>
         </FieldGroup>
 

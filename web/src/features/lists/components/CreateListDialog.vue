@@ -6,6 +6,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 
 const props = defineProps<{
   rooms: Room[]
@@ -21,7 +22,6 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { default: false })
 
 const nameId = useId()
-const scopeId = useId()
 const roomSelectId = useId()
 
 const name = shallowRef('')
@@ -58,7 +58,7 @@ function submit() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="sm:max-w-md">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <DialogHeader>
         <DialogTitle>New list</DialogTitle>
         <DialogDescription>
@@ -70,13 +70,14 @@ function submit() {
           <Label :for="nameId">List name</Label>
           <Input :id="nameId" v-model="name" maxlength="100" placeholder="Shopping, Packing, Weekend chores…" required />
         </div>
-        <div class="flex flex-col gap-1.5">
-          <Label :for="scopeId">Who can see it</Label>
-          <div :id="scopeId" class="grid grid-cols-2 gap-2">
+        <fieldset class="flex flex-col gap-1.5">
+          <legend class="text-sm font-medium leading-none">Who can see it</legend>
+          <div class="grid grid-cols-2 gap-2">
             <Button
               type="button"
               :variant="scope === 'person' ? 'default' : 'outline'"
-              class="min-h-10"
+              class="min-h-10 pointer-coarse:min-h-11"
+              :aria-pressed="scope === 'person'"
               @click="scope = 'person'"
             >
               Just me
@@ -84,23 +85,25 @@ function submit() {
             <Button
               type="button"
               :variant="scope === 'room' ? 'default' : 'outline'"
-              class="min-h-10"
+              class="min-h-10 pointer-coarse:min-h-11"
+              :aria-pressed="scope === 'room'"
               :disabled="rooms.length === 0"
               @click="scope = 'room'"
             >
               Shared room
             </Button>
           </div>
-        </div>
+        </fieldset>
         <div v-if="scope === 'room'" class="flex flex-col gap-1.5">
           <Label :for="roomSelectId">Room</Label>
-          <select
-            :id="roomSelectId"
-            v-model="roomId"
-            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
-          </select>
+          <Select v-model="roomId">
+            <SelectTrigger :id="roomSelectId" class="w-full">
+              <SelectValue placeholder="Select a room" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         <p v-if="errorMessage" class="text-sm text-destructive" role="alert">{{ errorMessage }}</p>
         <DialogFooter class="gap-2">

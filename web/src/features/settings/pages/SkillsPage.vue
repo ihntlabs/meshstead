@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { BookOpen, Plus, Upload } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, useId, watch } from 'vue'
 import { listAgents } from '@/features/admin/api'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { useSession } from '@/features/auth/store'
@@ -10,6 +10,8 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SkillDetailDialog from '../components/SkillDetailDialog.vue'
 import SkillImportDialog from '../components/SkillImportDialog.vue'
@@ -17,6 +19,7 @@ const SkillCreateDialog = defineAsyncComponent(() => import('../components/Skill
 import { listSharedSkills, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
 
 const SHARED_SCOPE = '__shared__'
+const agentSelectId = useId()
 
 const queryClient = useQueryClient()
 const session = useSession()
@@ -104,7 +107,7 @@ const groupedSkills = computed<SkillGroup[]>(() => {
   }
   const groups: SkillGroup[] = []
   for (const [name, rows] of byName.entries()) {
-    const sorted = [...rows].sort((a, b) => reachRank(a.reach) - reachRank(b.reach))
+    const sorted = rows.toSorted((a, b) => reachRank(a.reach) - reachRank(b.reach))
     const primary = sorted[0]!
     const extras = sorted.slice(1)
     const allExtraRooms = extras.every((r) => r.reach === 'room')
@@ -154,13 +157,18 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
 <template>
   <AdminPage title="Skills" description="Repeatable skills learned by agents or imported into your threads.">
     <div class="flex flex-wrap items-end justify-between gap-3">
-      <label class="flex w-full max-w-xs flex-col gap-1.5 text-sm font-semibold">
-        Agent
-        <select v-model="agent" data-agent class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" @change="close">
-          <option value="__shared__">Shared library</option>
-          <option v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-        </select>
-      </label>
+      <div class="flex w-full max-w-xs flex-col gap-1.5">
+        <Label :for="agentSelectId" class="text-sm font-semibold">Agent</Label>
+        <Select v-model="agent" @update:model-value="close">
+          <SelectTrigger :id="agentSelectId" data-agent class="w-full">
+            <SelectValue placeholder="Select an agent" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__shared__">Shared library</SelectItem>
+            <SelectItem v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <div class="flex flex-wrap items-center gap-2">
         <Button size="sm" class="min-h-9 pointer-coarse:min-h-11" data-create-skill-open :disabled="!agent || (isSharedScope && !isAdmin)" @click="createOpen = true">
           <Plus class="mr-1.5 size-4" />

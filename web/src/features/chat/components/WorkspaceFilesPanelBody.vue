@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ChevronRight, ExternalLink, FileText, Folder, Globe, RefreshCw, Square } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { Button } from '@/shared/ui/button'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type { WorkspaceFolder, WorkspacePorts } from '../types'
 import FileTextPreview from './FileTextPreview.vue'
 
@@ -52,6 +54,7 @@ const emit = defineEmits<{
   stopPreview: []
 }>()
 
+const workspaceSelectId = useId()
 const customPort = ref<string | number>('')
 function submitCustomPort() {
   const port = Number.parseInt(String(customPort.value).trim(), 10)
@@ -78,17 +81,22 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
   </template>
 
   <template v-else-if="workspaces">
-    <label class="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-      Workspace
-      <select
-        class="h-9 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
-        :value="selectedRef ?? ''"
-        @change="emit('pick', ($event.target as HTMLSelectElement).value)"
+    <div class="flex flex-col gap-1">
+      <Label :for="workspaceSelectId" class="text-xs font-medium text-muted-foreground">Workspace</Label>
+      <Select
+        :model-value="selectedRef ?? undefined"
+        @update:model-value="(v) => { if (v) emit('pick', String(v)) }"
       >
-        <option v-if="!selectedRef" value="" disabled>Choose a workspace</option>
-        <option v-for="row in pickerRows" :key="row.ref" :value="row.ref" :data-workspace="row.ref">{{ row.text }}</option>
-      </select>
-    </label>
+        <SelectTrigger :id="workspaceSelectId" data-workspace-select class="h-9 w-full text-sm">
+          <SelectValue placeholder="Choose a workspace" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem v-for="row in pickerRows" :key="row.ref" :value="row.ref" :data-workspace="row.ref">
+            {{ row.text }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
 
     <template v-if="selectedRef">
       <div v-if="previewEnabled" data-preview-ports class="flex flex-col gap-2 rounded-lg border bg-card p-2.5">

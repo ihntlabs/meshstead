@@ -191,8 +191,8 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     await flush()
 
     const checkbox = wrapper.get('[data-allow-personal-devices]')
-    expect((checkbox.element as HTMLInputElement).checked).toBe(true)
-    await checkbox.setValue(false)
+    expect(checkbox.attributes('data-state')).toBe('checked')
+    await checkbox.trigger('click')
     await flush()
     expect(calls).toContain('PUT /api/admin/personal-devices')
   })

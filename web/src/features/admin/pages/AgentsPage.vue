@@ -5,6 +5,8 @@ import { nouns } from '@/shared/nouns'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
@@ -115,7 +117,16 @@ function turnOffAllTools() {
               </Field>
               <Field>
                 <FieldLabel for="agent-id">ID</FieldLabel>
-                <Input id="agent-id" v-model="form.id" :disabled="!isNew || busy" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                <Input
+                  id="agent-id"
+                  v-model="form.id"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :disabled="!isNew || busy"
+                  pattern="[a-z][a-z0-9\-]{1,31}"
+                  required
+                />
                 <FieldDescription>Lowercase letters, digits, and dashes. Cannot be changed after creation.</FieldDescription>
               </Field>
               <Field class="sm:col-span-2">
@@ -125,7 +136,15 @@ function turnOffAllTools() {
               </Field>
               <Field class="sm:col-span-2">
                 <FieldLabel for="agent-tts-voice">Voice override (optional)</FieldLabel>
-                <Input id="agent-tts-voice" v-model="form.ttsVoice" maxlength="128" placeholder="en-US-AndrewNeural" />
+                <Input
+                  id="agent-tts-voice"
+                  v-model="form.ttsVoice"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  maxlength="128"
+                  placeholder="en-US-AndrewNeural"
+                />
                 <FieldDescription>Optional TTS voice ID (for example <code class="font-mono">en-US-AndrewNeural</code> or an ElevenLabs voice ID). Defaults to the {{ nouns.org }} setting.</FieldDescription>
               </Field>
               <Field>
@@ -156,7 +175,14 @@ function turnOffAllTools() {
                   <FieldDescription v-if="notOffered">{{ form.provider }} doesn't offer {{ notOffered }}. Choose one of its models.</FieldDescription>
                 </template>
                 <template v-else>
-                  <Input id="agent-model" v-model="form.model" required />
+                  <Input
+                    id="agent-model"
+                    v-model="form.model"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                  />
                   <FieldDescription v-if="offered.error">{{ offered.error }} Enter the exact model ID from the provider.</FieldDescription>
                 </template>
               </Field>
@@ -201,7 +227,16 @@ function turnOffAllTools() {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <Input :id="`agent-backup-model-${i}`" v-model="backup.model" :aria-label="`Fallback ${i + 1} model`" placeholder="Model" required />
+                <Input
+                  :id="`agent-backup-model-${i}`"
+                  v-model="backup.model"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :aria-label="`Fallback ${i + 1} model`"
+                  placeholder="Model"
+                  required
+                />
                 <Button type="button" size="sm" variant="outline" :aria-label="`Remove fallback ${i + 1}`" @click="form.fallbacks.splice(i, 1)">Remove fallback</Button>
               </div>
               <div v-if="form.fallbacks.length < maxBackups">
@@ -227,14 +262,14 @@ function turnOffAllTools() {
             </FieldSet>
             <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input id="agent-skill-review" v-model="form.skillReview" type="checkbox" class="check mt-px" aria-describedby="agent-skill-review-about" />
+                <Checkbox id="agent-skill-review" v-model="form.skillReview" class="mt-0.5" aria-describedby="agent-skill-review-about" />
                 <span class="font-semibold">Auto-improve skills</span>
               </label>
               <FieldDescription id="agent-skill-review-about">Reviews inactive threads (30 minutes after the last message, up to once per day) to refine skills. Changes can be reverted under Knowledge, Memory &amp; Skills → Skills.</FieldDescription>
             </Field>
             <Field v-if="!isNew && form.tools.includes('memory_search')" data-learns>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input id="agent-learns" v-model="form.learns" type="checkbox" class="check mt-px" aria-describedby="agent-learns-about" />
+                <Checkbox id="agent-learns" v-model="form.learns" class="mt-0.5" aria-describedby="agent-learns-about" />
                 <span class="font-semibold">Auto-learn memory</span>
               </label>
               <FieldDescription id="agent-learns-about">Extracts lasting facts from inactive threads (excluding off-the-record threads). Learned facts can be removed under Knowledge, Memory &amp; Skills → Memory.</FieldDescription>
@@ -258,28 +293,26 @@ function turnOffAllTools() {
             </Field>
             <Field v-if="form.memoryScope === 'Shared'" data-exclude-private-shared>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
-                <input id="agent-exclude-private-shared" v-model="form.excludePrivateChatsFromSharedMemory" type="checkbox" class="check mt-px" aria-describedby="agent-exclude-private-shared-about" />
+                <Checkbox id="agent-exclude-private-shared" v-model="form.excludePrivateChatsFromSharedMemory" class="mt-0.5" aria-describedby="agent-exclude-private-shared-about" />
                 <span class="font-semibold">Keep private chats out of shared memory</span>
               </label>
               <FieldDescription id="agent-exclude-private-shared-about">Private 1:1 chats can still read shared memory, but facts saved or learned there stay private to that person.</FieldDescription>
             </Field>
             <Field v-if="!isNew" data-containers>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
-                <input
+                <Checkbox
                   v-if="alwaysOn"
                   id="agent-containers"
-                  type="checkbox"
-                  class="check mt-px"
-                  checked
+                  :model-value="true"
+                  class="mt-0.5"
                   disabled
                   aria-describedby="agent-containers-about"
                 />
-                <input
+                <Checkbox
                   v-else
                   id="agent-containers"
                   v-model="form.containers"
-                  type="checkbox"
-                  class="check mt-px"
+                  class="mt-0.5"
                   :disabled="containersLocked"
                   :aria-describedby="showRefusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
                 />
@@ -321,28 +354,17 @@ function turnOffAllTools() {
       <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
-    <Dialog :open="confirmArchive" @update:open="(now) => { if (!now) confirmArchive = false }">
-      <DialogContent class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Archive {{ form.displayName || editing }}?</DialogTitle>
-          <DialogDescription>
-            This agent will be removed from shared rooms and hidden from new chats. Existing chat history is preserved.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="confirmArchive = false">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            data-confirm-archive
-            :disabled="archiveAgent.isPending.value"
-            @click="editing && archiveAgent.mutate(editing)"
-          >
-            Archive agent
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="confirmArchive"
+      :title="`Archive ${form.displayName || editing}?`"
+      description="This agent will be removed from shared rooms and hidden from new chats. Existing chat history is preserved."
+      confirm-label="Archive agent"
+      confirming-label="Archiving…"
+      variant="destructive"
+      :busy="archiveAgent.isPending.value"
+      confirm-test-id="confirm-archive-agent"
+      @confirm="editing && archiveAgent.mutate(editing)"
+    />
 
     <Dialog :open="asking !== null" @update:open="(now) => { if (!now) answer(false) }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">

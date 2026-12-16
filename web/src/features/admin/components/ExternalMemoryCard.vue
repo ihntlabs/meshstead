@@ -152,6 +152,9 @@ const {
                   <Input
                     id="ext-memory-mcp-recall-arg"
                     v-model="mcpRecallQueryArg"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     placeholder="query"
                     @input="clearFeedback"
                   />
@@ -179,6 +182,9 @@ const {
                   <Input
                     id="ext-memory-mcp-retain-arg"
                     v-model="mcpRetainTextArg"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     placeholder="content"
                     @input="clearFeedback"
                   />
@@ -189,6 +195,9 @@ const {
                   <Input
                     id="ext-memory-mcp-scope-arg"
                     v-model="mcpScopeArg"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     placeholder="Leave blank if the MCP server handles scoping internally (e.g. bank_id, user_id)"
                     @input="clearFeedback"
                   />
@@ -205,6 +214,9 @@ const {
                 id="ext-memory-prefix"
                 v-model="bankPrefix"
                 type="text"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="Optional namespace prefix"
                 @input="clearFeedback"
               />

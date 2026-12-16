@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
@@ -356,7 +357,16 @@ function drop() {
             </Field>
             <Field v-if="isChatGpt">
               <FieldLabel for="provider-name">Name</FieldLabel>
-              <Input id="provider-name" v-model="form.name" :disabled="!isNew || signingIn" pattern="[a-z][a-z0-9\-]{1,31}" required />
+              <Input
+                id="provider-name"
+                v-model="form.name"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                :disabled="!isNew || signingIn"
+                pattern="[a-z][a-z0-9\-]{1,31}"
+                required
+              />
               <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
               <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
             </Field>
@@ -386,13 +396,31 @@ function drop() {
             <div v-if="!isChatGpt" class="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel for="provider-name">Name</FieldLabel>
-                <Input id="provider-name" v-model="form.name" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                <Input
+                  id="provider-name"
+                  v-model="form.name"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :disabled="!isNew"
+                  pattern="[a-z][a-z0-9\-]{1,31}"
+                  required
+                />
                 <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
                 <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel for="provider-base-url">Address</FieldLabel>
-                <Input id="provider-base-url" v-model="form.baseUrl" type="url" :disabled="locked" required />
+                <Input
+                  id="provider-base-url"
+                  v-model="form.baseUrl"
+                  type="url"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :disabled="locked"
+                  required
+                />
                 <FieldDescription v-if="isNew && chosen.group === 'local'">
                   When running in a container, use <code>http://host.docker.internal:11434/v1</code> or the host machine's LAN address (for example <code>http://192.168.1.20:11434/v1</code>) rather than <code>localhost</code>. API key is optional for local providers.
                 </FieldDescription>
@@ -400,10 +428,9 @@ function drop() {
             </div>
             <Field v-if="!isChatGpt">
               <FieldLabel for="provider-key">Key</FieldLabel>
-              <Input
+              <SecretInput
                 id="provider-key"
                 v-model="form.key"
-                type="password"
                 autocomplete="off"
                 :disabled="locked"
                 :placeholder="keyPlaceholder"

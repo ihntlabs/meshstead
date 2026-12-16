@@ -8,7 +8,7 @@ import { useSession } from '@/features/auth/store'
 import BoardsPage from '@/features/boards/pages/BoardsPage.vue'
 import type { BoardDetail, BoardListResponse, BoardWorkflowSettings, WorkCard } from '@/features/boards/types'
 import { queryClient } from '@/shared/query/client'
-import { flush, queryPlugin, stubApi, type Route } from './helpers'
+import { chooseOption, flush, optionsOf, queryPlugin, stubApi, type Route } from './helpers'
 
 const defaultSettings: BoardWorkflowSettings = {
   autoDispatch: true,
@@ -435,11 +435,11 @@ describe('BoardsPage', () => {
     await wrapper.get('[data-board-settings-button]').trigger('click')
     await flush()
 
-    const toggle = document.body.querySelector('[data-auto-dispatch-toggle]') as HTMLInputElement
-    expect(toggle.checked).toBe(true)
-    toggle.checked = false
-    toggle.dispatchEvent(new Event('change'))
+    const toggle = document.body.querySelector('[data-auto-dispatch-toggle]') as HTMLButtonElement
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    toggle.click()
     await flush()
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
 
     const saveBtn = document.body.querySelector('[data-save-board-settings]') as HTMLButtonElement
     saveBtn.closest('form')!.dispatchEvent(new Event('submit'))
@@ -523,9 +523,9 @@ describe('BoardsPage', () => {
     await flush()
 
     expect(document.body.querySelector('[data-card-preview-button]')?.textContent).toContain('TODO App :5080')
-    const notifyCheckbox = document.body.querySelector('[data-comment-notify]') as HTMLInputElement
+    const notifyCheckbox = document.body.querySelector('[data-comment-notify]') as HTMLButtonElement
     expect(notifyCheckbox).not.toBeNull()
-    expect(notifyCheckbox.checked).toBe(true)
+    expect(notifyCheckbox.getAttribute('aria-checked')).toBe('true')
 
     const closeBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Close')
     closeBtn?.click()
@@ -534,9 +534,10 @@ describe('BoardsPage', () => {
     await wrapper.get('[data-board-settings-button]').trigger('click')
     await flush()
 
-    const wfSelect = document.body.querySelector('[data-workflow-room-select]') as HTMLSelectElement
+    const wfSelect = document.body.querySelector('[data-workflow-room-select]') as HTMLButtonElement
     expect(wfSelect).not.toBeNull()
-    expect(wfSelect.textContent).toContain('Room: Bill/Scout')
+    const wfOptions = await optionsOf(wfSelect)
+    expect(wfOptions.map((o) => o.label)).toContain('Room: Bill/Scout')
   })
 
   it('preserves comment draft, new criterion draft, and dirty title when card refreshes on poll or SignalR', async () => {
@@ -776,16 +777,15 @@ describe('BoardsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect((document.body.querySelector('#detail-labels') as HTMLInputElement).value).toBe('a, b, remote-tag')
-    const checkboxes = Array.from(document.body.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
-    expect(checkboxes[1]?.checked).toBe(true)
+    const checkboxes = Array.from(document.body.querySelectorAll('[data-criterion-checkbox]')) as HTMLButtonElement[]
+    expect(checkboxes[1]?.getAttribute('aria-checked')).toBe('true')
 
     // Rejected column move snaps back to server's column ('InProgress')
-    const colSelect = document.body.querySelector('[data-detail-column]') as HTMLSelectElement
-    colSelect.value = 'Done'
-    colSelect.dispatchEvent(new Event('change'))
+    const colSelect = document.body.querySelector('[data-detail-column]') as HTMLButtonElement
+    await chooseOption(colSelect, 'Done')
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(colSelect.value).toBe('InProgress')
+    expect(colSelect.textContent).toContain('In Progress')
   })
 
   it('supports touch move sheet for intra-column reorder and cross-column move to Blocked with reason', async () => {

@@ -8,7 +8,8 @@ import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Checkbox } from '@/shared/ui/checkbox'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -116,6 +117,13 @@ const deleteMutation = useMutation({
   },
 })
 
+const confirmDeleteOpen = computed({
+  get: () => confirmingDelete.value !== null,
+  set: (value: boolean) => {
+    if (!value && !deleteMutation.isPending.value) confirmingDelete.value = null
+  },
+})
+
 function memberNamesPreview(ids: string[]) {
   if (ids.length === 0) return 'No members'
   const names = ids.map((id) => peopleById.value.get(id)?.displayName ?? 'Unknown').slice(0, 4)
@@ -154,7 +162,15 @@ function memberNamesPreview(ids: string[]) {
             </Field>
             <Field>
               <FieldLabel for="group-claim">OIDC group claim (optional)</FieldLabel>
-              <Input id="group-claim" v-model="formExternalClaim" maxlength="200" placeholder="eng-team" />
+              <Input
+                id="group-claim"
+                v-model="formExternalClaim"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="200"
+                placeholder="eng-team"
+              />
               <FieldDescription>Matches the OIDC <code class="text-xs">groups</code> claim (case-insensitive) on sign-in.</FieldDescription>
             </Field>
           </div>
@@ -173,11 +189,9 @@ function memberNamesPreview(ids: string[]) {
                   :key="p.id"
                   class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
                 >
-                  <input
-                    type="checkbox"
-                    class="check"
-                    :checked="formMembers.includes(p.id)"
-                    @change="toggleId(formMembers, p.id)"
+                  <Checkbox
+                    :model-value="formMembers.includes(p.id)"
+                    @update:model-value="() => toggleId(formMembers, p.id)"
                   />
                   <span class="min-w-0 flex-1 truncate">{{ p.displayName }}</span>
                 </label>
@@ -193,11 +207,9 @@ function memberNamesPreview(ids: string[]) {
                   :key="p.id"
                   class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
                 >
-                  <input
-                    type="checkbox"
-                    class="check"
-                    :checked="formManagers.includes(p.id)"
-                    @change="toggleId(formManagers, p.id)"
+                  <Checkbox
+                    :model-value="formManagers.includes(p.id)"
+                    @update:model-value="() => toggleId(formManagers, p.id)"
                   />
                   <span class="min-w-0 flex-1 truncate">{{ p.displayName }}</span>
                 </label>
@@ -255,7 +267,7 @@ function memberNamesPreview(ids: string[]) {
               <Pencil data-icon="inline-start" />
               Edit
             </Button>
-            <Button type="button" variant="ghost" size="sm" class="text-destructive hover:text-destructive" :data-delete-group="group.slug" @click="confirmingDelete = group">
+            <Button type="button" variant="ghost" size="sm" class="text-destructive hover:bg-destructive/10 hover:text-destructive" :data-delete-group="group.slug" @click="confirmingDelete = group">
               <Trash2 data-icon="inline-start" />
               Delete
             </Button>
@@ -264,28 +276,17 @@ function memberNamesPreview(ids: string[]) {
       </Card>
     </div>
 
-    <Dialog :open="confirmingDelete !== null" @update:open="(open) => { if (!open) confirmingDelete = null }">
-      <DialogContent class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Delete {{ confirmingDelete?.name }}?</DialogTitle>
-          <DialogDescription>
-            This removes the group and unbinds it from any agents or rooms. People and rooms themselves are kept.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" :disabled="deleteMutation.isPending.value" @click="confirmingDelete = null">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            data-confirm-delete-group
-            :disabled="deleteMutation.isPending.value"
-            @click="confirmingDelete && deleteMutation.mutate(confirmingDelete.id)"
-          >
-            {{ deleteMutation.isPending.value ? 'Deleting…' : 'Delete group' }}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="confirmDeleteOpen"
+      :title="`Delete ${confirmingDelete?.name ?? 'group'}?`"
+      description="This removes the group and unbinds it from any agents or rooms. People and rooms themselves are kept."
+      confirm-label="Delete group"
+      confirming-label="Deleting…"
+      variant="destructive"
+      :busy="deleteMutation.isPending.value"
+      confirm-test-id="confirm-delete-group"
+      @confirm="confirmingDelete && deleteMutation.mutate(confirmingDelete.id)"
+    />
 
     <NewRoomDialog
       v-if="creatingRoomForGroup"

@@ -67,7 +67,7 @@ async function mountPage(extra: Record<string, Route> = {}) {
   return { wrapper, ...stub }
 }
 
-const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
+const dialog = () => document.querySelector('[role="alertdialog"], [role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
 describe('slugifyMcpName', () => {

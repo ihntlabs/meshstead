@@ -16,8 +16,10 @@ import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 
 const queryClient = useQueryClient()
@@ -138,21 +140,30 @@ function errorFor(provider: string): string | null {
 
           <form class="flex flex-col gap-3" @submit.prevent="saveMutation.mutate({ provider: app.provider })">
             <label class="flex cursor-pointer items-center gap-2 text-sm">
-              <input v-model="ensureForm(app.provider).enabled" type="checkbox" class="size-4 rounded border-input accent-primary" />
+              <Checkbox
+                :model-value="ensureForm(app.provider).enabled"
+                @update:model-value="(v) => { ensureForm(app.provider).enabled = v === true }"
+              />
               <span>Enable {{ app.displayName }} for members</span>
             </label>
 
             <div class="flex flex-col gap-1.5">
               <Label :for="`oauth-client-id-${app.provider}`">Client ID</Label>
-              <Input :id="`oauth-client-id-${app.provider}`" v-model="ensureForm(app.provider).clientId" autocomplete="off" />
+              <Input
+                :id="`oauth-client-id-${app.provider}`"
+                v-model="ensureForm(app.provider).clientId"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
             </div>
 
             <div class="flex flex-col gap-1.5">
               <Label :for="`oauth-client-secret-${app.provider}`">Client Secret</Label>
-              <Input
+              <SecretInput
                 :id="`oauth-client-secret-${app.provider}`"
                 v-model="ensureForm(app.provider).clientSecret"
-                type="password"
                 autocomplete="off"
                 :placeholder="
                   app.clientSecretSet

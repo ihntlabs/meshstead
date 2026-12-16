@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChannelsPage from '@/features/settings/pages/ChannelsPage.vue'
+import { Select } from '@/shared/ui/select'
 import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
 const mounted: VueWrapper[] = []
@@ -103,7 +104,9 @@ describe('ChannelsPage', () => {
     expect(linkedPage.wrapper.get('[data-telegram-active-context]').text()).toContain('Morning chat')
     expect(linkedPage.wrapper.get('[data-telegram-agent-bot="jules"]').text()).toContain('@jules_mesh_bot')
 
-    await linkedPage.wrapper.get('[data-telegram-default-agent]').setValue('jules')
+    const defaultAgentSelect = linkedPage.wrapper.findAllComponents(Select).find((s) => s.find('[data-telegram-default-agent]').exists())
+    expect(defaultAgentSelect).toBeDefined()
+    defaultAgentSelect!.vm.$emit('update:modelValue', 'jules')
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/default-agent')
 

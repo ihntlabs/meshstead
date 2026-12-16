@@ -10,8 +10,11 @@ import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobArrivalDialog from '../components/JobArrivalDialog.vue'
 import JobCard from '../components/JobCard.vue'
@@ -84,6 +87,12 @@ const act = useMutation({
 const doing = (id: string, run: () => Promise<unknown>) => act.mutate({ run, focusId: id })
 
 const deleting = ref<Job | null>(null)
+const deleteDialogOpen = computed({
+  get: () => deleting.value !== null,
+  set: (open: boolean) => {
+    if (!open) deleting.value = null
+  },
+})
 function confirmDelete() {
   const job = deleting.value
   if (!job) return
@@ -92,6 +101,12 @@ function confirmDelete() {
 }
 
 const enablingYolo = ref<Job | null>(null)
+const enableYoloDialogOpen = computed({
+  get: () => enablingYolo.value !== null,
+  set: (open: boolean) => {
+    if (!open) enablingYolo.value = null
+  },
+})
 function onToggleYolo(job: Job) {
   if (job.yolo) doing(job.id, () => setJobYolo(job.id, false))
   else enablingYolo.value = job
@@ -104,6 +119,12 @@ function confirmEnableYolo() {
 }
 
 const enablingCodeShip = ref<Job | null>(null)
+const enableCodeShipDialogOpen = computed({
+  get: () => enablingCodeShip.value !== null,
+  set: (open: boolean) => {
+    if (!open) enablingCodeShip.value = null
+  },
+})
 function onToggleCodeShip(job: Job) {
   if (job.allowCodeShip) doing(job.id, () => setJobCodeShip(job.id, false))
   else enablingCodeShip.value = job
@@ -120,6 +141,15 @@ const selectedSecrets = ref<string[]>([])
 function openSecretsDialog(job: Job) {
   selectedSecrets.value = [...(job.secrets ?? [])]
   configuringSecrets.value = job
+}
+function toggleSecret(secretName: string, checked: boolean) {
+  if (checked) {
+    if (!selectedSecrets.value.includes(secretName)) {
+      selectedSecrets.value = [...selectedSecrets.value, secretName]
+    }
+  } else {
+    selectedSecrets.value = selectedSecrets.value.filter((name) => name !== secretName)
+  }
 }
 function confirmJobSecrets() {
   const job = configuringSecrets.value
@@ -310,53 +340,41 @@ const error = computed(() => {
     </ul>
     </div>
 
-    <Dialog :open="deleting !== null" @update:open="(open) => { if (!open) deleting = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle class="break-words">Delete '{{ deleting?.name }}'?</DialogTitle>
-          <DialogDescription>This cannot be undone. Active runs will finish before removal.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="deleting = null">Cancel</Button>
-          <Button type="button" variant="destructive" @click="confirmDelete">Delete job</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="deleteDialogOpen"
+      :title="`Delete '${deleting?.name ?? ''}'?`"
+      description="This cannot be undone. Active runs will finish before removal."
+      confirm-label="Delete job"
+      confirming-label="Deleting…"
+      variant="destructive"
+      :busy="act.isPending.value"
+      @confirm="confirmDelete"
+    />
 
-    <Dialog :open="enablingYolo !== null" @update:open="(open) => { if (!open) enablingYolo = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle class="break-words">Enable auto-approve for '{{ enablingYolo?.name }}'?</DialogTitle>
-          <DialogDescription>
-            Scheduled runs will automatically approve eligible workspace and tool actions without pausing for confirmation.
-            High-risk actions (workspace deletion, job changes, and shared-room resources) still require approval. Auto-approve resets if you edit the job's instructions.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="enablingYolo = null">Cancel</Button>
-          <Button type="button" @click="confirmEnableYolo">Enable auto-approve</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="enableYoloDialogOpen"
+      :title="`Enable auto-approve for '${enablingYolo?.name ?? ''}'?`"
+      description="Scheduled runs will automatically approve eligible workspace and tool actions without pausing for confirmation. High-risk actions (workspace deletion, job changes, and shared-room resources) still require approval. Auto-approve resets if you edit the job's instructions."
+      confirm-label="Enable auto-approve"
+      confirming-label="Enabling…"
+      variant="default"
+      :busy="act.isPending.value"
+      @confirm="confirmEnableYolo"
+    />
 
-    <Dialog :open="enablingCodeShip !== null" @update:open="(open) => { if (!open) enablingCodeShip = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle class="break-words">Allow code-ship for '{{ enablingCodeShip?.name }}'?</DialogTitle>
-          <DialogDescription>
-            Unattended runs will be permitted to push to default/protected branches, merge PRs, and publish releases.
-            Code-ship resets automatically if you edit the job's instructions or arrival trigger.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="enablingCodeShip = null">Cancel</Button>
-          <Button type="button" @click="confirmEnableCodeShip">Allow code-ship</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="enableCodeShipDialogOpen"
+      :title="`Allow code-ship for '${enablingCodeShip?.name ?? ''}'?`"
+      description="Unattended runs will be permitted to push to default/protected branches, merge PRs, and publish releases. Code-ship resets automatically if you edit the job's instructions or arrival trigger."
+      confirm-label="Allow code-ship"
+      confirming-label="Saving…"
+      variant="default"
+      :busy="act.isPending.value"
+      @confirm="confirmEnableCodeShip"
+    />
 
     <Dialog :open="configuringSecrets !== null" @update:open="(open) => { if (!open) configuringSecrets = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
+      <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md" :show-close-button="false">
         <DialogHeader>
           <DialogTitle class="break-words">Secrets for '{{ configuringSecrets?.name }}'</DialogTitle>
           <DialogDescription>
@@ -364,23 +382,23 @@ const error = computed(() => {
           </DialogDescription>
         </DialogHeader>
         <div class="flex flex-col gap-2 py-2">
-          <label
+          <div
             v-for="s in savedSecrets"
             :key="s.name"
-            class="flex cursor-pointer items-start gap-2.5 text-sm"
+            class="flex items-start gap-2.5 text-sm"
           >
-            <input
-              v-model="selectedSecrets"
-              type="checkbox"
-              :value="s.name"
+            <Checkbox
+              :id="`job-secret-${s.name}`"
+              :model-value="selectedSecrets.includes(s.name)"
               :data-job-secret-option="s.name"
-              class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
+              class="mt-0.5"
+              @update:model-value="(v) => toggleSecret(s.name, v === true)"
             />
-            <span class="flex flex-col">
+            <Label :for="`job-secret-${s.name}`" class="flex cursor-pointer flex-col items-start font-normal">
               <span class="font-mono font-semibold">{{ s.name }}</span>
               <span v-if="s.description" class="text-xs text-muted-foreground">{{ s.description }}</span>
-            </span>
-          </label>
+            </Label>
+          </div>
           <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Integrations &amp; Credentials → Secrets.</p>
         </div>
         <DialogFooter>

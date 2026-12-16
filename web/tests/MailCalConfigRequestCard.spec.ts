@@ -68,7 +68,7 @@ describe('MailCalConfigRequestCard', () => {
     // Password visibility toggle
     const pwInput = wrapper.get('[data-mailcal-config-input="password"]')
     expect(pwInput.attributes('type')).toBe('password')
-    await wrapper.get('[data-mailcal-config-toggle-visibility]').trigger('click')
+    await wrapper.get('[data-secret-toggle]').trigger('click')
     expect(pwInput.attributes('type')).toBe('text')
 
     // Select Draft Only access mode
@@ -140,7 +140,7 @@ describe('MailCalConfigRequestCard', () => {
     })
 
     await wrapper.get('[data-mailcal-config-input="password"]').setValue('super-secret-password')
-    await wrapper.get('[data-mailcal-config-toggle-visibility]').trigger('click')
+    await wrapper.get('[data-secret-toggle]').trigger('click')
     expect((wrapper.get('[data-mailcal-config-input="password"]').element as HTMLInputElement).value).toBe('super-secret-password')
 
     await wrapper.setProps({

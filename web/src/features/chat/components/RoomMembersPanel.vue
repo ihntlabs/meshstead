@@ -8,19 +8,19 @@ import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { Input } from '@/shared/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import { setRoomAgents, setRoomPeople, transferRoom } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { useChat } from '../store'
-import type { PresenceStatus, Room } from '../types'
+import type { Room } from '../types'
 import RoomAgentsDialog from './RoomAgentsDialog.vue'
-import RoomMemberRow, { type MemberRowAction } from './RoomMemberRow.vue'
+import type { MemberRowAction } from './RoomMemberRow.vue'
+import RoomMembersPanelBody, { type AgentEntry, type PersonEntry } from './RoomMembersPanelBody.vue'
 import RoomPeopleDialog from './RoomPeopleDialog.vue'
 
 const props = defineProps<{ room: Room; wide: boolean }>()
-const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ mention: [token: string]; openRoom: [roomId: string] }>()
+const open = defineModel<boolean>('open', { required: true })
 
 const chat = useChat()
 const session = useSession()
@@ -38,23 +38,6 @@ const me = computed(() => session.me?.personId ?? null)
 const archived = computed(() => props.room.archivedAt !== null)
 const isMember = computed(() => me.value !== null && props.room.people.includes(me.value))
 const totalCount = computed(() => props.room.people.length + props.room.agents.length)
-
-type PersonEntry = {
-  id: string
-  displayName: string
-  role: 'Admin' | 'Member'
-  presence: PresenceStatus
-  badge: string | null
-  roleLabel: string | null
-}
-
-type AgentEntry = {
-  id: string
-  displayName: string
-  working: boolean
-  listening: boolean
-  roleLabel: string | null
-}
 
 const workingAgentIds = computed(() => {
   const ids = new Set<string>()
@@ -265,130 +248,31 @@ async function onAgentAction(agent: AgentEntry, actionId: MemberRowAction['id'])
       <h2 class="min-w-0 flex-1 font-serif text-base font-semibold tracking-[-0.01em]">
         Members <span class="text-sm font-normal text-muted-foreground tabular-nums">({{ totalCount }})</span>
       </h2>
-      <Button variant="ghost" size="icon" class="rounded-pill" aria-label="Close members" data-close @click="open = false">
+      <Button variant="ghost" size="icon" class="rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Close members" data-close @click="open = false">
         <X />
       </Button>
     </div>
 
-    <div v-if="totalCount >= 8" class="border-b px-3 py-2">
-      <Input v-model="filter" type="search" placeholder="Filter members…" autocomplete="off" class="h-8 text-sm" data-member-filter />
-    </div>
-
-    <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-      <section v-if="onlinePeople.length" class="flex flex-col gap-0.5" aria-label="Online members">
-        <div class="flex items-center justify-between px-2 pb-1">
-          <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Online — {{ onlinePeople.length }}</h3>
-          <Button
-            v-if="showPeopleManageInOnline && room.canManage && !archived && !room.openToOrg"
-            type="button"
-            variant="ghost"
-            size="xs"
-            class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-            data-manage-people
-            @click="managingPeople = true"
-          >
-            Manage
-          </Button>
-          <span v-else-if="showPeopleManageInOnline && room.openToOrg" class="text-[0.6875rem] text-muted-foreground">Open to org</span>
-        </div>
-        <RoomMemberRow
-          v-for="p in onlinePeople"
-          :key="p.id"
-          kind="person"
-          :member-id="p.id"
-          :display-name="p.displayName"
-          :presence="p.presence"
-          :badge="p.badge"
-          :role-label="p.roleLabel"
-          :is-self="p.id === me"
-          :actions="personActions(p)"
-          @action="(id) => onPersonAction(p, id)"
-        />
-      </section>
-
-      <section v-if="showPeopleEmptyFallback" class="flex flex-col gap-0.5" aria-label="People">
-        <div class="flex items-center justify-between px-2 pb-1">
-          <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">People — 0</h3>
-          <Button
-            v-if="room.canManage && !archived && !room.openToOrg"
-            type="button"
-            variant="ghost"
-            size="xs"
-            class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-            data-manage-people
-            @click="managingPeople = true"
-          >
-            Manage
-          </Button>
-        </div>
-      </section>
-
-      <section v-if="filteredAgents.length || (room.canManage && !archived && !query)" class="flex flex-col gap-0.5" aria-label="Agents">
-        <div class="flex items-center justify-between px-2 pb-1">
-          <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Agents — {{ filteredAgents.length }}</h3>
-          <Button
-            v-if="room.canManage && !archived"
-            type="button"
-            variant="ghost"
-            size="xs"
-            class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-            data-manage-agents
-            @click="managingAgents = true"
-          >
-            Manage
-          </Button>
-        </div>
-        <RoomMemberRow
-          v-for="a in filteredAgents"
-          :key="a.id"
-          kind="agent"
-          :member-id="a.id"
-          :display-name="a.displayName"
-          :working="a.working"
-          :listening="a.listening"
-          :role-label="a.roleLabel"
-          :actions="agentActions(a)"
-          @action="(id) => onAgentAction(a, id)"
-        />
-        <p v-if="!filteredAgents.length" class="px-2 py-1 text-xs text-muted-foreground">No agents in this room.</p>
-      </section>
-
-      <section v-if="offlinePeople.length" class="flex flex-col gap-0.5" aria-label="Offline members">
-        <div class="flex items-center justify-between px-2 pb-1">
-          <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Offline — {{ offlinePeople.length }}</h3>
-          <Button
-            v-if="showPeopleManageInOffline && room.canManage && !archived && !room.openToOrg"
-            type="button"
-            variant="ghost"
-            size="xs"
-            class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-            data-manage-people
-            @click="managingPeople = true"
-          >
-            Manage
-          </Button>
-          <span v-else-if="showPeopleManageInOffline && room.openToOrg" class="text-[0.6875rem] text-muted-foreground">Open to org</span>
-        </div>
-        <RoomMemberRow
-          v-for="p in offlinePeople"
-          :key="p.id"
-          kind="person"
-          :member-id="p.id"
-          :display-name="p.displayName"
-          :presence="p.presence"
-          :badge="p.badge"
-          :role-label="p.roleLabel"
-          :is-self="p.id === me"
-          muted
-          :actions="personActions(p)"
-          @action="(id) => onPersonAction(p, id)"
-        />
-      </section>
-
-      <p v-if="query && !onlinePeople.length && !offlinePeople.length && !filteredAgents.length" class="px-2 py-4 text-center text-sm text-muted-foreground">
-        No matching members.
-      </p>
-    </div>
+    <RoomMembersPanelBody
+      v-model:filter="filter"
+      :room="room"
+      :archived="archived"
+      :total-count="totalCount"
+      :me="me"
+      :query="query"
+      :online-people="onlinePeople"
+      :offline-people="offlinePeople"
+      :filtered-agents="filteredAgents"
+      :show-people-manage-in-online="showPeopleManageInOnline"
+      :show-people-manage-in-offline="showPeopleManageInOffline"
+      :show-people-empty-fallback="showPeopleEmptyFallback"
+      :person-actions="personActions"
+      :agent-actions="agentActions"
+      @manage-people="managingPeople = true"
+      @manage-agents="managingAgents = true"
+      @person-action="onPersonAction"
+      @agent-action="onAgentAction"
+    />
   </aside>
 
   <Sheet v-else v-model:open="open">
@@ -400,106 +284,26 @@ async function onAgentAction(agent: AgentEntry, actionId: MemberRowAction['id'])
         <SheetDescription class="sr-only">People and agents in {{ room.name }}.</SheetDescription>
       </SheetHeader>
 
-      <div v-if="totalCount >= 8" class="border-b px-3 py-2">
-        <Input v-model="filter" type="search" placeholder="Filter members…" autocomplete="off" class="h-8 text-sm" data-member-filter />
-      </div>
-
-      <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-        <section v-if="onlinePeople.length" class="flex flex-col gap-0.5" aria-label="Online members">
-          <div class="flex items-center justify-between px-2 pb-1">
-            <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Online — {{ onlinePeople.length }}</h3>
-            <Button
-              v-if="showPeopleManageInOnline && room.canManage && !archived && !room.openToOrg"
-              type="button"
-              variant="ghost"
-              size="xs"
-              class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-              data-manage-people
-              @click="managingPeople = true"
-            >
-              Manage
-            </Button>
-          </div>
-          <RoomMemberRow
-            v-for="p in onlinePeople"
-            :key="p.id"
-            kind="person"
-            :member-id="p.id"
-            :display-name="p.displayName"
-            :presence="p.presence"
-            :badge="p.badge"
-            :role-label="p.roleLabel"
-            :is-self="p.id === me"
-            :actions="personActions(p)"
-            @action="(id) => onPersonAction(p, id)"
-          />
-        </section>
-
-        <section v-if="filteredAgents.length || (room.canManage && !archived && !query)" class="flex flex-col gap-0.5" aria-label="Agents">
-          <div class="flex items-center justify-between px-2 pb-1">
-            <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Agents — {{ filteredAgents.length }}</h3>
-            <Button
-              v-if="room.canManage && !archived"
-              type="button"
-              variant="ghost"
-              size="xs"
-              class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-              data-manage-agents
-              @click="managingAgents = true"
-            >
-              Manage
-            </Button>
-          </div>
-          <RoomMemberRow
-            v-for="a in filteredAgents"
-            :key="a.id"
-            kind="agent"
-            :member-id="a.id"
-            :display-name="a.displayName"
-            :working="a.working"
-            :listening="a.listening"
-            :role-label="a.roleLabel"
-            :actions="agentActions(a)"
-            @action="(id) => onAgentAction(a, id)"
-          />
-          <p v-if="!filteredAgents.length" class="px-2 py-1 text-xs text-muted-foreground">No agents in this room.</p>
-        </section>
-
-        <section v-if="offlinePeople.length" class="flex flex-col gap-0.5" aria-label="Offline members">
-          <div class="flex items-center justify-between px-2 pb-1">
-            <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Offline — {{ offlinePeople.length }}</h3>
-            <Button
-              v-if="showPeopleManageInOffline && room.canManage && !archived && !room.openToOrg"
-              type="button"
-              variant="ghost"
-              size="xs"
-              class="h-5 px-1.5 text-[0.6875rem] text-muted-foreground"
-              data-manage-people
-              @click="managingPeople = true"
-            >
-              Manage
-            </Button>
-          </div>
-          <RoomMemberRow
-            v-for="p in offlinePeople"
-            :key="p.id"
-            kind="person"
-            :member-id="p.id"
-            :display-name="p.displayName"
-            :presence="p.presence"
-            :badge="p.badge"
-            :role-label="p.roleLabel"
-            :is-self="p.id === me"
-            muted
-            :actions="personActions(p)"
-            @action="(id) => onPersonAction(p, id)"
-          />
-        </section>
-
-        <p v-if="query && !onlinePeople.length && !offlinePeople.length && !filteredAgents.length" class="px-2 py-4 text-center text-sm text-muted-foreground">
-          No matching members.
-        </p>
-      </div>
+      <RoomMembersPanelBody
+        v-model:filter="filter"
+        :room="room"
+        :archived="archived"
+        :total-count="totalCount"
+        :me="me"
+        :query="query"
+        :online-people="onlinePeople"
+        :offline-people="offlinePeople"
+        :filtered-agents="filteredAgents"
+        :show-people-manage-in-online="showPeopleManageInOnline"
+        :show-people-manage-in-offline="showPeopleManageInOffline"
+        :show-people-empty-fallback="showPeopleEmptyFallback"
+        :person-actions="personActions"
+        :agent-actions="agentActions"
+        @manage-people="managingPeople = true"
+        @manage-agents="managingAgents = true"
+        @person-action="onPersonAction"
+        @agent-action="onAgentAction"
+      />
     </SheetContent>
   </Sheet>
 

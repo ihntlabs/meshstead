@@ -68,7 +68,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="default"
         size="sm"
         data-voice-manual-talk
-        class="h-7 px-2.5 text-xs"
+        class="h-7 px-2.5 text-xs pointer-coarse:min-h-11 pointer-coarse:px-3"
         @click="emit('startManualTurn')"
       >
         <Mic class="size-3.5" />
@@ -81,7 +81,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="default"
         size="sm"
         data-voice-send-now
-        class="h-7 px-2.5 text-xs"
+        class="h-7 px-2.5 text-xs pointer-coarse:min-h-11 pointer-coarse:px-3"
         @click="emit('sendNow')"
       >
         <Send class="size-3.5" />
@@ -94,7 +94,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="secondary"
         size="sm"
         data-voice-interrupt
-        class="h-7 px-2.5 text-xs"
+        class="h-7 px-2.5 text-xs pointer-coarse:min-h-11 pointer-coarse:px-3"
         @click="emit('interrupt')"
       >
         <Square class="size-3 fill-current" />
@@ -106,7 +106,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="ghost"
         size="sm"
         data-voice-mode-toggle
-        class="h-7 px-2 text-xs text-muted-foreground"
+        class="h-7 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3"
         @click="emit('toggleHandsFree')"
       >
         {{ handsFree ? 'Hands-free' : 'Tap-to-talk' }}
@@ -117,7 +117,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="ghost"
         size="sm"
         data-voice-mute
-        class="h-7 px-2 text-xs text-muted-foreground"
+        class="h-7 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3"
         :aria-label="muted ? 'Unmute microphone' : 'Mute microphone'"
         @click="emit('toggleMute')"
       >
@@ -131,7 +131,7 @@ const levelPct = computed(() => `${Math.round(Math.min(1, Math.max(0.06, props.m
         variant="ghost"
         size="sm"
         data-voice-call-end
-        class="h-7 px-2.5 text-xs text-destructive hover:text-destructive"
+        class="h-7 px-2.5 text-xs text-destructive hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:px-3"
         @click="emit('end')"
       >
         <PhoneOff class="size-3.5" />

@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
 import SkillsPage from '@/features/settings/pages/SkillsPage.vue'
 import type { SkillDetail, SkillRow } from '@/features/settings/skillsApi'
+import { Select } from '@/shared/ui/select'
 import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
@@ -205,9 +206,9 @@ describe('the skills page', () => {
     await wrapper.get('[data-import-open]').trigger('click')
     await flush()
 
-    const roomSelect = document.querySelector<HTMLSelectElement>('[data-import-room]')!
-    roomSelect.value = 'r1'
-    roomSelect.dispatchEvent(new Event('change'))
+    const roomSelect = wrapper.findAllComponents(Select).find((s) => s.find('[data-import-room]').exists())
+    expect(roomSelect).toBeDefined()
+    roomSelect!.vm.$emit('update:modelValue', 'r1')
     await flush()
 
     const file = new File(['---\nname: packed-skill\ndescription: Imported from pack\n---\n\nDo the thing.\n'], 'SKILL.md', { type: 'text/markdown' })
@@ -464,9 +465,9 @@ describe('SkillsPage grouping, sharing & library import', () => {
     const wrapper = mountSkills('Admin')
     await flushPromises()
 
-    const options = wrapper.findAll('[data-agent] option')
-    expect(options[0]!.attributes('value')).toBe('__shared__')
-    expect(options[0]!.text()).toBe('Shared library')
+    const agentSelect = wrapper.findAllComponents(Select).find((s) => s.find('[data-agent]').exists())
+    expect(agentSelect).toBeDefined()
+    expect(wrapper.find('[data-agent]').text()).toContain('Jules')
 
     await wrapper.find('[data-skill] button').trigger('click')
     await flushPromises()
@@ -489,7 +490,7 @@ describe('SkillsPage grouping, sharing & library import', () => {
       sharedAgents: ['atlas', 'jules'],
     })
 
-    await wrapper.find('[data-agent]').setValue('__shared__')
+    agentSelect!.vm.$emit('update:modelValue', '__shared__')
     await flushPromises()
 
     const sharedCard = wrapper.find('[data-skill]')
@@ -500,7 +501,7 @@ describe('SkillsPage grouping, sharing & library import', () => {
     await wrapper.find('[data-manage-sharing]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('[data-manage-all-agents]').setValue(true)
+    await wrapper.find('[data-manage-all-agents]').trigger('click')
     await wrapper.find('[data-manage-save]').trigger('click')
     await flushPromises()
 
@@ -537,20 +538,23 @@ describe('SkillsPage grouping, sharing & library import', () => {
 
     const memberWrapper = mountSkills('Member')
     await flushPromises()
-    await memberWrapper.find('[data-agent]').setValue('__shared__')
+    const memberAgentSelect = memberWrapper.findAllComponents(Select).find((s) => s.find('[data-agent]').exists())
+    memberAgentSelect!.vm.$emit('update:modelValue', '__shared__')
     await flushPromises()
     expect(memberWrapper.find('[data-import-open]').attributes('disabled')).toBeDefined()
 
     const adminWrapper = mountSkills('Admin')
     await flushPromises()
-    await adminWrapper.find('[data-agent]').setValue('__shared__')
+    const adminAgentSelect = adminWrapper.findAllComponents(Select).find((s) => s.find('[data-agent]').exists())
+    adminAgentSelect!.vm.$emit('update:modelValue', '__shared__')
     await flushPromises()
     expect(adminWrapper.find('[data-import-open]').attributes('disabled')).toBeUndefined()
 
     await adminWrapper.find('[data-import-open]').trigger('click')
     await flushPromises()
 
-    expect((adminWrapper.find('[data-import-scope]').element as HTMLSelectElement).value).toBe('library')
+    expect(adminWrapper.find('[data-import-scope]').exists()).toBe(false)
+    expect(adminWrapper.find('[data-import-scope-badge]').text()).toContain('Shared library')
     expect(adminWrapper.find('[data-import-library-agents]').exists()).toBe(true)
 
     const file = new File(['---\nname: my-skill\ndescription: A shared skill\n---\nDo things'], 'SKILL.md', { type: 'text/markdown' })

@@ -5,8 +5,8 @@ import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 
 export type BotChannelKind = 'telegram' | 'discord' | 'slack'
 
@@ -193,11 +193,10 @@ watch(
       <form class="flex flex-col gap-3" @submit.prevent="emit('save', true)">
         <div class="flex flex-col gap-1.5">
           <Label :for="meta.primaryId">{{ meta.primaryLabel }}</Label>
-          <Input
+          <SecretInput
             :id="meta.primaryId"
             v-model="primaryToken"
             v-bind="isSlack ? { 'data-slack-bot-token': '' } : {}"
-            type="password"
             autocomplete="off"
             :placeholder="status.hasPrimaryToken ? `Saved (••••${status.primaryTokenLast4 ?? ''}) — enter a new token to replace` : meta.primaryPlaceholder"
             :disabled="busy"
@@ -206,11 +205,10 @@ watch(
 
         <div v-if="isSlack && meta.secondaryId" class="flex flex-col gap-1.5">
           <Label :for="meta.secondaryId">{{ meta.secondaryLabel }}</Label>
-          <Input
+          <SecretInput
             :id="meta.secondaryId"
             v-model="secondaryToken"
             data-slack-app-token
-            type="password"
             autocomplete="off"
             :placeholder="status.hasSecondaryToken ? `Saved (••••${status.secondaryTokenLast4 ?? ''}) — enter a new token to replace` : meta.secondaryPlaceholder"
             :disabled="busy"

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type { AssigneeOption, BoardRoomOption, BoardSummary, UpdateBoardSettingsInput } from '../types'
 
 interface Props {
@@ -22,6 +24,9 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const NONE_SENTINEL = '__none__'
+const uid = useId()
+
 const autoDispatch = shallowRef(true)
 const reviewerAgentId = shallowRef('')
 const coordinatorAgentId = shallowRef('')
@@ -30,6 +35,27 @@ const maxConcurrentDispatches = shallowRef(2)
 const maxHandoffsPerCard = shallowRef(6)
 const denyAndCarryOn = shallowRef(false)
 const allowCodeShip = shallowRef(false)
+
+const reviewerSelectValue = computed({
+  get: () => reviewerAgentId.value || NONE_SENTINEL,
+  set: (v: string) => {
+    reviewerAgentId.value = v === NONE_SENTINEL ? '' : v
+  },
+})
+
+const coordinatorSelectValue = computed({
+  get: () => coordinatorAgentId.value || NONE_SENTINEL,
+  set: (v: string) => {
+    coordinatorAgentId.value = v === NONE_SENTINEL ? '' : v
+  },
+})
+
+const workflowRoomSelectValue = computed({
+  get: () => workflowRoomId.value || NONE_SENTINEL,
+  set: (v: string) => {
+    workflowRoomId.value = v === NONE_SENTINEL ? '' : v
+  },
+})
 
 const agentOptions = computed(() => props.assignees.filter((a) => a.kind === 'Agent'))
 
@@ -74,12 +100,13 @@ function onSubmit() {
       </DialogHeader>
 
       <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
-        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
-          <input
-            v-model="autoDispatch"
-            type="checkbox"
+        <label :for="`${uid}-auto-dispatch`" class="flex cursor-pointer items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <Checkbox
+            :id="`${uid}-auto-dispatch`"
+            :model-value="autoDispatch"
             data-auto-dispatch-toggle
-            class="mt-0.5 size-4 rounded border-input accent-primary"
+            class="mt-0.5 size-4"
+            @update:model-value="(v) => { autoDispatch = v === true }"
           />
           <span>
             <span class="block font-medium">Auto-dispatch Ready cards</span>
@@ -92,28 +119,28 @@ function onSubmit() {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
             <Label for="settings-reviewer">QA reviewer agent (In Review)</Label>
-            <select
-              id="settings-reviewer"
-              v-model="reviewerAgentId"
-              data-reviewer-select
-              class="h-9 rounded-lg border bg-background px-2.5 text-sm"
-            >
-              <option value="">None (human review)</option>
-              <option v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-            </select>
+            <Select v-model="reviewerSelectValue">
+              <SelectTrigger id="settings-reviewer" data-reviewer-select class="h-9 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NONE_SENTINEL">None (human review)</SelectItem>
+                <SelectItem v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div class="flex flex-col gap-1.5">
             <Label for="settings-coordinator">Coordinator agent (optional)</Label>
-            <select
-              id="settings-coordinator"
-              v-model="coordinatorAgentId"
-              data-coordinator-select
-              class="h-9 rounded-lg border bg-background px-2.5 text-sm"
-            >
-              <option value="">None</option>
-              <option v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-            </select>
+            <Select v-model="coordinatorSelectValue">
+              <SelectTrigger id="settings-coordinator" data-coordinator-select class="h-9 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NONE_SENTINEL">None</SelectItem>
+                <SelectItem v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <p class="text-xs text-muted-foreground sm:col-span-2">
             QA reviewer runs automatically on In Review cards inside the builder's pinned workspace. Coordinator triages unassigned Ready cards.
@@ -122,15 +149,15 @@ function onSubmit() {
 
         <div v-if="!board?.roomId && (sharedRooms?.length ?? 0) > 0" class="flex flex-col gap-1.5">
           <Label for="settings-workflow-room">Workflow room (shared card threads)</Label>
-          <select
-            id="settings-workflow-room"
-            v-model="workflowRoomId"
-            data-workflow-room-select
-            class="h-9 rounded-lg border bg-background px-2.5 text-sm"
-          >
-            <option value="">Auto (assignee DM / board room)</option>
-            <option v-for="room in sharedRooms" :key="room.id" :value="room.id">Room: {{ room.name }}</option>
-          </select>
+          <Select v-model="workflowRoomSelectValue">
+            <SelectTrigger id="settings-workflow-room" data-workflow-room-select class="h-9 w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="NONE_SENTINEL">Auto (assignee DM / board room)</SelectItem>
+              <SelectItem v-for="room in sharedRooms" :key="room.id" :value="room.id">Room: {{ room.name }}</SelectItem>
+            </SelectContent>
+          </Select>
           <p class="text-xs text-muted-foreground">
             Route all card dispatches and multi-agent handoffs into one shared room thread so history stays together.
           </p>
@@ -162,12 +189,13 @@ function onSubmit() {
           </div>
         </div>
 
-        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
-          <input
-            v-model="denyAndCarryOn"
-            type="checkbox"
+        <label :for="`${uid}-deny-carry-on`" class="flex cursor-pointer items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <Checkbox
+            :id="`${uid}-deny-carry-on`"
+            :model-value="denyAndCarryOn"
             data-deny-carry-on
-            class="mt-0.5 size-4 rounded border-input accent-primary"
+            class="mt-0.5 size-4"
+            @update:model-value="(v) => { denyAndCarryOn = v === true }"
           />
           <span>
             <span class="block font-medium">Deny and continue for high-risk approvals</span>
@@ -177,12 +205,13 @@ function onSubmit() {
           </span>
         </label>
 
-        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
-          <input
-            v-model="allowCodeShip"
-            type="checkbox"
+        <label :for="`${uid}-allow-code-ship`" class="flex cursor-pointer items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <Checkbox
+            :id="`${uid}-allow-code-ship`"
+            :model-value="allowCodeShip"
             data-allow-code-ship
-            class="mt-0.5 size-4 rounded border-input accent-primary"
+            class="mt-0.5 size-4"
+            @update:model-value="(v) => { allowCodeShip = v === true }"
           />
           <span>
             <span class="block font-medium">Allow unattended code-ship</span>

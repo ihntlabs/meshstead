@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Check, ChevronRight, Copy, ExternalLink, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
-import { useClipboard } from '@vueuse/core'
-import { computed, shallowRef, useId } from 'vue'
+import { useClipboard, useIntervalFn, useTimestamp } from '@vueuse/core'
+import { computed, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { Badge } from '@/shared/ui/badge'
@@ -71,6 +71,40 @@ function detectDefaultPlatform(): InstallPlatform {
 }
 
 const installPlatform = shallowRef<InstallPlatform>(detectDefaultPlatform())
+const installTabButtons = useTemplateRef<HTMLButtonElement[]>('installTabButtons')
+
+const installTabs = computed(() => [
+  { id: 'windows' as const, label: 'Windows', domId: windowsTabId },
+  { id: 'macos' as const, label: 'macOS', domId: macosTabId },
+  { id: 'linux' as const, label: 'Linux / CLI', domId: linuxTabId },
+])
+
+function onInstallTabKeydown(event: KeyboardEvent, index: number) {
+  const tabs = installTabs.value
+  let nextIndex: number
+  switch (event.key) {
+    case 'ArrowRight':
+      nextIndex = (index + 1) % tabs.length
+      break
+    case 'ArrowLeft':
+      nextIndex = (index - 1 + tabs.length) % tabs.length
+      break
+    case 'Home':
+      nextIndex = 0
+      break
+    case 'End':
+      nextIndex = tabs.length - 1
+      break
+    default:
+      return
+  }
+  const nextTab = tabs[nextIndex]
+  if (!nextTab) return
+  event.preventDefault()
+  installPlatform.value = nextTab.id
+  installTabButtons.value?.find((el) => el.dataset.installTab === nextTab.id)?.focus()
+}
+
 const activeTabId = computed(() => {
   if (installPlatform.value === 'windows') return windowsTabId
   if (installPlatform.value === 'macos') return macosTabId
@@ -81,7 +115,39 @@ const desktopDownloadLabel = computed(() =>
 )
 const installCommand = computed(() => INSTALL_COMMANDS[installPlatform.value])
 const cuaInstallCommand = computed(() => CUA_INSTALL_COMMANDS[installPlatform.value])
+const cuaSetupCommands = computed(() => `${cuaInstallCommand.value}\nmeshstead-node cua doctor\nmeshstead-node policy set-cua lease`)
 const { copy: copyInstallText, copied: installCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
+const { copy: copyCuaText, copied: cuaCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
+const { copy: copyPairCodeText, copied: pairCodeCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
+
+const { timestamp: nowMs, pause: pausePairClock, resume: resumePairClock } = useTimestamp({
+  controls: true,
+  scheduler: (cb) => useIntervalFn(cb, 1000),
+})
+
+watch(
+  activePairCode,
+  (code) => {
+    if (code) {
+      nowMs.value = Date.now()
+      resumePairClock()
+    } else {
+      pausePairClock()
+    }
+  },
+  { immediate: true },
+)
+
+const pairCodeExpiryLabel = computed(() => {
+  const code = activePairCode.value
+  if (!code) return ''
+  const remainingSec = Math.ceil((new Date(code.expiresAt).getTime() - nowMs.value) / 1000)
+  if (!Number.isFinite(remainingSec)) return `Expires ${formatDateTime(code.expiresAt)}`
+  if (remainingSec <= 0) return 'Expired'
+  const mins = Math.floor(remainingSec / 60)
+  const secs = remainingSec % 60
+  return `Expires in ${mins}:${String(secs).padStart(2, '0')}`
+})
 
 async function copyInstallCommand() {
   try {
@@ -89,6 +155,25 @@ async function copyInstallCommand() {
     toast.success('Copied install command to clipboard.')
   } catch {
     toast.error('Could not copy install command to clipboard.')
+  }
+}
+
+async function copyCuaCommands() {
+  try {
+    await copyCuaText(cuaSetupCommands.value)
+    toast.success('Copied CUA commands to clipboard.')
+  } catch {
+    toast.error('Could not copy CUA commands to clipboard.')
+  }
+}
+
+async function copyPairCode() {
+  if (!activePairCode.value) return
+  try {
+    await copyPairCodeText(activePairCode.value.code)
+    toast.success('Copied pairing code to clipboard.')
+  } catch {
+    toast.error('Could not copy pairing code to clipboard.')
   }
 }
 
@@ -175,55 +260,26 @@ function postureSummary(d: UserDeviceView): string {
           class="inline-flex flex-wrap rounded-xl border bg-muted/40 p-1"
         >
           <button
-            :id="windowsTabId"
+            v-for="(tab, index) in installTabs"
+            :id="tab.domId"
+            :key="tab.id"
+            ref="installTabButtons"
             type="button"
             role="tab"
-            data-install-tab="windows"
-            :aria-selected="installPlatform === 'windows'"
+            :data-install-tab="tab.id"
+            :aria-selected="installPlatform === tab.id"
             :aria-controls="installPanelId"
+            :tabindex="installPlatform === tab.id ? 0 : -1"
             :class="[
               'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
-              installPlatform === 'windows'
+              installPlatform === tab.id
                 ? 'bg-card text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground',
             ]"
-            @click="installPlatform = 'windows'"
+            @click="installPlatform = tab.id"
+            @keydown="onInstallTabKeydown($event, index)"
           >
-            Windows
-          </button>
-          <button
-            :id="macosTabId"
-            type="button"
-            role="tab"
-            data-install-tab="macos"
-            :aria-selected="installPlatform === 'macos'"
-            :aria-controls="installPanelId"
-            :class="[
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
-              installPlatform === 'macos'
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            ]"
-            @click="installPlatform = 'macos'"
-          >
-            macOS
-          </button>
-          <button
-            :id="linuxTabId"
-            type="button"
-            role="tab"
-            data-install-tab="linux"
-            :aria-selected="installPlatform === 'linux'"
-            :aria-controls="installPanelId"
-            :class="[
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
-              installPlatform === 'linux'
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            ]"
-            @click="installPlatform = 'linux'"
-          >
-            Linux / CLI
+            {{ tab.label }}
           </button>
         </div>
 
@@ -357,12 +413,24 @@ function postureSummary(d: UserDeviceView): string {
               (<code class="font-mono">https://cua.ai/driver/install.sh</code> on macOS/Linux or
               <code class="font-mono">https://cua.ai/driver/install.ps1</code> on Windows), verify setup, and opt into a local lease:
             </p>
-            <pre
-              data-cua-setup-commands
-              class="overflow-x-auto rounded-lg border bg-card px-3 py-2 font-mono text-xs leading-relaxed text-foreground"
-            ><code>{{ cuaInstallCommand }}
-meshstead-node cua doctor
-meshstead-node policy set-cua lease</code></pre>
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-start">
+              <pre
+                data-cua-setup-commands
+                class="flex-1 overflow-x-auto rounded-lg border bg-card px-3 py-2 font-mono text-xs leading-relaxed text-foreground"
+              ><code>{{ cuaSetupCommands }}</code></pre>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-copy-cua-commands
+                class="shrink-0 pointer-coarse:min-h-11"
+                @click="copyCuaCommands"
+              >
+                <Check v-if="cuaCopied" data-icon="inline-start" />
+                <Copy v-else data-icon="inline-start" />
+                {{ cuaCopied ? 'Copied' : 'Copy commands' }}
+              </Button>
+            </div>
           </div>
         </details>
       </CardContent>
@@ -417,9 +485,21 @@ meshstead-node policy set-cua lease</code></pre>
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-semibold">Pairing code</span>
               <Badge variant="outline" class="font-mono text-xs">{{ activePairCode.code }}</Badge>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-copy-pair-code
+                class="min-h-8 pointer-coarse:min-h-11"
+                @click="copyPairCode"
+              >
+                <Check v-if="pairCodeCopied" class="size-3.5" aria-hidden="true" />
+                <Copy v-else class="size-3.5" aria-hidden="true" />
+                <span>{{ pairCodeCopied ? 'Copied' : 'Copy code' }}</span>
+              </Button>
             </div>
-            <span class="text-xs text-muted-foreground">
-              Expires {{ formatDateTime(activePairCode.expiresAt) }}
+            <span data-pair-code-countdown class="text-xs text-muted-foreground tabular-nums">
+              {{ pairCodeExpiryLabel }}
             </span>
           </div>
 

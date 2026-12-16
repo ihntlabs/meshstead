@@ -7,7 +7,7 @@ import WorkspacePreviewPanel from '@/features/chat/components/WorkspacePreviewPa
 import { useChat } from '@/features/chat/store'
 import type { PreviewTarget, TurnPart } from '@/features/chat/types'
 import { keys } from '@/shared/query/keys'
-import { queryPlugin, stubApi, testQueryClient } from './helpers'
+import { chooseOption, optionsOf, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
@@ -83,7 +83,9 @@ describe('Workspace live preview UI', () => {
       attachTo: document.body,
     })
     await flushPromises()
-    await wrapper.get('aside').get('select').setValue('u1')
+    const trigger = wrapper.get('aside').get('[data-workspace-select]').element
+    const [workspaceOption] = await optionsOf(trigger)
+    await chooseOption(trigger, workspaceOption!.label)
     await flushPromises()
 
     expect(calls).toContain('GET /api/threads/t1/workspaces/u1/ports')

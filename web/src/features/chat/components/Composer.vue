@@ -242,7 +242,7 @@ function onKeydown(e: KeyboardEvent) {
           v-for="item in attachments"
           :key="item.key"
           data-composer-attachment
-          class="group relative flex max-w-52 items-center gap-2 rounded-xl border bg-muted/40 p-1.5 pr-7 text-xs"
+          class="group relative flex max-w-52 items-center gap-2 rounded-xl border bg-muted/40 p-1.5 pr-7 text-xs pointer-coarse:pr-12"
           :class="{ 'border-destructive/60 bg-destructive/10': item.error }"
         >
           <img
@@ -269,7 +269,7 @@ function onKeydown(e: KeyboardEvent) {
           </div>
           <button
             type="button"
-            class="absolute top-1 right-1 grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground"
+            class="absolute top-1 right-1 grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground pointer-coarse:top-1/2 pointer-coarse:right-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:-translate-y-1/2"
             :aria-label="`Remove ${item.fileName}`"
             @click="removeAttachment(item.key)"
           >

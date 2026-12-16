@@ -110,8 +110,9 @@ describe('ConnectionsPage', () => {
     const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
     mounted.push(wrapper)
 
-    const busy = wrapper.get('[aria-busy="true"]')
-    expect(busy.attributes('aria-label')).toBe('Loading your connections')
+    const busy = wrapper.get('[aria-label="Loading your connections"]')
+    expect(busy.attributes('aria-busy')).toBe('true')
+    expect(wrapper.find('[data-service-loading]').exists()).toBe(true)
     expect(wrapper.find('[data-connection]').exists()).toBe(false)
 
     deferred.release({ status: 200, body: [githubCard()] })

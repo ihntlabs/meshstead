@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Check, Eye, EyeOff, KeyRound, Lock, X } from '@lucide/vue'
+import { Check, KeyRound, Lock, X } from '@lucide/vue'
 import { computed, ref, useId, watch } from 'vue'
 import { Alert } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { VaultRequest, VaultSubmitPayload } from '../types'
 
 const props = defineProps<{
@@ -28,7 +29,6 @@ const tokenId = `${id}-token`
 const username = ref('')
 const password = ref('')
 const token = ref('')
-const showSecret = ref(false)
 const localError = ref<string | null>(null)
 
 const hasUsername = computed(() => props.vaultRequest.fields.includes('username'))
@@ -56,7 +56,6 @@ watch(
       username.value = ''
       password.value = ''
       token.value = ''
-      showSecret.value = false
       localError.value = null
     }
   },
@@ -176,60 +175,30 @@ function onSubmit() {
 
       <div v-if="hasPassword" class="flex flex-col gap-1.5">
         <Label :for="passwordId">Password</Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="passwordId"
-            v-model="password"
-            data-vault-input="password"
-            :type="showSecret ? 'text' : 'password'"
-            autocomplete="current-password"
-            placeholder="Enter password"
-            class="pr-11"
-            :disabled="busy"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-vault-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showSecret ? 'Hide password' : 'Show password'"
-            :disabled="busy"
-            @click="showSecret = !showSecret"
-          >
-            <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="passwordId"
+          v-model="password"
+          data-vault-input="password"
+          autocomplete="current-password"
+          placeholder="Enter password"
+          show-label="Show password"
+          hide-label="Hide password"
+          :disabled="busy"
+        />
       </div>
 
       <div v-if="hasToken" class="flex flex-col gap-1.5">
         <Label :for="tokenId">Token</Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="tokenId"
-            v-model="token"
-            data-vault-input="token"
-            :type="showSecret ? 'text' : 'password'"
-            autocomplete="off"
-            placeholder="Enter API token or secret"
-            class="pr-11"
-            :disabled="busy"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-vault-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showSecret ? 'Hide token' : 'Show token'"
-            :disabled="busy"
-            @click="showSecret = !showSecret"
-          >
-            <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="tokenId"
+          v-model="token"
+          data-vault-input="token"
+          autocomplete="off"
+          placeholder="Enter API token or secret"
+          show-label="Show token"
+          hide-label="Hide token"
+          :disabled="busy"
+        />
       </div>
 
       <p

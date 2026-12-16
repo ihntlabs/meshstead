@@ -9,8 +9,7 @@ import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import MailCalAccountCard from '../components/MailCalAccountCard.vue'
@@ -55,6 +54,12 @@ const agentName = (id: string | null) => (id ? agents.value.find((a) => a.id ===
 
 const editing = ref<MailCalAccountView | null>(null)
 const deleting = ref<MailCalAccountView | null>(null)
+const deleteDialogOpen = computed({
+  get: () => deleting.value !== null,
+  set: (open: boolean) => {
+    if (!open) deleting.value = null
+  },
+})
 const formResetSeq = shallowRef(0)
 const checkingId = shallowRef<string | null>(null)
 const togglingSharedId = shallowRef<string | null>(null)
@@ -65,6 +70,12 @@ const checkErrors = reactive<Record<string, string | null>>({})
 
 const adminEditing = ref<MailCalAccountView | null>(null)
 const adminDeleting = ref<MailCalAccountView | null>(null)
+const adminDeleteDialogOpen = computed({
+  get: () => adminDeleting.value !== null,
+  set: (open: boolean) => {
+    if (!open) adminDeleting.value = null
+  },
+})
 const adminFormResetSeq = shallowRef(0)
 
 // Keep write-only credentials outside TanStack mutation variables.
@@ -430,50 +441,28 @@ function handleCancelAdminEdit() {
       </ul>
     </section>
 
-    <Dialog :open="deleting !== null" @update:open="(open) => { if (!open) deleting = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle>Delete '{{ deleting?.label }}'?</DialogTitle>
-          <DialogDescription>
-            Agents and arrival jobs referencing this account will no longer be able to read or send mail or calendar events with it.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="deleting = null">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            data-mail-cal-confirm-delete
-            :disabled="remove.isPending.value"
-            @click="deleting && remove.mutate(deleting.id)"
-          >
-            Delete account
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="deleteDialogOpen"
+      :title="`Delete '${deleting?.label ?? ''}'?`"
+      description="Agents and arrival jobs referencing this account will no longer be able to read or send mail or calendar events with it."
+      confirm-label="Delete account"
+      confirming-label="Deleting…"
+      confirm-test-id="mail-cal-confirm-delete"
+      variant="destructive"
+      :busy="remove.isPending.value"
+      @confirm="deleting && remove.mutate(deleting.id)"
+    />
 
-    <Dialog :open="adminDeleting !== null" @update:open="(open) => { if (!open) adminDeleting = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle>Delete '{{ adminDeleting?.label }}'?</DialogTitle>
-          <DialogDescription>
-            Agents and shared arrival jobs referencing this organization or agent account will no longer be able to use it.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="adminDeleting = null">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            data-mail-cal-admin-confirm-delete
-            :disabled="removeAdmin.isPending.value"
-            @click="adminDeleting && removeAdmin.mutate(adminDeleting.id)"
-          >
-            Delete account
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="adminDeleteDialogOpen"
+      :title="`Delete '${adminDeleting?.label ?? ''}'?`"
+      description="Agents and shared arrival jobs referencing this organization or agent account will no longer be able to use it."
+      confirm-label="Delete account"
+      confirming-label="Deleting…"
+      confirm-test-id="mail-cal-admin-confirm-delete"
+      variant="destructive"
+      :busy="removeAdmin.isPending.value"
+      @confirm="adminDeleting && removeAdmin.mutate(adminDeleting.id)"
+    />
   </AdminPage>
 </template>

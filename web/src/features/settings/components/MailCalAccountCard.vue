@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { CheckCircle2, Mail, Pencil, RefreshCw, Trash2, XCircle } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type { MailAccessMode, MailCalAccountKind, MailCalAccountView, MailCalCheckView } from '../mailCalTypes'
 
 const props = defineProps<{
@@ -38,6 +41,7 @@ const kindLabels: Record<MailCalAccountKind, string> = {
   google: 'Google',
 }
 
+const idPrefix = useId()
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const connectedDate = computed(() => day.format(new Date(props.account.connectedAt)))
 const protocolLabel = computed(() => kindLabels[props.account.kind] ?? props.account.kind.toUpperCase())
@@ -84,35 +88,43 @@ const scopeLabel = computed(() => {
         </p>
         <p class="text-xs text-muted-foreground">Connected {{ connectedDate }}</p>
 
-        <label
+        <div
           v-if="account.scope === 'personal' && !readonly"
-          class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+          class="mt-1 flex items-center gap-2 text-xs text-muted-foreground"
         >
-          <input
-            type="checkbox"
-            :checked="account.allowInSharedRoomsWithApproval"
+          <Checkbox
+            :id="`${idPrefix}-shared`"
+            :model-value="account.allowInSharedRoomsWithApproval"
             :data-mail-cal-toggle-shared="account.id"
             :disabled="busy || togglingShared"
-            class="size-3.5 shrink-0 rounded border-input accent-primary"
-            @change="emit('toggleSharedRooms', ($event.target as HTMLInputElement).checked)"
+            @update:model-value="(v) => emit('toggleSharedRooms', v === true)"
           />
-          <span>Allow in shared rooms (with my approval)</span>
-        </label>
+          <Label :for="`${idPrefix}-shared`" class="cursor-pointer text-xs font-normal text-muted-foreground">
+            Allow in shared rooms (with my approval)
+          </Label>
+        </div>
 
         <div v-if="account.supportsMail && !readonly" class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>Mail access:</span>
-          <select
-            :value="account.mailAccessMode ?? 'full'"
-            :data-mail-cal-access-mode="account.id"
+          <Label :for="`${idPrefix}-access`" class="text-xs font-normal text-muted-foreground">Mail access:</Label>
+          <Select
+            :model-value="account.mailAccessMode ?? 'full'"
             :disabled="busy || togglingAccessMode"
-            aria-label="Mail access mode"
-            class="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-            @change="emit('changeAccessMode', ($event.target as HTMLSelectElement).value as MailAccessMode)"
+            @update:model-value="(v) => emit('changeAccessMode', String(v) as MailAccessMode)"
           >
-            <option value="full">Full (read, draft, send)</option>
-            <option value="draft_only">Draft-only (read, draft)</option>
-            <option value="read_only">Read-only (read only)</option>
-          </select>
+            <SelectTrigger
+              :id="`${idPrefix}-access`"
+              :data-mail-cal-access-mode="account.id"
+              aria-label="Mail access mode"
+              class="h-8 w-auto min-w-44 text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="full">Full (read, draft, send)</SelectItem>
+              <SelectItem value="draft_only">Draft-only (read, draft)</SelectItem>
+              <SelectItem value="read_only">Read-only (read only)</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
       </div>
 

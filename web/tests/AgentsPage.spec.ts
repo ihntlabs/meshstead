@@ -91,7 +91,7 @@ async function mountToolsPage(options: { tools?: typeof installedTools; agentToo
   const turnOnAll = () => wrapper.get('[data-tools-on-all]')
   const turnOffAll = () => wrapper.get('[data-tools-off-all]')
   const disabled = (button: ReturnType<typeof turnOnAll>) => (button.element as HTMLButtonElement).disabled
-  const checked = () => installedTools.filter((t) => (wrapper.find(`input#agent-tool-${t.name}`).element as HTMLInputElement | undefined)?.checked).map((t) => t.name)
+  const checked = () => installedTools.filter((t) => wrapper.find(`#agent-tool-${t.name}`).element?.getAttribute('aria-checked') === 'true').map((t) => t.name)
   const puts = () => stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
   /** Submits the form and returns the tools that went to the server, and how many saves that made in all. */
   const savedTools = async () => {
@@ -142,9 +142,9 @@ async function mountContainers(
   const client = testQueryClient()
   const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(client)] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
-  const box = () => wrapper.get('input#agent-containers')
-  const checked = () => (box().element as HTMLInputElement).checked
-  const disabled = () => (box().element as HTMLInputElement).disabled
+  const box = () => wrapper.get('#agent-containers')
+  const checked = () => box().element.getAttribute('aria-checked') === 'true'
+  const disabled = () => (box().element as HTMLButtonElement).disabled
   /** Saves the form and returns the body the server got. */
   const save = async () => {
     const before = stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length
@@ -164,18 +164,18 @@ describe('AgentsPage containers', () => {
   it('reviewing_its_chats_is_on_and_can_be_turned_off_for_an_agent_that_keeps_skills', async () => {
     const agent = { ...carlos, tools: ['skill_manage'] }
     const { wrapper, save } = await mountContainers(false, { status: 200, body: capableSandbox }, { agent })
-    expect((wrapper.get('input#agent-skill-review').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('#agent-skill-review').attributes('aria-checked')).toBe('true')
     expect(await save()).not.toHaveProperty('skillReview')
-    await wrapper.get('input#agent-skill-review').setValue(false)
+    await wrapper.get('#agent-skill-review').trigger('click')
     expect((await save()).skillReview).toBe(false)
   })
 
   it('learns_from_chats_is_on_and_can_be_turned_off_for_an_agent_with_memory_search', async () => {
     const agent = { ...carlos, tools: ['memory_search'] }
     const { wrapper, save } = await mountContainers(false, { status: 200, body: capableSandbox }, { agent })
-    expect((wrapper.get('input#agent-learns').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('#agent-learns').attributes('aria-checked')).toBe('true')
     expect(await save()).not.toHaveProperty('learns')
-    await wrapper.get('input#agent-learns').setValue(false)
+    await wrapper.get('#agent-learns').trigger('click')
     expect((await save()).learns).toBe(false)
   })
 
@@ -206,7 +206,7 @@ describe('AgentsPage containers', () => {
     expect(checked()).toBe(false)
     expect(disabled()).toBe(false)
 
-    await box().setValue(true)
+    await box().trigger('click')
     expect((await save()).containers).toBe(true)
     // No dialog: ticking and saving is the whole of it.
     expect(document.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull()
@@ -216,7 +216,7 @@ describe('AgentsPage containers', () => {
     const { box, checked, save } = await mountContainers(true)
 
     expect(checked()).toBe(true)
-    await box().setValue(false)
+    await box().trigger('click')
     expect((await save()).containers).toBe(false)
   })
 
@@ -235,15 +235,15 @@ describe('AgentsPage containers', () => {
 
     // Ticked and unticked again is no change either.
     const toggled = await mountContainers(false)
-    await toggled.box().setValue(true)
-    await toggled.box().setValue(false)
+    await toggled.box().trigger('click')
+    await toggled.box().trigger('click')
     expect('containers' in (await toggled.save())).toBe(false)
   })
 
   it('a_second_save_after_a_change_does_not_send_it_again', async () => {
     const { box, save } = await mountContainers(false)
 
-    await box().setValue(true)
+    await box().trigger('click')
     expect((await save()).containers).toBe(true)
     // The saved value is now the loaded one.
     expect('containers' in (await save())).toBe(false)
@@ -255,7 +255,7 @@ describe('AgentsPage containers', () => {
     await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
     await flush()
 
-    expect(wrapper.find('input#agent-containers').exists()).toBe(false)
+    expect(wrapper.find('#agent-containers').exists()).toBe(false)
   })
 
   it('the_checkbox_is_disabled_on_an_old_sandbox', async () => {
@@ -308,7 +308,7 @@ describe('AgentsPage containers', () => {
 
     expect(disabled()).toBe(false)
     expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
-    await box().setValue(false)
+    await box().trigger('click')
     expect(checked()).toBe(false)
     // Still enabled after the change (only an agent that has them off is locked), and the save carries the untick.
     expect(disabled()).toBe(false)
@@ -319,7 +319,7 @@ describe('AgentsPage containers', () => {
     const { wrapper, box, checked, save, release } = await mountContainers(false, undefined, { second: true, deferred: 'PUT /api/agents/carlos' })
     const ada = () => wrapper.findAll('button[aria-pressed]').find((b) => b.text().includes('Ada'))!
 
-    await box().setValue(true)
+    await box().trigger('click')
     await wrapper.get('form').trigger('submit')
     await flush()
     expect((ada().element as HTMLButtonElement).disabled).toBe(true)
@@ -332,14 +332,14 @@ describe('AgentsPage containers', () => {
     expect(checked()).toBe(false)
     expect('containers' in (await save())).toBe(false)
     // And ticking it is a change from what Ada loaded with, so it is sent.
-    await box().setValue(true)
+    await box().trigger('click')
     expect((await save()).containers).toBe(true)
   })
 
   it('a_ticked_box_whose_sandbox_goes_away_can_still_be_unticked', async () => {
     const { wrapper, client, box, checked, disabled, save } = await mountContainers(false)
 
-    await box().setValue(true)
+    await box().trigger('click')
     // The status is read again (on focus) and now says the sandbox is down.
     client.setQueryData(keys.sandbox.status(), { ...capableSandbox, reachable: false, imagePresent: false, machine: null, problem: "The sandbox can't be reached." })
     await flush()
@@ -348,7 +348,7 @@ describe('AgentsPage containers', () => {
     expect(checked()).toBe(true)
     expect(wrapper.get('[data-containers-reason]').text()).toBe(UNREACHABLE)
     // The admin can go back to what it was and save their other edits.
-    await box().setValue(false)
+    await box().trigger('click')
     await wrapper.get('input#agent-role').setValue('Something else.')
     const body = await save()
     expect(body.role).toBe('Something else.')
@@ -381,7 +381,7 @@ describe('AgentsPage containers', () => {
   it('a_refused_tick_is_shown_and_sent_again', async () => {
     const { wrapper, box, checked, save } = await mountContainers(false, undefined, { put: { status: 409, body: { title: UNREACHABLE } } })
 
-    await box().setValue(true)
+    await box().trigger('click')
     expect((await save()).containers).toBe(true)
     await flush()
 
@@ -513,9 +513,9 @@ describe('AgentsPage', () => {
   it('ticks_the_agents_tools_and_saves_them_sorted', async () => {
     const { wrapper, fetchMock } = await mountPage({ models: null })
 
-    expect((wrapper.get('input#agent-tool-web_fetch').element as HTMLInputElement).checked).toBe(true)
-    expect((wrapper.get('input#agent-tool-list_clear').element as HTMLInputElement).checked).toBe(false)
-    await wrapper.get('input#agent-tool-list_clear').trigger('change')
+    expect(wrapper.get('#agent-tool-web_fetch').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('#agent-tool-list_clear').attributes('aria-checked')).toBe('false')
+    await wrapper.get('#agent-tool-list_clear').trigger('click')
 
     await wrapper.get('form').trigger('submit')
     await flush()
@@ -533,18 +533,18 @@ describe('AgentsPage', () => {
       tools: [...installedTools, { name: 'web_search', description: 'Searches the web.', effect: 'Read', note }],
     })
 
-    const row = wrapper.get('input#agent-tool-web_search').element.closest('label')!
+    const row = wrapper.get('#agent-tool-web_search').element.closest('label')!
     expect(row.querySelector('[data-tool-note]')!.textContent).toBe(note)
     // Under the name, with the tool still tickable: the tick takes effect once search is set up.
     const text = row.textContent!
     expect(text.indexOf('web_search')).toBeLessThan(text.indexOf('Searches the web.'))
     expect(text.indexOf('Searches the web.')).toBeLessThan(text.indexOf(note))
-    expect(wrapper.get('input#agent-tool-web_search').attributes('disabled')).toBeUndefined()
-    await wrapper.get('input#agent-tool-web_search').trigger('change')
+    expect(wrapper.get('#agent-tool-web_search').attributes('disabled')).toBeUndefined()
+    await wrapper.get('#agent-tool-web_search').trigger('click')
     expect(checked()).toEqual(['web_fetch'])
-    expect((wrapper.get('input#agent-tool-web_search').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('#agent-tool-web_search').attributes('aria-checked')).toBe('true')
     // The control: a tool with no note, or a null one, shows none.
-    expect(wrapper.get('input#agent-tool-web_fetch').element.closest('label')!.querySelector('[data-tool-note]')).toBeNull()
+    expect(wrapper.get('#agent-tool-web_fetch').element.closest('label')!.querySelector('[data-tool-note]')).toBeNull()
     expect(wrapper.findAll('[data-tool-note]')).toHaveLength(1)
   })
 
@@ -562,8 +562,8 @@ describe('AgentsPage', () => {
 
     expect(checked()).toEqual(['web_fetch', 'list_clear', 'calendar_read'])
     // The tool that asks first is on, and still carries its label.
-    const destructive = wrapper.get('input#agent-tool-list_clear')
-    expect((destructive.element as HTMLInputElement).checked).toBe(true)
+    const destructive = wrapper.get('#agent-tool-list_clear')
+    expect(destructive.attributes('aria-checked')).toBe('true')
     expect(destructive.element.closest('label')!.textContent).toContain('requires approval')
     const saved = await savedTools()
     expect(saved.count).toBe(1) // the click only turned tools on; it did not submit the form
@@ -598,7 +598,7 @@ describe('AgentsPage', () => {
     expect(memory().get('[data-group-open]').attributes('aria-expanded')).toBe('false')
     await memory().get('[data-group-open]').trigger('click')
     expect(memory().get('[data-group-open]').attributes('aria-expanded')).toBe('true')
-    expect(wrapper.find('input#agent-tool-artifact_read').exists()).toBe(false)
+    expect(wrapper.find('#agent-tool-artifact_read').exists()).toBe(false)
 
     await memory().get('[data-group-switch]').trigger('click')
     expect(memory().get('[data-group-count]').text()).toBe('2 of 2 on')
@@ -701,7 +701,7 @@ describe('AgentsPage', () => {
 
   it('the_soul_pickers_turn_on_and_the_manual_toggles_still_work_after_turning_all_off_and_on', async () => {
     const { wrapper, turnOnAll, turnOffAll, disabled, checked, savedTools } = await mountToolsPage()
-    const toggle = (name: string) => wrapper.get(`input#agent-tool-${name}`).trigger('change')
+    const toggle = (name: string) => wrapper.get(`#agent-tool-${name}`).trigger('click')
 
     await turnOffAll().trigger('click')
     // The soul's suggested tools go on next to nothing, in the picker's own way.
@@ -973,11 +973,11 @@ describe('AgentsPage unsaved changes', () => {
   it('a_change_shows_the_bar_and_discard_takes_it_back', async () => {
     const { wrapper } = await mountRouted()
     expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
-    await wrapper.get('input#agent-tool-list_clear').setValue(true)
+    await wrapper.get('#agent-tool-list_clear').trigger('click')
     expect(wrapper.get('[data-save-bar]').text()).toContain('Unsaved changes')
     await wrapper.get('[data-discard]').trigger('click')
     expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
-    expect((wrapper.get('input#agent-tool-list_clear').element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.get('#agent-tool-list_clear').attributes('aria-checked')).toBe('false')
   })
 
   it('a_refetch_neither_resets_nor_marks_the_form', async () => {

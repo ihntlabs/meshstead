@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { renderMarkdown } from '@/shared/lib/markdown'
@@ -8,6 +8,8 @@ import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { listThreads, previewShareExcerpt, shareExcerpt } from '../api'
 import { useChat } from '../store'
@@ -27,8 +29,16 @@ const previewQuery = useQuery({
   queryFn: () => previewShareExcerpt(props.threadId, props.messageIds),
 })
 
+const NEW_THREAD = '__new_thread__'
+const uid = useId()
 const targetRoomId = ref('')
 const targetThreadId = ref('')
+const targetThreadSelectValue = computed({
+  get: () => targetThreadId.value || NEW_THREAD,
+  set: (v: string) => {
+    targetThreadId.value = v === NEW_THREAD ? '' : v
+  },
+})
 const title = ref('')
 const excerpt = ref('')
 const initialized = ref(false)
@@ -99,30 +109,32 @@ const share = useMutation({
               <span v-if="previewQuery.data.value.truncated"> Older parts were trimmed to keep the excerpt concise.</span>
             </div>
 
-            <label class="flex flex-col gap-1.5 text-sm font-semibold">
-              Target room
-              <select
-                v-model="targetRoomId"
-                data-share-target-room
-                class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <option v-for="room in previewQuery.data.value.targetRooms" :key="room.id" :value="room.id">
-                  {{ room.name }}{{ room.openToOrg ? ' (Everyone in organization)' : '' }}
-                </option>
-              </select>
-            </label>
+            <div class="flex flex-col gap-1.5">
+              <Label :for="`${uid}-room`" class="text-sm font-semibold">Target room</Label>
+              <Select v-model="targetRoomId">
+                <SelectTrigger :id="`${uid}-room`" data-share-target-room class="w-full rounded-xl">
+                  <SelectValue placeholder="Choose a room" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="room in previewQuery.data.value.targetRooms" :key="room.id" :value="room.id">
+                    {{ room.name }}{{ room.openToOrg ? ' (Everyone in organization)' : '' }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-            <label v-if="targetThreads.length" class="flex flex-col gap-1.5 text-sm font-semibold">
-              Thread
-              <select
-                v-model="targetThreadId"
-                data-share-target-thread
-                class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-ring/50"
-              >
-                <option value="">Start a new thread</option>
-                <option v-for="t in targetThreads" :key="t.id" :value="t.id">{{ t.title }}</option>
-              </select>
-            </label>
+            <div v-if="targetThreads.length" class="flex flex-col gap-1.5">
+              <Label :for="`${uid}-thread`" class="text-sm font-semibold">Thread</Label>
+              <Select v-model="targetThreadSelectValue">
+                <SelectTrigger :id="`${uid}-thread`" data-share-target-thread class="w-full rounded-xl">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="NEW_THREAD">Start a new thread</SelectItem>
+                  <SelectItem v-for="t in targetThreads" :key="t.id" :value="t.id">{{ t.title }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
             <label v-if="!targetThreadId" class="flex flex-col gap-1.5 text-sm font-semibold">
               Thread title

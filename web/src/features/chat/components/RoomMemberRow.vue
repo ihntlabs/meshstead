@@ -85,7 +85,7 @@ const manageActions = computed(() => props.actions.filter((a) => a.id === 'trans
               type="button"
               variant="ghost"
               size="icon-xs"
-              class="shrink-0 rounded-pill opacity-60 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              class="shrink-0 rounded-pill opacity-60 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:opacity-100"
               :aria-label="`Actions for ${displayName}`"
               :data-member-menu="`${kind}:${memberId}`"
             >

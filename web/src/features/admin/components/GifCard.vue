@@ -7,8 +7,9 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Input } from '@/shared/ui/input'
-import { Label } from '@/shared/ui/label'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import SecretInput from '@/shared/ui/SecretInput.vue'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { getGifs, saveGifs } from '../api'
 
 const queryClient = useQueryClient()
@@ -63,11 +64,11 @@ const canSave = computed(() => {
 </script>
 
 <template>
-  <Card class="glass">
+  <Card>
     <CardHeader>
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <CardTitle class="text-base">GIFs (KLIPY)</CardTitle>
+          <CardTitle>GIFs (KLIPY)</CardTitle>
           <CardDescription>
             Let members search and share GIFs from KLIPY in chat. Requires a KLIPY app key.
           </CardDescription>
@@ -77,34 +78,55 @@ const canSave = computed(() => {
         </Badge>
       </div>
     </CardHeader>
-    <CardContent class="space-y-4">
-      <p v-if="isPending" class="text-sm text-muted-foreground">Loading KLIPY GIF settings…</p>
-      <p v-else-if="loadError" class="text-sm text-destructive">Could not load KLIPY GIF settings.</p>
-      <template v-else>
+    <CardContent>
+      <div v-if="isPending" class="flex flex-col gap-4" aria-busy="true">
+        <Skeleton class="h-11 w-full rounded-lg" />
+        <Skeleton class="h-11 w-full rounded-lg" />
+      </div>
+      <p
+        v-else-if="loadError"
+        data-error
+        role="alert"
+        class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive"
+      >
+        Could not load KLIPY GIF settings.
+      </p>
+      <FieldGroup v-else>
         <div class="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/40 px-3 py-2.5">
           <div class="space-y-0.5">
-            <Label for="gifs-enabled" class="text-sm font-medium">Enable KLIPY GIF picker</Label>
-            <p class="text-xs text-muted-foreground">Shows a GIF button in the chat composer for all members.</p>
+            <FieldLabel for="gifs-enabled">Enable KLIPY GIF picker</FieldLabel>
+            <FieldDescription>Shows a GIF button in the chat composer for all members.</FieldDescription>
           </div>
           <Checkbox id="gifs-enabled" v-model="enabled" />
         </div>
 
-        <div class="space-y-1.5">
-          <Label for="klipy-app-key">KLIPY App Key</Label>
-          <Input
+        <Field>
+          <FieldLabel for="klipy-app-key">KLIPY App Key</FieldLabel>
+          <SecretInput
             id="klipy-app-key"
             v-model="apiKey"
-            type="password"
             autocomplete="off"
             :placeholder="keyPlaceholder"
           />
-          <p class="text-xs text-muted-foreground">
+          <FieldDescription>
             Stored encrypted for your organization and never exposed to members or agents.
-          </p>
-        </div>
+          </FieldDescription>
+        </Field>
 
-        <p v-if="actionError" class="text-sm text-destructive">{{ actionError }}</p>
-        <p v-else-if="savedNote" class="text-sm text-status-success">{{ savedNote }}</p>
+        <p
+          v-if="actionError"
+          role="alert"
+          class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+        >
+          {{ actionError }}
+        </p>
+        <p
+          v-else-if="savedNote"
+          role="status"
+          class="rounded-xl border border-status-success/30 bg-status-success/10 px-3.5 py-2.5 text-sm text-status-success"
+        >
+          {{ savedNote }}
+        </p>
 
         <div class="flex flex-wrap items-center gap-2">
           <Button type="button" :disabled="!canSave" @click="save.mutate(enabled)">
@@ -120,7 +142,7 @@ const canSave = computed(() => {
             Turn off
           </Button>
         </div>
-      </template>
+      </FieldGroup>
     </CardContent>
   </Card>
 </template>

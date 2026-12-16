@@ -40,9 +40,9 @@ function requestToolConfirmation(request: McpAppConfirmRequest): Promise<boolean
     resolveConfirm = null
   }
   confirmRequest.value = request
-  return new Promise<boolean>((resolve) => {
-    resolveConfirm = resolve
-  })
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  resolveConfirm = resolve
+  return promise
 }
 
 function settleConfirmation(confirmed: boolean) {

@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
@@ -246,6 +247,9 @@ function formatBytes(bytes: number | null): string {
               v-model="url"
               type="url"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="http://192.168.1.20:7860/v1"
               @input="clearFeedback"
             />
@@ -254,10 +258,9 @@ function formatBytes(bytes: number | null): string {
 
           <Field v-if="kind === 'openai' || kind === 'gemini' || kind === 'openai-custom'">
             <FieldLabel for="image-gen-key">API key</FieldLabel>
-            <Input
+            <SecretInput
               id="image-gen-key"
               v-model="apiKey"
-              type="password"
               autocomplete="off"
               :placeholder="keyPlaceholder"
               @input="clearFeedback"
@@ -276,6 +279,9 @@ function formatBytes(bytes: number | null): string {
                 v-model="model"
                 type="text"
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 :placeholder="DEFAULT_MODELS[kind]"
                 @input="clearFeedback"
               />

@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Textarea } from '@/shared/ui/textarea'
 import {
   setWorkspaceNetwork,
@@ -115,6 +116,15 @@ const openEditor = () => {
   editorOpen.value = true
 }
 
+const togglePreset = (id: string, checked: boolean | 'indeterminate') => {
+  const on = checked === true
+  selectedPresets.value = on
+    ? selectedPresets.value.includes(id)
+      ? selectedPresets.value
+      : [...selectedPresets.value, id]
+    : selectedPresets.value.filter((p) => p !== id)
+}
+
 const saveAllowlist = () => {
   const allowedHosts = hostsText.value
     .split(/[\s,]+/)
@@ -179,13 +189,12 @@ const saveAllowlist = () => {
               :key="preset.id"
               class="flex cursor-pointer items-start gap-2.5 text-sm"
             >
-              <input
-                v-model="selectedPresets"
-                type="checkbox"
-                :value="preset.id"
+              <Checkbox
+                :model-value="selectedPresets.includes(preset.id)"
                 :data-network-preset="preset.id"
                 :disabled="pending"
-                class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
+                class="mt-0.5"
+                @update:model-value="(v) => togglePreset(preset.id, v)"
               />
               <span class="flex flex-col">
                 <span class="font-medium text-card-foreground">{{ preset.name }}</span>
@@ -201,6 +210,9 @@ const saveAllowlist = () => {
             v-model="hostsText"
             data-network-hosts
             rows="3"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             :disabled="pending"
             placeholder="api.openai.com&#10;*.internal.example"
             class="font-mono text-xs"

@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getSearch, saveSearch, type SearchKind } from '../api'
@@ -124,10 +125,9 @@ function turnOff() {
 
           <Field v-if="kind === 'brave'" :data-invalid="refusalFor === 'key' && refusal ? true : undefined">
             <FieldLabel for="search-key">API key</FieldLabel>
-            <Input
+            <SecretInput
               id="search-key"
               v-model="key"
-              type="password"
               autocomplete="off"
               :placeholder="keyPlaceholder"
               :aria-invalid="refusalFor === 'key' && refusal ? true : undefined"
@@ -145,6 +145,9 @@ function turnOff() {
               v-model="url"
               type="url"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               :aria-invalid="refusalFor === 'url' && refusal ? true : undefined"
               @input="clearRefusal"
             />

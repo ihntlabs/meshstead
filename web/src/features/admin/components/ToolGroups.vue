@@ -4,6 +4,7 @@ import { computed, reactive, useId } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import type { ToolInfo } from '../api'
 
 /**
@@ -61,9 +62,14 @@ function setGroup(group: { tools: ToolInfo[]; count: number }) {
         <label
           v-for="tool in group.tools"
           :key="tool.name"
-          class="flex min-h-12 cursor-pointer items-start gap-3.5 px-3.5 py-3 transition-colors hover:bg-muted/60 has-[:checked]:bg-primary/[0.06] has-[:focus-visible]:bg-muted/60"
+          class="flex min-h-12 cursor-pointer items-start gap-3.5 px-3.5 py-3 transition-colors hover:bg-muted/60 has-[[data-state=checked]]:bg-primary/[0.06] has-[:focus-visible]:bg-muted/60"
         >
-          <input type="checkbox" class="check mt-px" :id="`agent-tool-${tool.name}`" :checked="on.includes(tool.name)" @change="toggle(tool.name)" />
+          <Checkbox
+            :id="`agent-tool-${tool.name}`"
+            class="mt-0.5"
+            :model-value="on.includes(tool.name)"
+            @update:model-value="() => toggle(tool.name)"
+          />
           <span class="flex min-w-0 flex-1 flex-col gap-1">
             <span class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-[0.9375rem] font-semibold break-all">{{ tool.name }}</span>

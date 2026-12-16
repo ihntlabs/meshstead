@@ -7,6 +7,7 @@ import OAuthAppsTab from '@/features/admin/pages/OAuthAppsTab.vue'
 import GitConnectionsSection from '@/features/settings/components/GitConnectionsSection.vue'
 import MailCalAccountCard from '@/features/settings/components/MailCalAccountCard.vue'
 import MailCalAccountForm from '@/features/settings/components/MailCalAccountForm.vue'
+import { Select } from '@/shared/ui/select'
 import { stubApi } from './helpers'
 
 describe('Wave 3A OAuth & Mail Access Modes', () => {
@@ -112,7 +113,8 @@ describe('Wave 3A OAuth & Mail Access Modes', () => {
     })
 
     expect(wrapper.get('[data-mail-access-badge]').text()).toBe('Draft-only')
-    await wrapper.get('[data-mail-cal-access-mode="mc-1"]').setValue('read_only')
+    wrapper.findComponent(Select).vm.$emit('update:modelValue', 'read_only')
+    await flushPromises()
     expect(wrapper.emitted('changeAccessMode')?.[0]).toEqual(['read_only'])
   })
 

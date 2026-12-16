@@ -10,9 +10,12 @@ import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 
 const { query, webhooks, createMutation, updateMutation, rotateMutation, revokePreviousMutation, deleteMutation } = useWebhooks()
@@ -377,7 +380,7 @@ async function copyText(key: string, value: string, label: string) {
     </div>
 
     <Dialog v-model:open="editorOpen">
-      <DialogContent class="max-w-md">
+      <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{{ editing ? 'Edit webhook' : 'Create inbound webhook' }}</DialogTitle>
           <DialogDescription>
@@ -395,41 +398,53 @@ async function copyText(key: string, value: string, label: string) {
           </div>
           <div class="space-y-1.5">
             <Label for="wh-provider">Provider</Label>
-            <select
-              id="wh-provider"
-              v-model="form.provider"
-              :disabled="Boolean(editing)"
-              class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-            >
-              <option value="Generic">Generic (Meshstead HMAC / Standard Webhooks)</option>
-              <option value="GitHub">GitHub (X-Hub-Signature-256)</option>
-              <option value="Linear">Linear (Linear-Signature)</option>
-            </select>
+            <Select v-model="form.provider" :disabled="Boolean(editing)">
+              <SelectTrigger id="wh-provider" class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Generic">Generic (Meshstead HMAC / Standard Webhooks)</SelectItem>
+                <SelectItem value="GitHub">GitHub (X-Hub-Signature-256)</SelectItem>
+                <SelectItem value="Linear">Linear (Linear-Signature)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div v-if="!editing" class="space-y-1.5">
             <Label for="wh-secret">Signing secret (optional — leave blank to auto-generate)</Label>
-            <Input
+            <SecretInput
               id="wh-secret"
               v-model="form.signingSecret"
-              type="password"
               autocomplete="off"
               placeholder="Paste Linear / Svix secret if provider issues its own"
             />
           </div>
           <div class="space-y-1.5">
             <Label for="wh-events">Allowed events (comma-separated, blank for all)</Label>
-            <Input id="wh-events" v-model="form.allowedEventsRaw" placeholder="push, pull_request, release" />
+            <Input
+              id="wh-events"
+              v-model="form.allowedEventsRaw"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="push, pull_request, release"
+            />
           </div>
           <div class="space-y-1.5">
             <Label for="wh-skew">Max timestamp skew (seconds, 30–900)</Label>
             <Input id="wh-skew" v-model.number="form.maxSkewSeconds" type="number" min="30" max="900" />
           </div>
-          <label class="flex items-center gap-2 text-sm text-foreground">
-            <input v-model="form.allowMemberBinding" type="checkbox" class="rounded border-input" />
+          <label class="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+            <Checkbox
+              :model-value="form.allowMemberBinding"
+              @update:model-value="(v) => { form.allowMemberBinding = v === true }"
+            />
             <span>Allow org members to bind Arrival Jobs to this webhook</span>
           </label>
-          <label v-if="editing" class="flex items-center gap-2 text-sm text-foreground">
-            <input v-model="form.enabled" type="checkbox" class="rounded border-input" />
+          <label v-if="editing" class="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+            <Checkbox
+              :model-value="form.enabled"
+              @update:model-value="(v) => { form.enabled = v === true }"
+            />
             <span>Webhook enabled</span>
           </label>
           <p v-if="formError" class="text-sm text-destructive">{{ formError }}</p>
@@ -456,10 +471,9 @@ async function copyText(key: string, value: string, label: string) {
         </DialogHeader>
         <div class="space-y-1.5 py-2">
           <Label for="wh-rotate-secret">New signing secret (optional — leave blank to auto-generate)</Label>
-          <Input
+          <SecretInput
             id="wh-rotate-secret"
             v-model="rotateCustomSecret"
-            type="password"
             autocomplete="off"
             placeholder="Paste Linear / Svix secret or leave blank"
           />

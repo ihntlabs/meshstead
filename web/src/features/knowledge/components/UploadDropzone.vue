@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { FolderUp, Upload } from '@lucide/vue'
-import { ref, useTemplateRef } from 'vue'
+import { ref, useId, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { collectDroppedFolderEntries, entriesFromFileList, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import type { KnowledgeUploadResult } from '../types'
 
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   'sync-folder': [payload: { entries: FolderSyncEntry[]; deleteMissing: boolean }]
 }>()
 
+const deleteMissingId = useId()
 const dragging = ref(false)
 const deleteMissing = ref(false)
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
@@ -79,8 +81,12 @@ function onPickFolder(e: Event) {
           Import / sync folder
         </Button>
       </div>
-      <label class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-        <input v-model="deleteMissing" type="checkbox" class="check" />
+      <label :for="deleteMissingId" class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+        <Checkbox
+          :id="deleteMissingId"
+          :model-value="deleteMissing"
+          @update:model-value="(v) => { deleteMissing = v === true }"
+        />
         <span>Remove notes deleted from folder</span>
       </label>
       <input

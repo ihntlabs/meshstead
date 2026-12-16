@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ArrowLeft, Check, Pencil, Plus, Trash2, X } from '@lucide/vue'
+import { ArrowLeft, Pencil, Plus, Trash2, X } from '@lucide/vue'
 import { computed, shallowRef, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import type { SharedListDetail, SharedListItem } from '../api'
 
@@ -185,18 +186,13 @@ function saveEditItem(item: SharedListItem) {
         :key="item.id"
         class="group flex min-h-12 items-center gap-3 px-3 py-2"
       >
-        <button
-          type="button"
-          role="checkbox"
-          :aria-checked="item.done"
+        <Checkbox
+          :model-value="item.done"
           :aria-label="item.done ? `Mark ${item.text} not done` : `Mark ${item.text} done`"
           :disabled="readOnly"
-          class="grid size-6 min-h-6 min-w-6 shrink-0 place-items-center rounded-md border transition-colors"
-          :class="item.done ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background hover:border-primary/60'"
-          @click="emit('toggleItem', item)"
-        >
-          <Check v-if="item.done" class="size-3.5" />
-        </button>
+          class="size-5 shrink-0"
+          @update:model-value="() => emit('toggleItem', item)"
+        />
 
         <form v-if="editingItemId === item.id" class="flex min-w-0 flex-1 items-center gap-2" @submit.prevent="saveEditItem(item)">
           <Input v-model="editingItemText" maxlength="500" class="h-8 flex-1" aria-label="Edit item text" />

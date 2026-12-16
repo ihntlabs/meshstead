@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { AlertCircle, Download, GitCompare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, useId, watch } from 'vue'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
 import {
@@ -52,6 +54,7 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const idPrefix = useId()
 const queryClient = useQueryClient()
 const step = ref<Step>('read')
 const draft = ref<{ id: string; was: SkillVersion; now: SkillVersion } | null>(null)
@@ -454,21 +457,26 @@ const loadError = computed(() => {
       <template v-else-if="shown && step === 'share'">
         <template v-if="isAdmin">
           <div class="flex flex-col gap-2 rounded-xl border bg-secondary/20 p-3 text-sm">
-            <label class="flex items-center gap-2 font-semibold">
-              <input v-model="shareAllAgents" type="checkbox" data-share-all-agents />
-              All agents
-            </label>
+            <div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+              <Checkbox
+                :id="`${idPrefix}-share-all-agents`"
+                :model-value="shareAllAgents"
+                data-share-all-agents
+                @update:model-value="(v) => { shareAllAgents = v === true }"
+              />
+              <Label :for="`${idPrefix}-share-all-agents`" class="cursor-pointer font-semibold">All agents</Label>
+            </div>
             <div v-if="!shareAllAgents" class="flex flex-col gap-1.5 pl-1">
               <p class="text-xs text-muted-foreground">Select agents that will receive this skill:</p>
-              <label v-for="a in agents" :key="a.id" class="flex items-center gap-2 font-normal">
-                <input
-                  type="checkbox"
+              <div v-for="a in agents" :key="a.id" class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+                <Checkbox
+                  :id="`${idPrefix}-share-agent-${a.id}`"
                   :data-share-agent="a.id"
-                  :checked="shareSelectedAgents.includes(a.id)"
-                  @change="shareSelectedAgents = toggleAgentSelection(shareSelectedAgents, a.id, ($event.target as HTMLInputElement).checked)"
+                  :model-value="shareSelectedAgents.includes(a.id)"
+                  @update:model-value="(v) => { shareSelectedAgents = toggleAgentSelection(shareSelectedAgents, a.id, v === true) }"
                 />
-                {{ a.displayName }}
-              </label>
+                <Label :for="`${idPrefix}-share-agent-${a.id}`" class="cursor-pointer font-normal">{{ a.displayName }}</Label>
+              </div>
             </div>
           </div>
 
@@ -524,21 +532,26 @@ const loadError = computed(() => {
 
       <template v-else-if="shown && step === 'manage-sharing'">
         <div class="flex flex-col gap-2 rounded-xl border bg-secondary/20 p-3 text-sm">
-          <label class="flex items-center gap-2 font-semibold">
-            <input v-model="manageAllAgents" type="checkbox" data-manage-all-agents />
-            All agents
-          </label>
+          <div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+            <Checkbox
+              :id="`${idPrefix}-manage-all-agents`"
+              :model-value="manageAllAgents"
+              data-manage-all-agents
+              @update:model-value="(v) => { manageAllAgents = v === true }"
+            />
+            <Label :for="`${idPrefix}-manage-all-agents`" class="cursor-pointer font-semibold">All agents</Label>
+          </div>
           <div v-if="!manageAllAgents" class="flex flex-col gap-1.5 pl-1">
             <p class="text-xs text-muted-foreground">Select agents that can use this shared skill:</p>
-            <label v-for="a in agents" :key="a.id" class="flex items-center gap-2 font-normal">
-              <input
-                type="checkbox"
+            <div v-for="a in agents" :key="a.id" class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+              <Checkbox
+                :id="`${idPrefix}-manage-agent-${a.id}`"
                 :data-manage-agent="a.id"
-                :checked="manageSharedAgents.includes(a.id)"
-                @change="manageSharedAgents = toggleAgentSelection(manageSharedAgents, a.id, ($event.target as HTMLInputElement).checked)"
+                :model-value="manageSharedAgents.includes(a.id)"
+                @update:model-value="(v) => { manageSharedAgents = toggleAgentSelection(manageSharedAgents, a.id, v === true) }"
               />
-              {{ a.displayName }}
-            </label>
+              <Label :for="`${idPrefix}-manage-agent-${a.id}`" class="cursor-pointer font-normal">{{ a.displayName }}</Label>
+            </div>
           </div>
         </div>
         <DialogFooter>

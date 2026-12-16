@@ -67,11 +67,13 @@ describe('OrgSettingsTab', () => {
     const { wrapper, fetchMock, client } = await mountTab()
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
 
-    await wrapper.get('[data-skill-review-provider]').setValue('anthropic')
+    const reviewCard = wrapper.get('[data-skill-review-model-card]')
+    reviewCard.findAllComponents({ name: 'Select' })[0]!.vm.$emit('update:modelValue', 'anthropic')
     for (let i = 0; i < 4; i++) await flush()
 
-    await wrapper.get('[data-skill-review-model]').setValue('claude-opus-4')
-    await wrapper.get('[data-skill-review-model-card] form').trigger('submit')
+    reviewCard.findAllComponents({ name: 'Select' })[1]!.vm.$emit('update:modelValue', 'claude-opus-4')
+    await flush()
+    await reviewCard.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 
     const put = fetchMock.mock.calls.find(([url, init]) => String(url).includes('/api/admin/skill-review-model') && init?.method === 'PUT')

@@ -85,7 +85,7 @@ onKeyStroke('Escape', () => {
       variant="ghost"
       size="sm"
       data-react-button
-      class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground"
+      class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3"
       aria-label="Add reaction"
       :aria-expanded="menuOpen || pickerOpen"
       @click="toggleReactionMenu"
@@ -104,7 +104,7 @@ onKeyStroke('Escape', () => {
         v-for="emoji in QUICK_REACT_EMOJIS"
         :key="emoji"
         type="button"
-        class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-base pointer-coarse:text-xl leading-none hover:bg-accent"
+        class="grid size-7 place-items-center rounded-lg text-base leading-none hover:bg-accent pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:text-xl"
         :aria-label="`React with ${emoji}`"
         @click="selectReaction(emoji)"
       >
@@ -113,7 +113,7 @@ onKeyStroke('Escape', () => {
       <button
         type="button"
         data-open-reaction-picker
-        class="grid size-7 pointer-coarse:size-9 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+        class="grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         aria-label="More emojis"
         title="More emojis"
         @click="openReactionPicker"
@@ -139,7 +139,7 @@ onKeyStroke('Escape', () => {
       variant="ghost"
       size="sm"
       data-copy-message
-      class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground"
+      class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3"
       aria-label="Copy message"
       @click="copyMessage"
     >
@@ -147,30 +147,30 @@ onKeyStroke('Escape', () => {
       <Copy v-else class="size-3" />
       {{ copied ? 'Copied' : 'Copy' }}
     </Button>
-    <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground" @click="emit('startEdit')">
+    <Button v-if="canEdit && !confirmingDelete" type="button" variant="ghost" size="sm" data-edit-message class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" @click="emit('startEdit')">
       <Pencil class="size-3" />
       Edit
     </Button>
-    <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 pointer-coarse:h-8 px-2 text-xs text-muted-foreground hover:text-destructive" @click="confirmingDelete = true">
+    <Button v-if="canDelete && !confirmingDelete" type="button" variant="ghost" size="sm" data-delete-message class="h-6 px-2 text-xs text-muted-foreground hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:px-3" @click="confirmingDelete = true">
       <Trash2 class="size-3" />
       Delete
     </Button>
     <template v-if="canDelete && confirmingDelete">
       <span class="px-1 text-xs text-muted-foreground">Delete?</span>
-      <Button type="button" variant="destructive" size="sm" data-confirm-delete class="h-6 px-2 text-xs" @click="confirmDelete">
+      <Button type="button" variant="destructive" size="sm" data-confirm-delete class="h-6 px-2 text-xs pointer-coarse:min-h-11 pointer-coarse:px-3" @click="confirmDelete">
         Confirm
       </Button>
-      <Button type="button" variant="ghost" size="sm" data-cancel-delete class="h-6 px-2 text-xs text-muted-foreground" @click="confirmingDelete = false">
+      <Button type="button" variant="ghost" size="sm" data-cancel-delete class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" @click="confirmingDelete = false">
         Cancel
       </Button>
     </template>
-    <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="emit('toggleListen')">
+    <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" :disabled="ttsLoading" @click="emit('toggleListen')">
       <Spinner v-if="ttsLoading" class="size-3" />
       <Square v-else-if="ttsPlaying" class="size-3 fill-current" />
       <Volume2 v-else class="size-3" />
       {{ ttsPlaying ? 'Stop' : 'Listen' }}
     </Button>
-    <Button v-if="canShare" type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground" @click="emit('share')">
+    <Button v-if="canShare" type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" @click="emit('share')">
       <Share2 class="size-3" />
       Share to room
     </Button>

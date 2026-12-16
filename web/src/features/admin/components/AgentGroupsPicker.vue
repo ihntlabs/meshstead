@@ -2,7 +2,9 @@
 import { useQuery } from '@tanstack/vue-query'
 import { computed, shallowRef, useId, watch } from 'vue'
 import { keys } from '@/shared/query/keys'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 import { listGroups } from '../groupsApi'
 
 const modelValue = defineModel<string[]>({ required: true })
@@ -40,28 +42,21 @@ function toggleGroup(groupId: string) {
   <FieldSet data-agent-groups-picker>
     <FieldLegend>Access scope</FieldLegend>
     <FieldDescription>Choose whether everyone in the organization can talk to this agent, or restrict it to specific groups.</FieldDescription>
-    <div class="grid gap-2 sm:grid-cols-2">
-      <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60">
-        <input
-          type="radio"
-          :name="scopeName"
-          value="all"
-          :checked="scope === 'all'"
-          @change="chooseScope('all')"
-        />
+    <RadioGroup
+      :model-value="scope"
+      :name="scopeName"
+      class="grid gap-2 sm:grid-cols-2"
+      @update:model-value="(v) => chooseScope(String(v) as 'all' | 'groups')"
+    >
+      <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+        <RadioGroupItem value="all" />
         <span>Everyone in org</span>
       </label>
-      <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60">
-        <input
-          type="radio"
-          :name="scopeName"
-          value="groups"
-          :checked="scope === 'groups'"
-          @change="chooseScope('groups')"
-        />
+      <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+        <RadioGroupItem value="groups" />
         <span>Specific groups</span>
       </label>
-    </div>
+    </RadioGroup>
 
     <div v-if="scope === 'groups'" class="mt-2 grid gap-2">
       <FieldLabel>Allowed groups</FieldLabel>
@@ -74,11 +69,9 @@ function toggleGroup(groupId: string) {
           :key="g.id"
           class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
         >
-          <input
-            type="checkbox"
-            class="check"
-            :checked="modelValue.includes(g.id)"
-            @change="toggleGroup(g.id)"
+          <Checkbox
+            :model-value="modelValue.includes(g.id)"
+            @update:model-value="() => toggleGroup(g.id)"
           />
           <span class="min-w-0 flex-1 truncate font-medium">{{ g.name }}</span>
         </label>

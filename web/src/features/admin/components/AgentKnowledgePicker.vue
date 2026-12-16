@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { listCollections } from '@/features/knowledge/api'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { FieldDescription, FieldLegend, FieldSet } from '@/shared/ui/field'
 
 const modelValue = defineModel<string[]>({ required: true })
@@ -39,11 +40,9 @@ function toggleCollection(id: string) {
         :key="col.id"
         class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
       >
-        <input
-          type="checkbox"
-          class="check"
-          :checked="modelValue.includes(col.id)"
-          @change="toggleCollection(col.id)"
+        <Checkbox
+          :model-value="modelValue.includes(col.id)"
+          @update:model-value="() => toggleCollection(col.id)"
         />
         <span class="min-w-0 flex-1 truncate font-medium">{{ col.name }}</span>
         <span class="shrink-0 text-xs text-muted-foreground">{{ col.documentCount }} docs</span>

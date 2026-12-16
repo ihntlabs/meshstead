@@ -2,8 +2,11 @@
 import { computed, shallowRef, useId, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type { AdminMailCalAccountInput, MailAccessMode, MailCalAccountInput, MailCalAccountKind, MailCalAccountView } from '../mailCalTypes'
 
 const props = withDefaults(
@@ -340,16 +343,20 @@ function handleGoogleOAuth() {
 
           <div v-if="scope === 'agent'" class="flex flex-col gap-1.5">
             <Label :for="`${idPrefix}-agent-select`">Owning agent</Label>
-            <select
-              :id="`${idPrefix}-agent-select`"
-              v-model="agentId"
-              data-mail-cal-agent-select
-              :disabled="busy || editing !== null"
-              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <option v-if="agents.length === 0" value="">No agents available</option>
-              <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }} ({{ a.id }})</option>
-            </select>
+            <Select v-model="agentId" :disabled="busy || editing !== null || agents.length === 0">
+              <SelectTrigger
+                :id="`${idPrefix}-agent-select`"
+                data-mail-cal-agent-select
+                class="w-full"
+              >
+                <SelectValue placeholder="No agents available" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="a in agents" :key="a.id" :value="a.id">
+                  {{ a.displayName }} ({{ a.id }})
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -380,6 +387,9 @@ function handleGoogleOAuth() {
               data-mail-cal-label
               placeholder="personal"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               :disabled="busy || editing !== null"
               class="font-mono lowercase"
             />
@@ -393,6 +403,9 @@ function handleGoogleOAuth() {
               type="text"
               placeholder="alice@example.com"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               :disabled="busy"
             />
           </div>
@@ -406,6 +419,9 @@ function handleGoogleOAuth() {
             data-mail-cal-endpoint
             :placeholder="endpointPlaceholder"
             autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             :disabled="busy"
           />
         </div>
@@ -414,16 +430,18 @@ function handleGoogleOAuth() {
         </p>
 
         <template v-if="isImap">
-          <label class="flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              v-model="useTls"
-              type="checkbox"
+          <div class="flex items-center gap-2 text-sm">
+            <Checkbox
+              :id="`${idPrefix}-use-tls`"
+              :model-value="useTls"
               data-mail-cal-use-tls
               :disabled="busy"
-              class="size-4 shrink-0 rounded border-input accent-primary"
+              @update:model-value="(v) => { useTls = v === true }"
             />
-            <span>Use implicit TLS for IMAP (port 993; uncheck for STARTTLS on 143)</span>
-          </label>
+            <Label :for="`${idPrefix}-use-tls`" class="cursor-pointer font-normal">
+              Use implicit TLS for IMAP (port 993; uncheck for STARTTLS on 143)
+            </Label>
+          </div>
 
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
@@ -434,16 +452,18 @@ function handleGoogleOAuth() {
                 data-mail-cal-username
                 placeholder="Defaults to account address"
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 :disabled="busy"
               />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label :for="`${idPrefix}-password`">Password / app password</Label>
-              <Input
+              <SecretInput
                 :id="`${idPrefix}-password`"
                 v-model="password"
                 data-mail-cal-password
-                type="password"
                 autocomplete="off"
                 placeholder="••••••••"
                 :disabled="busy"
@@ -460,30 +480,34 @@ function handleGoogleOAuth() {
                 data-mail-cal-smtp-endpoint
                 placeholder="smtp.example.com:465"
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 :disabled="busy"
               />
             </div>
-            <label class="flex cursor-pointer items-center gap-2 self-end pb-2 text-sm">
-              <input
-                v-model="smtpUseTls"
-                type="checkbox"
+            <div class="flex items-center gap-2 self-end pb-2 text-sm">
+              <Checkbox
+                :id="`${idPrefix}-smtp-use-tls`"
+                :model-value="smtpUseTls"
                 data-mail-cal-smtp-use-tls
                 :disabled="busy"
-                class="size-4 shrink-0 rounded border-input accent-primary"
+                @update:model-value="(v) => { smtpUseTls = v === true }"
               />
-              <span>Implicit TLS for SMTP (465 vs STARTTLS 587)</span>
-            </label>
+              <Label :for="`${idPrefix}-smtp-use-tls`" class="cursor-pointer font-normal">
+                Implicit TLS for SMTP (465 vs STARTTLS 587)
+              </Label>
+            </div>
           </div>
         </template>
 
         <template v-else-if="kind === 'jmap'">
           <div class="flex flex-col gap-1.5">
             <Label :for="`${idPrefix}-bearer`">Bearer / API token</Label>
-            <Input
+            <SecretInput
               :id="`${idPrefix}-bearer`"
               v-model="bearerToken"
               data-mail-cal-bearer-token
-              type="password"
               autocomplete="off"
               placeholder="••••••••"
               :disabled="busy"
@@ -501,16 +525,18 @@ function handleGoogleOAuth() {
                 data-mail-cal-username
                 placeholder="Defaults to account address"
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 :disabled="busy"
               />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label :for="`${idPrefix}-password`">Password / app password</Label>
-              <Input
+              <SecretInput
                 :id="`${idPrefix}-password`"
                 v-model="password"
                 data-mail-cal-password
-                type="password"
                 autocomplete="off"
                 placeholder="••••••••"
                 :disabled="busy"
@@ -525,6 +551,9 @@ function handleGoogleOAuth() {
               data-mail-cal-default-calendar
               placeholder="/calendars/alice/default/"
               autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               :disabled="busy"
             />
           </div>
@@ -542,14 +571,24 @@ function handleGoogleOAuth() {
               </Button>
             </div>
             <div class="flex flex-wrap gap-4 text-xs">
-              <label class="flex items-center gap-1.5">
-                <input v-model="includeMail" type="checkbox" class="size-3.5 rounded border-input accent-primary" />
-                <span>Gmail</span>
-              </label>
-              <label class="flex items-center gap-1.5">
-                <input v-model="includeCalendar" type="checkbox" class="size-3.5 rounded border-input accent-primary" />
-                <span>Google Calendar</span>
-              </label>
+              <div class="flex items-center gap-1.5">
+                <Checkbox
+                  :id="`${idPrefix}-include-mail`"
+                  :model-value="includeMail"
+                  :disabled="busy"
+                  @update:model-value="(v) => { includeMail = v === true }"
+                />
+                <Label :for="`${idPrefix}-include-mail`" class="cursor-pointer text-xs font-normal">Gmail</Label>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <Checkbox
+                  :id="`${idPrefix}-include-calendar`"
+                  :model-value="includeCalendar"
+                  :disabled="busy"
+                  @update:model-value="(v) => { includeCalendar = v === true }"
+                />
+                <Label :for="`${idPrefix}-include-calendar`" class="cursor-pointer text-xs font-normal">Google Calendar</Label>
+              </div>
             </div>
           </div>
           <p v-else-if="isAdmin" class="text-xs text-muted-foreground">
@@ -572,16 +611,18 @@ function handleGoogleOAuth() {
                     data-mail-cal-client-id
                     placeholder="123456.apps.googleusercontent.com"
                     autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     :disabled="busy"
                   />
                 </div>
                 <div class="flex flex-col gap-1.5">
                   <Label :for="`${idPrefix}-client-secret`">OAuth Client Secret</Label>
-                  <Input
+                  <SecretInput
                     :id="`${idPrefix}-client-secret`"
                     v-model="clientSecret"
                     data-mail-cal-client-secret
-                    type="password"
                     autocomplete="off"
                     placeholder="••••••••"
                     :disabled="busy"
@@ -591,11 +632,10 @@ function handleGoogleOAuth() {
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="flex flex-col gap-1.5">
                   <Label :for="`${idPrefix}-refresh-token`">OAuth Refresh Token</Label>
-                  <Input
+                  <SecretInput
                     :id="`${idPrefix}-refresh-token`"
                     v-model="refreshToken"
                     data-mail-cal-refresh-token
-                    type="password"
                     autocomplete="off"
                     placeholder="••••••••"
                     :disabled="busy"
@@ -603,11 +643,10 @@ function handleGoogleOAuth() {
                 </div>
                 <div class="flex flex-col gap-1.5">
                   <Label :for="`${idPrefix}-bearer`">Access / Bearer Token (optional)</Label>
-                  <Input
+                  <SecretInput
                     :id="`${idPrefix}-bearer`"
                     v-model="bearerToken"
                     data-mail-cal-bearer-token
-                    type="password"
                     autocomplete="off"
                     placeholder="••••••••"
                     :disabled="busy"
@@ -622,6 +661,9 @@ function handleGoogleOAuth() {
                   data-mail-cal-default-calendar
                   placeholder="primary"
                   autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   :disabled="busy"
                 />
               </div>
@@ -631,34 +673,38 @@ function handleGoogleOAuth() {
 
         <div v-if="kind !== 'caldav'" class="flex flex-col gap-1.5">
           <Label :for="`${idPrefix}-access-mode`">Mail access mode</Label>
-          <select
-            :id="`${idPrefix}-access-mode`"
-            v-model="mailAccessMode"
-            data-mail-cal-access-mode-select
-            :disabled="busy"
-            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-          >
-            <option value="full">Full (read, draft, and send with approval)</option>
-            <option value="draft_only">Draft-only (read and create drafts; sending disabled)</option>
-            <option value="read_only">Read-only (search and read only; drafts &amp; sending disabled)</option>
-          </select>
+          <Select v-model="mailAccessMode" :disabled="busy">
+            <SelectTrigger
+              :id="`${idPrefix}-access-mode`"
+              data-mail-cal-access-mode-select
+              class="w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="full">Full (read, draft, and send with approval)</SelectItem>
+              <SelectItem value="draft_only">Draft-only (read and create drafts; sending disabled)</SelectItem>
+              <SelectItem value="read_only">Read-only (search and read only; drafts &amp; sending disabled)</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
-        <label v-if="mode === 'personal'" class="flex cursor-pointer items-start gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
-          <input
-            v-model="allowInSharedRoomsWithApproval"
-            type="checkbox"
+        <div v-if="mode === 'personal'" class="flex items-start gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
+          <Checkbox
+            :id="`${idPrefix}-shared-rooms-approval`"
+            :model-value="allowInSharedRoomsWithApproval"
             data-mail-cal-shared-rooms-approval
             :disabled="busy"
-            class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
+            class="mt-0.5"
+            @update:model-value="(v) => { allowInSharedRoomsWithApproval = v === true }"
           />
-          <span class="flex flex-col gap-0.5">
+          <Label :for="`${idPrefix}-shared-rooms-approval`" class="flex cursor-pointer flex-col items-start gap-0.5 font-normal">
             <span class="font-medium">Allow in shared rooms (with my approval)</span>
             <span class="text-xs text-muted-foreground">
               When enabled, agents can use this account when you ask in a shared room, and every read or write will pause for your approval prompt.
             </span>
-          </span>
-        </label>
+          </Label>
+        </div>
 
         <div class="flex flex-wrap gap-2 pt-1">
           <Button type="submit" data-mail-cal-save :disabled="busy">

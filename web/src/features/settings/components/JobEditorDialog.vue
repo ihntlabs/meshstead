@@ -5,10 +5,13 @@ import { computed, shallowRef, useId, watch } from 'vue'
 import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Textarea } from '@/shared/ui/textarea'
 import { type CreateJobInput, getJob, type Job, previewJobSchedule, type SchedulePreview, type UpdateJobInput } from '../jobsApi'
 import { when } from '../jobWords'
 
@@ -31,15 +34,25 @@ const open = defineModel<boolean>('open', { default: false })
 
 const chat = useChat()
 
+const PRIVATE_ROOM = '__private__'
+
 const nameId = useId()
 const agentIdField = useId()
 const roomIdField = useId()
 const tzId = useId()
 const instructionId = useId()
+const notifyId = useId()
+const denyId = useId()
 
 const name = shallowRef('')
 const agent = shallowRef('')
 const targetRoomId = shallowRef<string>('')
+const selectedRoomId = computed({
+  get: () => targetRoomId.value || PRIVATE_ROOM,
+  set: (v: string) => {
+    targetRoomId.value = v === PRIVATE_ROOM ? '' : v
+  },
+})
 const timeZone = shallowRef('UTC')
 const instruction = shallowRef('')
 const notify = shallowRef(true)
@@ -236,7 +249,7 @@ function submit() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
       <DialogHeader>
         <DialogTitle>{{ mode === 'create' ? 'New scheduled job' : `Edit ${job?.name ?? 'job'}` }}</DialogTitle>
         <DialogDescription>
@@ -255,25 +268,26 @@ function submit() {
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
             <Label :for="agentIdField">Agent</Label>
-            <select
-              :id="agentIdField"
-              v-model="agent"
-              :disabled="mode === 'edit'"
-              class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground disabled:opacity-60"
-            >
-              <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-            </select>
+            <Select v-model="agent" :disabled="mode === 'edit' || agents.length === 0">
+              <SelectTrigger :id="agentIdField" class="w-full">
+                <SelectValue placeholder="Select an agent" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label :for="roomIdField">Post output in</Label>
-            <select
-              :id="roomIdField"
-              v-model="targetRoomId"
-              class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-            >
-              <option value="">Private chat with agent</option>
-              <option v-for="r in eligibleRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
-            </select>
+            <Select v-model="selectedRoomId">
+              <SelectTrigger :id="roomIdField" class="w-full">
+                <SelectValue placeholder="Private chat with agent" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="PRIVATE_ROOM">Private chat with agent</SelectItem>
+                <SelectItem v-for="r in eligibleRooms" :key="r.id" :value="r.id">{{ r.name }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -308,32 +322,37 @@ function submit() {
           </div>
 
           <div v-if="preset === 'daily' || preset === 'weekdays' || preset === 'weekly'" class="flex flex-wrap items-center gap-3">
-            <select
-              v-if="preset === 'weekly'"
-              v-model="weekday"
-              aria-label="Day of week"
-              class="h-9 rounded-md border border-input bg-background px-2.5 text-sm"
-            >
-              <option value="1">Monday</option>
-              <option value="2">Tuesday</option>
-              <option value="3">Wednesday</option>
-              <option value="4">Thursday</option>
-              <option value="5">Friday</option>
-              <option value="6">Saturday</option>
-              <option value="0">Sunday</option>
-            </select>
+            <Select v-if="preset === 'weekly'" v-model="weekday">
+              <SelectTrigger aria-label="Day of week" class="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">Monday</SelectItem>
+                <SelectItem value="2">Tuesday</SelectItem>
+                <SelectItem value="3">Wednesday</SelectItem>
+                <SelectItem value="4">Thursday</SelectItem>
+                <SelectItem value="5">Friday</SelectItem>
+                <SelectItem value="6">Saturday</SelectItem>
+                <SelectItem value="0">Sunday</SelectItem>
+              </SelectContent>
+            </Select>
             <Input v-model="timeOfDay" type="time" class="w-36" aria-label="Time of day" />
           </div>
 
           <div v-else-if="preset === 'interval'" class="flex items-center gap-2">
             <span class="text-sm text-muted-foreground">Every</span>
-            <select v-model="intervalMinutes" aria-label="Interval minutes" class="h-9 rounded-md border border-input bg-background px-2.5 text-sm">
-              <option value="5">5 minutes</option>
-              <option value="10">10 minutes</option>
-              <option value="15">15 minutes</option>
-              <option value="20">20 minutes</option>
-              <option value="30">30 minutes</option>
-            </select>
+            <Select v-model="intervalMinutes">
+              <SelectTrigger aria-label="Interval minutes" class="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5">5 minutes</SelectItem>
+                <SelectItem value="10">10 minutes</SelectItem>
+                <SelectItem value="15">15 minutes</SelectItem>
+                <SelectItem value="20">20 minutes</SelectItem>
+                <SelectItem value="30">30 minutes</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div v-else-if="preset === 'once'">
@@ -341,12 +360,28 @@ function submit() {
           </div>
 
           <div v-else-if="preset === 'custom'">
-            <Input v-model="customCron" class="font-mono text-sm" placeholder="0 8 * * 1-5" aria-label="5-field cron expression" />
+            <Input
+              v-model="customCron"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              class="font-mono text-sm"
+              placeholder="0 8 * * 1-5"
+              aria-label="5-field cron expression"
+            />
           </div>
 
           <div class="flex flex-col gap-1">
             <Label :for="tzId" class="text-xs text-muted-foreground">Time zone (IANA)</Label>
-            <Input :id="tzId" v-model="timeZone" class="h-8 text-xs" placeholder="America/New_York" />
+            <Input
+              :id="tzId"
+              v-model="timeZone"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              class="h-8 text-xs"
+              placeholder="America/New_York"
+            />
           </div>
 
           <p v-if="preview?.valid" class="text-xs text-muted-foreground">
@@ -366,25 +401,33 @@ function submit() {
             <Label :for="instructionId">Prompt / instruction</Label>
             <span class="text-xs text-muted-foreground tabular-nums">{{ instruction.length }} / 4,000</span>
           </div>
-          <textarea
+          <Textarea
             :id="instructionId"
             v-model="instruction"
             rows="4"
             maxlength="4000"
-            class="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="min-h-24"
             placeholder="Summarize unread emails from today and highlight any urgent action items."
           />
         </div>
 
         <div class="flex flex-wrap gap-4 text-sm">
-          <label class="flex items-center gap-2">
-            <input v-model="notify" type="checkbox" class="size-4 rounded border-input" />
-            <span>Send notifications</span>
-          </label>
-          <label class="flex items-center gap-2">
-            <input v-model="denyAndCarryOn" type="checkbox" class="size-4 rounded border-input" />
-            <span>Deny unapproved tools &amp; continue</span>
-          </label>
+          <div class="flex items-center gap-2">
+            <Checkbox
+              :id="notifyId"
+              :model-value="notify"
+              @update:model-value="(v) => { notify = v === true }"
+            />
+            <Label :for="notifyId" class="cursor-pointer font-normal">Send notifications</Label>
+          </div>
+          <div class="flex items-center gap-2">
+            <Checkbox
+              :id="denyId"
+              :model-value="denyAndCarryOn"
+              @update:model-value="(v) => { denyAndCarryOn = v === true }"
+            />
+            <Label :for="denyId" class="cursor-pointer font-normal">Deny unapproved tools &amp; continue</Label>
+          </div>
         </div>
 
         <p v-if="behaviorWarning" class="rounded-xl border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">

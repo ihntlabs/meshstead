@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
+import { Label } from '@/shared/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 import type { OAuthScopeOptionView } from '../connectionsApi'
 
 const props = defineProps<{
@@ -15,7 +17,15 @@ const emit = defineEmits<{
   connect: [scopePreset: string | null]
 }>()
 
+const idPrefix = useId()
 const selectedScope = shallowRef<string | null>(props.scopeOptions[0]?.id ?? null)
+
+const selectedScopeModel = computed({
+  get: () => selectedScope.value ?? '',
+  set: (val: string) => {
+    selectedScope.value = val || null
+  },
+})
 
 watch(
   () => props.scopeOptions,
@@ -50,11 +60,16 @@ watch(
       </Button>
     </div>
 
-    <div v-if="scopeOptions.length > 0" class="flex flex-wrap gap-4 text-xs">
-      <label v-for="opt in scopeOptions" :key="opt.id" class="flex items-center gap-1.5">
-        <input v-model="selectedScope" type="radio" :value="opt.id" class="size-3.5 accent-primary" />
-        <span>{{ opt.label }}</span>
-      </label>
-    </div>
+    <RadioGroup
+      v-if="scopeOptions.length > 0"
+      v-model="selectedScopeModel"
+      :aria-label="`${displayName} permission scope`"
+      class="flex flex-wrap gap-4 text-xs"
+    >
+      <div v-for="opt in scopeOptions" :key="opt.id" class="flex items-center gap-1.5">
+        <RadioGroupItem :id="`${idPrefix}-${opt.id}`" :value="opt.id" :disabled="busy" />
+        <Label :for="`${idPrefix}-${opt.id}`" class="cursor-pointer text-xs font-normal">{{ opt.label }}</Label>
+      </div>
+    </RadioGroup>
   </div>
 </template>

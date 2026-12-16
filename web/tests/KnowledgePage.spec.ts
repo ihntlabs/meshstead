@@ -113,7 +113,7 @@ describe('KnowledgePage', () => {
     expect(wrapper.text()).toContain('Search tester')
     expect(wrapper.text()).toContain('Sync now')
     expect(wrapper.text()).toContain('Re-embed')
-    expect(wrapper.find('input[value="directory"]').exists()).toBe(true)
+    expect(wrapper.find('[role="radio"][value="directory"]').exists()).toBe(true)
   })
 
   it('hides Directory sync option when server capabilities disable it for manual collections', async () => {
@@ -192,8 +192,8 @@ describe('KnowledgePage', () => {
     expect(wrapper.text()).toContain('Import / sync folder')
     const reembedBtn = wrapper.findAll('button').find((b) => b.text().includes('Re-embed'))
     expect(reembedBtn?.attributes('disabled')).toBeDefined()
-    expect(wrapper.find('input[value="directory"]').exists()).toBe(false)
-    expect(wrapper.find('input[value="git"]').exists()).toBe(true)
+    expect(wrapper.find('[role="radio"][value="directory"]').exists()).toBe(false)
+    expect(wrapper.find('[role="radio"][value="git"]').exists()).toBe(true)
   })
 
   it('confirms before deleting a collection or document', async () => {

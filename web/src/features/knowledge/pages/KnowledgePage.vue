@@ -7,7 +7,10 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
 import DocumentViewerModal from '../components/DocumentViewerModal.vue'
 import UploadDropzone from '../components/UploadDropzone.vue'
@@ -323,41 +326,42 @@ async function openSyncSection() {
               Connect a Git repository or synced folder to keep this collection up to date.
             </p>
 
-            <div class="flex flex-wrap gap-3 text-sm">
-              <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
-                <input v-model="sourceKind" type="radio" value="manual" />
+            <RadioGroup v-model="sourceKind" aria-label="Collection source" class="flex flex-wrap gap-3 text-sm">
+              <label :for="`${fieldId}-source-manual`" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
+                <RadioGroupItem :id="`${fieldId}-source-manual`" value="manual" />
                 <span>Manual</span>
               </label>
               <label
                 v-if="directorySyncEnabled || selectedCollection.source.kind === 'directory'"
+                :for="`${fieldId}-source-directory`"
                 class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5"
               >
-                <input v-model="sourceKind" type="radio" value="directory" />
+                <RadioGroupItem :id="`${fieldId}-source-directory`" value="directory" />
                 <span>Directory</span>
               </label>
-              <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
-                <input v-model="sourceKind" type="radio" value="git" />
+              <label :for="`${fieldId}-source-git`" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
+                <RadioGroupItem :id="`${fieldId}-source-git`" value="git" />
                 <span>Git</span>
               </label>
-            </div>
+            </RadioGroup>
 
             <div v-if="sourceKind === 'directory'" class="grid gap-1.5">
               <label :for="`${fieldId}-dir`" class="text-sm font-medium">Directory path</label>
-              <Input :id="`${fieldId}-dir`" v-model="directoryPath" placeholder="/knowledge-sources/vault" />
+              <Input :id="`${fieldId}-dir`" v-model="directoryPath" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="/knowledge-sources/vault" />
             </div>
 
             <div v-if="sourceKind === 'git'" class="grid gap-3 sm:grid-cols-2">
               <div class="grid gap-1.5 sm:col-span-2">
                 <label :for="`${fieldId}-git-url`" class="text-sm font-medium">Git repository URL</label>
-                <Input :id="`${fieldId}-git-url`" v-model="gitRepoUrl" placeholder="https://github.com/org/docs.git" />
+                <Input :id="`${fieldId}-git-url`" v-model="gitRepoUrl" type="url" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://github.com/org/docs.git" />
               </div>
               <div class="grid gap-1.5">
                 <label :for="`${fieldId}-git-branch`" class="text-sm font-medium">Branch</label>
-                <Input :id="`${fieldId}-git-branch`" v-model="gitBranch" placeholder="main" />
+                <Input :id="`${fieldId}-git-branch`" v-model="gitBranch" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="main" />
               </div>
               <div class="grid gap-1.5">
                 <label :for="`${fieldId}-prefix`" class="text-sm font-medium">Path prefix (optional)</label>
-                <Input :id="`${fieldId}-prefix`" v-model="pathPrefix" placeholder="docs/" />
+                <Input :id="`${fieldId}-prefix`" v-model="pathPrefix" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="docs/" />
               </div>
               <div class="grid gap-1.5 sm:col-span-2">
                 <label :for="`${fieldId}-token`" class="text-sm font-medium">
@@ -366,9 +370,19 @@ async function openSyncSection() {
                     (saved: ****{{ selectedCollection.source.authTokenLast4 }})
                   </span>
                 </label>
-                <Input :id="`${fieldId}-token`" v-model="authToken" type="password" placeholder="Leave blank to keep existing" />
-                <label v-if="selectedCollection.source.hasAuthToken" class="flex items-center gap-2 text-xs">
-                  <input v-model="clearAuthToken" type="checkbox" class="check" />
+                <SecretInput
+                  :id="`${fieldId}-token`"
+                  v-model="authToken"
+                  placeholder="Leave blank to keep existing"
+                  show-label="Show auth token"
+                  hide-label="Hide auth token"
+                />
+                <label v-if="selectedCollection.source.hasAuthToken" :for="`${fieldId}-clear-token`" class="flex cursor-pointer items-center gap-2 text-xs">
+                  <Checkbox
+                    :id="`${fieldId}-clear-token`"
+                    :model-value="clearAuthToken"
+                    @update:model-value="(v) => { clearAuthToken = v === true }"
+                  />
                   <span>Clear saved auth token</span>
                 </label>
               </div>
@@ -382,7 +396,7 @@ async function openSyncSection() {
                 <div v-if="sourceKind !== 'manual'" class="grid gap-3 sm:grid-cols-3">
                   <div class="grid gap-1.5 sm:col-span-2">
                     <label :for="`${fieldId}-ignore`" class="text-sm font-medium">Ignore globs</label>
-                    <Input :id="`${fieldId}-ignore`" v-model="ignoreGlobsText" placeholder=".obsidian/**, .trash/**, .git/**" />
+                    <Input :id="`${fieldId}-ignore`" v-model="ignoreGlobsText" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder=".obsidian/**, .trash/**, .git/**" />
                   </div>
                   <div class="grid gap-1.5">
                     <label :for="`${fieldId}-interval`" class="text-sm font-medium">Sync interval (min)</label>
@@ -390,10 +404,14 @@ async function openSyncSection() {
                   </div>
                   <div class="grid gap-1.5 sm:col-span-2">
                     <label :for="`${fieldId}-writeback`" class="text-sm font-medium">Inbox writeback subfolder (optional)</label>
-                    <Input :id="`${fieldId}-writeback`" v-model="writebackSubfolder" placeholder="Inbox" />
+                    <Input :id="`${fieldId}-writeback`" v-model="writebackSubfolder" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Inbox" />
                   </div>
-                  <label class="flex items-center gap-2 self-end pb-2 text-xs">
-                    <input v-model="rotateWebhookSecret" type="checkbox" class="check" />
+                  <label :for="`${fieldId}-rotate-webhook`" class="flex cursor-pointer items-center gap-2 self-end pb-2 text-xs">
+                    <Checkbox
+                      :id="`${fieldId}-rotate-webhook`"
+                      :model-value="rotateWebhookSecret"
+                      @update:model-value="(v) => { rotateWebhookSecret = v === true }"
+                    />
                     <span>Rotate webhook secret</span>
                   </label>
                 </div>

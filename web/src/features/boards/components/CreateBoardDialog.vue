@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import type { BoardRoomOption, CreateBoardInput } from '../types'
 
@@ -21,9 +22,17 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const ORG_SENTINEL = '__org__'
 const name = shallowRef('')
 const description = shallowRef('')
 const roomId = shallowRef('')
+
+const roomSelectValue = computed({
+  get: () => roomId.value || ORG_SENTINEL,
+  set: (v: string) => {
+    roomId.value = v === ORG_SENTINEL ? '' : v
+  },
+})
 
 watch(
   () => props.open,
@@ -48,7 +57,7 @@ function onSubmit() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-md">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <DialogHeader>
         <DialogTitle>New work board</DialogTitle>
         <DialogDescription>Track tasks across board columns from Backlog to Done.</DialogDescription>
@@ -64,10 +73,15 @@ function onSubmit() {
         </div>
         <div v-if="sharedRooms.length" class="flex flex-col gap-1.5">
           <Label for="board-scope">Visibility</Label>
-          <select id="board-scope" v-model="roomId" class="h-10 rounded-xl border bg-background px-3 text-sm">
-            <option value="">Everyone in organization</option>
-            <option v-for="room in sharedRooms" :key="room.id" :value="room.id">Room: {{ room.name }}</option>
-          </select>
+          <Select v-model="roomSelectValue">
+            <SelectTrigger id="board-scope" class="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="ORG_SENTINEL">Everyone in organization</SelectItem>
+              <SelectItem v-for="room in sharedRooms" :key="room.id" :value="room.id">Room: {{ room.name }}</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="emit('update:open', false)">Cancel</Button>

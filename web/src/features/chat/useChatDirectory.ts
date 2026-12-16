@@ -63,7 +63,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   function sortThreads(list: Thread[]): Thread[] {
-    return [...list].sort((a, b) => {
+    return list.toSorted((a, b) => {
       const ta = Date.parse(a.lastMessageAt ?? a.startedAt) || 0
       const tb = Date.parse(b.lastMessageAt ?? b.startedAt) || 0
       return tb - ta
@@ -71,7 +71,7 @@ export const useChatDirectory = defineStore('chatDirectory', () => {
   }
 
   /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
-  const activeRooms = computed(() => [...rooms.value.filter((r) => !r.archivedAt)].sort(compareRoomsByActivity))
+  const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt).toSorted(compareRoomsByActivity))
   const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
   const presenceOf = (personId: string | null | undefined): PresenceStatus =>

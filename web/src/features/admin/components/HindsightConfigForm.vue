@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 
 defineProps<{
   keyPlaceholder: string
@@ -22,6 +23,9 @@ const apiKey = defineModel<string>('apiKey', { required: true })
       id="ext-memory-url"
       v-model="baseUrl"
       type="url"
+      autocorrect="off"
+      autocapitalize="none"
+      spellcheck="false"
       placeholder="https://memory.example.com"
       @input="emit('change')"
     />
@@ -29,10 +33,9 @@ const apiKey = defineModel<string>('apiKey', { required: true })
 
   <Field>
     <FieldLabel for="ext-memory-key">API key</FieldLabel>
-    <Input
+    <SecretInput
       id="ext-memory-key"
       v-model="apiKey"
-      type="password"
       autocomplete="off"
       :placeholder="keyPlaceholder || 'Optional bearer token'"
       @input="emit('change')"
