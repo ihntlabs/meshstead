@@ -21,7 +21,7 @@ const props = defineProps<{
 }>()
 
 const MEANS =
-  'When enabled, agent commands can reach the public internet (package installs, git over HTTPS, downloads, and public APIs) without per-request approval. Local network hosts and non-HTTPS ports stay blocked unless explicitly allowed in Admin → Network.'
+  'When enabled, agent commands can reach the public internet (package installs, git over HTTPS, downloads, and public APIs) without per-request approval. Local network hosts and non-HTTPS ports stay blocked unless explicitly allowed in Infrastructure & Safety → Network rules.'
 const ACCEPTS =
   'An agent reading untrusted content could exfiltrate conversation or workspace data (including shared room files) to external hosts or act from this server’s IP address.'
 

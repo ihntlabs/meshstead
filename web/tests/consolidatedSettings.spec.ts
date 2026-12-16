@@ -2,14 +2,17 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { useSession } from '@/features/auth/store'
+import AdminIntegrationsPage from '@/features/admin/pages/AdminIntegrationsPage.vue'
 import AgentsModelsUsagePage from '@/features/admin/pages/AgentsModelsUsagePage.vue'
+import InfrastructureSafetyPage from '@/features/admin/pages/InfrastructureSafetyPage.vue'
+import OrganizationAccessPage from '@/features/admin/pages/OrganizationAccessPage.vue'
 import PeopleRoomsPage from '@/features/admin/pages/PeopleRoomsPage.vue'
+import { useSession } from '@/features/auth/store'
 import AccountChannelsPage from '@/features/settings/pages/AccountChannelsPage.vue'
+import CredentialsPage from '@/features/settings/pages/CredentialsPage.vue'
 import IntegrationsCredentialsPage from '@/features/settings/pages/IntegrationsCredentialsPage.vue'
+import JobsSafetyPage from '@/features/settings/pages/JobsSafetyPage.vue'
 import MemorySkillsPage from '@/features/settings/pages/MemorySkillsPage.vue'
-import SafetyApprovalsPage from '@/features/settings/pages/SafetyApprovalsPage.vue'
-import WorkspaceNetworkPage from '@/features/settings/pages/WorkspaceNetworkPage.vue'
 import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
@@ -38,6 +41,7 @@ function signIn(role: 'Member' | 'Admin') {
 async function mountScreen(component: unknown, url: string, role: 'Member' | 'Admin', routes: Record<string, Route>) {
   stubApi({
     'GET /api/skills/unread': { status: 200, body: [] },
+    'GET /api/jobs/inbox/unread': { status: 200, body: { count: 0 } },
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/rooms': { status: 200, body: [] },
     ...routes,
@@ -65,100 +69,104 @@ async function mountScreen(component: unknown, url: string, role: 'Member' | 'Ad
 describe('consolidated settings and admin screens', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('workspace_and_network_merges_activity_sandbox_and_network_for_admins_only', async () => {
-    const member = await mountScreen(WorkspaceNetworkPage, '/settings/workspace?tab=sandbox', 'Member', {
-      'GET /api/network-activity': { status: 200, body: { blocks: [], capped: false } },
+  it('personal_screens_expose_only_personal_tabs_with_zero_admin_tabs', async () => {
+    const acct = await mountScreen(AccountChannelsPage, '/settings/account?tab=notifications', 'Admin', {
+      'GET /api/me/sign-in': { status: 200, body: { passkey: true, password: false, name: 'alex', suggested: 'alex', recentSignIn: true } },
+      'GET /api/me/push': { status: 200, body: { vapidPublicKey: 'k', devices: [] } },
+      'GET /api/me/email-digest': { status: 200, body: { enabled: false, emailSet: false, systemEmailConfigured: false } },
     })
-    expect(member.wrapper.findAll('[role="tab"]')).toHaveLength(0)
-    expect(member.wrapper.text()).toContain('No network activity in the last 30 days')
+    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Profile', 'Sign-in', 'Notifications'])
+    expect(acct.wrapper.text()).toContain('Devices receiving notifications')
 
-    const admin = await mountScreen(WorkspaceNetworkPage, '/settings/workspace?tab=sandbox', 'Admin', {
-      'GET /api/network-activity': { status: 200, body: { blocks: [], capped: false } },
-      'GET /api/admin/sandbox': {
-        status: 200,
-        body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } },
-      },
-      'GET /api/admin/network': { status: 200, body: [] },
-    })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Network activity', 'Sandbox', 'Network rules'])
-    expect(admin.wrapper.text()).toContain('Connected.')
-
-    await admin.wrapper.get('[data-tab="network"]').trigger('click')
-    await vi.dynamicImportSettled()
-    await flush()
-    expect(admin.router.currentRoute.value.query.tab).toBe('network')
-    expect(admin.wrapper.text()).toContain('Allow addresses')
-  })
-
-  it('integrations_and_credentials_merges_connections_secrets_and_admin_plugins', async () => {
-    const member = await mountScreen(IntegrationsCredentialsPage, '/settings/integrations?tab=plugins', 'Member', {
+    const connected = await mountScreen(IntegrationsCredentialsPage, '/settings/integrations?tab=mail-cal', 'Admin', {
       'GET /api/me/connections': { status: 200, body: [] },
       'GET /api/me/git/connections': { status: 200, body: [] },
-      'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
+      'GET /api/me/channels': { status: 200, body: [] },
       'GET /api/me/mail-calendar': { status: 200, body: [] },
+      'GET /api/me/mail-calendar/shared': { status: 200, body: [] },
+      'GET /api/oauth-clients/available': { status: 200, body: [] },
     })
-    expect(member.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar'])
+    expect(connected.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Channels', 'Mail & Calendar'])
+    expect(connected.wrapper.text()).toContain('No mail or calendar accounts connected')
 
-    const admin = await mountScreen(IntegrationsCredentialsPage, '/settings/integrations?tab=plugins', 'Admin', {
-      'GET /api/me/connections': { status: 200, body: [] },
-      'GET /api/me/git/connections': { status: 200, body: [] },
+    const creds = await mountScreen(CredentialsPage, '/settings/credentials?tab=secrets', 'Admin', {
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
-      'GET /api/me/mail-calendar': { status: 200, body: [] },
-      'GET /api/admin/plugins': { status: 200, body: [] },
-      'GET /api/admin/mcp': { status: 200, body: [] },
+      'GET /api/me/api-keys': { status: 200, body: [] },
     })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar', 'Plugins & MCP', 'LAN Bridges', 'OAuth apps', 'Webhooks'])
-    expect(admin.wrapper.text()).toContain('Built-in plugins')
+    expect(creds.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Secrets', 'API keys'])
+    expect(creds.wrapper.text()).toContain('No saved secrets yet')
 
-    await admin.wrapper.get('[data-tab="secrets"]').trigger('click')
+    await creds.wrapper.get('[data-tab="api-keys"]').trigger('click')
     await vi.dynamicImportSettled()
     await flush()
-    expect(admin.wrapper.text()).toContain('No saved secrets yet')
+    expect(creds.router.currentRoute.value.query.tab).toBe('api-keys')
+    expect(creds.wrapper.text()).toContain('Personal API keys')
 
-    await admin.wrapper.get('[data-tab="mail-cal"]').trigger('click')
-    await vi.dynamicImportSettled()
-    await flush()
-    expect(admin.router.currentRoute.value.query.tab).toBe('mail-cal')
-    expect(admin.wrapper.text()).toContain('No mail or calendar accounts connected')
-    expect(admin.wrapper.findAll('[data-app-shell]')).toHaveLength(1)
-    expect(admin.wrapper.findAll('h1')).toHaveLength(1)
-  })
-
-  it('safety_and_approvals_folds_personal_and_admin_standing_rules', async () => {
-    const member = await mountScreen(SafetyApprovalsPage, '/settings/safety?tab=everyone', 'Member', {
-      'GET /api/me/standing-approvals': { status: 200, body: { active: [], takenBack: [] } },
-    })
-    expect(member.wrapper.findAll('[role="tab"]')).toHaveLength(0)
-    expect(member.wrapper.text()).toContain('No standing approvals.')
-
-    const admin = await mountScreen(SafetyApprovalsPage, '/settings/safety?tab=everyone', 'Admin', {
-      'GET /api/me/standing-approvals': { status: 200, body: { active: [], takenBack: [] } },
-      'GET /api/admin/standing-approvals': { status: 200, body: [] },
-    })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Personal', 'Organization'])
-    expect(admin.wrapper.text()).toContain('No standing approvals')
-  })
-
-  it('memory_and_skills_people_rooms_agents_models_and_account_tabs_switch_cleanly', async () => {
-    const mem = await mountScreen(MemorySkillsPage, '/settings/memory?tab=skills', 'Member', {
+    const mem = await mountScreen(MemorySkillsPage, '/settings/memory?tab=skills', 'Admin', {
       'GET /api/me/memories': { status: 200, body: [] },
       'GET /api/me/learned': { status: 200, body: [] },
     })
     expect(mem.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Knowledge', 'Memory', 'Skills'])
 
-    const acct = await mountScreen(AccountChannelsPage, '/settings/account?tab=notifications', 'Member', {
-      'GET /api/me/sign-in': { status: 200, body: { passkey: true, password: false, name: 'alex', suggested: 'alex', recentSignIn: true } },
-      'GET /api/me/push': { status: 200, body: { vapidPublicKey: 'k', devices: [] } },
+    const jobs = await mountScreen(JobsSafetyPage, '/settings/jobs?tab=activity', 'Admin', {
+      'GET /api/jobs': { status: 200, body: { jobsPaused: false, dailyTokens: 100000, jobs: [] } },
+      'GET /api/jobs/inbox': { status: 200, body: [] },
+      'GET /api/me/standing-approvals': { status: 200, body: { active: [], takenBack: [] } },
+      'GET /api/network-activity': { status: 200, body: { blocks: [], capped: false } },
     })
-    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Profile', 'Sign-in', 'Notifications', 'Channels', 'API keys'])
-    expect(acct.wrapper.text()).toContain('Devices receiving notifications')
+    expect(jobs.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Jobs', 'Approvals', 'Network activity'])
+    expect(jobs.wrapper.text()).toContain('No network activity in the last 30 days')
+
+    await jobs.wrapper.get('[data-tab="approvals"]').trigger('click')
+    await vi.dynamicImportSettled()
+    await flush()
+    expect(jobs.router.currentRoute.value.query.tab).toBe('approvals')
+    expect(jobs.wrapper.text()).toContain('No standing approvals.')
+  })
+
+  it('admin_screens_stay_at_most_4_tabs_and_switch_cleanly', async () => {
+    const org = await mountScreen(OrganizationAccessPage, '/admin/org?tab=audit', 'Admin', {
+      'GET /api/admin/org': { status: 200, body: { name: 'Riverside', allowPersonalDevices: true, skillReviewModel: null } },
+      'GET /api/admin/audit-log': { status: 200, body: [] },
+    })
+    expect(org.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['General', 'Single sign-on', 'System email', 'Audit log'])
 
     const people = await mountScreen(PeopleRoomsPage, '/admin/people?tab=rooms', 'Admin', {
       'GET /api/people': { status: 200, body: [] },
       'GET /api/admin/rooms': { status: 200, body: [] },
     })
-    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on', 'Org', 'System email', 'Audit log'])
+    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms'])
     expect(people.wrapper.text()).toContain('New room')
+
+    const integrations = await mountScreen(AdminIntegrationsPage, '/admin/integrations?tab=plugins', 'Admin', {
+      'GET /api/admin/plugins': { status: 200, body: [] },
+      'GET /api/admin/mcp': { status: 200, body: [] },
+    })
+    expect(integrations.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Plugins & MCP', 'Messaging bots', 'OAuth apps', 'Webhooks'])
+    expect(integrations.wrapper.text()).toContain('Built-in plugins')
+
+    const infra = await mountScreen(InfrastructureSafetyPage, '/admin/infrastructure?tab=sandbox', 'Admin', {
+      'GET /api/admin/sandbox': {
+        status: 200,
+        body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } },
+      },
+      'GET /api/admin/network': { status: 200, body: [] },
+      'GET /api/admin/standing-approvals': { status: 200, body: [] },
+    })
+    expect(infra.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'])
+    expect(infra.wrapper.text()).toContain('Connected.')
+
+    await infra.wrapper.get('[data-tab="network"]').trigger('click')
+    await vi.dynamicImportSettled()
+    await flush()
+    expect(infra.router.currentRoute.value.query.tab).toBe('network')
+    expect(infra.wrapper.text()).toContain('Allow addresses')
+
+    await infra.wrapper.get('[data-tab="approvals"]').trigger('click')
+    await vi.dynamicImportSettled()
+    await flush()
+    expect(infra.router.currentRoute.value.query.tab).toBe('approvals')
+    expect(infra.wrapper.text()).toContain('No standing approvals')
 
     const agents = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=usage', 'Admin', {
       'GET /api/admin/providers': { status: 200, body: [] },
@@ -175,11 +183,17 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/providers': { status: 200, body: [] },
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+      'GET /api/admin/gif': { status: 200, body: { kind: 'off', keySet: false, keyLast4: null } },
       'GET /api/admin/voice': { status: 200, body: {} },
       'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
+      'GET /api/admin/external-memory': { status: 200, body: { orgId: 'o1', providerKind: 'None', baseUrl: '', bankPrefix: '', apiKeySet: false, mode: 'Augment', timeoutSeconds: 3, isolatePrivateByAgent: false, bankMappings: [] } },
+      'GET /api/admin/memory/reconciliation': { status: 200, body: { cron: '15 3 * * *', lastRun: null } },
     })
     expect(capabilities.wrapper.text()).toContain('Web search')
+    expect(capabilities.wrapper.text()).toContain('Memory & external providers')
+    expect(capabilities.wrapper.text()).toContain('External memory provider')
+    expect(capabilities.wrapper.text()).toContain('Memory maintenance')
     expect(capabilities.wrapper.find('#embeddings').exists()).toBe(true)
   })
 })

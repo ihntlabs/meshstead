@@ -63,11 +63,11 @@ export const keys = {
     root: () => ['channels'] as const,
     /** The signed-in person's linked messaging channels. */
     mine: () => ['channels', 'mine'] as const,
-    /** The org's Telegram bot status, for Account & Channels → Org bots. */
+    /** The org's Telegram bot status, for Integrations & Bots → Messaging bots. */
     adminTelegram: () => ['channels', 'admin', 'telegram'] as const,
-    /** The org's Discord bot status, for Account & Channels → Org bots. */
+    /** The org's Discord bot status, for Integrations & Bots → Messaging bots. */
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
-    /** The org's Slack bot status, for Account & Channels → Org bots. */
+    /** The org's Slack bot status, for Integrations & Bots → Messaging bots. */
     adminSlack: () => ['channels', 'admin', 'slack'] as const,
   },
   apiKeys: {
@@ -177,7 +177,7 @@ export const keys = {
     status: () => ['sandbox', 'status'] as const,
   },
   network: {
-    /** Every Admin → Network query. Invalidate this when an address is removed. */
+    /** Every Infrastructure & Safety → Network rules query. Invalidate this when an address is removed. */
     root: () => ['network'] as const,
     /** The org's internal destinations, for the admin's list of them. */
     all: () => ['network', 'all'] as const,

@@ -87,63 +87,67 @@ function goTo(to: string) {
 }
 
 const settingsDestinations: JumpItem[] = [
-  // Account & Channels
-  { id: 'settings:account:profile', group: 'Settings', label: 'Profile', subtitle: 'Account & Channels', keywords: 'account profile name', to: '/settings/account?tab=profile' },
-  { id: 'settings:account:sign-in', group: 'Settings', label: 'Sign-in', subtitle: 'Account & Channels', keywords: 'password passkey auth', to: '/settings/account?tab=sign-in' },
-  { id: 'settings:account:notifications', group: 'Settings', label: 'Notifications', subtitle: 'Account & Channels', keywords: 'push alerts devices', to: '/settings/account?tab=notifications' },
-  { id: 'settings:account:channels', group: 'Settings', label: 'Channels', subtitle: 'Account & Channels', keywords: 'telegram discord slack', to: '/settings/account?tab=channels' },
-  { id: 'settings:account:api-keys', group: 'Settings', label: 'API keys', subtitle: 'Account & Channels', keywords: 'tokens personal api', to: '/settings/account?tab=api-keys' },
-  { id: 'settings:account:org-channels', group: 'Settings', label: 'Organization bots', subtitle: 'Account & Channels', keywords: 'telegram discord slack admin bots', adminOnly: true, to: '/settings/account?tab=org-channels' },
+  // Account & Security
+  { id: 'settings:account:profile', group: 'Settings', label: 'Profile', subtitle: 'Account & Security', keywords: 'account profile name', to: '/settings/account?tab=profile' },
+  { id: 'settings:account:sign-in', group: 'Settings', label: 'Sign-in', subtitle: 'Account & Security', keywords: 'password passkey auth', to: '/settings/account?tab=sign-in' },
+  { id: 'settings:account:notifications', group: 'Settings', label: 'Notifications', subtitle: 'Account & Security', keywords: 'push alerts devices', to: '/settings/account?tab=notifications' },
+
+  // Connected Accounts
+  { id: 'settings:integrations:connections', group: 'Settings', label: 'Connections', subtitle: 'Connected Accounts', keywords: 'oauth git github', to: '/settings/integrations?tab=connections' },
+  { id: 'settings:integrations:channels', group: 'Settings', label: 'Channels', subtitle: 'Connected Accounts', keywords: 'telegram discord slack', to: '/settings/integrations?tab=channels' },
+  { id: 'settings:integrations:mail-cal', group: 'Settings', label: 'Mail & Calendar', subtitle: 'Connected Accounts', keywords: 'email imap smtp caldav', to: '/settings/integrations?tab=mail-cal' },
+
+  // Secrets & API Keys
+  { id: 'settings:credentials:secrets', group: 'Settings', label: 'Secrets', subtitle: 'Secrets & API Keys', keywords: 'env credentials keys', to: '/settings/credentials?tab=secrets' },
+  { id: 'settings:credentials:api-keys', group: 'Settings', label: 'API keys', subtitle: 'Secrets & API Keys', keywords: 'tokens personal api', to: '/settings/credentials?tab=api-keys' },
 
   // Devices
   { id: 'settings:devices', group: 'Settings', label: 'Devices', subtitle: 'Companion devices & pairing', keywords: 'devices laptop workstation pair meshstead-node', to: '/settings/devices' },
 
-  // Jobs
-  { id: 'settings:jobs', group: 'Settings', label: 'Jobs', subtitle: 'Scheduled tasks & automations', keywords: 'cron schedule tasks', to: '/settings/jobs' },
+  // Memory & Skills
+  { id: 'settings:memory:knowledge', group: 'Settings', label: 'Knowledge', subtitle: 'Memory & Skills', keywords: 'collections documents rag', to: '/settings/memory?tab=knowledge' },
+  { id: 'settings:memory:memory', group: 'Settings', label: 'Memory', subtitle: 'Memory & Skills', keywords: 'memories learned facts', to: '/settings/memory?tab=memory' },
+  { id: 'settings:memory:skills', group: 'Settings', label: 'Skills', subtitle: 'Memory & Skills', keywords: 'skills instructions', to: '/settings/memory?tab=skills' },
 
-  // Knowledge, Memory & Skills
-  { id: 'settings:memory:knowledge', group: 'Settings', label: 'Knowledge', subtitle: 'Knowledge, Memory & Skills', keywords: 'collections documents rag', to: '/settings/memory?tab=knowledge' },
-  { id: 'settings:memory:memory', group: 'Settings', label: 'Memory', subtitle: 'Knowledge, Memory & Skills', keywords: 'memories learned facts', to: '/settings/memory?tab=memory' },
-  { id: 'settings:memory:skills', group: 'Settings', label: 'Skills', subtitle: 'Knowledge, Memory & Skills', keywords: 'skills instructions', to: '/settings/memory?tab=skills' },
-  { id: 'settings:memory:external-memory', group: 'Settings', label: 'External memory', subtitle: 'Knowledge, Memory & Skills', keywords: 'hindsight external memory banks', adminOnly: true, to: '/settings/memory?tab=external-memory' },
+  // Jobs & Safety
+  { id: 'settings:jobs:jobs', group: 'Settings', label: 'Jobs', subtitle: 'Jobs & Safety', keywords: 'cron schedule tasks automations', to: '/settings/jobs' },
+  { id: 'settings:jobs:approvals', group: 'Settings', label: 'Personal approvals', subtitle: 'Jobs & Safety', keywords: 'approvals standing safety', to: '/settings/jobs?tab=approvals' },
+  { id: 'settings:jobs:activity', group: 'Settings', label: 'Network activity', subtitle: 'Jobs & Safety', keywords: 'outbound requests logs', to: '/settings/jobs?tab=activity' },
 
-  // Integrations & Credentials
-  { id: 'settings:integrations:connections', group: 'Settings', label: 'Connections', subtitle: 'Integrations & Credentials', keywords: 'oauth git github', to: '/settings/integrations?tab=connections' },
-  { id: 'settings:integrations:secrets', group: 'Settings', label: 'Secrets', subtitle: 'Integrations & Credentials', keywords: 'env credentials keys', to: '/settings/integrations?tab=secrets' },
-  { id: 'settings:integrations:mail-cal', group: 'Settings', label: 'Mail & Calendar', subtitle: 'Integrations & Credentials', keywords: 'email imap smtp caldav', to: '/settings/integrations?tab=mail-cal' },
-  { id: 'settings:integrations:plugins', group: 'Settings', label: 'Plugins & MCP', subtitle: 'Integrations & Credentials', keywords: 'mcp servers plugins tools', adminOnly: true, to: '/settings/integrations?tab=plugins' },
-  { id: 'settings:integrations:lan-bridges', group: 'Settings', label: 'LAN Bridges', subtitle: 'Integrations & Credentials', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/settings/integrations?tab=lan-bridges' },
-  { id: 'settings:integrations:oauth', group: 'Settings', label: 'OAuth apps', subtitle: 'Integrations & Credentials', keywords: 'oauth apps google github client id secret', adminOnly: true, to: '/settings/integrations?tab=oauth' },
-  { id: 'settings:integrations:webhooks', group: 'Settings', label: 'Webhooks', subtitle: 'Integrations & Credentials', keywords: 'webhooks inbound github linear events', adminOnly: true, to: '/settings/integrations?tab=webhooks' },
-
-  // Workspace & Network
-  { id: 'settings:workspace:activity', group: 'Settings', label: 'Network activity', subtitle: 'Workspace & Network', keywords: 'outbound requests logs', to: '/settings/workspace?tab=activity' },
-  { id: 'settings:workspace:sandbox', group: 'Settings', label: 'Sandbox', subtitle: 'Workspace & Network', keywords: 'containers docker podman', adminOnly: true, to: '/settings/workspace?tab=sandbox' },
-  { id: 'settings:workspace:network', group: 'Settings', label: 'Network rules', subtitle: 'Workspace & Network', keywords: 'allowlist firewall domains', adminOnly: true, to: '/settings/workspace?tab=network' },
-
-  // Safety & Approvals
-  { id: 'settings:safety:yours', group: 'Settings', label: 'Personal approvals', subtitle: 'Safety & Approvals', keywords: 'approvals standing safety', to: '/settings/safety?tab=yours' },
-  { id: 'settings:safety:everyone', group: 'Settings', label: 'Organization approvals', subtitle: 'Safety & Approvals', keywords: 'org standing approvals safety', adminOnly: true, to: '/settings/safety?tab=everyone' },
+  // Organization & Access (Admin)
+  { id: 'admin:org:general', group: 'Settings', label: 'Organization settings', subtitle: 'Organization & Access', keywords: 'org organization name rename settings', adminOnly: true, to: '/admin/org?tab=general' },
+  { id: 'admin:org:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'Organization & Access', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/org?tab=sso' },
+  { id: 'admin:org:system-email', group: 'Settings', label: 'System email', subtitle: 'Organization & Access', keywords: 'smtp email invites recovery', adminOnly: true, to: '/admin/org?tab=system-email' },
+  { id: 'admin:org:audit', group: 'Settings', label: 'Audit log', subtitle: 'Organization & Access', keywords: 'audit log security history events', adminOnly: true, to: '/admin/org?tab=audit' },
 
   // Members & Rooms (Admin)
   { id: 'admin:people:people', group: 'Settings', label: 'Members', subtitle: 'Members & Rooms', keywords: 'users people members invites', adminOnly: true, to: '/admin/people?tab=people' },
   { id: 'admin:people:groups', group: 'Settings', label: 'Groups', subtitle: 'Members & Rooms', keywords: 'teams permissions', adminOnly: true, to: '/admin/people?tab=groups' },
   { id: 'admin:people:rooms', group: 'Settings', label: 'Rooms', subtitle: 'Members & Rooms', keywords: 'rooms shared channels admin', adminOnly: true, to: '/admin/people?tab=rooms' },
-  { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'Members & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
-  { id: 'admin:people:org', group: 'Settings', label: 'Organization settings', subtitle: 'Members & Rooms', keywords: 'org organization name rename settings', adminOnly: true, to: '/admin/people?tab=org' },
-  { id: 'admin:people:system-email', group: 'Settings', label: 'System email', subtitle: 'Members & Rooms', keywords: 'smtp email invites recovery', adminOnly: true, to: '/admin/people?tab=system-email' },
-  { id: 'admin:people:audit', group: 'Settings', label: 'Audit log', subtitle: 'Members & Rooms', keywords: 'audit log security history events', adminOnly: true, to: '/admin/people?tab=audit' },
 
-  // Agents, Models & Usage (Admin)
-  { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents, Models & Usage', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },
-  { id: 'admin:agents:providers', group: 'Settings', label: 'Providers', subtitle: 'Agents, Models & Usage', keywords: 'providers llm api keys openai anthropic model keys', adminOnly: true, to: '/admin/agents?tab=providers' },
-  { id: 'admin:agents:capabilities', group: 'Settings', label: 'Capabilities', subtitle: 'Agents, Models & Usage', keywords: 'capabilities search voice image embeddings', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:web-search', group: 'Settings', label: 'Web search', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'brave searxng search', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:gifs', group: 'Settings', label: 'GIFs (KLIPY)', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'gif gifs klipy sticker reactions', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:voice', group: 'Settings', label: 'Voice (STT & TTS)', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'speech to text text to speech audio whisper', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic embeddings', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
-  { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents, Models & Usage', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
+  // Agents & Models (Admin)
+  { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents & Models', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },
+  { id: 'admin:agents:providers', group: 'Settings', label: 'Providers', subtitle: 'Agents & Models', keywords: 'providers llm api keys openai anthropic model keys', adminOnly: true, to: '/admin/agents?tab=providers' },
+  { id: 'admin:agents:capabilities', group: 'Settings', label: 'Capabilities', subtitle: 'Agents & Models', keywords: 'capabilities search voice image embeddings', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:web-search', group: 'Settings', label: 'Web search', subtitle: 'Agents & Models · Capabilities', keywords: 'brave searxng search', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:gifs', group: 'Settings', label: 'GIFs (KLIPY)', subtitle: 'Agents & Models · Capabilities', keywords: 'gif gifs klipy sticker reactions', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:voice', group: 'Settings', label: 'Voice (STT & TTS)', subtitle: 'Agents & Models · Capabilities', keywords: 'speech to text text to speech audio whisper', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents & Models · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic embeddings', subtitle: 'Agents & Models · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
+  { id: 'admin:agents:external-memory', group: 'Settings', label: 'External memory', subtitle: 'Agents & Models · Capabilities', keywords: 'hindsight external memory banks', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents & Models', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
+
+  // Integrations & Bots (Admin)
+  { id: 'admin:integrations:plugins', group: 'Settings', label: 'Plugins & MCP', subtitle: 'Integrations & Bots', keywords: 'mcp servers plugins tools', adminOnly: true, to: '/admin/integrations?tab=plugins' },
+  { id: 'admin:integrations:bots', group: 'Settings', label: 'Messaging bots', subtitle: 'Integrations & Bots', keywords: 'telegram discord slack admin organization bots', adminOnly: true, to: '/admin/integrations?tab=bots' },
+  { id: 'admin:integrations:oauth', group: 'Settings', label: 'OAuth apps', subtitle: 'Integrations & Bots', keywords: 'oauth apps google github client id secret', adminOnly: true, to: '/admin/integrations?tab=oauth' },
+  { id: 'admin:integrations:webhooks', group: 'Settings', label: 'Webhooks', subtitle: 'Integrations & Bots', keywords: 'webhooks inbound github linear events', adminOnly: true, to: '/admin/integrations?tab=webhooks' },
+
+  // Infrastructure & Safety (Admin)
+  { id: 'admin:infrastructure:sandbox', group: 'Settings', label: 'Sandbox', subtitle: 'Infrastructure & Safety', keywords: 'containers docker podman', adminOnly: true, to: '/admin/infrastructure?tab=sandbox' },
+  { id: 'admin:infrastructure:network', group: 'Settings', label: 'Network rules', subtitle: 'Infrastructure & Safety', keywords: 'allowlist firewall domains', adminOnly: true, to: '/admin/infrastructure?tab=network' },
+  { id: 'admin:infrastructure:lan-bridges', group: 'Settings', label: 'LAN bridges', subtitle: 'Infrastructure & Safety', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/admin/infrastructure?tab=lan-bridges' },
+  { id: 'admin:infrastructure:approvals', group: 'Settings', label: 'Organization approvals', subtitle: 'Infrastructure & Safety', keywords: 'org standing approvals safety', adminOnly: true, to: '/admin/infrastructure?tab=approvals' },
 ].map((dest): JumpItem => {
   const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }
   return {

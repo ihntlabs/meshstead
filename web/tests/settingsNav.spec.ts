@@ -97,12 +97,11 @@ describe('the settings space', () => {
     const hrefs = wrapper.get('nav[aria-label="Settings"]').findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toEqual([
       '/settings/account',
-      '/settings/devices',
-      '/settings/jobs',
-      '/settings/memory',
       '/settings/integrations',
-      '/settings/workspace',
-      '/settings/safety',
+      '/settings/credentials',
+      '/settings/devices',
+      '/settings/memory',
+      '/settings/jobs',
     ])
     expect(hrefs).not.toContain('/admin/people')
   })
@@ -121,32 +120,36 @@ describe('the settings space', () => {
     expect(nav.get('[data-unread-jobs]').text()).toBe('4')
   })
 
-  it('an_admin_sees_the_consolidated_8_screens_headed_by_org_name', async () => {
+  it('an_admin_sees_the_6_personal_and_5_admin_screens_headed_by_org_name', async () => {
     const wrapper = await mountNav('Admin')
     expect(wrapper.text()).toContain('Riverside Workshop')
     const links = wrapper.get('nav[aria-label="Settings"]').findAll('a')
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
       '/settings/account',
-      '/settings/devices',
-      '/settings/jobs',
-      '/settings/memory',
       '/settings/integrations',
-      '/settings/workspace',
-      '/settings/safety',
+      '/settings/credentials',
+      '/settings/devices',
+      '/settings/memory',
+      '/settings/jobs',
+      '/admin/org',
       '/admin/people',
       '/admin/agents',
+      '/admin/integrations',
+      '/admin/infrastructure',
     ])
     expect(links.map((a) => a.text())).toEqual([
-      'Account & Channels',
+      'Account & Security',
+      'Connected Accounts',
+      'Secrets & API Keys',
       'Devices',
-      'Jobs',
-      'Knowledge, Memory & Skills',
-      'Integrations & Credentials',
-      'Workspace & Network',
-      'Safety & Approvals',
+      'Memory & Skills',
+      'Jobs & Safety',
+      'Organization & Access',
       'Members & Rooms',
-      'Agents, Models & Usage',
+      'Agents & Models',
+      'Integrations & Bots',
+      'Infrastructure & Safety',
     ])
   })
 
@@ -160,19 +163,24 @@ describe('the settings space', () => {
     const router = createAppRouter(createMemoryHistory())
 
     const redirects: [string, string][] = [
-      ['/settings/approvals', '/settings/safety'],
-      ['/admin/approvals', '/settings/safety?tab=everyone'],
+      ['/settings/approvals', '/settings/jobs?tab=approvals'],
+      ['/admin/approvals', '/admin/infrastructure?tab=approvals'],
       ['/settings/connections', '/settings/integrations?tab=connections'],
-      ['/settings/secrets', '/settings/integrations?tab=secrets'],
-      ['/admin/integrations', '/settings/integrations?tab=plugins'],
-      ['/settings/network', '/settings/workspace'],
-      ['/admin/sandbox', '/settings/workspace?tab=sandbox'],
-      ['/admin/network', '/settings/workspace?tab=network'],
+      ['/settings/secrets', '/settings/credentials?tab=secrets'],
+      ['/admin/integrations', '/admin/integrations'],
+      ['/settings/network', '/settings/jobs?tab=activity'],
+      ['/admin/sandbox', '/admin/infrastructure?tab=sandbox'],
+      ['/admin/network', '/admin/infrastructure?tab=network'],
+      ['/admin/lan-bridges', '/admin/infrastructure?tab=lan-bridges'],
+      ['/admin/webhooks', '/admin/integrations?tab=webhooks'],
+      ['/admin/audit', '/admin/org?tab=audit'],
       ['/settings/skills', '/settings/memory?tab=skills'],
+      ['/settings/knowledge', '/settings/memory?tab=knowledge'],
       ['/settings/sign-in', '/settings/account?tab=sign-in'],
       ['/settings/notifications', '/settings/account?tab=notifications'],
-      ['/settings/channels', '/settings/account?tab=channels'],
-      ['/admin/channels', '/settings/account?tab=org-channels'],
+      ['/settings/profile', '/settings/account?tab=profile'],
+      ['/settings/channels', '/settings/integrations?tab=channels'],
+      ['/admin/channels', '/admin/integrations?tab=bots'],
       ['/admin/rooms', '/admin/people?tab=rooms'],
       ['/admin/providers', '/admin/agents?tab=providers'],
       ['/admin/usage', '/admin/agents?tab=usage'],

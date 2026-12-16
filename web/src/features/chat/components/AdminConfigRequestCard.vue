@@ -315,11 +315,11 @@ function onSubmit() {
     >
       Sign in to your ChatGPT account in
       <RouterLink
-        to="/admin/providers"
+        to="/admin/agents?tab=providers"
         data-admin-config-chatgpt-link
         class="font-medium text-notice-strong underline underline-offset-2 hover:text-notice-foreground"
       >
-        Admin → Model Providers
+        Agents &amp; Models → Providers
       </RouterLink>
       first, then click <span class="font-medium">Save &amp; Apply</span>.
     </div>

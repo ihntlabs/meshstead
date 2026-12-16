@@ -61,7 +61,7 @@ function toggleGroup(groupId: string) {
     <div v-if="scope === 'groups'" class="mt-2 grid gap-2">
       <FieldLabel>Allowed groups</FieldLabel>
       <p v-if="groups.length === 0" class="text-sm text-muted-foreground">
-        No groups exist yet. Create groups under People &amp; Rooms → Groups.
+        No groups exist yet. Create groups under Members &amp; Rooms → Groups.
       </p>
       <div v-else class="grid gap-1.5 rounded-xl border p-3 sm:grid-cols-2">
         <label

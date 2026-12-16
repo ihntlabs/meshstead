@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
-import { nouns } from '@/shared/nouns'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
+import { nouns } from '@/shared/nouns'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
 import AdminPage from '../components/AdminPage.vue'
 
@@ -22,10 +22,10 @@ const activeTab = useQueryTab(tabs)
 
 <template>
   <AdminPage
-    title="Agents, Models & Usage"
+    title="Agents & Models"
     :description="`Configure ${nouns.org} agents, model providers, capabilities, and 30-day token usage.`"
   >
-    <PageTabs v-model="activeTab" :tabs="tabs" label="Agents, Models & Usage sections" />
+    <PageTabs v-model="activeTab" :tabs="tabs" label="Agents & Models sections" />
     <ProvidersPage v-if="activeTab === 'providers'" />
     <CapabilitiesPage v-else-if="activeTab === 'capabilities'" />
     <UsagePage v-else-if="activeTab === 'usage'" />

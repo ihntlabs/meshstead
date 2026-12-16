@@ -144,7 +144,7 @@ function onDefaultAgentChange(value: unknown) {
       </CardHeader>
       <CardContent class="flex flex-col gap-4">
         <p v-if="!channel || !channel.configured" v-bind="meta.unconfiguredAttr" class="text-sm text-muted-foreground">
-          {{ meta.title }} is not configured for this organization yet. An admin can connect a bot under Account &amp; Channels → Organization bots.
+          {{ meta.title }} is not configured for this organization yet. An admin can connect a bot under Integrations &amp; Bots → Messaging bots.
         </p>
 
         <template v-else-if="channel.linked">

@@ -420,7 +420,7 @@ export function useIntegrations() {
       return 'Sandboxed MCP servers run inside an isolated microVM where persistent files live under /workspace/... Make sure each argument is separated cleanly (space or new line), or for read-only DB servers like @database-mcp/sqlite, add --allow-write to Arguments or use :memory:.'
     }
     if (/\b401\b|\b403\b|unauthorized|forbidden/i.test(msg)) {
-      return 'Verify your API key or custom header, or if installing a sandboxed package, check workspace network access in Workspace & Network → Sandbox.'
+      return 'Verify your API key or custom header, or if installing a sandboxed package, check workspace network access in Infrastructure & Safety → Sandbox.'
     }
     return null
   })

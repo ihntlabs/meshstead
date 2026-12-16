@@ -39,7 +39,7 @@ const canReembed = computed(() =>
 const reembedDisabledReason = computed(() =>
   canReembed.value
     ? undefined
-    : 'Configure an embedding model in Admin → Capabilities to enable re-embedding.',
+    : 'Configure an embedding model in Agents & Models → Capabilities to enable re-embedding.',
 )
 
 const reembedMutation = useMutation({

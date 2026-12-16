@@ -233,7 +233,7 @@ function onSubmit() {
         >
           No eligible mail or calendar accounts connected yet. Connect one in
           <RouterLink to="/settings/integrations?tab=mail-cal" class="font-medium text-foreground underline underline-offset-2">
-            Integrations &amp; Credentials → Mail &amp; Calendar
+            Connected Accounts → Mail &amp; Calendar
           </RouterLink>.
         </p>
 
@@ -243,8 +243,8 @@ function onSubmit() {
           class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
         >
           No inbound webhooks configured yet. An admin can create one in
-          <RouterLink to="/settings/integrations?tab=webhooks" class="font-medium text-foreground underline underline-offset-2">
-            Integrations &amp; Credentials → Webhooks
+          <RouterLink to="/admin/integrations?tab=webhooks" class="font-medium text-foreground underline underline-offset-2">
+            Integrations &amp; Bots → Webhooks
           </RouterLink>.
         </p>
 

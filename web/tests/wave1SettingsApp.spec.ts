@@ -330,14 +330,14 @@ describe('Wave 1 Settings & App UX fixes', () => {
     expect(options[1]!.getAttribute('data-active')).toBe('true')
     expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest' })
 
-    // Second ArrowDown highlights Settings -> Audit log (index 2), Enter navigates to /admin/people?tab=audit
+    // Second ArrowDown highlights Settings -> Audit log (index 2), Enter navigates to /admin/org?tab=audit
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     await flush()
     expect(options[2]!.getAttribute('data-active')).toBe('true')
 
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flush()
-    expect(router.currentRoute.value.fullPath).toBe('/admin/people?tab=audit')
+    expect(router.currentRoute.value.fullPath).toBe('/admin/org?tab=audit')
   })
 
   it('MailCalAccountForm generates unique DOM IDs across two simultaneous instances', () => {

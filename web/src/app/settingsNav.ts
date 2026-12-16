@@ -1,23 +1,25 @@
-import { Brain, CalendarClock, Globe, Laptop, Plug, ShieldCheck, Sparkles, UserCog, Users } from '@lucide/vue'
+import { Blocks, Brain, Building2, CalendarClock, KeyRound, Laptop, Plug, ShieldCheck, Sparkles, UserCog, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 
 export type SettingsLink = { to: string; label: string; icon: Component }
 
-/** Settings that belong to the signed-in person (with admin tabs unlocked on the same coherent screens when signed in as Admin). */
+/** Personal settings belonging solely to the signed-in person (zero organization admin tabs). */
 export const personalLinks: SettingsLink[] = [
-  { to: '/settings/account', label: 'Account & Channels', icon: UserCog },
+  { to: '/settings/account', label: 'Account & Security', icon: UserCog },
+  { to: '/settings/integrations', label: 'Connected Accounts', icon: Plug },
+  { to: '/settings/credentials', label: 'Secrets & API Keys', icon: KeyRound },
   { to: '/settings/devices', label: 'Devices', icon: Laptop },
-  { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
-  { to: '/settings/memory', label: 'Knowledge, Memory & Skills', icon: Brain },
-  { to: '/settings/integrations', label: 'Integrations & Credentials', icon: Plug },
-  { to: '/settings/workspace', label: 'Workspace & Network', icon: Globe },
-  { to: '/settings/safety', label: 'Safety & Approvals', icon: ShieldCheck },
+  { to: '/settings/memory', label: 'Memory & Skills', icon: Brain },
+  { to: '/settings/jobs', label: 'Jobs & Safety', icon: CalendarClock },
 ]
 
-/** Organization-wide directory and agent configuration; only admins see this section. */
+/** Organization-wide administration; only admins see this section. */
 export const orgLinks: SettingsLink[] = [
+  { to: '/admin/org', label: 'Organization & Access', icon: Building2 },
   { to: '/admin/people', label: 'Members & Rooms', icon: Users },
-  { to: '/admin/agents', label: 'Agents, Models & Usage', icon: Sparkles },
+  { to: '/admin/agents', label: 'Agents & Models', icon: Sparkles },
+  { to: '/admin/integrations', label: 'Integrations & Bots', icon: Blocks },
+  { to: '/admin/infrastructure', label: 'Infrastructure & Safety', icon: ShieldCheck },
 ]
 
 /** The sidebar's middle area shows the settings menu on these pages instead of the rooms. */

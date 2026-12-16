@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
-import AccountChannelsPage from '@/features/settings/pages/AccountChannelsPage.vue'
+import CredentialsPage from '@/features/settings/pages/CredentialsPage.vue'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
@@ -63,7 +63,7 @@ describe('Personal API keys tab', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
     })
-    await router.push('/settings/account?tab=api-keys')
+    await router.push('/settings/credentials?tab=api-keys')
 
     const write = vi.fn().mockResolvedValue(undefined)
     Object.assign(navigator, {
@@ -78,7 +78,7 @@ describe('Personal API keys tab', () => {
     })
     vi.stubGlobal('ClipboardItem', class { items: Record<string, Blob>; constructor(items: Record<string, Blob>) { this.items = items } })
 
-    const wrapper = mount(AccountChannelsPage, {
+    const wrapper = mount(CredentialsPage, {
       global: {
         plugins: [pinia, router, queryPlugin(testQueryClient())],
         stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },

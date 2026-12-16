@@ -32,7 +32,7 @@ function toggleCollection(id: string) {
     </FieldDescription>
 
     <p v-if="collections.length === 0" class="text-sm text-muted-foreground">
-      No knowledge collections exist yet. Create collections under Knowledge, Memory &amp; Skills.
+      No knowledge collections exist yet. Create collections under Memory &amp; Skills.
     </p>
     <div v-else class="grid gap-1.5 rounded-xl border p-3 sm:grid-cols-2">
       <label

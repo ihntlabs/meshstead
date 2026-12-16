@@ -450,7 +450,7 @@ async function runTest(mode: 'stt' | 'tts') {
                 spellcheck="false"
                 placeholder="en-US-AriaNeural"
               />
-              <FieldDescription>No API key required. Agents can also set a voice override under Agents, Models &amp; Usage → Agents.</FieldDescription>
+              <FieldDescription>No API key required. Agents can also set a voice override under Agents &amp; Models → Agents.</FieldDescription>
             </Field>
 
             <div v-if="ttsKind !== 'edge'" class="grid gap-4 sm:grid-cols-2">

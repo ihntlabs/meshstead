@@ -167,7 +167,7 @@ describe('NotificationsPage', () => {
     stubBrowserPush({ permission: 'granted' })
     const { wrapper } = await mountPage()
 
-    expect(wrapper.get('[data-channels-link]').attributes('href')).toBe('/settings/channels')
+    expect(wrapper.get('[data-channels-link]').attributes('href')).toBe('/settings/integrations?tab=channels')
     expect(wrapper.find('[data-telegram-section]').exists()).toBe(false)
   })
 })
