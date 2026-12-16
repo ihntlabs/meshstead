@@ -167,9 +167,15 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
                 (await s.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId))!;
             org.PluginsOptInVersion = 0;
             org.EnabledPlugins = [];
-            // Simulate a legacy org that had mail_calendar explicitly disabled, while HA tools are in use.
+            // Simulate a legacy org that had mail_calendar explicitly disabled, while HA tools are in use,
+            // and strip PluginsOptInVersion/EnabledPlugins in JSONB to match pre-opt-in production rows.
             org.DisabledPlugins = ["mail_calendar"];
             s.Store(org);
+            await s.SaveChangesAsync();
+            var schema = ((Marten.DocumentStore)store).Options.DatabaseSchemaName;
+            s.QueueSqlCommand(
+                $"update {schema}.mt_doc_organization set data = data - 'PluginsOptInVersion' - 'pluginsOptInVersion' - 'EnabledPlugins' - 'enabledPlugins' where id = ?",
+                org.Id);
             await s.SaveChangesAsync();
         }
 

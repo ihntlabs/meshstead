@@ -23,9 +23,10 @@ public static class PluginOptInUpgrade
     public static async Task<int> RunAsync(IDocumentStore store, IEnumerable<IMeshsteadPlugin> plugins, CancellationToken ct, ILogger? log = null)
     {
         await using var session = store.LightweightSession();
-        var orgs = await session.Query<Organization>()
+        // Load orgs in memory so legacy JSONB docs without a PluginsOptInVersion key (SQL NULL < 1 -> false) are still migrated.
+        var orgs = (await session.Query<Organization>().ToListAsync(ct))
             .Where(o => o.PluginsOptInVersion < CurrentVersion)
-            .ToListAsync(ct);
+            .ToList();
         if (orgs.Count == 0) return 0;
 
         var changed = 0;
