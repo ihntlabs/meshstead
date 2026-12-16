@@ -44,85 +44,152 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task disabling_a_bundled_plugin_hides_connections_and_tools_and_blocks_execution()
+    public async Task opt_in_modules_start_disabled_and_toggling_controls_surfaces_and_execution()
     {
-        var fam = await f.FamilyAsync(tools: ["ha_list_entities"]);
+        var fam = await f.FamilyAsync(tools: ["ha_list_entities", "mail_list_accounts"]);
 
-        // Initially enabled in admin listing, connections, and agent tool picker.
+        // Fresh org starts with all three opt-in modules disabled.
+        var meBefore = (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/me");
+        })).ReadAsText();
+        using (var meDoc = JsonDocument.Parse(meBefore))
+        {
+            meDoc.RootElement.GetProperty("enabledPlugins").EnumerateArray().ShouldBeEmpty();
+        }
+
         var pluginsBefore = await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
             s.Get.Url("/api/admin/plugins");
         });
         pluginsBefore.ReadAsText().ShouldContain("home_assistant");
+        pluginsBefore.ReadAsText().ShouldContain("github");
+        pluginsBefore.ReadAsText().ShouldContain("mail_calendar");
 
         var toolsBefore = await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
             s.Get.Url("/api/admin/tools");
         });
-        toolsBefore.ReadAsText().ShouldContain("ha_list_entities");
+        toolsBefore.ReadAsText().ShouldNotContain("ha_list_entities");
+        toolsBefore.ReadAsText().ShouldNotContain("mail_list_accounts");
 
-        // Disable home_assistant for the org.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new { enabled = false }).ToUrl("/api/admin/plugins/home_assistant");
-            s.StatusCodeShouldBe(200);
-        });
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/me/connections"); }))
+            .ReadAsText().ShouldNotContain("home_assistant");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/me/git/connections"); }))
+            .ReadAsText().ShouldNotContain("github");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/oauth-clients"); }))
+            .ReadAsText().ShouldNotContain("google");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/oauth-clients"); }))
+            .ReadAsText().ShouldNotContain("github");
 
-        // Connections list hides Home Assistant, and PUT refuses with 404.
-        var conns = await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Amanda);
-            s.Get.Url("/api/me/connections");
-        });
-        conns.ReadAsText().ShouldNotContain("home_assistant");
-
+        // Disabled modules refuse writes and tool execution even if an agent lists the tool.
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
             s.Put.Json(new { secret = "tok", address = "http://192.168.1.40:8123" }).ToUrl("/api/me/connections/home_assistant");
             s.StatusCodeShouldBe(404);
         });
-
-        // Tool picker hides Home Assistant tools.
-        var toolsAfter = await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Get.Url("/api/admin/tools");
-        });
-        toolsAfter.ReadAsText().ShouldNotContain("ha_list_entities");
-
-        // ExecuteToolHandler refuses to execute disabled plugin's tool even if an existing agent still lists it.
-        await using var q = f.Query();
-        var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
-        var turn = Guid.NewGuid();
-        var cmd = new ExecuteTool(
-            fam.PJThread,
-            turn,
-            1,
-            new ToolCall("c1", "ha_list_entities", "{}"),
-            new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
-            DateTimeOffset.UtcNow.AddMinutes(1));
-        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
-        var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
-        executed.Outcome.ShouldBe(ToolOutcome.Refused);
-        executed.Content.ShouldContain("disabled");
-
-        // Re-enable restores it.
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Put.Json(new { enabled = true }).ToUrl("/api/admin/plugins/home_assistant");
-            s.StatusCodeShouldBe(200);
+            s.Put.Json(new { kind = "jmap", accountAddress = "jeff@example.test", endpoint = "https://api.fastmail.com", bearerToken = "tok" })
+                .ToUrl("/api/me/mail-calendar/work");
+            s.StatusCodeShouldBe(404);
         });
-        var connsRestored = await f.Host.Scenario(s =>
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = true, clientId = "cid", clientSecret = "sec" }).ToUrl("/api/admin/oauth-clients/google");
+            s.StatusCodeShouldBe(404);
+        });
+
+        await using var q = f.Query();
+        var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
+        foreach (var blockedTool in new[] { "ha_list_entities", "mail_list_accounts" })
+        {
+            var turn = Guid.NewGuid();
+            var cmd = new ExecuteTool(
+                fam.PJThread,
+                turn,
+                1,
+                new ToolCall("c1", blockedTool, "{}"),
+                new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
+                DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            executed.Outcome.ShouldBe(ToolOutcome.Refused);
+            executed.Content.ShouldContain("disabled");
+        }
+
+        // Enabling home_assistant and mail_calendar exposes them in /api/me, /api/admin/tools, /api/me/connections, and /api/admin/oauth-clients.
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant", "mail_calendar");
+
+        var meAfter = (await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Amanda);
-            s.Get.Url("/api/me/connections");
+            s.Get.Url("/api/me");
+        })).ReadAsText();
+        meAfter.ShouldContain("home_assistant");
+        meAfter.ShouldContain("mail_calendar");
+        meAfter.ShouldNotContain("github");
+
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/me/connections"); }))
+            .ReadAsText().ShouldContain("home_assistant");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/tools"); }))
+            .ReadAsText().ShouldContain("ha_list_entities");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/oauth-clients"); }))
+            .ReadAsText().ShouldContain("google");
+
+        // Disabling home_assistant hides and blocks it again immediately.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = false }).ToUrl("/api/admin/plugins/home_assistant");
+            s.StatusCodeShouldBe(200);
         });
-        connsRestored.ReadAsText().ShouldContain("home_assistant");
+        (await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/me/connections"); }))
+            .ReadAsText().ShouldNotContain("home_assistant");
+    }
+
+    [Fact]
+    public async Task plugin_opt_in_upgrade_preserves_active_modules_respects_legacy_disabled_and_is_idempotent()
+    {
+        var fam = await f.FamilyAsync(tools: ["ha_list_entities", "mail_list_accounts"]);
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        var plugins = f.Host.Services.GetServices<Meshstead.Plugins.IMeshsteadPlugin>();
+
+        await using (var s = store.LightweightSession())
+        {
+            var org = (await s.LoadAsync<Meshstead.Orgs.Organization>(
+                (await s.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId))!;
+            org.PluginsOptInVersion = 0;
+            org.EnabledPlugins = [];
+            // Simulate a legacy org that had mail_calendar explicitly disabled, while HA tools are in use.
+            org.DisabledPlugins = ["mail_calendar"];
+            s.Store(org);
+            await s.SaveChangesAsync();
+        }
+
+        var firstRun = await Meshstead.Web.PluginOptInUpgrade.RunAsync(store, plugins, CancellationToken.None);
+        firstRun.ShouldBe(1);
+
+        await using (var q = f.Query())
+        {
+            var orgId = (await q.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId;
+            var org = (await q.LoadAsync<Meshstead.Orgs.Organization>(orgId))!;
+            org.PluginsOptInVersion.ShouldBe(1);
+            org.DisabledPlugins.ShouldBeNull();
+            org.IsPluginEnabled("home_assistant").ShouldBeTrue();
+            org.IsPluginEnabled("mail_calendar").ShouldBeFalse();
+            org.IsPluginEnabled("github").ShouldBeFalse();
+        }
+
+        // Second run is a no-op.
+        var secondRun = await Meshstead.Web.PluginOptInUpgrade.RunAsync(store, plugins, CancellationToken.None);
+        secondRun.ShouldBe(0);
     }
 
     [Fact]

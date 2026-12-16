@@ -12,7 +12,7 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.OAuth;
 
-public sealed record GoogleOAuthLoaded(OAuthConnectFlowState? Flow, Person? Caller);
+public sealed record GoogleOAuthLoaded(OAuthConnectFlowState? Flow, Person? Caller, Organization? Org);
 
 public static class GoogleOAuthCallbackEndpoint
 {
@@ -24,14 +24,17 @@ public static class GoogleOAuthCallbackEndpoint
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(state))
-            return new GoogleOAuthLoaded(null, null);
+            return new GoogleOAuthLoaded(null, null, null);
 
         var flow = await session.LoadAsync<OAuthConnectFlowState>(state, ct);
         if (flow is null)
-            return new GoogleOAuthLoaded(null, null);
+            return new GoogleOAuthLoaded(null, null, null);
 
-        var caller = await session.LoadAsync<Person>(flow.PersonId, ct);
-        return new GoogleOAuthLoaded(flow, caller);
+        var batch = session.CreateBatchQuery();
+        var callerTask = batch.Load<Person>(flow.PersonId);
+        var orgTask = batch.Load<Organization>(flow.OrgId);
+        await batch.Execute(ct);
+        return new GoogleOAuthLoaded(flow, await callerTask, await orgTask);
     }
 
     public static IResult Validate(
@@ -69,6 +72,9 @@ public static class GoogleOAuthCallbackEndpoint
 
         if (caller is null || caller.DisabledAt is not null || caller.OrgId != flow.OrgId)
             return Results.Redirect(OAuthHelpers.AppendQuery(returnBase, "oauth_error", "account_disabled"));
+
+        if (loaded.Org is not null && !loaded.Org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return Results.Redirect(OAuthHelpers.AppendQuery(returnBase, "oauth_error", "plugin_disabled"));
 
         var opts = GoogleOAuthStartBuilder.FromMetadata(flow.Metadata);
         if (opts.Scope != MailCalAccountScope.Personal && caller.Role != OrgRole.Admin)

@@ -158,6 +158,7 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task mail_cal_endpoints_enforce_ownership_lan_admin_gate_and_sealed_secret_custody()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         ScriptJmap();
 
         // 1. Non-admin member cannot connect an unlisted LAN server (403).
@@ -222,6 +223,7 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
             MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
             CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
         ]);
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         ScriptJmap(leakBodyToken: JmapSecret);
         ScriptCalDav();
 
@@ -312,6 +314,7 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task arrival_job_endpoints_and_notify_webhook_wake_agent_via_wolverine_and_marten()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         ScriptJmap();
 
         var accRes = await f.Host.Scenario(s =>
@@ -435,6 +438,7 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
             MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
             CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
         ]);
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         await f.CreateAgentAsync(fam.Jeff, id: "bill", displayName: "Bill", tools:
         [
             MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
@@ -586,6 +590,7 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
             MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
             CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
         ]);
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         ScriptJmap();
 
         // Connect personal JMAP for Jeff (shared rooms OFF).

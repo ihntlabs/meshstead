@@ -38,6 +38,20 @@ public static class TestData
         return (await result.ReadAsJsonAsync<PersonCreated>())!;
     }
 
+    /// <summary>Enables one or more opt-in first-party modules for the org via <c>PUT /api/admin/plugins/{id}</c>.</summary>
+    public static async Task EnablePluginsAsync(this MeshsteadFixture f, Guid adminId, params string[] pluginIds)
+    {
+        foreach (var id in pluginIds)
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(adminId);
+                s.Put.Json(new { enabled = true }).ToUrl($"/api/admin/plugins/{id}");
+                s.StatusCodeShouldBe(200);
+            });
+        }
+    }
+
     /// <summary>
     /// Test-only, until a job's run posts it (scheduling S1, Task 4): appends job <paramref name="job"/>'s message to the
     /// thread, as acting for <paramref name="owner"/>, with a queued turn for <paramref name="agent"/>, as a post does, then

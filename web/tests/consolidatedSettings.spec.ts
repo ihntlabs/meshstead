@@ -30,15 +30,21 @@ vi.mock('@/shared/realtime/hub', () => ({
   }),
 }))
 
-function signIn(role: 'Member' | 'Admin') {
+function signIn(role: 'Member' | 'Admin', enabledPlugins: string[] = ['mail_calendar']) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSession(pinia)
-  session.me = { personId: 'p1', displayName: 'Alex', role, orgName: 'Riverside' }
+  session.me = { personId: 'p1', displayName: 'Alex', role, orgName: 'Riverside', enabledPlugins }
   return pinia
 }
 
-async function mountScreen(component: unknown, url: string, role: 'Member' | 'Admin', routes: Record<string, Route>) {
+async function mountScreen(
+  component: unknown,
+  url: string,
+  role: 'Member' | 'Admin',
+  routes: Record<string, Route>,
+  enabledPlugins: string[] = ['mail_calendar'],
+) {
   stubApi({
     'GET /api/skills/unread': { status: 200, body: [] },
     'GET /api/jobs/inbox/unread': { status: 200, body: { count: 0 } },
@@ -46,7 +52,7 @@ async function mountScreen(component: unknown, url: string, role: 'Member' | 'Ad
     'GET /api/rooms': { status: 200, body: [] },
     ...routes,
   })
-  const pinia = signIn(role)
+  const pinia = signIn(role, enabledPlugins)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
@@ -143,7 +149,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/mcp': { status: 200, body: [] },
     })
     expect(integrations.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Plugins & MCP', 'Messaging bots', 'OAuth apps', 'Webhooks'])
-    expect(integrations.wrapper.text()).toContain('Built-in plugins')
+    expect(integrations.wrapper.text()).toContain('Built-in modules')
 
     const infra = await mountScreen(InfrastructureSafetyPage, '/admin/infrastructure?tab=sandbox', 'Admin', {
       'GET /api/admin/sandbox': {
@@ -195,5 +201,33 @@ describe('consolidated settings and admin screens', () => {
     expect(capabilities.wrapper.text()).toContain('External memory provider')
     expect(capabilities.wrapper.text()).toContain('Memory maintenance')
     expect(capabilities.wrapper.find('#embeddings').exists()).toBe(true)
+  })
+
+  it('hides_mail_calendar_tab_and_shows_oauth_empty_state_when_opt_in_modules_are_disabled', async () => {
+    const connected = await mountScreen(
+      IntegrationsCredentialsPage,
+      '/settings/integrations?tab=mail-cal',
+      'Member',
+      {
+        'GET /api/me/connections': { status: 200, body: [] },
+        'GET /api/me/git/connections': { status: 200, body: [] },
+        'GET /api/me/mcp/oauth': { status: 200, body: [] },
+      },
+      [],
+    )
+    expect(connected.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Channels'])
+    expect(connected.wrapper.text()).toContain('No personal connections are enabled yet')
+
+    const oauth = await mountScreen(
+      AdminIntegrationsPage,
+      '/admin/integrations?tab=oauth',
+      'Admin',
+      {
+        'GET /api/admin/oauth-clients': { status: 200, body: [] },
+      },
+      [],
+    )
+    expect(oauth.wrapper.find('[data-oauth-empty]').exists()).toBe(true)
+    expect(oauth.wrapper.text()).toContain('No OAuth apps available')
   })
 })

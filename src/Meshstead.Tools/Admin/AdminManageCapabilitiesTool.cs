@@ -69,7 +69,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
             "tts_model": { "type": "string", "description": "For voice: TTS model id." },
             "tts_voice": { "type": "string", "description": "For voice: TTS voice name." },
             "max_audio_bytes": { "type": "integer", "description": "For voice: max upload audio size in bytes." },
-            "plugin_id": { "type": "string", "description": "For plugin: bundled plugin id (e.g. github, home_assistant)." },
+            "plugin_id": { "type": "string", "description": "For plugin: bundled plugin id (e.g. github, home_assistant, mail_calendar)." },
             "channel_id": { "type": "string", "enum": ["telegram", "discord", "slack"], "description": "For channel: messaging platform." },
             "agent_id": { "type": ["string", "null"], "description": "For channel: optional dedicated agent bot id (omit for org-wide bot)." },
             "enabled": { "type": "boolean", "description": "For plugin or channel: enable or disable/pause." }
@@ -275,10 +275,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 if (org is null)
                     return ToolResult.Fail("Organization was not found.", vis);
 
-                org.DisabledPlugins ??= [];
-                org.DisabledPlugins.RemoveAll(x => string.Equals(x, pp.Plugin.Id, StringComparison.OrdinalIgnoreCase));
-                if (!pp.Enabled)
-                    org.DisabledPlugins.Add(pp.Plugin.Id);
+                org.SetPluginEnabled(pp.Plugin.Id, pp.Enabled);
                 session.Store(org);
                 await session.SaveChangesAsync(ct);
 

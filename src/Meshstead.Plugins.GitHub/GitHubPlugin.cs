@@ -8,6 +8,14 @@ public sealed class GitHubPlugin : IMeshsteadPlugin
 {
     public string Id => "github";
 
+    public string Name => "GitHub";
+
+    public string Description => "Authenticated Git over HTTPS and GitHub API access for your repositories.";
+
+    public string Category => "Developer";
+
+    public bool DefaultEnabled => false;
+
     public IReadOnlyList<Type> Tools => [];
 
     public IReadOnlyList<Type> ConnectionKinds => [typeof(GitHubKind)];

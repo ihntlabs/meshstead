@@ -103,7 +103,7 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
 </script>
 
 <template>
-  <section class="flex flex-col gap-3">
+  <section v-if="connections.isPending.value || loadError || (cards && cards.length)" class="flex flex-col gap-3">
     <h2 class="font-serif text-base font-semibold tracking-[-0.01em] text-muted-foreground">Git providers</h2>
 
     <!-- Outside the chain below, so a message can never hide the cards or the empty state next to it, and a failed refetch never hides the stale cards. -->
@@ -113,11 +113,7 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>
 
-    <div v-else-if="cards && !cards.length" class="flex items-center gap-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-      <p data-empty class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">No Git providers are registered.</p>
-    </div>
-
-    <ul v-else-if="cards" class="flex flex-col gap-4">
+    <ul v-else-if="cards && cards.length" class="flex flex-col gap-4">
       <li v-for="card in cards" :key="card.kind" :data-connection="card.kind" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex min-w-0 flex-1 flex-col gap-1">

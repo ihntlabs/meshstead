@@ -51,6 +51,10 @@ public static class StartAdminGoogleMailCalOAuthEndpoint
         if (!catalog.TryGet(GoogleMailCalOAuth.ProviderId, out var descriptor) || descriptor is null)
             return (Refusals.NotFound(), null);
 
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
+
         string? resolvedAgentId = null;
         if (scope == MailCalAccountScope.Agent)
         {

@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using Marten;
 using Meshstead.Jobs;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Microsoft.Extensions.Logging;
@@ -48,6 +50,7 @@ public static class RunArrivalCheckHandler
 
     public static async Task<ArrivalCheckResult> LoadAsync(
         RunArrivalCheck check,
+        IQuerySession session,
         MailCalAccountStore accounts,
         MailCalProviderFactory factory,
         IEnumerable<IKnownSecrets> secrets,
@@ -55,6 +58,10 @@ public static class RunArrivalCheckHandler
         ILogger<RunArrivalCheck> logger,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(check.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return ArrivalCheckResult.Failed(CheckFaults.Own, "Mail & Calendar is disabled for this organization.");
+
         using var limit = new CancellationTokenSource(JobLimits.CheckTimeout, clock);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try

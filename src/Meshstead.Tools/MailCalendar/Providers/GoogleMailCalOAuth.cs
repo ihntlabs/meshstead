@@ -20,5 +20,5 @@ public static class GoogleMailCalOAuth
         UsePkce: true,
         ScopeOptions: null,
         DefaultReturnUrl: "/settings/integrations?tab=mail-cal",
-        PluginId: null);
+        PluginId: MailCalendarPlugin.PluginId);
 }

@@ -91,6 +91,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task list_returns_home_assistant_card_only_and_excludes_git_providers()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
 
         var (status, body) = await GetAsync(fam.Jeff);
         status.ShouldBe(200);
@@ -116,6 +117,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task git_and_unknown_kinds_return_404_on_service_routes()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant", "github");
 
         (await PutAsync(fam.Jeff, "github", new { secret = Token })).Status.ShouldBe(404);
         (await PutAsync(fam.Jeff, "unknown", new { secret = Token, address = HaIpOrigin })).Status.ShouldBe(404);
@@ -137,6 +139,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task validation_refusals_return_400_without_probing_or_storing()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         AnswerHomeAssistantOk();
 
         var cases = new (string Secret, string? Address, string ExpectedTitle)[]
@@ -169,6 +172,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_connects_lan_ip_atomically_allows_destination_and_enables_ha_tools()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [HaListEntitiesTool.Name]);
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         AnswerHomeAssistantOk("Homelab");
         f.Ha.Answer("/api/states", 200, JsonSerializer.Serialize(new[]
         {
@@ -245,6 +249,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_connects_lan_hostname_and_pins_resolved_address()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         f.Ha.Resolver.Answer("ha.lan", "10.0.0.40");
         AnswerHomeAssistantOk("Cabin HA");
 
@@ -262,6 +267,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task declined_token_on_new_lan_address_stores_nothing_including_destination()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         f.Ha.Answer("/api/", 401, """{"message":"Unauthorized"}""");
 
         var (status, body) = await PutAsync(fam.Jeff, "home_assistant", new { secret = Token, address = HaIpOrigin });
@@ -279,6 +285,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task non_admin_member_is_refused_unapproved_lan_address_with_403_and_can_use_admin_approved_address()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         AnswerHomeAssistantOk("Home");
 
         // Unapproved LAN IP -> 403, zero probes, zero writes.
@@ -306,6 +313,7 @@ public class ServiceConnectionSpecs(MeshsteadFixture f) : IAsyncLifetime
     public async Task replace_updates_connection_in_place_and_delete_removes_only_owners_record()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         AnswerHomeAssistantOk("First Name");
         var (firstStatus, firstBody) = await PutAsync(fam.Jeff, "home_assistant", new { secret = Token, address = HaIpOrigin });
         firstStatus.ShouldBe(200);

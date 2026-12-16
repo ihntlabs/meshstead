@@ -41,11 +41,16 @@ public sealed record AdminMailCalNotifyAccepted(Guid AccountId) : AcceptResponse
 [Authorize(Policy = Policies.Admin)]
 public static class ListAdminMailCalAccountsEndpoint
 {
-    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
-        CancellationToken ct) =>
-        store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+        CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
+        return await store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+    }
 
     [WolverineGet("/api/admin/mail-calendar")]
     public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
@@ -111,6 +116,7 @@ public static class PutAdminMailCalAccountEndpoint
             resolvedAgentId,
             allowInSharedRoomsWithApproval: false,
             caller,
+            session,
             store,
             key,
             destinations,
@@ -156,9 +162,13 @@ public static class CheckAdminMailCalAccountEndpoint
     public static async Task<(ProblemDetails, MailCalAccount?, MailCalSecretPayload?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null, null);
         var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
         if (account is null) return (Refusals.NotFound(), null, null);
         var secret = await store.OpenSecretAsync(account, ct);
@@ -187,9 +197,13 @@ public static class NotifyAdminMailCalAccountEndpoint
     public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
         return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
     }
@@ -211,9 +225,13 @@ public static class SetAdminMailCalAccessModeEndpoint
         Guid id,
         SetMailAccessModeInput? input,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
         if (account is null) return (Refusals.NotFound(), null);
         if (!account.SupportsMail)

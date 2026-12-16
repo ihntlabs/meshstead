@@ -5,6 +5,8 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { listAgents } from '@/features/admin/api'
+import { isPluginEnabled } from '@/features/auth/api'
+import { useSession } from '@/features/auth/store'
 import { setPendingDraft } from '@/features/chat/lib/pendingDraft'
 import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
@@ -48,14 +50,16 @@ import { listSecrets } from '../secretsApi'
 const queryClient = useQueryClient()
 const router = useRouter()
 const chat = useChat()
+const session = useSession()
+const mailCalEnabled = computed(() => isPluginEnabled(session.me, 'mail_calendar'))
 
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why. A run's result lands a
 // minute or so after it is asked for, so the list reads itself again now and then.
 const jobsQuery = useQuery({ queryKey: keys.jobs.mine(), queryFn: listJobs, refetchInterval: 30_000 })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
-const mailCalQuery = useQuery({ queryKey: keys.mailCal.mine(), queryFn: listMailCalAccounts, retry: false })
-const sharedMailCalQuery = useQuery({ queryKey: keys.mailCal.shared(), queryFn: listSharedMailCalAccounts, retry: false })
+const mailCalQuery = useQuery({ queryKey: keys.mailCal.mine(), queryFn: listMailCalAccounts, enabled: mailCalEnabled, retry: false })
+const sharedMailCalQuery = useQuery({ queryKey: keys.mailCal.shared(), queryFn: listSharedMailCalAccounts, enabled: mailCalEnabled, retry: false })
 const webhooksQuery = useQuery({ queryKey: keys.webhooks.available(), queryFn: getAvailableWebhooks, retry: false })
 const data = computed(() => jobsQuery.data.value)
 const agents = computed(() => agentsQuery.data.value ?? [])
@@ -293,7 +297,7 @@ const error = computed(() => {
         <Plus class="size-3.5" />
         <span>New job</span>
       </Button>
-      <Button type="button" variant="outline" size="sm" data-new-arrival-job :disabled="busy" @click="openCreateArrival">
+      <Button v-if="mailCalEnabled || availableWebhooks.length > 0" type="button" variant="outline" size="sm" data-new-arrival-job :disabled="busy" @click="openCreateArrival">
         <Mail class="size-3.5" />
         <span>New arrival job</span>
       </Button>
@@ -415,6 +419,7 @@ const error = computed(() => {
       :agents="agents"
       :accounts="mailCalAccounts"
       :webhooks="availableWebhooks"
+      :mail-cal-enabled="mailCalEnabled"
       :busy="saveArrival.isPending.value"
       :error="arrivalError"
       @update:open="(val) => { arrivalDialogOpen = val; if (!val) arrivalEditingJob = null }"

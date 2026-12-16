@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced, useEventListener } from '@vueuse/core'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { isPluginEnabled } from '@/features/auth/api'
 import { useSession } from '@/features/auth/store'
 import { listBoards } from '@/features/boards/api'
 import { searchChat } from '@/features/chat/api'
@@ -81,6 +82,7 @@ const searchQuery = useQuery(
 )
 
 const isAdmin = computed(() => session.me?.role === 'Admin')
+const mailCalEnabled = computed(() => isPluginEnabled(session.me, 'mail_calendar'))
 
 function goTo(to: string) {
   return router?.push(to)
@@ -230,7 +232,9 @@ const allItems = computed<JumpItem[]>(() => {
     })),
   ]
 
-  const settings = settingsDestinations.filter((item) => !item.adminOnly || isAdmin.value)
+  const settings = settingsDestinations.filter(
+    (item) => (!item.adminOnly || isAdmin.value) && (item.id !== 'settings:integrations:mail-cal' || mailCalEnabled.value),
+  )
 
   return [...rooms, ...agents, ...people, ...boards, ...lists, ...settings]
 })

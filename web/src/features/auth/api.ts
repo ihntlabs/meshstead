@@ -2,7 +2,10 @@ import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { api } from '@/shared/api/client'
 
 export type Role = 'Admin' | 'Member'
-export type Me = { personId: string; displayName: string; role: Role; orgName: string }
+export type Me = { personId: string; displayName: string; role: Role; orgName: string; enabledPlugins?: string[] }
+
+export const isPluginEnabled = (me: Me | null | undefined, id: string): boolean =>
+  Boolean(me?.enabledPlugins?.includes(id))
 
 export const getMe = () => api<Me>('/api/me')
 

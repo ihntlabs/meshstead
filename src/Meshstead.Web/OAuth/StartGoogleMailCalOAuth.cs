@@ -1,3 +1,4 @@
+using Marten;
 using Meshstead.Auth;
 using Meshstead.Connections;
 using Meshstead.MailCalendar;
@@ -113,6 +114,7 @@ public static class StartGoogleMailCalOAuthEndpoint
     public static async Task<(ProblemDetails, PreparedStart?)> LoadAsync(
         StartGoogleMailCalOAuthInput? input,
         [NotBody] Person caller,
+        IQuerySession session,
         IOAuthAppCatalog catalog,
         IOAuthClientResolver resolver,
         SecretKey key,
@@ -124,6 +126,10 @@ public static class StartGoogleMailCalOAuthEndpoint
             return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
 
         if (!catalog.TryGet(GoogleMailCalOAuth.ProviderId, out var descriptor) || descriptor is null)
+            return (Refusals.NotFound(), null);
+
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
             return (Refusals.NotFound(), null);
 
         var client = await resolver.ResolveAsync(caller.OrgId, descriptor.Id, ct);

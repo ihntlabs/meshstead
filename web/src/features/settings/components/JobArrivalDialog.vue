@@ -13,16 +13,20 @@ import { Textarea } from '@/shared/ui/textarea'
 import type { Job } from '../jobsApi'
 import type { CreateArrivalJobInput, JobArrivalInput, JobArrivalMode, JobArrivalSource, MailCalAccountView } from '../mailCalTypes'
 
-const props = defineProps<{
-  open: boolean
-  mode: 'create' | 'edit'
-  job: Job | null
-  agents: { id: string; displayName: string }[]
-  accounts: MailCalAccountView[]
-  webhooks?: AvailableWebhookView[]
-  busy: boolean
-  error: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    mode: 'create' | 'edit'
+    job: Job | null
+    agents: { id: string; displayName: string }[]
+    accounts: MailCalAccountView[]
+    webhooks?: AvailableWebhookView[]
+    mailCalEnabled?: boolean
+    busy: boolean
+    error: string | null
+  }>(),
+  { mailCalEnabled: true },
+)
 
 const emit = defineEmits<{
   'update:open': [open: boolean]
@@ -80,7 +84,7 @@ function syncFromProps() {
   agent.value = props.agents[0]?.id ?? ''
   cron.value = ''
   instruction.value = ''
-  source.value = 'Mail'
+  source.value = props.mailCalEnabled ? 'Mail' : 'Webhook'
   arrivalMode.value = 'OnArrival'
   accountId.value = props.accounts[0]?.id ?? ''
   folder.value = ''
@@ -226,9 +230,11 @@ function onSubmit() {
             <Select v-model="source" :disabled="busy">
               <SelectTrigger :id="`${idPrefix}-source`" data-arrival-source class="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="Mail">Mail</SelectItem>
-                <SelectItem value="Calendar">Calendar</SelectItem>
-                <SelectItem value="MailAndCalendar">Mail &amp; Calendar</SelectItem>
+                <template v-if="mailCalEnabled">
+                  <SelectItem value="Mail">Mail</SelectItem>
+                  <SelectItem value="Calendar">Calendar</SelectItem>
+                  <SelectItem value="MailAndCalendar">Mail &amp; Calendar</SelectItem>
+                </template>
                 <SelectItem value="Webhook">Inbound Webhook</SelectItem>
               </SelectContent>
             </Select>

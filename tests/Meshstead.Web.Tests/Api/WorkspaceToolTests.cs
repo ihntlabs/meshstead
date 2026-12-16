@@ -163,6 +163,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_command_of_a_person_with_a_connected_git_provider_carries_its_transport_descriptor()
     {
         var fam = await FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "github");
         f.GitHubApi.Answer("/user", 200, """{"login": "jeffcj"}""");
         await f.Host.Scenario(s =>
         {
@@ -265,6 +266,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         if (connected)
         {
+            await f.EnablePluginsAsync(fam.Jeff, "github");
             f.GitHubApi.Answer("/user", 200, """{"login": "jeffcj"}""");
             await f.Host.Scenario(s =>
             {

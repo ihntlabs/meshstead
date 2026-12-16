@@ -4,9 +4,11 @@ export type PluginListing = {
   id: string
   name: string
   description: string
+  category: string
   enabled: boolean
   toolNames: string[]
   connectionKindIds: string[]
+  oauthAppIds: string[]
 }
 
 export type McpToolView = {

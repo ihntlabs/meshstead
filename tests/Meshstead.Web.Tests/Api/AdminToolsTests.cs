@@ -36,6 +36,7 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
         public IReadOnlyList<PluginInfo> All => [];
         public string? PluginOfTool(string toolName) => null;
         public string? PluginOfConnectionKind(string kindId) => null;
+        public string? PluginOfOAuthApp(string oauthAppId) => null;
         public bool TryGet(string pluginId, out PluginInfo? info) { info = null; return false; }
     }
 

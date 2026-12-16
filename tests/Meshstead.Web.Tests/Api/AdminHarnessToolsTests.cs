@@ -32,6 +32,7 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_inspect_harness_returns_secret_free_state_for_admin_and_refuses_non_admin()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "github");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
         registry.TryGet(AdminInspectHarnessTool.Name, out var inspectTool).ShouldBeTrue();
@@ -159,6 +160,7 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_manage_room_requires_single_call_approval_and_updates_room_and_audits()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "github");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
         registry.TryGet(AdminManageRoomTool.Name, out var roomTool).ShouldBeTrue();
@@ -243,6 +245,7 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_manage_group_creates_updates_and_deletes_with_approval()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "github");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
         registry.TryGet(AdminManageGroupTool.Name, out var groupTool).ShouldBeTrue();
@@ -299,6 +302,7 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_manage_settings_updates_embeddings_invalidates_cache_and_updates_external_memory()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "github");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
         registry.TryGet(AdminManageSettingsTool.Name, out var settingsTool).ShouldBeTrue();

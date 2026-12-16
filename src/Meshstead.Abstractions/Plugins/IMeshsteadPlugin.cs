@@ -12,14 +12,29 @@ namespace Meshstead.Plugins;
 /// </summary>
 public interface IMeshsteadPlugin
 {
-    /// <summary>The plugin's id, such as <c>mail</c>.</summary>
+    /// <summary>The plugin's id, such as <c>mail_calendar</c>.</summary>
     string Id { get; }
+
+    /// <summary>Human-readable display name for admin module listings.</summary>
+    string Name { get; }
+
+    /// <summary>Short summary of what enabling this module provides.</summary>
+    string Description { get; }
+
+    /// <summary>Grouping label shown in admin module catalogs.</summary>
+    string Category => "Integration";
+
+    /// <summary>Whether new organizations enable this module by default (opt-in modules return <c>false</c>).</summary>
+    bool DefaultEnabled => false;
 
     /// <summary>The plugin's tools; an admin gives them to an agent, one by one.</summary>
     IReadOnlyList<Type> Tools { get; }
 
     /// <summary>The services the plugin can connect.</summary>
     IReadOnlyList<Type> ConnectionKinds { get; }
+
+    /// <summary>Standalone <see cref="Meshstead.Connections.OAuthAppDescriptor"/> IDs owned by this plugin.</summary>
+    IReadOnlyList<string> OAuthAppIds => [];
 }
 
 /// <summary>Metadata and registered tools/connection kinds of one bundled <see cref="IMeshsteadPlugin"/>.</summary>
@@ -27,14 +42,18 @@ public sealed record PluginInfo(
     string Id,
     string Name,
     string Description,
+    string Category,
+    bool DefaultEnabled,
     IReadOnlyList<string> ToolNames,
-    IReadOnlyList<string> ConnectionKindIds);
+    IReadOnlyList<string> ConnectionKindIds,
+    IReadOnlyList<string> OAuthAppIds);
 
-/// <summary>Catalog of bundled plugins and reverse lookups from tool/connection kind ids to their owning plugin id.</summary>
+/// <summary>Catalog of bundled plugins and reverse lookups from tool/connection/OAuth ids to their owning plugin id.</summary>
 public interface IPluginCatalog
 {
     IReadOnlyList<PluginInfo> All { get; }
     string? PluginOfTool(string toolName);
     string? PluginOfConnectionKind(string kindId);
+    string? PluginOfOAuthApp(string oauthAppId);
     bool TryGet(string pluginId, out PluginInfo? info);
 }

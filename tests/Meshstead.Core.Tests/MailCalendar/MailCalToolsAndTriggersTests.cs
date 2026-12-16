@@ -41,32 +41,40 @@ public class MailCalToolsAndTriggersTests
     }
 
     [Fact]
-    public void tools_services_registers_all_mail_and_calendar_tools_and_known_secrets()
+    public void mail_calendar_plugin_registers_all_9_tools_and_known_secrets_while_core_stays_lean()
     {
         var config = new ConfigurationBuilder().Build();
         var services = new ServiceCollection().AddMeshsteadTools(config);
+
+        Type[] expectedPluginToolTypes =
+        [
+            typeof(RequestMailCalConfigTool),
+            typeof(MailListAccountsTool),
+            typeof(MailSearchTool),
+            typeof(MailReadTool),
+            typeof(MailDraftTool),
+            typeof(MailSendTool),
+            typeof(CalendarListEventsTool),
+            typeof(CalendarCreateEventTool),
+            typeof(CalendarUpdateEventTool),
+        ];
+
+        // Core tools alone do not register Mail & Calendar tools until MailCalendarPlugin is added.
+        var coreToolTypes = services
+            .Where(d => d.ServiceType == typeof(ITool) && d.ImplementationType is not null)
+            .Select(d => d.ImplementationType!)
+            .ToHashSet();
+        foreach (var t in expectedPluginToolTypes)
+            coreToolTypes.ShouldNotContain(t);
+
+        services.AddMeshsteadPlugin(new MailCalendarPlugin());
 
         var registeredToolTypes = services
             .Where(d => d.ServiceType == typeof(ITool) && d.ImplementationType is not null)
             .Select(d => d.ImplementationType!)
             .ToHashSet();
 
-        Type[] expectedMailTypes =
-        [
-            typeof(MailListAccountsTool),
-            typeof(MailSearchTool),
-            typeof(MailReadTool),
-            typeof(MailDraftTool),
-            typeof(MailSendTool),
-        ];
-        Type[] expectedCalTypes =
-        [
-            typeof(CalendarListEventsTool),
-            typeof(CalendarCreateEventTool),
-            typeof(CalendarUpdateEventTool),
-        ];
-
-        foreach (var t in expectedMailTypes.Concat(expectedCalTypes))
+        foreach (var t in expectedPluginToolTypes)
             registeredToolTypes.ShouldContain(t);
 
         ITool[] instances =
@@ -85,6 +93,17 @@ public class MailCalToolsAndTriggersTests
             .ShouldBe(["mail_draft", "mail_list_accounts", "mail_read", "mail_search", "mail_send"]);
         catalog.All.Where(t => t.Group == ToolGroups.Calendar).Select(t => t.Name)
             .ShouldBe(["calendar_create_event", "calendar_list_events", "calendar_update_event"]);
+
+        var plugin = new MailCalendarPlugin();
+        var reg = services
+            .Where(d => d.ServiceType == typeof(RegisteredPlugin) && d.ImplementationInstance is RegisteredPlugin rp && rp.Id == plugin.Id)
+            .Select(d => (RegisteredPlugin)d.ImplementationInstance!)
+            .ShouldHaveSingleItem();
+        var pluginCatalog = new PluginCatalog([reg], [new RequestMailCalConfigTool(), .. instances], []);
+        pluginCatalog.PluginOfTool("mail_list_accounts").ShouldBe(MailCalendarPlugin.PluginId);
+        pluginCatalog.PluginOfTool("calendar_list_events").ShouldBe(MailCalendarPlugin.PluginId);
+        pluginCatalog.PluginOfTool(MailCalConfigTools.RequestConfig).ShouldBe(MailCalendarPlugin.PluginId);
+        pluginCatalog.PluginOfOAuthApp("google").ShouldBe(MailCalendarPlugin.PluginId);
 
         // Known secrets includes MailCalKnownSecrets.
         services.Any(d => d.ServiceType == typeof(IKnownSecrets) && d.ImplementationType == typeof(MailCalKnownSecrets)).ShouldBeTrue();

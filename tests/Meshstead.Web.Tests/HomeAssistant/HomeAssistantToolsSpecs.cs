@@ -23,6 +23,7 @@ public class HomeAssistantToolsSpecs(MeshsteadFixture f) : IAsyncLifetime
     private async Task<Family> ConnectedFamilyAsync()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [HaListEntitiesTool.Name, HaGetStateTool.Name, HaCallServiceTool.Name]);
+        await f.EnablePluginsAsync(fam.Jeff, "home_assistant");
         await using (var q = f.Query())
         {
             var orgId = (await q.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId;

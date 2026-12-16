@@ -91,11 +91,16 @@ public sealed record PutMailCalPlan(
 
 public static class ListMailCalAccountsEndpoint
 {
-    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
-        CancellationToken ct) =>
-        store.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+        CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
+        return await store.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+    }
 
     [WolverineGet("/api/me/mail-calendar")]
     public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
@@ -104,11 +109,16 @@ public static class ListMailCalAccountsEndpoint
 
 public static class ListSharedMailCalAccountsEndpoint
 {
-    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
-        CancellationToken ct) =>
-        store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+        CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
+        return await store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+    }
 
     [WolverineGet("/api/mail-calendar/shared")]
     public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
@@ -120,9 +130,13 @@ public static class SetMailCalSharedRoomsEndpoint
     public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
         return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
     }
@@ -145,9 +159,13 @@ public static class SetMailCalAccessModeEndpoint
         Guid id,
         SetMailAccessModeInput? input,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
         if (account is null) return (Refusals.NotFound(), null);
         if (!account.SupportsMail)
@@ -176,6 +194,7 @@ public static class PutMailCalAccountEndpoint
         string label,
         MailCalAccountInput? input,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         SecretKey key,
         InternalDestinations destinations,
@@ -191,6 +210,7 @@ public static class PutMailCalAccountEndpoint
             agentId: null,
             input?.AllowInSharedRoomsWithApproval ?? false,
             caller,
+            session,
             store,
             key,
             destinations,
@@ -221,6 +241,7 @@ internal static class MailCalPutHelper
         string? agentId,
         bool allowInSharedRoomsWithApproval,
         Person caller,
+        IQuerySession querySession,
         MailCalAccountStore store,
         SecretKey key,
         InternalDestinations destinations,
@@ -230,6 +251,10 @@ internal static class MailCalPutHelper
         TimeProvider clock,
         CancellationToken ct)
     {
+        var orgDoc = await querySession.LoadAsync<Organization>(caller.OrgId, ct);
+        if (orgDoc is not null && !orgDoc.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
+
         if (!key.Present)
             return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
 
@@ -418,9 +443,13 @@ public static class CheckMailCalAccountEndpoint
     public static async Task<(ProblemDetails, MailCalAccount?, MailCalSecretPayload?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null, null);
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
         if (account is null) return (Refusals.NotFound(), null, null);
         var secret = await store.OpenSecretAsync(account, ct);
@@ -448,9 +477,13 @@ public static class NotifyMailCalAccountEndpoint
     public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         MailCalAccountStore store,
         CancellationToken ct)
     {
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
         return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
     }

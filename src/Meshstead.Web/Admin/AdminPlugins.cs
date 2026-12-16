@@ -13,9 +13,11 @@ public sealed record PluginListing(
     string Id,
     string Name,
     string Description,
+    string Category,
     bool Enabled,
     IReadOnlyList<string> ToolNames,
-    IReadOnlyList<string> ConnectionKindIds);
+    IReadOnlyList<string> ConnectionKindIds,
+    IReadOnlyList<string> OAuthAppIds);
 
 public sealed record PluginEnabledInput(bool? Enabled);
 
@@ -32,9 +34,11 @@ public static class AdminListPluginsEndpoint
                 p.Id,
                 p.Name,
                 p.Description,
-                org?.IsPluginEnabled(p.Id) ?? true,
+                p.Category,
+                org?.IsPluginEnabled(p.Id) ?? p.DefaultEnabled,
                 p.ToolNames,
-                p.ConnectionKindIds))
+                p.ConnectionKindIds,
+                p.OAuthAppIds))
             .ToList();
 }
 
@@ -67,18 +71,17 @@ public static class AdminPutPluginEndpoint
         [NotBody] Plan plan)
     {
         var enabled = input.Enabled!.Value;
-        plan.Org.DisabledPlugins ??= [];
-        plan.Org.DisabledPlugins.RemoveAll(x => string.Equals(x, plan.Info.Id, StringComparison.OrdinalIgnoreCase));
-        if (!enabled)
-            plan.Org.DisabledPlugins.Add(plan.Info.Id);
+        plan.Org.SetPluginEnabled(plan.Info.Id, enabled);
 
         var view = new PluginListing(
             plan.Info.Id,
             plan.Info.Name,
             plan.Info.Description,
+            plan.Info.Category,
             enabled,
             plan.Info.ToolNames,
-            plan.Info.ConnectionKindIds);
+            plan.Info.ConnectionKindIds,
+            plan.Info.OAuthAppIds);
         return (view, Storage.Store(plan.Org));
     }
 }

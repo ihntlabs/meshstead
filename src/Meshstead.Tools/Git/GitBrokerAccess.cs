@@ -1,6 +1,8 @@
 using Marten;
 using Meshstead.Connections;
 using Meshstead.Jobs;
+using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools.Git;
@@ -20,12 +22,31 @@ namespace Meshstead.Tools.Git;
 /// disposed before the answer leaves.
 /// </para>
 /// </summary>
-public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore connections, ILogger<GitBrokerAccess> log, IDocumentStore? store = null) : IGitBrokerAccess
+public sealed class GitBrokerAccess(
+    GitProviderCatalog catalog,
+    ConnectionStore connections,
+    ILogger<GitBrokerAccess> log,
+    IDocumentStore? store = null,
+    IPluginCatalog? plugins = null) : IGitBrokerAccess
 {
     public async Task<IReadOnlyList<GitTransportOption>> ResolveAsync(TurnContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         if (!MayLease(ctx)) return [];
+
+        Organization? org = null;
+        if (store is not null && plugins is not null)
+        {
+            try
+            {
+                await using var q = store.QuerySession();
+                org = await q.LoadAsync<Organization>(ctx.Org.Value, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log.LogWarning("Git broker: could not check org plugin state ({Error}).", e.GetType().Name);
+            }
+        }
 
         var guardrail = await ResolveGuardrailAsync(ctx, ct);
         var options = new List<GitTransportOption>(catalog.All.Count);
@@ -33,6 +54,8 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
         {
             foreach (var provider in catalog.All)
             {
+                if (org is not null && plugins is not null && !org.IsPluginEnabled(plugins.PluginOfConnectionKind(provider.Id)))
+                    continue;
                 var connection = await connections.FindAsync(ctx.Org, ctx.Speaker, provider.Id, ct);
                 // No descriptor at all: the speaker has not connected this provider, so anonymous Git stays available.
                 if (connection is null) continue;
