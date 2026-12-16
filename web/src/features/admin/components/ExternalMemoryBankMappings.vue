@@ -227,6 +227,9 @@ async function copyBankId(bankId: string) {
             id="ext-mapping-bank-id"
             v-model="newBankId"
             type="text"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             placeholder="legacy-bank-id"
             @input="emit('change')"
           />

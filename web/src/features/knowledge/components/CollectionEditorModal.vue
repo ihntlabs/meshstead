@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { listGroups } from '@/features/admin/groupsApi'
 import { useSession } from '@/features/auth/store'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 import { Textarea } from '@/shared/ui/textarea'
 import type { CreateKnowledgeCollectionInput, KnowledgeCollectionView, KnowledgeScopeKind, UpdateKnowledgeCollectionInput } from '../types'
 
@@ -23,6 +25,7 @@ const emit = defineEmits<{
   save: [payload: { id?: string; data: CreateKnowledgeCollectionInput | UpdateKnowledgeCollectionInput }]
 }>()
 
+const uid = useId()
 const session = useSession()
 const isAdmin = computed(() => session.me?.role === 'Admin')
 const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
@@ -98,23 +101,30 @@ function submit() {
 
         <Field>
           <FieldLabel>Who can see it</FieldLabel>
-          <div class="grid gap-2 sm:grid-cols-3">
+          <RadioGroup v-model="scopeKind" aria-label="Who can see it" class="grid gap-2 sm:grid-cols-3">
             <label
               v-if="isAdmin"
+              :for="`${uid}-scope-org`"
               class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60"
             >
-              <input v-model="scopeKind" type="radio" value="Org" />
+              <RadioGroupItem :id="`${uid}-scope-org`" value="Org" />
               <span>Everyone in org</span>
             </label>
-            <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60">
-              <input v-model="scopeKind" type="radio" value="Group" />
+            <label
+              :for="`${uid}-scope-group`"
+              class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60"
+            >
+              <RadioGroupItem :id="`${uid}-scope-group`" value="Group" />
               <span>Specific groups</span>
             </label>
-            <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60">
-              <input v-model="scopeKind" type="radio" value="Personal" />
+            <label
+              :for="`${uid}-scope-personal`"
+              class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60"
+            >
+              <RadioGroupItem :id="`${uid}-scope-personal`" value="Personal" />
               <span>Just me</span>
             </label>
-          </div>
+          </RadioGroup>
         </Field>
 
         <details :open="!!collection" class="rounded-lg border px-3 py-2 text-sm">
@@ -124,7 +134,15 @@ function submit() {
           <div class="mt-3 grid gap-2">
             <Field>
               <FieldLabel for="kc-slug">Slug</FieldLabel>
-              <Input id="kc-slug" v-model="slug" maxlength="64" placeholder="engineering-runbooks (auto-generated if blank)" />
+              <Input
+                id="kc-slug"
+                v-model="slug"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="64"
+                placeholder="engineering-runbooks (auto-generated if blank)"
+              />
               <FieldDescription>Lowercase letters, numbers, and hyphens (2–64 chars).</FieldDescription>
             </Field>
           </div>
@@ -137,9 +155,14 @@ function submit() {
             <label
               v-for="g in groups"
               :key="g.id"
+              :for="`${uid}-group-${g.id}`"
               class="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted/60"
             >
-              <input type="checkbox" class="check" :checked="groupIds.includes(g.id)" @change="toggleGroup(g.id)" />
+              <Checkbox
+                :id="`${uid}-group-${g.id}`"
+                :model-value="groupIds.includes(g.id)"
+                @update:model-value="() => toggleGroup(g.id)"
+              />
               <span class="truncate">{{ g.name }}</span>
             </label>
           </div>

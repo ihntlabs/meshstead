@@ -22,7 +22,7 @@ import KnowledgePage from '@/features/knowledge/pages/KnowledgePage.vue'
 import ListsPage from '@/features/lists/pages/ListsPage.vue'
 import SetupPage from '@/features/setup/pages/SetupPage.vue'
 import AuthLayout from '@/shared/ui/AuthLayout.vue'
-import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+import { chooseOption, flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('@simplewebauthn/browser', () => ({
   startRegistration: vi.fn(async () => ({ id: 'cred' })),
@@ -172,10 +172,9 @@ describe('Wave 1 Chat / Boards / Knowledge / Lists / Setup / Auth UX fixes', () 
     })
     await flushPromises()
 
-    const select = document.body.querySelector<HTMLSelectElement>('#detail-priority')!
+    const select = document.body.querySelector<HTMLButtonElement>('#detail-priority')!
     expect(select).not.toBeNull()
-    select.value = 'Urgent'
-    select.dispatchEvent(new Event('change'))
+    await chooseOption(select, 'Urgent')
     await flushPromises()
 
     expect(wrapper.emitted('update')).toEqual([['card-1', { priority: 'Urgent' }]])

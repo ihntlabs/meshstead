@@ -11,6 +11,7 @@ import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getSystemEmail, saveSystemEmail, testSystemEmail, type SystemEmailView } from '../api'
@@ -152,7 +153,14 @@ const loadError = computed(() =>
             <div class="grid gap-4 sm:grid-cols-[1fr_8rem_12rem]">
               <Field>
                 <FieldLabel for="system-email-host">SMTP host</FieldLabel>
-                <Input id="system-email-host" v-model="host" placeholder="smtp.example.com" />
+                <Input
+                  id="system-email-host"
+                  v-model="host"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="smtp.example.com"
+                />
               </Field>
               <Field>
                 <FieldLabel for="system-email-port">Port</FieldLabel>
@@ -181,14 +189,21 @@ const loadError = computed(() =>
             <div class="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel for="system-email-username">Username</FieldLabel>
-                <Input id="system-email-username" v-model="username" autocomplete="off" placeholder="Optional" />
+                <Input
+                  id="system-email-username"
+                  v-model="username"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="Optional"
+                />
               </Field>
               <Field>
                 <FieldLabel for="system-email-password">Password</FieldLabel>
-                <Input
+                <SecretInput
                   id="system-email-password"
                   v-model="password"
-                  type="password"
                   autocomplete="new-password"
                   :placeholder="passwordSet ? '••••' : ''"
                 />
@@ -199,7 +214,15 @@ const loadError = computed(() =>
             <div class="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel for="system-email-from-address">From address</FieldLabel>
-                <Input id="system-email-from-address" v-model="fromAddress" type="email" placeholder="noreply@example.com" />
+                <Input
+                  id="system-email-from-address"
+                  v-model="fromAddress"
+                  type="email"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="noreply@example.com"
+                />
               </Field>
               <Field>
                 <FieldLabel for="system-email-from-name">From name</FieldLabel>
@@ -229,6 +252,9 @@ const loadError = computed(() =>
                 id="system-email-test-to"
                 v-model="testToEmail"
                 type="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="Defaults to your account email"
               />
             </Field>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Hash, MessageCircle, MessageSquare, Search, Send } from '@lucide/vue'
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, useTemplateRef } from 'vue'
 import { Input } from '@/shared/ui/input'
 
 export type ChannelRailItem = {
@@ -20,10 +20,11 @@ const props = withDefaults(defineProps<{
 
 const modelValue = defineModel<string>({ required: true })
 const tabIdPrefix = useId()
+const tabButtons = useTemplateRef<HTMLButtonElement[]>('tabButtons')
 const query = ref('')
 
 const sortedItems = computed(() =>
-  [...props.items].sort((a, b) => {
+  props.items.toSorted((a, b) => {
     const pDiff = (b.priority ?? 0) - (a.priority ?? 0)
     if (pDiff !== 0) return pDiff
     return a.label.localeCompare(b.label)
@@ -41,6 +42,40 @@ const filteredItems = computed(() => {
     || item.statusLabel.toLowerCase().includes(q),
   )
 })
+
+const hasActiveItem = computed(() => filteredItems.value.some((item) => item.id === modelValue.value))
+
+function onTabKeydown(event: KeyboardEvent, index: number) {
+  const count = filteredItems.value.length
+  if (count === 0) return
+
+  let nextIndex: number
+  switch (event.key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      nextIndex = (index + 1) % count
+      break
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      nextIndex = (index - 1 + count) % count
+      break
+    case 'Home':
+      nextIndex = 0
+      break
+    case 'End':
+      nextIndex = count - 1
+      break
+    default:
+      return
+  }
+
+  const nextItem = filteredItems.value[nextIndex]
+  if (!nextItem) return
+
+  event.preventDefault()
+  modelValue.value = nextItem.id
+  tabButtons.value?.find((el) => el.dataset.channelTab === nextItem.id)?.focus()
+}
 
 function dotClass(tone: ChannelRailItem['tone']) {
   if (tone === 'active') return 'bg-status-success'
@@ -70,18 +105,21 @@ function dotClass(tone: ChannelRailItem['tone']) {
         class="flex gap-1.5 overflow-x-auto pb-1 md:max-h-[calc(100vh-14rem)] md:flex-col md:overflow-x-visible md:overflow-y-auto md:pb-0"
       >
         <button
-          v-for="item in filteredItems"
+          v-for="(item, index) in filteredItems"
           :id="`${tabIdPrefix}-${item.id}`"
           :key="item.id"
+          ref="tabButtons"
           role="tab"
           type="button"
           :aria-selected="item.id === modelValue ? 'true' : 'false'"
+          :tabindex="item.id === modelValue || (!hasActiveItem && index === 0) ? 0 : -1"
           :data-channel-tab="item.id"
-          class="flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors md:w-full"
+          class="flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:w-full"
           :class="item.id === modelValue
             ? 'bg-secondary font-medium text-foreground shadow-xs'
             : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'"
           @click="modelValue = item.id"
+          @keydown="onTabKeydown($event, index)"
         >
           <Send v-if="item.id === 'telegram'" class="size-4 shrink-0" />
           <MessageCircle v-else-if="item.id === 'discord'" class="size-4 shrink-0" />

@@ -8,6 +8,8 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
@@ -128,15 +130,21 @@ const removing = ref<NetworkEntry | null>(null)
 const remove = useMutation({
   mutationFn: removeNetworkEntry,
   onSettled: async () => {
+    removing.value = null
     await queryClient.invalidateQueries({ queryKey: keys.network.root() })
     await nextTick()
     region.value?.focus()
   },
 })
+const removeDialogOpen = computed({
+  get: () => removing.value !== null,
+  set: (value: boolean) => {
+    if (!value && !remove.isPending.value) removing.value = null
+  },
+})
 function confirmRemove() {
   const entry = removing.value
-  if (!entry) return
-  removing.value = null
+  if (!entry || remove.isPending.value) return
   remove.mutate(entry.id)
 }
 
@@ -181,6 +189,9 @@ const error = computed(() => {
                 v-model="endpointsText"
                 data-network-endpoints
                 rows="2"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="10.0.0.12:22&#10;db.example.com:5432"
                 class="font-mono text-sm"
                 :disabled="add.isPending.value"
@@ -209,6 +220,9 @@ const error = computed(() => {
                   id="network-alias"
                   v-model="aliasText"
                   data-network-alias
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   placeholder="pve1 (single host)"
                   class="font-mono text-sm"
                   :disabled="add.isPending.value"
@@ -220,6 +234,9 @@ const error = computed(() => {
                   id="network-ssh-user"
                   v-model="sshUserText"
                   data-network-ssh-user
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   placeholder="root"
                   class="font-mono text-sm"
                   :disabled="add.isPending.value"
@@ -255,11 +272,9 @@ const error = computed(() => {
 
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
             <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-              <input
+              <Checkbox
                 v-model="allowSelfHost"
-                type="checkbox"
                 data-network-allow-self-host
-                class="size-4 rounded border-input accent-primary"
                 :disabled="add.isPending.value"
               />
               <span>Allow connections to this server</span>
@@ -316,7 +331,7 @@ const error = computed(() => {
                 <Button variant="ghost" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Edit ${address(row)}`" :disabled="remove.isPending.value || saveEdit.isPending.value" data-edit @click="openEdit(row)">
                   <Pencil class="size-3.5" />
                 </Button>
-                <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" :disabled="remove.isPending.value" data-remove @click="removing = row">Remove</Button>
+                <Button variant="outline" size="sm" class="min-h-9 text-destructive hover:bg-destructive/10 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" :disabled="remove.isPending.value" data-remove @click="removing = row">Remove</Button>
               </div>
             </td>
           </tr>
@@ -338,11 +353,29 @@ const error = computed(() => {
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
               <Label for="edit-network-alias">SSH alias</Label>
-              <Input id="edit-network-alias" v-model="editAlias" placeholder="pve1" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+              <Input
+                id="edit-network-alias"
+                v-model="editAlias"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="pve1"
+                class="font-mono text-sm"
+                :disabled="saveEdit.isPending.value"
+              />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="edit-network-ssh-user">SSH user</Label>
-              <Input id="edit-network-ssh-user" v-model="editSshUser" placeholder="root" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+              <Input
+                id="edit-network-ssh-user"
+                v-model="editSshUser"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="root"
+                class="font-mono text-sm"
+                :disabled="saveEdit.isPending.value"
+              />
             </div>
           </div>
           <div class="flex flex-col gap-1.5">
@@ -364,7 +397,7 @@ const error = computed(() => {
             <Input id="edit-network-notes" v-model="editNotes" placeholder="Proxmox hypervisor" class="text-sm" :disabled="saveEdit.isPending.value" />
           </div>
           <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-            <input v-model="editReResolve" type="checkbox" class="size-4 rounded border-input accent-primary" :disabled="saveEdit.isPending.value" />
+            <Checkbox v-model="editReResolve" :disabled="saveEdit.isPending.value" />
             <span>Re-resolve DNS and update pinned IP addresses</span>
           </label>
           <DialogFooter>
@@ -375,17 +408,16 @@ const error = computed(() => {
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="removing !== null" @update:open="(open) => { if (!open) removing = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle class="break-words">Remove {{ removing ? address(removing) : '' }}?</DialogTitle>
-          <DialogDescription>Connections to this address will be blocked until allowed again by an admin.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="removing = null">Cancel</Button>
-          <Button type="button" data-confirm-remove variant="destructive" @click="confirmRemove">Remove</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="removeDialogOpen"
+      :title="`Remove ${removing ? address(removing) : ''}?`"
+      description="Connections to this address will be blocked until allowed again by an admin."
+      confirm-label="Remove"
+      confirming-label="Removing…"
+      variant="destructive"
+      :busy="remove.isPending.value"
+      confirm-test-id="confirm-remove-network"
+      @confirm="confirmRemove"
+    />
   </AdminPage>
 </template>

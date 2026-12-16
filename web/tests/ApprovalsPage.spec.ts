@@ -44,7 +44,7 @@ describe('ApprovalsPage', () => {
   it('says_so_when_nothing_is_always_allowed', async () => {
     const { wrapper } = await mountPage([], [])
 
-    expect(wrapper.get('[data-empty]').text()).toBe('No standing approvals.')
+    expect(wrapper.get('[data-empty]').text()).toContain('No standing approvals')
     expect(wrapper.findAll('[data-rule]')).toHaveLength(0)
   })
 

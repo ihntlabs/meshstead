@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { CARD_COLUMNS, CARD_PRIORITIES, type AssigneeOption, type CardColumn, type CardPriority, type CreateCardInput } from '../types'
 
@@ -28,7 +29,14 @@ const column = shallowRef<CardColumn>('Backlog')
 const priority = shallowRef<CardPriority>('Medium')
 const labelsText = shallowRef('')
 const criteriaText = shallowRef('')
+const UNASSIGNED = '__unassigned__'
 const selectedAssignee = shallowRef('')
+const assigneeSelectValue = computed({
+  get: () => selectedAssignee.value || UNASSIGNED,
+  set: (v: string) => {
+    selectedAssignee.value = v === UNASSIGNED ? '' : v
+  },
+})
 
 watch(
   () => props.open,
@@ -96,24 +104,39 @@ function onSubmit() {
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1.5">
             <Label for="card-column">Column</Label>
-            <select id="card-column" v-model="column" class="h-10 rounded-xl border bg-background px-3 text-sm">
-              <option v-for="col in CARD_COLUMNS" :key="col.id" :value="col.id">{{ col.label }}</option>
-            </select>
+            <Select v-model="column">
+              <SelectTrigger id="card-column" class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="col in CARD_COLUMNS" :key="col.id" :value="col.id">{{ col.label }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="card-priority">Priority</Label>
-            <select id="card-priority" v-model="priority" class="h-10 rounded-xl border bg-background px-3 text-sm">
-              <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
-            </select>
+            <Select v-model="priority">
+              <SelectTrigger id="card-priority" class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="card-assignee">Assignee</Label>
-            <select id="card-assignee" v-model="selectedAssignee" class="h-10 rounded-xl border bg-background px-3 text-sm">
-              <option value="">Unassigned</option>
-              <option v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="`${a.kind}:${a.id}`">
-                {{ a.displayName }} ({{ a.kind }})
-              </option>
-            </select>
+            <Select v-model="assigneeSelectValue">
+              <SelectTrigger id="card-assignee" class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="UNASSIGNED">Unassigned</SelectItem>
+                <SelectItem v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="`${a.kind}:${a.id}`">
+                  {{ a.displayName }} ({{ a.kind }})
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
         <div class="flex flex-col gap-1.5">

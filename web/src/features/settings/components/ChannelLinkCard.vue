@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { ExternalLink, Hash, MessageCircle, Send } from '@lucide/vue'
+import { Check, Copy, ExternalLink, Hash, MessageCircle, Send } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
 import { computed, useId } from 'vue'
+import { toast } from 'vue-sonner'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type { LinkCodeView, MyChannelView } from '../channelsApi'
 
 const props = defineProps<{
@@ -23,6 +27,17 @@ const emit = defineEmits<{
 }>()
 
 const selectId = useId()
+const { copy: copyLinkCodeText, copied: linkCodeCopied } = useClipboard({ copiedDuring: 2000, legacy: true })
+
+async function copyLinkCode() {
+  if (!props.linkCode) return
+  try {
+    await copyLinkCodeText(props.linkCode.code)
+    toast.success('Copied link code to clipboard.')
+  } catch {
+    toast.error('Could not copy link code to clipboard.')
+  }
+}
 
 const meta = computed(() => {
   if (props.channelId === 'telegram') {
@@ -105,9 +120,9 @@ function formatDate(iso: string | null) {
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-function onDefaultAgentChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value
-  if (value) emit('changeDefaultAgent', props.channelId, value)
+function onDefaultAgentChange(value: unknown) {
+  const agentId = typeof value === 'string' ? value : ''
+  if (agentId) emit('changeDefaultAgent', props.channelId, agentId)
 }
 </script>
 
@@ -155,18 +170,23 @@ function onDefaultAgentChange(event: Event) {
           </div>
 
           <div v-if="agents.length > 0" class="flex flex-wrap items-center gap-2">
-            <label :for="selectId" class="text-sm font-medium">Default agent</label>
-            <select
-              :id="selectId"
-              v-bind="meta.defaultAgentAttr"
-              class="rounded-md border bg-background px-3 py-1.5 text-sm"
-              :value="channel.activeAgentId ?? ''"
+            <Label :for="selectId" class="text-sm font-medium">Default agent</Label>
+            <Select
+              :model-value="channel.activeAgentId || undefined"
               :disabled="busy"
-              @change="onDefaultAgentChange"
+              @update:model-value="onDefaultAgentChange"
             >
-              <option value="" disabled>Select an agent…</option>
-              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }}</option>
-            </select>
+              <SelectTrigger
+                :id="selectId"
+                v-bind="meta.defaultAgentAttr"
+                class="w-48"
+              >
+                <SelectValue placeholder="Select an agent…" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div v-if="channel.agentBots?.length" v-bind="meta.agentBotsAttr" class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3">
@@ -199,7 +219,7 @@ function onDefaultAgentChange(event: Event) {
           <div class="flex flex-wrap gap-2">
             <Button
               v-bind="meta.deliveryToggleAttr"
-              :variant="channelId === 'slack' && channel.deliveryEnabled ? 'default' : 'outline'"
+              variant="outline"
               :disabled="busy"
               @click="emit('toggleDelivery', channelId, !channel.deliveryEnabled)"
             >
@@ -236,7 +256,21 @@ function onDefaultAgentChange(event: Event) {
 
           <div v-if="linkCode" v-bind="meta.linkCodeAttr" class="flex flex-col gap-2 rounded-xl border bg-muted/40 p-3.5 text-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="font-mono text-base font-semibold tracking-wider">{{ linkCode.code }}</span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-base font-semibold tracking-wider">{{ linkCode.code }}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-copy-link-code
+                  class="min-h-8 pointer-coarse:min-h-11"
+                  @click="copyLinkCode"
+                >
+                  <Check v-if="linkCodeCopied" class="size-3.5" aria-hidden="true" />
+                  <Copy v-else class="size-3.5" aria-hidden="true" />
+                  <span>{{ linkCodeCopied ? 'Copied' : 'Copy code' }}</span>
+                </Button>
+              </div>
               <span class="text-xs text-muted-foreground">Expires {{ formatDate(linkCode.expiresAt) }}</span>
             </div>
             <p class="text-xs text-muted-foreground">

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import type { AvailableWebhookView } from '@/features/admin/webhooksApi'
 import type { Job } from '../jobsApi'
@@ -33,6 +35,10 @@ const emit = defineEmits<{
   update: [payload: { jobId: string; arrival: JobArrivalInput }]
 }>()
 
+const NO_WEBHOOK = '__none__'
+const ANY_ACCOUNT = '__any__'
+const unreadOnlyId = useId()
+
 const name = shallowRef('')
 const agent = shallowRef('')
 const cron = shallowRef('')
@@ -40,6 +46,12 @@ const instruction = shallowRef('')
 const source = shallowRef<JobArrivalSource>('Mail')
 const arrivalMode = shallowRef<JobArrivalMode>('OnArrival')
 const accountId = shallowRef('')
+const selectedAccountId = computed({
+  get: () => accountId.value || ANY_ACCOUNT,
+  set: (v: string) => {
+    accountId.value = v === ANY_ACCOUNT ? '' : v
+  },
+})
 const folder = shallowRef('')
 const fromFilter = shallowRef('')
 const subjectFilter = shallowRef('')
@@ -47,6 +59,12 @@ const unreadOnly = shallowRef(true)
 const lookaheadHours = shallowRef<number | string>(24)
 const pollIntervalMinutes = shallowRef<number | string>(5)
 const webhookId = shallowRef('')
+const selectedWebhookId = computed({
+  get: () => webhookId.value || NO_WEBHOOK,
+  set: (v: string) => {
+    webhookId.value = v === NO_WEBHOOK ? '' : v
+  },
+})
 const eventFilter = shallowRef('')
 const validationError = shallowRef<string | null>(null)
 
@@ -188,7 +206,7 @@ function onSubmit() {
 
 <template>
   <Dialog :open="open" @update:open="(val) => emit('update:open', val)">
-    <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-lg" :show-close-button="false">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" :show-close-button="false">
       <DialogHeader>
         <DialogTitle class="break-words">
           {{ mode === 'edit' ? `Arrival trigger for '${job?.name}'` : 'New arrival-triggered job' }}
@@ -245,16 +263,14 @@ function onSubmit() {
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="arrival-job-agent">Agent</Label>
-              <select
-                id="arrival-job-agent"
-                v-model="agent"
-                data-arrival-job-agent
-                :disabled="busy"
-                class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-              >
-                <option v-if="agents.length === 0" value="">No agents available</option>
-                <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-              </select>
+              <Select v-model="agent" :disabled="busy || agents.length === 0">
+                <SelectTrigger id="arrival-job-agent" data-arrival-job-agent class="w-full">
+                  <SelectValue placeholder="No agents available" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
@@ -264,6 +280,9 @@ function onSubmit() {
               id="arrival-job-cron"
               v-model="cron"
               data-arrival-job-cron
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="Leave blank for arrival-only, or e.g. 0 8 * * *"
               class="font-mono text-sm"
               :disabled="busy"
@@ -286,49 +305,46 @@ function onSubmit() {
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
             <Label for="arrival-source">Source</Label>
-            <select
-              id="arrival-source"
-              v-model="source"
-              data-arrival-source
-              :disabled="busy"
-              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <option value="Mail">Mail</option>
-              <option value="Calendar">Calendar</option>
-              <option value="MailAndCalendar">Mail &amp; Calendar</option>
-              <option value="Webhook">Inbound Webhook</option>
-            </select>
+            <Select v-model="source" :disabled="busy">
+              <SelectTrigger id="arrival-source" data-arrival-source class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Mail">Mail</SelectItem>
+                <SelectItem value="Calendar">Calendar</SelectItem>
+                <SelectItem value="MailAndCalendar">Mail &amp; Calendar</SelectItem>
+                <SelectItem value="Webhook">Inbound Webhook</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div v-if="!isWebhook" class="flex flex-col gap-1.5">
             <Label for="arrival-mode">Trigger mode</Label>
-            <select
-              id="arrival-mode"
-              v-model="arrivalMode"
-              data-arrival-mode
-              :disabled="busy"
-              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <option value="OnArrival">On new items only</option>
-              <option value="Always">Always include fresh context</option>
-            </select>
+            <Select v-model="arrivalMode" :disabled="busy">
+              <SelectTrigger id="arrival-mode" data-arrival-mode class="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="OnArrival">On new items only</SelectItem>
+                <SelectItem value="Always">Always include fresh context</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
         <div v-if="isWebhook" class="flex flex-col gap-3">
           <div class="flex flex-col gap-1.5">
             <Label for="arrival-webhook">Webhook</Label>
-            <select
-              id="arrival-webhook"
-              v-model="webhookId"
-              data-arrival-webhook
-              :disabled="busy"
-              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <option value="">Select an inbound webhook…</option>
-              <option v-for="wh in availableWebhooks" :key="wh.id" :value="wh.id">
-                {{ wh.name }} ({{ wh.provider }})
-              </option>
-            </select>
+            <Select v-model="selectedWebhookId" :disabled="busy">
+              <SelectTrigger id="arrival-webhook" data-arrival-webhook class="w-full">
+                <SelectValue placeholder="Select an inbound webhook…" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NO_WEBHOOK">Select an inbound webhook…</SelectItem>
+                <SelectItem v-for="wh in availableWebhooks" :key="wh.id" :value="wh.id">
+                  {{ wh.name }} ({{ wh.provider }})
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="arrival-event-filter">Event filter (optional, comma-separated)</Label>
@@ -336,6 +352,9 @@ function onSubmit() {
               id="arrival-event-filter"
               v-model="eventFilter"
               data-arrival-event-filter
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="push, pull_request, issue.*"
               :disabled="busy"
             />
@@ -345,19 +364,19 @@ function onSubmit() {
         <template v-else>
         <div class="flex flex-col gap-1.5">
           <Label for="arrival-account">Account</Label>
-          <select
-            id="arrival-account"
-            v-model="accountId"
-            data-arrival-account
-            :disabled="busy"
-            class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <option v-if="!isSharedRoomEdit" value="">Any connected personal account</option>
-            <option v-else value="">Select an organization or agent account…</option>
-            <option v-for="acc in eligibleAccounts" :key="acc.id" :value="acc.id">
-              {{ acc.label }} ({{ acc.scope }}{{ acc.agentId ? `:${acc.agentId}` : '' }} · {{ acc.accountAddress }})
-            </option>
-          </select>
+          <Select v-model="selectedAccountId" :disabled="busy">
+            <SelectTrigger id="arrival-account" data-arrival-account class="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="ANY_ACCOUNT">
+                {{ isSharedRoomEdit ? 'Select an organization or agent account…' : 'Any connected personal account' }}
+              </SelectItem>
+              <SelectItem v-for="acc in eligibleAccounts" :key="acc.id" :value="acc.id">
+                {{ acc.label }} ({{ acc.scope }}{{ acc.agentId ? `:${acc.agentId}` : '' }} · {{ acc.accountAddress }})
+              </SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <div v-if="showsMail" class="grid gap-3 sm:grid-cols-2">
@@ -367,6 +386,9 @@ function onSubmit() {
               id="arrival-folder"
               v-model="folder"
               data-arrival-folder
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="INBOX"
               :disabled="busy"
             />
@@ -377,6 +399,9 @@ function onSubmit() {
               id="arrival-from"
               v-model="fromFilter"
               data-arrival-from
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
               placeholder="billing@vendor.com"
               :disabled="busy"
             />
@@ -394,16 +419,16 @@ function onSubmit() {
           />
         </div>
 
-        <label v-if="showsMail" class="flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            v-model="unreadOnly"
-            type="checkbox"
+        <div v-if="showsMail" class="flex items-center gap-2 text-sm">
+          <Checkbox
+            :id="unreadOnlyId"
+            :model-value="unreadOnly"
             data-arrival-unread-only
             :disabled="busy"
-            class="size-4 shrink-0 rounded border-input accent-primary"
+            @update:model-value="(v) => { unreadOnly = v === true }"
           />
-          <span>Unread mail only</span>
-        </label>
+          <Label :for="unreadOnlyId" class="cursor-pointer font-normal">Unread mail only</Label>
+        </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
           <div v-if="showsCalendar" class="flex flex-col gap-1.5">

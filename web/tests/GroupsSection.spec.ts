@@ -94,9 +94,9 @@ describe('GroupsSection', () => {
     await wrapper.get('#group-description').setValue('BI and data')
     await wrapper.get('#group-claim').setValue('analytics')
 
-    const checkboxes = wrapper.findAll('input[type="checkbox"]')
-    await checkboxes[1].setValue(true) // Bob member
-    await checkboxes[2].setValue(true) // Alice manager
+    const checkboxes = wrapper.findAll('button[role="checkbox"]')
+    await checkboxes[1]!.trigger('click') // Bob member
+    await checkboxes[2]!.trigger('click') // Alice manager
 
     await wrapper.get('[data-group-form] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
@@ -136,7 +136,7 @@ describe('GroupsSection', () => {
 
     await wrapper.get('[data-delete-group="engineering"]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
-    const confirmBtn = document.body.querySelector('[data-confirm-delete-group]') as HTMLButtonElement
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-delete-group"]') as HTMLButtonElement
     expect(confirmBtn).toBeTruthy()
     confirmBtn.click()
     for (let i = 0; i < 4; i++) await flush()
@@ -155,8 +155,8 @@ describe('GroupsSection', () => {
     const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
     expect(dialog).toBeTruthy()
     expect(dialog.textContent).toContain('New room')
-    const select = dialog.querySelector('select') as HTMLSelectElement
-    expect(select.value).toBe('g-eng')
+    const selectTrigger = dialog.querySelector('button[role="combobox"]') as HTMLElement
+    expect(selectTrigger?.textContent).toContain('Engineering')
 
     const input = dialog.querySelector('input[type="text"]') as HTMLInputElement
     input.value = 'Engineering Room'

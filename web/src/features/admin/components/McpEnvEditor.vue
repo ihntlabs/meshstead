@@ -3,6 +3,7 @@ import { Lock, LockOpen, Plus, X } from '@lucide/vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { EnvRow } from '../composables/useIntegrations'
 
 defineProps<{
@@ -35,15 +36,30 @@ const emit = defineEmits<{
         <Input
           v-model="row.key"
           placeholder="ENV_VAR_NAME"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
           class="font-mono text-xs"
           data-mcp-env-key
           @update:model-value="emit('keyInput', row)"
         />
-        <Input
+        <SecretInput
+          v-if="row.isSecret"
           v-model="row.value"
-          :type="row.isSecret ? 'password' : 'text'"
-          :autocomplete="row.isSecret ? 'new-password' : 'off'"
-          :placeholder="row.isSecret ? (row.saved ? 'Saved — leave blank to keep' : 'Secret value') : 'Plain value (e.g. /workspace/app.db)'"
+          autocomplete="new-password"
+          :placeholder="row.saved ? 'Saved — leave blank to keep' : 'Secret value'"
+          class="font-mono text-xs"
+          data-mcp-env-val
+        />
+        <Input
+          v-else
+          v-model="row.value"
+          type="text"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="Plain value (e.g. /workspace/app.db)"
           class="font-mono text-xs"
           data-mcp-env-val
         />

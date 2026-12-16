@@ -8,8 +8,10 @@ import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
   getAdminOrg,
@@ -127,17 +129,22 @@ const reviewModelMutation = useMutation({
   },
 })
 
+const DEFAULT_PROVIDER = '__default__'
+
 const canSaveReviewModel = computed(() => {
   if (reviewModelMutation.isPending.value) return false
   if (!reviewProvider.value) return true
   return reviewModel.value.trim().length > 0
 })
 
-function onReviewProviderChange(event: Event) {
-  const next = (event.target as HTMLSelectElement).value
-  reviewProvider.value = next
-  reviewModel.value = ''
-}
+const reviewProviderSelect = computed({
+  get: () => reviewProvider.value || DEFAULT_PROVIDER,
+  set: (value: string) => {
+    const next = value === DEFAULT_PROVIDER ? '' : value
+    reviewProvider.value = next
+    reviewModel.value = ''
+  },
+})
 
 function submitReviewModel() {
   const provider = reviewProvider.value.trim()
@@ -158,11 +165,6 @@ function submit() {
   const trimmed = name.value.trim()
   if (!trimmed) return
   renameMutation.mutate(trimmed)
-}
-
-function onTogglePersonalDevices(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked
-  personalDevicesMutation.mutate(checked)
 }
 </script>
 
@@ -216,15 +218,14 @@ function onTogglePersonalDevices(event: Event) {
           </p>
           <Field>
             <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 pointer-coarse:min-h-11">
-              <input
+              <Checkbox
                 :id="personalDevicesToggleId"
                 data-allow-personal-devices
-                type="checkbox"
-                class="check mt-px"
-                :checked="allowPersonalDevices"
+                class="mt-0.5"
+                :model-value="allowPersonalDevices"
                 :disabled="personalDevicesMutation.isPending.value"
                 :aria-describedby="personalDevicesDescId"
-                @change="onTogglePersonalDevices"
+                @update:model-value="(v) => personalDevicesMutation.mutate(v === true)"
               />
               <span class="font-semibold">Allow personal companion devices</span>
             </label>
@@ -254,35 +255,34 @@ function onTogglePersonalDevices(event: Event) {
             </p>
             <Field>
               <FieldLabel :for="reviewProviderId">Provider</FieldLabel>
-              <select
-                :id="reviewProviderId"
-                data-skill-review-provider
-                :value="reviewProvider"
-                class="h-10 w-full rounded-xl border bg-card px-3 text-sm pointer-coarse:min-h-11"
-                @change="onReviewProviderChange"
-              >
-                <option value="">Same as each agent (default)</option>
-                <option v-for="p in providersQuery.data.value ?? []" :key="p" :value="p">{{ p }}</option>
-              </select>
+              <Select v-model="reviewProviderSelect">
+                <SelectTrigger :id="reviewProviderId" data-skill-review-provider class="w-full pointer-coarse:min-h-11">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="DEFAULT_PROVIDER">Same as each agent (default)</SelectItem>
+                  <SelectItem v-for="p in providersQuery.data.value ?? []" :key="p" :value="p">{{ p }}</SelectItem>
+                </SelectContent>
+              </Select>
             </Field>
             <Field v-if="reviewProvider">
               <FieldLabel :for="reviewModelId">Model</FieldLabel>
-              <select
-                v-if="availableModels.length > 0"
-                :id="reviewModelId"
-                v-model="reviewModel"
-                data-skill-review-model
-                class="h-10 w-full rounded-xl border bg-card px-3 text-sm pointer-coarse:min-h-11"
-                required
-              >
-                <option value="" disabled>Select a model…</option>
-                <option v-for="m in availableModels" :key="m" :value="m">{{ m }}</option>
-              </select>
+              <Select v-if="availableModels.length > 0" v-model="reviewModel" required>
+                <SelectTrigger :id="reviewModelId" data-skill-review-model class="w-full pointer-coarse:min-h-11">
+                  <SelectValue placeholder="Select a model…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="m in availableModels" :key="m" :value="m">{{ m }}</SelectItem>
+                </SelectContent>
+              </Select>
               <Input
                 v-else
                 :id="reviewModelId"
                 v-model="reviewModel"
                 data-skill-review-model
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="Enter model name"
                 required
               />

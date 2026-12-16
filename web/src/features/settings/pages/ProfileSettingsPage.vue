@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
@@ -611,10 +612,9 @@ const cancelPendingEmail = useMutation({
           >
             <Field>
               <FieldLabel for="email-reverify-password">Current password</FieldLabel>
-              <Input
+              <SecretInput
                 id="email-reverify-password"
                 v-model="reverifyPasswordText"
-                type="password"
                 autocomplete="current-password"
                 required
               />

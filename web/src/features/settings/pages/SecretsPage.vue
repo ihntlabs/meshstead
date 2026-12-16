@@ -10,10 +10,11 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
 import { deleteSecret, generateSshKeySecret, listSecrets, saveSecret, type SecretKind, type UserSecretView } from '../secretsApi'
@@ -105,6 +106,12 @@ async function copyPublicKey(secretName: string, pubKey: string) {
 }
 
 const deleting = ref<UserSecretView | null>(null)
+const deleteDialogOpen = computed({
+  get: () => deleting.value !== null,
+  set: (open: boolean) => {
+    if (!open) deleting.value = null
+  },
+})
 const remove = useMutation({
   mutationFn: (secretName: string) => deleteSecret(secretName),
   onSuccess: (_res, secretName) => {
@@ -180,6 +187,9 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
                 id="secret-name"
                 v-model="name"
                 data-secret-name
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 :placeholder="kind === 'ssh_key' ? 'HOMELAB_SSH' : 'PAPERLESS_TOKEN'"
                 :disabled="pending || editingName !== null || !keyConfigured"
                 class="font-mono uppercase"
@@ -223,17 +233,19 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
                 id="secret-username"
                 v-model="username"
                 data-secret-username
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="api-user"
                 :disabled="pending || !keyConfigured"
               />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="secret-value">{{ editingName ? 'New password (optional)' : 'Password' }}</Label>
-              <Input
+              <SecretInput
                 id="secret-value"
                 v-model="value"
                 data-secret-value
-                type="password"
                 autocomplete="new-password"
                 :placeholder="editingName ? 'Leave blank to keep existing password' : '••••••••'"
                 :disabled="pending || !keyConfigured"
@@ -248,6 +260,9 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
                 id="secret-ssh-username"
                 v-model="username"
                 data-secret-username
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="patchbot"
                 :disabled="pending || !keyConfigured"
               />
@@ -259,6 +274,9 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
                 v-model="value"
                 data-secret-ssh-key-value
                 rows="4"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 class="font-mono text-xs"
                 :placeholder="editingName ? 'Leave blank to keep existing key' : '-----BEGIN OPENSSH PRIVATE KEY-----'"
                 :disabled="pending || !keyConfigured"
@@ -268,11 +286,10 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
 
           <div v-else class="flex flex-col gap-1.5">
             <Label for="secret-value">{{ editingName ? 'New secret value (optional)' : 'Secret value' }}</Label>
-            <Input
+            <SecretInput
               id="secret-value"
               v-model="value"
               data-secret-value
-              type="password"
               autocomplete="new-password"
               :placeholder="editingName ? 'Leave blank to keep existing value' : '••••••••'"
               :disabled="pending || !keyConfigured"
@@ -370,17 +387,16 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
       </li>
     </ul>
 
-    <Dialog :open="deleting !== null" @update:open="(open) => { if (!open) deleting = null }">
-      <DialogContent class="sm:max-w-md" :show-close-button="false">
-        <DialogHeader>
-          <DialogTitle>Delete '{{ deleting?.name }}'?</DialogTitle>
-          <DialogDescription>Commands and jobs referencing this secret will no longer have its value injected.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="deleting = null">Cancel</Button>
-          <Button type="button" data-secret-confirm-delete variant="destructive" :disabled="remove.isPending.value" @click="deleting && remove.mutate(deleting.name)">Delete secret</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="deleteDialogOpen"
+      :title="`Delete '${deleting?.name ?? ''}'?`"
+      description="Commands and jobs referencing this secret will no longer have its value injected."
+      confirm-label="Delete secret"
+      confirming-label="Deleting…"
+      confirm-test-id="secret-confirm-delete"
+      variant="destructive"
+      :busy="remove.isPending.value"
+      @confirm="deleting && remove.mutate(deleting.name)"
+    />
   </AdminPage>
 </template>

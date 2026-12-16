@@ -50,7 +50,7 @@ async function mountPage(listing: Route, extra: Record<string, Route> = {}, defe
   return { wrapper, ...stub }
 }
 
-const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
+const dialog = () => document.querySelector('[role="alertdialog"], [role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 const removeButton = (wrapper: VueWrapper, id: string) => wrapper.get(`[data-entry="${id}"] [data-remove]`)
 
@@ -180,16 +180,18 @@ describe('NetworkPage', () => {
     dialogButton('Remove').click()
     for (let i = 0; i < 2; i++) await flush()
 
-    // The removal has not been answered: no Remove can be pressed, so no second question opens and no second DELETE is sent.
+    // The removal has not been answered: ConfirmDialog stays busy and no Remove can be pressed, so no second DELETE is sent.
     expect(wrapper.findAll('[data-remove]').map((b) => b.attributes('disabled') !== undefined)).toEqual([true, true])
+    expect(dialogButton('Removing…').disabled).toBe(true)
+    expect(dialogButton('Cancel').disabled).toBe(true)
     await removeButton(wrapper, 'd2').trigger('click')
     await flushPromises()
-    expect(dialog()).toBeNull()
     expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/admin/network/d1'])
 
-    // Answered: the buttons work again, and focus is on the list's region, since the row that was pressed may be gone.
+    // Answered: the dialog closes, the buttons work again, and focus is on the list's region, since the row that was pressed may be gone.
     release!({ status: 204 })
     for (let i = 0; i < 6; i++) await flush()
+    expect(dialog()).toBeNull()
     expect(wrapper.findAll('[data-remove]').map((b) => b.attributes('disabled') !== undefined)).toEqual([false, false])
     expect(document.activeElement).toBe(wrapper.get('[data-network-region]').element)
   })
@@ -244,7 +246,7 @@ describe('NetworkPage', () => {
     expect(selects.length).toBeGreaterThanOrEqual(1)
     selects[0]!.vm.$emit('update:modelValue', 'HOMELAB_SSH')
     await wrapper.get('[data-network-notes]').setValue('Meshstead host')
-    await wrapper.get('[data-network-allow-self-host]').setValue(true)
+    await wrapper.get('[data-network-allow-self-host]').trigger('click')
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 

@@ -7,7 +7,7 @@ import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
-import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { connectGit, listGitConnections, removeGitConnection, type GitConnectionView } from '../connectionsApi'
 import { startConnectionOAuth } from '../oauthApi'
@@ -147,10 +147,9 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
         <form class="flex flex-col gap-3 sm:flex-row" @submit.prevent="save(card)">
           <Field class="min-w-0 flex-1">
             <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
-            <Input
+            <SecretInput
               :id="`token-${card.kind}`"
               v-model="secrets[card.kind]"
-              type="password"
               autocomplete="off"
               :disabled="busy"
             />

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceFilesPanel from '@/features/chat/components/WorkspaceFilesPanel.vue'
 import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
-import { queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+import { optionsOf, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
@@ -26,8 +26,30 @@ const root = {
 const textFile = { text: 'hello workspace', size: 15, cut: false, binary: false }
 const binaryFile = { text: '', size: 42, cut: false, binary: true }
 
-/** Chooses a workspace in the panel's picker. */
-const pickWorkspace = (wrapper: ReturnType<typeof mount>, ref: string) => wrapper.get('aside').get('select').setValue(ref)
+function pointerEvent(type: string, at = 0): Event {
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.releasePointerCapture ??= () => {}
+  Element.prototype.scrollIntoView ??= () => {}
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: at, clientY: at })
+  Object.defineProperty(e, 'pointerType', { value: 'mouse' })
+  return e
+}
+
+/** Chooses a workspace in the panel's picker by ref. */
+async function pickWorkspace(wrapper: ReturnType<typeof mount>, ref: string) {
+  const trigger = wrapper.get('aside').get('[data-workspace-select]').element
+  const before = new Set(document.querySelectorAll('[role="listbox"]'))
+  trigger.dispatchEvent(pointerEvent('pointerdown'))
+  await flushPromises()
+  const box = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((b) => !before.has(b))
+  if (!box) throw new Error('workspace select did not open')
+  const option = box.querySelector<HTMLElement>(`[role="option"][data-workspace="${ref}"]`)
+  if (!option) throw new Error(`no workspace option "${ref}"`)
+  document.dispatchEvent(pointerEvent('pointermove', 50))
+  option.dispatchEvent(pointerEvent('pointerdown', 50))
+  option.dispatchEvent(pointerEvent('pointerup', 50))
+  await flushPromises()
+}
 
 /** A desktop panel open on thread t1; pass overrides for phone, closed or another thread. */
 function mountPanel(props: Record<string, unknown> = {}) {
@@ -55,10 +77,11 @@ describe('WorkspaceFilesPanel', () => {
     await flushPromises()
 
     expect(calls).toContain('GET /api/threads/t1/workspaces')
-    const choice = wrapper.get('aside').get('[data-workspace="u1"]')
-    expect(choice.text()).toContain('Jeff')
-    expect(choice.text()).toContain('Jules') // the agent's name, not its id
-    expect(choice.element.tagName).toBe('OPTION')
+    const trigger = wrapper.get('aside').get('[data-workspace-select]').element
+    const opts = await optionsOf(trigger)
+    expect(opts).toHaveLength(1)
+    expect(opts[0]!.label).toContain('Jeff')
+    expect(opts[0]!.label).toContain('Jules') // the agent's name, not its id
   })
 
   it('folders_load_only_after_a_workspace_is_chosen', async () => {
@@ -229,11 +252,12 @@ describe('WorkspaceFilesPanel', () => {
     await flushPromises()
     const aside = () => wrapper.get('aside')
     expect(aside().get('[data-error]').text()).toContain("Couldn't load the workspaces.")
-    expect(aside().find('[data-workspace]').exists()).toBe(false)
+    expect(aside().find('[data-workspace-select]').exists()).toBe(false)
 
     await aside().get('[data-retry]').trigger('click')
     await flushPromises()
-    expect(aside().find('[data-workspace="u1"]').exists()).toBe(true)
+    const opts = await optionsOf(aside().get('[data-workspace-select]').element)
+    expect(opts.some((o) => o.label.includes('Jeff'))).toBe(true)
   })
 
   it('a_folder_failure_says_so_in_the_tree', async () => {
@@ -282,7 +306,7 @@ describe('WorkspaceFilesPanel', () => {
     await flushPromises()
 
     // The old thread's list must not land in the new thread's panel; t2 has no workspaces.
-    expect(wrapper.get('aside').find('[data-workspace]').exists()).toBe(false)
+    expect(wrapper.get('aside').find('[data-workspace-select]').exists()).toBe(false)
   })
 
   it('a_late_folder_answer_after_a_workspace_change_is_ignored', async () => {
@@ -376,13 +400,13 @@ describe('WorkspaceFilesPanel', () => {
 
     const aside = wrapper.get('aside')
     expect(aside.text()).toContain('No files have been modified in this thread yet.') // not a stale tree of a gone workspace
-    expect(aside.find('[data-workspace]').exists()).toBe(false)
+    expect(aside.find('[data-workspace-select]').exists()).toBe(false)
 
     listed = workspaces // readable again: the cleared selection must not come back on its own
     await wrapper.setProps({ refreshKey: 2 })
     await flushPromises()
     expect(aside.find('[data-tree]').exists()).toBe(false)
-    expect((aside.get('select').element as HTMLSelectElement).value).toBe('')
+    expect(aside.get('[data-workspace-select]').text()).toContain('Choose a workspace')
   })
 
   it('escape_closes_the_desktop_panel_and_focus_returns_to_the_opener', async () => {
@@ -418,7 +442,10 @@ describe('WorkspaceFilesPanel', () => {
     const className = sheet!.className
     expect(className).toContain('data-[side=right]:w-full')
     expect(className).toContain('data-[side=right]:sm:max-w-none')
-    expect(sheet!.textContent).toContain('Jeff')
+    const sheetTrigger = sheet!.querySelector('[data-workspace-select]')!
+    expect(sheetTrigger).not.toBeNull()
+    const opts = await optionsOf(sheetTrigger)
+    expect(opts.some((o) => o.label.includes('Jeff'))).toBe(true)
     expect(wrapper.find('aside').exists()).toBe(false)
   })
 })
@@ -510,7 +537,14 @@ describe('WorkspaceFilesPanel history', () => {
     await wrapper.setProps({ refreshKey: 1 })
     await flushPromises()
 
-    expect((wrapper.get('aside').get('select').element as HTMLSelectElement).value).toBe('a2')
+    expect(wrapper.get('aside').get('[data-workspace-select]').text()).toContain('Alpha')
+    const trigger = wrapper.get('aside').get('[data-workspace-select]').element
+    trigger.dispatchEvent(pointerEvent('pointerdown'))
+    await flushPromises()
+    const selectedOpt = document.querySelector('[role="option"][data-workspace="a2"]')
+    expect(selectedOpt?.getAttribute('aria-selected')).toBe('true')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
     expect(wrapper.get('aside').find('[data-history-entry="t3"]').exists()).toBe(true)
   })
 

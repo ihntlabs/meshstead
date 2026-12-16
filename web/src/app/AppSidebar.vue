@@ -100,7 +100,7 @@ async function signOut() {
       <ActivePreviewsWidget />
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
-          <button class="mt-1 flex min-h-12 items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-sidebar-accent/70 aria-expanded:bg-sidebar-accent">
+          <button type="button" class="mt-1 flex min-h-12 items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-sidebar-accent/70 aria-expanded:bg-sidebar-accent">
             <SpeakerAvatar :name="session.me?.displayName ?? ''" :presence="chat.presenceOf(session.me?.personId)" />
             <span class="min-w-0 flex-1 truncate font-semibold">{{ session.me?.displayName }}</span>
             <ChevronsUpDown class="size-4 text-muted-foreground" />

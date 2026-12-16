@@ -61,7 +61,7 @@ async function mountPage(data: JobRows, extra: Record<string, Route> = {}) {
 
 const rowOf = (wrapper: VueWrapper, id: string) => wrapper.get(`[data-job="${id}"]`)
 const labels = (row: ReturnType<typeof rowOf>) => row.findAll('button').map((b) => b.text())
-const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
+const dialog = () => document.querySelector('[role="dialog"], [role="alertdialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
 describe('JobsPage', () => {
@@ -417,9 +417,8 @@ describe('JobsPage', () => {
     await rowOf(wrapper, 's1').get('[data-job-secrets]').trigger('click')
     await flushPromises()
 
-    const checkbox = dialog()!.querySelector<HTMLInputElement>('[data-job-secret-option="PAPERLESS_TOKEN"]')!
-    checkbox.checked = true
-    checkbox.dispatchEvent(new Event('change'))
+    const checkbox = dialog()!.querySelector<HTMLButtonElement>('[data-job-secret-option="PAPERLESS_TOKEN"]')!
+    checkbox.click()
     await flushPromises()
 
     getJobsRoute.body = rows([job({ id: 's1', name: 'Sweep receipts', secrets: ['PAPERLESS_TOKEN'] })])

@@ -9,6 +9,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { disconnectMcpOAuth, listMyMcpOAuth, startMcpOAuth, type McpOAuthConnectionView } from '../oauthApi'
 
 const queryClient = useQueryClient()
@@ -65,14 +66,25 @@ function formatDate(iso: string | null) {
 </script>
 
 <template>
-  <section v-if="loadError || items.length > 0" class="flex flex-col gap-3" data-mcp-oauth-section>
+  <section v-if="mcpOAuthQuery.isPending.value || loadError || items.length > 0" class="flex flex-col gap-3" data-mcp-oauth-section>
     <h2 class="font-serif text-base font-semibold tracking-[-0.01em] text-muted-foreground">MCP servers (OAuth 2.1)</h2>
 
     <p v-if="loadError" data-mcp-oauth-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       {{ loadError }}
     </p>
 
-    <Card v-for="item in items" :key="item.slug" :data-mcp-oauth-card="item.slug" class="shadow-soft">
+    <div
+      v-if="mcpOAuthQuery.isPending.value"
+      data-mcp-oauth-loading
+      class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft"
+      aria-busy="true"
+      aria-label="Loading MCP server connections"
+    >
+      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
+    </div>
+
+    <template v-else>
+      <Card v-for="item in items" :key="item.slug" :data-mcp-oauth-card="item.slug" class="shadow-soft">
       <CardHeader class="flex flex-col gap-2 pb-3 sm:flex-row sm:items-start sm:justify-between">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
@@ -149,6 +161,7 @@ function formatDate(iso: string | null) {
         </p>
       </CardContent>
     </Card>
+    </template>
 
     <ConfirmDialog
       :open="confirmingDisconnect !== null"

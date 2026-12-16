@@ -5,8 +5,8 @@ import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { BotChannelKind } from './BotChannelCard.vue'
 
 export interface AgentBotSlotView {
@@ -209,11 +209,10 @@ watch(
             <Label :for="`${attrs.primaryInputIdPrefix}${slot.agentId}`" class="sr-only">
               {{ attrs.primarySrLabel }} for {{ agentNameById.get(slot.agentId) ?? slot.agentId }}
             </Label>
-            <Input
+            <SecretInput
               :id="`${attrs.primaryInputIdPrefix}${slot.agentId}`"
               :model-value="primaryTokens[slot.agentId] ?? ''"
               v-bind="{ [attrs.primaryTokenAttr]: slot.agentId }"
-              type="password"
               autocomplete="off"
               :placeholder="slot.hasPrimaryToken ? (isSlack ? `Bot (••••${slot.primaryTokenLast4 ?? ''})` : `Saved (••••${slot.primaryTokenLast4 ?? ''}) — enter token to replace`) : attrs.primaryPlaceholder"
               :disabled="busy"
@@ -225,11 +224,10 @@ watch(
             <Label :for="`${attrs.secondaryInputIdPrefix}${slot.agentId}`" class="sr-only">
               Slack app token for {{ agentNameById.get(slot.agentId) ?? slot.agentId }}
             </Label>
-            <Input
+            <SecretInput
               :id="`${attrs.secondaryInputIdPrefix}${slot.agentId}`"
               :model-value="secondaryTokens[slot.agentId] ?? ''"
               v-bind="{ [attrs.secondaryTokenAttr]: slot.agentId }"
-              type="password"
               autocomplete="off"
               :placeholder="slot.hasSecondaryToken ? `App (••••${slot.secondaryTokenLast4 ?? ''})` : 'xapp-...'"
               :disabled="busy"

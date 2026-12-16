@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, Check, Eye, EyeOff, Lock, ShieldCheck, SlidersHorizontal, X } from '@lucide/vue'
+import { AlertTriangle, Check, Lock, ShieldCheck, SlidersHorizontal, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Alert } from '@/shared/ui/alert'
@@ -8,6 +8,7 @@ import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { AdminConfigRequest, AdminConfigSubmitPayload } from '../types'
 
 const props = defineProps<{
@@ -41,7 +42,6 @@ const appToken = ref('')
 const mcpSecret = ref('')
 const secretEnvValues = ref<Record<string, string>>({})
 const autoEnableTools = ref(props.configRequest.mcpAutoEnableTools)
-const showSecret = ref(false)
 const localError = ref<string | null>(null)
 
 function clearSecrets() {
@@ -50,7 +50,6 @@ function clearSecrets() {
   appToken.value = ''
   mcpSecret.value = ''
   secretEnvValues.value = {}
-  showSecret.value = false
   localError.value = null
 }
 
@@ -351,6 +350,9 @@ function onSubmit() {
           data-admin-config-input="endpointUrl"
           type="url"
           autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
           placeholder="https://api.example.com/v1"
           :disabled="busy"
         />
@@ -361,31 +363,16 @@ function onSubmit() {
           API key
           <span v-if="configRequest.allowKeyless" class="font-normal text-muted-foreground">(optional for local)</span>
         </Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="apiKeyId"
-            v-model="apiKey"
-            data-admin-config-input="apiKey"
-            :type="showSecret ? 'text' : 'password'"
-            autocomplete="off"
-            :placeholder="configRequest.allowKeyless ? 'Leave blank for keyless local runtime' : 'Paste API key'"
-            class="pr-11"
-            :disabled="busy"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-admin-config-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showSecret ? 'Hide secret' : 'Show secret'"
-            :disabled="busy"
-            @click="showSecret = !showSecret"
-          >
-            <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="apiKeyId"
+          v-model="apiKey"
+          data-admin-config-input="apiKey"
+          autocomplete="off"
+          :placeholder="configRequest.allowKeyless ? 'Leave blank for keyless local runtime' : 'Paste API key'"
+          show-label="Show secret"
+          hide-label="Hide secret"
+          :disabled="busy"
+        />
       </div>
 
       <!-- Channel tokens -->
@@ -394,42 +381,28 @@ function onSubmit() {
           <Label :for="botTokenId">
             {{ isSlackChannel ? 'Bot Token (xoxb-…)' : 'Bot Token' }}
           </Label>
-          <div class="relative flex items-center">
-            <Input
-              :id="botTokenId"
-              v-model="botToken"
-              data-admin-config-input="botToken"
-              :type="showSecret ? 'text' : 'password'"
-              autocomplete="off"
-              :placeholder="isSlackChannel ? 'xoxb-…' : 'Paste bot token'"
-              class="pr-11"
-              :disabled="busy"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              data-admin-config-toggle-visibility
-              class="absolute right-1 size-9 text-muted-foreground"
-              :aria-label="showSecret ? 'Hide token' : 'Show token'"
-              :disabled="busy"
-              @click="showSecret = !showSecret"
-            >
-              <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-              <Eye v-else class="size-4" aria-hidden="true" />
-            </Button>
-          </div>
+          <SecretInput
+            :id="botTokenId"
+            v-model="botToken"
+            data-admin-config-input="botToken"
+            autocomplete="off"
+            :placeholder="isSlackChannel ? 'xoxb-…' : 'Paste bot token'"
+            show-label="Show token"
+            hide-label="Hide token"
+            :disabled="busy"
+          />
         </div>
 
         <div v-if="isSlackChannel" class="flex flex-col gap-1.5">
           <Label :for="appTokenId">App-Level Token (xapp-…)</Label>
-          <Input
+          <SecretInput
             :id="appTokenId"
             v-model="appToken"
             data-admin-config-input="appToken"
-            :type="showSecret ? 'text' : 'password'"
             autocomplete="off"
             placeholder="xapp-…"
+            show-label="Show app-level token"
+            hide-label="Hide app-level token"
             :disabled="busy"
           />
         </div>
@@ -440,31 +413,16 @@ function onSubmit() {
         <Label :for="mcpSecretId">
           {{ configRequest.mcpAuthKind === 'header' && configRequest.mcpAuthHeaderName ? configRequest.mcpAuthHeaderName : 'Bearer token' }}
         </Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="mcpSecretId"
-            v-model="mcpSecret"
-            data-admin-config-input="mcpSecret"
-            :type="showSecret ? 'text' : 'password'"
-            autocomplete="off"
-            placeholder="Paste token or secret"
-            class="pr-11"
-            :disabled="busy"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-admin-config-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showSecret ? 'Hide secret' : 'Show secret'"
-            :disabled="busy"
-            @click="showSecret = !showSecret"
-          >
-            <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="mcpSecretId"
+          v-model="mcpSecret"
+          data-admin-config-input="mcpSecret"
+          autocomplete="off"
+          placeholder="Paste token or secret"
+          show-label="Show secret"
+          hide-label="Hide secret"
+          :disabled="busy"
+        />
       </div>
 
       <!-- Dynamic stdio MCP secret env inputs -->
@@ -474,32 +432,17 @@ function onSubmit() {
         class="flex flex-col gap-1.5"
       >
         <Label :for="`${uid}-env-${envKey}`" class="font-mono text-xs">{{ envKey }}</Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="`${uid}-env-${envKey}`"
-            :model-value="secretEnvValues[envKey] ?? ''"
-            :data-admin-config-env-input="envKey"
-            :type="showSecret ? 'text' : 'password'"
-            autocomplete="off"
-            :placeholder="`Enter ${envKey}`"
-            class="pr-11"
-            :disabled="busy"
-            @update:model-value="onSecretEnvInput(envKey, $event)"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-admin-config-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showSecret ? 'Hide secrets' : 'Show secrets'"
-            :disabled="busy"
-            @click="showSecret = !showSecret"
-          >
-            <EyeOff v-if="showSecret" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="`${uid}-env-${envKey}`"
+          :model-value="secretEnvValues[envKey] ?? ''"
+          :data-admin-config-env-input="envKey"
+          autocomplete="off"
+          :placeholder="`Enter ${envKey}`"
+          :show-label="`Show ${envKey}`"
+          :hide-label="`Hide ${envKey}`"
+          :disabled="busy"
+          @update:model-value="onSecretEnvInput(envKey, $event)"
+        />
       </div>
 
       <!-- Provider optional model + switch agent toggle -->
@@ -524,6 +467,9 @@ function onSubmit() {
             data-admin-config-input="model"
             type="text"
             autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             placeholder="e.g. claude-sonnet-4-6"
             :disabled="busy"
           />

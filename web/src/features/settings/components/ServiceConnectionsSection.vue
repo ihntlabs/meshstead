@@ -5,6 +5,7 @@ import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { connectService, listServiceConnections, removeServiceConnection, type ServiceConnectionView } from '../connectionsApi'
 import { startConnectionOAuth } from '../oauthApi'
 import ServiceConnectionCard from './ServiceConnectionCard.vue'
@@ -108,10 +109,20 @@ function cardError(card: ServiceConnectionView): string | null {
 </script>
 
 <template>
-  <section v-if="loadError || (cards && cards.length)" class="flex flex-col gap-3">
+  <section v-if="connections.isPending.value || loadError || (cards && cards.length)" class="flex flex-col gap-3">
     <h2 class="font-serif text-base font-semibold tracking-[-0.01em] text-muted-foreground">Services</h2>
 
     <p v-if="loadError" data-service-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
+
+    <div
+      v-if="connections.isPending.value"
+      data-service-loading
+      class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft"
+      aria-busy="true"
+      aria-label="Loading service connections"
+    >
+      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
+    </div>
 
     <ul v-else-if="cards && cards.length" class="flex flex-col gap-4">
       <ServiceConnectionCard

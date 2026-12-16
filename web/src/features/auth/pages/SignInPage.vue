@@ -8,6 +8,7 @@ import AuthLayout from '@/shared/ui/AuthLayout.vue'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Spinner } from '@/shared/ui/spinner'
 import { requestRecoveryEmail, signInWithPasskey, signInWithPassword } from '../api'
 import { oidcErrorMessage, passkeyErrorMessage, problemMessage } from '../messages'
@@ -147,11 +148,18 @@ async function submitRecovery() {
               <FieldGroup>
                 <Field>
                   <FieldLabel for="signin-name">Username or email</FieldLabel>
-                  <Input id="signin-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required />
+                  <Input id="signin-name" v-model="name" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="254" required />
                 </Field>
                 <Field>
                   <FieldLabel for="signin-password">Password</FieldLabel>
-                  <Input id="signin-password" v-model="password" type="password" autocomplete="current-password" required />
+                  <SecretInput
+                    id="signin-password"
+                    v-model="password"
+                    autocomplete="current-password"
+                    show-label="Show password"
+                    hide-label="Hide password"
+                    required
+                  />
                 </Field>
               </FieldGroup>
               <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">

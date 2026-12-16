@@ -70,7 +70,7 @@ describe('VaultRequestCard', () => {
     expect(tokenInput.attributes('type')).toBe('password')
     expect(wrapper.find('[data-vault-input="username"]').exists()).toBe(false)
 
-    await wrapper.get('[data-vault-toggle-visibility]').trigger('click')
+    await wrapper.get('[data-secret-toggle]').trigger('click')
     expect(tokenInput.attributes('type')).toBe('text')
   })
 

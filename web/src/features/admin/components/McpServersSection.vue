@@ -6,10 +6,11 @@ import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
@@ -79,6 +80,19 @@ const {
 const headingId = useId()
 const mcpOAuthCallbackUrl = computed(() => `${window.location.origin}/api/oauth/mcp/callback`)
 const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedDuring: 2000 })
+
+const confirmDeleteOpen = computed({
+  get: () => confirmDelete.value !== null,
+  set: (value: boolean) => {
+    if (!value) confirmDelete.value = null
+  },
+})
+
+const confirmDeleteDescription = computed(() =>
+  confirmDelete.value
+    ? `Remove ${confirmDelete.value.name} (${confirmDelete.value.slug}) and its stored credentials? Agents configured with its tools will no longer be offered them.`
+    : '',
+)
 </script>
 
 <template>
@@ -325,6 +339,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
                 id="mcp-url"
                 v-model="form.url"
                 type="url"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="https://mcp.example.com/mcp"
                 data-mcp-url
               />
@@ -349,7 +366,15 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
 
               <Field v-if="form.authKind === 'header'">
                 <FieldLabel for="mcp-auth-header">Header name</FieldLabel>
-                <Input id="mcp-auth-header" v-model="form.authHeaderName" placeholder="X-API-Key" data-mcp-header />
+                <Input
+                  id="mcp-auth-header"
+                  v-model="form.authHeaderName"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="X-API-Key"
+                  data-mcp-header
+                />
               </Field>
             </FieldGroup>
 
@@ -388,6 +413,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
                   <Input
                     id="mcp-oauth-client-id"
                     v-model="form.oauthClientId"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     placeholder="Leave blank for Dynamic Client Registration"
                     data-mcp-oauth-client-id
                   />
@@ -397,6 +425,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
                   <Input
                     id="mcp-oauth-scopes"
                     v-model="form.oauthScopes"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                     placeholder="Auto-discovered if blank"
                     data-mcp-oauth-scopes
                   />
@@ -405,10 +436,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
 
               <Field>
                 <FieldLabel for="mcp-secret">Client secret (optional)</FieldLabel>
-                <Input
+                <SecretInput
                   id="mcp-secret"
                   v-model="form.secret"
-                  type="password"
                   autocomplete="new-password"
                   :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Only needed for confidential pre-registered clients'"
                   data-mcp-secret
@@ -418,10 +448,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
 
             <Field v-else-if="form.authKind !== 'none'">
               <FieldLabel for="mcp-secret">Token / secret</FieldLabel>
-              <Input
+              <SecretInput
                 id="mcp-secret"
                 v-model="form.secret"
-                type="password"
                 autocomplete="new-password"
                 :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Paste API token or header secret'"
                 data-mcp-secret
@@ -449,6 +478,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
                 <Input
                   id="mcp-command"
                   v-model="form.command"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   placeholder="npx or uvx"
                   class="font-mono"
                   data-mcp-command
@@ -462,6 +494,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
                   id="mcp-args"
                   v-model="form.argsText"
                   rows="3"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   class="font-mono text-xs"
                   placeholder="-y&#10;@playwright/mcp@latest"
                   data-mcp-args
@@ -508,6 +543,9 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
               <Input
                 id="mcp-slug"
                 v-model="form.slug"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="lowercase_slug"
                 data-mcp-slug
               />
@@ -663,6 +701,7 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
               type="button"
               size="sm"
               variant="outline"
+              class="text-destructive hover:bg-destructive/10"
               :disabled="isMcpBusy"
               :data-mcp-delete="server.slug"
               @click="confirmDelete = server"
@@ -754,27 +793,16 @@ const { copy: copyCallbackUrl, copied: copiedCallback } = useClipboard({ copiedD
       </Card>
     </div>
 
-    <Dialog :open="confirmDelete !== null" @update:open="(open) => { if (!open) confirmDelete = null }">
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Remove MCP server</DialogTitle>
-          <DialogDescription>
-            Remove <span class="font-semibold">{{ confirmDelete?.name }}</span> ({{ confirmDelete?.slug }}) and its stored credentials? Agents configured with its tools will no longer be offered them.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="confirmDelete = null">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            :disabled="isMcpBusy"
-            data-mcp-confirm-delete
-            @click="confirmDelete && runRemoveMcp(confirmDelete.slug)"
-          >
-            Remove
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="confirmDeleteOpen"
+      title="Remove MCP server?"
+      :description="confirmDeleteDescription"
+      confirm-label="Remove"
+      confirming-label="Removing…"
+      variant="destructive"
+      :busy="isMcpBusy"
+      confirm-test-id="mcp-confirm-delete"
+      @confirm="confirmDelete && runRemoveMcp(confirmDelete.slug)"
+    />
   </section>
 </template>

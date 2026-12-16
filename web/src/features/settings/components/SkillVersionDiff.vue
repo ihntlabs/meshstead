@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ArrowLeftRight } from '@lucide/vue'
 import { useQuery } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getSkillVersion } from '../skillsApi'
 
@@ -29,8 +31,25 @@ const props = defineProps<{
   initialCompare: number
 }>()
 
+const idPrefix = useId()
 const baseVersion = ref(props.initialBase)
 const compareVersion = ref(props.initialCompare)
+
+const baseVersionModel = computed({
+  get: () => String(baseVersion.value),
+  set: (v: string) => {
+    const parsed = Number(v)
+    if (Number.isFinite(parsed) && parsed > 0) baseVersion.value = parsed
+  },
+})
+
+const compareVersionModel = computed({
+  get: () => String(compareVersion.value),
+  set: (v: string) => {
+    const parsed = Number(v)
+    if (Number.isFinite(parsed) && parsed > 0) compareVersion.value = parsed
+  },
+})
 
 watch(
   () => [props.skillId, props.initialBase, props.initialCompare] as const,
@@ -207,16 +226,17 @@ const linePrefix = (kind: DiffLine['kind']) => (kind === 'add' ? '+' : kind === 
 <template>
   <div data-version-diff class="flex min-w-0 flex-col gap-4">
     <div class="flex flex-wrap items-end gap-2 rounded-xl border bg-muted/20 p-3">
-      <label class="flex min-w-[7rem] flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
-        Base
-        <select
-          v-model.number="baseVersion"
-          data-diff-base
-          class="h-9 rounded-lg border bg-card px-2.5 text-sm font-normal text-foreground"
-        >
-          <option v-for="v in versions" :key="v" :value="v">v{{ v }}</option>
-        </select>
-      </label>
+      <div class="flex min-w-[7rem] flex-1 flex-col gap-1">
+        <Label :for="`${idPrefix}-base`" class="text-xs font-semibold text-muted-foreground">Base</Label>
+        <Select v-model="baseVersionModel">
+          <SelectTrigger :id="`${idPrefix}-base`" data-diff-base class="h-9 w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="v in versions" :key="v" :value="String(v)">v{{ v }}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
       <Button
         type="button"
@@ -229,16 +249,17 @@ const linePrefix = (kind: DiffLine['kind']) => (kind === 'add' ? '+' : kind === 
         <ArrowLeftRight class="size-4" />
       </Button>
 
-      <label class="flex min-w-[7rem] flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
-        Compare
-        <select
-          v-model.number="compareVersion"
-          data-diff-compare
-          class="h-9 rounded-lg border bg-card px-2.5 text-sm font-normal text-foreground"
-        >
-          <option v-for="v in versions" :key="v" :value="v">v{{ v }}</option>
-        </select>
-      </label>
+      <div class="flex min-w-[7rem] flex-1 flex-col gap-1">
+        <Label :for="`${idPrefix}-compare`" class="text-xs font-semibold text-muted-foreground">Compare</Label>
+        <Select v-model="compareVersionModel">
+          <SelectTrigger :id="`${idPrefix}-compare`" data-diff-compare class="h-9 w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="v in versions" :key="v" :value="String(v)">v{{ v }}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
     </div>
 
     <div v-if="loading" class="flex flex-col gap-2 rounded-xl border bg-card p-3" aria-busy="true" aria-label="Loading diff">

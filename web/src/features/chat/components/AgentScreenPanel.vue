@@ -3,6 +3,7 @@ import { ExternalLink, Hand, Monitor, Power, RefreshCw, X } from '@lucide/vue'
 import { ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/shared/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
 import { useResizablePanel } from '../composables/useResizablePanel'
@@ -159,14 +160,14 @@ async function openNewTab() {
 
     <header class="flex min-h-14 items-center gap-2 border-b px-3 py-2">
       <Monitor class="size-4 shrink-0 text-primary" />
-      <select
-        v-if="agents.length > 1"
-        v-model="selectedAgent"
-        aria-label="Select agent screen"
-        class="h-8 rounded-lg border bg-background px-2 text-sm font-medium"
-      >
-        <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-      </select>
+      <Select v-if="agents.length > 1" v-model="selectedAgent">
+        <SelectTrigger aria-label="Select agent screen" class="h-8 w-auto min-w-[7rem] text-sm font-medium">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</SelectItem>
+        </SelectContent>
+      </Select>
       <span v-else class="truncate text-sm font-semibold">
         {{ agents[0]?.displayName ?? 'Agent' }} screen
       </span>

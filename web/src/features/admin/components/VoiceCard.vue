@@ -18,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { listProviderSettings } from '../api'
@@ -303,7 +304,14 @@ async function runTest(mode: 'stt' | 'tts') {
 
               <Field v-if="sttKind === 'openai-custom' || sttKind === 'elevenlabs'">
                 <FieldLabel for="voice-stt-model">STT model</FieldLabel>
-                <Input id="voice-stt-model" v-model="sttModel" :placeholder="sttDefaultModel" />
+                <Input
+                  id="voice-stt-model"
+                  v-model="sttModel"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :placeholder="sttDefaultModel"
+                />
               </Field>
             </div>
 
@@ -314,27 +322,49 @@ async function runTest(mode: 'stt' | 'tts') {
             <div v-if="sttKind !== 'browser'" class="grid gap-4 sm:grid-cols-2">
               <Field v-if="sttKind === 'provider'">
                 <FieldLabel for="voice-stt-model">STT model</FieldLabel>
-                <Input id="voice-stt-model" v-model="sttModel" placeholder="whisper-1" />
+                <Input
+                  id="voice-stt-model"
+                  v-model="sttModel"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="whisper-1"
+                />
               </Field>
 
               <Field v-if="sttKind === 'openai-custom'">
                 <FieldLabel for="voice-stt-baseurl">Base URL</FieldLabel>
-                <Input id="voice-stt-baseurl" v-model="sttBaseUrl" placeholder="http://10.0.0.10:8000/v1" />
+                <Input
+                  id="voice-stt-baseurl"
+                  v-model="sttBaseUrl"
+                  type="url"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="http://10.0.0.10:8000/v1"
+                />
               </Field>
 
               <Field v-if="sttKind === 'elevenlabs'">
                 <FieldLabel for="voice-stt-baseurl">Base URL (optional)</FieldLabel>
-                <Input id="voice-stt-baseurl" v-model="sttBaseUrl" placeholder="https://api.elevenlabs.io/v1" />
+                <Input
+                  id="voice-stt-baseurl"
+                  v-model="sttBaseUrl"
+                  type="url"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="https://api.elevenlabs.io/v1"
+                />
               </Field>
 
               <Field v-if="sttKind === 'elevenlabs' || sttKind === 'openai-custom'">
                 <FieldLabel for="voice-stt-apikey">
                   API Key {{ sttKind === 'openai-custom' ? '(optional)' : '' }}
                 </FieldLabel>
-                <Input
+                <SecretInput
                   id="voice-stt-apikey"
                   v-model="sttApiKey"
-                  type="password"
                   autocomplete="off"
                   :placeholder="sttKeySet ? `Key set${sttKeyLast4 ? ` (…${sttKeyLast4})` : ''} — leave blank to keep` : 'Enter API key'"
                 />
@@ -412,39 +442,75 @@ async function runTest(mode: 'stt' | 'tts') {
 
             <Field v-if="ttsKind === 'edge'">
               <FieldLabel for="voice-tts-voice">Edge voice</FieldLabel>
-              <Input id="voice-tts-voice" v-model="ttsVoice" placeholder="en-US-AriaNeural" />
+              <Input
+                id="voice-tts-voice"
+                v-model="ttsVoice"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="en-US-AriaNeural"
+              />
               <FieldDescription>No API key required. Agents can also set a voice override under Agents, Models &amp; Usage → Agents.</FieldDescription>
             </Field>
 
             <div v-if="ttsKind !== 'edge'" class="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel for="voice-tts-model">TTS model</FieldLabel>
-                <Input id="voice-tts-model" v-model="ttsModel" :placeholder="ttsDefaultModel" />
+                <Input
+                  id="voice-tts-model"
+                  v-model="ttsModel"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :placeholder="ttsDefaultModel"
+                />
               </Field>
               <Field>
                 <FieldLabel for="voice-tts-voice">{{ ttsKind === 'elevenlabs' ? 'Voice ID' : 'TTS voice' }}</FieldLabel>
-                <Input id="voice-tts-voice" v-model="ttsVoice" :placeholder="ttsDefaultVoice" />
+                <Input
+                  id="voice-tts-voice"
+                  v-model="ttsVoice"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  :placeholder="ttsDefaultVoice"
+                />
               </Field>
             </div>
 
             <div v-if="ttsKind === 'openai-custom' || ttsKind === 'elevenlabs'" class="grid gap-4 sm:grid-cols-2">
               <Field v-if="ttsKind === 'openai-custom'">
                 <FieldLabel for="voice-tts-baseurl">Base URL</FieldLabel>
-                <Input id="voice-tts-baseurl" v-model="ttsBaseUrl" placeholder="http://10.0.0.10:8880/v1" />
+                <Input
+                  id="voice-tts-baseurl"
+                  v-model="ttsBaseUrl"
+                  type="url"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="http://10.0.0.10:8880/v1"
+                />
               </Field>
               <Field v-else>
                 <FieldLabel for="voice-tts-baseurl">Base URL (optional)</FieldLabel>
-                <Input id="voice-tts-baseurl" v-model="ttsBaseUrl" placeholder="https://api.elevenlabs.io/v1" />
+                <Input
+                  id="voice-tts-baseurl"
+                  v-model="ttsBaseUrl"
+                  type="url"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="https://api.elevenlabs.io/v1"
+                />
               </Field>
 
               <Field>
                 <FieldLabel for="voice-tts-apikey">
                   API Key {{ ttsKind === 'openai-custom' ? '(optional)' : '' }}
                 </FieldLabel>
-                <Input
+                <SecretInput
                   id="voice-tts-apikey"
                   v-model="ttsApiKey"
-                  type="password"
                   autocomplete="off"
                   :placeholder="ttsKeySet ? `Key set${ttsKeyLast4 ? ` (…${ttsKeyLast4})` : ''} — leave blank to keep` : 'Enter API key'"
                 />

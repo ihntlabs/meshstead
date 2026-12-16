@@ -333,7 +333,7 @@ describe('SandboxPage', () => {
     const { wrapper, fetchMock } = await mountSwitch(initial, { status: 204 }, after)
 
     await wrapper.get('[data-network-restrict]').trigger('click')
-    await wrapper.get('[data-network-preset="packages"]').setValue(true)
+    await wrapper.get('[data-network-preset="packages"]').trigger('click')
     await wrapper.get('[data-network-hosts]').setValue('api.openai.com\n*.example.internal')
     await wrapper.get('[data-network-save-allowlist]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()

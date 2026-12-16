@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Kanban, Plus, Search, Settings, Trash2 } from '@lucide/vue'
+import { useEventListener } from '@vueuse/core'
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -10,12 +11,14 @@ import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import BoardColumn from '../components/BoardColumn.vue'
 import BoardSettingsDialog from '../components/BoardSettingsDialog.vue'
 import CardDetailDialog from '../components/CardDetailDialog.vue'
 import CreateBoardDialog from '../components/CreateBoardDialog.vue'
 import CreateCardDialog from '../components/CreateCardDialog.vue'
+import MoveCardDialog from '../components/MoveCardDialog.vue'
 import { useBoards } from '../composables/useBoards'
 import {
   CARD_COLUMNS,
@@ -31,6 +34,7 @@ const route = useRoute()
 const router = useRouter()
 const routeBoardId = computed(() => (typeof route.params.boardId === 'string' ? route.params.boardId : undefined))
 const columnsStrip = useTemplateRef<HTMLElement>('columnsStrip')
+const boardTablist = useTemplateRef<HTMLElement>('boardTablist')
 
 const {
   boards,
@@ -63,12 +67,25 @@ const createCardOpen = shallowRef(false)
 const boardSettingsOpen = shallowRef(false)
 const createCardColumn = shallowRef<CardColumn>('Backlog')
 const selectedCardId = shallowRef<string | null>(null)
+const movingCardId = shallowRef<string | null>(null)
 const activeMobileColumn = shallowRef<CardColumn>('Backlog')
 const confirmingArchiveBoard = shallowRef<{ id: string; name: string } | null>(null)
 
 const selectedCard = computed<WorkCard | null>(() => {
   if (!selectedCardId.value) return null
   return detailQuery.data.value?.cards.find((c) => c.id === selectedCardId.value) ?? null
+})
+
+const movingCardContext = computed(() => {
+  if (!movingCardId.value) return null
+  for (const col of CARD_COLUMNS) {
+    const list = cardsByColumn.value[col.id]
+    const idx = list.findIndex((c) => c.id === movingCardId.value)
+    if (idx >= 0) {
+      return { card: list[idx]!, index: idx, columnCount: list.length }
+    }
+  }
+  return null
 })
 
 // Support notification deep-links like /boards/:boardId?card=:cardId
@@ -87,6 +104,23 @@ function selectBoard(boardId: string) {
   void router.replace(`/boards/${boardId}`)
 }
 
+function onBoardTabKeydown(event: KeyboardEvent, index: number) {
+  const list = boards.value
+  if (list.length < 2) return
+  let nextIndex: number | null = null
+  if (event.key === 'ArrowRight') nextIndex = (index + 1) % list.length
+  else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + list.length) % list.length
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = list.length - 1
+  if (nextIndex === null) return
+  event.preventDefault()
+  const nextBoard = list[nextIndex]
+  if (!nextBoard) return
+  selectBoard(nextBoard.id)
+  const tabs = boardTablist.value?.querySelectorAll<HTMLElement>('[role="tab"]')
+  tabs?.[nextIndex]?.focus()
+}
+
 function openCreateCard(column: CardColumn) {
   createCardColumn.value = column
   createCardOpen.value = true
@@ -97,6 +131,33 @@ function jumpToColumn(column: CardColumn) {
   const el = columnsStrip.value?.querySelector<HTMLElement>(`[data-board-column="${column}"]`)
   el?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' })
 }
+
+function syncActiveMobileColumn() {
+  const strip = columnsStrip.value
+  if (!strip) return
+  const cols = Array.from(strip.querySelectorAll<HTMLElement>('[data-board-column]'))
+  if (!cols.length) return
+  const stripRect = strip.getBoundingClientRect()
+  const hasLayoutRects = cols.some((el) => el.getBoundingClientRect().width > 0)
+  let closestCol: CardColumn | null = null
+  let minDistance = Number.POSITIVE_INFINITY
+  for (const el of cols) {
+    const colId = el.dataset.boardColumn as CardColumn | undefined
+    if (!colId) continue
+    const distance = hasLayoutRects
+      ? Math.abs(el.getBoundingClientRect().left - stripRect.left)
+      : Math.abs(el.offsetLeft - strip.scrollLeft)
+    if (distance < minDistance) {
+      minDistance = distance
+      closestCol = colId
+    }
+  }
+  if (closestCol && closestCol !== activeMobileColumn.value) {
+    activeMobileColumn.value = closestCol
+  }
+}
+
+useEventListener(columnsStrip, 'scroll', syncActiveMobileColumn, { passive: true })
 
 async function handleCreateBoard(payload: CreateBoardInput) {
   try {
@@ -200,15 +261,19 @@ async function handleDeleteCard(cardId: string) {
         </div>
 
         <div v-if="boards.length" class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Boards">
+          <div ref="boardTablist" class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Boards">
             <Button
-              v-for="board in boards"
+              v-for="(board, idx) in boards"
               :key="board.id"
               type="button"
+              role="tab"
+              :aria-selected="board.id === selectedBoardId"
+              :tabindex="board.id === selectedBoardId ? 0 : -1"
               size="sm"
               class="pointer-coarse:min-h-11"
               :variant="board.id === selectedBoardId ? 'secondary' : 'ghost'"
               @click="selectBoard(board.id)"
+              @keydown="onBoardTabKeydown($event, idx)"
             >
               {{ board.name }}
               <span class="ml-1.5 text-xs text-muted-foreground tabular-nums">{{ board.totalCards }}</span>
@@ -220,17 +285,27 @@ async function handleDeleteCard(cardId: string) {
               <Search class="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
               <Input v-model="searchQuery" class="h-9 pl-8 text-sm" placeholder="Filter cards..." />
             </div>
-            <select v-model="assigneeFilter" aria-label="Filter by assignee" class="h-9 rounded-xl border bg-background px-2.5 text-sm">
-              <option value="all">All assignees</option>
-              <option value="unassigned">Unassigned</option>
-              <option v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="a.id">
-                {{ a.displayName }}
-              </option>
-            </select>
-            <select v-model="priorityFilter" aria-label="Filter by priority" class="h-9 rounded-xl border bg-background px-2.5 text-sm">
-              <option value="all">All priorities</option>
-              <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
-            </select>
+            <Select v-model="assigneeFilter">
+              <SelectTrigger aria-label="Filter by assignee" class="h-9 w-auto min-w-[9.5rem] rounded-xl text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All assignees</SelectItem>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                <SelectItem v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="a.id">
+                  {{ a.displayName }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <Select v-model="priorityFilter">
+              <SelectTrigger aria-label="Filter by priority" class="h-9 w-auto min-w-[8.5rem] rounded-xl text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All priorities</SelectItem>
+                <SelectItem v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</SelectItem>
+              </SelectContent>
+            </Select>
             <span
               v-if="activeBoard"
               data-auto-dispatch-pill
@@ -326,7 +401,7 @@ async function handleDeleteCard(cardId: string) {
             @add-card="openCreateCard"
             @select-card="selectedCardId = $event.id"
             @drop-card="handleDropCard"
-            @move-card="handleMoveCard"
+            @open-move="movingCardId = $event.id"
           />
         </div>
       </div>
@@ -366,6 +441,15 @@ async function handleDeleteCard(cardId: string) {
         :shared-rooms="sharedRooms"
         :busy="busy"
         @submit="handleSaveSettings"
+      />
+
+      <MoveCardDialog
+        :card="movingCardContext?.card ?? null"
+        :index="movingCardContext?.index ?? 0"
+        :column-count="movingCardContext?.columnCount ?? 1"
+        :busy="busy"
+        @close="movingCardId = null"
+        @move-card="(cardId, column, position, reason) => { movingCardId = null; handleMoveCard(cardId, column, position, reason) }"
       />
 
       <ConfirmDialog

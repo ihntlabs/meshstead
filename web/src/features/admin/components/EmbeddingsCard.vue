@@ -200,6 +200,9 @@ const loadError = computed(() =>
               <Input
                 id="embeddings-model"
                 v-model="model"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="text-embedding-3-small or nomic-embed-text"
                 @input="clearFeedback"
               />

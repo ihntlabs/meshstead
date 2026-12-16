@@ -9,6 +9,7 @@ import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -380,7 +381,7 @@ function scopeSummary(bridge: AdminLanBridgeView) {
 
     <!-- Scope Editor Dialog -->
     <Dialog :open="Boolean(scopeTarget)" @update:open="(v) => !v && (scopeTarget = null)">
-      <DialogContent class="max-w-[calc(100vw-2rem)] sm:max-w-lg">
+      <DialogContent class="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Bridge Scope — {{ scopeTarget?.name }}</DialogTitle>
           <DialogDescription>
@@ -413,11 +414,10 @@ function scopeSummary(bridge: AdminLanBridgeView) {
                 :key="room.id"
                 class="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted"
               >
-                <input
-                  type="checkbox"
-                  :checked="scopeForm.allowedRoomIds.includes(room.id)"
-                  @change="toggleRoomSelection(room.id)"
-                >
+                <Checkbox
+                  :model-value="scopeForm.allowedRoomIds.includes(room.id)"
+                  @update:model-value="() => toggleRoomSelection(room.id)"
+                />
                 <span>{{ room.name }}</span>
               </label>
             </div>
@@ -426,15 +426,24 @@ function scopeSummary(bridge: AdminLanBridgeView) {
           <div class="space-y-2 border-t border-border pt-3">
             <label class="flex cursor-pointer items-center justify-between gap-3 text-sm">
               <span>Allow scheduled jobs</span>
-              <input v-model="scopeForm.allowScheduledJobs" type="checkbox">
+              <Checkbox
+                :model-value="scopeForm.allowScheduledJobs"
+                @update:model-value="(v) => { scopeForm.allowScheduledJobs = v === true }"
+              />
             </label>
             <label class="flex cursor-pointer items-center justify-between gap-3 text-sm">
               <span>Allow external channels (Telegram / Discord / Slack)</span>
-              <input v-model="scopeForm.allowExternalChannels" type="checkbox">
+              <Checkbox
+                :model-value="scopeForm.allowExternalChannels"
+                @update:model-value="(v) => { scopeForm.allowExternalChannels = v === true }"
+              />
             </label>
             <label class="flex cursor-pointer items-center justify-between gap-3 text-sm">
               <span>Allow delegated subagents</span>
-              <input v-model="scopeForm.allowSubagents" type="checkbox">
+              <Checkbox
+                :model-value="scopeForm.allowSubagents"
+                @update:model-value="(v) => { scopeForm.allowSubagents = v === true }"
+              />
             </label>
           </div>
         </div>

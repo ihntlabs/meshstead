@@ -246,6 +246,9 @@ function handleSubmit() {
                 <span class="font-medium text-muted-foreground">Provider</span>
                 <Input
                   :model-value="row.provider"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   placeholder="openai"
                   @update:model-value="(v) => updateOverride(idx, { provider: String(v) })"
                 />
@@ -254,6 +257,9 @@ function handleSubmit() {
                 <span class="font-medium text-muted-foreground">Model</span>
                 <Input
                   :model-value="row.model"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
                   placeholder="custom-model"
                   @update:model-value="(v) => updateOverride(idx, { model: String(v) })"
                 />

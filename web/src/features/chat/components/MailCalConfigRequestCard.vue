@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { AlertTriangle, Calendar, Check, Eye, EyeOff, Lock, Mail, ShieldCheck, X } from '@lucide/vue'
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { AlertTriangle, Calendar, Check, Lock, Mail, ShieldCheck, X } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue'
 import { Alert } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { MailCalAccessMode, MailCalConfigRequest, MailCalConfigSubmitPayload } from '../types'
 
 const props = defineProps<{
@@ -49,12 +50,27 @@ const smtpUseTls = ref(props.configRequest.smtpUseTls)
 const calDavUrl = ref(props.configRequest.calDavUrl ?? '')
 const connectCalDav = ref(props.configRequest.offerCalDav && props.configRequest.target === 'fastmail')
 const mailAccessMode = ref<MailCalAccessMode>(props.configRequest.defaultAccessMode || 'full')
-const showPassword = ref(false)
+const accessModeGroup = useTemplateRef<HTMLElement>('accessModeGroup')
 const localError = ref<string | null>(null)
+
+function onAccessModeKeydown(event: KeyboardEvent, index: number) {
+  if (props.busy) return
+  let nextIndex: number | null = null
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % accessModeOptions.length
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + accessModeOptions.length) % accessModeOptions.length
+  else if (event.key === 'Home') nextIndex = 0
+  else if (event.key === 'End') nextIndex = accessModeOptions.length - 1
+  if (nextIndex === null) return
+  event.preventDefault()
+  const nextOpt = accessModeOptions[nextIndex]
+  if (!nextOpt) return
+  mailAccessMode.value = nextOpt.value
+  const radios = accessModeGroup.value?.querySelectorAll<HTMLElement>('[role="radio"]')
+  radios?.[nextIndex]?.focus()
+}
 
 function clearSecrets() {
   password.value = ''
-  showPassword.value = false
   localError.value = null
 }
 
@@ -377,31 +393,16 @@ function onSubmit() {
       <!-- Password / app password with visibility toggle -->
       <div class="flex flex-col gap-1.5">
         <Label :for="passwordId">{{ passwordLabel }}</Label>
-        <div class="relative flex items-center">
-          <Input
-            :id="passwordId"
-            v-model="password"
-            data-mailcal-config-input="password"
-            :type="showPassword ? 'text' : 'password'"
-            autocomplete="off"
-            :placeholder="passwordPlaceholder"
-            class="pr-11"
-            :disabled="busy"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-mailcal-config-toggle-visibility
-            class="absolute right-1 size-9 text-muted-foreground"
-            :aria-label="showPassword ? 'Hide password' : 'Show password'"
-            :disabled="busy"
-            @click="showPassword = !showPassword"
-          >
-            <EyeOff v-if="showPassword" class="size-4" aria-hidden="true" />
-            <Eye v-else class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        <SecretInput
+          :id="passwordId"
+          v-model="password"
+          data-mailcal-config-input="password"
+          autocomplete="off"
+          :placeholder="passwordPlaceholder"
+          show-label="Show password"
+          hide-label="Hide password"
+          :disabled="busy"
+        />
       </div>
 
       <!-- Optional Fastmail CalDAV toggle (default ON for Fastmail) -->
@@ -425,23 +426,26 @@ function onSubmit() {
       <div v-if="isMailTarget" class="flex flex-col gap-1.5">
         <span class="text-sm font-medium">Mail access mode</span>
         <div
+          ref="accessModeGroup"
           data-mailcal-config-access-mode
           role="radiogroup"
           aria-label="Mail access mode"
           class="grid grid-cols-3 gap-2"
         >
           <Button
-            v-for="opt in accessModeOptions"
+            v-for="(opt, idx) in accessModeOptions"
             :key="opt.value"
             type="button"
             size="sm"
             :variant="mailAccessMode === opt.value ? 'default' : 'outline'"
             :data-mailcal-config-mode="opt.value"
             :aria-checked="mailAccessMode === opt.value"
+            :tabindex="mailAccessMode === opt.value ? 0 : -1"
             role="radio"
-            class="min-h-10 text-xs sm:text-sm"
+            class="min-h-10 text-xs sm:text-sm pointer-coarse:min-h-11"
             :disabled="busy"
             @click="mailAccessMode = opt.value"
+            @keydown="onAccessModeKeydown($event, idx)"
           >
             {{ opt.label }}
           </Button>

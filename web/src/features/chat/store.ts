@@ -214,25 +214,25 @@ export const useChat = defineStore('chat', () => {
 
     // Vault cards sit chronologically in the thread by createdAt (after messages/files of the turn that created them,
     // before any later user/agent replies or live turns, and updated in place upon submission or cancellation).
-    for (const vr of [...vaultRequests.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+    for (const vr of vaultRequests.value.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
       const created = Date.parse(vr.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'vault', key: `vault:${vr.id}`, vaultRequest: vr })
     }
 
-    for (const cr of [...adminConfigRequests.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+    for (const cr of adminConfigRequests.value.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
       const created = Date.parse(cr.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'adminConfig', key: `admin-config:${cr.id}`, adminConfigRequest: cr })
     }
 
-    for (const mc of [...mailCalConfigRequests.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+    for (const mc of mailCalConfigRequests.value.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
       const created = Date.parse(mc.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'mailCalConfig', key: `mail-cal-config:${mc.id}`, mailCalConfigRequest: mc })
     }
 
-    for (const el of [...mcpElicitations.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+    for (const el of mcpElicitations.value.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
       const created = Date.parse(el.createdAt)
       const at = items.findIndex((item) => item.kind === 'message' && Date.parse(item.message.at) > created)
       items.splice(at >= 0 ? at : items.length, 0, { kind: 'mcpElicitation', key: `mcp-elicitation:${el.id}`, elicitation: el })

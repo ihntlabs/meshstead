@@ -2,7 +2,7 @@
 import { Brain, ChevronDown, Download, Upload, Users } from '@lucide/vue'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { listAgents } from '@/features/admin/api'
@@ -11,7 +11,7 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -44,6 +44,35 @@ const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const agentName = (id: string) => agents.data.value?.find((a) => a.id === id)?.displayName ?? id
 
 const view = ref<'all' | 'people'>('all')
+const viewTablistRef = useTemplateRef<HTMLElement>('viewTablist')
+
+function onViewTabKeydown(event: KeyboardEvent) {
+  const order: Array<'all' | 'people'> = ['all', 'people']
+  const currentIdx = order.indexOf(view.value)
+  let nextIdx: number
+  switch (event.key) {
+    case 'ArrowRight':
+      nextIdx = (currentIdx + 1) % order.length
+      break
+    case 'ArrowLeft':
+      nextIdx = (currentIdx - 1 + order.length) % order.length
+      break
+    case 'Home':
+      nextIdx = 0
+      break
+    case 'End':
+      nextIdx = order.length - 1
+      break
+    default:
+      return
+  }
+  const nextView = order[nextIdx]
+  if (!nextView) return
+  event.preventDefault()
+  view.value = nextView
+  const selector = nextView === 'all' ? '[data-view-all]' : '[data-view-people]'
+  viewTablistRef.value?.querySelector<HTMLButtonElement>(selector)?.focus()
+}
 const exportIncludeLearned = ref(false)
 const search = ref('')
 const searched = refDebounced(search, 300)
@@ -106,6 +135,12 @@ const fromText = (m: KnownItem) => fromLabel(m.from)
 
 const editing = ref<{ id: string; text: string } | null>(null)
 const forgetting = ref<{ kind: 'note' | 'learned'; id: string; text: string } | null>(null)
+const forgetDialogOpen = computed({
+  get: () => forgetting.value !== null,
+  set: (open: boolean) => {
+    if (!open) forgetting.value = null
+  },
+})
 const importOpen = ref(false)
 // Forgetting or editing restarts the list from its first page: a row that moved is never skipped.
 const refresh = () => queryClient.invalidateQueries({ queryKey: keys.memories.root() })
@@ -146,16 +181,18 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-1 rounded-xl border bg-muted/40 p-1" role="tablist" aria-label="Memory view">
+      <div ref="viewTablist" class="flex items-center gap-1 rounded-xl border bg-muted/40 p-1" role="tablist" aria-label="Memory view">
         <Button
           type="button"
           size="sm"
           role="tab"
           :aria-selected="view === 'all'"
+          :tabindex="view === 'all' ? 0 : -1"
           :variant="view === 'all' ? 'default' : 'ghost'"
           class="min-h-8 pointer-coarse:min-h-11"
           data-view-all
           @click="view = 'all'"
+          @keydown="onViewTabKeydown"
         >
           All memories
         </Button>
@@ -164,10 +201,12 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
           size="sm"
           role="tab"
           :aria-selected="view === 'people'"
+          :tabindex="view === 'people' ? 0 : -1"
           :variant="view === 'people' ? 'default' : 'ghost'"
           class="min-h-8 pointer-coarse:min-h-11"
           data-view-people
           @click="view = 'people'"
+          @keydown="onViewTabKeydown"
         >
           <Users class="mr-1.5 size-4" />
           People cards
@@ -372,18 +411,17 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     <Button v-if="known.hasNextPage.value" data-more variant="outline" class="self-start" :disabled="known.isFetching.value" @click="known.fetchNextPage()">Show more</Button>
     </template>
 
-    <Dialog :open="forgetting !== null" @update:open="(open) => { if (!open) forgetting = null }">
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Forget this?</DialogTitle>
-          <DialogDescription>{{ forgetting?.text }}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" @click="forgetting = null">Cancel</Button>
-          <Button variant="destructive" data-confirm :disabled="forget.isPending.value" @click="forgetting && forget.mutate({ kind: forgetting.kind, id: forgetting.id })">Forget</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="forgetDialogOpen"
+      title="Forget this?"
+      :description="forgetting?.text ?? ''"
+      confirm-label="Forget"
+      confirming-label="Forgetting…"
+      confirm-test-id="confirm-forget-memory"
+      variant="destructive"
+      :busy="forget.isPending.value"
+      @confirm="forgetting && forget.mutate({ kind: forgetting.kind, id: forgetting.id })"
+    />
 
     <MemoryImportDialog v-model:open="importOpen" :agents="agentChoices" @imported="refresh()" />
   </AdminPage>

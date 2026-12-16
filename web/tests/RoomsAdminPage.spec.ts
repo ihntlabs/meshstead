@@ -484,7 +484,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       expect(card.get('[data-room-agents]').text()).toContain('The cartographer')
 
       await wrapper.get('input#room-name').setValue('Eng Standup')
-      await wrapper.get('[data-room-group-select]').setValue('g-eng')
+      wrapper.get('form').findComponent({ name: 'Select' }).vm.$emit('update:modelValue', 'g-eng')
       await flush()
       const checkboxes = wrapper.get('form').findAll('button[role="checkbox"]')
       // Index 0: Everyone in org, Index 1: Open to everyone in this group

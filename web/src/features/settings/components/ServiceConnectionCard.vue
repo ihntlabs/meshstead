@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import type { ServiceConnectionView } from '../connectionsApi'
 import OAuthConnectBanner from './OAuthConnectBanner.vue'
 
@@ -83,6 +84,9 @@ const submitLabel = computed(() =>
           type="url"
           inputmode="url"
           autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
           placeholder="http://192.168.1.20:8123"
           :disabled="busy"
         />
@@ -92,10 +96,9 @@ const submitLabel = computed(() =>
       <div class="flex flex-col gap-3 sm:flex-row">
         <Field class="min-w-0 flex-1">
           <FieldLabel :for="`token-${card.kind}`">{{ card.secretLabel }}</FieldLabel>
-          <Input
+          <SecretInput
             :id="`token-${card.kind}`"
             v-model="secretModel"
-            type="password"
             autocomplete="off"
             :disabled="busy"
           />

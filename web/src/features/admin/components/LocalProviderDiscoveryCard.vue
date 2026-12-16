@@ -80,6 +80,9 @@ onMounted(() => {
           :id="urlInputId"
           v-model="customLocalUrl"
           type="url"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
           data-discover-custom-url
           placeholder="Optional local LAN address (e.g. http://192.168.1.20:11434)"
           class="sm:max-w-md"

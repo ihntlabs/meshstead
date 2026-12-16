@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
 import ActiveSessionsCard from '../components/ActiveSessionsCard.vue'
@@ -178,10 +179,9 @@ async function confirmUnlinkOidc() {
           >
             <Field class="flex-1">
               <FieldLabel for="reverify-password-input">Current password</FieldLabel>
-              <Input
+              <SecretInput
                 id="reverify-password-input"
                 v-model="reverifyPasswordText"
-                type="password"
                 autocomplete="current-password"
                 required
               />
@@ -222,11 +222,11 @@ async function confirmUnlinkOidc() {
                 <FieldGroup>
                   <Field>
                     <FieldLabel for="current-password">Current password</FieldLabel>
-                    <Input id="current-password" v-model="currentPassword" type="password" autocomplete="current-password" required />
+                    <SecretInput id="current-password" v-model="currentPassword" autocomplete="current-password" required />
                   </Field>
                   <Field>
                     <FieldLabel for="new-password">New password</FieldLabel>
-                    <Input id="new-password" v-model="nextPassword" type="password" autocomplete="new-password" maxlength="128" required />
+                    <SecretInput id="new-password" v-model="nextPassword" autocomplete="new-password" maxlength="128" required />
                     <FieldDescription>At least 10 characters.</FieldDescription>
                   </Field>
                 </FieldGroup>
@@ -243,11 +243,11 @@ async function confirmUnlinkOidc() {
                 <FieldGroup>
                   <Field>
                     <FieldLabel for="rename-name">New username</FieldLabel>
-                    <Input id="rename-name" v-model="renameTo" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+                    <Input id="rename-name" v-model="renameTo" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="32" required />
                   </Field>
                   <Field>
                     <FieldLabel for="rename-password">Current password</FieldLabel>
-                    <Input id="rename-password" v-model="renamePassword" type="password" autocomplete="current-password" required />
+                    <SecretInput id="rename-password" v-model="renamePassword" autocomplete="current-password" required />
                   </Field>
                 </FieldGroup>
                 <p v-if="passwordErrors.rename" data-error role="alert" class="text-sm font-semibold text-destructive">{{ passwordErrors.rename }}</p>
@@ -287,11 +287,11 @@ async function confirmUnlinkOidc() {
             <FieldGroup>
               <Field>
                 <FieldLabel for="add-name">Username</FieldLabel>
-                <Input id="add-name" v-model="addName" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+                <Input id="add-name" v-model="addName" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="32" required />
               </Field>
               <Field>
                 <FieldLabel for="add-password">Password</FieldLabel>
-                <Input id="add-password" v-model="addPasswordText" type="password" autocomplete="new-password" maxlength="128" required />
+                <SecretInput id="add-password" v-model="addPasswordText" autocomplete="new-password" maxlength="128" required />
                 <FieldDescription>At least 10 characters.</FieldDescription>
               </Field>
             </FieldGroup>

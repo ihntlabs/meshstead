@@ -10,7 +10,7 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -139,6 +139,13 @@ const deactivateMutation = useMutation({
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not deactivate member.'),
 })
 
+const confirmDeactivateOpen = computed({
+  get: () => confirmDeactivate.value !== null,
+  set: (value: boolean) => {
+    if (!value && !deactivateMutation.isPending.value) confirmDeactivate.value = null
+  },
+})
+
 const reactivateMutation = useMutation({
   mutationFn: (personId: string) => reactivatePerson(personId),
   onSuccess: () => {
@@ -179,7 +186,15 @@ const reactivateMutation = useMutation({
             </div>
             <Field>
               <FieldLabel for="person-email">Email (optional)</FieldLabel>
-              <Input id="person-email" v-model="email" type="email" placeholder="member@example.com" />
+              <Input
+                id="person-email"
+                v-model="email"
+                type="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="member@example.com"
+              />
             </Field>
             <p class="text-sm text-muted-foreground">{{ roleHelp[role] }}</p>
             <Button type="submit" size="lg" class="self-start" :disabled="busy || !name.trim()">Add and get invite link</Button>
@@ -221,6 +236,9 @@ const reactivateMutation = useMutation({
               <Input
                 v-model="emailDraft"
                 type="email"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 placeholder="member@example.com"
                 aria-label="Member email"
                 class="h-8 w-52 text-sm"
@@ -256,7 +274,7 @@ const reactivateMutation = useMutation({
               v-if="!person.disabledAt"
               variant="ghost"
               size="sm"
-              class="text-destructive hover:text-destructive"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive"
               :disabled="deactivateMutation.isPending.value"
               @click="confirmDeactivate = person"
             >
@@ -276,27 +294,16 @@ const reactivateMutation = useMutation({
       </ul>
     </section>
 
-    <Dialog :open="confirmDeactivate !== null" @update:open="(now) => { if (!now) confirmDeactivate = null }">
-      <DialogContent class="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Deactivate {{ confirmDeactivate?.displayName }}?</DialogTitle>
-          <DialogDescription>
-            They will be signed out, their personal API keys will be revoked, and they will be removed from shared rooms.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" @click="confirmDeactivate = null">Cancel</Button>
-          <Button
-            type="button"
-            variant="destructive"
-            data-confirm-deactivate
-            :disabled="deactivateMutation.isPending.value"
-            @click="confirmDeactivate && deactivateMutation.mutate(confirmDeactivate.id)"
-          >
-            Deactivate
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      v-model:open="confirmDeactivateOpen"
+      :title="`Deactivate ${confirmDeactivate?.displayName ?? 'member'}?`"
+      description="They will be signed out, their personal API keys will be revoked, and they will be removed from shared rooms."
+      confirm-label="Deactivate"
+      confirming-label="Deactivating…"
+      variant="destructive"
+      :busy="deactivateMutation.isPending.value"
+      confirm-test-id="confirm-deactivate-person"
+      @confirm="confirmDeactivate && deactivateMutation.mutate(confirmDeactivate.id)"
+    />
   </AdminPage>
 </template>

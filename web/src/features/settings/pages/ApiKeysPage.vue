@@ -11,10 +11,12 @@ import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { createApiKey, listApiKeys, revokeApiKey, type ApiKeyCreated } from '../apiKeysApi'
 
@@ -48,8 +50,15 @@ function agentDisplayName(id: string) {
   return agentNameById.value.get(id) ?? id
 }
 
+const NO_AGENT = '__none__'
 const name = ref('')
 const defaultAgentId = ref('')
+const selectedAgentId = computed({
+  get: () => defaultAgentId.value || NO_AGENT,
+  set: (v: string) => {
+    defaultAgentId.value = v === NO_AGENT ? '' : v
+  },
+})
 const allowAdmin = ref(false)
 const createdKey = ref<ApiKeyCreated | null>(null)
 const { copy, copied } = useClipboard({ copiedDuring: 2000, legacy: true })
@@ -132,46 +141,49 @@ function formatDate(iso: string | null) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form class="flex flex-col gap-3 sm:flex-row sm:items-end" @submit.prevent="submit">
-          <div class="flex-1 space-y-1.5">
-            <Label for="api-key-name">Key name</Label>
-            <Input
-              id="api-key-name"
-              v-model="name"
-              placeholder="e.g. Local script, CLI tool"
-              maxlength="100"
+        <form class="flex flex-col gap-3" @submit.prevent="submit">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div class="flex-1 space-y-1.5">
+              <Label for="api-key-name">Key name</Label>
+              <Input
+                id="api-key-name"
+                v-model="name"
+                placeholder="e.g. Local script, CLI tool"
+                maxlength="100"
+                :disabled="create.isPending.value"
+              />
+            </div>
+            <div class="w-full space-y-1.5 sm:w-52">
+              <Label for="api-key-agent">Default agent (optional)</Label>
+              <Select v-model="selectedAgentId" :disabled="create.isPending.value">
+                <SelectTrigger id="api-key-agent" class="w-full">
+                  <SelectValue placeholder="None" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="NO_AGENT">None</SelectItem>
+                  <SelectItem v-for="a in agents" :key="a.id" :value="a.id">
+                    {{ a.displayName }} ({{ a.id }})
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button type="submit" :disabled="create.isPending.value">
+              <Plus class="mr-1.5 size-4" />
+              Create API key
+            </Button>
+          </div>
+          <div v-if="isAdmin" class="flex items-center gap-2 text-sm text-muted-foreground">
+            <Checkbox
+              id="api-key-allow-admin"
+              :model-value="allowAdmin"
               :disabled="create.isPending.value"
+              @update:model-value="(v) => { allowAdmin = v === true }"
             />
+            <Label for="api-key-allow-admin" class="cursor-pointer font-normal text-muted-foreground">
+              Allow admin endpoints (<code class="font-mono text-xs">/api/admin/*</code>); off by default
+            </Label>
           </div>
-          <div class="w-full space-y-1.5 sm:w-52">
-            <Label for="api-key-agent">Default agent (optional)</Label>
-            <select
-              id="api-key-agent"
-              v-model="defaultAgentId"
-              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              :disabled="create.isPending.value"
-            >
-              <option value="">None</option>
-              <option v-for="a in agents" :key="a.id" :value="a.id">
-                {{ a.displayName }} ({{ a.id }})
-              </option>
-            </select>
-          </div>
-          <Button type="submit" :disabled="create.isPending.value">
-            <Plus class="mr-1.5 size-4" />
-            Create API key
-          </Button>
         </form>
-        <label v-if="isAdmin" class="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <input
-            id="api-key-allow-admin"
-            v-model="allowAdmin"
-            type="checkbox"
-            class="size-4 rounded border-input accent-primary"
-            :disabled="create.isPending.value"
-          />
-          <span>Allow admin endpoints (<code class="font-mono text-xs">/api/admin/*</code>); off by default</span>
-        </label>
         <p v-if="formError" class="mt-2 text-sm text-destructive">
           {{ formError }}
         </p>

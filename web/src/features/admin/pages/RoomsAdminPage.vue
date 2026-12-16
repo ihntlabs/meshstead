@@ -14,6 +14,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { listAgents, listSharedRooms, listPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import RoomChats from '../components/RoomChats.vue'
@@ -30,7 +31,15 @@ const rooms = computed(() => (roomsQuery.data.value ?? []).filter((r) => r.kind 
 const people = computed(() => peopleQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
 const groups = computed(() => groupsQuery.data.value ?? [])
+const NO_GROUP = '__none__'
 const draft = ref({ name: '', openToOrg: false, groupId: '', openToGroup: false, people: [] as string[], agents: [] as string[] })
+const selectedGroupValue = computed({
+  get: () => draft.value.groupId || NO_GROUP,
+  set: (value: string) => {
+    draft.value.groupId = value === NO_GROUP ? '' : value
+    if (!draft.value.groupId) draft.value.openToGroup = false
+  },
+})
 const chat = useChat()
 
 const groupName = (id: string) => groups.value.find((g) => g.id === id)?.name ?? id
@@ -107,18 +116,18 @@ const error = computed(() => {
               </span>
             </label>
             <div v-if="!draft.openToOrg && groups.length > 0" class="grid gap-2">
-              <label class="flex flex-col gap-1.5 text-sm font-semibold">
-                Group (optional)
-                <select
-                  v-model="draft.groupId"
-                  data-room-group-select
-                  class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
-                  @change="() => { if (!draft.groupId) draft.openToGroup = false }"
-                >
-                  <option value="">None (select members manually)</option>
-                  <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-                </select>
-              </label>
+              <Field>
+                <FieldLabel for="room-group-select">Group (optional)</FieldLabel>
+                <Select v-model="selectedGroupValue">
+                  <SelectTrigger id="room-group-select" data-room-group-select class="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem :value="NO_GROUP">None (select members manually)</SelectItem>
+                    <SelectItem v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
               <label v-if="draft.groupId" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
                 <Checkbox :model-value="draft.openToGroup" @update:model-value="(v) => (draft.openToGroup = v === true)" />
                 <span class="min-w-0 flex-1">

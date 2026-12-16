@@ -11,7 +11,7 @@ import type { ChatMessage } from '@/features/chat/types'
 import type { Job, JobRows } from '@/features/settings/jobsApi'
 import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
 import JobsPage from '@/features/settings/pages/JobsPage.vue'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { chooseOption, flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
 
@@ -168,9 +168,7 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     expect(dialog.querySelector('[data-share-preview-notice]')?.textContent).toContain('Preview (1 message selected)')
     expect(dialog.querySelector('[data-share-rendered-preview]')?.innerHTML).toContain('<strong>Jules</strong>')
 
-    const select = dialog.querySelector('[data-share-target-room]') as HTMLSelectElement
-    select.value = 'r-org'
-    select.dispatchEvent(new Event('change'))
+    await chooseOption(dialog.querySelector('[data-share-target-room]')!, 'All Hands (Everyone in organization)')
     await flush()
 
     const title = dialog.querySelector('[data-share-title]') as HTMLInputElement
@@ -359,14 +357,10 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     await flushPromises()
 
     const editDialog = document.querySelector('[role="dialog"]')!
-    const sourceSelect = editDialog.querySelector<HTMLSelectElement>('[data-arrival-source]')!
-    sourceSelect.value = 'MailAndCalendar'
-    sourceSelect.dispatchEvent(new Event('change'))
+    await chooseOption(editDialog.querySelector('[data-arrival-source]')!, 'Mail & Calendar')
     await flushPromises()
 
-    const modeSelect = editDialog.querySelector<HTMLSelectElement>('[data-arrival-mode]')!
-    modeSelect.value = 'Always'
-    modeSelect.dispatchEvent(new Event('change'))
+    await chooseOption(editDialog.querySelector('[data-arrival-mode]')!, 'Always include fresh context')
     await flushPromises()
 
     const lookaheadInput = editDialog.querySelector<HTMLInputElement>('[data-arrival-lookahead]')!

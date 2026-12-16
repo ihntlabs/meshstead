@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
 import MailCalPage from '@/features/settings/pages/MailCalPage.vue'
+import { Select } from '@/shared/ui/select'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
@@ -65,7 +66,7 @@ async function mountMailCal(accounts: MailCalAccountView[], extra: Record<string
   return { wrapper, client, ...stub }
 }
 
-const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
+const dialog = () => document.querySelector('[role="dialog"], [role="alertdialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
 describe('MailCalPage', () => {
@@ -144,11 +145,11 @@ describe('MailCalPage', () => {
     await wrapper.get('[data-mail-cal-label]').setValue('workmail')
     await wrapper.get('[data-mail-cal-address]').setValue('alice@corp.test')
     await wrapper.get('[data-mail-cal-endpoint]').setValue('imap.corp.test:143')
-    await wrapper.get('[data-mail-cal-use-tls]').setValue(false)
+    await wrapper.get('[data-mail-cal-use-tls]').trigger('click')
     await wrapper.get('[data-mail-cal-username]').setValue('alice')
     await wrapper.get('[data-mail-cal-password]').setValue(PASSWORD)
     await wrapper.get('[data-mail-cal-smtp-endpoint]').setValue('smtp.corp.test:587')
-    await wrapper.get('[data-mail-cal-smtp-use-tls]').setValue(false)
+    await wrapper.get('[data-mail-cal-smtp-use-tls]').trigger('click')
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -381,15 +382,15 @@ describe('MailCalPage', () => {
 
     listRoute.body = [updated]
     const toggle = wrapper.get('[data-mail-cal-toggle-shared="mc-1"]')
-    expect((toggle.element as HTMLInputElement).checked).toBe(false)
-    await toggle.setValue(true)
+    expect(toggle.attributes('data-state')).toBe('unchecked')
+    await toggle.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
     const put = fetchMock.mock.calls.find(([input, init]) =>
       (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/mail-calendar/mc-1/shared-rooms'))
     expect(put).toBeDefined()
     expect(JSON.parse(put![1]!.body as string)).toEqual({ allowInSharedRoomsWithApproval: true })
-    expect((wrapper.get('[data-mail-cal-toggle-shared="mc-1"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('[data-mail-cal-toggle-shared="mc-1"]').attributes('data-state')).toBe('checked')
   })
 
   it('shows_readonly_shared_org_and_agent_accounts_for_non_admins', async () => {
@@ -477,7 +478,10 @@ describe('MailCalPage', () => {
     // 2. Admin creates Agent account for 'bill'
     adminListRoute.body = [orgSaved, agentSaved]
     await adminSection.get('[data-mail-cal-scope="agent"]').trigger('click')
-    await adminSection.get('[data-mail-cal-agent-select]').setValue('bill')
+    const agentSelect = wrapper.findAllComponents(Select).find((s) => s.find('[data-mail-cal-agent-select]').exists())
+    expect(agentSelect).toBeDefined()
+    agentSelect!.vm.$emit('update:modelValue', 'bill')
+    await flush()
     await adminSection.get('[data-mail-cal-label]').setValue('inbox')
     await adminSection.get('[data-mail-cal-address]').setValue('bill@fastmail.com')
     await adminSection.get('[data-mail-cal-endpoint]').setValue('https://api.fastmail.com')

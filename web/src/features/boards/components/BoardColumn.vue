@@ -18,7 +18,7 @@ interface Emits {
   addCard: [column: CardColumn]
   selectCard: [card: WorkCard]
   dropCard: [cardId: string, column: CardColumn, position?: number]
-  moveCard: [cardId: string, column: CardColumn, position?: number, reason?: string | null]
+  openMove: [card: WorkCard]
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -112,11 +112,9 @@ function onDrop(event: DragEvent) {
         <div @dragover="onCardDragOver($event, idx)">
           <WorkCardItem
             :card="card"
-            :index="idx"
-            :column-count="cards.length"
             :busy="busy"
             @select="emit('selectCard', $event)"
-            @move-card="(cardId, column, position, reason) => emit('moveCard', cardId, column, position, reason)"
+            @open-move="emit('openMove', $event)"
           />
         </div>
       </template>

@@ -78,7 +78,7 @@ describe('AdminConfigRequestCard', () => {
 
     const keyInput = wrapper.get('[data-admin-config-input="apiKey"]')
     expect(keyInput.attributes('type')).toBe('password')
-    await wrapper.get('[data-admin-config-toggle-visibility]').trigger('click')
+    await wrapper.get('[data-secret-toggle]').trigger('click')
     expect(keyInput.attributes('type')).toBe('text')
   })
 

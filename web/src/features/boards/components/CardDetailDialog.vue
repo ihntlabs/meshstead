@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ExternalLink, Globe, Monitor, Play, Plus, Trash2 } from '@lucide/vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listThreadPreviews, openPreview } from '@/features/chat/api'
@@ -8,10 +8,12 @@ import type { PreviewPartData } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import {
   CARD_COLUMNS,
@@ -45,7 +47,9 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-const reversedAuditTrail = computed(() => (props.card ? [...props.card.auditTrail].reverse() : []))
+const UNASSIGNED = '__unassigned__'
+const uid = useId()
+const reversedAuditTrail = computed(() => (props.card ? props.card.auditTrail.toReversed() : []))
 
 const canDispatch = computed(() => {
   const c = props.card
@@ -71,6 +75,13 @@ const labelsText = shallowRef('')
 const column = shallowRef<CardColumn>('Backlog')
 const blockedReason = shallowRef('')
 const selectedAssignee = shallowRef('')
+const assigneeSelectValue = computed({
+  get: () => selectedAssignee.value || UNASSIGNED,
+  set: (v: string) => {
+    selectedAssignee.value = v === UNASSIGNED ? '' : v
+    onAssigneeChange()
+  },
+})
 const criteria = ref<AcceptanceCriterionInput[]>([])
 const newCriterionText = shallowRef('')
 const commentBody = shallowRef('')
@@ -354,7 +365,7 @@ function submitComment() {
               type="button"
               size="sm"
               variant="outline"
-              class="h-7 px-2.5 text-xs"
+              class="h-7 px-2.5 text-xs pointer-coarse:min-h-11"
               data-card-preview-button
               :disabled="openingPreviewKey === `${preview.port}:${preview.path}`"
               @click="launchPreview(preview)"
@@ -367,7 +378,7 @@ function submitComment() {
               v-if="card.linkedRoomId && card.linkedThreadId"
               :to="`/rooms/${card.linkedRoomId}/threads/${card.linkedThreadId}`"
               data-open-card-thread
-              class="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-accent"
+              class="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-accent pointer-coarse:min-h-11"
             >
               <ExternalLink class="size-3.5" />
               Open thread
@@ -377,7 +388,7 @@ function submitComment() {
               type="button"
               size="sm"
               variant="secondary"
-              class="h-7 px-2.5 text-xs"
+              class="h-7 px-2.5 text-xs pointer-coarse:min-h-11"
               data-dispatch-card
               :disabled="busy || !canDispatch"
               @click="emit('dispatch', card.id)"
@@ -391,24 +402,45 @@ function submitComment() {
         <div class="grid grid-cols-1 gap-3 rounded-xl border bg-muted/25 p-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1">
             <Label for="detail-column">Column</Label>
-            <select id="detail-column" v-model="column" data-detail-column class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onMoveColumn">
-              <option v-for="col in CARD_COLUMNS" :key="col.id" :value="col.id">{{ col.label }}</option>
-            </select>
+            <Select
+              :model-value="column"
+              @update:model-value="(v) => { column = String(v) as CardColumn; onMoveColumn() }"
+            >
+              <SelectTrigger id="detail-column" data-detail-column class="h-9 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="col in CARD_COLUMNS" :key="col.id" :value="col.id">{{ col.label }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1">
             <Label for="detail-priority">Priority</Label>
-            <select id="detail-priority" v-model="priority" data-detail-priority class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onPriorityChange">
-              <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
-            </select>
+            <Select
+              :model-value="priority"
+              @update:model-value="(v) => { priority = String(v) as CardPriority; onPriorityChange() }"
+            >
+              <SelectTrigger id="detail-priority" data-detail-priority class="h-9 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1">
             <Label for="detail-assignee">Assignee</Label>
-            <select id="detail-assignee" v-model="selectedAssignee" data-detail-assignee class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onAssigneeChange">
-              <option value="">Unassigned</option>
-              <option v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="`${a.kind}:${a.id}`">
-                {{ a.displayName }} ({{ a.kind }})
-              </option>
-            </select>
+            <Select v-model="assigneeSelectValue">
+              <SelectTrigger id="detail-assignee" data-detail-assignee class="h-9 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="UNASSIGNED">Unassigned</SelectItem>
+                <SelectItem v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="`${a.kind}:${a.id}`">
+                  {{ a.displayName }} ({{ a.kind }})
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div v-if="column === 'Blocked'" class="flex flex-col gap-1 sm:col-span-3">
             <Label for="detail-blocked-reason">Blocked reason</Label>
@@ -437,14 +469,22 @@ function submitComment() {
           <h3 class="text-sm font-semibold">Acceptance criteria</h3>
           <ul class="flex flex-col gap-1.5">
             <li v-for="(item, index) in criteria" :key="item.id ?? index" class="flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
-              <input
-                type="checkbox"
-                :checked="item.checked"
-                class="size-4 shrink-0 rounded border-input accent-primary"
-                @change="toggleCriterion(index)"
+              <Checkbox
+                :model-value="item.checked"
+                :aria-label="`Toggle criterion: ${item.text}`"
+                data-criterion-checkbox
+                class="size-4 shrink-0"
+                @update:model-value="() => toggleCriterion(index)"
               />
               <span :class="item.checked ? 'min-w-0 flex-1 break-words line-through text-muted-foreground' : 'min-w-0 flex-1 break-words'">{{ item.text }}</span>
-              <Button type="button" variant="ghost" size="icon" class="size-6" aria-label="Remove criterion" @click="removeCriterion(index)">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-6 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                aria-label="Remove criterion"
+                @click="removeCriterion(index)"
+              >
                 <Trash2 class="size-3.5" />
               </Button>
             </li>
@@ -494,13 +534,15 @@ function submitComment() {
               <div class="flex items-center justify-between gap-2">
                 <label
                   v-if="card.column !== 'Done' && card.assignee?.kind === 'Agent'"
-                  class="flex items-center gap-2 text-xs text-muted-foreground"
+                  :for="`${uid}-comment-notify`"
+                  class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
                 >
-                  <input
-                    v-model="notifyAssignee"
-                    type="checkbox"
+                  <Checkbox
+                    :id="`${uid}-comment-notify`"
+                    :model-value="notifyAssignee"
                     data-comment-notify
-                    class="size-3.5 rounded border-input accent-primary"
+                    class="size-4"
+                    @update:model-value="(v) => { notifyAssignee = v === true }"
                   />
                   Notify assignee ({{ card.assignee.displayName }})
                 </label>

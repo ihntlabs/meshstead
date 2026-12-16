@@ -57,10 +57,10 @@ export type AgentDraft = ReturnType<typeof blankAgentDraft>
 function copyDraft(d: AgentDraft): AgentDraft {
   return {
     ...d,
-    tools: [...d.tools].sort(),
+    tools: d.tools.toSorted(),
     fallbacks: d.fallbacks.map((f) => newFallback(f.provider, f.model)),
-    groupIds: [...d.groupIds].sort(),
-    knowledgeCollectionIds: [...d.knowledgeCollectionIds].sort(),
+    groupIds: d.groupIds.toSorted(),
+    knowledgeCollectionIds: d.knowledgeCollectionIds.toSorted(),
     contextWindow: String(d.contextWindow ?? ''),
     commandSeconds: String(d.commandSeconds ?? ''),
   }
@@ -68,8 +68,8 @@ function copyDraft(d: AgentDraft): AgentDraft {
 
 function stringArraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false
-  const sa = [...a].sort()
-  const sb = [...b].sort()
+  const sa = a.toSorted()
+  const sb = b.toSorted()
   return sa.every((v, i) => v === sb[i])
 }
 
@@ -286,9 +286,9 @@ export function useAgents() {
     if (busy.value) await until(busy).toBe(false)
     if (!dirty.value) return true
     answer(false)
-    return new Promise((resolve) => {
-      asking.value = resolve
-    })
+    const { promise, resolve } = Promise.withResolvers<boolean>()
+    asking.value = resolve
+    return promise
   }
 
   async function edit(agent: AgentSummary) {

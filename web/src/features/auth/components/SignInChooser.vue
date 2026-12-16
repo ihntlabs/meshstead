@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Spinner } from '@/shared/ui/spinner'
 import { getInvite, type InviteInfo, registerPassword, registerPasskey } from '../api'
 import { INVITE_INVALID, passkeyErrorMessage, problemMessage } from '../messages'
@@ -137,7 +138,15 @@ const withPassword = () =>
               </Field>
               <Field>
                 <FieldLabel for="invite-password">{{ isReset ? 'New password' : 'Password' }}</FieldLabel>
-                <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
+                <SecretInput
+                  id="invite-password"
+                  v-model="password"
+                  autocomplete="new-password"
+                  maxlength="128"
+                  show-label="Show password"
+                  hide-label="Hide password"
+                  required
+                />
                 <FieldDescription>At least 10 characters.</FieldDescription>
               </Field>
             </FieldGroup>

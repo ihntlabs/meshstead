@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { toast } from 'vue-sonner'
 import { listGroups } from '@/features/admin/groupsApi'
 import { useSession } from '@/features/auth/store'
@@ -10,6 +10,8 @@ import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { createRoom } from '../api'
 import { useChat } from '../store'
 
@@ -29,10 +31,19 @@ const chat = useChat()
 const session = useSession()
 const queryClient = useQueryClient()
 
+const NO_GROUP = '__none__'
+const groupSelectId = useId()
 const name = ref('')
 const openToOrg = ref(false)
 const groupId = ref<string>(props.initialGroupId)
 const openToGroup = ref(props.initialGroupId ? props.initialOpenToGroup : false)
+const groupSelectValue = computed({
+  get: () => groupId.value || NO_GROUP,
+  set: (v: string) => {
+    groupId.value = v === NO_GROUP ? '' : v
+    if (!groupId.value) openToGroup.value = false
+  },
+})
 const picked = ref<string[]>([])
 const pickedAgents = ref<string[]>([])
 const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
@@ -93,17 +104,18 @@ const optionClass =
           </span>
         </label>
         <div v-if="!openToOrg && groups.length > 0" class="grid gap-2">
-          <label class="flex flex-col gap-1.5 text-sm font-semibold">
-            Group (optional)
-            <select
-              v-model="groupId"
-              class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
-              @change="() => { if (!groupId) openToGroup = false }"
-            >
-              <option value="">None (select members manually)</option>
-              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-            </select>
-          </label>
+          <div class="flex flex-col gap-1.5">
+            <Label :for="groupSelectId" class="text-sm font-semibold">Group (optional)</Label>
+            <Select v-model="groupSelectValue">
+              <SelectTrigger :id="groupSelectId" class="w-full rounded-xl">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NO_GROUP">None (select members manually)</SelectItem>
+                <SelectItem v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <label v-if="groupId" :class="optionClass">
             <Checkbox :model-value="openToGroup" @update:model-value="(v) => (openToGroup = v === true)" />
             <span class="min-w-0 flex-1">

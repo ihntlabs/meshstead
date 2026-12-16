@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { listRooms } from '@/features/chat/api'
 import type { AgentSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { createSharedSkill, createSkill, type SkillCreated } from '../skillsApi'
 
@@ -30,6 +34,7 @@ const emit = defineEmits<{
 const SHARED_SCOPE = '__shared__'
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
+const idPrefix = useId()
 const queryClient = useQueryClient()
 const name = ref('')
 const description = ref('')
@@ -40,6 +45,11 @@ const roomId = ref('')
 const allAgents = ref(true)
 const sharedAgents = shallowRef<string[]>([])
 let nextFileId = 1
+
+const scopeOptions = computed(() => [
+  ...(props.isAdmin ? [{ value: 'library' as const, label: 'Shared library (admin only)' }] : []),
+  ...(props.agent !== SHARED_SCOPE ? [{ value: 'room' as const, label: 'A specific conversation' }] : []),
+])
 
 const rooms = useQuery({
   queryKey: keys.rooms.all(),
@@ -165,6 +175,9 @@ const errorMessage = computed(() => {
           <Input
             v-model="name"
             data-create-name
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             placeholder="release-checklist"
             maxlength="64"
             required
@@ -221,6 +234,9 @@ const errorMessage = computed(() => {
               <Input
                 :model-value="file.path"
                 data-create-file-path
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 class="min-w-0 flex-1 font-mono text-xs"
                 placeholder="references/checklist.md"
                 aria-label="Support file path"
@@ -250,38 +266,54 @@ const errorMessage = computed(() => {
           </div>
         </div>
 
-        <label class="flex flex-col gap-1.5 text-sm font-semibold">
-          Scope
-          <select v-model="scope" data-create-scope class="h-10 rounded-xl border bg-card px-3 text-sm font-normal">
-            <option v-if="isAdmin" value="library">Shared library (admin only)</option>
-            <option v-if="agent !== SHARED_SCOPE" value="room">A specific conversation</option>
-          </select>
-        </label>
+        <div class="flex flex-col gap-1.5">
+          <Label :for="`${idPrefix}-scope`" class="text-sm font-semibold">Scope</Label>
+          <Select v-if="scopeOptions.length > 1" v-model="scope">
+            <SelectTrigger :id="`${idPrefix}-scope`" data-create-scope class="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="opt in scopeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</SelectItem>
+            </SelectContent>
+          </Select>
+          <div v-else-if="scopeOptions.length === 1" class="flex items-center">
+            <Badge variant="secondary" data-create-scope-badge>{{ scopeOptions[0]!.label }}</Badge>
+          </div>
+        </div>
 
-        <label v-if="scope === 'room'" class="flex flex-col gap-1.5 text-sm font-semibold">
-          Conversation
-          <select v-model="roomId" data-create-room class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" required>
-            <option value="" disabled>Select a conversation</option>
-            <option v-for="r in agentRooms" :key="r.id" :value="r.id">{{ r.name || 'Private chat' }}</option>
-          </select>
-        </label>
+        <div v-if="scope === 'room'" class="flex flex-col gap-1.5">
+          <Label :for="`${idPrefix}-room`" class="text-sm font-semibold">Conversation</Label>
+          <Select v-model="roomId" :disabled="agentRooms.length === 0">
+            <SelectTrigger :id="`${idPrefix}-room`" data-create-room class="w-full">
+              <SelectValue placeholder="Select a conversation" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="r in agentRooms" :key="r.id" :value="r.id">{{ r.name || 'Private chat' }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
 
         <div v-if="scope === 'library'" data-create-library-agents class="flex flex-col gap-2 rounded-xl border bg-secondary/20 p-3 text-sm">
-          <label class="flex min-h-8 items-center gap-2 font-semibold pointer-coarse:min-h-11">
-            <input v-model="allAgents" type="checkbox" data-create-all-agents />
-            All agents
-          </label>
+          <div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+            <Checkbox
+              :id="`${idPrefix}-all-agents`"
+              :model-value="allAgents"
+              data-create-all-agents
+              @update:model-value="(v) => { allAgents = v === true }"
+            />
+            <Label :for="`${idPrefix}-all-agents`" class="cursor-pointer font-semibold">All agents</Label>
+          </div>
           <div v-if="!allAgents" class="flex flex-col gap-1.5 pl-1">
             <p class="text-xs text-muted-foreground">Select agents that can use this shared skill:</p>
-            <label v-for="a in agents" :key="a.id" class="flex min-h-8 items-center gap-2 font-normal pointer-coarse:min-h-11">
-              <input
-                type="checkbox"
+            <div v-for="a in agents" :key="a.id" class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+              <Checkbox
+                :id="`${idPrefix}-agent-${a.id}`"
                 :data-create-agent="a.id"
-                :checked="sharedAgents.includes(a.id)"
-                @change="toggleSharedAgent(a.id, ($event.target as HTMLInputElement).checked)"
+                :model-value="sharedAgents.includes(a.id)"
+                @update:model-value="(v) => toggleSharedAgent(a.id, v === true)"
               />
-              {{ a.displayName }}
-            </label>
+              <Label :for="`${idPrefix}-agent-${a.id}`" class="cursor-pointer font-normal">{{ a.displayName }}</Label>
+            </div>
           </div>
         </div>
 

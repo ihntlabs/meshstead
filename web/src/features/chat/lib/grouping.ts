@@ -71,7 +71,7 @@ export function interleaveRemembered(rows: TimelineRow[], remembered: Remembered
   }
   if (!messageRowIndices.length) return rows
 
-  const sorted = [...remembered].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const sorted = remembered.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
   const buckets = new Map<number, RememberedItem[]>()
 
   for (const item of sorted) {

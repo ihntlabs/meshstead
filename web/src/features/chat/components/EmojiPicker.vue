@@ -163,7 +163,7 @@ onMounted(async () => {
 
     <div class="mt-2 flex items-center justify-between border-t border-border/60 pt-2">
       <span class="text-[11px] text-muted-foreground">Skin tone</span>
-      <div class="flex items-center gap-0.5" role="group" aria-label="Skin tone selector">
+      <div class="flex flex-wrap items-center gap-0.5" role="group" aria-label="Skin tone selector">
         <button
           v-for="swatch in SKIN_TONE_SWATCHES"
           :key="swatch.tone"
@@ -172,7 +172,7 @@ onMounted(async () => {
           :aria-pressed="skinTone === swatch.tone"
           :title="swatch.label"
           :class="cn(
-            'grid size-6 place-items-center rounded-md text-sm leading-none transition-colors',
+            'grid size-6 place-items-center rounded-md text-sm leading-none transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11',
             skinTone === swatch.tone ? 'bg-accent ring-1 ring-ring' : 'hover:bg-muted',
           )"
           @click="setSkinTone(swatch.tone)"
