@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
+import CapabilitiesPage from '@/features/admin/pages/CapabilitiesPage.vue'
 import ExternalMemoryCard from '@/features/admin/components/ExternalMemoryCard.vue'
 import { useSession } from '@/features/auth/store'
 import MemorySkillsPage from '@/features/settings/pages/MemorySkillsPage.vue'
@@ -248,8 +249,8 @@ describe('ExternalMemoryCard', () => {
   })
 })
 
-describe('MemorySkillsPage admin-only External memory tab', () => {
-  it('shows External memory tab for Admin and hides it for Member', async () => {
+describe('External memory lives in Admin Capabilities (never in personal MemorySkillsPage)', () => {
+  it('hides External memory from MemorySkillsPage for both Admin and Member, and renders it in CapabilitiesPage', async () => {
     setActivePinia(createPinia())
     const session = useSession()
     session.me = { personId: 'p1', name: 'Admin', role: 'Admin', orgId: 'o1', orgName: 'Org', hasPassword: true, hasPasskey: false } as never
@@ -258,6 +259,13 @@ describe('MemorySkillsPage admin-only External memory tab', () => {
       'GET /api/memories': { status: 200, body: [] },
       'GET /api/memories/learned': { status: 200, body: [] },
       'GET /api/skills': { status: 200, body: [] },
+      'GET /api/skills/unread': { status: 200, body: [] },
+      'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+      'GET /api/admin/gif': { status: 200, body: { kind: 'off', keySet: false, keyLast4: null } },
+      'GET /api/admin/voice': { status: 200, body: {} },
+      'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
+      'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
+      'GET /api/admin/memory/reconciliation': { status: 200, body: { cron: '15 3 * * *', lastRun: null } },
       [GET]: { status: 200, body: noneView },
     })
 
@@ -272,11 +280,12 @@ describe('MemorySkillsPage admin-only External memory tab', () => {
           AdminPage: { template: '<div><slot /></div>' },
           MemoriesPage: { template: '<div />' },
           SkillsPage: { template: '<div />' },
+          KnowledgePage: { template: '<div />' },
         },
       },
     })
     await settle()
-    expect(adminWrapper.text()).toContain('External memory')
+    expect(adminWrapper.text()).not.toContain('External memory')
     adminWrapper.unmount()
 
     session.me = { personId: 'p2', name: 'Member', role: 'Member', orgId: 'o1', orgName: 'Org', hasPassword: true, hasPasskey: false } as never
@@ -287,12 +296,32 @@ describe('MemorySkillsPage admin-only External memory tab', () => {
           AdminPage: { template: '<div><slot /></div>' },
           MemoriesPage: { template: '<div />' },
           SkillsPage: { template: '<div />' },
+          KnowledgePage: { template: '<div />' },
         },
       },
     })
     await settle()
     expect(memberWrapper.text()).not.toContain('External memory')
     memberWrapper.unmount()
+
+    const capWrapper = mount(CapabilitiesPage, {
+      global: {
+        plugins: [queryPlugin(testQueryClient()), router],
+        stubs: {
+          AdminPage: { template: '<div><slot /></div>' },
+          SearchCard: { template: '<div />' },
+          GifCard: { template: '<div />' },
+          VoiceCard: { template: '<div />' },
+          ImageGenCard: { template: '<div />' },
+          EmbeddingsCard: { template: '<div id="embeddings" />' },
+        },
+      },
+    })
+    await vi.dynamicImportSettled()
+    await settle()
+    expect(capWrapper.text()).toContain('Memory & external providers')
+    expect(capWrapper.text()).toContain('External memory provider')
+    capWrapper.unmount()
   })
 })
 

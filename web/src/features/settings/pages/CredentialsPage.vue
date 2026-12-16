@@ -1,0 +1,27 @@
+<script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+import AdminPage from '@/features/admin/components/AdminPage.vue'
+import { useQueryTab } from '@/shared/lib/useQueryTab'
+import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
+
+const ApiKeysPage = defineAsyncComponent(() => import('./ApiKeysPage.vue'))
+const SecretsPage = defineAsyncComponent(() => import('./SecretsPage.vue'))
+
+const tabs: PageTab[] = [
+  { id: 'secrets', label: 'Secrets' },
+  { id: 'api-keys', label: 'API keys' },
+]
+
+const activeTab = useQueryTab(tabs)
+</script>
+
+<template>
+  <AdminPage
+    title="Secrets & API Keys"
+    description="Manage your sealed secrets for commands and scheduled jobs, and personal API keys for external tools."
+  >
+    <PageTabs v-model="activeTab" :tabs="tabs" label="Secrets & API Keys sections" />
+    <ApiKeysPage v-if="activeTab === 'api-keys'" />
+    <SecretsPage v-else />
+  </AdminPage>
+</template>

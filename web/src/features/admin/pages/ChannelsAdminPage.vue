@@ -379,7 +379,7 @@ const loadError = computed(() => {
           @remove="removeMutation.mutate()"
         >
           <template #description>
-            Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Account & Channels → Channels.
+            Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Connected Accounts → Channels.
           </template>
           <template #hint>
             <p v-if="telegramStatus.hasPrimaryToken && !telegramStatus.threadedMode" class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
@@ -411,7 +411,7 @@ const loadError = computed(() => {
           @remove="removeDiscordMutation.mutate()"
         >
           <template #description>
-            Create an application in the Discord Developer Portal → Bot → Reset Token, paste the token below, and invite the bot to a shared server so people can DM it and link under Account & Channels → Channels.
+            Create an application in the Discord Developer Portal → Bot → Reset Token, paste the token below, and invite the bot to a shared server so people can DM it and link under Connected Accounts → Channels.
           </template>
           <template #hint>
             <p class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
@@ -444,7 +444,7 @@ const loadError = computed(() => {
           @remove="removeSlackMutation.mutate()"
         >
           <template #description>
-            Create a Slack App with Socket Mode enabled, paste the Bot User OAuth Token (xoxb-) and App-Level Token (xapp-) below so people can DM it and link under Account & Channels → Channels.
+            Create a Slack App with Socket Mode enabled, paste the Bot User OAuth Token (xoxb-) and App-Level Token (xapp-) below so people can DM it and link under Connected Accounts → Channels.
           </template>
           <template #hint>
             <p class="text-xs text-muted-foreground">

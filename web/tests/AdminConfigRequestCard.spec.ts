@@ -208,8 +208,8 @@ describe('AdminConfigRequestCard', () => {
 
     const notice = wrapper.get('[data-admin-config-chatgpt-notice]')
     expect(notice.text()).toContain('Sign in to your ChatGPT account')
-    expect(notice.text()).toContain('Admin → Model Providers')
-    expect(wrapper.get('[data-admin-config-chatgpt-link]').attributes('href')).toBe('/admin/providers')
+    expect(notice.text()).toContain('Agents & Models → Providers')
+    expect(wrapper.get('[data-admin-config-chatgpt-link]').attributes('href')).toBe('/admin/agents?tab=providers')
     expect(wrapper.get('[data-admin-config-submit]').text()).toBe('Save & Apply')
   })
 

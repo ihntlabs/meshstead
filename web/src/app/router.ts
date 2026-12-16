@@ -1,4 +1,11 @@
-import { createRouter, type RouterHistory } from 'vue-router'
+import {
+  createRouter,
+  type LocationQuery,
+  type LocationQueryRaw,
+  type RouteLocationNormalized,
+  type RouteLocationRaw,
+  type RouterHistory,
+} from 'vue-router'
 import { useSession } from '@/features/auth/store'
 // One component for every chat route, so moving between rooms and threads never remounts it.
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
@@ -16,6 +23,54 @@ declare module 'vue-router' {
   }
 }
 
+type QueryCarrier = { query: LocationQuery; hash: string }
+
+function queryTab(to: Pick<QueryCarrier, 'query'>): string {
+  const raw = to.query.tab
+  if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) return raw[0] ?? ''
+  return ''
+}
+
+function redirectWithQuery(to: QueryCarrier, path: string, tab?: string): RouteLocationRaw {
+  const query: LocationQueryRaw = { ...to.query }
+  if (tab !== undefined) query.tab = tab
+  else delete query.tab
+  return { path, query, hash: to.hash }
+}
+
+const LEGACY_TAB_REDIRECTS: Record<string, Record<string, { path: string; tab?: string }>> = {
+  '/settings/account': {
+    channels: { path: '/settings/integrations', tab: 'channels' },
+    'api-keys': { path: '/settings/credentials', tab: 'api-keys' },
+    'org-channels': { path: '/admin/integrations', tab: 'bots' },
+  },
+  '/settings/integrations': {
+    secrets: { path: '/settings/credentials', tab: 'secrets' },
+    plugins: { path: '/admin/integrations', tab: 'plugins' },
+    oauth: { path: '/admin/integrations', tab: 'oauth' },
+    webhooks: { path: '/admin/integrations', tab: 'webhooks' },
+    'lan-bridges': { path: '/admin/infrastructure', tab: 'lan-bridges' },
+  },
+  '/settings/memory': {
+    'external-memory': { path: '/admin/agents', tab: 'capabilities' },
+  },
+  '/admin/people': {
+    sso: { path: '/admin/org', tab: 'sso' },
+    org: { path: '/admin/org', tab: 'general' },
+    'system-email': { path: '/admin/org', tab: 'system-email' },
+    audit: { path: '/admin/org', tab: 'audit' },
+  },
+}
+
+function remapLegacyTab(to: RouteLocationNormalized): RouteLocationRaw | null {
+  const map = LEGACY_TAB_REDIRECTS[to.path]
+  if (!map) return null
+  const target = map[queryTab(to)]
+  if (!target) return null
+  return redirectWithQuery(to, target.path, target.tab)
+}
+
 export function createAppRouter(history: RouterHistory) {
   const router = createRouter({
     history,
@@ -29,39 +84,62 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/lists', name: 'lists', component: ListsPage, meta: { title: 'Lists' } },
       { path: '/lists/:listId', name: 'list-detail', component: ListsPage, meta: { title: 'Lists' } },
-      { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
-      { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue'), meta: { title: 'Account & Channels' } },
-      { path: '/settings/devices', name: 'settings-devices', component: () => import('@/features/settings/pages/DevicesPage.vue'), meta: { title: 'Devices' } },
-      { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue'), meta: { title: 'Jobs' } },
-      { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemorySkillsPage.vue'), meta: { title: 'Knowledge, Memory & Skills' } },
-      { path: '/settings/integrations', name: 'settings-integrations', component: () => import('@/features/settings/pages/IntegrationsCredentialsPage.vue'), meta: { title: 'Integrations & Credentials' } },
-      { path: '/settings/workspace', name: 'settings-workspace', component: () => import('@/features/settings/pages/WorkspaceNetworkPage.vue'), meta: { title: 'Workspace & Network' } },
-      { path: '/settings/safety', name: 'settings-safety', component: () => import('@/features/settings/pages/SafetyApprovalsPage.vue'), meta: { title: 'Safety & Approvals' } },
-      { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeopleRoomsPage.vue'), meta: { admin: true, title: 'Members & Rooms' } },
-      { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsModelsUsagePage.vue'), meta: { admin: true, title: 'Agents, Models & Usage' } },
 
-      // Legacy bookmarks and deep links preserved as redirects onto the consolidated screens.
-      { path: '/settings/approvals', redirect: '/settings/safety' },
-      { path: '/settings/channels', redirect: '/settings/account?tab=channels' },
-      { path: '/settings/connections', redirect: '/settings/integrations?tab=connections' },
-      { path: '/settings/network', redirect: '/settings/workspace' },
-      { path: '/settings/notifications', redirect: '/settings/account?tab=notifications' },
-      { path: '/settings/profile', redirect: '/settings/account?tab=profile' },
-      { path: '/settings/secrets', redirect: '/settings/integrations?tab=secrets' },
-      { path: '/settings/sign-in', redirect: '/settings/account?tab=sign-in' },
-      { path: '/settings/skills', redirect: '/settings/memory?tab=skills' },
-      { path: '/settings/knowledge', redirect: '/settings/memory?tab=knowledge' },
-      { path: '/admin/channels', redirect: '/settings/account?tab=org-channels', meta: { admin: true } },
-      { path: '/admin/providers', redirect: '/admin/agents?tab=providers', meta: { admin: true } },
-      { path: '/admin/rooms', redirect: '/admin/people?tab=rooms', meta: { admin: true } },
-      { path: '/admin/audit', redirect: '/admin/people?tab=audit', meta: { admin: true } },
-      { path: '/admin/usage', redirect: '/admin/agents?tab=usage', meta: { admin: true } },
-      { path: '/admin/sandbox', redirect: '/settings/workspace?tab=sandbox', meta: { admin: true } },
-      { path: '/admin/integrations', redirect: '/settings/integrations?tab=plugins', meta: { admin: true } },
-      { path: '/admin/lan-bridges', redirect: '/settings/integrations?tab=lan-bridges', meta: { admin: true } },
-      { path: '/admin/webhooks', redirect: '/settings/integrations?tab=webhooks', meta: { admin: true } },
-      { path: '/admin/network', redirect: '/settings/workspace?tab=network', meta: { admin: true } },
-      { path: '/admin/approvals', redirect: '/settings/safety?tab=everyone', meta: { admin: true } },
+      // Personal settings (6 pages, zero admin tabs)
+      { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
+      { path: '/settings/account', name: 'settings-account', component: () => import('@/features/settings/pages/AccountChannelsPage.vue'), meta: { title: 'Account & Security' } },
+      { path: '/settings/integrations', name: 'settings-integrations', component: () => import('@/features/settings/pages/IntegrationsCredentialsPage.vue'), meta: { title: 'Connected Accounts' } },
+      { path: '/settings/credentials', name: 'settings-credentials', component: () => import('@/features/settings/pages/CredentialsPage.vue'), meta: { title: 'Secrets & API Keys' } },
+      { path: '/settings/devices', name: 'settings-devices', component: () => import('@/features/settings/pages/DevicesPage.vue'), meta: { title: 'Devices' } },
+      { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemorySkillsPage.vue'), meta: { title: 'Memory & Skills' } },
+      { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsSafetyPage.vue'), meta: { title: 'Jobs & Safety' } },
+
+      // Organization admin (5 pages, admin-only)
+      { path: '/admin/org', name: 'admin-org', component: () => import('@/features/admin/pages/OrganizationAccessPage.vue'), meta: { admin: true, title: 'Organization & Access' } },
+      { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeopleRoomsPage.vue'), meta: { admin: true, title: 'Members & Rooms' } },
+      { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsModelsUsagePage.vue'), meta: { admin: true, title: 'Agents & Models' } },
+      { path: '/admin/integrations', name: 'admin-integrations', component: () => import('@/features/admin/pages/AdminIntegrationsPage.vue'), meta: { admin: true, title: 'Integrations & Bots' } },
+      { path: '/admin/infrastructure', name: 'admin-infrastructure', component: () => import('@/features/admin/pages/InfrastructureSafetyPage.vue'), meta: { admin: true, title: 'Infrastructure & Safety' } },
+
+      // Legacy bookmarks and deep links preserved as query-preserving redirects.
+      {
+        path: '/settings/workspace',
+        redirect: (to) => {
+          const tab = queryTab(to)
+          if (tab === 'sandbox') return redirectWithQuery(to, '/admin/infrastructure', 'sandbox')
+          if (tab === 'network') return redirectWithQuery(to, '/admin/infrastructure', 'network')
+          return redirectWithQuery(to, '/settings/jobs', 'activity')
+        },
+      },
+      {
+        path: '/settings/safety',
+        redirect: (to) => {
+          const tab = queryTab(to)
+          if (tab === 'everyone') return redirectWithQuery(to, '/admin/infrastructure', 'approvals')
+          return redirectWithQuery(to, '/settings/jobs', 'approvals')
+        },
+      },
+      { path: '/settings/approvals', redirect: (to) => redirectWithQuery(to, '/settings/jobs', 'approvals') },
+      { path: '/settings/channels', redirect: (to) => redirectWithQuery(to, '/settings/integrations', 'channels') },
+      { path: '/settings/connections', redirect: (to) => redirectWithQuery(to, '/settings/integrations', 'connections') },
+      { path: '/settings/network', redirect: (to) => redirectWithQuery(to, '/settings/jobs', 'activity') },
+      { path: '/settings/notifications', redirect: (to) => redirectWithQuery(to, '/settings/account', 'notifications') },
+      { path: '/settings/profile', redirect: (to) => redirectWithQuery(to, '/settings/account', 'profile') },
+      { path: '/settings/secrets', redirect: (to) => redirectWithQuery(to, '/settings/credentials', 'secrets') },
+      { path: '/settings/sign-in', redirect: (to) => redirectWithQuery(to, '/settings/account', 'sign-in') },
+      { path: '/settings/skills', redirect: (to) => redirectWithQuery(to, '/settings/memory', 'skills') },
+      { path: '/settings/knowledge', redirect: (to) => redirectWithQuery(to, '/settings/memory', 'knowledge') },
+      { path: '/admin/channels', redirect: (to) => redirectWithQuery(to, '/admin/integrations', 'bots'), meta: { admin: true } },
+      { path: '/admin/providers', redirect: (to) => redirectWithQuery(to, '/admin/agents', 'providers'), meta: { admin: true } },
+      { path: '/admin/rooms', redirect: (to) => redirectWithQuery(to, '/admin/people', 'rooms'), meta: { admin: true } },
+      { path: '/admin/audit', redirect: (to) => redirectWithQuery(to, '/admin/org', 'audit'), meta: { admin: true } },
+      { path: '/admin/usage', redirect: (to) => redirectWithQuery(to, '/admin/agents', 'usage'), meta: { admin: true } },
+      { path: '/admin/sandbox', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'sandbox'), meta: { admin: true } },
+      { path: '/admin/lan-bridges', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'lan-bridges'), meta: { admin: true } },
+      { path: '/admin/webhooks', redirect: (to) => redirectWithQuery(to, '/admin/integrations', 'webhooks'), meta: { admin: true } },
+      { path: '/admin/network', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'network'), meta: { admin: true } },
+      { path: '/admin/approvals', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'approvals'), meta: { admin: true } },
+
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true, title: 'Sign in' } },
       { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true, title: 'Register' } },
       { path: '/verify-email', name: 'verify-email', component: () => import('@/features/auth/pages/VerifyEmailPage.vue'), meta: { public: true, title: 'Verify email' } },
@@ -83,6 +161,8 @@ export function createAppRouter(history: RouterHistory) {
     if (to.meta.public) return true
     if (!session.me) return { name: 'signin', query: to.fullPath === '/' ? {} : { next: to.fullPath } }
     if (to.meta.admin && session.me.role !== 'Admin') return { name: 'home' }
+    const remapped = remapLegacyTab(to)
+    if (remapped) return remapped
     return true
   })
 

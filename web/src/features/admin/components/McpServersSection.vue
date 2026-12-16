@@ -151,7 +151,7 @@ const confirmDeleteDescription = computed(() =>
         </li>
         <li>
           <span class="font-medium text-foreground">Enable on an agent:</span>
-          Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Agents, Models &amp; Usage → Agents</RouterLink> and turn on tools under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
+          Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Agents &amp; Models → Agents</RouterLink> and turn on tools under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
         </li>
       </ol>
     </div>

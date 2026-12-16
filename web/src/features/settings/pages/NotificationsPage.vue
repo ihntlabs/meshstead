@@ -300,7 +300,7 @@ function formatDate(iso: string | null) {
       </Card>
 
       <p class="text-xs text-muted-foreground">
-        Telegram, Discord, and other messaging app updates are managed under <RouterLink to="/settings/channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Account & Channels → Channels</RouterLink>.
+        Telegram, Discord, and other messaging app updates are managed under <RouterLink to="/settings/integrations?tab=channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Connected Accounts → Channels</RouterLink>.
       </p>
     </template>
 

@@ -29,14 +29,14 @@ const steps = computed(() => {
       key: 'org-name',
       label: 'Name your workspace',
       done: data.hasNonDefaultOrgName,
-      to: '/admin/people?tab=org',
+      to: '/admin/org?tab=general',
       optional: false,
     },
     {
       key: 'provider',
       label: 'Connect an AI provider',
       done: data.hasProvider,
-      to: '/admin/providers',
+      to: '/admin/agents?tab=providers',
       optional: false,
     },
     {
@@ -57,7 +57,7 @@ const steps = computed(() => {
       key: 'system-email',
       label: 'Optional: Configure system email',
       done: data.hasSystemEmail,
-      to: '/admin/people?tab=system-email',
+      to: '/admin/org?tab=system-email',
       optional: true,
     },
   ]

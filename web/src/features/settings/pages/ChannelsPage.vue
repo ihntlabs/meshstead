@@ -228,7 +228,7 @@ function formatDate(iso: string | null) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4 text-sm text-muted-foreground">
             <p v-if="!selectedChannel.configured">
-              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Account &amp; Channels → Organization bots.
+              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Integrations &amp; Bots → Messaging bots.
             </p>
             <template v-else-if="selectedChannel.linked">
               <p class="font-medium text-foreground">

@@ -265,14 +265,14 @@ function turnOffAllTools() {
                 <Checkbox id="agent-skill-review" v-model="form.skillReview" class="mt-0.5" aria-describedby="agent-skill-review-about" />
                 <span class="font-semibold">Auto-improve skills</span>
               </label>
-              <FieldDescription id="agent-skill-review-about">Reviews inactive threads (30 minutes after the last message, up to once per day) to refine skills. Changes can be reverted under Knowledge, Memory &amp; Skills → Skills.</FieldDescription>
+              <FieldDescription id="agent-skill-review-about">Reviews inactive threads (30 minutes after the last message, up to once per day) to refine skills. Changes can be reverted under Memory &amp; Skills → Skills.</FieldDescription>
             </Field>
             <Field v-if="!isNew && form.tools.includes('memory_search')" data-learns>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
                 <Checkbox id="agent-learns" v-model="form.learns" class="mt-0.5" aria-describedby="agent-learns-about" />
                 <span class="font-semibold">Auto-learn memory</span>
               </label>
-              <FieldDescription id="agent-learns-about">Extracts lasting facts from inactive threads (excluding off-the-record threads). Learned facts can be removed under Knowledge, Memory &amp; Skills → Memory.</FieldDescription>
+              <FieldDescription id="agent-learns-about">Extracts lasting facts from inactive threads (excluding off-the-record threads). Learned facts can be removed under Memory &amp; Skills → Memory.</FieldDescription>
             </Field>
             <Field data-memory-scope>
               <FieldLabel for="agent-memory-scope">Memory scope</FieldLabel>

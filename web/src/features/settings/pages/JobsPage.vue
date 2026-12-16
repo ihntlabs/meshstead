@@ -399,7 +399,7 @@ const error = computed(() => {
               <span v-if="s.description" class="text-xs text-muted-foreground">{{ s.description }}</span>
             </Label>
           </div>
-          <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Integrations &amp; Credentials → Secrets.</p>
+          <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Secrets &amp; API Keys → Secrets.</p>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="configuringSecrets = null">Cancel</Button>

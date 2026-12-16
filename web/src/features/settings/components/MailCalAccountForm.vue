@@ -593,7 +593,7 @@ function handleGoogleOAuth() {
           </div>
           <p v-else-if="isAdmin" class="text-xs text-muted-foreground">
             Tip: configure Google OAuth in
-            <RouterLink to="/settings/integrations?tab=oauth" class="text-primary underline underline-offset-2">Integrations → OAuth apps</RouterLink>
+            <RouterLink to="/admin/integrations?tab=oauth" class="text-primary underline underline-offset-2">Integrations &amp; Bots → OAuth apps</RouterLink>
             to enable one-click Google sign-in for everyone.
           </p>
 

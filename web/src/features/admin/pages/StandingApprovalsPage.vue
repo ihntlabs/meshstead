@@ -32,7 +32,7 @@ const error = computed(() => {
 </script>
 
 <template>
-  <AdminPage title="Standing approvals" description="Actions members have allowed their agents to run without asking. Revoking a rule does not notify the owner; it moves to their revoked list under Safety & Approvals and prompts again on next use.">
+  <AdminPage title="Standing approvals" description="Actions members have allowed their agents to run without asking. Revoking a rule does not notify the owner; it moves to their revoked list under Jobs & Safety → Approvals and prompts again on next use.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div v-if="list.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading standing approvals">

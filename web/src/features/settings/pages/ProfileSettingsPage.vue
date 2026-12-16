@@ -425,7 +425,7 @@ const cancelPendingEmail = useMutation({
               @input="refusal = null"
             />
             <FieldDescription>
-              Standing context and communication preferences applied across your threads. Never enter passwords or API keys here; use Integrations &amp; Credentials → Secrets instead.
+              Standing context and communication preferences applied across your threads. Never enter passwords or API keys here; use Secrets &amp; API Keys → Secrets instead.
             </FieldDescription>
           </Field>
 
