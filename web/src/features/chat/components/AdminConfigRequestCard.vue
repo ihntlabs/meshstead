@@ -368,7 +368,7 @@ function onSubmit() {
           v-model="apiKey"
           data-admin-config-input="apiKey"
           autocomplete="off"
-          :placeholder="configRequest.allowKeyless ? 'Leave blank for keyless local runtime' : 'Paste API key'"
+          :placeholder="configRequest.allowKeyless ? 'Paste API key, or leave blank if unauthenticated' : 'Paste API key'"
           show-label="Show secret"
           hide-label="Hide secret"
           :disabled="busy"

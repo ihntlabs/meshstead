@@ -327,6 +327,7 @@ function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
                 <FieldLabel for="provider-key">API key</FieldLabel>
                 <SecretInput id="provider-key" v-model="form.key" autocomplete="off" :disabled="locked" :placeholder="keyPlaceholder" />
                 <FieldDescription v-if="selectedProvider?.keySet">Leave empty to keep the current key.</FieldDescription>
+                <FieldDescription v-else-if="!locked && (chosen.group === 'local' || chosen.group === 'other')">Optional for unauthenticated local or LAN runtimes; enter a key if your server requires one.</FieldDescription>
                 <FieldDescription v-if="selectedProvider?.keyUnreadable">Stored key could not be decrypted. Enter it again.</FieldDescription>
                 <FieldDescription v-if="locked">Managed in server configuration.</FieldDescription>
               </Field>
@@ -359,7 +360,7 @@ function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
                   <FieldLabel for="provider-base-url">Base URL</FieldLabel>
                   <Input id="provider-base-url" v-model="form.baseUrl" type="url" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="locked" required />
                   <FieldDescription v-if="isNew && chosen.group === 'local'">
-                    When running in a container, use <code>http://host.docker.internal:11434/v1</code> or the host machine's LAN address rather than <code>localhost</code>. API key is optional for local providers.
+                    When running in a container, use <code>{{ chosen.baseUrl?.replace('localhost', 'host.docker.internal') ?? 'http://host.docker.internal:11434/v1' }}</code> or the host machine's LAN address rather than <code>localhost</code>.
                   </FieldDescription>
                 </Field>
               </div>
