@@ -81,7 +81,7 @@ describe('WebhooksTab', () => {
 
     await wrapper.get('[data-webhook-create]').trigger('click')
     await flush()
-    const nameInput = document.body.querySelector('#wh-name') as HTMLInputElement
+    const nameInput = document.body.querySelector('[data-webhook-name]') as HTMLInputElement
     nameInput.value = 'Linear Sync'
     nameInput.dispatchEvent(new Event('input', { bubbles: true }))
     await flush()

@@ -11,7 +11,7 @@ import type { ChatMessage } from '@/features/chat/types'
 import type { Job, JobRows } from '@/features/settings/jobsApi'
 import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
 import JobsPage from '@/features/settings/pages/JobsPage.vue'
-import { chooseOption, flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { chooseOption, flush, openedMenu, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
 
@@ -292,9 +292,22 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
-    // Personal job shows arrival trigger button; shared-room job hides it.
-    expect(wrapper.get('[data-job="j-priv"]').find('[data-job-arrival]').exists()).toBe(true)
-    expect(wrapper.get('[data-job="j-shared"]').find('[data-job-arrival]').exists()).toBe(false)
+    // Personal job shows arrival trigger item in its actions menu; shared-room job hides it.
+    const privMenu = await openedMenu(async () => {
+      await wrapper.get('[data-job="j-priv"] [data-job-actions-menu]').trigger('click')
+      await flushPromises()
+    })
+    expect(privMenu.querySelector('[data-job-arrival]')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    const sharedMenu = await openedMenu(async () => {
+      await wrapper.get('[data-job="j-shared"] [data-job-actions-menu]').trigger('click')
+      await flushPromises()
+    })
+    expect(sharedMenu.querySelector('[data-job-arrival]')).toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
 
     // Create a new arrival job via POST /api/jobs/arrival.
     await wrapper.get('[data-new-arrival-job]').trigger('click')
@@ -353,7 +366,11 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     expect(wrapper.get('[data-job="j-arr"] [data-job-arrival-pill]').text()).toBe('Mail arrival')
 
     // Update an existing private job's arrival trigger via PUT /api/jobs/j-priv/arrival.
-    await wrapper.get('[data-job="j-priv"] [data-job-arrival]').trigger('click')
+    const editPrivMenu = await openedMenu(async () => {
+      await wrapper.get('[data-job="j-priv"] [data-job-actions-menu]').trigger('click')
+      await flushPromises()
+    })
+    editPrivMenu.querySelector<HTMLElement>('[data-job-arrival]')!.click()
     await flushPromises()
 
     const editDialog = document.querySelector('[role="dialog"]')!

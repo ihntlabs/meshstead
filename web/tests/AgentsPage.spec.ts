@@ -663,6 +663,7 @@ describe('AgentsPage', () => {
     // The soul picker loads on its own, so a person can turn its suggested tools on while the page still loads. Then the form holds tools
     // and only the loading state keeps 'Turn off all' from working on a half-loaded page.
     const { wrapper, turnOnAll, turnOffAll, disabled, release } = await mountToolsPage({ deferProviders: true })
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
     await wrapper.get('[data-use-soul]').trigger('click')
     await wrapper.get('[data-turn-on]').trigger('click')
     expect(wrapper.find('[aria-label="Loading tools"]').exists()).toBe(true)
@@ -705,6 +706,7 @@ describe('AgentsPage', () => {
 
     await turnOffAll().trigger('click')
     // The soul's suggested tools go on next to nothing, in the picker's own way.
+    await wrapper.get('[data-browse-soul-templates]').trigger('click')
     await wrapper.get('[data-use-soul]').trigger('click')
     await wrapper.get('[data-turn-on]').trigger('click')
     expect(checked()).toEqual(['list_clear', 'calendar_read'])
@@ -884,6 +886,9 @@ describe('AgentsPage', () => {
     const { wrapper } = await mountPage({ models: null })
     const role = () => (wrapper.get('input#agent-role').element as HTMLInputElement).value
     const useCoder = async () => {
+      if (!wrapper.find('[data-soul-templates-panel]').exists()) {
+        await wrapper.get('[data-browse-soul-templates]').trigger('click')
+      }
       await wrapper.get('[data-use-soul]').trigger('click')
       await flush()
     }

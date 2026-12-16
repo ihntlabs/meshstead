@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MessagesSquare, Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
@@ -12,10 +13,13 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { listAgents, listSharedRooms, listPeople } from '../api'
+import { Skeleton } from '@/shared/ui/skeleton'
+import { listAgents, listPeople, listSharedRooms } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import RoomChats from '../components/RoomChats.vue'
 import { listGroups } from '../groupsApi'
@@ -31,7 +35,9 @@ const rooms = computed(() => (roomsQuery.data.value ?? []).filter((r) => r.kind 
 const people = computed(() => peopleQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
 const groups = computed(() => groupsQuery.data.value ?? [])
+
 const NO_GROUP = '__none__'
+const createOpen = ref(false)
 const draft = ref({ name: '', openToOrg: false, groupId: '', openToGroup: false, people: [] as string[], agents: [] as string[] })
 const selectedGroupValue = computed({
   get: () => draft.value.groupId || NO_GROUP,
@@ -57,6 +63,15 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
   if (on !== true && i >= 0) list.splice(i, 1)
 }
 
+function resetDraft() {
+  draft.value = { name: '', openToOrg: false, groupId: '', openToGroup: false, people: [], agents: [] }
+}
+
+function openCreateDialog() {
+  resetDraft()
+  createOpen.value = true
+}
+
 // A new room changes what the room list and the chat's directory of rooms show, so both are refetched.
 const createRoom = useMutation({
   mutationFn: () => {
@@ -76,12 +91,14 @@ const createRoom = useMutation({
     void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
     void chat.loadDirectory()
     toast.success(`${name} created.`)
-    draft.value = { name: '', openToOrg: false, groupId: '', openToGroup: false, people: [], agents: [] }
+    resetDraft()
+    createOpen.value = false
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not create room.'),
 })
 
 function create() {
+  if (!draft.value.name.trim() || createRoom.isPending.value) return
   createRoom.mutate()
 }
 
@@ -94,15 +111,70 @@ const error = computed(() => {
 
 <template>
   <AdminPage title="Rooms" description="Shared rooms for members and agents.">
-    <!-- Outside the chain below, so a message can never hide the form or the rooms next to it. -->
+    <!-- Outside the chain below, so a message can never hide the rooms next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
-    <Card>
-      <CardHeader>
-        <CardTitle>New room</CardTitle>
-        <CardDescription>Members and assigned agents can read all threads in this room.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form @submit.prevent="create">
+
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 v-if="rooms.length" class="font-serif text-xl font-semibold tracking-[-0.01em]">Rooms</h2>
+      <span v-else />
+      <Button type="button" data-new-room class="min-h-10 pointer-coarse:min-h-11" @click="openCreateDialog">
+        <Plus data-icon="inline-start" />
+        New room
+      </Button>
+    </div>
+
+    <div v-if="roomsQuery.isPending.value" class="flex flex-col gap-3" aria-busy="true">
+      <Skeleton v-for="n in 2" :key="n" class="h-28 w-full rounded-xl" />
+    </div>
+
+    <section v-else-if="rooms.length" class="flex flex-col gap-4" aria-label="Shared rooms">
+      <Card v-for="room in rooms" :key="room.id" :data-room="room.id">
+        <CardHeader>
+          <CardTitle class="flex flex-wrap items-center gap-2">
+            <span class="min-w-0 break-words">{{ room.name }}</span>
+            <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in organization</Badge>
+            <Badge v-if="room.allowMemberYolo === false" data-yolo-disabled variant="outline">Auto-approve off</Badge>
+            <Badge v-if="room.groupId" data-room-group variant="outline">
+              {{ groupName(room.groupId) }}{{ room.openToGroup ? ' (all members)' : '' }}
+            </Badge>
+            <Badge v-if="room.archivedAt" data-archived variant="secondary">Archived</Badge>
+          </CardTitle>
+          <CardDescription data-owner>Owner: {{ ownerName(room) }}</CardDescription>
+          <!-- Every action works without opening the room; the page reads its own list again after each one. -->
+          <CardAction><RoomMenu :room="room" /></CardAction>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-4">
+          <div v-if="room.agents.length" class="flex flex-wrap gap-1.5" data-room-agents>
+            <Badge v-for="agentId in room.agents" :key="agentId" variant="secondary">{{ agentName(agentId) }}</Badge>
+          </div>
+          <RoomChats :room="room" />
+        </CardContent>
+      </Card>
+    </section>
+
+    <Empty v-else-if="!error" class="rounded-2xl border border-border/80 bg-card/50">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <MessagesSquare aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>No shared rooms yet</EmptyTitle>
+        <EmptyDescription>Create a room to collaborate with members and agents in shared threads.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button type="button" class="pointer-coarse:min-h-11" @click="openCreateDialog">
+          <Plus data-icon="inline-start" />
+          New room
+        </Button>
+      </EmptyContent>
+    </Empty>
+
+    <Dialog v-model:open="createOpen">
+      <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-create-room-dialog>
+        <DialogHeader>
+          <DialogTitle>New room</DialogTitle>
+          <DialogDescription>Members and assigned agents can read all threads in this room.</DialogDescription>
+        </DialogHeader>
+        <form id="create-room-form" @submit.prevent="create">
           <FieldGroup>
             <Field>
               <FieldLabel for="room-name">Name</FieldLabel>
@@ -154,36 +226,15 @@ const error = computed(() => {
                 </label>
               </div>
             </FieldSet>
-            <Button type="submit" size="lg" class="self-start" :disabled="!draft.name.trim()">Create room</Button>
           </FieldGroup>
         </form>
-      </CardContent>
-    </Card>
-
-    <section v-if="rooms.length" class="flex flex-col gap-4">
-      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Rooms</h2>
-      <Card v-for="room in rooms" :key="room.id" :data-room="room.id">
-        <CardHeader>
-          <CardTitle class="flex flex-wrap items-center gap-2">
-            <span class="min-w-0 break-words">{{ room.name }}</span>
-            <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in organization</Badge>
-            <Badge v-if="room.allowMemberYolo === false" data-yolo-disabled variant="outline">Auto-approve off</Badge>
-            <Badge v-if="room.groupId" data-room-group variant="outline">
-              {{ groupName(room.groupId) }}{{ room.openToGroup ? ' (all members)' : '' }}
-            </Badge>
-            <Badge v-if="room.archivedAt" data-archived variant="secondary">Archived</Badge>
-          </CardTitle>
-          <CardDescription data-owner>Owner: {{ ownerName(room) }}</CardDescription>
-          <!-- Every action works without opening the room; the page reads its own list again after each one. -->
-          <CardAction><RoomMenu :room="room" /></CardAction>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-4">
-          <div v-if="room.agents.length" class="flex flex-wrap gap-1.5" data-room-agents>
-            <Badge v-for="agentId in room.agents" :key="agentId" variant="secondary">{{ agentName(agentId) }}</Badge>
-          </div>
-          <RoomChats :room="room" />
-        </CardContent>
-      </Card>
-    </section>
+        <DialogFooter>
+          <Button type="button" variant="outline" class="pointer-coarse:min-h-11" :disabled="createRoom.isPending.value" @click="createOpen = false">Cancel</Button>
+          <Button type="submit" form="create-room-form" class="pointer-coarse:min-h-11" :disabled="!draft.name.trim() || createRoom.isPending.value">
+            {{ createRoom.isPending.value ? 'Creating…' : 'Create room' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </AdminPage>
 </template>

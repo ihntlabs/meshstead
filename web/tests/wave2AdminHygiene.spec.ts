@@ -38,6 +38,9 @@ describe('Wave 2 Admin Hygiene', () => {
     release({ status: 200, body: { enabled: true, hasKey: true, keyLast4: '1234' } })
     for (let i = 0; i < 4; i++) await flush()
 
+    await loadingWrapper.get('[data-capability-configure]').trigger('click')
+    await flush()
+
     const keyInput = loadingWrapper.get('#klipy-app-key')
     expect(keyInput.attributes('type')).toBe('password')
     const toggle = loadingWrapper.get('[data-secret-toggle]')
@@ -129,6 +132,9 @@ describe('Wave 2 Admin Hygiene', () => {
       }),
     )
     for (let i = 0; i < 4; i++) await flush()
+
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flush()
 
     expect(wrapper.get('#voice-stt-baseurl').attributes('type')).toBe('url')
     expect(wrapper.get('#voice-tts-baseurl').attributes('type')).toBe('url')

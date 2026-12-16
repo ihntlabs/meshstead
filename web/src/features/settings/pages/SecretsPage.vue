@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Check, Copy, KeyRound, Pencil, Sparkles, Trash2 } from '@lucide/vue'
+import { Check, Copy, KeyRound, Pencil, Plus, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref } from 'vue'
+import { refAutoReset, useClipboard } from '@vueuse/core'
+import { computed, ref, shallowRef, useId } from 'vue'
 import { toast } from 'vue-sonner'
-import { useClipboard, refAutoReset } from '@vueuse/core'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -21,11 +21,13 @@ import { deleteSecret, generateSshKeySecret, listSecrets, saveSecret, type Secre
 
 const queryClient = useQueryClient()
 const query = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets })
+const idPrefix = useId()
 
 const data = computed(() => query.data.value)
 const secrets = computed(() => data.value?.secrets ?? [])
 const keyConfigured = computed(() => data.value?.keyConfigured ?? true)
 
+const showForm = shallowRef(false)
 const editingName = ref<string | null>(null)
 const name = ref('')
 const kind = ref<SecretKind>('token')
@@ -36,17 +38,20 @@ const generatedPublicKey = ref<{ name: string; publicKey: string } | null>(null)
 const { copy } = useClipboard({ copiedDuring: 2000 })
 const copiedKeyName = refAutoReset<string | null>(null, 2000)
 
+const formVisible = computed(() =>
+  editingName.value !== null || showForm.value || (!query.isPending.value && Boolean(data.value) && secrets.value.length === 0),
+)
+
 const previewEnvVars = computed(() => {
   const n = (editingName.value ?? name.value).trim().toUpperCase() || 'SECRET_NAME'
   if (kind.value === 'login') return [`${n}_USERNAME`, `${n}_PASSWORD`]
-  if (kind.value === 'ssh_key') {
-    return username.value.trim() ? [`${n}_FILE`, `${n}_USERNAME`] : [`${n}_FILE`]
-  }
+  if (kind.value === 'ssh_key') return username.value.trim() ? [`${n}_FILE`, `${n}_USERNAME`] : [`${n}_FILE`]
   return [n]
 })
 
 function resetForm() {
   editingName.value = null
+  showForm.value = false
   name.value = ''
   kind.value = 'token'
   description.value = ''
@@ -56,6 +61,7 @@ function resetForm() {
 
 function startEdit(s: UserSecretView) {
   editingName.value = s.name
+  showForm.value = true
   name.value = s.name
   kind.value = s.kind
   description.value = s.description
@@ -108,9 +114,7 @@ async function copyPublicKey(secretName: string, pubKey: string) {
 const deleting = ref<UserSecretView | null>(null)
 const deleteDialogOpen = computed({
   get: () => deleting.value !== null,
-  set: (open: boolean) => {
-    if (!open) deleting.value = null
-  },
+  set: (open: boolean) => { if (!open) deleting.value = null },
 })
 const remove = useMutation({
   mutationFn: (secretName: string) => deleteSecret(secretName),
@@ -124,17 +128,17 @@ const remove = useMutation({
 })
 
 const pending = computed(() => save.isPending.value || generateKey.isPending.value || remove.isPending.value)
+const hasName = computed(() => Boolean((editingName.value ?? name.value).trim()))
+const canSave = computed(() => !pending.value && keyConfigured.value && hasName.value && (editingName.value !== null || value.value.trim().length > 0))
+const canGenerateKey = computed(() => !pending.value && keyConfigured.value && hasName.value)
 
 const formError = computed(() => {
   const e = save.error.value ?? generateKey.error.value ?? remove.error.value
-  if (!e) return null
-  return e instanceof ApiError ? e.message : 'Could not save secret.'
+  return e ? (e instanceof ApiError ? e.message : 'Could not save secret.') : null
 })
-
 const loadError = computed(() => {
   const e = query.error.value
-  if (!e) return null
-  return e instanceof ApiError ? e.message : 'Your secrets could not be loaded.'
+  return e ? (e instanceof ApiError ? e.message : 'Your secrets could not be loaded.') : null
 })
 
 const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' ? 'SSH key' : 'Token')
@@ -159,17 +163,76 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
       <CardContent class="flex flex-col gap-2">
         <pre class="overflow-x-auto rounded-lg border bg-card p-2.5 font-mono text-xs">{{ generatedPublicKey.publicKey }}</pre>
         <div class="flex gap-2">
-          <Button type="button" size="sm" variant="outline" data-copy-generated-public-key @click="copyPublicKey(generatedPublicKey.name, generatedPublicKey.publicKey)">
+          <Button type="button" size="sm" variant="outline" data-copy-generated-public-key class="pointer-coarse:min-h-11" @click="copyPublicKey(generatedPublicKey.name, generatedPublicKey.publicKey)">
             <Check v-if="copiedKeyName === generatedPublicKey.name" class="size-3.5" />
             <Copy v-else class="size-3.5" />
             <span>{{ copiedKeyName === generatedPublicKey.name ? 'Copied' : 'Copy public key' }}</span>
           </Button>
-          <Button type="button" size="sm" variant="ghost" @click="generatedPublicKey = null">Dismiss</Button>
+          <Button type="button" size="sm" variant="ghost" class="pointer-coarse:min-h-11" @click="generatedPublicKey = null">Dismiss</Button>
         </div>
       </CardContent>
     </Card>
 
-    <Card data-secret-form-card>
+    <div v-if="query.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading your secrets">
+      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
+    </div>
+
+    <template v-else-if="secrets.length">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-serif text-base font-semibold text-foreground">Saved secrets</h2>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-toggle-secret-form
+          class="pointer-coarse:min-h-11"
+          :disabled="!keyConfigured && !formVisible"
+          @click="formVisible ? resetForm() : (showForm = true)"
+        >
+          <Plus v-if="!formVisible" data-icon="inline-start" />
+          {{ formVisible ? 'Hide form' : 'New secret' }}
+        </Button>
+      </div>
+
+      <ul data-secrets-list class="flex flex-col gap-3">
+        <li v-for="s in secrets" :key="s.name" :data-secret-row="s.name" class="flex flex-wrap items-start justify-between gap-3 rounded-2xl border bg-card p-4 shadow-soft">
+          <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-sm font-semibold text-card-foreground">{{ s.name }}</span>
+              <Badge variant="outline">{{ kindLabel(s.kind) }}</Badge>
+              <Badge v-for="env in s.envVars" :key="env" variant="secondary" class="font-mono text-xs">{{ env }}</Badge>
+            </div>
+            <p v-if="s.username" data-secret-row-username class="text-xs text-muted-foreground">Username: {{ s.username }}</p>
+            <p v-if="s.description" class="text-sm text-muted-foreground">{{ s.description }}</p>
+          </div>
+          <div class="flex shrink-0 flex-wrap gap-2">
+            <Button v-if="s.publicKey" type="button" variant="outline" size="sm" :data-secret-copy-public-key="s.name" class="pointer-coarse:min-h-11" :disabled="pending" @click="copyPublicKey(s.name, s.publicKey!)">
+              <Check v-if="copiedKeyName === s.name" class="size-3.5" />
+              <Copy v-else class="size-3.5" />
+              <span>{{ copiedKeyName === s.name ? 'Copied' : 'Copy public key' }}</span>
+            </Button>
+            <Button type="button" variant="outline" size="sm" :data-secret-edit="s.name" class="pointer-coarse:min-h-11" :disabled="pending" @click="startEdit(s)">
+              <Pencil class="size-3.5" />
+              <span>Edit</span>
+            </Button>
+            <Button type="button" variant="outline" size="sm" :data-secret-delete="s.name" class="text-destructive hover:bg-destructive/10 pointer-coarse:min-h-11" :disabled="pending" @click="deleting = s">
+              <Trash2 class="size-3.5" />
+              <span>Delete</span>
+            </Button>
+          </div>
+        </li>
+      </ul>
+    </template>
+
+    <Empty v-else-if="data && !secrets.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><KeyRound class="size-5" /></EmptyMedia>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No saved secrets yet</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Add an API token, login, or SSH key below for agents and scheduled jobs to use without exposing raw keys.</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+
+    <Card v-if="formVisible" data-secret-form-card>
       <CardHeader>
         <CardTitle class="text-base">{{ editingName ? `Edit ${editingName}` : 'Add a secret' }}</CardTitle>
         <CardDescription>
@@ -182,9 +245,9 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
 
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
-              <Label for="secret-name">Name</Label>
+              <Label :for="`${idPrefix}-name`">Name</Label>
               <Input
-                id="secret-name"
+                :id="`${idPrefix}-name`"
                 v-model="name"
                 data-secret-name
                 autocorrect="off"
@@ -198,113 +261,43 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
             <div class="flex flex-col gap-1.5">
               <Label>Type</Label>
               <div class="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  data-secret-kind-token
-                  :variant="kind === 'token' ? 'default' : 'outline'"
-                  size="sm"
-                  :disabled="pending || !keyConfigured"
-                  @click="kind = 'token'"
-                >API key / token</Button>
-                <Button
-                  type="button"
-                  data-secret-kind-login
-                  :variant="kind === 'login' ? 'default' : 'outline'"
-                  size="sm"
-                  :disabled="pending || !keyConfigured"
-                  @click="kind = 'login'"
-                >Username & password</Button>
-                <Button
-                  type="button"
-                  data-secret-kind-ssh-key
-                  :variant="kind === 'ssh_key' ? 'default' : 'outline'"
-                  size="sm"
-                  :disabled="pending || !keyConfigured"
-                  @click="kind = 'ssh_key'"
-                >SSH key</Button>
+                <Button type="button" data-secret-kind-token class="pointer-coarse:min-h-11" :variant="kind === 'token' ? 'default' : 'outline'" size="sm" :disabled="pending || editingName !== null || !keyConfigured" @click="kind = 'token'">API key / token</Button>
+                <Button type="button" data-secret-kind-login class="pointer-coarse:min-h-11" :variant="kind === 'login' ? 'default' : 'outline'" size="sm" :disabled="pending || editingName !== null || !keyConfigured" @click="kind = 'login'">Username &amp; password</Button>
+                <Button type="button" data-secret-kind-ssh-key class="pointer-coarse:min-h-11" :variant="kind === 'ssh_key' ? 'default' : 'outline'" size="sm" :disabled="pending || editingName !== null || !keyConfigured" @click="kind = 'ssh_key'">SSH key</Button>
               </div>
             </div>
           </div>
 
           <div v-if="kind === 'login'" class="grid gap-3 sm:grid-cols-2">
             <div class="flex flex-col gap-1.5">
-              <Label for="secret-username">Username</Label>
-              <Input
-                id="secret-username"
-                v-model="username"
-                data-secret-username
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="api-user"
-                :disabled="pending || !keyConfigured"
-              />
+              <Label :for="`${idPrefix}-username`">Username</Label>
+              <Input :id="`${idPrefix}-username`" v-model="username" data-secret-username autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="api-user" :disabled="pending || !keyConfigured" />
             </div>
             <div class="flex flex-col gap-1.5">
-              <Label for="secret-value">{{ editingName ? 'New password (optional)' : 'Password' }}</Label>
-              <SecretInput
-                id="secret-value"
-                v-model="value"
-                data-secret-value
-                autocomplete="new-password"
-                :placeholder="editingName ? 'Leave blank to keep existing password' : '••••••••'"
-                :disabled="pending || !keyConfigured"
-              />
+              <Label :for="`${idPrefix}-value`">{{ editingName ? 'New password (optional)' : 'Password' }}</Label>
+              <SecretInput :id="`${idPrefix}-value`" v-model="value" data-secret-value autocomplete="new-password" :placeholder="editingName ? 'Leave blank to keep existing password' : '••••••••'" :disabled="pending || !keyConfigured" />
             </div>
           </div>
 
           <div v-else-if="kind === 'ssh_key'" class="flex flex-col gap-3">
             <div class="flex flex-col gap-1.5">
-              <Label for="secret-ssh-username">Default SSH username (optional)</Label>
-              <Input
-                id="secret-ssh-username"
-                v-model="username"
-                data-secret-username
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="patchbot"
-                :disabled="pending || !keyConfigured"
-              />
+              <Label :for="`${idPrefix}-ssh-username`">Default SSH username (optional)</Label>
+              <Input :id="`${idPrefix}-ssh-username`" v-model="username" data-secret-username autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="patchbot" :disabled="pending || !keyConfigured" />
             </div>
             <div class="flex flex-col gap-1.5">
-              <Label for="secret-ssh-value">{{ editingName ? 'Replace private key (optional)' : 'Private key (paste PEM/OpenSSH, or click Generate SSH key below)' }}</Label>
-              <Textarea
-                id="secret-ssh-value"
-                v-model="value"
-                data-secret-ssh-key-value
-                rows="4"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                class="font-mono text-xs"
-                :placeholder="editingName ? 'Leave blank to keep existing key' : '-----BEGIN OPENSSH PRIVATE KEY-----'"
-                :disabled="pending || !keyConfigured"
-              />
+              <Label :for="`${idPrefix}-ssh-value`">{{ editingName ? 'Replace private key (optional)' : 'Private key (paste PEM/OpenSSH, or click Generate SSH key below)' }}</Label>
+              <Textarea :id="`${idPrefix}-ssh-value`" v-model="value" data-secret-ssh-key-value rows="4" autocorrect="off" autocapitalize="none" spellcheck="false" class="font-mono text-xs" :placeholder="editingName ? 'Leave blank to keep existing key' : '-----BEGIN OPENSSH PRIVATE KEY-----'" :disabled="pending || !keyConfigured" />
             </div>
           </div>
 
           <div v-else class="flex flex-col gap-1.5">
-            <Label for="secret-value">{{ editingName ? 'New secret value (optional)' : 'Secret value' }}</Label>
-            <SecretInput
-              id="secret-value"
-              v-model="value"
-              data-secret-value
-              autocomplete="new-password"
-              :placeholder="editingName ? 'Leave blank to keep existing value' : '••••••••'"
-              :disabled="pending || !keyConfigured"
-            />
+            <Label :for="`${idPrefix}-value`">{{ editingName ? 'New secret value (optional)' : 'Secret value' }}</Label>
+            <SecretInput :id="`${idPrefix}-value`" v-model="value" data-secret-value autocomplete="new-password" :placeholder="editingName ? 'Leave blank to keep existing value' : '••••••••'" :disabled="pending || !keyConfigured" />
           </div>
 
           <div class="flex flex-col gap-1.5">
-            <Label for="secret-description">Description (shown to agents)</Label>
-            <Input
-              id="secret-description"
-              v-model="description"
-              data-secret-description
-              :placeholder="kind === 'ssh_key' ? 'Daily security updates on homelab Linux hosts' : 'Paperless-ngx API token for receipt sweeps'"
-              :disabled="pending || !keyConfigured"
-            />
+            <Label :for="`${idPrefix}-description`">Description (shown to agents)</Label>
+            <Input :id="`${idPrefix}-description`" v-model="description" data-secret-description :placeholder="kind === 'ssh_key' ? 'Daily security updates on homelab Linux hosts' : 'Paperless-ngx API token for receipt sweeps'" :disabled="pending || !keyConfigured" />
           </div>
 
           <p class="text-xs text-muted-foreground">
@@ -318,74 +311,18 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
           </p>
 
           <div class="flex flex-wrap gap-2">
-            <Button type="submit" data-secret-save :disabled="pending || !keyConfigured">
+            <Button type="submit" data-secret-save class="pointer-coarse:min-h-11" :disabled="!canSave">
               {{ editingName ? 'Save changes' : 'Save secret' }}
             </Button>
-            <Button
-              v-if="kind === 'ssh_key'"
-              type="button"
-              variant="outline"
-              data-secret-generate-ssh-key
-              :disabled="pending || !keyConfigured || !(editingName ?? name).trim()"
-              @click="generateKey.mutate()"
-            >
+            <Button v-if="kind === 'ssh_key'" type="button" variant="outline" data-secret-generate-ssh-key class="pointer-coarse:min-h-11" :disabled="!canGenerateKey" @click="generateKey.mutate()">
               <Sparkles class="size-3.5" />
               <span>{{ editingName ? 'Rotate & generate SSH key' : 'Generate SSH key' }}</span>
             </Button>
-            <Button v-if="editingName" type="button" data-secret-cancel variant="outline" :disabled="pending" @click="resetForm">Cancel</Button>
+            <Button v-if="editingName || secrets.length > 0" type="button" data-secret-cancel variant="outline" class="pointer-coarse:min-h-11" :disabled="pending" @click="resetForm">Cancel</Button>
           </div>
         </form>
       </CardContent>
     </Card>
-
-    <div v-if="query.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading your secrets">
-      <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${90 - n * 15}%` }" />
-    </div>
-
-    <Empty v-else-if="data && !secrets.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
-      <EmptyHeader>
-        <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><KeyRound class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No saved secrets yet</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Add an API token, login, or SSH key above for agents and scheduled jobs to use without exposing raw keys.</EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-
-    <ul v-else-if="secrets.length" class="flex flex-col gap-3">
-      <li v-for="s in secrets" :key="s.name" :data-secret-row="s.name" class="flex flex-wrap items-start justify-between gap-3 rounded-2xl border bg-card p-4 shadow-soft">
-        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-mono text-sm font-semibold text-card-foreground">{{ s.name }}</span>
-            <Badge variant="outline">{{ kindLabel(s.kind) }}</Badge>
-            <Badge v-for="env in s.envVars" :key="env" variant="secondary" class="font-mono text-xs">{{ env }}</Badge>
-          </div>
-          <p v-if="s.username" data-secret-row-username class="text-xs text-muted-foreground">Username: {{ s.username }}</p>
-          <p v-if="s.description" class="text-sm text-muted-foreground">{{ s.description }}</p>
-        </div>
-        <div class="flex shrink-0 flex-wrap gap-2">
-          <Button
-            v-if="s.publicKey"
-            type="button"
-            variant="outline"
-            size="sm"
-            :data-secret-copy-public-key="s.name"
-            :disabled="pending"
-            @click="copyPublicKey(s.name, s.publicKey!)"
-          >
-            <Check v-if="copiedKeyName === s.name" class="size-3.5" />
-            <Copy v-else class="size-3.5" />
-            <span>{{ copiedKeyName === s.name ? 'Copied' : 'Copy public key' }}</span>
-          </Button>
-          <Button type="button" variant="outline" size="sm" :data-secret-edit="s.name" :disabled="pending" @click="startEdit(s)">
-            <Pencil class="size-3.5" />
-            <span>Edit</span>
-          </Button>
-          <Button type="button" variant="destructive" size="sm" :data-secret-delete="s.name" :disabled="pending" @click="deleting = s">
-            <Trash2 class="size-3.5" />
-            <span>Delete</span>
-          </Button>
-        </div>
-      </li>
-    </ul>
 
     <ConfirmDialog
       v-model:open="deleteDialogOpen"

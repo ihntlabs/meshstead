@@ -61,9 +61,16 @@ describe('SignInSettingsPage', () => {
     )
 
     expect(wrapper.text()).toContain('Sign-in methods: passkey and password')
-    expect(wrapper.find('#current-password').exists()).toBe(true)
+    // Collapsed on load so no simultaneous current-password inputs mount.
+    expect(wrapper.find('#current-password').exists()).toBe(false)
+    expect(wrapper.find('form[data-form="rename"]').exists()).toBe(false)
     expect(wrapper.find('form[data-form="add"]').exists()).toBe(false)
 
+    await wrapper.get('[data-open-change-password]').trigger('click')
+    expect(wrapper.find('#current-password').exists()).toBe(true)
+
+    await wrapper.get('[data-open-rename]').trigger('click')
+    expect(wrapper.find('#current-password').exists()).toBe(false)
     await wrapper.get('#rename-name').setValue('jeff.j')
     await wrapper.get('#rename-password').setValue('my current password')
     await wrapper.get('form[data-form="rename"]').trigger('submit')

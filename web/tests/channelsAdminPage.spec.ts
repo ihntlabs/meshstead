@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -140,8 +140,11 @@ describe('ChannelsAdminPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/admin/channels/telegram')
 
-    await wrapper.get('[data-agent-token="bill"]').setValue('555444333:AGENT_TOKEN_ABC_1234')
-    await wrapper.get('[data-agent-bot="bill"] form').trigger('submit')
+    await wrapper.get('[data-agent-configure="bill"]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-agent-token="bill"]').setValue('555444333:AGENT_TOKEN_ABC_1234')
+    await body.get('[data-agent-bot-dialog] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/telegram/agents/bill')
   })
@@ -181,8 +184,11 @@ describe('ChannelsAdminPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/discord')
 
-    await wrapper.get('[data-discord-agent-token="bill"]').setValue('MTIzNDU2Nzg5MDEyMzQ1Njc4.Gabcde.AGENT_DISCORD_TOKEN_0002')
-    await wrapper.get('[data-discord-agent-bot="bill"] form').trigger('submit')
+    await wrapper.get('[data-discord-agent-configure="bill"]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-discord-agent-token="bill"]').setValue('MTIzNDU2Nzg5MDEyMzQ1Njc4.Gabcde.AGENT_DISCORD_TOKEN_0002')
+    await body.get('[data-agent-bot-dialog] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/discord/agents/bill')
   })
@@ -221,9 +227,12 @@ describe('ChannelsAdminPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/slack')
 
-    await wrapper.get('[data-slack-agent-bot-token="bill"]').setValue('xoxb-1234567890-1234567890123-AGENT_BOT_TOKEN_0001')
-    await wrapper.get('[data-slack-agent-app-token="bill"]').setValue('xapp-1-A0123456789-0123456789012-AGENT_APP_TOKEN_0002')
-    await wrapper.get('[data-slack-agent-bot="bill"] form').trigger('submit')
+    await wrapper.get('[data-slack-agent-configure="bill"]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-slack-agent-bot-token="bill"]').setValue('xoxb-1234567890-1234567890123-AGENT_BOT_TOKEN_0001')
+    await body.get('[data-slack-agent-app-token="bill"]').setValue('xapp-1-A0123456789-0123456789012-AGENT_APP_TOKEN_0002')
+    await body.get('[data-agent-bot-dialog] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/slack/agents/bill')
   })

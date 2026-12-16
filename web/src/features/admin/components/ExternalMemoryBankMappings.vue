@@ -115,7 +115,7 @@ async function copyBankId(bankId: string) {
 </script>
 
 <template>
-  <div class="rounded-lg border p-4 space-y-4">
+  <div class="space-y-4 rounded-lg border bg-card p-4">
     <div>
       <h3 class="text-sm font-medium">Bank mappings</h3>
       <p class="text-xs text-muted-foreground">
@@ -156,6 +156,7 @@ async function copyBankId(bankId: string) {
                 type="button"
                 variant="ghost"
                 size="sm"
+                class="pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-destructive hover:bg-destructive/10"
                 aria-label="Remove bank mapping"
                 @click="emit('remove', m.id)"
               >
@@ -238,7 +239,7 @@ async function copyBankId(bankId: string) {
 
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-4">
-          <label class="flex items-center gap-2 text-sm cursor-pointer">
+          <label class="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox
               id="ext-mapping-readonly"
               :model-value="newReadOnly"
@@ -246,7 +247,7 @@ async function copyBankId(bankId: string) {
             />
             <span>Read-only legacy bank</span>
           </label>
-          <label v-if="!newReadOnly" class="flex items-center gap-2 text-sm cursor-pointer">
+          <label v-if="!newReadOnly" class="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox
               id="ext-mapping-exclude-private"
               :model-value="newExcludePrivateWrites"
@@ -260,6 +261,7 @@ async function copyBankId(bankId: string) {
           type="button"
           variant="outline"
           size="sm"
+          class="pointer-coarse:min-h-11"
           :disabled="!newTargetId || !newBankId.trim()"
           @click="addMapping"
         >
@@ -270,10 +272,10 @@ async function copyBankId(bankId: string) {
     </div>
   </div>
 
-  <div class="rounded-lg border p-4 space-y-3">
+  <div class="space-y-3 rounded-lg border bg-card p-4">
     <button
       type="button"
-      class="flex w-full items-center justify-between text-left text-sm font-medium"
+      class="flex min-h-9 w-full items-center justify-between text-left text-sm font-medium pointer-coarse:min-h-11"
       :aria-expanded="showComputedBanks"
       @click="showComputedBanks = !showComputedBanks"
     >
@@ -301,6 +303,7 @@ async function copyBankId(bankId: string) {
           type="button"
           variant="ghost"
           size="sm"
+          class="pointer-coarse:min-h-11"
           :aria-label="`Copy bank ID ${b.bankId}`"
           @click="copyBankId(b.bankId)"
         >

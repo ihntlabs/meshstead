@@ -66,6 +66,8 @@ describe('Voice UI', () => {
     const client = testQueryClient()
     const wrapper = mount(VoiceCard, { global: { plugins: [queryPlugin(client)] } })
     await settle()
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
 
     const sttModelInput = wrapper.get('#voice-stt-model').element as HTMLInputElement
     expect(sttModelInput.value).toBe('whisper-1')
@@ -118,6 +120,8 @@ describe('Voice UI', () => {
     const client = testQueryClient()
     const wrapper = mount(VoiceCard, { global: { plugins: [queryPlugin(client)] } })
     await settle()
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
 
     const ttsKeyInput = wrapper.get('#voice-tts-apikey')
     await ttsKeyInput.setValue('sk_el_new_secret_key')
@@ -134,7 +138,9 @@ describe('Voice UI', () => {
     const body = JSON.parse(putCall![1]!.body as string)
     expect(body.ttsKind).toBe('elevenlabs')
     expect(body.ttsApiKey).toBe('sk_el_new_secret_key')
-    expect((ttsKeyInput.element as HTMLInputElement).value).toBe('')
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
+    expect((wrapper.get('#voice-tts-apikey').element as HTMLInputElement).value).toBe('')
   })
 
   it('Composer hides mic when sttEnabled is false and transcribes recording when true', async () => {
@@ -449,6 +455,10 @@ describe('Voice UI', () => {
     const client = testQueryClient()
     const card = mount(VoiceCard, { global: { plugins: [queryPlugin(client)] } })
     await settle()
-    expect((card.get('#voice-tts-voice').element as HTMLInputElement).value).toBe('en-US-AriaNeural')
+    expect(card.get('[data-capability-summary]').text()).toContain('Aria (US Female)')
+    await card.get('[data-capability-configure]').trigger('click')
+    await settle()
+    expect(card.get('#voice-edge-preset').text()).toContain('Aria (US Female)')
+    expect(card.find('#voice-tts-voice').exists()).toBe(false)
   })
 })

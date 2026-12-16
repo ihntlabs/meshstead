@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { takePendingDraft } from '@/features/chat/lib/pendingDraft'
 import type { Job, JobRows } from '@/features/settings/jobsApi'
 import JobsPage from '@/features/settings/pages/JobsPage.vue'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, openedMenu, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const NOW = new Date('2030-11-27T12:00:00Z')
 
@@ -61,6 +61,18 @@ async function mountPage(data: JobRows, extra: Record<string, Route> = {}) {
 
 const rowOf = (wrapper: VueWrapper, id: string) => wrapper.get(`[data-job="${id}"]`)
 const labels = (row: ReturnType<typeof rowOf>) => row.findAll('button').map((b) => b.text())
+const openActionsMenu = async (row: ReturnType<typeof rowOf>) =>
+  openedMenu(async () => {
+    await row.get('[data-job-actions-menu]').trigger('click')
+    await flushPromises()
+  })
+const clickMenuItem = async (row: ReturnType<typeof rowOf>, selector: string) => {
+  const menu = await openActionsMenu(row)
+  const item = menu.querySelector<HTMLElement>(selector)
+  if (!item) throw new Error(`Missing menu item ${selector}`)
+  item.click()
+  await flushPromises()
+}
 const dialog = () => document.querySelector('[role="dialog"], [role="alertdialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
@@ -91,11 +103,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Edit', 'More actions'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Edit', 'More actions'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Edit', 'More actions'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Edit', 'More actions'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Edit', 'More actions'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -183,14 +195,8 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'j1').findAll('button').map((b) => b.attributes('aria-label'))).toEqual([
       'Pause Weekly summary',
       'Run now Weekly summary',
-      'Notify Weekly summary',
-      'Auto-approve Weekly summary',
-      'On approval needed Weekly summary',
-      'Allow code ship Weekly summary',
-      'Details Weekly summary',
       'Edit Weekly summary',
-      'Edit in chat Weekly summary',
-      'Delete Weekly summary',
+      'More actions for Weekly summary',
     ])
   })
 
@@ -209,7 +215,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Code-ship: Guarded', 'Details', 'Edit', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Edit', 'More actions'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -275,8 +281,7 @@ describe('JobsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(document.activeElement).toBe(rowOf(wrapper, 'on').element)
 
-    await rowOf(wrapper, 'two').findAll('button').find((b) => b.text() === 'Delete')!.trigger('click')
-    await flushPromises()
+    await clickMenuItem(rowOf(wrapper, 'two'), '[data-job-delete]')
     dialogButton('Delete job').click()
     for (let i = 0; i < 4; i++) await flush()
     expect(document.activeElement).toBe(wrapper.get('[data-jobs-region]').element)
@@ -285,8 +290,7 @@ describe('JobsPage', () => {
   it('delete_asks_before_it_deletes', async () => {
     const { wrapper, calls } = await mountPage(rows([job()]), { 'DELETE /api/jobs/j1': { status: 204 } })
 
-    await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Delete')!.trigger('click')
-    await flushPromises()
+    await clickMenuItem(rowOf(wrapper, 'j1'), '[data-job-delete]')
 
     // The question is on screen, names the job, and nothing has been deleted.
     expect(dialog()).not.toBeNull()
@@ -301,8 +305,7 @@ describe('JobsPage', () => {
     expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false)
 
     // Asked again and confirmed, it is deleted and the list is read again.
-    await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Delete')!.trigger('click')
-    await flushPromises()
+    await clickMenuItem(rowOf(wrapper, 'j1'), '[data-job-delete]')
     dialogButton('Delete job').click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/jobs/j1'])
@@ -314,7 +317,7 @@ describe('JobsPage', () => {
       'POST /api/agents/helper/private-room': { status: 200, body: { roomId: 'room-1' } },
     })
 
-    await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Edit in chat')!.trigger('click')
+    await clickMenuItem(rowOf(wrapper, 'j1'), '[data-job-edit-in-chat]')
     for (let i = 0; i < 6; i++) await flush()
 
     expect(router.currentRoute.value.fullPath).toBe('/rooms/room-1/new')
@@ -361,7 +364,7 @@ describe('JobsPage', () => {
     expect(waiting.text()).toContain('Waiting for you since')
     expect(waiting.get('a').attributes('href')).toBe('/rooms/r1/threads/t1')
 
-    await row.get('[data-notify]').trigger('click')
+    await clickMenuItem(row, '[data-notify]')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/jobs/w1/notify')
   })
@@ -377,8 +380,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
-    await rowOf(wrapper, 'y1').get('[data-yolo]').trigger('click')
-    await flushPromises()
+    await clickMenuItem(rowOf(wrapper, 'y1'), '[data-yolo]')
     expect(dialog()!.textContent).toContain("Enable auto-approve for 'Nightly'?")
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
 
@@ -387,15 +389,18 @@ describe('JobsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/jobs/y1/yolo')
     expect(rowOf(wrapper, 'y1').get('[data-yolo-pill]').text()).toBe('Auto-approve')
-    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Auto-approve: On')
 
     // Turning off goes straight through without a dialog.
     getJobsRoute.body = rows([job({ id: 'y1', name: 'Nightly', yolo: false })])
-    await rowOf(wrapper, 'y1').get('[data-yolo]').trigger('click')
+    const menuOn = await openActionsMenu(rowOf(wrapper, 'y1'))
+    const yoloItemOn = menuOn.querySelector<HTMLElement>('[data-yolo]')!
+    expect(yoloItemOn.textContent?.trim()).toBe('Auto-approve: On')
+    yoloItemOn.click()
     for (let i = 0; i < 4; i++) await flush()
     expect(dialog()).toBeNull()
     expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
-    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Auto-approve: Off')
+    const menuOff = await openActionsMenu(rowOf(wrapper, 'y1'))
+    expect(menuOff.querySelector('[data-yolo]')?.textContent?.trim()).toBe('Auto-approve: Off')
   })
 
   it('configures_job_secrets_and_shows_bound_secret_badges', async () => {
@@ -414,8 +419,7 @@ describe('JobsPage', () => {
     })
 
     expect(rowOf(wrapper, 's1').findAll('[data-job-secret-pill]')).toHaveLength(0)
-    await rowOf(wrapper, 's1').get('[data-job-secrets]').trigger('click')
-    await flushPromises()
+    await clickMenuItem(rowOf(wrapper, 's1'), '[data-job-secrets]')
 
     const checkbox = dialog()!.querySelector<HTMLButtonElement>('[data-job-secret-option="PAPERLESS_TOKEN"]')!
     checkbox.click()
@@ -452,20 +456,22 @@ describe('JobsPage', () => {
 
     const row = rowOf(wrapper, 'sr1')
     expect(row.get('[data-target-room-pill]').text()).toContain('Ops Team')
-    expect(row.find('[data-job-secrets]').exists()).toBe(false)
     expect(row.find('[data-deny-carry-on-pill]').exists()).toBe(false)
 
+    const initialMenu = await openActionsMenu(row)
+    expect(initialMenu.querySelector('[data-job-secrets]')).toBeNull()
     getJobsRoute.body = rows([
       job({ id: 'sr1', name: 'Morning team brief', targetRoomId: 'room-shared', targetRoomName: 'Ops Team', denyAndCarryOn: true }),
     ])
-    await row.get('[data-deny-carry-on]').trigger('click')
+    initialMenu.querySelector<HTMLElement>('[data-deny-carry-on]')!.click()
     for (let i = 0; i < 4; i++) await flush()
 
     const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/sr1/deny-and-carry-on'))
     expect(put).toBeDefined()
     expect(JSON.parse(put![1]!.body as string)).toEqual({ denyAndCarryOn: true })
     expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on-pill]').text()).toBe('Deny & continue')
-    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on]').text()).toContain('On approval needed: Deny & continue')
+    const updatedMenu = await openActionsMenu(rowOf(wrapper, 'sr1'))
+    expect(updatedMenu.querySelector('[data-deny-carry-on]')?.textContent).toContain('On approval needed: Deny & continue')
   })
 
   it('toggles_code_ship_and_shows_pill', async () => {
@@ -476,8 +482,7 @@ describe('JobsPage', () => {
     })
 
     expect(rowOf(wrapper, 'j1').find('[data-code-ship-pill]').exists()).toBe(false)
-    await rowOf(wrapper, 'j1').get('[data-code-ship]').trigger('click')
-    await flush()
+    await clickMenuItem(rowOf(wrapper, 'j1'), '[data-code-ship]')
 
     const confirmBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Allow code-ship') as HTMLButtonElement | undefined
     expect(confirmBtn).toBeDefined()
@@ -520,7 +525,8 @@ describe('JobsPage', () => {
 
     const row = rowOf(wrapper, 'whj1')
     expect(row.get('[data-job-arrival-pill]').text()).toContain('Webhook: GitHub CI')
-    expect(row.find('[data-code-ship]').exists()).toBe(false)
+    const menu = await openActionsMenu(row)
+    expect(menu.querySelector('[data-code-ship]')).toBeNull()
   })
 
   it('renders_jobs_inbox_filters_marks_read_and_replies_in_chat', async () => {

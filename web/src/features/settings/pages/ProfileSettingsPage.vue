@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { KeyRound, ShieldCheck } from '@lucide/vue'
+import { Check, ChevronsUpDown, KeyRound, ShieldCheck } from '@lucide/vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { getMyOidcStatus, startOidcReverify } from '@/features/auth/oidcApi'
@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover'
 import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -115,6 +116,31 @@ const detectedTimeZone = computed<string | null>(() => {
     return null
   }
 })
+
+const tzOpen = shallowRef(false)
+const tzSearch = shallowRef('')
+
+const filteredZones = computed<string[]>(() => {
+  const q = tzSearch.value.trim().toLowerCase()
+  if (!q) return supportedZones.value
+  return supportedZones.value.filter((tz) => {
+    const lower = tz.toLowerCase()
+    if (lower.includes(q)) return true
+    return lower.replaceAll('_', ' ').replaceAll('/', ' ').includes(q)
+  })
+})
+
+function selectTimeZone(tz: string) {
+  timeZone.value = tz
+  refusal.value = null
+  tzSearch.value = ''
+  tzOpen.value = false
+}
+
+function selectFirstFilteredZone() {
+  const first = filteredZones.value[0]
+  if (first) selectTimeZone(first)
+}
 
 function useBrowserTimeZone() {
   if (!detectedTimeZone.value) return
@@ -366,18 +392,64 @@ const cancelPendingEmail = useMutation({
                 Use browser time zone
               </Button>
             </div>
-            <Select v-model="timeZone" @update:model-value="refusal = null">
-              <SelectTrigger id="profile-timezone" class="w-full">
-                <SelectValue placeholder="Select time zone" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem v-for="tz in supportedZones" :key="tz" :value="tz">
-                    {{ tz }}
-                  </SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <Popover v-model:open="tzOpen">
+              <PopoverTrigger as-child>
+                <Button
+                  id="profile-timezone"
+                  type="button"
+                  variant="outline"
+                  role="combobox"
+                  data-timezone-trigger
+                  :aria-expanded="tzOpen"
+                  class="w-full justify-between font-normal pointer-coarse:min-h-11"
+                >
+                  <span class="truncate">{{ timeZone || 'Select time zone' }}</span>
+                  <ChevronsUpDown class="size-4 shrink-0 opacity-50" aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" class="w-80 max-w-[calc(100vw-2rem)] p-2">
+                <div class="flex flex-col gap-2">
+                  <Input
+                    v-model="tzSearch"
+                    data-timezone-search
+                    type="search"
+                    aria-label="Search time zone"
+                    placeholder="Search time zone (e.g. New York, Tokyo)…"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    @keydown.enter.prevent="selectFirstFilteredZone"
+                  />
+                  <div
+                    v-if="filteredZones.length === 0"
+                    data-timezone-empty
+                    class="px-2.5 py-3 text-center text-sm text-muted-foreground"
+                  >
+                    No matching time zones.
+                  </div>
+                  <div
+                    v-else
+                    role="listbox"
+                    aria-label="Time zones"
+                    class="max-h-60 overflow-y-auto"
+                  >
+                    <button
+                      v-for="tz in filteredZones"
+                      :key="tz"
+                      type="button"
+                      role="option"
+                      :data-timezone-option="tz"
+                      :aria-selected="tz === timeZone"
+                      class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11"
+                      @click="selectTimeZone(tz)"
+                    >
+                      <span class="truncate">{{ tz }}</span>
+                      <Check v-if="tz === timeZone" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
           </Field>
 
           <Field>
@@ -559,7 +631,7 @@ const cancelPendingEmail = useMutation({
     </Card>
 
     <Dialog v-model:open="reverifyOpen">
-      <DialogContent data-email-reverify-dialog class="max-w-[calc(100vw-2rem)] sm:max-w-md">
+      <DialogContent data-email-reverify-dialog class="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle class="flex items-center gap-2">
             <ShieldCheck class="size-5 text-primary" aria-hidden="true" />

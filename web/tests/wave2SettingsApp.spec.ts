@@ -91,6 +91,9 @@ describe('Wave 2 personal settings & app hygiene', () => {
     })
     mounted.push(mailWrapper)
 
+    // Select Fastmail preset so JMAP endpoint + bearer SecretInput are active.
+    await mailWrapper.get('[data-mail-cal-provider="fastmail"]').trigger('click')
+
     // Identifier attrs on label/address/endpoint
     for (const sel of ['[data-mail-cal-label]', '[data-mail-cal-address]', '[data-mail-cal-endpoint]']) {
       const el = mailWrapper.get(sel)

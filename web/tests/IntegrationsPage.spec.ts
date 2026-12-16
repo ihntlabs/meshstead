@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -213,11 +213,13 @@ describe('IntegrationsPage', () => {
 
     // Add server using only name + URL (slug is auto-derived without opening Customize)
     await wrapper.get('[data-add-mcp]').trigger('click')
-    expect(wrapper.find('[data-mcp-slug]').exists()).toBe(false)
-    await wrapper.get('[data-mcp-name]').setValue('Linear')
-    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_linear_*')
-    await wrapper.get('[data-mcp-url]').setValue('https://mcp.linear.app/mcp')
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    expect(body.find('[data-mcp-slug]').exists()).toBe(false)
+    await body.get('[data-mcp-name]').setValue('Linear')
+    expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_linear_*')
+    await body.get('[data-mcp-url]').setValue('https://mcp.linear.app/mcp')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
     const saveIdx = calls.indexOf('PUT /api/admin/mcp/linear')
@@ -255,16 +257,19 @@ describe('IntegrationsPage', () => {
       },
     })
 
-    await wrapper.get('[data-try-mslearn]').trigger('click')
-    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Microsoft Learn')
-    expect((wrapper.get('[data-mcp-url]').element as HTMLInputElement).value).toBe('https://learn.microsoft.com/api/mcp')
-    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_mslearn_*')
+    await wrapper.get('[data-add-mcp-empty]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-mcp-preset="mslearn"]').trigger('click')
+    expect((body.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Microsoft Learn')
+    expect((body.get('[data-mcp-url]').element as HTMLInputElement).value).toBe('https://learn.microsoft.com/api/mcp')
+    expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_mslearn_*')
 
-    await wrapper.get('[data-mcp-customize-slug]').trigger('click')
-    await wrapper.get('[data-mcp-slug]').setValue('docs')
-    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_docs_*')
+    await body.get('[data-mcp-customize-slug]').trigger('click')
+    await body.get('[data-mcp-slug]').setValue('docs')
+    expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_docs_*')
 
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
     expect(calls).toContain('PUT /api/admin/mcp/docs')
   })
@@ -293,8 +298,10 @@ describe('IntegrationsPage', () => {
       },
     })
 
-    await wrapper.get('[data-try-json]').trigger('click')
-    await wrapper.get('[data-mcp-json-input]').setValue(JSON.stringify({
+    await wrapper.get('[data-mcp-import-json]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-mcp-json-input]').setValue(JSON.stringify({
       mcpServers: {
         proxmox_mcp: {
           command: 'uvx',
@@ -303,13 +310,13 @@ describe('IntegrationsPage', () => {
         },
       },
     }))
-    await wrapper.get('[data-mcp-json-apply]').trigger('click')
+    await body.get('[data-mcp-json-apply]').trigger('click')
 
-    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Proxmox Mcp')
-    expect((wrapper.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('uvx')
-    expect((wrapper.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toBe('proxmox-mcp')
+    expect((body.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Proxmox Mcp')
+    expect((body.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('uvx')
+    expect((body.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toBe('proxmox-mcp')
 
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
     const saveIdx = calls.indexOf('PUT /api/admin/mcp/proxmox_mcp')
@@ -395,15 +402,17 @@ describe('IntegrationsPage', () => {
     expect(wrapper.get('[data-mcp-catalog-warning]').text()).toContain('offline fallback')
 
     await wrapper.get('[data-mcp-catalog-item="github_stdio"] [data-mcp-catalog-install]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
     expect(wrapper.find('[data-mcp-catalog]').exists()).toBe(false)
-    expect(wrapper.find('[data-mcp-form]').exists()).toBe(true)
-    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('GitHub Stdio')
-    expect((wrapper.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('npx')
-    expect((wrapper.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toContain('@modelcontextprotocol/server-github')
-    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_github_stdio_*')
-    expect(wrapper.find('[data-mcp-env-key]').exists()).toBe(true)
-    expect((wrapper.get('[data-mcp-env-key]').element as HTMLInputElement).value).toBe('GITHUB_PERSONAL_ACCESS_TOKEN')
-    expect((wrapper.get('[data-mcp-env-val]').element as HTMLInputElement).type).toBe('password')
+    expect(body.find('[data-mcp-form]').exists()).toBe(true)
+    expect((body.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('GitHub Stdio')
+    expect((body.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('npx')
+    expect((body.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toContain('@modelcontextprotocol/server-github')
+    expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_github_stdio_*')
+    expect(body.find('[data-mcp-env-key]').exists()).toBe(true)
+    expect((body.get('[data-mcp-env-key]').element as HTMLInputElement).value).toBe('GITHUB_PERSONAL_ACCESS_TOKEN')
+    expect((body.get('[data-mcp-env-val]').element as HTMLInputElement).type).toBe('password')
   })
 
   it('supports_plain_and_secret_stdio_env_vars_with_per_row_toggle', async () => {
@@ -479,17 +488,19 @@ describe('IntegrationsPage', () => {
     expect(wrapper.get('[data-mcp-catalog-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
 
     await wrapper.get('[data-mcp-catalog-item="sqlite"] [data-mcp-catalog-install]').trigger('click')
-    expect(wrapper.find('[data-mcp-catalog-context]').exists()).toBe(true)
-    expect(wrapper.get('[data-mcp-context-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
-    expect(wrapper.get('[data-mcp-stdio-hint]').text()).toContain('Remote HTTP')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    expect(body.find('[data-mcp-catalog-context]').exists()).toBe(true)
+    expect(body.get('[data-mcp-context-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
+    expect(body.get('[data-mcp-stdio-hint]').text()).toContain('Remote HTTP')
 
     // Metadata labels & default value populated cleanly; typing args on one line splits cleanly and previews!
-    expect(wrapper.findAll('[data-mcp-env-meta]')[0].text()).toContain('Required')
-    expect(wrapper.findAll('[data-mcp-env-meta]')[0].text()).toContain('Path inside /workspace')
-    await wrapper.get('[data-mcp-args]').setValue('-y\n@database-mcp/sqlite --allow-write')
-    expect(wrapper.get('[data-mcp-command-preview]').text()).toContain('--allow-write')
+    expect(body.findAll('[data-mcp-env-meta]')[0].text()).toContain('Required')
+    expect(body.findAll('[data-mcp-env-meta]')[0].text()).toContain('Path inside /workspace')
+    await body.get('[data-mcp-args]').setValue('-y\n@database-mcp/sqlite --allow-write')
+    expect(body.get('[data-mcp-command-preview]').text()).toContain('--allow-write')
 
-    const valInputs = wrapper.findAll('[data-mcp-env-val]')
+    const valInputs = body.findAll('[data-mcp-env-val]')
     expect((valInputs[0].element as HTMLInputElement).type).toBe('text')
     expect((valInputs[0].element as HTMLInputElement).value).toBe('/workspace/app.db')
     expect((valInputs[1].element as HTMLInputElement).type).toBe('password')
@@ -497,13 +508,13 @@ describe('IntegrationsPage', () => {
     await valInputs[1].setValue('tok-abc')
 
     // Flipping API_TOKEN to Plain changes input type to text, then back to Secret restores password
-    const toggles = wrapper.findAll('[data-mcp-env-secret]')
+    const toggles = body.findAll('[data-mcp-env-secret]')
     await toggles[1].trigger('click')
-    expect((wrapper.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('text')
+    expect((body.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('text')
     await toggles[1].trigger('click')
-    expect((wrapper.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('password')
+    expect((body.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('password')
 
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
     const saveCall = fetchMock.mock.calls.find(
@@ -531,14 +542,18 @@ describe('IntegrationsPage', () => {
       },
     })
 
-    await wrapper.get('[data-try-playwright]').trigger('click')
-    await wrapper.get('[data-mcp-name]').setValue('SQLite')
-    await wrapper.get('[data-mcp-args]').setValue('-y @database-mcp/sqlite')
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await wrapper.get('[data-add-mcp-empty]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-mcp-transport-stdio]').trigger('click')
+    await body.get('[data-mcp-preset="playwright"]').trigger('click')
+    await body.get('[data-mcp-name]').setValue('SQLite')
+    await body.get('[data-mcp-args]').setValue('-y @database-mcp/sqlite')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
-    expect(wrapper.get('[data-mcp-error]').text()).toContain('unable to open database file')
-    expect(wrapper.get('[data-mcp-error-hint]').text()).toContain('--allow-write')
+    expect(body.get('[data-mcp-error]').text()).toContain('unable to open database file')
+    expect(body.get('[data-mcp-error-hint]').text()).toContain('--allow-write')
   })
 
   it('supports_untrusted_trust_badge_live_per_tool_toggles_and_health_reconnect', async () => {
@@ -639,15 +654,17 @@ describe('IntegrationsPage', () => {
     })
 
     await wrapper.get('[data-add-mcp-empty]').trigger('click')
-    await wrapper.get('[data-mcp-name]').setValue('Notion MCP')
-    await wrapper.get('[data-mcp-url]').setValue('https://mcp.notion.com/mcp')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    await body.get('[data-mcp-name]').setValue('Notion MCP')
+    await body.get('[data-mcp-url]').setValue('https://mcp.notion.com/mcp')
     const selects = wrapper.findAllComponents({ name: 'Select' })
-    const authSelect = selects.find((s) => s.find('[data-mcp-auth-kind]').exists())!
+    const authSelect = selects.find((s) => s.find('[data-mcp-auth-kind]').exists() || Boolean(document.body.querySelector('[data-mcp-auth-kind]')))!
     authSelect.vm.$emit('update:modelValue', 'oauth')
     await flush()
 
-    expect(wrapper.get('[data-mcp-oauth-callback]').text()).toContain('/api/oauth/mcp/callback')
-    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    expect(body.get('[data-mcp-oauth-callback]').text()).toContain('/api/oauth/mcp/callback')
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
     expect(calls).toContain('PUT /api/admin/mcp/notion_mcp')

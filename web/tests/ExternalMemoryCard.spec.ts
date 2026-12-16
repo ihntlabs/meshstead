@@ -135,6 +135,8 @@ describe('ExternalMemoryCard', () => {
 
   it('loads existing config with masked key placeholder and never populates the input value', async () => {
     const { wrapper } = await mountCard(hindsightView)
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     expect((wrapper.get('#ext-memory-url').element as HTMLInputElement).value).toBe('https://hindsight.example.com')
     expect((wrapper.get('#ext-memory-prefix').element as HTMLInputElement).value).toBe('acme')
     const keyEl = wrapper.get('#ext-memory-key').element as HTMLInputElement
@@ -146,6 +148,8 @@ describe('ExternalMemoryCard', () => {
 
   it('saves Hindsight configuration with URL, bank prefix, key, mode, and timeout', async () => {
     const { wrapper, fetchMock } = await mountCard(noneView)
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     await choose(wrapper, '#ext-memory-provider', 'Hindsight (native)')
     await wrapper.get('#ext-memory-url').setValue('https://hindsight.local:8888')
     await wrapper.get('#ext-memory-prefix').setValue('team-a')
@@ -182,6 +186,8 @@ describe('ExternalMemoryCard', () => {
     const { wrapper } = await mountCard(noneView, {
       [PUT]: { status: 400, body: { detail: 'Base URL must be a full http or https address.' } },
     })
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     await choose(wrapper, '#ext-memory-provider', 'Hindsight (native)')
     await wrapper.get('#ext-memory-url').setValue('not-a-url')
     await wrapper.get('form').trigger('submit')
@@ -194,6 +200,8 @@ describe('ExternalMemoryCard', () => {
 
   it('tests connection and displays reachable status and latency', async () => {
     const { wrapper, fetchMock } = await mountCard(hindsightView)
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     await button(wrapper, 'Test connection')!.trigger('click')
     await settle()
 
@@ -210,6 +218,10 @@ describe('ExternalMemoryCard', () => {
     const { wrapper, fetchMock } = await mountCard(hindsightView)
     await button(wrapper, 'Remove')!.trigger('click')
     await settle()
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-remove-ext-memory"]') as HTMLButtonElement | null
+    expect(confirmBtn).not.toBeNull()
+    confirmBtn!.click()
+    await settle()
 
     const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')
     expect(deletes.length).toBe(1)
@@ -219,6 +231,8 @@ describe('ExternalMemoryCard', () => {
 
   it('configures an MCP server memory hook with auto-suggested tool and argument names', async () => {
     const { wrapper, fetchMock } = await mountCard(noneView)
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     await choose(wrapper, '#ext-memory-provider', 'MCP server (plugin hook)')
     await settle()
 
@@ -420,6 +434,8 @@ describe('ExternalMemoryCard isolation & bank mappings', () => {
       },
     })
     await flushPromises()
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flushPromises()
 
     expect(wrapper.text()).toContain('Separate private memory banks per agent')
     expect(wrapper.text()).toContain('Alice')
@@ -442,6 +458,9 @@ describe('ExternalMemoryCard isolation & bank mappings', () => {
       'legacy-alice-jules',
       'legacy-alice-shared',
     ])
+
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flushPromises()
 
     const toggleBtn = wrapper.findAll('button').find((b) => b.text().includes('Computed bank IDs'))
     expect(toggleBtn).toBeDefined()

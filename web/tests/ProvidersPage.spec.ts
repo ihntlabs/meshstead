@@ -35,6 +35,14 @@ type Wrapper = Awaited<ReturnType<typeof mountPage>>['wrapper']
 const value = (wrapper: Wrapper, id: string) => (wrapper.get(`input#${id}`).element as HTMLInputElement).value
 const pickKind = (wrapper: Wrapper, label: string) => chooseOption(wrapper.get('#provider-kind').element, label)
 const button = (wrapper: Wrapper, label: string) => wrapper.findAll('button').find((b) => b.text().trim() === label)
+const openEdit = async (wrapper: Wrapper, name: string) => {
+  await wrapper.get(`[data-provider-card="${name}"] [data-edit-provider]`).trigger('click')
+  await flush()
+}
+const openAdd = async (wrapper: Wrapper) => {
+  await wrapper.get('[data-add-provider]').trigger('click')
+  await flush()
+}
 
 describe('ProvidersPage', () => {
   afterEach(() => {
@@ -43,6 +51,8 @@ describe('ProvidersPage', () => {
 
   it('shows_the_last_four_and_never_a_key', async () => {
     const { wrapper } = await mountPage([stored])
+    expect(wrapper.find('[data-provider-editor]').exists()).toBe(false)
+    await openEdit(wrapper, 'deepseek')
 
     const key = wrapper.get('input#provider-key').element as HTMLInputElement
     expect(key.value).toBe('')
@@ -53,6 +63,7 @@ describe('ProvidersPage', () => {
 
   it('saving_sends_null_when_the_key_is_left_empty', async () => {
     const { wrapper, fetchMock } = await mountPage([stored])
+    await openEdit(wrapper, 'deepseek')
 
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
@@ -63,6 +74,7 @@ describe('ProvidersPage', () => {
 
   it('a_typed_key_is_sent_and_then_cleared', async () => {
     const { wrapper, fetchMock } = await mountPage([stored])
+    await openEdit(wrapper, 'deepseek')
 
     await wrapper.get('input#provider-key').setValue('sk-new')
     await wrapper.get('form').trigger('submit')
@@ -71,11 +83,13 @@ describe('ProvidersPage', () => {
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     const body = JSON.parse(put![1]!.body as string)
     expect(body.apiKey).toBe('sk-new')
+    await openEdit(wrapper, 'deepseek')
     expect((wrapper.get('input#provider-key').element as HTMLInputElement).value).toBe('')
   })
 
   it('a_configured_provider_is_read_only', async () => {
     const { wrapper } = await mountPage([configured])
+    await openEdit(wrapper, 'local')
 
     expect(wrapper.get('input#provider-base-url').attributes('disabled')).toBeDefined()
     expect(wrapper.get('input#provider-name').attributes('disabled')).toBeDefined()
@@ -86,9 +100,10 @@ describe('ProvidersPage', () => {
   })
 
   it('removing_keeps_the_form_busy_until_the_request_settles', async () => {
+    let listed = [stored]
     const { release } = stubApiDeferred(
       {
-        'GET /api/admin/provider-settings': { status: 200, body: [stored] },
+        get 'GET /api/admin/provider-settings'() { return { status: 200, body: listed } },
         'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
         'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
         'GET /api/admin/providers': { status: 200, body: [] },
@@ -114,6 +129,7 @@ describe('ProvidersPage', () => {
     expect(remove.attributes('disabled')).toBeDefined()
     expect(confirmBtn.disabled).toBe(true)
 
+    listed = []
     release({ status: 204 })
     for (let i = 0; i < 4; i++) await flush()
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
@@ -156,10 +172,10 @@ describe('ProvidersPage', () => {
     expect(value(wrapper, 'provider-name')).toBe('router')
     expect(value(wrapper, 'provider-base-url')).toBe('https://api.groq.com/openai/v1')
 
-    await pickKind(wrapper, 'Other OpenAI-compatible endpoint')
+    await pickKind(wrapper, 'Custom OpenAI-compatible')
     await wrapper.get('input#provider-name').setValue('mine')
     await pickKind(wrapper, 'OpenAI')
-    expect(value(wrapper, 'provider-name')).toBe('mine') // a name typed under Other is the person's too
+    expect(value(wrapper, 'provider-name')).toBe('mine') // a name typed under Custom is the person's too
   })
 
   it('changing_preset_clears_a_typed_key', async () => {
@@ -184,11 +200,12 @@ describe('ProvidersPage', () => {
 
   it('a_name_already_used_cannot_be_added', async () => {
     const { wrapper, fetchMock } = await mountPage([{ ...stored, name: 'DeepSeek' }]) // a configured name may differ in case
-    await button(wrapper, 'New provider')!.trigger('click')
+    await openAdd(wrapper)
     await pickKind(wrapper, 'DeepSeek')
 
     expect(wrapper.text()).toContain('A provider named deepseek already exists.')
-    expect(button(wrapper, 'Add provider')!.attributes('disabled')).toBeDefined()
+    const submitBtn = wrapper.get('[data-provider-editor] button[type="submit"]')
+    expect(submitBtn.attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
@@ -204,7 +221,7 @@ describe('ProvidersPage', () => {
   it('other_leaves_the_address_to_type', async () => {
     const { wrapper } = await mountPage([])
     await pickKind(wrapper, 'OpenAI')
-    await pickKind(wrapper, 'Other OpenAI-compatible endpoint')
+    await pickKind(wrapper, 'Custom OpenAI-compatible')
     expect(value(wrapper, 'provider-base-url')).toBe('')
     expect(value(wrapper, 'provider-name')).toBe('')
   })
@@ -213,7 +230,7 @@ describe('ProvidersPage', () => {
     const chatgpt = { name: 'chatgpt', kind: 'chatgpt-account', baseUrl: null, source: 'stored', keySet: false, keyLast4: null, keyUnreadable: false,
       account: { email: 'person@example.test', plan: 'plus', needsSignIn: false } }
     const { wrapper } = await mountPage([chatgpt])
-    await button(wrapper, 'New provider')!.trigger('click')
+    await openAdd(wrapper)
 
     const options = await optionsOf(wrapper.get('#provider-kind').element)
     expect(options.find((o) => o.label === 'ChatGPT account (sign in)')!.disabled).toBe(true)
@@ -221,7 +238,7 @@ describe('ProvidersPage', () => {
   })
 
   it('opens_from_a_cached_list', async () => {
-    // A return visit: the list is already in the cache, so the page reads it as it is set up.
+    // A return visit: the list is already in the cache, so the page shows the summary card without auto-opening edit mode.
     stubApi({
       'GET /api/admin/provider-settings': { status: 200, body: [stored] },
       'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
@@ -239,6 +256,9 @@ describe('ProvidersPage', () => {
     const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(client)] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
 
+    expect(wrapper.find('[data-provider-card="deepseek"]').exists()).toBe(true)
+    expect(wrapper.find('[data-provider-editor]').exists()).toBe(false)
+    await openEdit(wrapper, 'deepseek')
     expect(value(wrapper, 'provider-base-url')).toBe('https://api.deepseek.com/v1')
   })
 
@@ -274,14 +294,15 @@ describe('ProvidersPage', () => {
 
     const start = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(String(start![0])).toBe('/api/admin/providers/chatgpt/chatgpt-sign-in?create=true')
-    // While it waits, the other providers and New provider can't be opened over it.
-    expect(button(wrapper, 'New provider')!.attributes('disabled')).toBeDefined()
+    // While it waits, Add provider can't be opened over it.
+    expect(wrapper.get('[data-add-provider]').attributes('disabled')).toBeDefined()
   })
 
   it('an_existing_provider_says_what_it_is', async () => {
     const { wrapper } = await mountPage([stored, { ...configured, name: 'echo', kind: 'echo', baseUrl: null }])
+    await openEdit(wrapper, 'deepseek')
     expect(wrapper.get('[data-provider-kind]').text()).toBe('DeepSeek')
-    await button(wrapper, 'echo')!.trigger('click')
+    await openEdit(wrapper, 'echo')
     expect(wrapper.get('[data-provider-kind]').text()).toBe('echo')
   })
 
@@ -335,6 +356,8 @@ describe('ProvidersPage', () => {
     const lost = { name: 'chatgpt', kind: 'chatgpt-account', baseUrl: null, source: 'stored', keySet: false, keyLast4: null, keyUnreadable: false,
       account: { email: 'person@example.test', plan: 'plus', needsSignIn: true } }
     const { wrapper } = await mountPage([lost])
+    expect(wrapper.text()).toContain('Sign-in required')
+    await openEdit(wrapper, 'chatgpt')
 
     expect(wrapper.text()).toContain('Signed out. Sign in again to keep using it.')
     expect(wrapper.findAll('button').some((b) => b.text() === 'Sign in again')).toBe(true)
@@ -364,6 +387,7 @@ describe('ProvidersPage', () => {
   it('editing_an_anthropic_provider_keeps_its_kind_and_label', async () => {
     const anthropic = { name: 'anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
     const { wrapper, fetchMock } = await mountPage([anthropic])
+    await openEdit(wrapper, 'anthropic')
 
     expect(wrapper.get('[data-provider-kind]').text()).toBe('Anthropic')
     await wrapper.get('form').trigger('submit')
@@ -400,6 +424,7 @@ describe('ProvidersPage', () => {
   it('editing_a_gemini_provider_keeps_its_kind_and_label', async () => {
     const gemini = { name: 'gemini', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', source: 'stored', keySet: true, keyLast4: '1234', keyUnreadable: false }
     const { wrapper, fetchMock } = await mountPage([gemini])
+    await openEdit(wrapper, 'gemini')
 
     expect(wrapper.get('[data-provider-kind]').text()).toBe('Google Gemini')
     await wrapper.get('form').trigger('submit')

@@ -5,7 +5,6 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
@@ -15,53 +14,58 @@ import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
-  cancelChatGptSignIn,
-  deleteProvider,
-  listProviderSettings,
-  pollChatGptSignIn,
-  saveProvider,
-  startChatGptSignIn,
-  testAdminProvider,
-  type DiscoveredLocalRuntime,
-  type ProviderSetting,
-  type TestProviderResult,
+  cancelChatGptSignIn, deleteProvider, listProviderSettings, pollChatGptSignIn,
+  saveProvider, startChatGptSignIn, testAdminProvider,
+  type DiscoveredLocalRuntime, type ProviderSetting, type TestProviderResult,
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import LocalProviderDiscoveryCard from '../components/LocalProviderDiscoveryCard.vue'
-import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
+import ProviderSummaryCard from '../components/ProviderSummaryCard.vue'
+import { DEFAULT_NEW_PRESET_ID, presetForProvider, providerKindLabel, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
 
 const queryClient = useQueryClient()
-
-// The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.providers.all(), queryFn: listProviderSettings })
 const providers = computed(() => list.data.value ?? [])
-const selected = ref<string | null>(null) // provider name, or null for a new provider
+const listed = computed(() => list.data.value !== undefined)
+
+const editorOpen = ref(false)
+const selected = ref<string | null>(null)
+const preset = ref(DEFAULT_NEW_PRESET_ID)
 const form = ref({ name: '', baseUrl: '', key: '' })
 const testResult = shallowRef<TestProviderResult | null>(null)
+const cardTestResults = ref<Record<string, TestProviderResult>>({})
+const testingProviderName = ref<string | null>(null)
 
 const selectedProvider = computed(() => providers.value.find((p) => p.name === selected.value) ?? null)
 const isNew = computed(() => selected.value === null)
 const locked = computed(() => selectedProvider.value?.source === 'config')
+const chosen = computed(() => providerPresets.find((p) => p.id === preset.value) ?? providerPresets[0]!)
+const effectiveKind = computed(() =>
+  isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible'),
+)
+const isChatGpt = computed(() => effectiveKind.value === 'chatgpt-account')
+const isHostedPreset = computed(() => !isChatGpt.value && chosen.value.group === 'hosted')
+const hasChatGpt = computed(() => providers.value.some((p) => p.kind === 'chatgpt-account'))
+const account = computed(() => selectedProvider.value?.account ?? null)
 
-// What a new provider starts from: a common provider (which fills in the name and address), a ChatGPT account (linked by signing in,
-// not with an address and a key; an org has at most one), or any other OpenAI-compatible endpoint.
-const preset = ref('other')
-const chosen = computed(() => providerPresets.find((p) => p.id === preset.value)!)
 const groups: { label: string; items: ProviderPreset[] }[] = [
   { label: 'Hosted', items: providerPresets.filter((p) => p.group === 'hosted') },
   { label: 'Self-hosted', items: providerPresets.filter((p) => p.group === 'local') },
   { label: 'Account', items: providerPresets.filter((p) => p.group === 'account') },
-  { label: 'Other', items: providerPresets.filter((p) => p.group === 'other') },
+  { label: 'Custom', items: providerPresets.filter((p) => p.group === 'other') },
 ]
-const isChatGpt = computed(() => (isNew.value ? preset.value === 'chatgpt' : selectedProvider.value?.kind === 'chatgpt-account'))
-const hasChatGpt = computed(() => providers.value.some((p) => p.kind === 'chatgpt-account'))
-const account = computed(() => selectedProvider.value?.account ?? null)
 
-// Choosing another preset moves the address, so a key typed for the last one is dropped; a name the person typed is kept (only the name
-// the last preset suggested is replaced).
+const nameTaken = computed(() => {
+  const name = form.value.name.trim().toLowerCase()
+  return isNew.value && name !== '' && providers.value.some((p) => p.name.toLowerCase() === name)
+})
+const kindLabel = computed(() => (selectedProvider.value ? providerKindLabel(selectedProvider.value) : null))
+const plan = computed(() => (account.value?.plan ? account.value.plan.charAt(0).toUpperCase() + account.value.plan.slice(1) : null))
+const keyPlaceholder = computed(() => (!selectedProvider.value?.keySet ? '' : selectedProvider.value.keyLast4 ? `•••• ${selectedProvider.value.keyLast4}` : '••••'))
+
 function choosePreset(id: string) {
   const next = providerPresets.find((p) => p.id === id)
-  if (!next || next.id === preset.value) return // choosing the same one again keeps what was typed
+  if (!next || next.id === preset.value) return
   if (form.value.name === suggestedName(chosen.value)) form.value.name = suggestedName(next)
   form.value.baseUrl = next.baseUrl ?? ''
   form.value.key = ''
@@ -69,62 +73,39 @@ function choosePreset(id: string) {
   preset.value = next.id
 }
 
-// Adding never replaces a provider: a name already in the list (configured names match whatever their case) can't be added, and the
-// server refuses one that appeared since. Until the list has loaded it isn't known, so adding waits for it.
-const listed = computed(() => list.data.value !== undefined)
-const nameTaken = computed(() => {
-  const name = form.value.name.trim().toLowerCase()
-  return isNew.value && name !== '' && providers.value.some((p) => p.name.toLowerCase() === name)
-})
-
-// What an existing provider is: a ChatGPT account, a common provider (by its address), or another endpoint of its kind.
-const kindLabel = computed(() => {
-  const p = selectedProvider.value
-  if (!p) return null
-  if (p.kind === 'chatgpt-account') return 'ChatGPT account'
-  if (p.kind === 'anthropic') return 'Anthropic'
-  if (p.kind === 'gemini') return 'Google Gemini'
-  if (p.kind !== 'openai-compatible') return p.kind
-  return presetFor(p.baseUrl)?.label ?? 'OpenAI-compatible endpoint'
-})
-const plan = computed(() => {
-  const p = account.value?.plan
-  return p ? p.charAt(0).toUpperCase() + p.slice(1) : null
-})
-
-// The key itself is never shown again — at most its last four digits, as a placeholder.
-const keyPlaceholder = computed(() => {
-  const p = selectedProvider.value
-  if (!p?.keySet) return ''
-  return p.keyLast4 ? `•••• ${p.keyLast4}` : '••••'
-})
-
-function pristine() {
-  return form.value.name === '' && form.value.baseUrl === '' && form.value.key === ''
-}
-
-function select(p: ProviderSetting) {
+function openEdit(p: ProviderSetting) {
   if (pending.value) void cancelSignIn()
-  selected.value = p.name
+  selected.value = p.name; preset.value = presetForProvider(p).id
   form.value = { name: p.name, baseUrl: p.baseUrl ?? '', key: '' }
-  testResult.value = null
+  testResult.value = null; editorOpen.value = true
 }
 
-function selectNew() {
+function openNew() {
   if (pending.value) void cancelSignIn()
-  selected.value = null
-  preset.value = 'other'
-  form.value = { name: '', baseUrl: '', key: '' }
-  testResult.value = null
+  const existing = new Set(providers.value.map((p) => p.name.toLowerCase()))
+  const defaultPreset = providerPresets.find((p) => p.group === 'hosted' && !existing.has(p.id)) ?? providerPresets.find((p) => p.id === DEFAULT_NEW_PRESET_ID)!
+  selected.value = null; preset.value = defaultPreset.id
+  form.value = { name: suggestedName(defaultPreset), baseUrl: defaultPreset.baseUrl ?? '', key: '' }
+  testResult.value = null; editorOpen.value = true
 }
 
-// A sign-in in progress. The server holds it and asks OpenAI; the page asks the server every 5 seconds.
+function closeEditor() {
+  if (pending.value) void cancelSignIn()
+  editorOpen.value = false; selected.value = null; testResult.value = null
+}
+
+const initialized = ref(false)
+watch(() => list.data.value, (settings) => {
+  if (initialized.value || !settings) return
+  initialized.value = true
+  if (settings.length === 0) openNew()
+}, { immediate: true })
+
 const pending = ref<{ name: string; id: string; userCode: string; url: string } | null>(null)
 const signInNote = ref<string | null>(null)
 const expired = ref(false)
 const starting = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
-// While a sign-in starts or waits, its kind and name stay as they are: approving it opens the provider it was started for.
 const signingIn = computed(() => starting.value || pending.value !== null)
 
 function stopPolling() {
@@ -136,14 +117,11 @@ onBeforeUnmount(stopPolling)
 async function signIn() {
   if (isNew.value && (nameTaken.value || !listed.value)) return
   const name = form.value.name.trim()
-  signInNote.value = null
-  expired.value = false
-  starting.value = true
+  signInNote.value = null; expired.value = false; starting.value = true
   try {
     const started = await startChatGptSignIn(name, isNew.value)
     pending.value = { name, id: started.signInId, userCode: started.userCode, url: started.verificationUrl }
-    stopPolling()
-    timer = setInterval(check, 5000)
+    stopPolling(); timer = setInterval(check, 5000)
   } catch (e) {
     signInNote.value = e instanceof ApiError ? e.message : 'The sign-in could not be started.'
   } finally {
@@ -156,100 +134,80 @@ async function check() {
   if (!p) return
   try {
     const answer = await pollChatGptSignIn(p.name, p.id)
-    if (pending.value !== p) return // cancelled while it was asked: what it says is no longer this page's
-    if (answer.state === 'waiting') return
-    stopPolling()
-    pending.value = null
+    if (pending.value !== p || answer.state === 'waiting') return
+    stopPolling(); pending.value = null
     if (answer.state === 'expired') expired.value = true
     else if (answer.state === 'refused') signInNote.value = answer.title ?? 'The sign-in was refused.'
     else {
       await queryClient.refetchQueries({ queryKey: keys.providers.root() })
       const saved = providers.value.find((x) => x.name === p.name)
-      if (saved) select(saved)
+      if (saved) openEdit(saved)
     }
   } catch (e) {
     if (pending.value !== p) return
-    stopPolling()
-    pending.value = null
+    stopPolling(); pending.value = null
     signInNote.value = e instanceof ApiError ? e.message : 'The sign-in stopped.'
   }
 }
 
 async function cancelSignIn() {
   const p = pending.value
-  stopPolling()
-  pending.value = null
+  stopPolling(); pending.value = null
   if (p) await cancelChatGptSignIn(p.name, p.id).catch(() => undefined)
 }
 
-// Set up after the sign-in state it reads: on a return visit the list is already cached and this runs at once.
-// When the list first arrives, show the first provider (or a new form) — but only if the form is still
-// empty, so someone who started a new provider before it did keeps their draft (a name it already has then says so).
-const initialized = ref(false)
-watch(
-  () => list.data.value,
-  (settings) => {
-    if (initialized.value || !settings) return
-    initialized.value = true
-    if (!pristine()) return
-    if (settings[0]) select(settings[0])
-    else selectNew()
-  },
-  { immediate: true },
-)
-
-// Saving or removing changes the list and what the agent form's provider choice offers, so the whole group
-// is refetched, and the form follows the fresh list to the saved provider.
 const testMutation = useMutation({
-  mutationFn: () => {
-    const kind = isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible')
-    const canReuseStoredKey = !isNew.value && Boolean(selectedProvider.value?.keySet)
-    return testAdminProvider({
-      name: canReuseStoredKey ? form.value.name.trim() : null,
-      kind,
-      baseUrl: form.value.baseUrl.trim() || null,
-      apiKey: form.value.key || null,
-    })
-  },
-  onMutate: () => {
-    testResult.value = null
-  },
-  onSuccess: (res) => {
-    testResult.value = res
-  },
-  onError: (e) => {
-    testResult.value = { ok: false, modelCount: 0, error: e instanceof ApiError ? e.message : 'Connection test failed.' }
-  },
+  mutationFn: () => testAdminProvider({
+    name: !isNew.value && selectedProvider.value?.keySet ? form.value.name.trim() : null,
+    kind: effectiveKind.value,
+    baseUrl: form.value.baseUrl.trim() || null,
+    apiKey: form.value.key || null,
+  }),
+  onMutate: () => { testResult.value = null },
+  onSuccess: (res) => { testResult.value = res },
+  onError: (e) => { testResult.value = { ok: false, modelCount: 0, error: e instanceof ApiError ? e.message : 'Connection test failed.' } },
 })
+
+async function testSavedProvider(p: ProviderSetting) {
+  testingProviderName.value = p.name
+  try {
+    const res = await testAdminProvider({ name: p.keySet ? p.name : null, kind: p.kind, baseUrl: p.baseUrl, apiKey: null })
+    cardTestResults.value = { ...cardTestResults.value, [p.name]: res }
+  } catch (e) {
+    cardTestResults.value = { ...cardTestResults.value, [p.name]: { ok: false, modelCount: 0, error: e instanceof ApiError ? e.message : 'Connection test failed.' } }
+  } finally {
+    testingProviderName.value = null
+  }
+}
 
 const save = useMutation({
   mutationFn: (input: { name: string; kind: string; baseUrl: string | null; key: string; create: boolean }) =>
     saveProvider(input.name, { kind: input.kind, baseUrl: input.baseUrl, apiKey: input.key || null, ...(input.create ? { create: true } : {}) }),
-  onMutate: () => {
-    testResult.value = null
-  },
+  onMutate: () => { testResult.value = null },
   onSuccess: async (_result, input) => {
     toast.success(`${input.name} saved.`)
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
-    const saved = providers.value.find((p) => p.name === input.name)
-    if (saved) select(saved)
-    else selectNew()
+    form.value.key = ''
+    closeEditor()
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The provider was not saved.'),
 })
-const confirmingRemoveProvider = shallowRef<string | null>(null)
 
+const confirmingRemoveProvider = shallowRef<string | null>(null)
 const remove = useMutation({
   mutationFn: (name: string) => deleteProvider(name),
-  onSuccess: async () => {
+  onSuccess: async (_res, removedName) => {
     confirmingRemoveProvider.value = null
+    if (selected.value === removedName) closeEditor()
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
-    selectNew()
+    if (providers.value.length === 0) openNew()
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The provider was not removed.'),
 })
-const busy = computed(() => save.isPending.value || remove.isPending.value)
 
+const busy = computed(() => save.isPending.value || remove.isPending.value)
+const isTesting = computed(() => testMutation.isPending.value)
+const isRemoving = computed(() => remove.isPending.value)
 const error = computed(() => {
   if (save.error.value) return save.error.value instanceof ApiError ? save.error.value.message : 'Could not save provider.'
   if (remove.error.value) return remove.error.value instanceof ApiError ? remove.error.value.message : 'Could not remove provider.'
@@ -257,14 +215,9 @@ const error = computed(() => {
 })
 
 function submit() {
-  if (isChatGpt.value) {
-    if (!pending.value) void signIn()
-    return
-  }
+  if (isChatGpt.value) { if (!pending.value) void signIn(); return }
   if (isNew.value && (nameTaken.value || !listed.value)) return
-  const name = form.value.name.trim()
-  const kind = isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible')
-  save.mutate({ name, kind, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
+  save.mutate({ name: form.value.name.trim(), kind: effectiveKind.value, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
 
 function uniqueProviderSlug(base: string) {
@@ -279,73 +232,60 @@ function uniqueProviderSlug(base: string) {
 
 function applyDiscoveredRuntime(runtime: DiscoveredLocalRuntime) {
   if (pending.value) void cancelSignIn()
-  selected.value = null
-  preset.value = runtime.kind === 'ollama' || runtime.kind === 'lmstudio' ? runtime.kind : 'other'
-  form.value = {
-    name: uniqueProviderSlug(runtime.suggestedSlug),
-    baseUrl: runtime.baseUrl,
-    key: '',
-  }
-  testResult.value = null
-}
-
-const isTesting = computed(() => testMutation.isPending.value)
-const isRemoving = computed(() => remove.isPending.value)
-
-function runTest() {
-  testMutation.mutate()
-}
-
-function confirmRemove() {
-  if (confirmingRemoveProvider.value) remove.mutate(confirmingRemoveProvider.value)
-}
-
-function drop() {
-  confirmingRemoveProvider.value = form.value.name
+  selected.value = null; preset.value = runtime.kind === 'ollama' || runtime.kind === 'lmstudio' ? runtime.kind : 'other'
+  form.value = { name: uniqueProviderSlug(runtime.suggestedSlug), baseUrl: runtime.baseUrl, key: '' }
+  testResult.value = null; editorOpen.value = true
 }
 </script>
 
 <template>
   <AdminPage title="Providers" description="Model providers for your agents. Keys are stored encrypted and never shown again.">
-    <!-- Outside the chain below, so a message can never hide the list or the form next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
-    <div class="flex flex-wrap gap-2">
-      <template v-if="list.isPending.value">
-        <Skeleton v-for="n in 2" :key="n" class="h-11 w-24 rounded-xl" />
-      </template>
-      <Button
-        v-for="p in providers"
-        :key="p.name"
-        :variant="selected === p.name ? 'secondary' : 'ghost'"
-        :class="cn('h-11', selected === p.name && 'border-border shadow-soft')"
-        :aria-pressed="selected === p.name"
-        :disabled="signingIn"
-        @click="select(p)"
-      >
-        {{ p.name }}
-      </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" :disabled="signingIn" @click="selectNew">
+
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 v-if="providers.length > 0" class="font-serif text-lg font-semibold tracking-[-0.01em]">Configured providers</h2>
+      <span v-else />
+      <Button type="button" data-add-provider class="min-h-10 pointer-coarse:min-h-11" :disabled="signingIn" @click="openNew">
         <Plus data-icon="inline-start" />
-        New provider
+        Add provider
       </Button>
     </div>
 
-    <LocalProviderDiscoveryCard @select="applyDiscoveredRuntime" />
+    <div v-if="list.isPending.value" class="flex flex-col gap-3" aria-busy="true">
+      <Skeleton v-for="n in 2" :key="n" class="h-20 w-full rounded-xl" />
+    </div>
 
-    <Card>
-      <CardHeader>
-        <CardTitle>{{ isNew ? 'New provider' : form.name }}</CardTitle>
-        <p v-if="kindLabel" data-provider-kind class="text-sm text-muted-foreground">{{ kindLabel }}</p>
+    <div v-else-if="providers.length > 0" data-provider-list class="flex flex-col gap-3">
+      <ProviderSummaryCard
+        v-for="p in providers"
+        :key="p.name"
+        :provider="p"
+        :editing="editorOpen && selected === p.name"
+        :busy="busy"
+        :signing-in="signingIn"
+        :testing="testingProviderName === p.name"
+        :test-result="cardTestResults[p.name]"
+        @test="testSavedProvider"
+        @edit="openEdit"
+        @remove="confirmingRemoveProvider = $event"
+      />
+    </div>
+
+    <Card v-if="editorOpen" data-provider-editor>
+      <CardHeader class="flex flex-row items-start justify-between gap-2">
+        <div>
+          <CardTitle>{{ isNew ? 'Add provider' : form.name }}</CardTitle>
+          <p v-if="kindLabel" data-provider-kind class="text-sm text-muted-foreground">{{ kindLabel }}</p>
+        </div>
+        <Button v-if="providers.length > 0" type="button" variant="ghost" size="sm" class="pointer-coarse:min-h-11" :disabled="signingIn" @click="closeEditor">Close</Button>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="submit">
           <FieldGroup>
             <Field v-if="isNew">
-              <FieldLabel for="provider-kind">Kind</FieldLabel>
+              <FieldLabel for="provider-kind">Provider</FieldLabel>
               <Select :model-value="preset" :disabled="signingIn" @update:model-value="(v) => choosePreset(String(v))">
-                <SelectTrigger id="provider-kind" class="w-full">
-                  <SelectValue />
-                </SelectTrigger>
+                <SelectTrigger id="provider-kind" class="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectGroup v-for="g in groups" :key="g.label">
                     <SelectLabel>{{ g.label }}</SelectLabel>
@@ -355,128 +295,104 @@ function drop() {
               </Select>
               <FieldDescription v-if="hasChatGpt">This organization already has a ChatGPT account.</FieldDescription>
             </Field>
-            <Field v-if="isChatGpt">
-              <FieldLabel for="provider-name">Name</FieldLabel>
-              <Input
-                id="provider-name"
-                v-model="form.name"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                :disabled="!isNew || signingIn"
-                pattern="[a-z][a-z0-9\-]{1,31}"
-                required
-              />
-              <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
-              <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
-            </Field>
-            <div v-if="isChatGpt" class="flex flex-col gap-3 text-sm">
-              <p v-if="account?.needsSignIn" class="font-semibold text-destructive">Signed out. Sign in again to keep using it.</p>
-              <p v-else-if="account">Signed in as {{ account.email ?? 'an unknown account' }}<template v-if="plan"> · {{ plan }}</template></p>
-              <div v-if="pending" class="flex flex-col gap-2 rounded-2xl border border-border px-4 py-3" role="status">
-                <p>
-                  Go to
-                  <a :href="pending.url" target="_blank" rel="noopener noreferrer" class="font-semibold underline">{{ pending.url.replace(/^https:\/\//, '') }}</a>
-                  and enter <strong class="font-mono tracking-wider">{{ pending.userCode }}</strong>
-                </p>
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-muted-foreground">Waiting for approval…</span>
-                  <Button type="button" variant="ghost" @click="cancelSignIn">Cancel</Button>
-                </div>
-              </div>
-              <p v-if="expired">The code expired.</p>
-              <p v-if="signInNote" role="alert" class="text-destructive">{{ signInNote }}</p>
-              <div v-if="!pending" class="flex flex-wrap items-center gap-2">
-                <Button type="button" size="lg" :disabled="busy || starting || (isNew && (nameTaken || !listed))" @click="signIn">
-                  {{ expired ? 'Start again' : isNew ? 'Sign in with ChatGPT' : 'Sign in again' }}
-                </Button>
-                <Button v-if="!isNew" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
-              </div>
-            </div>
-            <div v-if="!isChatGpt" class="grid gap-4 sm:grid-cols-2">
+
+            <template v-if="isChatGpt">
               <Field>
                 <FieldLabel for="provider-name">Name</FieldLabel>
-                <Input
-                  id="provider-name"
-                  v-model="form.name"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  :disabled="!isNew"
-                  pattern="[a-z][a-z0-9\-]{1,31}"
-                  required
-                />
+                <Input id="provider-name" v-model="form.name" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="!isNew || signingIn" pattern="[a-z][a-z0-9\-]{1,31}" required />
                 <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
-                <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
+                <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or edit it above.</FieldDescription>
               </Field>
+              <div class="flex flex-col gap-3 text-sm">
+                <p v-if="account?.needsSignIn" class="font-semibold text-destructive">Signed out. Sign in again to keep using it.</p>
+                <p v-else-if="account">Signed in as {{ account.email ?? 'an unknown account' }}<template v-if="plan"> · {{ plan }}</template></p>
+                <div v-if="pending" class="flex flex-col gap-2 rounded-2xl border border-border px-4 py-3" role="status">
+                  <p>Go to <a :href="pending.url" target="_blank" rel="noopener noreferrer" class="font-semibold underline">{{ pending.url.replace(/^https:\/\//, '') }}</a> and enter <strong class="font-mono tracking-wider">{{ pending.userCode }}</strong></p>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-muted-foreground">Waiting for approval…</span>
+                    <Button type="button" variant="ghost" @click="cancelSignIn">Cancel</Button>
+                  </div>
+                </div>
+                <p v-if="expired">The code expired.</p>
+                <p v-if="signInNote" role="alert" class="text-destructive">{{ signInNote }}</p>
+                <div v-if="!pending" class="flex flex-wrap items-center gap-2">
+                  <Button type="button" size="lg" :disabled="busy || starting || (isNew && (nameTaken || !listed))" @click="signIn">{{ expired ? 'Start again' : isNew ? 'Sign in with ChatGPT' : 'Sign in again' }}</Button>
+                  <Button v-if="!isNew" variant="outline" class="text-destructive hover:bg-destructive/10" type="button" :disabled="busy" @click="confirmingRemoveProvider = form.name">Remove</Button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
               <Field>
-                <FieldLabel for="provider-base-url">Address</FieldLabel>
-                <Input
-                  id="provider-base-url"
-                  v-model="form.baseUrl"
-                  type="url"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  :disabled="locked"
-                  required
-                />
-                <FieldDescription v-if="isNew && chosen.group === 'local'">
-                  When running in a container, use <code>http://host.docker.internal:11434/v1</code> or the host machine's LAN address (for example <code>http://192.168.1.20:11434/v1</code>) rather than <code>localhost</code>. API key is optional for local providers.
-                </FieldDescription>
+                <FieldLabel for="provider-key">API key</FieldLabel>
+                <SecretInput id="provider-key" v-model="form.key" autocomplete="off" :disabled="locked" :placeholder="keyPlaceholder" />
+                <FieldDescription v-if="selectedProvider?.keySet">Leave empty to keep the current key.</FieldDescription>
+                <FieldDescription v-if="selectedProvider?.keyUnreadable">Stored key could not be decrypted. Enter it again.</FieldDescription>
+                <FieldDescription v-if="locked">Managed in server configuration.</FieldDescription>
               </Field>
-            </div>
-            <Field v-if="!isChatGpt">
-              <FieldLabel for="provider-key">Key</FieldLabel>
-              <SecretInput
-                id="provider-key"
-                v-model="form.key"
-                autocomplete="off"
-                :disabled="locked"
-                :placeholder="keyPlaceholder"
-              />
-              <FieldDescription v-if="selectedProvider?.keySet">Leave empty to keep the current key.</FieldDescription>
-              <FieldDescription v-if="selectedProvider?.keyUnreadable">Stored key could not be decrypted. Enter it again.</FieldDescription>
-              <FieldDescription v-if="locked">Managed in server configuration.</FieldDescription>
-            </Field>
-            <div v-if="!isChatGpt" class="flex flex-wrap items-center gap-2">
-              <Button type="submit" size="lg" :disabled="busy || locked || (isNew && (nameTaken || !listed))">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                :disabled="busy || locked || isTesting || (chosen.kind !== 'anthropic' && chosen.kind !== 'gemini' && !form.baseUrl.trim())"
-                @click="runTest"
+
+              <p v-if="nameTaken && isHostedPreset" class="text-sm text-destructive">A provider named {{ form.name.trim() }} already exists. Open Advanced below to choose another slug, or edit it above.</p>
+
+              <details v-if="isHostedPreset" data-provider-advanced :open="nameTaken ? true : undefined" class="rounded-xl border border-border/80 bg-muted/20 px-4 py-3">
+                <summary class="cursor-pointer select-none text-sm font-medium text-foreground">Advanced</summary>
+                <div class="mt-3 grid gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel for="provider-name">Slug</FieldLabel>
+                    <Input id="provider-name" v-model="form.name" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                    <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel for="provider-base-url">Base URL</FieldLabel>
+                    <Input id="provider-base-url" v-model="form.baseUrl" type="url" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="locked" required />
+                  </Field>
+                </div>
+              </details>
+
+              <div v-else class="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel for="provider-name">Name</FieldLabel>
+                  <Input id="provider-name" v-model="form.name" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                  <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
+                  <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or edit it above.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel for="provider-base-url">Base URL</FieldLabel>
+                  <Input id="provider-base-url" v-model="form.baseUrl" type="url" autocorrect="off" autocapitalize="none" spellcheck="false" :disabled="locked" required />
+                  <FieldDescription v-if="isNew && chosen.group === 'local'">
+                    When running in a container, use <code>http://host.docker.internal:11434/v1</code> or the host machine's LAN address rather than <code>localhost</code>. API key is optional for local providers.
+                  </FieldDescription>
+                </Field>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <Button type="submit" class="pointer-coarse:min-h-11" :disabled="busy || locked || (isNew && (nameTaken || !listed))">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
+                <Button type="button" variant="outline" class="pointer-coarse:min-h-11" :disabled="busy || locked || isTesting || (effectiveKind !== 'anthropic' && effectiveKind !== 'gemini' && !form.baseUrl.trim())" @click="testMutation.mutate()">{{ isTesting ? 'Testing…' : 'Test connection' }}</Button>
+                <Button v-if="!isNew && !locked" variant="outline" class="pointer-coarse:min-h-11 text-destructive hover:bg-destructive/10" type="button" :disabled="busy" @click="confirmingRemoveProvider = form.name">Remove</Button>
+              </div>
+
+              <p
+                v-if="testResult"
+                data-provider-test-result
+                :role="testResult.ok ? 'status' : 'alert'"
+                :class="testResult.ok ? 'rounded-2xl border border-status-success/40 bg-status-success/10 px-4 py-3 text-sm font-semibold text-status-success' : 'rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive'"
               >
-                {{ isTesting ? 'Testing…' : 'Test connection' }}
-              </Button>
-              <Button v-if="!isNew && !locked" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
-            </div>
-            <p
-              v-if="!isChatGpt && testResult"
-              data-provider-test-result
-              :role="testResult.ok ? 'status' : 'alert'"
-              :class="testResult.ok
-                ? 'rounded-2xl border border-status-success/40 bg-status-success/10 px-4 py-3 text-sm font-semibold text-status-success'
-                : 'rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive'"
-            >
-              {{ testResult.ok ? `Ok · ${testResult.modelCount} ${testResult.modelCount === 1 ? 'model' : 'models'}` : `Error: ${testResult.error || 'Connection test failed.'}` }}
-            </p>
+                {{ testResult.ok ? `Ok · ${testResult.modelCount} ${testResult.modelCount === 1 ? 'model' : 'models'}` : `Error: ${testResult.error || 'Connection test failed.'}` }}
+              </p>
+            </template>
           </FieldGroup>
         </form>
       </CardContent>
     </Card>
 
+    <LocalProviderDiscoveryCard :collapsed-by-default="providers.length > 0" @select="applyDiscoveredRuntime" />
+
     <ConfirmDialog
       :open="confirmingRemoveProvider !== null"
       :title="`Remove ${confirmingRemoveProvider ?? 'provider'}?`"
       description="Agents using this provider will no longer be able to send requests through it."
-      confirm-label="Remove provider"
-      confirming-label="Removing…"
-      confirm-test-id="confirm-remove-provider"
-      :busy="isRemoving"
+      confirm-label="Remove provider" confirming-label="Removing…" confirm-test-id="confirm-remove-provider" :busy="isRemoving"
       @update:open="(open) => { if (!open) confirmingRemoveProvider = null }"
-      @confirm="confirmRemove"
+      @confirm="confirmingRemoveProvider && remove.mutate(confirmingRemoveProvider)"
     />
   </AdminPage>
 </template>

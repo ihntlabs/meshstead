@@ -1,10 +1,32 @@
 <script setup lang="ts">
-import { Bell, BellOff, ExternalLink, GitBranch, KeyRound, Mail, ShieldOff, Users, Webhook, Zap } from '@lucide/vue'
+import {
+  Bell,
+  BellOff,
+  ExternalLink,
+  FileText,
+  GitBranch,
+  KeyRound,
+  Mail,
+  MessageSquare,
+  MoreHorizontal,
+  ShieldOff,
+  Trash2,
+  Users,
+  Webhook,
+  Zap,
+} from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu'
 import type { Job } from '../jobsApi'
 import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
 
@@ -67,6 +89,14 @@ const arrivalPillLabel = computed(() => {
   if (src === 'MailAndCalendar') return 'Mail & calendar arrival'
   return 'Mail arrival'
 })
+
+const canConfigureSecrets = computed(() => !props.job.targetRoomId && (props.hasSavedSecrets || (props.job.secrets?.length ?? 0) > 0))
+const canConfigureArrival = computed(
+  () =>
+    (!props.job.targetRoomId && (props.hasMailCalAccounts || Boolean(props.job.arrival)))
+    || props.job.arrival?.source === 'Webhook'
+    || Boolean(props.hasWebhooks),
+)
 </script>
 
 <template>
@@ -124,89 +154,94 @@ const arrivalPillLabel = computed(() => {
         </p>
         <p data-tokens class="text-muted-foreground tabular-nums">{{ fmt(job.tokensToday) }} of {{ fmt(dailyTokens) }} tokens used today</p>
       </div>
-      <div class="flex flex-wrap gap-2">
-        <Button v-if="job.canPause" variant="outline" size="sm" :disabled="busy" :aria-label="`Pause ${job.name}`" @click="emit('pause')">Pause</Button>
-        <Button v-if="job.canResume" variant="outline" size="sm" :disabled="busy" :aria-label="`Resume ${job.name}`" @click="emit('resume')">Resume</Button>
-        <Button v-if="job.canRunNow" variant="outline" size="sm" :disabled="busy" :aria-label="`Run now ${job.name}`" @click="emit('run')">Run now</Button>
-        <Button
-          data-notify
-          variant="outline"
-          size="sm"
-          :disabled="busy"
-          :aria-pressed="job.notify"
-          :aria-label="`Notify ${job.name}`"
-          @click="emit('toggleNotify')"
-        >
-          <Bell v-if="job.notify" class="size-3.5" />
-          <BellOff v-else class="size-3.5" />
-          <span>{{ job.notify ? 'Notify: On' : 'Notify: Off' }}</span>
-        </Button>
-        <Button
-          v-if="job.arrival?.source !== 'Webhook'"
-          data-yolo
-          variant="outline"
-          size="sm"
-          :disabled="busy || (!job.yolo && job.state === 'done')"
-          :aria-pressed="job.yolo"
-          :aria-label="`Auto-approve ${job.name}`"
-          @click="emit('toggleYolo')"
-        >
-          <Zap class="size-3.5" />
-          <span>{{ job.yolo ? 'Auto-approve: On' : 'Auto-approve: Off' }}</span>
-        </Button>
-        <Button
-          data-deny-carry-on
-          variant="outline"
-          size="sm"
-          :disabled="busy || (!job.denyAndCarryOn && job.state === 'done')"
-          :aria-pressed="Boolean(job.denyAndCarryOn)"
-          :aria-label="`On approval needed ${job.name}`"
-          @click="emit('toggleDenyAndCarryOn')"
-        >
-          <ShieldOff class="size-3.5" />
-          <span>{{ job.denyAndCarryOn ? 'On approval needed: Deny & continue' : 'On approval needed: Wait' }}</span>
-        </Button>
-        <Button
-          v-if="job.arrival?.source !== 'Webhook'"
-          data-code-ship
-          variant="outline"
-          size="sm"
-          :disabled="busy || (!job.allowCodeShip && job.state === 'done')"
-          :aria-pressed="Boolean(job.allowCodeShip)"
-          :aria-label="`Allow code ship ${job.name}`"
-          @click="emit('toggleCodeShip')"
-        >
-          <GitBranch class="size-3.5" />
-          <span>{{ job.allowCodeShip ? 'Code-ship: Allowed' : 'Code-ship: Guarded' }}</span>
-        </Button>
-        <Button
-          v-if="!job.targetRoomId && (hasSavedSecrets || (job.secrets?.length ?? 0) > 0)"
-          data-job-secrets
-          variant="outline"
-          size="sm"
-          :disabled="busy || ((job.secrets?.length ?? 0) === 0 && job.state === 'done')"
-          :aria-label="`Secrets ${job.name}`"
-          @click="emit('configureSecrets')"
-        >
-          <KeyRound class="size-3.5" />
-          <span>{{ (job.secrets?.length ?? 0) > 0 ? `Secrets (${job.secrets!.length})` : 'Secrets' }}</span>
-        </Button>
-        <Button
-          v-if="(!job.targetRoomId && (hasMailCalAccounts || Boolean(job.arrival))) || job.arrival?.source === 'Webhook' || Boolean(hasWebhooks)"
-          data-job-arrival
-          variant="outline"
-          size="sm"
-          :disabled="busy || job.state === 'done'"
-          :aria-label="`Arrival trigger ${job.name}`"
-          @click="emit('configureArrival')"
-        >
-          <Mail class="size-3.5" />
-          <span>{{ job.arrival ? 'Arrival trigger: On' : 'Arrival trigger' }}</span>
-        </Button>
-        <Button data-job-details variant="outline" size="sm" :disabled="busy" :aria-label="`Details ${job.name}`" @click="emit('inspect')">Details</Button>
-        <Button data-job-edit variant="outline" size="sm" :disabled="busy" :aria-label="`Edit ${job.name}`" @click="emit('editJob')">Edit</Button>
-        <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
-        <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <Button v-if="job.canPause" type="button" variant="outline" size="sm" class="pointer-coarse:min-h-11" :disabled="busy" :aria-label="`Pause ${job.name}`" @click="emit('pause')">Pause</Button>
+        <Button v-if="job.canResume" type="button" variant="outline" size="sm" class="pointer-coarse:min-h-11" :disabled="busy" :aria-label="`Resume ${job.name}`" @click="emit('resume')">Resume</Button>
+        <Button v-if="job.canRunNow" type="button" variant="outline" size="sm" class="pointer-coarse:min-h-11" :disabled="busy" :aria-label="`Run now ${job.name}`" @click="emit('run')">Run now</Button>
+        <Button type="button" data-job-edit variant="outline" size="sm" class="pointer-coarse:min-h-11" :disabled="busy" :aria-label="`Edit ${job.name}`" @click="emit('editJob')">Edit</Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-job-actions-menu
+              class="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              :disabled="busy"
+              :aria-label="`More actions for ${job.name}`"
+            >
+              <MoreHorizontal class="size-4" aria-hidden="true" />
+              <span class="sr-only">More actions</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="w-64">
+            <DropdownMenuItem data-job-details :disabled="busy" @select="emit('inspect')">
+              <FileText class="size-4" aria-hidden="true" />
+              <span>Details &amp; history</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem data-job-edit-in-chat :disabled="busy" @select="emit('edit')">
+              <MessageSquare class="size-4" aria-hidden="true" />
+              <span>Edit in chat</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem data-notify :disabled="busy" @select="emit('toggleNotify')">
+              <Bell v-if="job.notify" class="size-4" aria-hidden="true" />
+              <BellOff v-else class="size-4" aria-hidden="true" />
+              <span>{{ job.notify ? 'Notify: On' : 'Notify: Off' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="job.arrival?.source !== 'Webhook'"
+              data-yolo
+              :disabled="busy || (!job.yolo && job.state === 'done')"
+              @select="emit('toggleYolo')"
+            >
+              <Zap class="size-4" aria-hidden="true" />
+              <span>{{ job.yolo ? 'Auto-approve: On' : 'Auto-approve: Off' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              data-deny-carry-on
+              :disabled="busy || (!job.denyAndCarryOn && job.state === 'done')"
+              @select="emit('toggleDenyAndCarryOn')"
+            >
+              <ShieldOff class="size-4" aria-hidden="true" />
+              <span>{{ job.denyAndCarryOn ? 'On approval needed: Deny & continue' : 'On approval needed: Wait' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="job.arrival?.source !== 'Webhook'"
+              data-code-ship
+              :disabled="busy || (!job.allowCodeShip && job.state === 'done')"
+              @select="emit('toggleCodeShip')"
+            >
+              <GitBranch class="size-4" aria-hidden="true" />
+              <span>{{ job.allowCodeShip ? 'Code-ship: Allowed' : 'Code-ship: Guarded' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canConfigureSecrets"
+              data-job-secrets
+              :disabled="busy || ((job.secrets?.length ?? 0) === 0 && job.state === 'done')"
+              @select="emit('configureSecrets')"
+            >
+              <KeyRound class="size-4" aria-hidden="true" />
+              <span>{{ (job.secrets?.length ?? 0) > 0 ? `Secrets (${job.secrets!.length})` : 'Secrets' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canConfigureArrival"
+              data-job-arrival
+              :disabled="busy || job.state === 'done'"
+              @select="emit('configureArrival')"
+            >
+              <Mail class="size-4" aria-hidden="true" />
+              <span>{{ job.arrival ? 'Arrival trigger: On' : 'Arrival trigger' }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem data-job-delete :disabled="busy" class="text-destructive focus:text-destructive" @select="emit('delete')">
+              <Trash2 class="size-4" aria-hidden="true" />
+              <span>Delete</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </CardContent>
   </Card>

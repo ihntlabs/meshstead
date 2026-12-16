@@ -93,6 +93,7 @@ describe('MailCalPage', () => {
 
     listRoute.body = [saved]
 
+    await wrapper.get('[data-mail-cal-provider="fastmail"]').trigger('click')
     const bearerInput = wrapper.get('[data-mail-cal-bearer-token]')
     expect(bearerInput.attributes('type')).toBe('password')
     expect(bearerInput.attributes('autocomplete')).toBe('off')
@@ -119,7 +120,6 @@ describe('MailCalPage', () => {
       ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.data)),
     ].join('\n')
     expect(cached).not.toContain(TOKEN)
-    expect((wrapper.get('[data-mail-cal-bearer-token]').element as HTMLInputElement).value).toBe('')
     expect(wrapper.html()).not.toContain(TOKEN)
     expect(wrapper.get('[data-mail-cal-account="mc-1"]').text()).toContain('fastmail')
     expect(wrapper.get('[data-mail-cal-account="mc-1"]').text()).toContain('Mail')
@@ -141,6 +141,7 @@ describe('MailCalPage', () => {
       'PUT /api/me/mail-calendar/workmail': { status: 200, body: imapSaved },
     })
 
+    await wrapper.get('[data-mail-cal-provider="custom"]').trigger('click')
     await wrapper.get('[data-mail-cal-kind="imap"]').trigger('click')
     await wrapper.get('[data-mail-cal-label]').setValue('workmail')
     await wrapper.get('[data-mail-cal-address]').setValue('alice@corp.test')
@@ -194,6 +195,7 @@ describe('MailCalPage', () => {
     })
 
     // CalDAV
+    await wrapper.get('[data-mail-cal-provider="custom"]').trigger('click')
     await wrapper.get('[data-mail-cal-kind="caldav"]').trigger('click')
     await wrapper.get('[data-mail-cal-label]').setValue('workcal')
     await wrapper.get('[data-mail-cal-address]').setValue('alice@corp.test')
@@ -210,8 +212,8 @@ describe('MailCalPage', () => {
       password: PASSWORD,
     })
 
-    // Google (no custom endpoint field)
-    await wrapper.get('[data-mail-cal-kind="google"]').trigger('click')
+    // Google (no custom endpoint field; manual OAuth sits inside collapsed details)
+    await wrapper.get('[data-mail-cal-provider="google"]').trigger('click')
     expect(wrapper.find('[data-mail-cal-endpoint]').exists()).toBe(false)
     expect(wrapper.get('[data-mail-cal-client-secret]').attributes('type')).toBe('password')
     expect(wrapper.get('[data-mail-cal-refresh-token]').attributes('type')).toBe('password')
@@ -305,6 +307,7 @@ describe('MailCalPage', () => {
       'PUT /api/me/mail-calendar/fastmail': { status: 400, body: { title: 'Could not verify the mail/calendar credentials.' } },
     })
 
+    await wrapper.get('[data-mail-cal-provider="fastmail"]').trigger('click')
     await wrapper.get('[data-mail-cal-label]').setValue('fastmail')
     await wrapper.get('[data-mail-cal-address]').setValue('alice@fastmail.com')
     await wrapper.get('[data-mail-cal-endpoint]').setValue('https://api.fastmail.com')
@@ -322,6 +325,11 @@ describe('MailCalPage', () => {
       'PUT /api/me/mail-calendar/cal': { status: 200, body: jmapAccount({ id: 'mc-cal', label: 'cal', kind: 'caldav', accountAddress: 'jeff', supportsMail: false, supportsCalendar: true }) },
       'DELETE /api/me/mail-calendar/mc-1': { status: 500, body: { title: 'Delete failed.' } },
     })
+
+    // Open the collapsed add form when an existing account is present, then select custom JMAP.
+    await wrapper.get('[data-mail-cal-add-toggle]').trigger('click')
+    await wrapper.get('[data-mail-cal-provider="custom"]').trigger('click')
+    await wrapper.get('[data-mail-cal-kind="jmap"]').trigger('click')
 
     // Address field accepts plain usernames (type="text").
     expect(wrapper.get('[data-mail-cal-address]').attributes('type')).toBe('text')
@@ -458,6 +466,7 @@ describe('MailCalPage', () => {
     adminListRoute.body = [orgSaved]
 
     // 1. Admin creates Org account
+    await adminSection.get('[data-mail-cal-provider="fastmail"]').trigger('click')
     await adminSection.get('[data-mail-cal-label]').setValue('family')
     await adminSection.get('[data-mail-cal-address]').setValue('family@fastmail.com')
     await adminSection.get('[data-mail-cal-endpoint]').setValue('https://api.fastmail.com')
@@ -475,9 +484,11 @@ describe('MailCalPage', () => {
       bearerToken: TOKEN,
     })
 
-    // 2. Admin creates Agent account for 'bill'
+    // 2. Admin creates Agent account for 'bill' (re-open collapsed admin add form)
     adminListRoute.body = [orgSaved, agentSaved]
+    await adminSection.get('[data-mail-cal-admin-add-toggle]').trigger('click')
     await adminSection.get('[data-mail-cal-scope="agent"]').trigger('click')
+    await adminSection.get('[data-mail-cal-provider="fastmail"]').trigger('click')
     const agentSelect = wrapper.findAllComponents(Select).find((s) => s.find('[data-mail-cal-agent-select]').exists())
     expect(agentSelect).toBeDefined()
     agentSelect!.vm.$emit('update:modelValue', 'bill')

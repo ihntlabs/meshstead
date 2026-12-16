@@ -74,9 +74,10 @@ describe('Wave 3A OAuth & Mail Access Modes', () => {
 
     expect(wrapper.get('[data-oauth-admin-card="google"]').text()).toContain('Not configured')
     expect(wrapper.get('[data-oauth-admin-card="github"]').text()).toContain('Configured')
+    expect(wrapper.find('[data-oauth-summary="github"]').exists()).toBe(true)
 
-    await wrapper.get('#oauth-client-id-google').setValue('g-cid')
-    await wrapper.get('#oauth-client-secret-google').setValue('g-secret-5678')
+    await wrapper.get('[data-oauth-client-id="google"]').setValue('g-cid')
+    await wrapper.get('[data-oauth-client-secret="google"]').setValue('g-secret-5678')
     await wrapper.get('[data-oauth-admin-card="google"] form').trigger('submit.prevent')
     await flushPromises()
 

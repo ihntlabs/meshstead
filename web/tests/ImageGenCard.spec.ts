@@ -91,6 +91,8 @@ describe('ImageGenCard', () => {
     const { wrapper, client, currentView, fetchMock } = await mountCard(offView)
     const invalidate = vi.spyOn(client, 'invalidateQueries')
 
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     await chooseOption(wrapper.get('#image-gen-kind').element, 'OpenAI (GPT Image / DALL·E)')
     await wrapper.get('input#image-gen-key').setValue(TYPED_KEY)
     Object.assign(currentView, openAiView)
@@ -108,6 +110,8 @@ describe('ImageGenCard', () => {
       defaultSize: '1024x1024',
       defaultQuality: 'auto',
     })
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     expect((wrapper.get('input#image-gen-key').element as HTMLInputElement).value).toBe('')
     expect(held(client)).not.toContain(TYPED_KEY)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.tools.root() })
@@ -122,6 +126,8 @@ describe('ImageGenCard', () => {
       },
     })
 
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     const keyEl = wrapper.get('input#image-gen-key').element as HTMLInputElement
     expect(keyEl.value).toBe('')
     expect(keyEl.placeholder).toBe('•••• 6789')
@@ -166,6 +172,8 @@ describe('ImageGenCard', () => {
 
   it('disables_chatgpt_option_when_not_available', async () => {
     const { wrapper } = await mountCard(offView)
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await settle()
     expect(wrapper.text()).toContain('Link and sign in to a ChatGPT account under Providers to enable ChatGPT account image generation.')
     wrapper.unmount()
   })

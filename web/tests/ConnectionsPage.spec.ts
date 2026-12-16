@@ -256,6 +256,9 @@ describe('ConnectionsPage', () => {
     })
 
     const card = cardOf(wrapper, 'github')
+    // Connected cards collapse credentials behind Update credentials toggle.
+    expect(card.find('input').exists()).toBe(false)
+    await card.get('[data-update-credentials]').trigger('click')
     expect(card.get('button[type="submit"]').text()).toBe('Replace token')
     await card.get('input').setValue(NEW_TOKEN)
     await submit(card)
@@ -263,7 +266,6 @@ describe('ConnectionsPage', () => {
 
     expect(callsTo(calls, 'PUT', '/api/me/git/connections/github')).toHaveLength(1)
     expect(callsTo(calls, 'GET', '/api/me/git/connections')).toHaveLength(2)
-    expect(inputOf(cardOf(wrapper, 'github')).value).toBe('')
     expect(wrapper.html()).not.toContain(NEW_TOKEN)
   })
 
@@ -314,6 +316,7 @@ describe('ConnectionsPage', () => {
       'DELETE /api/me/git/connections/c1': { status: 204 },
     })
     expect(disabled(wrapper, 'button[data-remove]')).toBe(false)
+    await cardOf(wrapper, 'github').get('[data-update-credentials]').trigger('click')
     await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
     await submit(cardOf(wrapper, 'github'))
     await flush()
@@ -331,6 +334,7 @@ describe('ConnectionsPage', () => {
     const { wrapper, calls, release } = await mountHolding('DELETE /api/me/git/connections/c1', connected(), {
       'PUT /api/me/git/connections/github': { status: 200, body: connected() },
     })
+    await cardOf(wrapper, 'github').get('[data-update-credentials]').trigger('click')
     await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
     await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
     await flush()
@@ -360,6 +364,7 @@ describe('ConnectionsPage', () => {
       if (url.pathname === '/api/me/git/connections') return held
       return answer(input, init)
     })
+    await cardOf(wrapper, 'github').get('[data-update-credentials]').trigger('click')
     await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
     await submit(cardOf(wrapper, 'github'))
     for (let i = 0; i < 4; i++) await flush()
@@ -438,7 +443,8 @@ describe('ConnectionsPage', () => {
     const { wrapper } = await mountPage([githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })])
 
     const card = cardOf(wrapper, 'github')
-    for (const button of [card.get('button[type="submit"]'), card.get('button[data-remove]')]) {
+    await card.get('[data-update-credentials]').trigger('click')
+    for (const button of [card.get('[data-update-credentials]'), card.get('button[type="submit"]'), card.get('button[data-remove]')]) {
       expect(button.classes()).toContain('pointer-coarse:min-h-11')
     }
   })
@@ -559,9 +565,12 @@ describe('Service connections', () => {
     expect(card.get('[data-connected]').text()).toContain('Homelab')
     expect(card.get('[data-connected]').text()).toContain('Nov 20, 2030')
     expect(card.get('[data-address]').text()).toBe('http://10.0.0.20:8123')
+    expect(card.find('#token-home_assistant').exists()).toBe(false)
+    expect(card.find('button[data-remove]').exists()).toBe(true)
+
+    await card.get('[data-update-credentials]').trigger('click')
     expect((card.get('#address-home_assistant').element as HTMLInputElement).value).toBe('http://10.0.0.20:8123')
     expect(card.get('button[type="submit"]').text()).toBe('Update')
-    expect(card.find('button[data-remove]').exists()).toBe(true)
   })
 
   it('declined_save_shows_server_message_and_keeps_inputs_for_retry', async () => {
@@ -606,6 +615,7 @@ describe('Service connections', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     const card = cardOf(wrapper, 'home_assistant')
+    await card.get('[data-update-credentials]').trigger('click')
     await card.get('#token-home_assistant').setValue(NEW_TOKEN)
     await card.get('button[data-remove]').trigger('click')
     await flush()
@@ -648,6 +658,7 @@ describe('Service connections', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     const card = cardOf(wrapper, 'home_assistant')
+    await card.get('[data-update-credentials]').trigger('click')
     await card.get('#token-home_assistant').setValue(NEW_TOKEN)
     await submit(card)
     await flush()
