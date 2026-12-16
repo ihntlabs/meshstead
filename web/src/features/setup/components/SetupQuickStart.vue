@@ -390,7 +390,7 @@ async function onSkip() {
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 text-xs font-semibold text-status-success">
           <Radar class="size-4 shrink-0" aria-hidden="true" />
-          <span>Local AI detected · No API key needed</span>
+          <span>Local AI detected · API key optional</span>
         </div>
         <button
           type="button"

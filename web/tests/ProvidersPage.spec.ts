@@ -488,4 +488,18 @@ describe('ProvidersPage', () => {
       create: true,
     })
   })
+
+  it('local_and_custom_presets_clarify_optional_api_key_and_lmstudio_container_url', async () => {
+    const { wrapper } = await mountPage([])
+    const discovery = wrapper.get('[data-local-discovery-card]')
+    expect(discovery.text()).toContain('unauthenticated Ollama, LM Studio, or OpenAI-compatible runtimes')
+    expect(discovery.text()).toContain('Add provider → Custom OpenAI-compatible')
+
+    await pickKind(wrapper, 'LM Studio')
+    expect(wrapper.text()).toContain('http://host.docker.internal:1234/v1')
+    expect(wrapper.text()).toContain('Optional for unauthenticated local or LAN runtimes; enter a key if your server requires one.')
+
+    await pickKind(wrapper, 'Custom OpenAI-compatible')
+    expect(wrapper.text()).toContain('Optional for unauthenticated local or LAN runtimes; enter a key if your server requires one.')
+  })
 })

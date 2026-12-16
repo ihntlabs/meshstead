@@ -92,7 +92,7 @@ onMounted(() => {
             <span>Local runtimes (Ollama &amp; LM Studio)</span>
           </CardTitle>
           <p class="text-sm text-muted-foreground">
-            Automatically detect local models on this machine or a LAN host. Local providers do not require an API key.
+            Automatically detect unauthenticated Ollama, LM Studio, or OpenAI-compatible runtimes on this machine or LAN. API keys are optional for local endpoints — if your LAN server requires a key, add it via Add provider → Custom OpenAI-compatible.
           </p>
         </div>
       </button>
@@ -139,7 +139,7 @@ onMounted(() => {
         data-discover-empty
         class="rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-sm text-muted-foreground"
       >
-        No local Ollama or LM Studio runtime responded on default local ports. Start Ollama/LM Studio or enter its LAN address above.
+        No unauthenticated local runtime responded. Start Ollama/LM Studio, enter its LAN address above, or use Add provider if your LAN endpoint requires an API key.
       </p>
 
       <ul v-else-if="discoveredRuntimes && discoveredRuntimes.length > 0" data-discover-results class="flex flex-col gap-2.5">
