@@ -73,6 +73,9 @@ public static class SubmitMailCalConfigRequestEndpoint
 
         if (!scene.CanSubmit)
             return (Refusals.Forbidden(), null);
+        var orgDoc = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (orgDoc is not null && !orgDoc.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return (Refusals.NotFound(), null);
         if (scene.Archived)
             return (Refusals.Conflict(RoomAccess.ArchivedTitle), null);
         if (scene.Request.Status != MailCalConfigRequestStatus.Pending)

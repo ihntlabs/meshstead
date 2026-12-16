@@ -422,7 +422,11 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ================================================================ Steps
 
     [Given("a family: an org with Jeff, Amanda and Gus")]
-    public async Task AFamily() => _people = await F.FamilyAsync();
+    public async Task AFamily()
+    {
+        _people = await F.FamilyAsync();
+        await F.EnablePluginsAsync(_people.Jeff, "github");
+    }
 
     [Given("GitHub answers the candidate check with {status} and {body}")]
     public void GitHubAnswers(int status, string body) => F.GitHubApi.Answer("/user", status, body);

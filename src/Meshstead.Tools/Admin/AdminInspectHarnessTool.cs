@@ -252,7 +252,8 @@ public sealed class AdminInspectHarnessTool : ITool
             {
                 id = p.Id,
                 name = p.Name,
-                enabled = org?.IsPluginEnabled(p.Id) ?? true,
+                category = p.Category,
+                enabled = org?.IsPluginEnabled(p.Id) ?? p.DefaultEnabled,
             })
             .ToList();
 
@@ -277,6 +278,7 @@ public sealed class AdminInspectHarnessTool : ITool
         var oauthCatalog = services.GetService<IOAuthAppCatalog>();
         var oauthFallback = services.GetService<IOptions<OAuthClientFallbackOptions>>()?.Value;
         var oauthApps = (oauthCatalog?.All ?? [])
+            .Where(d => org is null || org.IsPluginEnabled(d.PluginId))
             .OrderBy(d => d.Id, StringComparer.Ordinal)
             .Select(d =>
             {

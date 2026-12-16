@@ -125,6 +125,10 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
         return [.. all.OrderBy(c => c.Kind, StringComparer.Ordinal)];
     }
 
+    /// <summary>True when <paramref name="orgId"/> has at least one connection of <paramref name="kind"/>.</summary>
+    public static Task<bool> AnyKindInOrgAsync(IQuerySession session, Guid orgId, string kind, CancellationToken ct) =>
+        session.Query<Connection>().AnyAsync(c => c.OrgId == orgId && c.Kind == kind, ct);
+
     /// <summary>
     /// The connection's secret, or null when it cannot be read: no key, no blob, another key, a blob sealed for another connection, or a
     /// record edited since (its account or origins, its kind, owner or org). Never throws for that.

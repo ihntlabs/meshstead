@@ -12,11 +12,13 @@ import {
 } from '@/features/settings/oauthApi'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { RouterLink } from 'vue-router'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import SecretInput from '@/shared/ui/SecretInput.vue'
@@ -157,6 +159,18 @@ const loadError = computed(() =>
     </div>
 
     <Skeleton v-else-if="query.isPending.value" class="h-64 rounded-2xl" />
+
+    <Empty v-else-if="apps.length === 0" data-oauth-empty class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
+      <EmptyHeader>
+        <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><KeyRound class="size-5" /></EmptyMedia>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No OAuth apps available</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">
+          Enable an integration module such as GitHub or Mail &amp; Calendar under
+          <RouterLink to="/admin/integrations?tab=plugins" class="font-medium text-foreground underline underline-offset-2">Plugins &amp; MCP</RouterLink>
+          to configure its OAuth app here.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
 
     <div v-else class="grid gap-4 lg:grid-cols-2">
       <Card v-for="app in apps" :key="app.provider" :data-oauth-admin-card="app.provider">

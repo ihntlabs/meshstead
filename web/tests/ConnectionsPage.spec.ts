@@ -45,8 +45,9 @@ const gitlabCard = (over: Partial<GitConnectionView> = {}): GitConnectionView =>
 })
 
 const shell: Record<string, Route> = {
-  // The page sits inside the app shell, which loads the room directory and non-Git services list.
+  // The page sits inside the app shell, which loads the room directory, non-Git services, and MCP OAuth connections.
   'GET /api/me/connections': { status: 200, body: [] },
+  'GET /api/me/mcp/oauth': { status: 200, body: [] },
   'GET /api/rooms': { status: 200, body: [] },
   'GET /api/people': { status: 200, body: [] },
   'GET /api/agents': { status: 200, body: [] },
@@ -132,7 +133,7 @@ describe('ConnectionsPage', () => {
   it('an_install_with_no_providers_says_so', async () => {
     const { wrapper } = await mountPage([])
 
-    expect(wrapper.get('[data-empty]').text()).toContain('No Git providers are registered.')
+    expect(wrapper.get('[data-empty]').text()).toContain('No personal connections are enabled yet')
     expect(wrapper.find('[data-connection]').exists()).toBe(false)
   })
 

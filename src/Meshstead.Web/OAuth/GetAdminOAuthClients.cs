@@ -27,10 +27,13 @@ internal static class OAuthAdminViewBuilder
         IOAuthAppCatalog catalog,
         OAuthClientsConfig? config,
         OAuthClientFallbackOptions fallback,
-        PublicUrl publicUrl) =>
+        PublicUrl publicUrl,
+        Organization? org = null) =>
         [
-            .. catalog.All.Select(descriptor =>
-                BuildOne(descriptor, config?.EntryOf(descriptor.Id), fallback.EntryOf(descriptor.Id), publicUrl)),
+            .. catalog.All
+                .Where(descriptor => org is null || org.IsPluginEnabled(descriptor.PluginId))
+                .Select(descriptor =>
+                    BuildOne(descriptor, config?.EntryOf(descriptor.Id), fallback.EntryOf(descriptor.Id), publicUrl)),
         ];
 
     public static OAuthClientAdminView BuildOne(
@@ -92,17 +95,25 @@ internal static class OAuthAdminViewBuilder
 [Authorize(Policy = Policies.Admin)]
 public static class GetAdminOAuthClientsEndpoint
 {
-    public static Task<OAuthClientsConfig?> LoadAsync(
+    public sealed record Loaded(OAuthClientsConfig? Config, Organization? Org);
+
+    public static async Task<Loaded> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
-        CancellationToken ct) =>
-        session.LoadAsync<OAuthClientsConfig>(caller.OrgId, ct);
+        CancellationToken ct)
+    {
+        var batch = session.CreateBatchQuery();
+        var configTask = batch.Load<OAuthClientsConfig>(caller.OrgId);
+        var orgTask = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+        return new Loaded(await configTask, await orgTask);
+    }
 
     [WolverineGet("/api/admin/oauth-clients")]
     public static IReadOnlyList<OAuthClientAdminView> Get(
-        [NotBody] OAuthClientsConfig? config,
+        [NotBody] Loaded loaded,
         IOAuthAppCatalog catalog,
         IOptions<OAuthClientFallbackOptions> fallback,
         PublicUrl publicUrl) =>
-        OAuthAdminViewBuilder.Build(catalog, config, fallback.Value, publicUrl);
+        OAuthAdminViewBuilder.Build(catalog, loaded.Config, fallback.Value, publicUrl, loaded.Org);
 }

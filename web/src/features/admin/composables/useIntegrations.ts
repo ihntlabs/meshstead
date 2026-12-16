@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, shallowRef, type InjectionKey } from 'vue'
 import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import {
@@ -125,6 +126,7 @@ export const integrationsKey: InjectionKey<ReturnType<typeof useIntegrations>> =
 
 export function useIntegrations() {
   const queryClient = useQueryClient()
+  const session = useSession()
 
   const pluginsQuery = useQuery({ queryKey: keys.plugins.all(), queryFn: listPlugins })
   const mcpQuery = useQuery({ queryKey: keys.mcp.all(), queryFn: listMcpServers })
@@ -432,6 +434,9 @@ export function useIntegrations() {
       queryClient.invalidateQueries({ queryKey: keys.tools.root() }),
       queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
       queryClient.invalidateQueries({ queryKey: keys.network.root() }),
+      queryClient.invalidateQueries({ queryKey: keys.oauthClients.root() }),
+      queryClient.invalidateQueries({ queryKey: keys.mailCal.root() }),
+      ...(session.me ? [session.load(true).catch(() => undefined)] : []),
     ])
   }
 

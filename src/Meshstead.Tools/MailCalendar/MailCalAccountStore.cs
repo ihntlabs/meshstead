@@ -43,6 +43,10 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
             : null;
     }
 
+    /// <summary>True when <paramref name="orgId"/> has at least one mail or calendar account.</summary>
+    public static Task<bool> AnyInOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
+        session.Query<MailCalAccount>().AnyAsync(a => a.OrgId == orgId, ct);
+
     public async Task<IReadOnlyList<MailCalAccount>> ListSharedInOrgAsync(OrgId org, CancellationToken ct)
     {
         await using var q = store.QuerySession();

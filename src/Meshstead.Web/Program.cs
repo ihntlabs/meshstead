@@ -205,6 +205,7 @@ builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshste
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());
+builder.Services.AddMeshsteadPlugin(new Meshstead.MailCalendar.MailCalendarPlugin());
 // The egress gate reads the org's switch and the room's kind from the store: AddSingleton, so it replaces the tools module's closed
 // default (which TryAdd'ed one that reads everything as off). A singleton with a query session of its own per read.
 builder.Services.AddSingleton<IEgressPolicySource, Meshstead.Web.Egress.MartenEgressPolicySource>();
@@ -722,6 +723,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Admin.ProviderCallRecordInitialData>()
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .InitializeWith<GeminiProviderUpgradeInitialData>()
+    .InitializeWith<PluginOptInUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

@@ -38,8 +38,14 @@ public sealed class Organization
         : WorkspaceNetworkRestricted ? WorkspaceNetworkMode.Allowlist
         : WorkspaceNetworkMode.Full;
 
-    /// <summary>Bundled plugin IDs disabled by an admin for this org (empty means all bundled plugins are active).</summary>
-    public List<string> DisabledPlugins { get; set; } = [];
+    /// <summary>Opt-in bundled module IDs enabled for this org (defaults to empty — modules are opt-in).</summary>
+    public List<string> EnabledPlugins { get; set; } = [];
+
+    /// <summary>Migration marker for <c>PluginOptInUpgrade</c> (<c>1</c> once opt-in state is initialized).</summary>
+    public int PluginsOptInVersion { get; set; }
+
+    /// <summary>Legacy opt-out list retained only for idempotent startup migration of pre-opt-in orgs.</summary>
+    public List<string>? DisabledPlugins { get; set; }
     public DateTimeOffset? OnboardingDismissedAt { get; set; }
 
     /// <summary>
@@ -60,9 +66,19 @@ public sealed class Organization
     /// </summary>
     public ProviderChoice? SkillReviewModel { get; set; }
 
-    /// <summary>True when <paramref name="pluginId"/> is null/empty or not present in <see cref="DisabledPlugins"/>.</summary>
+    /// <summary>True when <paramref name="pluginId"/> is null/empty or explicitly enabled in <see cref="EnabledPlugins"/>.</summary>
     public bool IsPluginEnabled(string? pluginId) =>
         string.IsNullOrEmpty(pluginId)
-        || DisabledPlugins is null
-        || !DisabledPlugins.Contains(pluginId, StringComparer.OrdinalIgnoreCase);
+        || (EnabledPlugins is not null && EnabledPlugins.Contains(pluginId, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>Enables or disables <paramref name="pluginId"/> in <see cref="EnabledPlugins"/> and clears legacy opt-out state.</summary>
+    public void SetPluginEnabled(string pluginId, bool enabled)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        EnabledPlugins ??= [];
+        EnabledPlugins.RemoveAll(x => string.Equals(x, pluginId, StringComparison.OrdinalIgnoreCase));
+        if (enabled) EnabledPlugins.Add(pluginId);
+        DisabledPlugins = null;
+        PluginsOptInVersion = 1;
+    }
 }

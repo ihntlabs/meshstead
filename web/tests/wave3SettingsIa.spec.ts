@@ -41,7 +41,7 @@ function signIn(role: 'Member' | 'Admin') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSession(pinia)
-  session.me = { personId: 'p1', displayName: 'Alex', role, orgName: 'Riverside' }
+  session.me = { personId: 'p1', displayName: 'Alex', role, orgName: 'Riverside', enabledPlugins: ['mail_calendar'] }
   return pinia
 }
 

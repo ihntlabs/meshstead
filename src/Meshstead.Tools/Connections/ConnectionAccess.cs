@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Marten;
+using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Tools;
 
 namespace Meshstead.Connections;
@@ -11,8 +14,14 @@ namespace Meshstead.Connections;
 /// at public addresses. The secret goes on each request inside the client (<see cref="SignedClient"/>), never to the tool. Scoped: it
 /// reads the call from the message's <see cref="ToolCallScope"/>.
 /// </summary>
-public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, InternalDestinations destinations, IEnumerable<IConnectionKind> kinds,
-    IConnectionTransport transport) : IConnectionAccess
+public sealed class ConnectionAccess(
+    ToolCallScope call,
+    ConnectionStore store,
+    InternalDestinations destinations,
+    IEnumerable<IConnectionKind> kinds,
+    IConnectionTransport transport,
+    IPluginCatalog? plugins = null,
+    IDocumentStore? documentStore = null) : IConnectionAccess
 {
     /// <summary>How long one request of a connection may take.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
@@ -31,6 +40,14 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
     {
         var k = kinds.FirstOrDefault(x => x.Id == kind) ?? throw new ArgumentException($"There is no connection kind {kind}.", nameof(kind));
         if (call.Context is not { } ctx || !IsOwnPrivateTurn(ctx)) return Refused($"I can only use your {k.DisplayName} in your private chat with me.");
+
+        if (plugins is not null && documentStore is not null && plugins.PluginOfConnectionKind(k.Id) is { } pluginId)
+        {
+            await using var q = documentStore.QuerySession();
+            var org = await q.LoadAsync<Organization>(ctx.Org.Value, ct);
+            if (org is not null && !org.IsPluginEnabled(pluginId))
+                return Refused($"{k.DisplayName} is disabled for this organization.");
+        }
 
         var connection = await store.FindAsync(ctx.Org, ctx.Speaker, k.Id, ct);
         if (connection is null) return Refused($"You haven't connected {k.DisplayName}. {ConnectIt}");

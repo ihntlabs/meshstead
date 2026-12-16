@@ -17,17 +17,21 @@ async function mountPage(extra: Record<string, Route> = {}) {
           id: 'home_assistant',
           name: 'Home Assistant',
           description: 'Smart-home control',
+          category: 'Smart Home',
           enabled: true,
           toolNames: ['ha_list_entities', 'ha_get_state', 'ha_call_service'],
           connectionKindIds: ['home_assistant'],
+          oauthAppIds: [],
         },
         {
           id: 'github',
           name: 'GitHub',
           description: 'GitHub API access',
+          category: 'Developer',
           enabled: false,
           toolNames: [],
           connectionKindIds: ['github'],
+          oauthAppIds: ['github'],
         },
       ],
     },
@@ -137,6 +141,7 @@ describe('IntegrationsPage', () => {
       },
     })
 
+    expect(wrapper.get('[data-plugin-category="home_assistant"]').text()).toBe('Smart Home')
     expect(wrapper.get('[data-plugin-status="home_assistant"]').text()).toBe('Enabled')
     expect(wrapper.get('[data-plugin-status="github"]').text()).toBe('Disabled')
 

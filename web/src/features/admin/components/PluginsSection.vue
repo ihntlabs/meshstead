@@ -24,9 +24,9 @@ const headingId = useId()
 <template>
   <section :aria-labelledby="headingId" class="flex flex-col gap-3">
     <div>
-      <h2 :id="headingId" class="text-base font-semibold">Built-in plugins</h2>
+      <h2 :id="headingId" class="text-base font-semibold">Built-in modules</h2>
       <p class="text-sm text-muted-foreground">
-        Disable a bundled plugin if your organization prefers MCP servers or saved secrets instead. Turning a plugin off hides its tools and personal connections and blocks tool calls immediately.
+        First-party modules are opt-in. Enable only the integrations your organization uses — disabled modules stay hidden from agent tools, OAuth apps, and personal connection screens.
       </p>
     </div>
 
@@ -45,8 +45,11 @@ const headingId = useId()
       <Card v-for="plugin in plugins" :key="plugin.id" :data-plugin="plugin.id" class="shadow-soft">
         <CardHeader class="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
           <div class="min-w-0">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <CardTitle class="text-base">{{ plugin.name }}</CardTitle>
+              <Badge v-if="plugin.category" variant="outline" :data-plugin-category="plugin.id">
+                {{ plugin.category }}
+              </Badge>
               <Badge :variant="plugin.enabled ? 'secondary' : 'outline'" :data-plugin-status="plugin.id">
                 {{ plugin.enabled ? 'Enabled' : 'Disabled' }}
               </Badge>
@@ -56,6 +59,7 @@ const headingId = useId()
           <Button
             type="button"
             size="sm"
+            class="min-h-9 shrink-0 pointer-coarse:min-h-11"
             :variant="plugin.enabled ? 'outline' : 'default'"
             :disabled="toggling"
             :data-plugin-toggle="plugin.id"
@@ -70,6 +74,9 @@ const headingId = useId()
           </Badge>
           <Badge v-if="plugin.connectionKindIds.length" variant="outline">
             {{ plugin.connectionKindIds.join(', ') }} connection
+          </Badge>
+          <Badge v-if="plugin.oauthAppIds?.length" variant="outline">
+            {{ plugin.oauthAppIds.join(', ') }} OAuth
           </Badge>
         </CardContent>
       </Card>

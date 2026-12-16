@@ -126,6 +126,7 @@ public class GitConnectionRevocationSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public async Task AFamilyWithAConnectedPerson()
     {
         _people = await F.FamilyAsync();
+        await F.EnablePluginsAsync(_people.Jeff, "github");
         _org = await F.OrgOfAsync(_people.Jeff);
         F.GitHubApi.Answer("/user", 200, """{"login": "jeffcj"}""");
         await WhenRequested("Jeff connects GitHub", _people.Jeff, s => s.Put.Json(new { secret = Token }).ToUrl($"/api/me/git/connections/{Kind}"),

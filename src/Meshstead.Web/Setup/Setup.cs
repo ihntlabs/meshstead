@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -42,9 +43,16 @@ public static class SetupEndpoint
     /// </summary>
     [AllowAnonymous]
     [WolverinePost("/api/setup")]
-    public static (SetupCompleted, Insert<SetupLock>, Insert<Organization>, Insert<Person>, Insert<Invite>) Post(SetupOrg cmd, SetupToken token, TimeProvider clock)
+    public static (SetupCompleted, Insert<SetupLock>, Insert<Organization>, Insert<Person>, Insert<Invite>) Post(
+        SetupOrg cmd, SetupToken token, TimeProvider clock, IPluginCatalog? plugins = null)
     {
-        var org = new Organization { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim() };
+        var org = new Organization
+        {
+            Id = Guid.NewGuid(),
+            Name = cmd.OrgName.Trim(),
+            PluginsOptInVersion = 1,
+            EnabledPlugins = [.. (plugins?.All ?? []).Where(p => p.DefaultEnabled).Select(p => p.Id)],
+        };
         var admin = new Person
         {
             Id = Guid.NewGuid(),

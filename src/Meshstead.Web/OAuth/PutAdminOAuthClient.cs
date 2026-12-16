@@ -45,7 +45,14 @@ public static class PutAdminOAuthClientEndpoint
         if (input.Enabled && string.IsNullOrWhiteSpace(clientId))
             return (Refusals.BadRequest("Client ID is required when OAuth is enabled."), null);
 
-        var existingConfig = await session.LoadAsync<OAuthClientsConfig>(caller.OrgId, ct);
+        var batch = session.CreateBatchQuery();
+        var configTask = batch.Load<OAuthClientsConfig>(caller.OrgId);
+        var orgTask = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+        var existingConfig = await configTask;
+        var org = await orgTask;
+        if (descriptor.PluginId is not null && org is not null && !org.IsPluginEnabled(descriptor.PluginId))
+            return (Refusals.NotFound(), null);
         var isNew = existingConfig is null;
         var config = existingConfig ?? new OAuthClientsConfig { OrgId = caller.OrgId };
         var prior = config.EntryOf(descriptor.Id);

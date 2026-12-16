@@ -124,6 +124,8 @@ public static class CreateArrivalJobEndpoint
         }
         else
         {
+            if (!org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+                return (Refusals.BadRequest("Mail & Calendar is disabled for this organization."), null);
             if (input.Arrival.AccountId is { } accId
                 && await accountStore.FindForJobAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), agent.Id, isSharedRoom: false, accId, ct) is null)
             {
@@ -224,6 +226,10 @@ public static class PutJobArrivalEndpoint
                 return Refusals.BadRequest("This webhook is restricted to organization admins.");
             return WolverineContinue.NoProblems;
         }
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
+            return Refusals.BadRequest("Mail & Calendar is disabled for this organization.");
+
         if (job.TargetRoomId is not null)
         {
             if (input.AccountId is not { } sharedAccId

@@ -189,6 +189,7 @@ public class MailCalConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task private_1on1_only_refuses_shared_rooms_jobs_webhooks_subagents_and_non_speaker()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var sharedRoom = await f.CreateSharedRoomAsync(fam.Jeff, "Family Room", [fam.Amanda], ["jules"]);
         var sharedThread = await f.StartThreadAsync(fam.Jeff, sharedRoom);
@@ -269,6 +270,7 @@ public class MailCalConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task refuses_secret_parameters_preset_phishing_and_ssrf_hosts()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var amandaPrivate = await f.PrivateRoomAsync(fam.Amanda);
         var amandaThread = await f.StartThreadAsync(fam.Amanda, amandaPrivate);
@@ -377,6 +379,7 @@ public class MailCalConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task live_verify_failure_saves_nothing_and_scrubs_password_from_error()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var jeffCtx = PrivateCtx(orgId, fam.Jeff, fam.PJThread);
 
@@ -430,6 +433,7 @@ public class MailCalConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task fastmail_single_submit_connects_imap_smtp_and_caldav_posts_secret_free_confirmation_and_supports_cancel_and_erase()
     {
         var fam = await f.FamilyAsync();
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
         var orgId = await f.OrgOfAsync(fam.Jeff);
         var amandaPrivate = await f.PrivateRoomAsync(fam.Amanda);
         var amandaThread = await f.StartThreadAsync(fam.Amanda, amandaPrivate);
@@ -570,6 +574,7 @@ public class MailCalConfigRequestTests(MeshsteadFixture f) : IAsyncLifetime
     {
         // Tick mail_search on jules (without explicitly ticking request_mail_calendar_config)
         var fam = await f.FamilyAsync(provider: "fake", tools: [MailSearchTool.Name]);
+        await f.EnablePluginsAsync(fam.Jeff, "mail_calendar");
 
         // 1. Private 1:1 interactive turn with ZERO connected accounts -> request_mail_calendar_config IS offered!
         f.Model.Script(new FakeStep("Happy to help connect your mail!"));

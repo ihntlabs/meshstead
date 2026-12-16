@@ -260,15 +260,6 @@ public static class ToolsServices
             sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<GuardFloor>()));
         services.AddScoped<MailCalProviderFactory>();
         services.AddScoped<MailCalAccess>();
-        services.AddSingleton<ITool, RequestMailCalConfigTool>();
-        services.AddSingleton<ITool, MailListAccountsTool>();
-        services.AddSingleton<ITool, MailSearchTool>();
-        services.AddSingleton<ITool, MailReadTool>();
-        services.AddSingleton<ITool, MailDraftTool>();
-        services.AddSingleton<ITool, MailSendTool>();
-        services.AddSingleton<ITool, CalendarListEventsTool>();
-        services.AddSingleton<ITool, CalendarCreateEventTool>();
-        services.AddSingleton<ITool, CalendarUpdateEventTool>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
         services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();
@@ -370,7 +361,16 @@ public static class ToolsServices
             kindIds.Add(kind.Id);
             services.AddSingleton<IConnectionKind>(kind);
         }
-        services.AddSingleton(new RegisteredPlugin(plugin.Id, plugin.Tools, kindIds));
+        services.AddSingleton<IMeshsteadPlugin>(plugin);
+        services.AddSingleton(new RegisteredPlugin(
+            plugin.Id,
+            plugin.Name,
+            plugin.Description,
+            plugin.Category,
+            plugin.DefaultEnabled,
+            plugin.Tools,
+            kindIds,
+            plugin.OAuthAppIds));
         return services;
     }
 

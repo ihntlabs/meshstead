@@ -186,9 +186,30 @@ public class PluginBoundaryTests(MeshsteadFixture f)
             stop.Message.ShouldContain($"{typeof(TestAddressKind).Namespace}.{type}");
     }
 
+    [Fact]
+    public void bundled_plugins_are_self_describing_and_opt_in_by_default()
+    {
+        var plugins = new IMeshsteadPlugin[]
+        {
+            new HomeAssistantPlugin(),
+            new GitHubPlugin(),
+            new Meshstead.MailCalendar.MailCalendarPlugin(),
+        };
+
+        foreach (var plugin in plugins)
+        {
+            plugin.Name.ShouldNotBeNullOrWhiteSpace();
+            plugin.Description.ShouldNotBeNullOrWhiteSpace();
+            plugin.Category.ShouldNotBeNullOrWhiteSpace();
+            plugin.DefaultEnabled.ShouldBeFalse();
+        }
+    }
+
     private sealed class TestPlugin(params Type[] kinds) : IMeshsteadPlugin
     {
         public string Id => "test";
+        public string Name => "Test";
+        public string Description => "Test plugin.";
         public IReadOnlyList<Type> Tools => [];
         public IReadOnlyList<Type> ConnectionKinds => kinds;
     }

@@ -7,6 +7,7 @@ import MessageView from '@/features/chat/components/MessageView.vue'
 import NewRoomDialog from '@/features/chat/components/NewRoomDialog.vue'
 import ShareExcerptDialog from '@/features/chat/components/ShareExcerptDialog.vue'
 import { useChat } from '@/features/chat/store'
+import { useSession } from '@/features/auth/store'
 import type { ChatMessage } from '@/features/chat/types'
 import type { Job, JobRows } from '@/features/settings/jobsApi'
 import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
@@ -14,6 +15,21 @@ import JobsPage from '@/features/settings/pages/JobsPage.vue'
 import { chooseOption, flush, openedMenu, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
+
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: () => ({
+    start: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined),
+    on: vi.fn(),
+    off: vi.fn(),
+    onreconnecting: vi.fn(),
+    onreconnected: vi.fn(),
+    onclose: vi.fn(),
+    invoke: vi.fn(),
+    send: vi.fn(),
+    state: 'Disconnected',
+  }),
+}))
 
 afterEach(() => {
   while (mounted.length) mounted.pop()!.unmount()
@@ -285,6 +301,7 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     })
 
     const { pinia, router } = setupPiniaAndRouter()
+    useSession(pinia).me = { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Home', enabledPlugins: ['mail_calendar'] }
     const wrapper = mount(JobsPage, {
       global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
       attachTo: document.body,

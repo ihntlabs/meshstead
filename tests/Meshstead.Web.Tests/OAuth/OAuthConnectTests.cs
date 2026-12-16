@@ -22,6 +22,7 @@ public class OAuthConnectTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_oauth_clients_crud_and_member_availability()
     {
         var w = await f.SkillWorldAsync();
+        await f.EnablePluginsAsync(w.Admin, "github", "mail_calendar");
 
         // Catalog exposes registered OAuth apps cleanly and Core types stay provider-agnostic
         var catalog = f.Host.Services.GetRequiredService<IOAuthAppCatalog>();
@@ -148,6 +149,7 @@ public class OAuthConnectTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task mail_access_mode_toggle_preserves_secret_blob_integrity()
     {
         var w = await f.SkillWorldAsync();
+        await f.EnablePluginsAsync(w.Admin, "github", "mail_calendar");
         using var scope = f.Host.Services.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<MailCalAccountStore>();
         var saved = await store.SaveAsync(

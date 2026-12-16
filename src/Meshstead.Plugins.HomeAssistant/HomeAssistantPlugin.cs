@@ -8,6 +8,14 @@ public sealed class HomeAssistantPlugin : IMeshsteadPlugin
 {
     public string Id => "home_assistant";
 
+    public string Name => "Home Assistant";
+
+    public string Description => "Smart-home entity inspection and service control over your local network or Nabu Casa.";
+
+    public string Category => "Smart Home";
+
+    public bool DefaultEnabled => false;
+
     public IReadOnlyList<Type> Tools => [typeof(HaListEntitiesTool), typeof(HaGetStateTool), typeof(HaCallServiceTool)];
 
     public IReadOnlyList<Type> ConnectionKinds => [typeof(HomeAssistantKind)];
