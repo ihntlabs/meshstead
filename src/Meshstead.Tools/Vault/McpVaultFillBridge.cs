@@ -35,8 +35,8 @@ public interface IVaultBrowserBridge
 public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClient stdioClient) : IVaultBrowserBridge
 {
     public const string DefaultServerSlug = "playwright";
-    private const string RunCodeTool = "browser_run_code";
-    private const string RunCodeUnsafeTool = "browser_run_code_unsafe";
+    internal const string RunCodeTool = "browser_run_code";
+    internal const string RunCodeUnsafeTool = "browser_run_code_unsafe";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -78,12 +78,12 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
             }
         }
 
-        var remoteTool = SelectRemoteTool(server);
-        if (remoteTool is null)
+        var candidates = SelectRemoteToolCandidates(server);
+        if (candidates.Count == 0)
         {
             return new VaultFillExecutionResult(
                 false,
-                $"MCP server \"{server.Name}\" does not expose {RunCodeTool} for blind fill.");
+                $"MCP server \"{server.Name}\" does not expose {RunCodeUnsafeTool} or {RunCodeTool} for blind fill.");
         }
 
         IReadOnlyDictionary<string, string> env;
@@ -97,37 +97,92 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
         }
 
         var fullScrubber = new McpSecretScrubber(env, rawSecrets);
+        return await InvokeCandidatesAsync(stdioClient, server, env, fullScrubber, request, workspaceOverride, candidates, ct);
+    }
+
+    internal static async Task<VaultFillExecutionResult> InvokeCandidatesAsync(
+        IMcpStdioClient stdioClient,
+        McpServer server,
+        IReadOnlyDictionary<string, string> env,
+        McpSecretScrubber fullScrubber,
+        VaultFillExecutionRequest request,
+        string? workspaceOverride,
+        IReadOnlyList<string> candidates,
+        CancellationToken ct)
+    {
+        if (candidates.Count == 0)
+        {
+            return new VaultFillExecutionResult(
+                false,
+                $"MCP server \"{server.Name}\" does not expose {RunCodeUnsafeTool} or {RunCodeTool} for blind fill.");
+        }
+
         var argsJson = BuildArgumentsJson(request);
-
-        try
+        for (var i = 0; i < candidates.Count; i++)
         {
-            var result = await stdioClient.CallToolAsync(
-                request.Org,
-                request.Room,
-                server,
-                env,
-                remoteTool,
-                argsJson,
-                ct,
-                server.PlainEnv,
-                workspaceOverride);
+            var remoteTool = candidates[i];
+            var hasFallback = i + 1 < candidates.Count;
+            try
+            {
+                var result = await stdioClient.CallToolAsync(
+                    request.Org,
+                    request.Room,
+                    server,
+                    env,
+                    remoteTool,
+                    argsJson,
+                    ct,
+                    server.PlainEnv,
+                    workspaceOverride);
 
-            var scrubbed = KeyShapes.Mask(fullScrubber.Scrub(result.Content), out _);
-            var (ok, cleanedSummary) = ExtractResultSummary(scrubbed, result.IsError);
-            return new VaultFillExecutionResult(ok, cleanedSummary);
+                var scrubbed = KeyShapes.Mask(fullScrubber.Scrub(result.Content), out _);
+                if (result.IsError && hasFallback && IsToolNotFoundError(scrubbed))
+                    continue;
+
+                var (ok, cleanedSummary) = ExtractResultSummary(scrubbed, result.IsError);
+                return new VaultFillExecutionResult(ok, cleanedSummary);
+            }
+            catch (McpClientException ex)
+            {
+                var scrubbedError = KeyShapes.Mask(fullScrubber.Scrub(ex.Message), out _);
+                if (hasFallback && IsToolNotFoundError(scrubbedError))
+                    continue;
+
+                return new VaultFillExecutionResult(false, scrubbedError);
+            }
         }
-        catch (McpClientException ex)
-        {
-            return new VaultFillExecutionResult(false, KeyShapes.Mask(fullScrubber.Scrub(ex.Message), out _));
-        }
+
+        return new VaultFillExecutionResult(false, "Blind fill failed without output.");
+    }
+
+    internal static IReadOnlyList<string> SelectRemoteToolCandidates(McpServer server)
+    {
+        if (server.Tools.Count == 0) return [RunCodeUnsafeTool, RunCodeTool];
+        if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeUnsafeTool, StringComparison.Ordinal)))
+            return [RunCodeUnsafeTool, RunCodeTool];
+        if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeTool, StringComparison.Ordinal)))
+            return [RunCodeTool, RunCodeUnsafeTool];
+        return [];
     }
 
     internal static string? SelectRemoteTool(McpServer server)
     {
-        if (server.Tools.Count == 0) return RunCodeTool;
-        if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeTool, StringComparison.Ordinal))) return RunCodeTool;
-        if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeUnsafeTool, StringComparison.Ordinal))) return RunCodeUnsafeTool;
-        return null;
+        var candidates = SelectRemoteToolCandidates(server);
+        return candidates.Count > 0 ? candidates[0] : null;
+    }
+
+    internal static bool IsToolNotFoundError(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return false;
+        if (message.Contains("unknown tool", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("no such tool", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+            && (message.Contains("tool", StringComparison.OrdinalIgnoreCase)
+                || message.Contains(RunCodeTool, StringComparison.OrdinalIgnoreCase));
     }
 
     internal static string BuildArgumentsJson(VaultFillExecutionRequest request)
