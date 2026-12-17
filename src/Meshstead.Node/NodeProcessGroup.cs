@@ -46,6 +46,7 @@ public sealed partial class NodeProcessGroup : IDisposable
             CreateNoWindow = true,
         };
 
+        var usedSetsid = false;
         if (OperatingSystem.IsWindows())
         {
             psi.FileName = ResolveWindowsShell(cleanEnvironment);
@@ -62,6 +63,7 @@ public sealed partial class NodeProcessGroup : IDisposable
             {
                 // setsid places the child into a fresh session & process group (pgid == child.pid) before exec'ing sh,
                 // guaranteeing every descendant inherits that pgid without a fork/exec race.
+                usedSetsid = true;
                 psi.FileName = setsid;
                 psi.ArgumentList.Add(shell);
                 psi.ArgumentList.Add("-c");
@@ -98,9 +100,12 @@ public sealed partial class NodeProcessGroup : IDisposable
 
         // Best-effort setpgid fallback for platforms without setsid (e.g. macOS): if the child has not yet exec'd,
         // setpgid(pid, pid) puts it in its own process group; otherwise query getpgid(pid).
+        // Never call setpgid when launching via setsid: if setpgid beats setsid(2) in the child, getpgrp() == getpid()
+        // becomes true and util-linux setsid forks the command into an untracked child and exits 0 immediately.
         var pid = process.Id;
         var selfPgid = UnixGetPgid(0);
-        _ = UnixSetPgid(pid, pid);
+        if (!usedSetsid)
+            _ = UnixSetPgid(pid, pid);
         var actualPgid = UnixGetPgid(pid);
         var pgid = actualPgid > 0 && actualPgid != selfPgid ? actualPgid : 0;
         return new NodeProcessGroup(process, pgid, nint.Zero);
