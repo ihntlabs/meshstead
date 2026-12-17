@@ -27,23 +27,23 @@ If you never pair a device, nothing changes on your server: zero extra container
 
 ### Quick Install One-Liners (Recommended)
 
-Downloads the NativeAOT binary for your platform from **GitHub Releases** (`https://github.com/jeffcj/meshstead/releases`), verifies its SHA-256 checksum against `SHA256SUMS.txt`, and installs `meshstead-node` onto your `PATH`:
+Downloads the NativeAOT binary for your platform from **GitHub Releases** (`https://github.com/jeffcj/meshstead-releases/releases`), verifies its SHA-256 checksum against `SHA256SUMS.txt`, and installs `meshstead-node` onto your `PATH`:
 
 ```bash
 # macOS / Linux (installs to ~/.local/bin)
-curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell (installs to %LOCALAPPDATA%\meshstead-node\bin)
-irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex
+irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex
 ```
 
 Pin a specific release tag with `MESHSTEAD_NODE_VERSION=node-v0.4.0` (or `--version node-v0.4.0` / `-Version node-v0.4.0`).
 
 ### Manual Prebuilt NativeAOT Binaries
 
-Download the archive for your platform directly from **GitHub Releases** (`https://github.com/jeffcj/meshstead/releases` — `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`), verify its checksum against `SHA256SUMS.txt`, and place `meshstead-node` (or `meshstead-node.exe`) on your `PATH`.
+Download the archive for your platform directly from **GitHub Releases** (`https://github.com/jeffcj/meshstead-releases/releases` — `linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`), verify its checksum against `SHA256SUMS.txt`, and place `meshstead-node` (or `meshstead-node.exe`) on your `PATH`.
 
 ```bash
 # Example (Linux x64)
