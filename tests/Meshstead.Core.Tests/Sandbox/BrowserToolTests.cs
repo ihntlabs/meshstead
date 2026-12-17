@@ -37,6 +37,47 @@ public class BrowserToolTests
         using var badDoc = JsonDocument.Parse("""{"action":"nope"}""");
         BrowserTool.TryMapAction(badDoc.RootElement, out _, out _, out var badErr).ShouldBeFalse();
         badErr.ShouldNotBeNull().ShouldContain("Unknown browser action");
+
+        using var runCodeDoc = JsonDocument.Parse("""{"action":"run_code","code":"async (page) => 1"}""");
+        BrowserTool.TryMapAction(runCodeDoc.RootElement, out var runTool, out var runArgs, out var runErr).ShouldBeTrue();
+        runErr.ShouldBeNull();
+        runTool.ShouldBe("browser_run_code_unsafe");
+        JsonDocument.Parse(runArgs!).RootElement.GetProperty("code").GetString().ShouldBe("async (page) => 1");
+    }
+
+    [Fact]
+    public async Task run_code_falls_back_to_legacy_browser_run_code_when_unsafe_tool_not_found()
+    {
+        var stdio = new StubStdioClient(tool => tool == "browser_run_code_unsafe"
+            ? new McpCallResult(IsError: true, Content: "Tool \"browser_run_code_unsafe\" not found.")
+            : new McpCallResult(IsError: false, Content: "ok"));
+        var files = new InMemoryFiles();
+        var services = new ServiceCollection()
+            .AddSingleton<IMcpStdioClient>(stdio)
+            .AddSingleton<IArtifactFileStore>(files)
+            .AddSingleton(new ArtifactSettings())
+            .BuildServiceProvider();
+
+        var ctx = new TurnContext(
+            new OrgId(Guid.NewGuid()),
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            new PersonId(Guid.NewGuid()),
+            new HashSet<PersonId>(),
+            new AgentId("bill"),
+            null,
+            [],
+            new TurnId(Guid.NewGuid()));
+
+        var tool = new BrowserTool();
+        var result = await tool.InvokeAsync(
+            new ToolCall("c1", BrowserTool.Name, """{"action":"run_code","code":"async (page) => 1"}"""),
+            ctx,
+            services,
+            CancellationToken.None);
+
+        result.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        stdio.CalledTools.ShouldBe(["browser_run_code_unsafe", "browser_run_code"]);
     }
 
     [Fact]
@@ -149,11 +190,14 @@ public class BrowserToolTests
         public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> checkpoints, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private sealed class StubStdioClient(McpCallResult reply) : IMcpStdioClient
+    private sealed class StubStdioClient(Func<string, McpCallResult> onCall) : IMcpStdioClient
     {
+        public StubStdioClient(McpCallResult reply) : this(_ => reply) { }
+
         public McpServer? LastServer { get; private set; }
         public string? LastRemoteTool { get; private set; }
         public string? LastWorkspaceKeyOverride { get; private set; }
+        public List<string> CalledTools { get; } = [];
 
         public Task<McpSyncResult> DiscoverToolsAsync(OrgId org, string slug, string command, IReadOnlyList<string> args,
             IReadOnlyDictionary<string, string> env, CancellationToken ct, IReadOnlyDictionary<string, string>? plainEnv = null) =>
@@ -166,7 +210,8 @@ public class BrowserToolTests
             LastServer = server;
             LastRemoteTool = remoteToolName;
             LastWorkspaceKeyOverride = workspaceKeyOverride;
-            return Task.FromResult(reply);
+            CalledTools.Add(remoteToolName);
+            return Task.FromResult(onCall(remoteToolName));
         }
     }
 

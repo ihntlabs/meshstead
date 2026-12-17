@@ -96,22 +96,61 @@ public sealed class BrowserTool : ITool
         var stdio = services.GetRequiredService<IMcpStdioClient>();
         try
         {
-            var result = await stdio.CallToolAsync(
-                ctx.Org,
-                ctx.Room,
-                BuiltInServer(ctx.Org),
-                EmptyEnv,
-                remoteTool!,
-                mappedArgsJson!,
-                ct,
-                plainEnv: null,
-                workspaceKeyOverride: workspace.Key);
+            var result = await CallWithRunCodeFallbackAsync(
+                stdio, ctx, BuiltInServer(ctx.Org), remoteTool!, mappedArgsJson!, workspace.Key, ct);
             return await McpImageAttacher.ToToolResultAsync(result, remoteTool!, ctx, services, visibility, ct);
         }
         catch (McpClientException ex)
         {
             return ToolResult.Fail(ex.Message, visibility);
         }
+    }
+
+    private static async Task<McpCallResult> CallWithRunCodeFallbackAsync(
+        IMcpStdioClient stdio,
+        TurnContext ctx,
+        McpServer server,
+        string remoteTool,
+        string mappedArgsJson,
+        string workspaceKey,
+        CancellationToken ct)
+    {
+        try
+        {
+            var result = await stdio.CallToolAsync(
+                ctx.Org,
+                ctx.Room,
+                server,
+                EmptyEnv,
+                remoteTool,
+                mappedArgsJson,
+                ct,
+                plainEnv: null,
+                workspaceKeyOverride: workspaceKey);
+            if (!result.IsError
+                || !string.Equals(remoteTool, Vault.McpVaultFillBridge.RunCodeUnsafeTool, StringComparison.Ordinal)
+                || !Vault.McpVaultFillBridge.IsToolNotFoundError(result.Content))
+            {
+                return result;
+            }
+        }
+        catch (McpClientException ex) when (
+            string.Equals(remoteTool, Vault.McpVaultFillBridge.RunCodeUnsafeTool, StringComparison.Ordinal)
+            && Vault.McpVaultFillBridge.IsToolNotFoundError(ex.Message))
+        {
+            // Fall back to legacy @playwright/mcp (<0.0.72) tool name.
+        }
+
+        return await stdio.CallToolAsync(
+            ctx.Org,
+            ctx.Room,
+            server,
+            EmptyEnv,
+            Vault.McpVaultFillBridge.RunCodeTool,
+            mappedArgsJson,
+            ct,
+            plainEnv: null,
+            workspaceKeyOverride: workspaceKey);
     }
 
     private static async Task<ToolResult> ShareScreenAsync(
@@ -246,7 +285,7 @@ public sealed class BrowserTool : ITool
                 Copy("element");
                 break;
             case "run_code":
-                remoteTool = "browser_run_code";
+                remoteTool = Vault.McpVaultFillBridge.RunCodeUnsafeTool;
                 Copy("code");
                 break;
             case "close":

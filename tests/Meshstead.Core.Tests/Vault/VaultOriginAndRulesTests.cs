@@ -184,6 +184,7 @@ public class VaultOriginAndRulesTests
             ],
         };
         McpVaultFillBridge.SelectRemoteTool(serverWithRunCode).ShouldBe("browser_run_code");
+        McpVaultFillBridge.SelectRemoteToolCandidates(serverWithRunCode).ShouldBe(["browser_run_code", "browser_run_code_unsafe"]);
 
         var serverWithUnsafeRunCode = new Meshstead.Mcp.McpServer
         {
@@ -194,6 +195,7 @@ public class VaultOriginAndRulesTests
             ],
         };
         McpVaultFillBridge.SelectRemoteTool(serverWithUnsafeRunCode).ShouldBe("browser_run_code_unsafe");
+        McpVaultFillBridge.SelectRemoteToolCandidates(serverWithUnsafeRunCode).ShouldBe(["browser_run_code_unsafe", "browser_run_code"]);
 
         var serverWithEvalOnly = new Meshstead.Mcp.McpServer
         {
@@ -204,6 +206,7 @@ public class VaultOriginAndRulesTests
             ],
         };
         McpVaultFillBridge.SelectRemoteTool(serverWithEvalOnly).ShouldBeNull();
+        McpVaultFillBridge.SelectRemoteToolCandidates(serverWithEvalOnly).ShouldBeEmpty();
 
         var args = McpVaultFillBridge.BuildArgumentsJson(
             new VaultFillExecutionRequest(
@@ -222,6 +225,78 @@ public class VaultOriginAndRulesTests
 
         var builtIn = Meshstead.Tools.BrowserTool.BuiltInServer(new OrgId(Guid.NewGuid()));
         builtIn.Command.ShouldBe(Meshstead.Tools.BrowserTool.WrapperCommand);
-        McpVaultFillBridge.SelectRemoteTool(builtIn).ShouldBe("browser_run_code");
+        McpVaultFillBridge.SelectRemoteTool(builtIn).ShouldBe("browser_run_code_unsafe");
+        McpVaultFillBridge.SelectRemoteToolCandidates(builtIn).ShouldBe(["browser_run_code_unsafe", "browser_run_code"]);
+    }
+
+    [Fact]
+    public async Task mcp_vault_fill_bridge_tries_unsafe_first_falls_back_only_on_tool_not_found()
+    {
+        var orgId = new OrgId(Guid.NewGuid());
+        var roomId = new RoomId(Guid.NewGuid());
+        var builtIn = Meshstead.Tools.BrowserTool.BuiltInServer(orgId);
+        var candidates = McpVaultFillBridge.SelectRemoteToolCandidates(builtIn);
+        var request = new VaultFillExecutionRequest(
+            orgId,
+            roomId,
+            null,
+            ["https://panel.example.com:2222"],
+            [new VaultFillField("password", "#pass", "super-secret-pw", true)],
+            "#submit",
+            null);
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        var scrubber = new Meshstead.Tools.Mcp.McpSecretScrubber(env, ["super-secret-pw"]);
+
+        // 1. Built-in server tries browser_run_code_unsafe first and succeeds in 1 call.
+        var okStub = new StubVaultStdioClient(tool => new Meshstead.Tools.Mcp.McpCallResult(
+            IsError: false,
+            Content: """{"ok":true,"origin":"https://panel.example.com:2222","filled":["password"],"submitted":true}"""));
+        var okRes = await McpVaultFillBridge.InvokeCandidatesAsync(okStub, builtIn, env, scrubber, request, null, candidates, CancellationToken.None);
+        okRes.Succeeded.ShouldBeTrue(okRes.Content);
+        okStub.CalledTools.ShouldBe(["browser_run_code_unsafe"]);
+
+        // 2. When browser_run_code_unsafe fails with IsError Tool not found, falls back to browser_run_code and succeeds.
+        var errFallbackStub = new StubVaultStdioClient(tool => tool == "browser_run_code_unsafe"
+            ? new Meshstead.Tools.Mcp.McpCallResult(IsError: true, Content: "Tool \"browser_run_code_unsafe\" not found.")
+            : new Meshstead.Tools.Mcp.McpCallResult(IsError: false, Content: """{"ok":true,"origin":"https://panel.example.com:2222","filled":["password"],"submitted":true}"""));
+        var errFallbackRes = await McpVaultFillBridge.InvokeCandidatesAsync(errFallbackStub, builtIn, env, scrubber, request, null, candidates, CancellationToken.None);
+        errFallbackRes.Succeeded.ShouldBeTrue(errFallbackRes.Content);
+        errFallbackStub.CalledTools.ShouldBe(["browser_run_code_unsafe", "browser_run_code"]);
+
+        // 3. When browser_run_code_unsafe throws McpClientException Tool not found, falls back to browser_run_code and succeeds.
+        var exFallbackStub = new StubVaultStdioClient(tool => tool == "browser_run_code_unsafe"
+            ? throw new Meshstead.Tools.Mcp.McpClientException("Tool \"browser_run_code_unsafe\" not found.")
+            : new Meshstead.Tools.Mcp.McpCallResult(IsError: false, Content: """{"ok":true,"origin":"https://panel.example.com:2222","filled":["password"],"submitted":true}"""));
+        var exFallbackRes = await McpVaultFillBridge.InvokeCandidatesAsync(exFallbackStub, builtIn, env, scrubber, request, null, candidates, CancellationToken.None);
+        exFallbackRes.Succeeded.ShouldBeTrue(exFallbackRes.Content);
+        exFallbackStub.CalledTools.ShouldBe(["browser_run_code_unsafe", "browser_run_code"]);
+
+        // 4. Normal execution errors (selector / origin mismatch) do NOT retry and return scrubbed immediately.
+        var normalErrStub = new StubVaultStdioClient(_ => new Meshstead.Tools.Mcp.McpCallResult(
+            IsError: true,
+            Content: "TimeoutError: locator('#pass') not found for super-secret-pw"));
+        var normalErrRes = await McpVaultFillBridge.InvokeCandidatesAsync(normalErrStub, builtIn, env, scrubber, request, null, candidates, CancellationToken.None);
+        normalErrRes.Succeeded.ShouldBeFalse();
+        normalErrRes.Content.ShouldNotContain("super-secret-pw");
+        normalErrStub.CalledTools.ShouldBe(["browser_run_code_unsafe"]);
+    }
+
+    private sealed class StubVaultStdioClient(Func<string, Meshstead.Tools.Mcp.McpCallResult> onCall) : Meshstead.Tools.Mcp.IMcpStdioClient
+    {
+        public List<string> CalledTools { get; } = [];
+
+        public Task<Meshstead.Tools.Mcp.McpSyncResult> DiscoverToolsAsync(
+            OrgId org, string slug, string command, IReadOnlyList<string> args,
+            IReadOnlyDictionary<string, string> env, CancellationToken ct, IReadOnlyDictionary<string, string>? plainEnv = null) =>
+            Task.FromResult(new Meshstead.Tools.Mcp.McpSyncResult([]));
+
+        public Task<Meshstead.Tools.Mcp.McpCallResult> CallToolAsync(
+            OrgId org, RoomId? room, Meshstead.Mcp.McpServer server, IReadOnlyDictionary<string, string> env,
+            string remoteToolName, string argumentsJson, CancellationToken ct, IReadOnlyDictionary<string, string>? plainEnv = null,
+            string? workspaceKeyOverride = null, Meshstead.Tools.Mcp.IMcpElicitationHandler? elicitationHandler = null)
+        {
+            CalledTools.Add(remoteToolName);
+            return Task.FromResult(onCall(remoteToolName));
+        }
     }
 }
