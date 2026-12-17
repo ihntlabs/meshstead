@@ -14,9 +14,17 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
 {
     public const string UniqueIndex = "user_secret_org_owner_name";
 
-    public static SecretBinding BindOf(UserSecret s) =>
-        new(s.OrgId, s.Owner, s.Id, $"user-secret:{UserSecretRules.ToWireKind(s.Kind)}", s.Name,
-            string.IsNullOrEmpty(s.Username) ? [] : [s.Username]);
+    public static SecretBinding BindOf(UserSecret s)
+    {
+        var extra = new List<string>();
+        if (!string.IsNullOrEmpty(s.Username)) extra.Add(s.Username);
+        if (s.AllowedHosts is { Count: > 0 })
+        {
+            extra.Add("hosts");
+            foreach (var host in s.AllowedHosts) extra.Add(host);
+        }
+        return new(s.OrgId, s.Owner, s.Id, $"user-secret:{UserSecretRules.ToWireKind(s.Kind)}", s.Name, extra);
+    }
 
     public async Task<IReadOnlyList<UserSecret>> ListAsync(OrgId org, PersonId owner, CancellationToken ct)
     {
@@ -48,7 +56,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         CancellationToken ct) =>
         SaveAsync(org, owner, name, kind, description, username, value, publicKey: null, now, ct);
 
-    public async Task<UserSecret> SaveAsync(
+    public Task<UserSecret> SaveAsync(
         OrgId org,
         PersonId owner,
         string name,
@@ -58,10 +66,24 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? value,
         string? publicKey,
         DateTimeOffset now,
+        CancellationToken ct) =>
+        SaveAsync(org, owner, name, kind, description, username, value, publicKey, allowedHosts: null, now, ct);
+
+    public async Task<UserSecret> SaveAsync(
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        IReadOnlyList<string>? allowedHosts,
+        DateTimeOffset now,
         CancellationToken ct)
     {
         await using var session = store.LightweightSession();
-        var next = await SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, now, ct);
+        var next = await SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts, now, ct);
         try
         {
             await session.SaveChangesAsync(ct);
@@ -72,6 +94,20 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         }
         return next;
     }
+
+    public Task<UserSecret> SaveInSessionAsync(
+        IDocumentSession session,
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        DateTimeOffset now,
+        CancellationToken ct) =>
+        SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts: null, now, ct);
 
     /// <summary>
     /// Validates, seals, and stages a <see cref="UserSecret"/> and its <see cref="SecretBlob"/> onto the caller-owned
@@ -87,12 +123,19 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? username,
         string? value,
         string? publicKey,
+        IReadOnlyList<string>? allowedHosts,
         DateTimeOffset now,
         CancellationToken ct)
     {
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
             throw new ArgumentException(nameError, nameof(name));
+        List<string>? explicitHosts = null;
+        if (allowedHosts is not null)
+        {
+            if (!UserSecretRules.TryNormalizeAllowedHosts(allowedHosts, kind, out explicitHosts, out var hostsError))
+                throw new ArgumentException(hostsError, nameof(allowedHosts));
+        }
         var desc = (description ?? "").Trim();
         var user = kind switch
         {
@@ -151,6 +194,11 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
                 nameof(value));
         }
 
+        var normalizedHosts = explicitHosts ??
+            (existing is not null && kind != UserSecretKind.SshKey && existing.AllowedHosts is { Count: > 0 }
+                ? [.. existing.AllowedHosts]
+                : []);
+
         var next = new UserSecret
         {
             Id = existing?.Id ?? Guid.NewGuid(),
@@ -163,6 +211,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             PublicKey = storedPublicKey,
             SecretBlobId = Guid.NewGuid(),
             UpdatedAt = now,
+            AllowedHosts = normalizedHosts,
         };
         var sealedSecret = SecretBox.Seal(plainValue, BindOf(next), key);
         var blob = new SecretBlob
@@ -262,6 +311,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         var legacySshKeys = new List<string>();
         var brokeredSshKeys = new List<BrokeredSshKey>();
         var signers = new List<SshSignerKey>();
+        var secretInjections = new List<SecretInjectionEntry>();
         if (names.Count == 0)
             return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, null, null);
         if (!key.Present)
@@ -314,13 +364,24 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
                 else
                 {
                     raw.Add(plain);
-                    foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
-                        env[envKey] = envValue;
+                    if (s.AllowedHosts is { Count: > 0 })
+                    {
+                        var placeholder = SecretInjectionLease.NewPlaceholder();
+                        foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, placeholder))
+                            env[envKey] = envValue;
+                        secretInjections.Add(new SecretInjectionEntry(s.Name, placeholder, plain, s.AllowedHosts));
+                    }
+                    else
+                    {
+                        foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
+                            env[envKey] = envValue;
+                    }
                 }
             }
 
             var lease = signers.Count > 0 ? new SshAgentLease(signers) : null;
-            return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, lease, null);
+            var secretLease = secretInjections.Count > 0 ? new SecretInjectionLease(secretInjections) : null;
+            return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, lease, null, secretLease);
         }
         catch
         {
@@ -371,7 +432,12 @@ public sealed record ResolvedCommandSecrets(
     IReadOnlyList<string> LegacySshKeyEnvVars,
     IReadOnlyList<BrokeredSshKey> BrokeredSshKeys,
     SshAgentLease? SshAgentLease,
-    string? MissingName) : IDisposable
+    string? MissingName,
+    SecretInjectionLease? SecretInjectionLease = null) : IDisposable
 {
-    public void Dispose() => SshAgentLease?.Dispose();
+    public void Dispose()
+    {
+        SshAgentLease?.Dispose();
+        SecretInjectionLease?.Dispose();
+    }
 }

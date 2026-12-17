@@ -117,6 +117,7 @@ public sealed record EgressPolicy(
 public interface IEgressPolicySource
 {
     Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct);
+    Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, string? workspaceKey, CancellationToken ct) => ReadAsync(org, room, ct);
     Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct) => ReadAsync(org, new RoomId(Guid.Empty), ct);
 }
 
@@ -124,5 +125,6 @@ public interface IEgressPolicySource
 public sealed class NoEgressPolicySource : IEgressPolicySource
 {
     public Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct) => Task.FromResult(EgressPolicy.Off);
+    public Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, string? workspaceKey, CancellationToken ct) => Task.FromResult(EgressPolicy.Off);
     public Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct) => Task.FromResult(EgressPolicy.Off);
 }

@@ -457,12 +457,27 @@ export type MailCalConfigSubmitPayload = {
   allowInSharedRoomsWithApproval?: boolean
 }
 
+export type EgressApprovalStatus = 'pending' | 'approved_once' | 'approved_workspace' | 'denied'
+export type EgressApprovalDecision = 'once' | 'workspace' | 'deny'
+export type EgressApprovalRequest = {
+  id: string
+  threadId: string
+  workspaceKey: string
+  agent: string
+  hosts: string[]
+  status: EgressApprovalStatus
+  canDecide: boolean
+  createdAt: string
+  decidedAt?: string | null
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
   | { kind: 'adminConfig'; key: string; adminConfigRequest: AdminConfigRequest }
   | { kind: 'mailCalConfig'; key: string; mailCalConfigRequest: MailCalConfigRequest }
+  | { kind: 'egressApproval'; key: string; egressApproval: EgressApprovalRequest }
   | { kind: 'mcpElicitation'; key: string; elicitation: McpElicitation }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' | 'queued'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

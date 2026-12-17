@@ -34,6 +34,7 @@ const kind = ref<SecretKind>('token')
 const description = ref('')
 const username = ref('')
 const value = ref('')
+const allowedHostsText = ref('')
 const generatedPublicKey = ref<{ name: string; publicKey: string } | null>(null)
 const { copy } = useClipboard({ copiedDuring: 2000 })
 const copiedKeyName = refAutoReset<string | null>(null, 2000)
@@ -57,6 +58,7 @@ function resetForm() {
   description.value = ''
   username.value = ''
   value.value = ''
+  allowedHostsText.value = ''
 }
 
 function startEdit(s: UserSecretView) {
@@ -67,18 +69,30 @@ function startEdit(s: UserSecretView) {
   description.value = s.description
   username.value = s.username ?? ''
   value.value = ''
+  allowedHostsText.value = (s.allowedHosts ?? []).join('\n')
   generatedPublicKey.value = null
 }
 
+const parseAllowedHosts = () =>
+  allowedHostsText.value
+    .split(/[\s,]+/)
+    .map((h) => h.trim())
+    .filter(Boolean)
+
 const save = useMutation({
-  mutationFn: () =>
-    saveSecret({
+  mutationFn: () => {
+    const parsedHosts = parseAllowedHosts()
+    return saveSecret({
       name: (editingName.value ?? name.value).trim().toUpperCase(),
       kind: kind.value,
       description: description.value.trim(),
       username: kind.value === 'token' ? undefined : username.value.trim(),
       value: value.value || undefined,
-    }),
+      allowedHosts: kind.value === 'ssh_key'
+        ? undefined
+        : (editingName.value !== null || parsedHosts.length > 0 ? parsedHosts : undefined),
+    })
+  },
   onSuccess: (saved) => {
     toast.success(editingName.value ? `Updated ${saved.name}.` : `Saved ${saved.name}.`)
     resetForm()
@@ -200,9 +214,13 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-sm font-semibold text-card-foreground">{{ s.name }}</span>
               <Badge variant="outline">{{ kindLabel(s.kind) }}</Badge>
+              <Badge v-if="s.allowedHosts?.length" :data-secret-host-bound="s.name" variant="outline" class="border-primary/40 text-primary">Host-bound</Badge>
               <Badge v-for="env in s.envVars" :key="env" variant="secondary" class="font-mono text-xs">{{ env }}</Badge>
             </div>
             <p v-if="s.username" data-secret-row-username class="text-xs text-muted-foreground">Username: {{ s.username }}</p>
+            <p v-if="s.allowedHosts?.length" :data-secret-row-hosts="s.name" class="text-xs text-muted-foreground">
+              Pinned hosts: <code class="font-mono">{{ s.allowedHosts.join(', ') }}</code>
+            </p>
             <p v-if="s.description" class="text-sm text-muted-foreground">{{ s.description }}</p>
           </div>
           <div class="flex shrink-0 flex-wrap gap-2">
@@ -298,6 +316,25 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
           <div class="flex flex-col gap-1.5">
             <Label :for="`${idPrefix}-description`">Description (shown to agents)</Label>
             <Input :id="`${idPrefix}-description`" v-model="description" data-secret-description :placeholder="kind === 'ssh_key' ? 'Daily security updates on homelab Linux hosts' : 'Paperless-ngx API token for receipt sweeps'" :disabled="pending || !keyConfigured" />
+          </div>
+
+          <div v-if="kind !== 'ssh_key'" class="flex flex-col gap-1.5">
+            <Label :for="`${idPrefix}-allowed-hosts`">Pin to host(s) — placeholder mode (optional)</Label>
+            <Textarea
+              :id="`${idPrefix}-allowed-hosts`"
+              v-model="allowedHostsText"
+              data-secret-allowed-hosts
+              rows="2"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              class="font-mono text-xs"
+              placeholder="api.example.com&#10;*.internal.example"
+              :disabled="pending || !keyConfigured"
+            />
+            <p class="text-xs text-muted-foreground">
+              When pinned, commands receive an opaque placeholder instead of the real secret; core injects the real credential only on outbound HTTPS requests matching these host(s).
+            </p>
           </div>
 
           <p class="text-xs text-muted-foreground">

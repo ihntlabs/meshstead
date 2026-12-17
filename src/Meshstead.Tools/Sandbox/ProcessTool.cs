@@ -95,6 +95,7 @@ public sealed partial class ProcessTool : ITool
         IReadOnlyList<string> legacySshKeyVars = [];
         IReadOnlyList<BrokeredSshKey> brokeredSshKeys = [];
         SshAgentLease? sshAgentLease = null;
+        SecretInjectionLease? secretInjectionLease = null;
         if (ask.Secrets.Count > 0)
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
@@ -111,6 +112,7 @@ public sealed partial class ProcessTool : ITool
             legacySshKeyVars = resolved.LegacySshKeyEnvVars;
             brokeredSshKeys = resolved.BrokeredSshKeys;
             sshAgentLease = resolved.SshAgentLease;
+            secretInjectionLease = resolved.SecretInjectionLease;
         }
         var sshConfig = await CommandRun.BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
         var scopedCommand = CommandRun.ApplyWorkspaceSubdir(ask.Command!, ctx);
@@ -125,7 +127,9 @@ public sealed partial class ProcessTool : ITool
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
             var ownedLease = sshAgentLease;
             sshAgentLease = null;
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct);
+            var ownedSecretLease = secretInjectionLease;
+            secretInjectionLease = null;
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, secretInjection: ownedSecretLease);
             var transports = window.GitTransports;
             started = await sandbox.StartProcessAsync(
                 workspace.Key,
@@ -150,6 +154,7 @@ public sealed partial class ProcessTool : ITool
         finally
         {
             sshAgentLease?.Dispose();
+            secretInjectionLease?.Dispose();
             window?.Dispose();
             await Workspaces.NoteCallEndedAsync(ctx, workspace, started?.Checkpoint, firstChange, services);
         }

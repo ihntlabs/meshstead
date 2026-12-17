@@ -28,6 +28,7 @@ public sealed class UserSecret
     public string? PublicKey { get; set; }
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public List<string> AllowedHosts { get; set; } = [];
 }
 
 /// <summary>Non-secret index entry surfaced in an agent's private turn prompt so it knows which secret names exist.</summary>
@@ -37,7 +38,8 @@ public sealed record UserSecretIndexLine(
     string Description,
     string? Username,
     IReadOnlyList<string> EnvVars,
-    bool PreAuthorized = false);
+    bool PreAuthorized = false,
+    IReadOnlyList<string>? AllowedHosts = null);
 
 /// <summary>Validation, canonicalization, and env-var expansion rules for <see cref="UserSecret"/> entries.</summary>
 public static partial class UserSecretRules
@@ -48,6 +50,47 @@ public static partial class UserSecretRules
     public const int MaxValueBytes = 8_192;
     public const int MaxPerCommand = 16;
     public const int MaxPerPerson = 100;
+    public const int MaxAllowedHosts = 16;
+    public const string PlaceholderPrefix = "meshstead_sec_";
+
+    public static bool TryNormalizeAllowedHosts(
+        IReadOnlyList<string>? raw,
+        UserSecretKind kind,
+        out List<string> normalized,
+        out string? error)
+    {
+        normalized = [];
+        error = null;
+        if (raw is null || raw.Count == 0)
+            return true;
+
+        var nonEmpty = new List<string>();
+        foreach (var entry in raw)
+        {
+            if (!string.IsNullOrWhiteSpace(entry))
+                nonEmpty.Add(entry);
+        }
+        if (nonEmpty.Count == 0)
+            return true;
+
+        if (kind == UserSecretKind.SshKey)
+        {
+            error = "Host pinning applies to token and login secrets (SSH keys are already brokered via the SSH agent).";
+            return false;
+        }
+
+        if (nonEmpty.Count > MaxAllowedHosts)
+        {
+            error = $"At most {MaxAllowedHosts} allowed hosts can be pinned per secret.";
+            return false;
+        }
+
+        if (!Meshstead.Orgs.WorkspaceNetworkAllowlist.TryNormalizeHosts(nonEmpty, out var patterns, out error))
+            return false;
+
+        normalized = [.. patterns.OrderBy(p => p, StringComparer.Ordinal)];
+        return true;
+    }
 
     [GeneratedRegex(@"^[A-Z][A-Z0-9_]{1,53}\z")]
     private static partial Regex ValidNameRegex();

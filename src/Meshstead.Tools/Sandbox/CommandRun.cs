@@ -3,10 +3,15 @@ using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Connections;
+using Meshstead.Egress;
 using Meshstead.Jobs;
+using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Tools;
 
@@ -319,6 +324,7 @@ internal static class CommandRun
         IReadOnlyList<string> legacySshKeyVars = [];
         IReadOnlyList<BrokeredSshKey> brokeredSshKeys = [];
         SshAgentLease? sshAgentLease = null;
+        SecretInjectionLease? secretInjectionLease = null;
         if (secrets is { Count: > 0 })
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
@@ -335,6 +341,7 @@ internal static class CommandRun
             legacySshKeyVars = resolved.LegacySshKeyEnvVars;
             brokeredSshKeys = resolved.BrokeredSshKeys;
             sshAgentLease = resolved.SshAgentLease;
+            secretInjectionLease = resolved.SecretInjectionLease;
         }
         var sshConfig = await BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
         var scopedCommand = ApplyWorkspaceSubdir(command, ctx);
@@ -358,8 +365,10 @@ internal static class CommandRun
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
             var ownedLease = sshAgentLease;
             sshAgentLease = null;
+            var ownedSecretLease = secretInjectionLease;
+            secretInjectionLease = null;
             var unattendedGuarded = Initiators.IsUnattended(ctx.InitiatedBy) && !await IsCodeShipAllowedAsync(ctx, services, ct);
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, unattendedGuarded);
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, unattendedGuarded, ownedSecretLease);
             // Read while the window is open: closing it drops them.
             transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,
@@ -374,6 +383,7 @@ internal static class CommandRun
         finally
         {
             sshAgentLease?.Dispose();
+            secretInjectionLease?.Dispose();
             window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, services);
@@ -383,15 +393,106 @@ internal static class CommandRun
         }
         // Read once the window is closed, when it is final.
         var network = window!.Record;
+        var blockedHosts = await TryEmitEgressApprovalAsync(ctx, workspace, network, services);
 
         visibility ??= Visibility.Of(workspace.Scope);
         var line = NetworkLine.Of(network);
         if (answered is not null && rawSecrets.Count > 0)
             answered = answered with { Stdout = ScrubRaw(answered.Stdout, rawSecrets), Stderr = ScrubRaw(answered.Stderr, rawSecrets) };
-        return unavailable is null
-            ? ToolResult.Ok(Describe(answered!, seconds, line,
-                AskedForAnAccount(answered!, transports, services.GetRequiredService<Git.GitProviderCatalog>())), visibility)
-            : ToolResult.Fail(unavailable + "\n" + line, visibility);
+        if (unavailable is not null)
+            return ToolResult.Fail(unavailable + "\n" + line, visibility);
+
+        var described = Describe(answered!, seconds, line,
+            AskedForAnAccount(answered!, transports, services.GetRequiredService<Git.GitProviderCatalog>()));
+        if (blockedHosts is { Count: > 0 })
+            described += $"\nBlocked outbound host(s): {string.Join(", ", blockedHosts)}. An inline approval card was posted in chat — wait for an organization administrator to allow access before retrying.";
+        return ToolResult.Ok(described, visibility);
+    }
+
+    private static async Task<IReadOnlyList<string>?> TryEmitEgressApprovalAsync(
+        TurnContext ctx,
+        Workspace workspace,
+        EgressRecord network,
+        IServiceProvider services)
+    {
+        if (Initiators.IsUnattended(ctx.InitiatedBy) || network.Refused == 0)
+            return null;
+
+        var hosts = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var row in network.Rows)
+        {
+            if (row.Verdict.Refused != EgressRefusal.NotAllowed || row.HostHidden || string.IsNullOrWhiteSpace(row.Host))
+                continue;
+            if (WorkspaceNetworkAllowlist.TryNormalizePattern(row.Host, out var normalized, out _))
+            {
+                hosts.Add(normalized);
+                if (hosts.Count >= EgressApprovalRules.MaxHosts)
+                    break;
+            }
+        }
+        if (hosts.Count == 0)
+            return null;
+
+        var hostList = hosts.ToList();
+        var store = services.GetService<IDocumentStore>();
+        if (store is null)
+            return hostList;
+
+        try
+        {
+            var approvalStore = services.GetService<EgressApprovalRequestStore>() ?? new EgressApprovalRequestStore();
+            await using (var q = store.QuerySession())
+            {
+                var existing = await approvalStore.FindPendingMatchAsync(
+                    q, ctx.Org.Value, ctx.Thread.Value, workspace.Key, hostList, CancellationToken.None);
+                if (existing is not null)
+                    return hostList;
+            }
+
+            var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+            var req = new EgressApprovalRequest
+            {
+                Id = Guid.NewGuid(),
+                OrgId = ctx.Org.Value,
+                RoomId = ctx.Room.Value,
+                ThreadId = ctx.Thread.Value,
+                WorkspaceKey = workspace.Key,
+                Agent = ctx.Agent.Value,
+                RequestedBy = ctx.Speaker.Value,
+                Hosts = hostList,
+                Status = EgressApprovalStatus.Pending,
+                CreatedAt = clock.GetUtcNow(),
+            };
+
+            var committed = false;
+            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+            {
+                await using var outboxScope = scopeFactory.CreateAsyncScope();
+                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+                {
+                    await using var session = store.LightweightSession();
+                    outbox.Enroll(session);
+                    session.Insert(req);
+                    await outbox.SendAsync(new EgressApprovalRequestCreated(req.Id, req.ThreadId));
+                    await session.SaveChangesAsync(CancellationToken.None);
+                    committed = true;
+                }
+            }
+            if (!committed)
+            {
+                await using var session = store.LightweightSession();
+                session.Insert(req);
+                await session.SaveChangesAsync(CancellationToken.None);
+                if (services.GetService<IMessageBus>() is { } bus)
+                    await bus.SendAsync(new EgressApprovalRequestCreated(req.Id, req.ThreadId));
+            }
+        }
+        catch
+        {
+            // Never fail or alter the command result if approval emission encounters a transient error.
+        }
+
+        return hostList;
     }
 
     private static string ScrubRaw(string text, IReadOnlyList<string> rawSecrets)

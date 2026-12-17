@@ -428,7 +428,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     /// <summary>How an exchange that failed on the wire ends: the cut's own reason when the connection was cut (recording the
     /// refusal first, so a dialling cut is never lost from the window's record), nothing more on a host stop, and the idle limit
     /// when the stall, not the peer, ended it.</summary>
-    private static EgressEnd EndOf(EgressConnection connection, EgressRefusal refusal, CancellationToken stopping, CountingStream io, bool headRead, bool responded)
+    internal static EgressEnd EndOf(EgressConnection connection, EgressRefusal refusal, CancellationToken stopping, CountingStream io, bool headRead, bool responded)
     {
         if (connection.Cut.IsCancellationRequested)
         {
@@ -446,9 +446,9 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     }
 
     /// <summary>Records the fixed refusal; the verdict the cut answers with (its own) wins when the connection was cut meanwhile.</summary>
-    private static void RecordRefusal(EgressConnection connection, EgressRefusal refusal) => RecordRefusal(connection, EgressAnswer.No(refusal));
+    internal static void RecordRefusal(EgressConnection connection, EgressRefusal refusal) => RecordRefusal(connection, EgressAnswer.No(refusal));
 
-    private static void RecordRefusal(EgressConnection connection, EgressAnswer refusal)
+    internal static void RecordRefusal(EgressConnection connection, EgressAnswer refusal)
     {
         try
         {
@@ -517,7 +517,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
         }
     }
 
-    private sealed class Quiet : IDisposable
+    internal sealed class Quiet : IDisposable
     {
         private readonly object _gate = new();
         private readonly TimeSpan _idle;
@@ -565,7 +565,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     /// are buffered and flushed at <see cref="GoLive"/>, since <see cref="EgressConnection.Moved"/> counts only an open connection.
     /// Every operation also bumps the broker's <see cref="Quiet"/> clock, so a live upload keeps the response-header wait alive.
     /// </summary>
-    private sealed class CountingStream(Stream inner, EgressConnection connection, TimeSpan idle, TimeProvider time,
+    internal sealed class CountingStream(Stream inner, EgressConnection connection, TimeSpan idle, TimeProvider time,
         Quiet? quiet) : Stream
     {
         private long _up, _down;

@@ -10,6 +10,7 @@ export type UserSecretView = {
   envVars: string[]
   updatedAt: string
   publicKey?: string | null
+  allowedHosts?: string[] | null
 }
 
 export type SecretsListView = {
@@ -23,6 +24,7 @@ export type SaveSecretInput = {
   description: string
   username?: string
   value?: string
+  allowedHosts?: string[]
 }
 
 export type GenerateSshKeyInput = {
@@ -33,7 +35,7 @@ export type GenerateSshKeyInput = {
 
 export const listSecrets = () => api<SecretsListView>('/api/me/secrets')
 
-export const saveSecret = ({ name, kind, description, username, value }: SaveSecretInput) =>
+export const saveSecret = ({ name, kind, description, username, value, allowedHosts }: SaveSecretInput) =>
   api<UserSecretView>(`/api/me/secrets/${encodeURIComponent(name)}`, {
     method: 'PUT',
     body: {
@@ -41,6 +43,7 @@ export const saveSecret = ({ name, kind, description, username, value }: SaveSec
       description,
       username: kind === 'token' ? null : (username?.trim() || (kind === 'login' ? '' : null)),
       value: value || null,
+      ...(kind !== 'ssh_key' && allowedHosts !== undefined ? { allowedHosts } : {}),
     },
   })
 

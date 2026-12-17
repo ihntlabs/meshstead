@@ -671,7 +671,8 @@ public static class DecideNextHandler
                         .Select(s => new Meshstead.Secrets.UserSecretIndexLine(
                             s.Name, s.Kind, s.Description, s.Username,
                             Meshstead.Secrets.UserSecretRules.EnvVarsFor(s.Name, s.Kind, s.Username),
-                            jobGranted.Contains(s.Name)))
+                            jobGranted.Contains(s.Name),
+                            s.AllowedHosts is { Count: > 0 } ? s.AllowedHosts : null))
                         .ToArray();
                 }
             }

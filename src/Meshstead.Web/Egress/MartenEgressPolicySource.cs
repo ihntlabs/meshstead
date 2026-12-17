@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Egress;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -12,9 +13,15 @@ namespace Meshstead.Web.Egress;
 /// a shared room alike: the room's kind is not read. A missing org, a missing or deleted room, or a room of another org reads as
 /// <see cref="EgressPolicy.Off"/>.
 /// </summary>
-public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPolicySource
+public sealed class MartenEgressPolicySource(IDocumentStore store, TimeProvider? clock = null) : IEgressPolicySource
 {
-    public async Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct)
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly WorkspaceEgressGrantStore _grants = new();
+
+    public Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct) =>
+        ReadAsync(org, room, workspaceKey: null, ct);
+
+    public async Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, string? workspaceKey, CancellationToken ct)
     {
         await using var session = store.QuerySession();
         var batch = session.CreateBatchQuery();
@@ -25,7 +32,20 @@ public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPoli
         if (o is null || r is null || r.OrgId != o.Id || r.Gone || o.WorkspaceNetworkOff) return EgressPolicy.Off;
         var destinations = await LoadDestinationsAsync(session, org, ct);
         if (o.WorkspaceNetworkRestricted)
-            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts), destinations);
+        {
+            var patterns = WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts);
+            if (!string.IsNullOrWhiteSpace(workspaceKey))
+            {
+                var grants = await _grants.ListActiveForWorkspaceAsync(session, org, workspaceKey, _clock.GetUtcNow(), ct);
+                if (grants.Count > 0)
+                {
+                    var merged = new HashSet<string>(patterns, StringComparer.OrdinalIgnoreCase);
+                    foreach (var grant in grants) merged.Add(grant.HostPattern);
+                    patterns = merged;
+                }
+            }
+            return EgressPolicy.Restricted(patterns, destinations);
+        }
         return new EgressPolicy(OrgOn: true, Destinations: destinations);
     }
 

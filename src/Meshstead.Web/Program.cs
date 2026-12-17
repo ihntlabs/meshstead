@@ -476,6 +476,14 @@ builder.Services.AddMarten(sp =>
         // and by (org, host, port), both on this index, which leads with the org.
         opts.Schema.For<InternalDestination>()
             .UniqueIndex(UniqueIndexType.Computed, InternalDestinations.UniqueIndex, d => d.OrgId, d => d.Host, d => d.Port);
+        opts.Schema.For<Meshstead.Egress.WorkspaceEgressGrant>()
+            .Index(g => g.OrgId)
+            .Index(g => g.WorkspaceKey)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Egress.EgressApprovalRequest>()
+            .Index(r => r.ThreadId)
+            .Index(r => r.OrgId)
+            .UseOptimisticConcurrency(true);
         // Who allowed or removed one, and when: kept after the entry goes. Read by org.
         opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
         // A person's connection and its sealed secret: one connection per org, owner and kind, so connecting again replaces it and two

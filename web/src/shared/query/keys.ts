@@ -183,6 +183,8 @@ export const keys = {
     root: () => ['sandbox'] as const,
     /** The sandbox's status. */
     status: () => ['sandbox', 'status'] as const,
+    /** Active temporary and workspace-scoped outbound host grants. */
+    grants: () => ['sandbox', 'grants'] as const,
   },
   network: {
     /** Every Infrastructure & Safety → Network rules query. Invalidate this when an address is removed. */
