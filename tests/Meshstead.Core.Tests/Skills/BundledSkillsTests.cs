@@ -78,7 +78,7 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("Sent, effect not verified");
         guide.Body.ShouldContain("install-node.sh");
         guide.Body.ShouldContain("install-node.ps1");
-        guide.Body.ShouldContain("https://github.com/jeffcj/meshstead/releases");
+        guide.Body.ShouldContain("https://github.com/jeffcj/meshstead-releases/releases");
         guide.Body.ShouldContain("./scripts/build-node.sh");
         guide.Body.ShouldContain("cua-driver");
         guide.Body.ShouldContain("meshstead-node cua doctor");

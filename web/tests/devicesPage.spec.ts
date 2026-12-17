@@ -247,11 +247,11 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(windowsTab.attributes('aria-selected')).toBe('false')
 
     expect(wrapper.get('[data-install-command]').text()).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.sh | sh',
+      'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh',
     )
 
     const releasesLink = wrapper.get('[data-github-releases-link]')
-    expect(releasesLink.attributes('href')).toBe('https://github.com/jeffcj/meshstead/releases')
+    expect(releasesLink.attributes('href')).toBe('https://github.com/jeffcj/meshstead-releases/releases')
     expect(releasesLink.attributes('target')).toBe('_blank')
     expect(releasesLink.attributes('rel')).toBe('noopener noreferrer')
     expect(installCard.text()).toContain('SHA256SUMS.txt')
@@ -273,7 +273,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(windowsTab.attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[data-desktop-download-link]').text()).toContain('View Windows installer on GitHub')
     expect(wrapper.get('[data-install-command]').text()).toBe(
-      'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+      'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
     )
     expect(wrapper.get('[data-cua-setup-commands]').text()).toContain('https://cua.ai/driver/install.ps1')
 
@@ -286,7 +286,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     const plain = copiedItem.items['text/plain']
     const copiedText = typeof plain === 'string' ? plain : await new Response(plain).text()
     expect(copiedText).toBe(
-      'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+      'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
     )
     expect(copyBtn.text()).toContain('Copied')
   })
@@ -308,7 +308,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
 
       expect(wrapper.get('[data-install-tab="windows"]').attributes('aria-selected')).toBe('true')
       expect(wrapper.get('[data-install-command]').text()).toBe(
-        'irm https://raw.githubusercontent.com/jeffcj/meshstead/main/scripts/install-node.ps1 | iex',
+        'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
       )
     } finally {
       Object.defineProperty(navigator, 'userAgent', {

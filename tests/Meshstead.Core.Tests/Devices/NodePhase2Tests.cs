@@ -249,6 +249,38 @@ public sealed class NodePhase2Tests : IDisposable
     }
 
     [Fact]
+    public async Task device_exec_via_setsid_never_detaches_shell_under_concurrent_starts()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var policy = NodePolicy.Create(new NodePolicyConfig
+        {
+            Shell = NodeShellPosture.Allow,
+            AllowInRoots = [_projectDir],
+        }, _fakeHome, _configDir);
+        var executor = new NodeFileToolExecutor(policy, new LocalApprovalQueue(), "Test Box");
+
+        var argsJson = JsonSerializer.Serialize(
+            new DeviceExecArgs("sleep 0.1; echo marker-ok", _projectDir, 15),
+            NodeProtocolJsonContext.Default.DeviceExecArgs);
+
+        var tasks = Enumerable.Range(0, 12)
+            .Select(i => executor.ExecuteAsync(
+                new NodeToolRequest($"exec-setsid-{i}", NodeToolNames.Exec, argsJson, "jules", 15),
+                null,
+                CancellationToken.None))
+            .ToArray();
+
+        var results = await Task.WhenAll(tasks);
+        foreach (var res in results)
+        {
+            res.Ok.ShouldBeTrue(res.ErrorMessage);
+            res.Content.ShouldContain("Exit code: 0");
+            res.Content.ShouldContain("marker-ok");
+        }
+    }
+
+    [Fact]
     public void call_ledger_enforces_lru_cap_15m_ttl_dedup_and_undelivered_buffer()
     {
         var clock = new ManualClock(new DateTimeOffset(2026, 12, 12, 18, 0, 0, TimeSpan.Zero));
