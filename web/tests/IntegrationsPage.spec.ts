@@ -35,6 +35,8 @@ async function mountPage(extra: Record<string, Route> = {}) {
         },
       ],
     },
+    'GET /api/admin/extension-packs': { status: 200, body: [] },
+    'GET /api/admin/extension-packs/catalog': { status: 200, body: [] },
     'GET /api/admin/mcp': {
       status: 200,
       body: [

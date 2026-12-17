@@ -924,6 +924,17 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillActReads(null, null, null, null, count);
     }
 
+    /// <summary>Returns the set of live <c>library</c> skill names in <paramref name="orgId"/>.</summary>
+    public static async Task<HashSet<string>> ListLibraryNamesAsync(IQuerySession q, Guid orgId, CancellationToken ct)
+    {
+        var reachText = SkillReach.Library.ToString();
+        var names = await q.Query<Skill>()
+            .Where(s => s.OrgId == orgId && s.Agent == "" && s.Reach == reachText && s.DeletedAt == null)
+            .Select(s => s.Name)
+            .ToListAsync(ct);
+        return new HashSet<string>(names, StringComparer.Ordinal);
+    }
+
     /// <summary>
     /// Pure decision for importing <paramref name="pack"/> into <paramref name="target"/>:
     /// creates a new skill (<see cref="SkillChangeKind.Imported"/>, <see cref="SkillAuthor.Import"/>) or adds a new version

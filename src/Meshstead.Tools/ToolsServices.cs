@@ -260,6 +260,7 @@ public static class ToolsServices
             sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<GuardFloor>()));
         services.AddScoped<MailCalProviderFactory>();
         services.AddScoped<MailCalAccess>();
+        services.AddSingleton<Meshstead.Tools.Extensions.ExtensionPackStore>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
         services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();

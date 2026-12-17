@@ -23,6 +23,8 @@ public enum OrgAuditKind
     PersonalDevicesToggled = 13,
     SkillReviewModelUpdated = 14,
     LanBridgesToggled = 15,
+    ExtensionPackInstalled = 16,
+    ExtensionPackRemoved = 17,
 }
 
 /// <summary>
