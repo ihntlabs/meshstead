@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { provide } from 'vue'
 import AdminPage from '../components/AdminPage.vue'
+import ExtensionPacksSection from '../components/ExtensionPacksSection.vue'
 import McpServersSection from '../components/McpServersSection.vue'
 import PluginsSection from '../components/PluginsSection.vue'
 import { integrationsKey, useIntegrations } from '../composables/useIntegrations'
@@ -12,7 +13,7 @@ provide(integrationsKey, integrations)
 <template>
   <AdminPage
     title="Integrations"
-    description="Manage built-in plugins and MCP tool servers (remote HTTP or sandboxed commands) across your organization."
+    description="Manage built-in modules, portable extension packs, and MCP tool servers across your organization."
   >
     <PluginsSection
       :plugins="integrations.plugins.value"
@@ -22,6 +23,8 @@ provide(integrationsKey, integrations)
       :toggling="integrations.isTogglingPlugin.value"
       @toggle="integrations.runTogglePlugin"
     />
+
+    <ExtensionPacksSection />
 
     <McpServersSection />
   </AdminPage>

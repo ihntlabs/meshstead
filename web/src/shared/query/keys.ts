@@ -154,6 +154,14 @@ export const keys = {
     /** The tools an agent may be given. */
     all: () => ['tools', 'all'] as const,
   },
+  extensionPacks: {
+    /** Every Portable Extension Pack query. */
+    root: () => ['extension-packs'] as const,
+    /** Installed extension packs for the org. */
+    all: () => ['extension-packs', 'all'] as const,
+    /** Curated starter extension packs catalog. */
+    catalog: () => ['extension-packs', 'catalog'] as const,
+  },
   rooms: {
     /** Every admin room query. Invalidate this when a shared room or its people change. */
     root: () => ['rooms'] as const,
