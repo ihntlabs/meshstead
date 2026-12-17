@@ -15,7 +15,8 @@ public sealed record UserSecretView(
     string? Username,
     IReadOnlyList<string> EnvVars,
     DateTimeOffset UpdatedAt,
-    string? PublicKey = null);
+    string? PublicKey = null,
+    IReadOnlyList<string>? AllowedHosts = null);
 
 public sealed record SecretsListView(
     bool KeyConfigured,
@@ -25,7 +26,8 @@ public sealed record SaveUserSecretRequest(
     string? Kind = null,
     string? Description = null,
     string? Username = null,
-    string? Value = null);
+    string? Value = null,
+    IReadOnlyList<string>? AllowedHosts = null);
 
 public sealed record GenerateSshKeyRequest(
     string? Description = null,
@@ -40,7 +42,8 @@ internal static class UserSecretViewMapper
         s.Username,
         UserSecretRules.EnvVarsFor(s.Name, s.Kind, s.Username),
         s.UpdatedAt,
-        s.PublicKey);
+        s.PublicKey,
+        s.AllowedHosts is { Count: > 0 } ? s.AllowedHosts : null);
 
     public static ProblemDetails ServiceUnavailable(string title) => new()
     {
@@ -70,7 +73,8 @@ public static class PutUserSecretEndpoint
         UserSecretKind Kind,
         string Description,
         string? Username,
-        string? Value);
+        string? Value,
+        IReadOnlyList<string>? AllowedHosts);
 
     public static (ProblemDetails, Plan?) Validate(
         string name,
@@ -112,8 +116,16 @@ public static class PutUserSecretEndpoint
                 return (Refusals.BadRequest($"Secret value must be at most {UserSecretRules.MaxValueBytes} bytes."), null);
         }
 
+        IReadOnlyList<string>? allowedHosts = null;
+        if (body.AllowedHosts is not null)
+        {
+            if (!UserSecretRules.TryNormalizeAllowedHosts(body.AllowedHosts, kind, out var normalizedHosts, out var hostsError))
+                return (Refusals.BadRequest(hostsError!), null);
+            allowedHosts = normalizedHosts;
+        }
+
         var value = string.IsNullOrEmpty(body.Value) ? null : body.Value;
-        return (WolverineContinue.NoProblems, new Plan(normalized, kind, desc, username, value));
+        return (WolverineContinue.NoProblems, new Plan(normalized, kind, desc, username, value, allowedHosts));
     }
 
     [WolverinePut("/api/me/secrets/{name}")]
@@ -136,6 +148,8 @@ public static class PutUserSecretEndpoint
                 plan.Description,
                 plan.Username,
                 plan.Value,
+                publicKey: null,
+                plan.AllowedHosts,
                 clock.GetUtcNow(),
                 ct);
             return TypedResults.Ok(UserSecretViewMapper.ToView(saved));

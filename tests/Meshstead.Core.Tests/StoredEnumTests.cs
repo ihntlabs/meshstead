@@ -142,7 +142,21 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.WorkspaceNetworkAllowlist, 7)]
     [InlineData(OrgAuditKind.RecoveryInviteIssued, 8)]
     [InlineData(OrgAuditKind.SkillReviewModelUpdated, 14)]
+    [InlineData(OrgAuditKind.WorkspaceEgressGranted, 18)]
+    [InlineData(OrgAuditKind.WorkspaceEgressGrantRevoked, 19)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Egress.WorkspaceEgressGrantScope.Temporary, 0)]
+    [InlineData(Meshstead.Egress.WorkspaceEgressGrantScope.Workspace, 1)]
+    public void workspace_egress_grant_scope_numbers_never_change(Meshstead.Egress.WorkspaceEgressGrantScope value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Egress.EgressApprovalStatus.Pending, 0)]
+    [InlineData(Meshstead.Egress.EgressApprovalStatus.ApprovedOnce, 1)]
+    [InlineData(Meshstead.Egress.EgressApprovalStatus.ApprovedWorkspace, 2)]
+    [InlineData(Meshstead.Egress.EgressApprovalStatus.Denied, 3)]
+    public void egress_approval_status_numbers_never_change(Meshstead.Egress.EgressApprovalStatus value, int stored) => ((int)value).ShouldBe(stored);
 
     [Fact]
     public void org_audit_kind_5_and_6_are_never_reused()

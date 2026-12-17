@@ -24,6 +24,7 @@ import AdminConfigRequestCard from './AdminConfigRequestCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import BackgroundProcessPill from './BackgroundProcessPill.vue'
 import Composer from './Composer.vue'
+import EgressApprovalCard from './EgressApprovalCard.vue'
 import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
@@ -711,6 +712,14 @@ watch(
                 :error="chat.mailCalConfigError(row.item.mailCalConfigRequest.id)"
                 @submit="onMailCalConfigSubmit(row.item.mailCalConfigRequest.id, $event)"
                 @cancel="chat.cancelMailCalConfigRequest(row.item.mailCalConfigRequest.id)"
+              />
+              <EgressApprovalCard
+                v-else-if="row.item.kind === 'egressApproval'"
+                :request="row.item.egressApproval"
+                :agent-name="chat.agentName(row.item.egressApproval.agent)"
+                :busy="chat.isEgressApprovalPending(row.item.egressApproval.id)"
+                :error="chat.egressApprovalError(row.item.egressApproval.id)"
+                @decide="chat.decideEgressApproval(row.item.egressApproval.id, $event)"
               />
               <McpElicitationCard
                 v-else-if="row.item.kind === 'mcpElicitation'"

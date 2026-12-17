@@ -24,6 +24,7 @@ const untouched: Network = { on: true, since: null, byName: null }
 async function mountPage(view: View) {
   const stub = stubApi({
     'GET /api/admin/sandbox': { status: 200, body: { network: untouched, ...view } },
+    'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },

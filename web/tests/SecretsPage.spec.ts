@@ -179,4 +179,42 @@ describe('SecretsPage', () => {
     expect(wrapper.get('[data-secret-row="HOMELAB_SSH"]').text()).toContain('HOMELAB_SSH_FILE')
     expect(wrapper.find('[data-secret-copy-public-key="HOMELAB_SSH"]').exists()).toBe(true)
   })
+
+  it('pins_token_secret_to_allowed_hosts_and_displays_host_bound_badge', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const savedSecret = {
+      name: 'STRIPE_KEY',
+      kind: 'token' as const,
+      description: 'Stripe billing',
+      username: null,
+      envVars: ['STRIPE_KEY'],
+      updatedAt: '2026-12-17T12:00:00Z',
+      allowedHosts: ['api.stripe.com'],
+    }
+    const listRoute: Route = { status: 200, body: { keyConfigured: true, secrets: [] } }
+    const { wrapper, fetchMock } = await mountSecrets(listRoute.body as SecretsListView, {
+      'GET /api/me/secrets': listRoute,
+      'PUT /api/me/secrets/STRIPE_KEY': { status: 200, body: savedSecret },
+    })
+    listRoute.body = { keyConfigured: true, secrets: [savedSecret] }
+
+    await wrapper.get('[data-secret-name]').setValue('stripe_key')
+    await wrapper.get('[data-secret-value]').setValue('sk_live_999')
+    await wrapper.get('[data-secret-description]').setValue('Stripe billing')
+    await wrapper.get('[data-secret-allowed-hosts]').setValue('api.stripe.com')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/secrets/STRIPE_KEY'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'token',
+      description: 'Stripe billing',
+      username: null,
+      value: 'sk_live_999',
+      allowedHosts: ['api.stripe.com'],
+    })
+    expect(wrapper.get('[data-secret-host-bound="STRIPE_KEY"]').text()).toContain('Host-bound')
+    expect(wrapper.get('[data-secret-row-hosts="STRIPE_KEY"]').text()).toContain('api.stripe.com')
+  })
 })

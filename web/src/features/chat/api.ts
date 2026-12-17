@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -226,6 +226,14 @@ export const listMcpElicitations = (threadId: string) =>
   api<McpElicitation[]>(`/api/threads/${encodeURIComponent(threadId)}/mcp-elicitations`)
 export const respondMcpElicitation = (id: string, body: McpElicitationRespondPayload) =>
   api<McpElicitation>(`/api/mcp-elicitations/${encodeURIComponent(id)}/respond`, { method: 'POST', body })
+
+export const listEgressApprovals = (threadId: string) =>
+  api<EgressApprovalRequest[]>(`/api/threads/${encodeURIComponent(threadId)}/egress-approvals`)
+export const decideEgressApproval = (id: string, decision: EgressApprovalDecision) =>
+  api<EgressApprovalRequest>(`/api/egress-approvals/${encodeURIComponent(id)}/decide`, {
+    method: 'POST',
+    body: { decision },
+  })
 
 export const editMessage = (threadId: string, messageId: string, text: string) =>
   api<{ messageId: string; text: string; editedAt: string | null }>(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}`, {

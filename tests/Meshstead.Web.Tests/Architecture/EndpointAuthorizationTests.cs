@@ -149,6 +149,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/admin/voice/test"] = Audience.AdminPolicy,
         ["PUT /api/admin/jobs-paused"] = Audience.AdminPolicy,
         ["PUT /api/admin/workspace-network"] = Audience.AdminPolicy,
+        ["GET /api/admin/workspace-network/grants"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/workspace-network/grants/{grantId}"] = Audience.AdminPolicy,
         ["POST /api/admin/jobs/{jobId}/pause"] = Audience.AdminPolicy,
         ["GET /api/agents/{id}/platform-prompt"] = Audience.AdminPolicy,
         ["POST /api/agents"] = Audience.AdminPolicy,
@@ -190,6 +192,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.InlineGate,
+        // Inline egress approval requests: any room member can read for their thread; only org admins in the room can decide.
+        ["GET /api/threads/{threadId}/egress-approvals"] = Audience.Member,
+        ["POST /api/egress-approvals/{id}/decide"] = Audience.InlineGate,
         // Inline vault requests: ApprovalAuthority.ForVaultRequest (Meshstead.Core) allows only the target person to submit, and the target person or an admin in the room to cancel.
         ["POST /api/vault-requests/{id}/submit"] = Audience.InlineGate,
         ["POST /api/vault-requests/{id}/cancel"] = Audience.InlineGate,

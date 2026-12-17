@@ -14,53 +14,120 @@ public sealed class ServiceProcessTests
 {
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task a_failed_start_ends_with_a_code_and_the_service_is_not_dumpable()
+    public async Task a_failed_start_ends_with_a_code()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "The service runs on Linux.");
+        var egress = SandboxEgressArgs.NewFolder();
+        try
+        {
+            using var service = StartService("microvm", egress, ["--Sandbox:KvmGid=0"]);
+            var stdout = service.StandardOutput.ReadToEndAsync(Ct);
+            var stderr = service.StandardError.ReadToEndAsync(Ct);
+            await service.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+            service.ExitCode.ShouldBe(1, $"a failed start did not end with its code:\n{await stdout}\n{await stderr}");
+            var said = await stderr;
+            said.ShouldContain("The sandbox did not start: ", Case.Sensitive, "the failed start did not say why");
+            said.ShouldContain("/dev/kvm", Case.Sensitive, "the failed start did not give the KVM check's sentence");
+        }
+        finally
+        {
+            TryDeleteFolder(egress);
+        }
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task a_running_service_is_not_dumpable()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The service runs on Linux.");
+        var selfOwner = Owner($"/proc/{Environment.ProcessId}/environ");
+        Assert.SkipWhen(selfOwner == 0, "Running as root; non-dumpable /proc ownership requires a non-root user.");
+        (selfOwner > 0).ShouldBeTrue("control: statx reads non-root /proc uid > 0 on this kernel");
+
+        var egress = SandboxEgressArgs.NewFolder();
+        try
+        {
+            using var service = StartService("none", egress);
+            try
+            {
+                var stderrTask = service.StandardError.ReadToEndAsync(Ct);
+                var listening = false;
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+                waitCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+                while (!waitCts.IsCancellationRequested)
+                {
+                    var line = await service.StandardOutput.ReadLineAsync(waitCts.Token);
+                    if (line is null) break;
+                    if (line.Contains("Now listening on:", StringComparison.Ordinal))
+                    {
+                        listening = true;
+                        break;
+                    }
+                }
+
+                if (!listening)
+                {
+                    var err = await stderrTask.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+                    Assert.Fail($"Sandbox service did not start listening (exited={service.HasExited}, exitCode={(service.HasExited ? service.ExitCode.ToString() : "n/a")}): {err}");
+                }
+
+                var before = HasMemory(service.Id);
+                var owner = Owner($"/proc/{service.Id}/environ");
+                var after = HasMemory(service.Id);
+
+                before.ShouldBeTrue("the running service had resident memory before reading /proc");
+                after.ShouldBeTrue("the running service still had resident memory after reading /proc");
+                owner.ShouldBe(0, "the service's /proc files stayed its user's: it did not make itself non-dumpable");
+            }
+            finally
+            {
+                if (!service.HasExited)
+                {
+                    service.Kill(entireProcessTree: true);
+                    await service.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
+        }
+        finally
+        {
+            TryDeleteFolder(egress);
+        }
+    }
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static Process StartService(string backend, string egress, string[]? extraArgs = null)
+    {
         var dotnet = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet"));
         File.Exists(dotnet).ShouldBeTrue($"control: the runtime's dotnet is at {dotnet}");
         var start = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        // The doctor's first check is the VM folder (the account's own, 0700); this computer's /dev/kvm is what has to fail the start.
-        var egress = SandboxEgressArgs.NewFolder();
         Directory.CreateDirectory(Path.Combine(egress, "vm"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string[] args =
         [
             Path.Combine(AppContext.BaseDirectory, "Meshstead.Sandbox.dll"),
-            $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", "--Sandbox:Backend=microvm", "--Sandbox:KvmGid=0",
-            .. SandboxEgressArgs.For(folder: egress), "--urls=http://127.0.0.1:0",
+            $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}",
+            $"--Sandbox:Backend={backend}",
+            .. extraArgs ?? [],
+            .. SandboxEgressArgs.For(folder: egress),
+            "--urls=http://127.0.0.1:0",
         ];
         foreach (var arg in args) start.ArgumentList.Add(arg);
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("Sandbox__", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ASPNETCORE_", StringComparison.Ordinal)).ToList())
             start.Environment.Remove(name);
 
-        using var service = Process.Start(start)!;
-        var stdout = service.StandardOutput.ReadToEndAsync(Ct);
-        var stderr = service.StandardError.ReadToEndAsync(Ct);
-        // While a process is not dumpable the kernel shows its /proc files as root's. Once its memory is gone (it is exiting, or a zombie)
-        // it shows them as root's and refuses reads whatever it was, so neither a refused read nor a root owner is evidence on its own: a
-        // sample counts only when the process still had its memory before and after its owner was read. Watched until the process ends.
-        var rootOwned = false;
-        var userOwned = false;
-        var clock = Stopwatch.StartNew();
-        while (!service.HasExited && clock.Elapsed < TimeSpan.FromSeconds(60))
-        {
-            var before = HasMemory(service.Id);
-            var owner = Owner($"/proc/{service.Id}/environ");
-            if (before && HasMemory(service.Id))
-            {
-                if (owner == 0) rootOwned = true;
-                else if (owner > 0) userOwned = true;
-            }
-            await Task.Delay(1, Ct);
-        }
-        await service.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        return Process.Start(start)!;
+    }
 
-        service.ExitCode.ShouldBe(1, $"a failed start did not end with its code:\n{await stdout}\n{await stderr}");
-        var said = await stderr;
-        said.ShouldContain("The sandbox did not start: ", Case.Sensitive, "the failed start did not say why");
-        said.ShouldContain("/dev/kvm", Case.Sensitive, "the failed start did not give the KVM check's sentence");
-        userOwned.ShouldBeTrue("control: the process was watched while the runtime loaded");
-        rootOwned.ShouldBeTrue("the service's /proc files stayed its user's: it did not make itself non-dumpable");
+    private static void TryDeleteFolder(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     /// <summary>Whether the process still has its memory (its status names its resident set): not exiting, not a zombie.</summary>

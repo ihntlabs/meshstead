@@ -8,6 +8,7 @@ import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Textarea } from '@/shared/ui/textarea'
+import WorkspaceEgressGrantsSection from './WorkspaceEgressGrantsSection.vue'
 import {
   setWorkspaceNetwork,
   setWorkspaceNetworkPolicy,
@@ -224,6 +225,7 @@ const saveAllowlist = () => {
           <Button v-if="mode === 'full'" type="button" variant="ghost" :disabled="pending" @click="editorOpen = false">Cancel</Button>
         </div>
       </div>
+      <WorkspaceEgressGrantsSection v-if="mode === 'allowlist'" show-when-empty />
     </div>
   </section>
 </template>

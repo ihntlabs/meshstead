@@ -25,6 +25,8 @@ public enum OrgAuditKind
     LanBridgesToggled = 15,
     ExtensionPackInstalled = 16,
     ExtensionPackRemoved = 17,
+    WorkspaceEgressGranted = 18,
+    WorkspaceEgressGrantRevoked = 19,
 }
 
 /// <summary>

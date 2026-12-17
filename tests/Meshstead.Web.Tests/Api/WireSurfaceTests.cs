@@ -56,7 +56,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PutAllowMemberYolo, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
-        GetMailCalConfigRequests, PostMailCalConfigRequestCancel,
+        GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
@@ -86,6 +86,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.GetThreadActivity, Caller.Outsider, 404);
         rows.Add(Route.GetMailCalConfigRequests, Caller.Outsider, 404);
         rows.Add(Route.PostMailCalConfigRequestCancel, Caller.Outsider, 404);
+        rows.Add(Route.GetEgressApprovals, Caller.Outsider, 404);
+        rows.Add(Route.PostEgressApprovalDecide, Caller.Outsider, 404);
         return rows;
     }
 
@@ -125,6 +127,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.GetThreadActivity: s.Get.Url($"/api/threads/{thread}/activity"); break;
             case Route.GetMailCalConfigRequests: s.Get.Url($"/api/threads/{thread}/mail-cal-config-requests"); break;
             case Route.PostMailCalConfigRequestCancel: s.Post.Url($"/api/threads/{thread}/mail-cal-config-requests/{Guid.NewGuid()}/cancel"); break;
+            case Route.GetEgressApprovals: s.Get.Url($"/api/threads/{thread}/egress-approvals"); break;
+            case Route.PostEgressApprovalDecide: s.Post.Json(new { decision = "once" }).ToUrl($"/api/egress-approvals/{Guid.NewGuid()}/decide"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;

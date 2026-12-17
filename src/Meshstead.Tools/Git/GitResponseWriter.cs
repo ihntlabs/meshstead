@@ -35,14 +35,16 @@ public sealed class GitResponseWriter
     private readonly string _gitHost;
     private readonly TimeProvider _time;
     private readonly TimeSpan _idle;
+    private readonly string _upstreamFailed;
 
-    public GitResponseWriter(string gitHost, TimeProvider time, TimeSpan idle)
+    public GitResponseWriter(string gitHost, TimeProvider time, TimeSpan idle, string? upstreamFailed = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(gitHost);
         ArgumentNullException.ThrowIfNull(time);
         _gitHost = gitHost;
         _time = time;
         _idle = idle;
+        _upstreamFailed = upstreamFailed ?? UpstreamFailed;
     }
 
     /// <summary>The one local interim: exactly this line, with no <c>Connection</c> header, sent only after validation and signing.</summary>
@@ -85,7 +87,7 @@ public sealed class GitResponseWriter
         if (!bodyless && declared is null && !chunked)
         {
             // Neither a length nor chunked framing: relaying to the close would look complete at the workspace.
-            await RefuseAsync(workspace, "502 Bad Gateway", UpstreamFailed, ct);
+            await RefuseAsync(workspace, "502 Bad Gateway", _upstreamFailed, ct);
             return EgressEnd.Closed;
         }
 

@@ -152,6 +152,7 @@ public class EgressWireTests
             (EgressAnswer.No(EgressRefusal.ApiRefused), "NO ApiRefused\n", "the request is not one the signed route takes"),
             (EgressAnswer.No(EgressRefusal.NotAllowed), "NO NotAllowed\n", "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox"),
             (EgressAnswer.No(EgressRefusal.UnattendedGuard), "NO UnattendedGuard\n", "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)"),
+            (EgressAnswer.No(EgressRefusal.SecretHostMismatch), "NO SecretHostMismatch\n", "a host-bound secret cannot be sent to this host"),
         ];
 
         // One row for OK and one for every code.

@@ -204,6 +204,8 @@ public static class ToolsServices
         services.AddSingleton<IValidateOptions<EgressOptions>, EgressOptionsCheck>();
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();
+        services.AddScoped<Meshstead.Egress.WorkspaceEgressGrantStore>();
+        services.AddScoped<Meshstead.Egress.EgressApprovalRequestStore>();
         // What each command that connected did, kept 30 days under its result's label; the only reader and writer of NetworkUse.
         services.AddSingleton<NetworkUseStore>();
         services.AddSingleton(sp => new BackgroundProcessEgressTracker(
@@ -230,6 +232,7 @@ public static class ToolsServices
             services.AddSingleton<EgressDialer>();
             services.TryAddSingleton<Meshstead.Tools.Git.IApiHopTransport, Meshstead.Tools.Git.EgressHopTransport>();
             services.AddSingleton<Meshstead.Tools.Git.GitHttpBroker>();
+            services.AddSingleton<Meshstead.Secrets.SecretHttpBroker>();
             services.AddSingleton<SshAgentBroker>();
             services.AddSingleton<EgressListener>();
             services.AddHostedService(sp => sp.GetRequiredService<EgressListener>());

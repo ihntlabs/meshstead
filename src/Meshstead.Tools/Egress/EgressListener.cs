@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Meshstead.Tools.Git;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -49,6 +50,7 @@ public sealed class EgressListener : BackgroundService
     private readonly EgressDialer _dialer;
     private readonly GitHttpBroker _git;
     private readonly SshAgentBroker _sshAgent;
+    private readonly SecretHttpBroker? _secretHttp;
     private readonly EgressOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<EgressListener> _log;
@@ -63,7 +65,7 @@ public sealed class EgressListener : BackgroundService
     private DateTimeOffset? _unreadableLoggedAt;
 
     public EgressListener(EgressWindows windows, EgressPeers peers, EgressDialer dialer, IOptions<EgressOptions> options, TimeProvider time,
-        ILogger<EgressListener> logger, GitHttpBroker git, SshAgentBroker? sshAgent = null)
+        ILogger<EgressListener> logger, GitHttpBroker git, SshAgentBroker? sshAgent = null, SecretHttpBroker? secretHttp = null)
     {
         _windows = windows;
         _peers = peers;
@@ -72,6 +74,7 @@ public sealed class EgressListener : BackgroundService
         _log = logger;
         _git = git;
         _sshAgent = sshAgent ?? new SshAgentBroker(time);
+        _secretHttp = secretHttp;
         _dialer = dialer;
     }
 
@@ -168,6 +171,18 @@ public sealed class EgressListener : BackgroundService
             {
                 await AnswerAsync(client, EgressAnswer.Ok, stopping);
                 await _git.ServeAsync(client, connection, TimeSpan.FromSeconds(_options.IdleSeconds), stopping);
+                return;
+            }
+
+            if (connection.SecretInjectionAdmitted)
+            {
+                if (_secretHttp is null)
+                {
+                    await AnswerAsync(client, connection.Refuse(EgressAnswer.No(EgressRefusal.HttpNotOpen)), stopping);
+                    return;
+                }
+                await AnswerAsync(client, EgressAnswer.Ok, stopping);
+                await _secretHttp.ServeAsync(client, connection, TimeSpan.FromSeconds(_options.IdleSeconds), stopping);
                 return;
             }
 

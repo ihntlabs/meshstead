@@ -136,6 +136,8 @@ public class AdminAnswerTests
             "The one sentence the sandbox gives for what its machines are (the doctor's fixed sentence, such as \"microVMs are not set up on this computer\", or that every check passed): an operating fact about the sandbox, which carries nothing of a chat or a job."),
         new("WorkspaceNetworkView", "ByName", ["GET /api/admin/sandbox"],
             "The display name of the admin who last turned the org's workspace network on or off (\"Someone\" when they are gone): decision 5 lets an admin see whose a thing is, as OwnerName does."),
+        new("WorkspaceEgressGrantView", "GrantedByName", ["GET /api/admin/workspace-network/grants"],
+            "The display name of the admin who granted temporary or workspace outbound host access (\"Someone\" when they are gone): decision 5 lets an admin see whose a grant is, as OwnerName does."),
         new("NetworkPresetView", "Name", ["GET /api/admin/sandbox"],
             "The display label of a built-in workspace egress preset: a constant of the build."),
         new("NetworkPresetView", "Description", ["GET /api/admin/sandbox"],

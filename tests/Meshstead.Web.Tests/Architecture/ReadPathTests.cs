@@ -94,6 +94,10 @@ public class ReadPathTests
             "Device pairing codes are read only through UserDeviceStore, which enforces hash lookup and one-time consumption."),
         new(typeof(Meshstead.Extensions.ExtensionPack), typeof(Meshstead.Tools.Extensions.ExtensionPackStore), StoreReads.AnyRead,
             "Extension packs are read only through ExtensionPackStore, which enforces org scoping."),
+        new(typeof(Meshstead.Egress.WorkspaceEgressGrant), typeof(Meshstead.Egress.WorkspaceEgressGrantStore), StoreReads.AnyRead,
+            "Workspace egress grants are read only through WorkspaceEgressGrantStore, which enforces org, workspace, and expiry filtering."),
+        new(typeof(Meshstead.Egress.EgressApprovalRequest), typeof(Meshstead.Egress.EgressApprovalRequestStore), StoreReads.AnyRead,
+            "Egress approval requests are read only through EgressApprovalRequestStore, which enforces org and thread scoping."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -113,7 +117,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name, typeof(Meshstead.Egress.WorkspaceEgressGrant).Name, typeof(Meshstead.Egress.EgressApprovalRequest).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

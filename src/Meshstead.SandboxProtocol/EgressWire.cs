@@ -89,6 +89,11 @@ public enum EgressRefusal
     /// Refused by the unattended code-ship guardrail (protected/default branch push, PR merge, release, or repo-write API call).
     /// </summary>
     UnattendedGuard,
+
+    /// <summary>
+    /// A request carried a host-bound secret placeholder to a host outside the secret's allowed hosts.
+    /// </summary>
+    SecretHostMismatch,
 }
 
 /// <summary>
@@ -243,6 +248,7 @@ public static class EgressWire
             EgressRefusal.ApiRefused => "the request is not one the signed route takes",
             EgressRefusal.NotAllowed => "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox",
             EgressRefusal.UnattendedGuard => "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)",
+            EgressRefusal.SecretHostMismatch => "a host-bound secret cannot be sent to this host",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

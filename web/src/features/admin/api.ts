@@ -134,6 +134,19 @@ export type WorkspaceNetworkPolicyUpdate = { mode: WorkspaceNetworkMode; presets
 export const setWorkspaceNetworkPolicy = (policy: WorkspaceNetworkPolicyUpdate) =>
   api('/api/admin/workspace-network', { method: 'PUT', body: policy })
 
+export type WorkspaceEgressGrant = {
+  id: string
+  workspaceKey: string
+  hostPattern: string
+  scope: 'temporary' | 'workspace'
+  grantedByName: string
+  grantedAt: string
+  expiresAt: string | null
+}
+export const listWorkspaceEgressGrants = () => api<WorkspaceEgressGrant[]>('/api/admin/workspace-network/grants')
+export const revokeWorkspaceEgressGrant = (grantId: string) =>
+  api(`/api/admin/workspace-network/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' })
+
 /** `label` is null for a rule on something the admin can't see; `where` then says so in words. */
 export type AdminStandingApproval = { id: string; ownerName: string; tool: string; label: string | null; where: string; createdAt: string }
 export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api/admin/standing-approvals')

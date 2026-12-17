@@ -51,10 +51,18 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room, CancellationToken ct) =>
         OpenAsync(key, org, room, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, ct);
 
+    public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct,
+        bool unattendedGuarded = false, SecretInjectionLease? secretInjection = null)
+    {
+        ArgumentNullException.ThrowIfNull(resolveGit);
+        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, key, ct), resolveGit, sshAgent, secretInjection, unattendedGuarded, ct);
+    }
+
     /// <summary>Opens a workspace egress window governed by org-wide network settings (used by org-level sandboxed MCP runners).</summary>
     public Task<EgressWindow> OpenForOrgAsync(string key, OrgId org, CancellationToken ct) =>
         OpenCoreAsync(key, org, () => policies.ReadForOrgAsync(org, ct),
-            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, unattendedGuarded: false, ct);
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, secretInjection: null, unattendedGuarded: false, ct);
 
     /// <summary>
     /// A window for a command that resolves its Git transports: registered <em>pending</em> before the first await, so a connection
@@ -68,22 +76,16 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
 
     /// <summary>
     /// Opens a window with both resolved Git transports and an optional in-memory <see cref="SshAgentLease"/> for out-of-VM SSH signing.
-    /// The window takes ownership of <paramref name="sshAgent"/> and disposes it when closed, turned off, or on open failure.
+    /// The window takes ownership of <paramref name="sshAgent"/> and <paramref name="secretInjection"/> and disposes them when closed, turned off, or on open failure.
     /// </summary>
-    public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct,
-        bool unattendedGuarded = false)
-    {
-        ArgumentNullException.ThrowIfNull(resolveGit);
-        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, sshAgent, unattendedGuarded, ct);
-    }
-
     private async Task<EgressWindow> OpenCoreAsync(string key, OrgId org, Func<Task<EgressPolicy>> readPolicy,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, bool unattendedGuarded, CancellationToken ct)
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, SecretInjectionLease? secretInjection,
+        bool unattendedGuarded, CancellationToken ct)
     {
         if (!WorkspaceKey.IsValid(key))
         {
             sshAgent?.Dispose();
+            secretInjection?.Dispose();
             throw new ArgumentException("Not a workspace key.", nameof(key));
         }
         var window = new EgressWindow(this, key, org, unattendedGuarded);
@@ -91,6 +93,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             StateOf(key).Windows.Add(window);
             window.ArriveSshAgentLocked(sshAgent);
+            window.ArriveSecretInjectionLocked(secretInjection);
         }
         try
         {
@@ -444,6 +447,11 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
                 // answer before this, unchanged.
                 if (verdict is null && c.Ask!.OpenNow >= maxOpen) verdict = EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
             }
+            if (verdict?.Refused == EgressRefusal.HttpNotOpen && port == EgressDecision.HttpsPort)
+            {
+                verdict = SecretInjectionAdmitLocked(c, host);
+                if (verdict is null && c.Ask!.OpenNow >= maxOpen) verdict = EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
+            }
             if (verdict is null)
             {
                 ApprovedDestination? pinned = null;
@@ -482,6 +490,8 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             // The lease intersection too: a lease revoked or a window changed while the connection dialled is refused here.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(c.Ask!.Host, c.Ask.Port) is { } provider)
                 verdict = GitAdmitLocked(c, provider, c.Ask.Host);
+            if (verdict?.Refused == EgressRefusal.HttpNotOpen && c.Ask!.Port == EgressDecision.HttpsPort)
+                verdict = SecretInjectionAdmitLocked(c, c.Ask.Host);
             if (verdict is not null)
             {
                 RefuseLocked(c, verdict);
@@ -539,6 +549,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (c.Stage is not (Stage.Refused or Stage.Ended)) c.Stage = Stage.Ended;
             c.ClearGitLocked();
             c.ClearSshAgentLocked();
+            c.ClearSecretInjectionLocked();
             if (_keys.TryGetValue(c.Key, out var state)) state.Live.Remove(c);
             PruneLocked(c.Key);
         }
@@ -554,14 +565,20 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (_keys.TryGetValue(window.Key, out var state))
             {
                 state.Windows.Remove(window);
-                // A connection whose windows are now all closed (or whose bound SSH agent window closed) is cut.
+                // A connection whose windows are now all closed (or whose bound SSH agent / secret injection lease window closed) is cut.
                 foreach (var connection in state.Live)
-                    if (connection.SshAgentWindow == window || connection.Windows.All(w => w == window || w.ClosedLocked))
+                {
+                    var secretLeaseLost = connection.SecretInjectionAdmitted
+                        && connection.SecretInjectionHost is { } secretHost
+                        && !connection.Windows.Any(w => w != window && !w.ClosedLocked && w.SecretInjectionLocked is { Live: true } lease && lease.AllowsAnyHost(secretHost));
+                    if (connection.SshAgentWindow == window || secretLeaseLost || connection.Windows.All(w => w == window || w.ClosedLocked))
                         CutLocked(connection, EgressEnd.CommandEnded, cancel);
+                }
             }
             record = window.CloseLocked();
             window.DropGitLocked();
             window.DropSshAgentLocked();
+            window.DropSecretInjectionLocked();
             PruneLocked(window.Key);
         }
         CancelAll(cancel);
@@ -623,6 +640,73 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             }
             return lease.Sign(keyBlob, data, flags);
         }
+    }
+
+    private static EgressAnswer? SecretInjectionAdmitLocked(EgressConnection c, string host)
+    {
+        var normal = GuardedConnector.NormaliseHost(host) ?? host.ToLowerInvariant();
+        foreach (var w in OpenWindowsOf(c))
+        {
+            if (w.SecretInjectionLocked is { Live: true } lease && lease.AllowsAnyHost(normal))
+            {
+                c.SecretInjectionAdmitted = true;
+                c.SecretInjectionHost = normal;
+                return null;
+            }
+        }
+        return EgressAnswer.No(EgressRefusal.HttpNotOpen);
+    }
+
+    internal SecretPlaceholderCheckResult ValidateSecretPlaceholders(
+        EgressConnection c,
+        string admittedHost,
+        string pathAndQuery,
+        IReadOnlyList<KeyValuePair<string, string>> headers,
+        string? bodyText)
+    {
+        lock (_gate)
+        {
+            if (IsCut(c)) return SecretPlaceholderCheckResult.NoLease;
+            var entries = CollectSecretEntriesLocked(c);
+            return SecretPlaceholderSubstitution.ValidateAll(admittedHost, pathAndQuery, headers, bodyText, entries);
+        }
+    }
+
+    internal bool TryBuildSubstitutedSecretRequest(
+        EgressConnection c,
+        string admittedHost,
+        ParsedSecretRequestHead parsed,
+        byte[]? bufferedBodyBytes,
+        string? bufferedBodyText,
+        Stream bodyStream,
+        ReadOnlyMemory<byte> trailingBytes,
+        out HttpRequestMessage? request,
+        out Uri? upstreamUri,
+        out bool hostMismatch)
+    {
+        lock (_gate)
+        {
+            request = null;
+            upstreamUri = null;
+            hostMismatch = false;
+            if (c.Stage != Stage.Open || IsCut(c)) return false;
+            var entries = CollectSecretEntriesLocked(c);
+            if (entries.Count == 0) return false;
+            return SecretPlaceholderSubstitution.TryBuildUpstreamRequest(
+                admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
+                entries, out request, out upstreamUri, out hostMismatch);
+        }
+    }
+
+    private static List<SecretInjectionEntry> CollectSecretEntriesLocked(EgressConnection c)
+    {
+        var entries = new List<SecretInjectionEntry>();
+        foreach (var w in OpenWindowsOf(c))
+        {
+            if (w.SecretInjectionLocked is { Live: true } lease)
+                entries.AddRange(lease.EntriesSnapshot());
+        }
+        return entries;
     }
 
     internal EgressPolicy PolicyOf(EgressWindow window) { lock (_gate) return window.PolicyLocked; }
@@ -751,6 +835,7 @@ public sealed class EgressWindow : IDisposable
     private readonly HashSet<(string Kind, Guid ConnectionId, string Repository, GitOperation Operation)> _gitLeftOut = [];
     private List<GitTransportOption>? _git; // null while the command's Git transports resolve
     private SshAgentLease? _sshAgent;
+    private SecretInjectionLease? _secretInjection;
     private EgressPolicy? _read;
     private bool _off;
     private int _allowed, _refused;
@@ -799,6 +884,7 @@ public sealed class EgressWindow : IDisposable
         // Off refuses before the Git rule is reached, so the leases can hold nothing now; they go with the cut.
         DropGitLocked();
         DropSshAgentLocked();
+        DropSecretInjectionLocked();
     }
 
     internal void RemoveDestinationLocked(string host, int port)
@@ -850,6 +936,25 @@ public sealed class EgressWindow : IDisposable
     {
         _sshAgent?.Dispose();
         _sshAgent = null;
+    }
+
+    internal SecretInjectionLease? SecretInjectionLocked => _secretInjection;
+
+    internal void ArriveSecretInjectionLocked(SecretInjectionLease? lease)
+    {
+        if (lease is null) return;
+        if (_off || _final is not null)
+        {
+            lease.Dispose();
+            return;
+        }
+        _secretInjection = lease;
+    }
+
+    internal void DropSecretInjectionLocked()
+    {
+        _secretInjection?.Dispose();
+        _secretInjection = null;
     }
 
     /// <summary>A revocation: the window's option for <paramref name="id"/> loses its lease and fails closed, under the gate.</summary>
@@ -1006,6 +1111,8 @@ public sealed class EgressConnection : IDisposable
     internal Guid? SshAgentLeaseId { get; set; }
     internal EgressWindow? SshAgentWindow { get; set; }
     internal bool SshAgentAdmitted => SshAgentLeaseId.HasValue;
+    internal bool SecretInjectionAdmitted { get; set; }
+    internal string? SecretInjectionHost { get; set; }
 
     internal void ClearGitLocked() => Git = null;
 
@@ -1014,6 +1121,33 @@ public sealed class EgressConnection : IDisposable
         SshAgentLeaseId = null;
         SshAgentWindow = null;
     }
+
+    internal void ClearSecretInjectionLocked()
+    {
+        SecretInjectionAdmitted = false;
+        SecretInjectionHost = null;
+    }
+
+    internal SecretPlaceholderCheckResult ValidateSecretPlaceholders(
+        string admittedHost,
+        string pathAndQuery,
+        IReadOnlyList<KeyValuePair<string, string>> headers,
+        string? bodyText) =>
+        _owner.ValidateSecretPlaceholders(this, admittedHost, pathAndQuery, headers, bodyText);
+
+    internal bool TryBuildSubstitutedSecretRequest(
+        string admittedHost,
+        ParsedSecretRequestHead parsed,
+        byte[]? bufferedBodyBytes,
+        string? bufferedBodyText,
+        Stream bodyStream,
+        ReadOnlyMemory<byte> trailingBytes,
+        out HttpRequestMessage? request,
+        out Uri? upstreamUri,
+        out bool hostMismatch) =>
+        _owner.TryBuildSubstitutedSecretRequest(
+            this, admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
+            out request, out upstreamUri, out hostMismatch);
 
     internal bool IsUnattendedGuarded() => _owner.IsUnattendedGuarded(this);
 
