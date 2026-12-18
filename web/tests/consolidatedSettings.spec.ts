@@ -192,6 +192,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/gif': { status: 200, body: { kind: 'off', keySet: false, keyLast4: null } },
       'GET /api/admin/voice': { status: 200, body: {} },
       'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
+      'GET /api/admin/decision-classifier': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, timeoutMs: 1500, confidenceThreshold: 0.75, triageOptionalTurns: true, routeModelComplexity: true, gateBackgroundLearners: true, keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
       'GET /api/admin/external-memory': { status: 200, body: { orgId: 'o1', providerKind: 'None', baseUrl: '', bankPrefix: '', apiKeySet: false, mode: 'Augment', timeoutSeconds: 3, isolatePrivateByAgent: false, bankMappings: [] } },
       'GET /api/admin/memory/reconciliation': { status: 200, body: { cron: '15 3 * * *', lastRun: null } },

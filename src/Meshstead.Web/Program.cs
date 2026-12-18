@@ -202,6 +202,12 @@ builder.Services.AddMeshsteadTools(builder.Configuration);
 builder.Services.AddSingleton<Meshstead.Tools.Mcp.IMcpElicitationNotifier, Meshstead.Web.Mcp.HubMcpElicitationNotifier>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.Web.ImageGen.ChatGptAccountImageGenAccess>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Decisions.DecisionTransport>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.GeminiDecisionProvider>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.JevDecisionProvider>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProviderResolver, Meshstead.Web.Decisions.ProviderDirectoryDecisionResolver>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionClassifier, Meshstead.Decisions.DecisionClassifierService>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Decisions.DecisionClassifierKeySecret>();
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());
@@ -590,6 +596,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<SearchSetting>();
         // The org's image generation setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
+        // The org's opt-in System-One decision classifier setting: one per org, loaded by the org's id.
+        opts.Schema.For<Meshstead.Decisions.DecisionClassifierSetting>().UseOptimisticConcurrency(true);
         // The org's KLIPY GIF setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.Gifs.GifSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.

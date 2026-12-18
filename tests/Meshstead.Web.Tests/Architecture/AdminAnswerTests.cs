@@ -248,6 +248,8 @@ public class AdminAnswerTests
             "The operational connection or upstream status error returned when an admin tests a voice provider configuration, scrubbed of API keys and never carrying user chat or job content."),
         new("ImageGenTestView", "Error", ["POST /api/admin/image-gen/test"],
             "The operational connection or upstream status error returned when an admin tests an image generation provider configuration, scrubbed of API keys and never carrying user chat or job content."),
+        new("DecisionClassifierTestView", "Error", ["POST /api/admin/decision-classifier/test"],
+            "The operational connection or upstream status error returned when an admin tests a decision classifier configuration, scrubbed of API keys and never carrying user chat or job content."),
         new("EmbeddingsTestView", "Error", ["POST /api/admin/embeddings/test"],
             "The operational connection or upstream status error returned when an admin tests an embeddings provider configuration, scrubbed of API keys and never carrying user chat or job content."),
         new("ExternalMemoryProviderView", "McpRecallQueryArg", ["GET /api/admin/memory-provider"],

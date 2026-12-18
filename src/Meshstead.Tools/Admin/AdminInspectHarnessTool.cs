@@ -4,6 +4,7 @@ using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Channels;
 using Meshstead.Connections;
+using Meshstead.Decisions;
 using Meshstead.ImageGen;
 using Meshstead.Knowledge;
 using Meshstead.Memories;
@@ -71,6 +72,7 @@ public sealed class AdminInspectHarnessTool : ITool
         var searchRead = batch.Load<SearchSetting>(orgId);
         var voiceRead = batch.Load<VoiceSettings>(VoiceSettings.IdFor(orgId));
         var imageGenRead = batch.Load<ImageGenSetting>(orgId);
+        var decisionRead = batch.Load<DecisionClassifierSetting>(orgId);
         var embeddingsRead = batch.Load<EmbeddingConfig>(orgId);
         var externalMemoryRead = batch.Load<ExternalMemoryConfig>(orgId);
         var channelsRead = batch.Query<ChannelConfig>().Where(c => c.OrgId == orgId).ToList();
@@ -164,6 +166,7 @@ public sealed class AdminInspectHarnessTool : ITool
         var search = await searchRead;
         var voice = await voiceRead;
         var imageGen = await imageGenRead;
+        var decisionClassifier = await decisionRead;
         var embeddings = await embeddingsRead;
 
         var capabilities = new
@@ -183,6 +186,17 @@ public sealed class AdminInspectHarnessTool : ITool
                 kind = imageGen.Kind,
                 provider = imageGen.ProviderName,
                 model = imageGen.Model,
+            },
+            decisionClassifier = decisionClassifier is null ? null : new
+            {
+                kind = decisionClassifier.Kind,
+                provider = decisionClassifier.ProviderName,
+                model = decisionClassifier.Model,
+                timeoutMs = decisionClassifier.TimeoutMs,
+                confidenceThreshold = decisionClassifier.ConfidenceThreshold,
+                triageOptionalTurns = decisionClassifier.TriageOptionalTurns,
+                routeModelComplexity = decisionClassifier.RouteModelComplexity,
+                gateBackgroundLearners = decisionClassifier.GateBackgroundLearners,
             },
             embeddings = embeddings is null ? null : new
             {

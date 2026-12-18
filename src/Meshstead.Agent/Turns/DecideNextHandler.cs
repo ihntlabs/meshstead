@@ -5,6 +5,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
+using Meshstead.Decisions;
 using Meshstead.Devices;
 using Meshstead.ImageGen;
 using Meshstead.MailCalendar;
@@ -108,7 +109,8 @@ public static class DecideNextHandler
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
         TurnDrainCoordinator? drain = null,
-        INodeBridge? nodeBridge = null)
+        INodeBridge? nodeBridge = null,
+        IDecisionClassifier? decisionClassifier = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -121,7 +123,8 @@ public static class DecideNextHandler
         {
             await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
                 bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
-                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge);
+                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge,
+                decisionClassifier);
             return [];
         }
     }
@@ -158,7 +161,8 @@ public static class DecideNextHandler
         INetworkDestinationReader? networkDestinationReader = null,
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
-        INodeBridge? nodeBridge = null)
+        INodeBridge? nodeBridge = null,
+        IDecisionClassifier? decisionClassifier = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -380,12 +384,68 @@ public static class DecideNextHandler
             record is { SwitchFromProvider: { } fromProvider, SwitchFromModel: { } fromModel, SwitchReason: { } fromReason }
                 ? (new ProviderChoice(fromProvider, fromModel), fromReason) : null;
         var activeEntry = held;
+        var chatOffRecord = loaded.Thread?.OffRecord == true;
+        Meshstead.Agents.ReasoningEffort? classifierEffort = null;
         var initialSwitch = ModelRoutingEvaluator.EvaluateTurnStart(primary, record, skips);
+        if (decisionClassifier is not null
+            && cmd.Step == 1
+            && cmd.Attempt == 0
+            && !cmd.Compacted
+            && !chatOffRecord
+            && !trigger.OffRecord
+            && !Initiators.ByJob(ctx.InitiatedBy))
+        {
+            var classifierPolicy = await decisionClassifier.GetPolicyAsync(ctx.Org.Value, ct);
+            if (classifierPolicy is not null)
+            {
+                var wantOptionalTriage = optional && !record.NamedPlainly && classifierPolicy.TriageOptionalTurns;
+                var wantComplexity = classifierPolicy.RouteModelComplexity
+                    && held == 0
+                    && initialSwitch is null
+                    && ((primary.EffectiveModelRouting.Allows(FallbackReason.ClassifiedComplex)
+                            && ProviderChain.PickNextAvailable(primary, 0, skips) is not null)
+                        || (record.ReasoningEffort is null && agent.DefaultReasoningEffort is null));
+                if (wantOptionalTriage || wantComplexity)
+                {
+                    var recent = await reader.ReadAsync(ctx.Thread, ctx.Audience, org, last: 6, ct);
+                    var req = DecisionEvaluators.BuildTurnStepRequest(
+                        primary, trigger, recent, names, agentNames, loaded.RoomAgents, loaded.OnTrigger,
+                        wantOptionalTriage, wantComplexity);
+                    var decision = await decisionClassifier.ClassifyAsync(ctx.Org.Value, req, ct);
+                    if (wantOptionalTriage && DecisionEvaluators.ShouldStayQuiet(decision, classifierPolicy.ConfidenceThreshold))
+                    {
+                        await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+                        {
+                            w.Stream.AppendOne(new TurnPassed(cmd.TurnId, DecisionEvaluators.QuietPassReason));
+                            return ValueTask.CompletedTask;
+                        }, ct);
+                        logger.LogInformation("Optional turn {TurnId} for {Agent} passed quietly via decision classifier.", ctx.Turn, ctx.Agent);
+                        return;
+                    }
+                    if (wantComplexity)
+                    {
+                        var complexity = DecisionEvaluators.InterpretComplexity(decision, classifierPolicy.ConfidenceThreshold);
+                        if (complexity.Confident)
+                        {
+                            if (complexity.IsComplex && initialSwitch is null)
+                                initialSwitch = ModelRoutingEvaluator.EvaluateComplexTask(primary, record, skips);
+                            if (record.ReasoningEffort is null && agent.DefaultReasoningEffort is null)
+                                classifierEffort = complexity.RecommendedEffort;
+                        }
+                    }
+                }
+            }
+        }
         if (initialSwitch is not null)
         {
             var nowStart = clock.GetUtcNow();
-            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
-                Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart)), ct);
+            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held, w =>
+            {
+                w.Stream.AppendOne(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart));
+                if (classifierEffort is { } eff && w.Record!.ReasoningEffort is null)
+                    w.Stream.AppendOne(new TurnReasoningEffortResolved(cmd.TurnId, eff, nowStart));
+                return ValueTask.CompletedTask;
+            }, ct);
             if (!recorded)
             {
                 logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could escalate from {Provider} {Model}; ignoring it.",
@@ -399,9 +459,24 @@ public static class DecideNextHandler
             record.ProviderEntry = initialSwitch.TargetEntry;
             record.ProviderSwitchedAtStep = cmd.Step;
             record.LatestSwitchReason = initialSwitch.Reason;
+            if (classifierEffort is { } resolvedEffort && record.ReasoningEffort is null)
+                record.ReasoningEffort = resolvedEffort;
         }
         else
         {
+            if (classifierEffort is { } eff && record.ReasoningEffort is null)
+            {
+                var nowEffort = clock.GetUtcNow();
+                var recordedEffort = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ReasoningEffort is null,
+                    Append(new TurnReasoningEffortResolved(cmd.TurnId, eff, nowEffort)), ct);
+                if (!recordedEffort)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} was closed or resolved before its reasoning effort could be recorded; ignoring it.",
+                        cmd.Step, cmd.TurnId);
+                    return;
+                }
+                record.ReasoningEffort = eff;
+            }
             var pick = ProviderChain.Pick(primary, held, skips);
             activeEntry = pick.Entry;
             if (pick.PassedOver is { } over)
@@ -473,7 +548,6 @@ public static class DecideNextHandler
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var effectiveWindow = CompactionPolicy.EffectiveWindow(window, compaction);
         long? lastInput = loaded.Thread?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
-        var chatOffRecord = loaded.Thread?.OffRecord == true;
         IReadOnlyList<string> declaredVerifyCommands = [];
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

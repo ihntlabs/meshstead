@@ -75,6 +75,9 @@ public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string 
 public sealed record TurnProviderSwitched(Guid TurnId, int Step, int Entry, string FromProvider, string FromModel, FallbackReason Reason,
     DateTimeOffset At) : ITurnEvent;
 
+/// <summary>The turn's effective reasoning effort was resolved at step 1 (e.g. by the System-One classifier) and stays fixed for subsequent steps.</summary>
+public sealed record TurnReasoningEffortResolved(Guid TurnId, Meshstead.Agents.ReasoningEffort Effort, DateTimeOffset At) : ITurnEvent;
+
 /// <summary>A tool call finished, however it ended: its content, and the visibility that content carries.</summary>
 public sealed record ToolCallCompleted(
     Guid TurnId,

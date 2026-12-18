@@ -474,6 +474,7 @@ describe('AgentsPage', () => {
     await wrapper.get('[data-routing-doom-loop]').trigger('click')
     await wrapper.get('[data-routing-verification]').trigger('click')
     await wrapper.get('[data-routing-context-overflow]').trigger('click')
+    await wrapper.get('[data-routing-complex-task]').trigger('click')
 
     expect(wrapper.find('[data-model-routing-error]').exists()).toBe(true)
     expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
@@ -493,6 +494,7 @@ describe('AgentsPage', () => {
       escalateOnDoomLoop: false,
       escalateOnVerificationFailure: true,
       escalateOnContextOverflow: false,
+      escalateOnComplexTask: false,
     })
 
     // Removing the last fallback automatically disables routing cleanly.

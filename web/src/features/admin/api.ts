@@ -254,6 +254,56 @@ export const saveImageGen = (input: PutImageGenInput) => api('/api/admin/image-g
 export const testImageGen = (input: TestImageGenInput) =>
   api<ImageGenTestView>('/api/admin/image-gen/test', { method: 'POST', body: input })
 
+export type DecisionClassifierKind = 'off' | 'gemini-provider' | 'gemini' | 'jev'
+export type DecisionClassifierView = {
+  kind: DecisionClassifierKind
+  provider: string | null
+  url: string | null
+  model: string | null
+  timeoutMs: number
+  confidenceThreshold: number
+  triageOptionalTurns: boolean
+  routeModelComplexity: boolean
+  gateBackgroundLearners: boolean
+  keySet: boolean
+  keyLast4: string | null
+  updatedAt: string | null
+}
+export type PutDecisionClassifierInput = {
+  kind: DecisionClassifierKind
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  timeoutMs: number
+  confidenceThreshold: number
+  triageOptionalTurns: boolean
+  routeModelComplexity: boolean
+  gateBackgroundLearners: boolean
+}
+export type TestDecisionClassifierInput = {
+  kind: Exclude<DecisionClassifierKind, 'off'>
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  timeoutMs: number
+}
+export type DecisionClassifierTestView = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  model: string | null
+  sampleProbability: number | null
+  sampleConfidence: number | null
+  error: string | null
+}
+export const getDecisionClassifier = () => api<DecisionClassifierView>('/api/admin/decision-classifier')
+export const saveDecisionClassifier = (input: PutDecisionClassifierInput) =>
+  api('/api/admin/decision-classifier', { method: 'PUT', body: input })
+export const testDecisionClassifier = (input: TestDecisionClassifierInput) =>
+  api<DecisionClassifierTestView>('/api/admin/decision-classifier/test', { method: 'POST', body: input })
+
 export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Mcp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
 export type ExternalMemoryBankMapping = {

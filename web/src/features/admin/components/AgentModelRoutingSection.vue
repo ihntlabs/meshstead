@@ -33,6 +33,7 @@ const highEffortId = useId()
 const doomLoopId = useId()
 const verificationId = useId()
 const contextOverflowId = useId()
+const complexTaskId = useId()
 
 function removeBackup(index: number) {
   const next = fallbacks.value.filter((_, idx) => idx !== index)
@@ -117,6 +118,10 @@ function removeBackup(index: number) {
         <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm">
           <Checkbox :id="contextOverflowId" v-model="modelRouting.escalateOnContextOverflow" data-routing-context-overflow />
           <span>Context overflow after compaction</span>
+        </label>
+        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm sm:col-span-2">
+          <Checkbox :id="complexTaskId" v-model="modelRouting.escalateOnComplexTask" data-routing-complex-task />
+          <span>Complex task (Decision classifier)</span>
         </label>
       </div>
 
