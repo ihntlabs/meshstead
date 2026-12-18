@@ -91,6 +91,43 @@ public class ProviderFallbackTests
     public void the_line_words_the_other_reasons(FallbackReason reason, string why) =>
         FallbackLine.For(new("b", "to"), new("a", "from"), reason).ShouldBe($"Answered with to: from {why}.");
 
+    [Theory]
+    [InlineData(FallbackReason.HighEffort, "high reasoning effort requested")]
+    [InlineData(FallbackReason.DoomLoop, "repeated tool-call loop detected")]
+    [InlineData(FallbackReason.VerificationFailed, "verification check failed")]
+    [InlineData(FallbackReason.ContextOverflow, "prompt exceeded context window")]
+    public void the_line_words_escalation_reasons(FallbackReason reason, string why) =>
+        FallbackLine.For(new("anthropic", "claude-sonnet"), new("ollama", "qwen3"), reason)
+            .ShouldBe($"Escalated to claude-sonnet from qwen3: {why}.");
+
+    [Fact]
+    public void the_line_names_providers_on_escalation_when_models_match() =>
+        FallbackLine.For(new("cloud", "m"), new("local", "m"), FallbackReason.VerificationFailed)
+            .ShouldBe("Escalated to cloud from local: verification check failed.");
+
+    [Fact]
+    public void pick_next_available_skips_degraded_fallbacks_and_returns_null_at_end()
+    {
+        var skips = new ProviderSkips(new ManualTime());
+        skips.Fail("b", "m1", FallbackReason.NotAnswering);
+        var agent = Agent("local", "m0", ("b", "m1"), ("c", "m2"));
+
+        ProviderChain.PickNextAvailable(agent, 0, skips).ShouldBe(2);
+        ProviderChain.PickNextAvailable(agent, 2, skips).ShouldBeNull();
+    }
+
+    [Fact]
+    public void fallback_reasons_distinguish_health_from_escalation_and_friction()
+    {
+        FallbackReason.NotAnswering.IsEscalation().ShouldBeFalse();
+        FallbackReason.UsageLimit.IsEscalation().ShouldBeFalse();
+        FallbackReason.HighEffort.IsEscalation().ShouldBeTrue();
+        FallbackReason.HighEffort.IsFrictionEscalation().ShouldBeFalse();
+        FallbackReason.DoomLoop.IsFrictionEscalation().ShouldBeTrue();
+        FallbackReason.VerificationFailed.IsFrictionEscalation().ShouldBeTrue();
+        FallbackReason.ContextOverflow.IsFrictionEscalation().ShouldBeTrue();
+    }
+
     [Fact]
     public void a_backup_entry_uses_its_providers_window()
     {

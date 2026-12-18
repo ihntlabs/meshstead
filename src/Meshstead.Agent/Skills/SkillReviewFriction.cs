@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -123,6 +124,23 @@ public static class SkillReviewFriction
             if (turn.Compactions > 0)
                 turnTags.Add("thread compacted during turn");
 
+            var escalatedReason = turn.LatestSwitchReason is { } latestSwitch && latestSwitch.IsFrictionEscalation()
+                ? latestSwitch
+                : turn.SwitchReason is { } firstSwitch && firstSwitch.IsFrictionEscalation()
+                    ? firstSwitch
+                    : (FallbackReason?)null;
+            if (escalatedReason is { } esc)
+            {
+                var escLabel = esc switch
+                {
+                    FallbackReason.DoomLoop => "doom-loop",
+                    FallbackReason.VerificationFailed => "verification failed",
+                    FallbackReason.ContextOverflow => "context overflow",
+                    _ => "escalated",
+                };
+                turnTags.Add($"model escalated to backup ({escLabel})");
+            }
+
             foreach (var tag in turnTags)
                 notes.Add(new SkillReviewFrictionNote(version, turn.Id, tag));
 
@@ -131,7 +149,7 @@ public static class SkillReviewFriction
 
             if (version <= reviewedTo) continue;
 
-            var hasTurnFriction = hasDoomLoop || turn.VerificationNudged || retried || failed;
+            var hasTurnFriction = hasDoomLoop || turn.VerificationNudged || retried || failed || escalatedReason is not null;
             var usedSkills = ExtractLoadedSkills(turnSteps, trigger);
             if (usedSkills.Count == 0) continue;
 

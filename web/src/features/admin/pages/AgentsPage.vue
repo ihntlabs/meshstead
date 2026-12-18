@@ -17,6 +17,7 @@ import { Textarea } from '@/shared/ui/textarea'
 import AdminPage from '../components/AdminPage.vue'
 import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import AgentKnowledgePicker from '../components/AgentKnowledgePicker.vue'
+import AgentModelRoutingSection from '../components/AgentModelRoutingSection.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
 import ToolGroups from '../components/ToolGroups.vue'
@@ -37,6 +38,7 @@ const {
   notOffered,
   maxBackups,
   backupModelMissing,
+  modelRoutingInvalid,
   addBackup,
   commandSecondsInvalid,
   confirmArchive,
@@ -207,7 +209,7 @@ function turnOffAllTools() {
 
             <details
               data-agent-advanced-runtime
-              :open="commandSecondsInvalid || backupModelMissing ? true : undefined"
+              :open="commandSecondsInvalid || backupModelMissing || modelRoutingInvalid ? true : undefined"
               class="rounded-xl border border-border/80 bg-muted/20 px-4 py-3"
             >
               <summary class="cursor-pointer select-none text-sm font-semibold text-foreground">
@@ -256,34 +258,14 @@ function turnOffAllTools() {
                   </Field>
                 </div>
 
-                <FieldSet data-backups>
-                  <FieldLegend variant="label">Fallback models</FieldLegend>
-                  <FieldDescription>Tried in order if the primary model fails.</FieldDescription>
-                  <div v-for="(backup, i) in form.fallbacks" :key="backup.id" data-backup class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
-                    <Select v-model="backup.provider">
-                      <SelectTrigger :id="`agent-backup-provider-${i}`" class="w-full" :aria-label="`Fallback ${i + 1} provider`"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <Input
-                      :id="`agent-backup-model-${i}`"
-                      v-model="backup.model"
-                      autocorrect="off"
-                      autocapitalize="none"
-                      spellcheck="false"
-                      :aria-label="`Fallback ${i + 1} model`"
-                      placeholder="Model"
-                      required
-                    />
-                    <Button type="button" size="sm" variant="outline" class="pointer-coarse:min-h-11" :aria-label="`Remove fallback ${i + 1}`" @click="form.fallbacks.splice(i, 1)">Remove fallback</Button>
-                  </div>
-                  <div v-if="form.fallbacks.length < maxBackups">
-                    <Button type="button" size="sm" variant="outline" data-add-backup class="pointer-coarse:min-h-11" @click="addBackup"><Plus data-icon="inline-start" />Add fallback</Button>
-                  </div>
-                </FieldSet>
+                <AgentModelRoutingSection
+                  v-model:fallbacks="form.fallbacks"
+                  v-model:model-routing="form.modelRouting"
+                  :providers="providers"
+                  :max-backups="maxBackups"
+                  :routing-invalid="modelRoutingInvalid"
+                  @add-backup="addBackup"
+                />
 
                 <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
                   <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
@@ -357,7 +339,7 @@ function turnOffAllTools() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard class="pointer-coarse:min-h-11" :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
     <ConfirmDialog

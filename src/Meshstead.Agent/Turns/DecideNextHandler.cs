@@ -379,25 +379,53 @@ public static class DecideNextHandler
         (ProviderChoice From, FallbackReason Reason)? firstMove =
             record is { SwitchFromProvider: { } fromProvider, SwitchFromModel: { } fromModel, SwitchReason: { } fromReason }
                 ? (new ProviderChoice(fromProvider, fromModel), fromReason) : null;
-        var pick = ProviderChain.Pick(primary, held, skips);
-        if (pick.PassedOver is { } over)
+        var activeEntry = held;
+        var initialSwitch = ModelRoutingEvaluator.EvaluateTurnStart(primary, record, skips);
+        if (initialSwitch is not null)
         {
-            var passed = primary.Chain[over];
-            var because = pick.SkippedBecause!.Value;
+            var nowStart = clock.GetUtcNow();
             var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
-                Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, pick.Entry, passed.Provider, passed.Model, because, clock.GetUtcNow())), ct);
+                Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart)), ct);
             if (!recorded)
             {
-                logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could pass over {Provider} {Model}; ignoring it.",
-                    cmd.Step, cmd.TurnId, passed.Provider, passed.Model);
+                logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could escalate from {Provider} {Model}; ignoring it.",
+                    cmd.Step, cmd.TurnId, initialSwitch.From.Provider, initialSwitch.From.Model);
                 return;
             }
-            held = pick.Entry;
+            held = initialSwitch.TargetEntry;
+            activeEntry = initialSwitch.TargetEntry;
             attempt = 0;
-            firstMove ??= (passed, because);
+            firstMove ??= (initialSwitch.From, initialSwitch.Reason);
+            record.ProviderEntry = initialSwitch.TargetEntry;
+            record.ProviderSwitchedAtStep = cmd.Step;
+            record.LatestSwitchReason = initialSwitch.Reason;
         }
-        agent = primary.On(pick.Entry);
-        var hasNext = pick.Entry + 1 < primary.Chain.Count;
+        else
+        {
+            var pick = ProviderChain.Pick(primary, held, skips);
+            activeEntry = pick.Entry;
+            if (pick.PassedOver is { } over)
+            {
+                var passed = primary.Chain[over];
+                var because = pick.SkippedBecause!.Value;
+                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
+                    Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, pick.Entry, passed.Provider, passed.Model, because, clock.GetUtcNow())), ct);
+                if (!recorded)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could pass over {Provider} {Model}; ignoring it.",
+                        cmd.Step, cmd.TurnId, passed.Provider, passed.Model);
+                    return;
+                }
+                held = pick.Entry;
+                attempt = 0;
+                firstMove ??= (passed, because);
+                record.ProviderEntry = pick.Entry;
+                record.ProviderSwitchedAtStep = cmd.Step;
+                record.LatestSwitchReason = because;
+            }
+        }
+        agent = primary.On(activeEntry);
+        var hasNext = activeEntry + 1 < primary.Chain.Count;
 
         // From here on the step always ends: decided, retried, moved, or the turn failed.
         string? reply = null;
@@ -414,6 +442,7 @@ public static class DecideNextHandler
         // Set when the model was called; null when the check below handed the step to compaction instead.
         TokenUsage? usage = null;
         DoomLoopVerdict? doomBreak = null;
+        RoutingDecision? preCallEscalation = null;
         IReadOnlyList<TurnStepRecord> currentTurnSteps = [];
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) is passed over for a while, and the step moves to the next entry; with none, it fails the turn with the
@@ -463,22 +492,33 @@ public static class DecideNextHandler
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
             currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
 
-            // Doom-loop detection: inject a clean nudge at the warning threshold, or trip a circuit breaker on the final step.
+            // Doom-loop detection: inject a clean nudge at the warning threshold, or escalate/circuit-break on the final step.
+            var stepsForCurrentProvider = ModelRoutingEvaluator.StepsSinceSwitch(currentTurnSteps, record);
             string? doomNudge = null;
             if (!atLimit)
             {
-                var doom = DoomLoopDetector.Detect(currentTurnSteps, settings.DoomLoopNudgeThreshold, settings.DoomLoopBreakThreshold);
+                var doom = DoomLoopDetector.Detect(stepsForCurrentProvider, settings.DoomLoopNudgeThreshold, settings.DoomLoopBreakThreshold);
                 if (doom.Action == DoomLoopAction.CircuitBreak)
                 {
-                    doomBreak = doom;
-                    atLimit = true;
-                    offered = [];
+                    if (ModelRoutingEvaluator.EvaluateDoomLoop(primary, activeEntry, doom, skips) is { } doomEscalation)
+                    {
+                        preCallEscalation = doomEscalation;
+                    }
+                    else
+                    {
+                        doomBreak = doom;
+                        atLimit = true;
+                        offered = [];
+                    }
                 }
                 else if (doom.Action == DoomLoopAction.Nudge)
                 {
                     doomNudge = doom.Message;
                 }
             }
+
+            if (preCallEscalation is null)
+            {
 
             // Unified deferred tool-search folding: keep large specialty built-in + MCP catalogs behind `tool_search` until discovered/used.
             string? deferredMcpNote = null;
@@ -703,7 +743,13 @@ public static class DecideNextHandler
             }
 
             // Pre-completion verification reminder: shown on the follow-up step right after a verification nudge until verified.
-            var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged
+            var escalationNote = !atLimit
+                ? ModelRoutingEvaluator.BuildEscalationHandoffNote(record, currentTurnSteps, offered, declaredVerifyCommands)
+                : null;
+            var suppressNudgeForEscalation = escalationNote is not null
+                && record.LatestSwitchReason == FallbackReason.VerificationFailed
+                && stepsForCurrentProvider.Count == 0;
+            var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged && !suppressNudgeForEscalation
                 ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered, declaredVerifyCommands)
                 : null;
 
@@ -730,7 +776,8 @@ public static class DecideNextHandler
                     networkDestinations: networkDestinations,
                     archivedOutputs: context.Summary?.ArchivedOutputs,
                     verificationNudgeNote: verificationNudgeNote,
-                    stepImages: stepImages);
+                    stepImages: stepImages,
+                    escalationNote: escalationNote);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
@@ -932,6 +979,7 @@ public static class DecideNextHandler
                 }
                 usage = BuildTokenUsage(agent.Provider, agent.Model, reported, cacheDecision);
             }
+            }
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {
@@ -961,6 +1009,13 @@ public static class DecideNextHandler
                     logger.LogInformation("Step {Step} of turn {TurnId} overflowed; summarizing the thread first: {Reason}", cmd.Step, ctx.Turn, reason);
                     // The retry event renews the lease, which the summary and the call after it then run inside.
                     await CompactFirstAsync(reason, overflowed: true);
+                    return;
+                }
+                if (ModelRoutingEvaluator.EvaluateContextOverflow(primary, activeEntry, cmd.Compacted, skips) is { } overflowEscalation)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} overflowed {Provider} {Model} after compaction; escalating to chain entry {Entry}.",
+                        cmd.Step, ctx.Turn, agent.Provider, agent.Model, overflowEscalation.TargetEntry);
+                    await MoveToAsync(overflowEscalation.TargetEntry, overflowEscalation.Reason, compacted: false);
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
@@ -1011,6 +1066,14 @@ public static class DecideNextHandler
             return;
         }
 
+        if (preCallEscalation is { } esc)
+        {
+            logger.LogInformation("Step {Step} of turn {TurnId} escalating from {Provider} {Model} to chain entry {Entry} ({Reason}).",
+                cmd.Step, ctx.Turn, esc.From.Provider, esc.From.Model, esc.TargetEntry, esc.Reason);
+            await MoveToAsync(esc.TargetEntry, esc.Reason, compacted: false);
+            return;
+        }
+
         if (usage is null)
         {
             // No call was made: the prompt would fill the window, so the thread is summarised first.
@@ -1048,7 +1111,7 @@ public static class DecideNextHandler
         // A job's turn that replies exactly [SILENT] has nothing to say: its reply is kept on the step, and nothing is posted.
         var silent = Initiators.ByJob(ctx.InitiatedBy) && JobTools.IsSilent(reply);
         // A backup answered: the reply says which, and why the turn first moved. Built from model and provider names only, never an error's text.
-        var fallback = pick.Entry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[pick.Entry], first.From, first.Reason) : null;
+        var fallback = activeEntry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[activeEntry], first.From, first.Reason) : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
             UnpostedText: reply is null ? unposted : null);
         var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
@@ -1068,6 +1131,7 @@ public static class DecideNextHandler
         var spoke = false;
         var steeredDuringCall = false;
         var verificationNudgedDuringCall = false;
+        var verificationEscalatedDuringCall = false;
         bool saved;
         try
         {
@@ -1076,6 +1140,7 @@ public static class DecideNextHandler
                 spoke = false;
                 steeredDuringCall = false;
                 verificationNudgedDuringCall = false;
+                verificationEscalatedDuringCall = false;
                 var stop = w.Stream.Aggregate!.StopReason(w.Record!);
                 if (!atLimit && stop is null && w.Record!.SteeringNotes.Count > steeringCountBeforeCall)
                 {
@@ -1091,6 +1156,17 @@ public static class DecideNextHandler
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
                     verificationNudgedDuringCall = true;
+                    return;
+                }
+                if (!atLimit && !optional && stop is null && posted is not null
+                    && w.Record!.ProviderEntry == held
+                    && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, w.Record!, cmd.Step, settings, now, currentTurnSteps, offered, skips) is { } verifyEscalation)
+                {
+                    w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted });
+                    w.Stream.AppendOne(new TurnProviderSwitched(cmd.TurnId, cmd.Step + 1, verifyEscalation.TargetEntry,
+                        verifyEscalation.From.Provider, verifyEscalation.From.Model, verifyEscalation.Reason, now));
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+                    verificationEscalatedDuringCall = true;
                     return;
                 }
                 w.Stream.AppendOne(decided);
@@ -1154,7 +1230,7 @@ public static class DecideNextHandler
             logger.LogWarning("Turn {TurnId} was closed before its reply could be saved; dropping it.", ctx.Turn);
             return;
         }
-        if (steeredDuringCall || verificationNudgedDuringCall)
+        if (steeredDuringCall || verificationNudgedDuringCall || verificationEscalatedDuringCall)
         {
             await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             return;
@@ -1198,9 +1274,12 @@ public static class DecideNextHandler
 
         // Moves the step to the chain's next entry (ProviderMoves): under the step's guard and the entry the record holds, so a turn closed first,
         // or a move another delivery made first, writes nothing. Then the chat drops whatever the failed call streamed, as after a retry.
-        async Task MoveAsync(FallbackReason why)
+        Task MoveAsync(FallbackReason why) =>
+            MoveToAsync(ProviderChain.PickNextAvailable(primary, activeEntry, skips) ?? activeEntry + 1, why, cmd.Compacted);
+
+        async Task MoveToAsync(int targetEntry, FallbackReason why, bool compacted)
         {
-            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Compacted, pick.Entry, held,
+            var moved = await ProviderMoves.MoveToAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted, targetEntry, held,
                 new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);

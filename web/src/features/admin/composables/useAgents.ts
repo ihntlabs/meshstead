@@ -5,7 +5,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
-import type { AgentSummary, ReasoningEffortChoice } from '@/features/chat/types'
+import type { AgentSummary, ModelRoutingPolicy, ReasoningEffortChoice } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import {
@@ -26,6 +26,16 @@ let nextFallbackId = 0
 
 export function newFallback(provider = '', model = '') {
   return { id: `fb-${++nextFallbackId}`, provider, model }
+}
+
+export function defaultModelRouting(): ModelRoutingPolicy {
+  return {
+    enabled: false,
+    escalateOnHighEffort: true,
+    escalateOnDoomLoop: true,
+    escalateOnVerificationFailure: true,
+    escalateOnContextOverflow: true,
+  }
 }
 
 export function blankAgentDraft() {
@@ -49,6 +59,7 @@ export function blankAgentDraft() {
     memoryScope: 'Conversation' as 'Conversation' | 'Shared',
     excludePrivateChatsFromSharedMemory: false,
     defaultReasoningEffort: 'Auto' as ReasoningEffortChoice,
+    modelRouting: defaultModelRouting(),
   }
 }
 
@@ -63,6 +74,7 @@ function copyDraft(d: AgentDraft): AgentDraft {
     knowledgeCollectionIds: d.knowledgeCollectionIds.toSorted(),
     contextWindow: String(d.contextWindow ?? ''),
     commandSeconds: String(d.commandSeconds ?? ''),
+    modelRouting: { ...d.modelRouting },
   }
 }
 
@@ -90,6 +102,11 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.memoryScope === b.memoryScope
     && a.excludePrivateChatsFromSharedMemory === b.excludePrivateChatsFromSharedMemory
     && a.defaultReasoningEffort === b.defaultReasoningEffort
+    && a.modelRouting.enabled === b.modelRouting.enabled
+    && a.modelRouting.escalateOnHighEffort === b.modelRouting.escalateOnHighEffort
+    && a.modelRouting.escalateOnDoomLoop === b.modelRouting.escalateOnDoomLoop
+    && a.modelRouting.escalateOnVerificationFailure === b.modelRouting.escalateOnVerificationFailure
+    && a.modelRouting.escalateOnContextOverflow === b.modelRouting.escalateOnContextOverflow
     && stringArraysEqual(a.tools, b.tools)
     && stringArraysEqual(a.groupIds, b.groupIds)
     && stringArraysEqual(a.knowledgeCollectionIds, b.knowledgeCollectionIds)
@@ -165,6 +182,12 @@ export function useAgents() {
 
   const maxBackups = 2
   const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
+  const modelRoutingInvalid = computed(() => {
+    const mr = form.value.modelRouting
+    if (!mr.enabled) return false
+    if (form.value.fallbacks.length === 0) return true
+    return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow)
+  })
   function addBackup() {
     if (form.value.fallbacks.length >= maxBackups) return
     form.value.fallbacks.push(newFallback(providers.value[0] ?? '', ''))
@@ -176,7 +199,7 @@ export function useAgents() {
   })
 
   function pristine() {
-    const { tools: t, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, defaultReasoningEffort, ...text } = form.value
+    const { tools: t, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, defaultReasoningEffort, modelRouting, ...text } = form.value
     return (
       t.length === 0
       && fallbacks.length === 0
@@ -188,6 +211,7 @@ export function useAgents() {
       && memoryScope === 'Conversation'
       && !excludePrivateChatsFromSharedMemory
       && defaultReasoningEffort === 'Auto'
+      && !modelRouting.enabled
       && Object.values(text).every((v) => v === '')
     )
   }
@@ -255,6 +279,7 @@ export function useAgents() {
       memoryScope: agent.memoryScope ?? 'Conversation',
       excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
       defaultReasoningEffort: agent.defaultReasoningEffort ?? 'Auto',
+      modelRouting: agent.modelRouting ? { ...agent.modelRouting } : defaultModelRouting(),
     })
   }
 
@@ -343,7 +368,7 @@ export function useAgents() {
   })
 
   function save() {
-    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
+    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || modelRoutingInvalid.value) return
     const draft = copyDraft(form.value)
     const { id, ...rest } = draft
     const input: AgentInput = {
@@ -362,6 +387,9 @@ export function useAgents() {
       memoryScope: rest.memoryScope,
       excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false,
       defaultReasoningEffort: rest.defaultReasoningEffort === 'Auto' ? null : rest.defaultReasoningEffort,
+      modelRouting: rest.modelRouting.enabled
+        ? { ...rest.modelRouting }
+        : defaultModelRouting(),
     }
     if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
     if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
@@ -384,6 +412,7 @@ export function useAgents() {
     notOffered,
     maxBackups,
     backupModelMissing,
+    modelRoutingInvalid,
     addBackup,
     commandSecondsInvalid,
     confirmArchive,

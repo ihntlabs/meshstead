@@ -14,6 +14,9 @@ public sealed record PreCompletionVerdict(
     public static readonly PreCompletionVerdict None = new(false, [], null);
 }
 
+/// <summary>Verification failure signal used by model routing when deciding whether to escalate a turn.</summary>
+public sealed record VerificationFailure(string Summary, IReadOnlyList<string> UnverifiedPaths);
+
 /// <summary>
 /// Pure helper that detects when a turn edited workspace code/config files (<c>write_file</c> / <c>edit_file</c>)
 /// without running a verification command (<c>terminal</c> / <c>execute_code</c>) afterward, and produces at most
@@ -172,6 +175,119 @@ public static class PreCompletionVerifier
 
         var unverified = CollectUnverifiedEditedFiles(currentTurnSteps);
         return unverified.Count == 0 ? null : FormatNudge(unverified, verificationCommands);
+    }
+
+    /// <summary>
+    /// True when <paramref name="call"/> is a completed verification tool call that failed (<see cref="ToolOutcome.Failed"/>/<see cref="ToolOutcome.Refused"/>)
+    /// or reported a non-zero / missing exit code on line 0 of <c>CommandRun.Describe</c>. User denials (<see cref="ToolOutcome.Denied"/>) are not failures.
+    /// </summary>
+    public static bool IsFailedVerificationCall(StepCall call) =>
+        TryDescribeFailedVerification(call) is not null;
+
+    internal static string DescribeFailedVerification(StepCall call) =>
+        TryDescribeFailedVerification(call) ?? "verification command failed";
+
+    private static string? TryDescribeFailedVerification(StepCall call)
+    {
+        if (call.State != StepCallState.Done || !VerificationTools.Contains(call.Tool))
+            return null;
+
+        if (call.Outcome == ToolOutcome.Denied)
+            return null;
+
+        if (call.Outcome is ToolOutcome.Failed or ToolOutcome.Refused)
+            return "verification tool failed";
+
+        if (call.Outcome != ToolOutcome.Succeeded || string.IsNullOrWhiteSpace(call.Content))
+            return null;
+
+        var firstLine = call.Content.TrimStart();
+        var newline = firstLine.IndexOfAny(['\r', '\n']);
+        if (newline >= 0) firstLine = firstLine[..newline];
+        firstLine = firstLine.Trim();
+
+        if (firstLine.StartsWith("no exit code", StringComparison.OrdinalIgnoreCase))
+            return "verification command returned no exit code";
+
+        if (firstLine.StartsWith("exit ", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = firstLine["exit ".Length..].TrimStart();
+            var endOfDigits = 0;
+            if (endOfDigits < rest.Length && rest[endOfDigits] == '-') endOfDigits++;
+            while (endOfDigits < rest.Length && char.IsAsciiDigit(rest[endOfDigits])) endOfDigits++;
+            if (endOfDigits > 0 && int.TryParse(rest[..endOfDigits], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var code))
+            {
+                if (code != 0)
+                    return $"verification command exited with code {code}";
+                var trailing = rest[endOfDigits..].Trim();
+                if (trailing.Length > 0)
+                    return "verification command did not complete cleanly";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Detects a verification failure suitable for model escalation when the current provider tries to finalize:
+    /// either unverified code/config edits remain after a verification nudge, or a verification command run after
+    /// code/config edits during <paramref name="stepsSinceSwitch"/> failed and was not subsequently settled by a passing run.
+    /// </summary>
+    public static VerificationFailure? DetectFailureForEscalation(
+        IReadOnlyList<TurnStepRecord> stepsSinceSwitch,
+        IReadOnlyList<TurnStepRecord> allCurrentTurnSteps,
+        IReadOnlyList<ToolDefinition> offeredTools,
+        bool alreadyNudged)
+    {
+        if (stepsSinceSwitch.Count == 0 || !HasVerificationTool(offeredTools))
+            return null;
+
+        if (alreadyNudged)
+        {
+            var unverifiedSinceSwitch = CollectUnverifiedEditedFiles(stepsSinceSwitch);
+            if (unverifiedSinceSwitch.Count > 0)
+                return new VerificationFailure("edited workspace code/config files remained unverified after verification nudge", unverifiedSinceSwitch);
+        }
+
+        var minSwitchStep = stepsSinceSwitch.Min(s => s.Step);
+        var sawCodeEdit = false;
+        string? latestFailureSinceSwitch = null;
+
+        foreach (var step in allCurrentTurnSteps.OrderBy(s => s.Step))
+        {
+            foreach (var call in step.Calls)
+            {
+                if (call.State != StepCallState.Done) continue;
+
+                if (call.Outcome == ToolOutcome.Succeeded && MutationTools.Contains(call.Tool))
+                {
+                    var path = ExtractEditedPath(call.ArgumentsJson);
+                    if (path is not null && IsCodeOrConfigFile(path))
+                    {
+                        sawCodeEdit = true;
+                        latestFailureSinceSwitch = null;
+                    }
+                    continue;
+                }
+
+                if (VerificationTools.Contains(call.Tool))
+                {
+                    if (TryDescribeFailedVerification(call) is { } failureSummary)
+                    {
+                        if (step.Step >= minSwitchStep && sawCodeEdit)
+                            latestFailureSinceSwitch = failureSummary;
+                    }
+                    else if (call.Outcome is ToolOutcome.Succeeded or ToolOutcome.Denied)
+                    {
+                        latestFailureSinceSwitch = null;
+                    }
+                }
+            }
+        }
+
+        return latestFailureSinceSwitch is not null
+            ? new VerificationFailure(latestFailureSinceSwitch, [])
+            : null;
     }
 
     private static string FormatNudge(IReadOnlyList<string> unverifiedPaths, IReadOnlyList<string>? verificationCommands = null)

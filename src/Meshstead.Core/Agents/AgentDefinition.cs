@@ -96,6 +96,14 @@ public sealed class AgentDefinition
     /// </summary>
     public ReasoningEffort? DefaultReasoningEffort { get; set; }
 
+    /// <summary>
+    /// Optional verification-gated local-first routing policy. Null means disabled (legacy agents load with null).
+    /// </summary>
+    public ModelRoutingPolicy? ModelRouting { get; set; }
+
+    [JsonIgnore]
+    public ModelRoutingPolicy EffectiveModelRouting => ModelRouting ?? ModelRoutingPolicy.Disabled;
+
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]
     public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];

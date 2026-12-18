@@ -18,7 +18,7 @@ public sealed record CreateAgent(string Id, string DisplayName, string Soul, str
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null,
     List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
     AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
-    ReasoningEffort? DefaultReasoningEffort = null);
+    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -40,6 +40,8 @@ public static class CreateAgentEndpoint
             return wrongModel;
         if (await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks, providers, ct) is { } wrongBackup)
             return wrongBackup;
+        if (AgentRules.CheckModelRouting(cmd.ModelRouting, cmd.Fallbacks) is { } routingProblem)
+            return routingProblem;
         if (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
             return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
         if (cmd.MemoryScope is { } ms && !Enum.IsDefined(ms))
@@ -84,5 +86,6 @@ public static class CreateAgentEndpoint
             MemoryScope = cmd.MemoryScope ?? AgentMemoryScope.Conversation,
             ExcludePrivateChatsFromSharedMemory = cmd.ExcludePrivateChatsFromSharedMemory ?? false,
             DefaultReasoningEffort = cmd.DefaultReasoningEffort,
+            ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting),
         }));
 }

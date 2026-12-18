@@ -125,6 +125,8 @@ public sealed class AdminInspectHarnessTool : ITool
                 displayName = a.DisplayName,
                 provider = a.Provider,
                 model = a.Model,
+                fallbacks = a.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
+                modelRouting = a.ModelRouting,
                 memoryScope = a.MemoryScope.ToString(),
                 excludePrivateWritesFromShared = a.ExcludePrivateChatsFromSharedMemory,
                 groupIds = a.GroupIds,

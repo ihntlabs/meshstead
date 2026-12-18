@@ -105,6 +105,17 @@ public sealed class AdminManageAgentTool : ITool
             "exclude_private_chats_from_shared_memory": {
               "type": "boolean",
               "description": "When memory_scope is 'shared', keeps private 1:1 chats from writing into the agent's shared memory."
+            },
+            "model_routing": {
+              "type": ["object", "null"],
+              "description": "Optional verification-gated local-first routing policy. Requires at least one fallback when enabled.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "escalate_on_high_effort": { "type": "boolean" },
+                "escalate_on_doom_loop": { "type": "boolean" },
+                "escalate_on_verification_failure": { "type": "boolean" },
+                "escalate_on_context_overflow": { "type": "boolean" }
+              }
             }
           }
         }
@@ -136,6 +147,7 @@ public sealed class AdminManageAgentTool : ITool
         List<string> KnowledgeCollectionSlugs,
         AgentMemoryScope MemoryScope,
         bool ExcludePrivateChatsFromSharedMemory,
+        ModelRoutingPolicy? ModelRouting,
         AgentDefinition? Existing);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -182,6 +194,7 @@ public sealed class AdminManageAgentTool : ITool
                 KnowledgeCollectionIds = p.KnowledgeCollectionIds,
                 MemoryScope = p.MemoryScope,
                 ExcludePrivateChatsFromSharedMemory = p.ExcludePrivateChatsFromSharedMemory,
+                ModelRouting = ModelRoutingPolicy.Normalize(p.ModelRouting),
             };
             session.Insert(agent);
         }
@@ -202,6 +215,7 @@ public sealed class AdminManageAgentTool : ITool
             agent.KnowledgeCollectionIds = p.KnowledgeCollectionIds;
             agent.MemoryScope = p.MemoryScope;
             agent.ExcludePrivateChatsFromSharedMemory = p.ExcludePrivateChatsFromSharedMemory;
+            agent.ModelRouting = ModelRoutingPolicy.Normalize(p.ModelRouting);
             session.Store(agent);
         }
 
@@ -231,6 +245,7 @@ public sealed class AdminManageAgentTool : ITool
             knowledge_collections = agent.KnowledgeCollectionIds,
             memory_scope = agent.MemoryScope.ToString(),
             exclude_private_chats_from_shared_memory = agent.ExcludePrivateChatsFromSharedMemory,
+            model_routing = agent.ModelRouting,
         };
         return ToolResult.Ok(JsonSerializer.Serialize(result, JsonOptions), vis);
     }
@@ -302,6 +317,8 @@ public sealed class AdminManageAgentTool : ITool
             return (null, ttsErr);
         if (!TryReadFallbacks(root, existing?.Fallbacks, out var fallbacks, out var fbErr))
             return (null, fbErr);
+        if (!TryReadModelRouting(root, existing?.ModelRouting, out var modelRouting, out var mrErr))
+            return (null, mrErr);
         if (!TryReadGroupIds(root, existing?.GroupIds, out var groupIds, out var grpErr))
             return (null, grpErr);
         if (!TryReadKnowledgeCollections(root, out var hasKnowledgeCollections, out var rawKnowledgeCollections, out var kcErr))
@@ -338,6 +355,7 @@ public sealed class AdminManageAgentTool : ITool
             await AgentValidation.CheckAsync(displayName!, soul, role, provider!, model!, providers, tools, contextWindow, commandSeconds, catalog, ct, extraTools)
             ?? await AgentValidation.CheckModelAsync(provider!, model!, providers, ct)
             ?? await AgentValidation.CheckFallbacksAsync(provider!, model!, fallbacks, providers, ct)
+            ?? AgentValidation.CheckModelRouting(modelRouting, fallbacks)
             ?? AgentValidation.CheckTtsVoice(ttsVoice)
             ?? await AgentValidation.CheckGroupsAsync(q, ctx.Org.Value, groupIds, ct);
 
@@ -402,6 +420,7 @@ public sealed class AdminManageAgentTool : ITool
             knowledgeCollectionSlugs,
             memoryScope,
             excludePrivateChats,
+            ModelRoutingPolicy.Normalize(modelRouting),
             existing), null);
     }
 
@@ -421,6 +440,8 @@ public sealed class AdminManageAgentTool : ITool
             sb.Append($"\nMemory scope: Shared{(plan.ExcludePrivateChatsFromSharedMemory ? " (excluding private chat writes)" : "")}");
         if (plan.Fallbacks.Count > 0)
             sb.Append($"\nFallbacks: {string.Join(", ", plan.Fallbacks.Select(f => $"{f.Provider}/{f.Model}"))}");
+        if (plan.ModelRouting is { Enabled: true })
+            sb.Append("\nModel routing: verification-gated escalation enabled");
         if (plan.IsCreate && !string.IsNullOrEmpty(plan.Soul))
             sb.Append($"\nSoul: {plan.Soul.Length} chars");
         else if (!plan.IsCreate && plan.Existing is not null && !string.Equals(plan.Soul, plan.Existing.Soul, StringComparison.Ordinal))
@@ -634,6 +655,67 @@ public sealed class AdminManageAgentTool : ITool
             var m = item.TryGetProperty("model", out var me) && me.ValueKind == JsonValueKind.String ? me.GetString() ?? "" : "";
             fallbacks.Add(new ProviderChoice(p, m));
         }
+        return true;
+    }
+
+    private static bool TryReadModelRouting(JsonElement root, ModelRoutingPolicy? fallback, out ModelRoutingPolicy? routing, out string? error)
+    {
+        error = null;
+        if (!root.TryGetProperty("model_routing", out var el))
+        {
+            routing = fallback;
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.Null)
+        {
+            routing = null;
+            return true;
+        }
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            routing = null;
+            error = "Parameter \"model_routing\" must be an object or null.";
+            return false;
+        }
+
+        var enabled = fallback?.Enabled ?? false;
+        var highEffort = fallback?.EscalateOnHighEffort ?? true;
+        var doomLoop = fallback?.EscalateOnDoomLoop ?? true;
+        var verification = fallback?.EscalateOnVerificationFailure ?? true;
+        var contextOverflow = fallback?.EscalateOnContextOverflow ?? true;
+
+        if (!TryReadOptionalBool(el, "enabled", ref enabled, out error)
+            || !TryReadOptionalBool(el, "escalate_on_high_effort", ref highEffort, out error)
+            || !TryReadOptionalBool(el, "escalate_on_doom_loop", ref doomLoop, out error)
+            || !TryReadOptionalBool(el, "escalate_on_verification_failure", ref verification, out error)
+            || !TryReadOptionalBool(el, "escalate_on_context_overflow", ref contextOverflow, out error))
+        {
+            routing = null;
+            return false;
+        }
+
+        routing = new ModelRoutingPolicy
+        {
+            Enabled = enabled,
+            EscalateOnHighEffort = highEffort,
+            EscalateOnDoomLoop = doomLoop,
+            EscalateOnVerificationFailure = verification,
+            EscalateOnContextOverflow = contextOverflow,
+        };
+        return true;
+    }
+
+    private static bool TryReadOptionalBool(JsonElement obj, string name, ref bool target, out string? error)
+    {
+        error = null;
+        if (!obj.TryGetProperty(name, out var prop) || prop.ValueKind == JsonValueKind.Null)
+            return true;
+        if (prop.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            error = $"Parameter \"model_routing.{name}\" must be a boolean.";
+            return false;
+        }
+        target = prop.GetBoolean();
         return true;
     }
 

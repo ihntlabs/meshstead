@@ -28,7 +28,7 @@ public sealed record UpdateAgent(string DisplayName, string Soul, string Provide
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
     List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
     AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
-    ReasoningEffort? DefaultReasoningEffort = null);
+    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -89,9 +89,12 @@ public static class UpdateAgentEndpoint
         var extraTools = (await mcpServers.ListAsync(new OrgId(agent.OrgId), ct))
             .SelectMany(s => s.Tools.Select(t => t.ToolName))
             .ToHashSet(StringComparer.Ordinal);
+        var effectiveFallbacks = cmd.Fallbacks ?? agent.Fallbacks;
+        var effectiveRouting = cmd.ModelRouting is null ? agent.ModelRouting : ModelRoutingPolicy.Normalize(cmd.ModelRouting);
         return await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools)
             ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
-            ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
+            ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, effectiveFallbacks, providers, ct)
+            ?? AgentRules.CheckModelRouting(effectiveRouting, effectiveFallbacks)
             ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
                 ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
                 : null)
@@ -162,6 +165,7 @@ public static class UpdateAgentEndpoint
         if (cmd.MemoryScope is { } memoryScope) agent.MemoryScope = memoryScope;
         if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
         agent.DefaultReasoningEffort = cmd.DefaultReasoningEffort;
+        if (cmd.ModelRouting is not null) agent.ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting);
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;
