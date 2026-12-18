@@ -1,8 +1,16 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import DecisionClassifierCard from '@/features/admin/components/DecisionClassifierCard.vue'
 import { chooseOption, flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+
+function makeRouter() {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }],
+  })
+}
 
 const mounted: VueWrapper[] = []
 function track<T extends VueWrapper>(w: T): T {
@@ -55,9 +63,13 @@ describe('DecisionClassifierCard', () => {
       },
     })
 
+    const router = makeRouter()
+    await router.push('/admin/agents?tab=capabilities')
+    await router.isReady()
+
     const wrapper = track(
       mount(DecisionClassifierCard, {
-        global: { plugins: [queryPlugin(testQueryClient())] },
+        global: { plugins: [queryPlugin(testQueryClient()), router] },
         attachTo: document.body,
       }),
     )
@@ -69,20 +81,23 @@ describe('DecisionClassifierCard', () => {
     await wrapper.get('[data-capability-configure]').trigger('click')
     await flush()
 
-    await chooseOption(wrapper.get('button[role="combobox"]').element, 'Reuse configured Gemini provider')
-    await flush()
+    // Opening Configure from Off pre-selects the first configured Gemini provider
+    expect(wrapper.find('form').exists()).toBe(true)
+    const combos = wrapper.findAll('button[role="combobox"]')
+    expect(combos[0]!.text()).toContain('Reuse configured Gemini provider')
+    expect(combos[1]!.text()).toContain('google')
     const advanced = wrapper.get('details[data-classifier-advanced]').element as HTMLDetailsElement
     expect(advanced.open).toBe(false)
-    const combos = wrapper.findAll('button[role="combobox"]')
-    await chooseOption(combos[1]!.element, 'google')
-    await flush()
 
     const testBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Test')!
     await testBtn.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
     expect(stub.calls).toContain('POST /api/admin/decision-classifier/test')
-    expect(wrapper.get('[data-decision-classifier-test-result]').text()).toContain('Connected (gemini-decision-2) in 118 ms')
+    const testResultText = wrapper.get('[data-decision-classifier-test-result]').text()
+    expect(testResultText).toBe('Connected (gemini-decision-2) in 118 ms.')
+    expect(testResultText).not.toContain('p=')
+    expect(testResultText).not.toContain('confidence=')
 
     view.kind = 'gemini-provider'
     view.provider = 'google'
@@ -133,9 +148,13 @@ describe('DecisionClassifierCard', () => {
       'POST /api/admin/decision-classifier/test',
     )
 
+    const router = makeRouter()
+    await router.push('/admin/agents?tab=capabilities')
+    await router.isReady()
+
     const wrapper = track(
       mount(DecisionClassifierCard, {
-        global: { plugins: [queryPlugin(testQueryClient())] },
+        global: { plugins: [queryPlugin(testQueryClient()), router] },
         attachTo: document.body,
       }),
     )
@@ -153,6 +172,11 @@ describe('DecisionClassifierCard', () => {
     // Open Edit, start a test, then switch service before the test resolves -> clears URL/key and discards stale result
     await wrapper.get('[data-capability-configure]').trigger('click')
     await flush()
+
+    // Only one Turn off button exists (in the card header, never duplicated in the form footer)
+    const turnOffButtons = wrapper.findAll('button').filter((b) => b.text().trim() === 'Turn off')
+    expect(turnOffButtons).toHaveLength(1)
+    expect(wrapper.get('form').findAll('button').filter((b) => b.text().trim() === 'Turn off')).toHaveLength(0)
 
     const keyInput = wrapper.get('input[type="password"]')
     await keyInput.setValue('ts_temp_secret_123456')
@@ -173,5 +197,56 @@ describe('DecisionClassifierCard', () => {
     expect(wrapper.find('[data-decision-classifier-test-result]').exists()).toBe(false)
     expect((wrapper.get('input[type="password"]').element as HTMLInputElement).value).toBe('')
     expect((wrapper.get('input[type="url"]').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('links to Providers and disables Save/Test when no Gemini provider is configured, and shows range hints', async () => {
+    stubApi({
+      'GET /api/admin/decision-classifier': {
+        status: 200,
+        body: {
+          kind: 'off',
+          provider: null,
+          url: null,
+          model: null,
+          timeoutMs: 1500,
+          confidenceThreshold: 0.75,
+          triageOptionalTurns: true,
+          routeModelComplexity: true,
+          gateBackgroundLearners: true,
+          keySet: false,
+          keyLast4: null,
+          updatedAt: null,
+        },
+      },
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+    })
+
+    const router = makeRouter()
+    await router.push('/admin/agents?tab=capabilities')
+    await router.isReady()
+
+    const wrapper = track(
+      mount(DecisionClassifierCard, {
+        global: { plugins: [queryPlugin(testQueryClient()), router] },
+        attachTo: document.body,
+      }),
+    )
+    for (let i = 0; i < 4; i++) await flush()
+
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flush()
+
+    await chooseOption(wrapper.get('button[role="combobox"]').element, 'Reuse configured Gemini provider')
+    await flush()
+
+    const link = wrapper.get('[data-classifier-providers-link]')
+    expect(link.attributes('href')).toBe('/admin/agents?tab=providers')
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    const testBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Test')!
+    expect(testBtn.attributes('disabled')).toBeDefined()
+
+    const text = wrapper.text()
+    expect(text).toContain('250 to 10000 ms (default 1500).')
+    expect(text).toContain('0.50 to 0.99 (default 0.75).')
   })
 })
