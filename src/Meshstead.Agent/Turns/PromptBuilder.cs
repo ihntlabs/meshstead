@@ -180,7 +180,8 @@ public static partial class PromptBuilder
         IReadOnlyList<NetworkDestinationLine>? networkDestinations = null,
         IReadOnlyList<ArchivedToolOutputRef>? archivedOutputs = null,
         string? verificationNudgeNote = null,
-        IReadOnlyDictionary<string, PromptAttachment>? stepImages = null)
+        IReadOnlyDictionary<string, PromptAttachment>? stepImages = null,
+        string? escalationNote = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -291,6 +292,7 @@ public static partial class PromptBuilder
         if (!string.IsNullOrWhiteSpace(deferredMcpNote)) tail += "\n\n" + deferredMcpNote;
         if (!string.IsNullOrWhiteSpace(doomLoopNote)) tail += "\n\n" + doomLoopNote;
         if (!string.IsNullOrWhiteSpace(verificationNudgeNote)) tail += "\n\n" + verificationNudgeNote;
+        if (!string.IsNullOrWhiteSpace(escalationNote)) tail += "\n\n" + escalationNote;
         if (others is { Mates.Count: > 0 } && remainingAgentHops is { } rem)
         {
             tail += "\n\n## Agent collaboration\n" + (rem > 0

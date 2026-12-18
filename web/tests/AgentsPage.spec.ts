@@ -453,6 +453,54 @@ describe('AgentsPage', () => {
     expect(addButton()).toBeUndefined()
   })
 
+  it('configures_verification_gated_model_routing_and_validates_triggers', async () => {
+    const { wrapper, fetchMock } = await mountTwoProviders()
+
+    expect(wrapper.find('[data-model-routing-hint]').exists()).toBe(true)
+    expect(wrapper.find('[data-model-routing]').exists()).toBe(false)
+
+    await wrapper.get('[data-add-backup]').trigger('click')
+    await chooseOption(wrapper.get('#agent-backup-provider-0').element, 'openrouter')
+    await wrapper.get('input#agent-backup-model-0').setValue('anthropic/claude-sonnet-4-6')
+
+    expect(wrapper.find('[data-model-routing]').exists()).toBe(true)
+    expect(wrapper.find('[data-model-routing-triggers]').exists()).toBe(false)
+
+    await wrapper.get('[data-model-routing-enabled]').trigger('click')
+    expect(wrapper.find('[data-model-routing-triggers]').exists()).toBe(true)
+
+    // Unchecking all 4 triggers surfaces validation error and disables Save.
+    await wrapper.get('[data-routing-high-effort]').trigger('click')
+    await wrapper.get('[data-routing-doom-loop]').trigger('click')
+    await wrapper.get('[data-routing-verification]').trigger('click')
+    await wrapper.get('[data-routing-context-overflow]').trigger('click')
+
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(true)
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
+
+    // Re-enable verification failure + high effort and save.
+    await wrapper.get('[data-routing-high-effort]').trigger('click')
+    await wrapper.get('[data-routing-verification]').trigger('click')
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(false)
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string).modelRouting).toEqual({
+      enabled: true,
+      escalateOnHighEffort: true,
+      escalateOnDoomLoop: false,
+      escalateOnVerificationFailure: true,
+      escalateOnContextOverflow: false,
+    })
+
+    // Removing the last fallback automatically disables routing cleanly.
+    await wrapper.get('button[aria-label="Remove fallback 1"]').trigger('click')
+    expect(wrapper.find('[data-model-routing]').exists()).toBe(false)
+    expect(wrapper.find('[data-model-routing-hint]').exists()).toBe(true)
+  })
+
   it('changing_the_provider_clears_the_model', async () => {
     const { wrapper, pick, model } = await mountTwoProviders()
     expect(model()).toBe('deepseek-v4.1-flash')

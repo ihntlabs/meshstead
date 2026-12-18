@@ -75,6 +75,10 @@ public sealed class TurnRecord
     public string? SwitchFromModel { get; set; }
     /// <summary>Why the turn first moved (<see cref="TurnProviderSwitched.Reason"/>); null until it does. The reply's line names it.</summary>
     public FallbackReason? SwitchReason { get; set; }
+    /// <summary>The turn step at which the most recent provider switch occurred; 0 until switched.</summary>
+    public int ProviderSwitchedAtStep { get; set; }
+    /// <summary>The reason for the most recent provider switch; null until switched.</summary>
+    public FallbackReason? LatestSwitchReason { get; set; }
     /// <summary>Mid-turn steering notes sent by people while the turn was running.</summary>
     public List<SteeringNote> SteeringNotes { get; set; } = [];
     /// <summary>Agent-to-agent hop depth for this turn (0 for person/job/card triggers).</summary>
@@ -176,6 +180,8 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.SwitchFromProvider ??= p.FromProvider;
                 snapshot.SwitchFromModel ??= p.FromModel;
                 snapshot.SwitchReason ??= p.Reason;
+                snapshot.ProviderSwitchedAtStep = p.Step;
+                snapshot.LatestSwitchReason = p.Reason;
                 snapshot.LastActivityAt = p.At;
                 break;
             case ToolCallCompleted c:

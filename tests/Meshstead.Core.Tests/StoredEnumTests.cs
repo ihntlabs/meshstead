@@ -131,6 +131,10 @@ public class StoredEnumTests
     [InlineData(FallbackReason.KeyRefused, 2)]
     [InlineData(FallbackReason.ModelMissing, 3)]
     [InlineData(FallbackReason.Unusable, 4)]
+    [InlineData(FallbackReason.HighEffort, 5)]
+    [InlineData(FallbackReason.DoomLoop, 6)]
+    [InlineData(FallbackReason.VerificationFailed, 7)]
+    [InlineData(FallbackReason.ContextOverflow, 8)]
     public void fallback_reason_numbers_never_change(FallbackReason value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]

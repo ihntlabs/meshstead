@@ -26,6 +26,9 @@ internal static class AgentRules
         IAgentChatClientFactory providers, CancellationToken ct) =>
         BadRequest(await AgentValidation.CheckFallbacksAsync(provider, model, fallbacks, new ChatClientProviderCatalog(providers), ct));
 
+    public static ProblemDetails? CheckModelRouting(ModelRoutingPolicy? routing, IReadOnlyList<ProviderChoice>? fallbacks) =>
+        BadRequest(AgentValidation.CheckModelRouting(routing, fallbacks));
+
     public static List<ProviderChoice> StoredFallbacks(IEnumerable<ProviderChoice>? fallbacks) =>
         AgentValidation.StoredFallbacks(fallbacks);
 

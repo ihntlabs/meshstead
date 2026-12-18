@@ -62,19 +62,40 @@ public static class ProviderChain
         }
         return new ChainPick(from, null, null);
     }
+
+    /// <summary>
+    /// Returns the next non-skipped entry index strictly after <paramref name="fromEntry"/>, or null when no backup remains.
+    /// </summary>
+    public static int? PickNextAvailable(AgentDefinition agent, int fromEntry, ProviderSkips skips)
+    {
+        if (fromEntry + 1 >= agent.Chain.Count) return null;
+        return Pick(agent, fromEntry + 1, skips).Entry;
+    }
 }
 
 /// <summary>The quiet line on a reply that a backup answered.</summary>
 public static class FallbackLine
 {
     /// <summary>
-    /// "Answered with deepseek-flash: gpt-6-luna hit its usage limit." Names the models, or the providers when both entries
-    /// have the same model id.
+    /// "Answered with deepseek-flash: gpt-6-luna hit its usage limit." or "Escalated to sonnet from local: verification check failed."
+    /// Names the models, or the providers when both entries have the same model id.
     /// </summary>
     public static string For(ProviderChoice answering, ProviderChoice firstFailed, FallbackReason reason)
     {
         var sameModel = string.Equals(answering.Model, firstFailed.Model, StringComparison.Ordinal);
         var (with, failed) = sameModel ? (answering.Provider, firstFailed.Provider) : (answering.Model, firstFailed.Model);
+        if (reason.IsEscalation())
+        {
+            var escalationWhy = reason switch
+            {
+                FallbackReason.HighEffort => "high reasoning effort requested",
+                FallbackReason.DoomLoop => "repeated tool-call loop detected",
+                FallbackReason.VerificationFailed => "verification check failed",
+                FallbackReason.ContextOverflow => "prompt exceeded context window",
+                _ => "escalated",
+            };
+            return $"Escalated to {with} from {failed}: {escalationWhy}.";
+        }
         var why = reason switch
         {
             FallbackReason.UsageLimit => "hit its usage limit",

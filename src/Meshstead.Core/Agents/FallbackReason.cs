@@ -16,4 +16,28 @@ public enum FallbackReason
     ModelMissing,
     /// <summary>It could not be used at all: gone, no key, or a kind that is not supported.</summary>
     Unusable,
+    /// <summary>The turn requested high reasoning effort and escalated to a stronger model.</summary>
+    HighEffort,
+    /// <summary>The current model hit the doom-loop circuit-break threshold and escalated to a stronger model.</summary>
+    DoomLoop,
+    /// <summary>Edits remained unverified after a verification nudge or a verification command failed, so the turn escalated.</summary>
+    VerificationFailed,
+    /// <summary>The prompt still overflowed the current model's context window after compaction, so the turn escalated.</summary>
+    ContextOverflow,
+}
+
+public static class FallbackReasons
+{
+    /// <summary>True when <paramref name="reason"/> is a turn-scoped capability/verification escalation rather than a provider health failure.</summary>
+    public static bool IsEscalation(this FallbackReason reason) => reason is
+        FallbackReason.HighEffort
+        or FallbackReason.DoomLoop
+        or FallbackReason.VerificationFailed
+        or FallbackReason.ContextOverflow;
+
+    /// <summary>True when <paramref name="reason"/> reflects friction or failure on the previous model (used for skill-review signals and handoff notes).</summary>
+    public static bool IsFrictionEscalation(this FallbackReason reason) => reason is
+        FallbackReason.DoomLoop
+        or FallbackReason.VerificationFailed
+        or FallbackReason.ContextOverflow;
 }
