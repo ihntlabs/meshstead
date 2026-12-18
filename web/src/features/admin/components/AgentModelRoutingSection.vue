@@ -33,6 +33,7 @@ const highEffortId = useId()
 const doomLoopId = useId()
 const verificationId = useId()
 const contextOverflowId = useId()
+const complexTaskId = useId()
 
 function removeBackup(index: number) {
   const next = fallbacks.value.filter((_, idx) => idx !== index)
@@ -79,12 +80,12 @@ function removeBackup(index: number) {
       </Button>
     </div>
     <FieldDescription v-if="fallbacks.length === 0" data-model-routing-hint>
-      Add a fallback model to unlock verification-gated local-first routing.
+      Add a fallback model to configure local-first fallback escalation.
     </FieldDescription>
 
-    <div v-else data-model-routing class="mt-2 space-y-3 rounded-xl border border-border/70 bg-background/60 p-3.5">
+    <div v-else data-model-routing class="mt-3 space-y-4 border-t border-border/60 pt-4">
       <Field>
-        <label class="flex min-h-12 cursor-pointer items-start gap-3.5">
+        <label class="flex min-h-12 cursor-pointer items-start gap-3">
           <Checkbox
             :id="routingEnabledId"
             v-model="modelRouting.enabled"
@@ -92,36 +93,58 @@ function removeBackup(index: number) {
             class="mt-0.5"
             :aria-describedby="routingDescId"
           />
-          <span class="flex flex-col gap-0.5">
-            <span class="font-semibold">Verification-gated escalation (local-first routing)</span>
-            <span :id="routingDescId" class="text-xs text-muted-foreground">
-              Starts each turn on the primary model and escalates to a fallback only for that turn when a selected check fails. Next turn returns to primary.
+          <span class="flex min-w-0 flex-col gap-0.5">
+            <span class="text-sm font-medium text-foreground">Local-first fallback escalation</span>
+            <span :id="routingDescId" class="text-xs leading-normal text-muted-foreground">
+              Starts each turn on the primary model, escalates to a fallback for that turn when a selected condition hits, and returns to primary next turn.
             </span>
           </span>
         </label>
       </Field>
 
-      <div v-if="modelRouting.enabled" data-model-routing-triggers class="grid gap-2 pl-2 sm:grid-cols-2">
-        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm">
-          <Checkbox :id="highEffortId" v-model="modelRouting.escalateOnHighEffort" data-routing-high-effort />
-          <span>High reasoning effort</span>
-        </label>
-        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm">
-          <Checkbox :id="doomLoopId" v-model="modelRouting.escalateOnDoomLoop" data-routing-doom-loop />
-          <span>Doom-loop circuit break</span>
-        </label>
-        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm">
-          <Checkbox :id="verificationId" v-model="modelRouting.escalateOnVerificationFailure" data-routing-verification />
-          <span>Verification check failed</span>
-        </label>
-        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm">
-          <Checkbox :id="contextOverflowId" v-model="modelRouting.escalateOnContextOverflow" data-routing-context-overflow />
-          <span>Context overflow after compaction</span>
-        </label>
-      </div>
+      <FieldSet v-if="modelRouting.enabled" data-model-routing-triggers class="gap-2">
+        <FieldLegend variant="label">Escalate when</FieldLegend>
+        <div class="divide-y divide-border/60 border-y border-border/60">
+          <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+            <Checkbox :id="highEffortId" v-model="modelRouting.escalateOnHighEffort" data-routing-high-effort class="mt-0.5" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="text-sm font-medium text-foreground">High reasoning effort</span>
+              <span class="text-xs leading-normal text-muted-foreground">The turn requests high reasoning depth.</span>
+            </span>
+          </label>
+          <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+            <Checkbox :id="doomLoopId" v-model="modelRouting.escalateOnDoomLoop" data-routing-doom-loop class="mt-0.5" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="text-sm font-medium text-foreground">Repeated tool loop</span>
+              <span class="text-xs leading-normal text-muted-foreground">The agent hits the loop circuit breaker.</span>
+            </span>
+          </label>
+          <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+            <Checkbox :id="verificationId" v-model="modelRouting.escalateOnVerificationFailure" data-routing-verification class="mt-0.5" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="text-sm font-medium text-foreground">Verification check fails</span>
+              <span class="text-xs leading-normal text-muted-foreground">A post-turn verification check does not pass.</span>
+            </span>
+          </label>
+          <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+            <Checkbox :id="contextOverflowId" v-model="modelRouting.escalateOnContextOverflow" data-routing-context-overflow class="mt-0.5" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="text-sm font-medium text-foreground">Context overflow after compaction</span>
+              <span class="text-xs leading-normal text-muted-foreground">The prompt still exceeds the context window after compaction.</span>
+            </span>
+          </label>
+          <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+            <Checkbox :id="complexTaskId" v-model="modelRouting.escalateOnComplexTask" data-routing-complex-task class="mt-0.5" />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="text-sm font-medium text-foreground">Complex task detected</span>
+              <span class="text-xs leading-normal text-muted-foreground">The org decision classifier flags the prompt as complex.</span>
+            </span>
+          </label>
+        </div>
+      </FieldSet>
 
       <FieldError v-if="routingInvalid" role="alert" data-model-routing-error>
-        Select at least one escalation trigger when verification-gated routing is enabled.
+        Select at least one escalation trigger when local-first fallback escalation is enabled.
       </FieldError>
     </div>
   </FieldSet>

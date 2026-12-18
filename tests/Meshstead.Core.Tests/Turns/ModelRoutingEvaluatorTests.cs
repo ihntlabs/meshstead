@@ -68,6 +68,7 @@ public class ModelRoutingEvaluatorTests
                     EscalateOnDoomLoop = false,
                     EscalateOnVerificationFailure = false,
                     EscalateOnContextOverflow = false,
+                    EscalateOnComplexTask = false,
                 },
                 [new ProviderChoice("anthropic", "claude-sonnet")])
             .ShouldNotBeNull().ShouldContain("at least one escalation trigger");

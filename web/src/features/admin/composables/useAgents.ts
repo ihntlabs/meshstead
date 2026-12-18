@@ -35,6 +35,7 @@ export function defaultModelRouting(): ModelRoutingPolicy {
     escalateOnDoomLoop: true,
     escalateOnVerificationFailure: true,
     escalateOnContextOverflow: true,
+    escalateOnComplexTask: true,
   }
 }
 
@@ -107,6 +108,7 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.modelRouting.escalateOnDoomLoop === b.modelRouting.escalateOnDoomLoop
     && a.modelRouting.escalateOnVerificationFailure === b.modelRouting.escalateOnVerificationFailure
     && a.modelRouting.escalateOnContextOverflow === b.modelRouting.escalateOnContextOverflow
+    && a.modelRouting.escalateOnComplexTask === b.modelRouting.escalateOnComplexTask
     && stringArraysEqual(a.tools, b.tools)
     && stringArraysEqual(a.groupIds, b.groupIds)
     && stringArraysEqual(a.knowledgeCollectionIds, b.knowledgeCollectionIds)
@@ -186,7 +188,7 @@ export function useAgents() {
     const mr = form.value.modelRouting
     if (!mr.enabled) return false
     if (form.value.fallbacks.length === 0) return true
-    return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow)
+    return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow || mr.escalateOnComplexTask)
   })
   function addBackup() {
     if (form.value.fallbacks.length >= maxBackups) return

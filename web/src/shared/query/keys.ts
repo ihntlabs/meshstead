@@ -132,6 +132,12 @@ export const keys = {
     /** Every image generation query. */
     root: () => ['image-gen'] as const,
   },
+  decisionClassifier: {
+    /** The org's opt-in System-One decision classifier setting. */
+    setting: () => ['decision-classifier', 'setting'] as const,
+    /** Every decision classifier query. */
+    root: () => ['decision-classifier'] as const,
+  },
   externalMemory: {
     /** The org's external memory provider setting. */
     setting: () => ['external-memory', 'setting'] as const,

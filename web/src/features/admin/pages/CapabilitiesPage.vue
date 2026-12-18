@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
 import AdminPage from '../components/AdminPage.vue'
+import DecisionClassifierCard from '../components/DecisionClassifierCard.vue'
 import EmbeddingsCard from '../components/EmbeddingsCard.vue'
 import GifCard from '../components/GifCard.vue'
 import ImageGenCard from '../components/ImageGenCard.vue'
@@ -21,6 +22,7 @@ const MemoryReconciliationCard = defineAsyncComponent(() => import('../component
       <GifCard />
       <VoiceCard />
       <ImageGenCard />
+      <DecisionClassifierCard />
     </div>
     <section class="flex flex-col gap-3 pt-2" aria-labelledby="capabilities-memory-heading">
       <div class="flex flex-col gap-1">

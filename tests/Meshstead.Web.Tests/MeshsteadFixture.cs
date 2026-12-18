@@ -50,6 +50,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestSearch Search { get; } = new();
     public TestKlipy Klipy { get; } = new();
     public TestImageGen ImageGen { get; } = new();
+    public TestDecisionTransport Decisions { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Tools.SharedList> ListGate { get; } = new();
     /// <summary>Holds two room saves so that they collide. Disarmed unless a test arms it.</summary>
@@ -198,6 +199,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<Meshstead.Web.Chat.IKlipyClient>(Klipy);
                 services.AddSingleton<Meshstead.ImageGen.IImageGenTransport>(ImageGen);
+                services.AddSingleton<Meshstead.Decisions.IDecisionTransport>(Decisions);
                 services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddSingleton<TimeProvider>(Clock);
                 // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
@@ -290,6 +292,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Search.Reset();
         Klipy.Reset();
         ImageGen.Reset();
+        Decisions.Reset();
         Sandbox.Reset();
         MailCalTcpOverride = null;
         MailCalHttpOverride = null;

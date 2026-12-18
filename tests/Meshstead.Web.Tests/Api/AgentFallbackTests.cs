@@ -129,6 +129,7 @@ public class AgentFallbackTests(MeshsteadFixture f) : IAsyncLifetime
             escalateOnDoomLoop = false,
             escalateOnVerificationFailure = false,
             escalateOnContextOverflow = false,
+            escalateOnComplexTask = false,
         })).ShouldContain("at least one escalation trigger");
 
         // Clearing fallbacks while routing is enabled is refused.

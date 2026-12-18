@@ -184,6 +184,10 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.LatestSwitchReason = p.Reason;
                 snapshot.LastActivityAt = p.At;
                 break;
+            case TurnReasoningEffortResolved eff:
+                snapshot.ReasoningEffort ??= eff.Effort;
+                snapshot.LastActivityAt = eff.At;
+                break;
             case ToolCallCompleted c:
                 snapshot.OpenCalls.RemoveAll(o => o.CallId == c.CallId);
                 snapshot.LastActivityAt = c.At;

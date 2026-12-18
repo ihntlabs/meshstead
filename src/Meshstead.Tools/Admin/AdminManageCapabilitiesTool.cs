@@ -4,6 +4,7 @@ using Marten;
 using Meshstead.Config;
 using Meshstead.Agents;
 using Meshstead.Channels;
+using Meshstead.Decisions;
 using Meshstead.ImageGen;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
@@ -30,12 +31,12 @@ public sealed class AdminManageCapabilitiesTool : ITool
           "properties": {
             "target": {
               "type": "string",
-              "enum": ["search", "voice", "image_gen", "plugin", "channel"],
+              "enum": ["search", "voice", "image_gen", "decision_classifier", "plugin", "channel"],
               "description": "Which org capability to configure (non-secret changes only)."
             },
             "kind": {
               "type": "string",
-              "description": "For search: off, searxng. For image_gen: off, provider, chatgpt-account."
+              "description": "For search: off, searxng. For image_gen: off, provider, chatgpt-account. For decision_classifier: off, gemini-provider."
             },
             "url": {
               "type": "string",
@@ -72,7 +73,12 @@ public sealed class AdminManageCapabilitiesTool : ITool
             "plugin_id": { "type": "string", "description": "For plugin: bundled plugin id (e.g. github, home_assistant, mail_calendar)." },
             "channel_id": { "type": "string", "enum": ["telegram", "discord", "slack"], "description": "For channel: messaging platform." },
             "agent_id": { "type": ["string", "null"], "description": "For channel: optional dedicated agent bot id (omit for org-wide bot)." },
-            "enabled": { "type": "boolean", "description": "For plugin or channel: enable or disable/pause." }
+            "enabled": { "type": "boolean", "description": "For plugin or channel: enable or disable/pause." },
+            "timeout_ms": { "type": "integer", "description": "For decision_classifier: timeout in milliseconds (250-10000)." },
+            "confidence_threshold": { "type": "number", "description": "For decision_classifier: confidence threshold (0.50-0.99)." },
+            "triage_optional_turns": { "type": "boolean", "description": "For decision_classifier: triage shared-room optional turns." },
+            "route_model_complexity": { "type": "boolean", "description": "For decision_classifier: route upfront task complexity and auto-effort." },
+            "gate_background_learners": { "type": "boolean", "description": "For decision_classifier: gate MemoryLearner and SkillReviewer no-op runs." }
           }
         }
         """;
@@ -91,6 +97,9 @@ public sealed class AdminManageCapabilitiesTool : ITool
         bool? TtsEnabled, string? TtsKind, string? TtsProvider, string? TtsModel, string? TtsVoice,
         long? MaxAudioBytes);
     private sealed record ImageGenPlan(string Kind, string? Provider, string? Model, string? DefaultSize, string? DefaultQuality);
+    private sealed record DecisionClassifierPlan(
+        string Kind, string? Provider, string? Model, int? TimeoutMs, double? ConfidenceThreshold,
+        bool? TriageOptionalTurns, bool? RouteModelComplexity, bool? GateBackgroundLearners);
     private sealed record PluginPlan(PluginInfo Plugin, bool Enabled);
     private sealed record ChannelPlan(string ChannelId, string? AgentId, Guid ConfigId, bool Enabled, ChannelConfig Existing);
 
@@ -100,6 +109,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
         SearchPlan? Search = null,
         VoicePlan? Voice = null,
         ImageGenPlan? ImageGen = null,
+        DecisionClassifierPlan? DecisionClassifier = null,
         PluginPlan? Plugin = null,
         ChannelPlan? Channel = null);
 
@@ -265,6 +275,49 @@ public sealed class AdminManageCapabilitiesTool : ITool
                     model = setting.Model,
                     default_size = setting.DefaultSize,
                     default_quality = setting.DefaultQuality,
+                }, AdminToolHelpers.JsonOptions), vis);
+            }
+
+            case "decision_classifier":
+            {
+                var dp = p.DecisionClassifier!;
+                var existing = await session.LoadAsync<DecisionClassifierSetting>(ctx.Org.Value, ct);
+                if (dp.Kind == "off")
+                {
+                    if (existing is not null) session.Delete(existing);
+                    await session.SaveChangesAsync(ct);
+                    return ToolResult.Ok(JsonSerializer.Serialize(new { target = "decision_classifier", kind = "off" }, AdminToolHelpers.JsonOptions), vis);
+                }
+
+                var previousKind = existing?.Kind;
+                var setting = existing ?? new DecisionClassifierSetting { Id = ctx.Org.Value };
+                setting.Kind = dp.Kind;
+                setting.ProviderName = dp.Provider;
+                setting.Url = null;
+                setting.ProtectedKey = null;
+                setting.KeyLast4 = null;
+                setting.Model = dp.Model ?? (previousKind == dp.Kind ? existing?.Model : null) ?? DecisionClassifierSetting.DefaultModelFor(dp.Kind);
+                if (dp.TimeoutMs is { } tm) setting.TimeoutMs = tm;
+                if (dp.ConfidenceThreshold is { } ctVal) setting.ConfidenceThreshold = ctVal;
+                if (dp.TriageOptionalTurns is { } tot) setting.TriageOptionalTurns = tot;
+                if (dp.RouteModelComplexity is { } rmc) setting.RouteModelComplexity = rmc;
+                if (dp.GateBackgroundLearners is { } gbl) setting.GateBackgroundLearners = gbl;
+                setting.UpdatedAt = now;
+                setting.UpdatedBy = p.Admin.Id;
+                session.Store(setting);
+                await session.SaveChangesAsync(ct);
+
+                return ToolResult.Ok(JsonSerializer.Serialize(new
+                {
+                    target = "decision_classifier",
+                    kind = setting.Kind,
+                    provider = setting.ProviderName,
+                    model = setting.Model,
+                    timeout_ms = setting.TimeoutMs,
+                    confidence_threshold = setting.ConfidenceThreshold,
+                    triage_optional_turns = setting.TriageOptionalTurns,
+                    route_model_complexity = setting.RouteModelComplexity,
+                    gate_background_learners = setting.GateBackgroundLearners,
                 }, AdminToolHelpers.JsonOptions), vis);
             }
 
@@ -449,6 +502,54 @@ public sealed class AdminManageCapabilitiesTool : ITool
                     kind, provider?.Trim(), model?.Trim(), size?.Trim(), quality?.Trim())), null);
             }
 
+            case "decision_classifier":
+            {
+                if (!AdminToolHelpers.TryGetRequiredString(root, "kind", out var rawKind, out var kindErr))
+                    return (null, kindErr);
+                var kind = rawKind.Trim().ToLowerInvariant();
+                if (kind is DecisionClassifierSetting.Gemini or DecisionClassifierSetting.Jev)
+                    return (null, $"Decision classifier kind \"{kind}\" requires an API key. Configure it in Admin -> Capabilities.");
+                if (kind is not ("off" or DecisionClassifierSetting.GeminiProvider))
+                    return (null, "For non-secret decision_classifier updates, \"kind\" must be \"off\" or \"gemini-provider\".");
+
+                if (!AdminToolHelpers.TryGetOptionalString(root, "provider", out _, out var provider, out var err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalString(root, "model", out _, out var model, out err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalInt(root, "timeout_ms", out _, out var timeoutMs, out err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalBool(root, "triage_optional_turns", out _, out var triageOptional, out err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalBool(root, "route_model_complexity", out _, out var routeComplexity, out err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalBool(root, "gate_background_learners", out _, out var gateLearners, out err)) return (null, err);
+
+                double? confidence = null;
+                if (root.TryGetProperty("confidence_threshold", out var confEl) && confEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (confEl.ValueKind != JsonValueKind.Number || !confEl.TryGetDouble(out var d) || !double.IsFinite(d))
+                        return (null, "Parameter \"confidence_threshold\" must be a finite number.");
+                    confidence = d;
+                }
+
+                if (timeoutMs is { } tm && (tm < DecisionClassifierSetting.MinTimeoutMs || tm > DecisionClassifierSetting.MaxTimeoutMs))
+                    return (null, $"timeout_ms must be between {DecisionClassifierSetting.MinTimeoutMs} and {DecisionClassifierSetting.MaxTimeoutMs}.");
+                if (confidence is { } c && (c < DecisionClassifierSetting.MinConfidenceThreshold || c > DecisionClassifierSetting.MaxConfidenceThreshold))
+                    return (null, $"confidence_threshold must be between {DecisionClassifierSetting.MinConfidenceThreshold:0.00} and {DecisionClassifierSetting.MaxConfidenceThreshold:0.00}.");
+
+                if (kind == DecisionClassifierSetting.GeminiProvider)
+                {
+                    if (string.IsNullOrWhiteSpace(provider))
+                        return (null, "Parameter \"provider\" is required when kind is \"gemini-provider\".");
+                    var catalog = services.GetRequiredService<IAgentProviderCatalog>();
+                    var all = await catalog.ListProvidersAsync(ct);
+                    var match = all.FirstOrDefault(p => string.Equals(p.Id, provider.Trim(), StringComparison.OrdinalIgnoreCase));
+                    if (match is null)
+                        return (null, $"Provider '{provider.Trim()}' is not configured.");
+                    if (!string.Equals(match.Kind, "gemini", StringComparison.OrdinalIgnoreCase))
+                        return (null, $"Provider '{provider.Trim()}' has kind '{match.Kind}'; only 'gemini' providers can be reused here.");
+                    provider = match.Id;
+                }
+
+                return (new ValidatedPlan(target, admin!, DecisionClassifier: new DecisionClassifierPlan(
+                    kind, provider?.Trim(), model?.Trim(), timeoutMs, confidence, triageOptional, routeComplexity, gateLearners)), null);
+            }
+
             case "plugin":
             {
                 if (!AdminToolHelpers.TryGetRequiredString(root, "plugin_id", out var pluginId, out var pidErr))
@@ -495,7 +596,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
             }
 
             default:
-                return (null, "Parameter \"target\" must be one of: search, voice, image_gen, plugin, channel.");
+                return (null, "Parameter \"target\" must be one of: search, voice, image_gen, decision_classifier, plugin, channel.");
         }
     }
 
@@ -533,6 +634,11 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 sb.Append(p.ImageGen!.Kind == "off"
                     ? "Disable image generation"
                     : $"Update image generation ({p.ImageGen.Kind})");
+                break;
+            case "decision_classifier":
+                sb.Append(p.DecisionClassifier!.Kind == "off"
+                    ? "Disable decision classifier"
+                    : $"Update decision classifier ({p.DecisionClassifier.Kind})");
                 break;
             case "plugin":
                 sb.Append($"{(p.Plugin!.Enabled ? "Enable" : "Disable")} bundled plugin \"{p.Plugin.Plugin.Name}\" ({p.Plugin.Plugin.Id})");

@@ -14,12 +14,13 @@ public sealed record ModelRoutingPolicy
     public bool EscalateOnDoomLoop { get; init; } = true;
     public bool EscalateOnVerificationFailure { get; init; } = true;
     public bool EscalateOnContextOverflow { get; init; } = true;
+    public bool EscalateOnComplexTask { get; init; } = true;
 
     public static readonly ModelRoutingPolicy Disabled = new();
 
     [JsonIgnore]
     public bool HasAnyTrigger => Enabled
-        && (EscalateOnHighEffort || EscalateOnDoomLoop || EscalateOnVerificationFailure || EscalateOnContextOverflow);
+        && (EscalateOnHighEffort || EscalateOnDoomLoop || EscalateOnVerificationFailure || EscalateOnContextOverflow || EscalateOnComplexTask);
 
     public bool Allows(FallbackReason reason) => Enabled && reason switch
     {
@@ -27,6 +28,7 @@ public sealed record ModelRoutingPolicy
         FallbackReason.DoomLoop => EscalateOnDoomLoop,
         FallbackReason.VerificationFailed => EscalateOnVerificationFailure,
         FallbackReason.ContextOverflow => EscalateOnContextOverflow,
+        FallbackReason.ClassifiedComplex => EscalateOnComplexTask,
         _ => false,
     };
 

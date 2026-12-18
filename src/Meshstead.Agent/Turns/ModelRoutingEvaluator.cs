@@ -46,6 +46,20 @@ public static class ModelRoutingEvaluator
         return new RoutingDecision(target, primary.Chain[0], FallbackReason.HighEffort);
     }
 
+    public static RoutingDecision? EvaluateComplexTask(
+        AgentDefinition primary,
+        TurnRecord record,
+        ProviderSkips skips)
+    {
+        if (record.ProviderEntry != 0)
+            return null;
+        if (!primary.EffectiveModelRouting.Allows(FallbackReason.ClassifiedComplex))
+            return null;
+        if (ProviderChain.PickNextAvailable(primary, 0, skips) is not { } target)
+            return null;
+        return new RoutingDecision(target, primary.Chain[0], FallbackReason.ClassifiedComplex);
+    }
+
     public static RoutingDecision? EvaluateDoomLoop(
         AgentDefinition primary,
         int currentEntry,

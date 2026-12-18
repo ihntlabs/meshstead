@@ -83,6 +83,11 @@ public class ProviderFallbackTests
             .ShouldBe("Answered with deepseek-flash: gpt-6-luna hit its usage limit.");
 
     [Fact]
+    public void the_line_formats_classified_complex_escalation() =>
+        FallbackLine.For(new("anthropic", "sonnet"), new("ollama", "qwen3"), FallbackReason.ClassifiedComplex)
+            .ShouldBe("Escalated to sonnet from qwen3: classified as complex task.");
+
+    [Fact]
     public void the_line_names_providers_when_the_models_match() =>
         FallbackLine.For(new("openrouter", "m"), new("halo", "m"), FallbackReason.NotAnswering).ShouldBe("Answered with openrouter: halo isn't answering.");
 

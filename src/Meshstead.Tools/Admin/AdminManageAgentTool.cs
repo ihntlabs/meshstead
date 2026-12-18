@@ -114,7 +114,8 @@ public sealed class AdminManageAgentTool : ITool
                 "escalate_on_high_effort": { "type": "boolean" },
                 "escalate_on_doom_loop": { "type": "boolean" },
                 "escalate_on_verification_failure": { "type": "boolean" },
-                "escalate_on_context_overflow": { "type": "boolean" }
+                "escalate_on_context_overflow": { "type": "boolean" },
+                "escalate_on_complex_task": { "type": "boolean" }
               }
             }
           }
@@ -683,12 +684,14 @@ public sealed class AdminManageAgentTool : ITool
         var doomLoop = fallback?.EscalateOnDoomLoop ?? true;
         var verification = fallback?.EscalateOnVerificationFailure ?? true;
         var contextOverflow = fallback?.EscalateOnContextOverflow ?? true;
+        var complexTask = fallback?.EscalateOnComplexTask ?? true;
 
         if (!TryReadOptionalBool(el, "enabled", ref enabled, out error)
             || !TryReadOptionalBool(el, "escalate_on_high_effort", ref highEffort, out error)
             || !TryReadOptionalBool(el, "escalate_on_doom_loop", ref doomLoop, out error)
             || !TryReadOptionalBool(el, "escalate_on_verification_failure", ref verification, out error)
-            || !TryReadOptionalBool(el, "escalate_on_context_overflow", ref contextOverflow, out error))
+            || !TryReadOptionalBool(el, "escalate_on_context_overflow", ref contextOverflow, out error)
+            || !TryReadOptionalBool(el, "escalate_on_complex_task", ref complexTask, out error))
         {
             routing = null;
             return false;
@@ -701,6 +704,7 @@ public sealed class AdminManageAgentTool : ITool
             EscalateOnDoomLoop = doomLoop,
             EscalateOnVerificationFailure = verification,
             EscalateOnContextOverflow = contextOverflow,
+            EscalateOnComplexTask = complexTask,
         };
         return true;
     }

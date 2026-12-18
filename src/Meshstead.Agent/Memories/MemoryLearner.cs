@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Decisions;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -30,7 +31,8 @@ public sealed class MemoryLearner(
     IEnumerable<IKnownSecrets> secrets,
     TimeProvider clock,
     ProviderSkips skips,
-    ILogger<MemoryLearner> logger)
+    ILogger<MemoryLearner> logger,
+    IDecisionClassifier? decisionClassifier = null)
 {
     public const int MaxBatch = 200;
     public const int MaxShownMemories = 60;
@@ -103,6 +105,23 @@ public sealed class MemoryLearner(
         if (transcript.Numbered.Count == 0)
         {
             return await AdvanceEmptyBatchAsync(claim, found, transcript.UpToVersion, hasMore, ct);
+        }
+
+        if (decisionClassifier is not null && !found.Thread.OffRecord && DecisionEvaluators.CanGateTranscript(transcript.Text))
+        {
+            var policy = await decisionClassifier.GetPolicyAsync(found.Room.OrgId, ct);
+            if (policy is { GateBackgroundLearners: true })
+            {
+                var gate = await decisionClassifier.ClassifyAsync(
+                    found.Room.OrgId,
+                    DecisionEvaluators.BuildMemoryGateRequest(transcript.Text),
+                    ct);
+                if (DecisionEvaluators.ShouldSkipMemoryLearning(gate, policy.ConfidenceThreshold))
+                {
+                    logger.LogInformation("Memory learning skipped for thread {ThreadId} by {Agent} via decision classifier.", claim.ThreadId, claim.Agent);
+                    return await AdvanceEmptyBatchAsync(claim, found, transcript.UpToVersion, hasMore, ct);
+                }
+            }
         }
 
         List<CandidateFact>? parsed;
