@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, reactive, shallowRef, type InjectionKey } from 'vue'
+import { computed, reactive, ref, shallowRef, watch, type InjectionKey } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { hasCriticalVettingSignal, type DryRunState, type VettingReportView } from '@/shared/types/vetting'
 import {
   deleteMcpServer,
   listMcpServers,
@@ -15,6 +16,7 @@ import {
   setMcpToolEnabled,
   setPluginEnabled,
   syncMcpServer,
+  vetMcpServer,
   type McpRegistryEntry,
   type McpServerHealthView,
   type McpServerInput,
@@ -182,6 +184,38 @@ export function useIntegrations() {
 
   const expandedTools = shallowRef<Set<string>>(new Set())
   const confirmDelete = shallowRef<McpServerView | null>(null)
+  const mcpVetReport = shallowRef<VettingReportView | null>(null)
+  const mcpVetError = shallowRef<string | null>(null)
+  const mcpVetConfigHashAtRun = shallowRef<string | null>(null)
+  const mcpCriticalAck = ref(false)
+
+  const mcpVetConfigHash = computed(() =>
+    JSON.stringify({
+      transport: form.transport,
+      command: form.command.trim(),
+      args: parseMcpArgs(form.argsText),
+      url: form.url.trim(),
+      authKind: form.authKind,
+      authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : '',
+      trust: form.trust,
+      env: form.envRows
+        .filter((r) => r.key.trim().length > 0)
+        .map((r) => ({ key: r.key.trim(), isSecret: r.isSecret, value: r.isSecret ? '' : r.value })),
+    }),
+  )
+
+  function resetMcpVet() {
+    mcpVetReport.value = null
+    mcpVetError.value = null
+    mcpVetConfigHashAtRun.value = null
+    mcpCriticalAck.value = false
+  }
+
+  watch(mcpVetConfigHash, (next, prev) => {
+    if (next !== prev && mcpCriticalAck.value) {
+      mcpCriticalAck.value = false
+    }
+  })
 
   const existingSlugs = computed(() => mcpServers.value.map((s) => s.slug))
   const selectedPreset = computed(() => mcpPresets.find((p) => p.id === selectedPresetId.value) ?? null)
@@ -223,6 +257,7 @@ export function useIntegrations() {
     form.enabled = true
     form.trust = 'trusted'
     mcpError.value = null
+    resetMcpVet()
   }
 
   function setTransport(next: 'http' | 'stdio') {
@@ -336,6 +371,7 @@ export function useIntegrations() {
     form.enabled = server.enabled
     form.trust = server.trust ?? 'trusted'
     mcpError.value = null
+    resetMcpVet()
     formOpen.value = true
   }
 
@@ -453,6 +489,70 @@ export function useIntegrations() {
       pluginError.value = messageOf(err, 'Could not update plugin setting.')
     },
   })
+
+  const vetMcp = useMutation({
+    mutationFn: async () => {
+      const hashAtRun = mcpVetConfigHash.value
+      const nonEmptyRows = form.envRows.filter((r) => r.key.trim().length > 0)
+      // Strictly exclude form.secret and all secret EnvRow values from vetting payload.
+      const secretEnvKeys = nonEmptyRows.filter((r) => r.isSecret).map((r) => r.key.trim())
+      const plainEnv = Object.fromEntries(
+        nonEmptyRows.filter((r) => !r.isSecret).map((r) => [r.key.trim(), r.value]),
+      )
+      const res = await vetMcpServer(
+        form.transport === 'stdio'
+          ? {
+              name: form.name.trim() || effectiveSlug.value || 'mcp-server',
+              transport: 'stdio',
+              command: form.command.trim(),
+              args: parseMcpArgs(form.argsText),
+              plainEnv,
+              secretEnvKeys,
+              trust: form.trust,
+              dryRun: true,
+            }
+          : {
+              name: form.name.trim() || effectiveSlug.value || 'mcp-server',
+              transport: 'http',
+              url: form.url.trim(),
+              authKind: form.authKind,
+              authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
+              trust: form.trust,
+              dryRun: true,
+            },
+      )
+      return { res, hashAtRun }
+    },
+    onMutate: () => {
+      mcpVetError.value = null
+    },
+    onSuccess: ({ res, hashAtRun }) => {
+      mcpVetReport.value = res
+      mcpVetConfigHashAtRun.value = hashAtRun
+      mcpVetError.value = null
+      if (hasCriticalVettingSignal(res.disclosure, res)) {
+        mcpCriticalAck.value = false
+      }
+    },
+    onError: (err) => {
+      mcpVetError.value = messageOf(err, 'Sandboxed dry-run failed.')
+    },
+  })
+
+  const mcpVetState = computed<DryRunState>(() => {
+    if (vetMcp.isPending.value) return 'running'
+    if (mcpVetReport.value) {
+      if (mcpVetConfigHashAtRun.value !== null && mcpVetConfigHashAtRun.value !== mcpVetConfigHash.value) {
+        return 'stale'
+      }
+      if (mcpVetReport.value.dryRunExecuted) return 'completed'
+    }
+    return 'idle'
+  })
+
+  const mcpHasCritical = computed(() =>
+    hasCriticalVettingSignal(mcpVetReport.value?.disclosure, mcpVetReport.value),
+  )
 
   const saveMcp = useMutation({
     mutationFn: () => {
@@ -613,6 +713,7 @@ export function useIntegrations() {
 
   const canSubmitMcp = computed(() => {
     if (saveMcp.isPending.value) return false
+    if (mcpHasCritical.value && !mcpCriticalAck.value) return false
     if (effectiveSlug.value.length < 2) return false
     if (form.name.trim().length === 0) return false
     if (form.transport === 'stdio') return form.command.trim().length > 0
@@ -648,6 +749,11 @@ export function useIntegrations() {
     canSubmitMcp,
     isSavingMcp,
     isMcpBusy,
+    mcpVetReport,
+    mcpVetError,
+    mcpVetState,
+    mcpCriticalAck,
+    runVetMcp: () => vetMcp.mutate(),
     confirmDelete,
     selectedCatalogEntry,
 
