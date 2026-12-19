@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, BrowserProfileView, BrowserRecordingStateView, ChatMessage, ChatSearchResponse, Checkpoint, CompiledBrowserSkillDraft, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadBrowserSessionStatusView, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, BrowserProfileView, BrowserRecordingStateView, ChatMessage, ChatSearchResponse, Checkpoint, CompiledBrowserSkillDraft, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, PutRoomWorkspaceBindingInput, ReasoningEffort, Room, RoomNotice, RoomWorkspaceBindingView, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadBrowserSessionStatusView, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -296,3 +296,12 @@ export const removeMessageReaction = (threadId: string, messageId: string, emoji
     `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/reactions?emoji=${encodeURIComponent(emoji)}`,
     { method: 'DELETE' },
   )
+
+export const getRoomWorkspaceBinding = (roomId: string) =>
+  api<RoomWorkspaceBindingView>(`/api/rooms/${encodeURIComponent(roomId)}/workspace-binding`)
+
+export const putRoomWorkspaceBinding = (roomId: string, body: PutRoomWorkspaceBindingInput) =>
+  api<RoomWorkspaceBindingView>(`/api/rooms/${encodeURIComponent(roomId)}/workspace-binding`, {
+    method: 'PUT',
+    body,
+  })

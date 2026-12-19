@@ -603,3 +603,48 @@ export type MessageAlertEvent = {
   at: string
   notify: boolean
 }
+
+export type WorkspaceTargetKind = 'managed_sandbox' | 'node_worktree' | 'node_direct'
+export type GitCheckpointMode = 'off' | 'git_stash'
+export type NodeWorkspacePosture = 'Scrubbed' | 'DevToolchain' | 'Unconfined'
+
+export type AdvertisedWorkspaceRootView = {
+  alias: string
+  isGitRepo: boolean
+  displayLeaf: string
+}
+
+export type EligibleWorkspaceDeviceView = {
+  id: string
+  name: string
+  online: boolean
+  paused: boolean
+  workspacePosture: NodeWorkspacePosture
+  allowGitWorktrees: boolean
+  roots: AdvertisedWorkspaceRootView[]
+}
+
+export type RoomWorkspaceBindingView = {
+  workspaceKey: string
+  targetKind: WorkspaceTargetKind
+  deviceId: string | null
+  deviceName: string | null
+  deviceOnline: boolean
+  devicePaused: boolean
+  devicePosture: NodeWorkspacePosture | null
+  rootAlias: string | null
+  displayLeaf: string | null
+  worktreeBranch: string | null
+  gitCheckpointMode: GitCheckpointMode
+  allowPersonalDevices: boolean
+  allowDirectNodeWorkspaces: boolean
+  eligibleDevices: EligibleWorkspaceDeviceView[]
+}
+
+export type PutRoomWorkspaceBindingInput = {
+  targetKind: WorkspaceTargetKind
+  deviceId?: string | null
+  rootAlias?: string | null
+  worktreeBranch?: string | null
+  gitCheckpointMode?: GitCheckpointMode
+}

@@ -18,6 +18,7 @@ import {
   listProviderModels,
   listProviders,
   renameAdminOrg,
+  setAdminDirectNodeWorkspaces,
   setAdminPersonalDevices,
   setAdminSkillReviewModel,
   type SkillReviewModel,
@@ -35,11 +36,14 @@ const devicesError = shallowRef<string | null>(null)
 const reviewModelError = shallowRef<string | null>(null)
 const hydrated = shallowRef(false)
 const allowPersonalDevices = shallowRef(true)
+const allowDirectNodeWorkspaces = shallowRef(true)
 const reviewProvider = shallowRef('')
 const reviewModel = shallowRef('')
 
 const personalDevicesToggleId = useId()
 const personalDevicesDescId = useId()
+const directNodeWorkspacesToggleId = useId()
+const directNodeWorkspacesDescId = useId()
 const reviewProviderId = useId()
 const reviewModelId = useId()
 
@@ -56,6 +60,7 @@ watch(
   (v) => {
     if (!v) return
     allowPersonalDevices.value = v.allowPersonalDevices ?? true
+    allowDirectNodeWorkspaces.value = v.allowDirectNodeWorkspaces ?? true
     if (hydrated.value) return
     hydrated.value = true
     name.value = v.name
@@ -102,6 +107,28 @@ const personalDevicesMutation = useMutation({
   },
   onError: (e) => {
     const message = e instanceof ApiError ? e.message : 'Could not update personal devices setting.'
+    devicesError.value = message
+    toast.error(message)
+  },
+})
+
+const directNodeWorkspacesMutation = useMutation({
+  mutationFn: (nextAllowed: boolean) => setAdminDirectNodeWorkspaces(nextAllowed),
+  onMutate: () => {
+    devicesError.value = null
+  },
+  onSuccess: (updated) => {
+    allowDirectNodeWorkspaces.value = updated.allowDirectNodeWorkspaces
+    toast.success(
+      updated.allowDirectNodeWorkspaces
+        ? 'Direct (unsandboxed) node workspaces enabled.'
+        : 'Direct (unsandboxed) node workspaces disabled. Git worktrees stay active.',
+    )
+    void queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
+  },
+  onError: (e) => {
+    const message = e instanceof ApiError ? e.message : 'Could not update direct node workspaces setting.'
     devicesError.value = message
     toast.error(message)
   },
@@ -231,6 +258,28 @@ function submit() {
             </label>
             <FieldDescription :id="personalDevicesDescId">
               Enabled by default. Turning this off immediately disconnects all active <code class="font-mono text-xs">/hubs/node</code> connections and blocks new device pairings across your {{ nouns.org }}.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <label
+              :class="[
+                'flex min-h-12 items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 pointer-coarse:min-h-11',
+                allowPersonalDevices ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+              ]"
+            >
+              <Checkbox
+                :id="directNodeWorkspacesToggleId"
+                data-allow-direct-node-workspaces
+                class="mt-0.5"
+                :model-value="allowDirectNodeWorkspaces"
+                :disabled="!allowPersonalDevices || directNodeWorkspacesMutation.isPending.value"
+                :aria-describedby="directNodeWorkspacesDescId"
+                @update:model-value="(v) => directNodeWorkspacesMutation.mutate(v === true)"
+              />
+              <span class="font-semibold">Allow direct (unsandboxed) node workspaces</span>
+            </label>
+            <FieldDescription :id="directNodeWorkspacesDescId">
+              Allows members to bind a private chat directly to a live local folder without a Git worktree. Turning this off unbinds active direct-folder rooms while preserving Git worktree bindings.
             </FieldDescription>
           </Field>
         </div>
