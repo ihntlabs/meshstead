@@ -62,7 +62,7 @@ internal static class VetMcpUrlHelper
         return new CapabilityFinding(
             isMetadata ? FindingSeverity.Critical : FindingSeverity.Warning,
             CapabilitySignalKind.PrivateNetworkHost,
-            slug,
+            $"mcp:{slug}",
             urlErr);
     }
 

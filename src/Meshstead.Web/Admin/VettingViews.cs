@@ -1,5 +1,6 @@
 using Meshstead.Extensions;
 using Meshstead.Mcp;
+using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools.Vetting;
 
@@ -241,12 +242,10 @@ public sealed record VettingReportView(
 
         if (extraFindings is { Count: > 0 })
         {
-            var mergedDisclosureFindings = new List<CapabilityFinding>(disclosure.Findings.Count + extraFindings.Count);
-            mergedDisclosureFindings.AddRange(disclosure.Findings);
-            mergedDisclosureFindings.AddRange(extraFindings);
+            var mergedDisclosureFindings = CapabilityDisclosure.MergeFindings(disclosure.Findings, extraFindings);
 
             var hasCritical = disclosure.HasCriticalFindings
-                || extraFindings.Any(f => f.Severity == FindingSeverity.Critical);
+                || mergedDisclosureFindings.Any(f => f.Severity == FindingSeverity.Critical);
             var riskLevel = CapabilityDisclosure.ComputeRiskLevel(
                 mergedDisclosureFindings,
                 disclosure.HasStdioCommands,
@@ -259,10 +258,7 @@ public sealed record VettingReportView(
                 RiskLevel = riskLevel,
             };
 
-            var mergedCombined = new List<CapabilityFinding>(combined.Count + extraFindings.Count);
-            mergedCombined.AddRange(combined);
-            mergedCombined.AddRange(extraFindings);
-            combined = mergedCombined;
+            combined = CapabilityDisclosure.MergeFindings(combined, extraFindings);
 
             if (extraFindings.Any(f => f.Severity == FindingSeverity.Critical))
             {
@@ -283,7 +279,7 @@ public sealed record VettingReportView(
             [.. report.ExecutableProbes.Select(VettingExecutableProbeView.Of)],
             [.. report.McpProbes.Select(VettingMcpProbeView.Of)],
             [.. combined.Select(VettingFindingView.Of)],
-            report.Summary,
+            report.Summary is null ? null : InvisibleUnicode.Sanitize(report.Summary),
             Math.Max(0L, (long)report.Elapsed.TotalMilliseconds));
     }
 }
@@ -302,17 +298,17 @@ public sealed record SkillVettingView(
     {
         var executablePaths = pack.Files
             .Where(f => ScriptStaticScanner.IsExecutablePath(f.Path))
-            .Select(f => f.Path)
+            .Select(f => InvisibleUnicode.Sanitize(f.Path))
             .Order(StringComparer.Ordinal)
             .ToList();
 
         return new(
-            pack.Name,
-            pack.Description,
+            InvisibleUnicode.Sanitize(pack.Name),
+            InvisibleUnicode.Sanitize(pack.Description),
             pack.Files.Count,
             executablePaths.Count > 0,
             executablePaths,
-            pack.Dropped,
+            [.. pack.Dropped.Select(InvisibleUnicode.Sanitize)],
             VettingReportView.Of(report));
     }
 }

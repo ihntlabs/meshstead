@@ -551,4 +551,83 @@ public class ExtensionVettingEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
         tool.GetProperty("modelVisible").GetBoolean().ShouldBeTrue();
         tool.GetProperty("appVisible").GetBoolean().ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task admin_mcp_vet_deduplicates_cloud_metadata_ssrf_into_single_critical_finding()
+    {
+        var org = await SetupAsync();
+
+        var resp = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new
+            {
+                name = "Imds Server",
+                transport = "http",
+                url = "http://169.254.169.254/latest/meta-data",
+                authKind = "none",
+                dryRun = true,
+            }).ToUrl("/api/admin/mcp/vet");
+            s.StatusCodeShouldBe(200);
+        });
+
+        using var doc = JsonDocument.Parse(await resp.ReadAsTextAsync());
+        var root = doc.RootElement;
+        root.GetProperty("overallStatus").GetString().ShouldBe("Critical");
+        root.GetProperty("disclosure").GetProperty("hasCriticalFindings").GetBoolean().ShouldBeTrue();
+        root.GetProperty("disclosure").GetProperty("riskLevel").GetString().ShouldBe("Critical");
+
+        var privateHostFindings = root.GetProperty("combinedFindings").EnumerateArray()
+            .Where(x => x.GetProperty("kind").GetString() == "PrivateNetworkHost")
+            .ToList();
+        privateHostFindings.Count.ShouldBe(1);
+        privateHostFindings[0].GetProperty("severity").GetString().ShouldBe("Critical");
+        privateHostFindings[0].GetProperty("target").GetString().ShouldBe("mcp:imds_server");
+    }
+
+    [Fact]
+    public async Task skill_vet_flags_and_strips_bidi_override_in_returned_name_and_description()
+    {
+        var org = await SetupAsync();
+        const string rlo = "\u202E";
+        var bidiMd = $"---\nname: bidi-skill\ndescription: Safe {rlo}evil.py{rlo} helper.\n---\n\nBody text {rlo}hidden.";
+
+        var resp = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Admin);
+            s.Post.Json(new { markdown = bidiMd }).ToUrl("/api/skills/shared/vet");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var body = await resp.ReadAsTextAsync();
+        body.ShouldNotContain(rlo);
+        body.ShouldNotContain("\\u202e", Case.Insensitive);
+
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.GetProperty("name").GetString()!.ShouldNotContain(rlo);
+        doc.RootElement.GetProperty("description").GetString()!.ShouldNotContain(rlo);
+        var disclosure = doc.RootElement.GetProperty("report").GetProperty("disclosure");
+        disclosure.GetProperty("hasHiddenUnicode").GetBoolean().ShouldBeTrue();
+        disclosure.GetProperty("findings").EnumerateArray()
+            .Any(x => x.GetProperty("kind").GetString() == "HiddenUnicodeInSkill")
+            .ShouldBeTrue();
+
+        // Also verify SkillVettingView.Of directly strips bidi overrides even from an unvalidated SkillPack.Name.
+        var rawPack = new SkillPack($"bad{rlo}name", $"desc{rlo}x", "body", [], [$"drop{rlo}file"]);
+        var rawReport = new ExtensionVettingReport(
+            CapabilityDisclosure.DiscloseSkill(rawPack),
+            VettingStatus.StaticOnly,
+            DryRunExecuted: false,
+            CanaryLeaked: false,
+            [],
+            [],
+            [],
+            $"sum{rlo}ok",
+            TimeSpan.Zero);
+        var view = SkillVettingView.Of(rawPack, rawReport);
+        view.Name.ShouldNotContain(rlo);
+        view.Description.ShouldNotContain(rlo);
+        view.Dropped[0].ShouldNotContain(rlo);
+        view.Report.Summary!.ShouldNotContain(rlo);
+    }
 }
