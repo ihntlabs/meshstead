@@ -25,8 +25,8 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
     ];
 
     private const string GuideBody =
-        $"""
-        _Bundled skill version: {Version}_
+        $$$"""
+        _Bundled skill version: {{{Version}}}_
 
         Use this guide when explaining how Meshstead is organized, where a setting lives, or how its core features and safety boundaries work.
 
@@ -104,6 +104,36 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         ## Skill Scripts & Declarative Workspace Verification
         - **Skill scripts (`skill_run_script`)**: Skills can bundle helper scripts under `scripts/` (`.py`, `.sh`, `.bash`, `.js`, `.mjs`, `.cjs`) and run them directly in the workspace sandbox without copying them by hand.
         - **Workspace verification hooks**: Repositories can declare `<!-- meshstead:verify <command> -->` or YAML frontmatter `verify:` in `.meshstead.md`, `AGENTS.md`, or `CLAUDE.md` so pre-completion verification cites the exact project checks after code or config edits.
+
+        ## Programmatic Tool Calling (Code Mode)
+        - Inside `execute_code`, `terminal`, and `skill_run_script` on person/room workspaces (never scratch, MCP, or background `process` daemons), `MESHSTEAD_CODE_MODE_URL` and an ephemeral `MESHSTEAD_CODE_MODE_TOKEN` let scripts batch **read-only** Meshstead tools locally and return only filtered summaries.
+        - **Endpoints** (always send `Authorization: Bearer $MESHSTEAD_CODE_MODE_TOKEN`):
+          - `GET $MESHSTEAD_CODE_MODE_URL/v1/tools` (optional `?q=<kw>&group=<grp>`) — lists read-only tools authorized for this turn.
+          - `POST $MESHSTEAD_CODE_MODE_URL/v1/call` — body `{"tool":"...","arguments":{...}}` for a single call, or `{"calls":[{"id":"1","tool":"...","arguments":{...}},...]}` (up to 8 calls, 4 concurrent).
+        - **Python (`urllib.request`)**:
+          ```python
+          import json, os, urllib.request
+          url, tok = os.environ["MESHSTEAD_CODE_MODE_URL"], os.environ["MESHSTEAD_CODE_MODE_TOKEN"]
+          hdr = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+          tools = json.load(urllib.request.urlopen(urllib.request.Request(f"{url}/v1/tools", headers=hdr)))
+          body = json.dumps({"calls": [{"id": "1", "tool": "list_files", "arguments": {"path": "."}}]}).encode()
+          res = json.load(urllib.request.urlopen(urllib.request.Request(f"{url}/v1/call", data=body, headers=hdr)))
+          ```
+        - **Node (`fetch`)**:
+          ```js
+          const { MESHSTEAD_CODE_MODE_URL: url, MESHSTEAD_CODE_MODE_TOKEN: tok } = process.env;
+          const headers = { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" };
+          const tools = await (await fetch(`${url}/v1/tools`, { headers })).json();
+          const res = await (await fetch(`${url}/v1/call`, {
+            method: "POST", headers, body: JSON.stringify({ tool: "list_files", arguments: { path: "." } }),
+          })).json();
+          ```
+        - **Shell (`curl`)**:
+          ```bash
+          curl -fsS -H "Authorization: Bearer $MESHSTEAD_CODE_MODE_TOKEN" "$MESHSTEAD_CODE_MODE_URL/v1/tools"
+          curl -fsS -X POST -H "Authorization: Bearer $MESHSTEAD_CODE_MODE_TOKEN" -H "Content-Type: application/json" \
+            -d '{"tool":"list_files","arguments":{"path":"."}}' "$MESHSTEAD_CODE_MODE_URL/v1/call"
+          ```
         """;
 
     private const string IntegrationsBody =
