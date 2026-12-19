@@ -356,6 +356,53 @@ public sealed class CodeModePolicyAndBrokerTests
     }
 
     [Fact]
+    public async Task EgressWindows_admits_connect_port_80_for_node_fetch_and_refuses_connect_443_and_s_m()
+    {
+        var windows = new EgressWindows(new FixedPolicy(EgressPolicy.Off));
+        var ctx = MakeContext();
+        var allowed = new[] { "read_file" }.ToFrozenSet(StringComparer.Ordinal);
+
+        // No open lease -> CONNECT :80 refused with NoCommand (does NOT pollute Record).
+        using (var noLeaseWin = await windows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None))
+        {
+            using var conn = windows.Register(RoomKey);
+            conn.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64)!
+                .Refused.ShouldBe(EgressRefusal.NoCommand);
+            noLeaseWin.Record.IsEmpty.ShouldBeTrue();
+        }
+
+        // Open with live CodeModeLease while OrgOn == false:
+        // - CONNECT tools.meshstead.internal:80 is admitted (Node 24 undici fetch with NODE_USE_ENV_PROXY=1).
+        // - CONNECT tools.meshstead.internal:443 is refused (Code Mode speaks plaintext HTTP/1.1, not TLS).
+        var lease = CodeModeLease.Mint(RoomKey, ctx, allowed, DateTimeOffset.UtcNow.AddMinutes(5));
+        using (var win = await windows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: lease))
+        {
+            using (var conn80 = windows.Register(RoomKey))
+            {
+                conn80.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64).ShouldBeNull();
+                conn80.CodeModeAdmitted.ShouldBeTrue();
+                conn80.Open().Refused.ShouldBeNull();
+                conn80.TryResolveCodeMode(lease.Token, out var resolved).ShouldBeTrue();
+                ReferenceEquals(resolved, lease).ShouldBeTrue();
+            }
+
+            using (var conn443 = windows.Register(RoomKey))
+            {
+                conn443.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, EgressDecision.HttpsPort, overRate: false, maxOpen: 64)!
+                    .Refused.ShouldBe(EgressRefusal.Off);
+                conn443.CodeModeAdmitted.ShouldBeFalse();
+            }
+        }
+        lease.IsLive.ShouldBeFalse();
+
+        // Scratch s- and MCP m- keys are hard refused on CONNECT :80.
+        using (var sConn = windows.Register(ScratchKey))
+            sConn.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64)!.Refused.ShouldBe(EgressRefusal.Off);
+        using (var mConn = windows.Register(McpKey))
+            mConn.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64)!.Refused.ShouldBe(EgressRefusal.Off);
+    }
+
+    [Fact]
     public async Task EgressWindows_disambiguates_concurrent_leases_in_shared_room_and_cuts_only_closed_window()
     {
         var windows = new EgressWindows(new FixedPolicy(EgressPolicy.Off));

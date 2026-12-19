@@ -187,6 +187,73 @@ public sealed class CodeModeIntegrationTests(MeshsteadFixture f) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task connect_port_80_tunnel_serves_origin_form_discovery_and_calls_with_zero_network_use_rows()
+    {
+        await using var env = await StartEnvironmentAsync();
+        var setup = await SetupPrivateConversationAsync(env.Host, DefaultAgentTools, workspaceNetworkOff: true);
+        var workspaceKey = WorkspaceKey.ForPerson(setup.PersonId, setup.AgentId);
+
+        string? toolsBody = null;
+        string? callBody = null;
+
+        env.Sandbox.OnRunAsync = async (ws, req, ct) =>
+        {
+            ws.ShouldBe(workspaceKey);
+            var token = req.CodeModeToken!;
+
+            // Simulate Node 24 undici EnvHttpProxyAgent: CONNECT tools.meshstead.internal:80 preamble,
+            // followed by raw origin-form HTTP/1.1 requests inside the tunnel.
+            var toolsResp = await SendCodeModeAsync(env.Port, ws, "GET",
+                "/v1/tools", token, bodyJson: null, ct, kind: EgressKind.Connect);
+            toolsResp.EgressAnswer.ShouldBe("OK");
+            toolsResp.StatusCode.ShouldBe(200);
+            toolsBody = toolsResp.Body;
+
+            var callResp = await SendCodeModeAsync(env.Port, ws, "POST",
+                "/v1/call", token, """{"tool":"current_time","arguments":{}}""", ct, kind: EgressKind.Connect);
+            callResp.EgressAnswer.ShouldBe("OK");
+            callResp.StatusCode.ShouldBe(200);
+            callBody = callResp.Body;
+
+            return new RunResult(0, "connect ok\n", "", RunEnd.Exited, false);
+        };
+
+        var result = await RunExecuteCodeAsync(env.Host, setup.Context);
+
+        result.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        result.Content.ShouldStartWith($"exit 0\n{NetworkLine.None}\n");
+        result.Content.ShouldContain("connect ok");
+
+        using (var toolsDoc = JsonDocument.Parse(toolsBody!))
+        {
+            toolsDoc.RootElement.GetProperty("ok").GetBoolean().ShouldBeTrue();
+            var names = toolsDoc.RootElement.GetProperty("tools")
+                .EnumerateArray()
+                .Select(e => e.GetProperty("name").GetString()!)
+                .ToFrozenSet(StringComparer.Ordinal);
+            names.ShouldContain("current_time");
+        }
+
+        using (var callDoc = JsonDocument.Parse(callBody!))
+        {
+            callDoc.RootElement.GetProperty("ok").GetBoolean().ShouldBeTrue();
+            callDoc.RootElement.GetProperty("tool").GetString().ShouldBe("current_time");
+        }
+
+        // Zero NetworkUse rows and zero approval cards persisted in Postgres.
+        await using (var q = env.Host.DocumentStore().QuerySession())
+        {
+            (await q.Query<NetworkUse>().CountAsync()).ShouldBe(0);
+            (await q.Query<EgressApprovalRequest>().CountAsync()).ShouldBe(0);
+        }
+
+        // Post-dispose replay over CONNECT :80 is refused at egress admission (NO NoCommand).
+        var replay = await SendPreambleOnlyAsync(env.Port, workspaceKey, EgressKind.Connect,
+            CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort);
+        replay.ShouldBe("NO NoCommand");
+    }
+
+    [Fact]
     public async Task works_with_org_network_off_while_external_host_and_non_persistent_keys_are_refused()
     {
         await using var env = await StartEnvironmentAsync();
@@ -682,7 +749,8 @@ public sealed class CodeModeIntegrationTests(MeshsteadFixture f) : IAsyncLifetim
         string target,
         string bearerToken,
         string? bodyJson,
-        CancellationToken ct)
+        CancellationToken ct,
+        EgressKind kind = EgressKind.Http)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
@@ -691,7 +759,8 @@ public sealed class CodeModeIntegrationTests(MeshsteadFixture f) : IAsyncLifetim
         await client.ConnectAsync(IPAddress.Loopback, port, linked.Token);
         await using var stream = client.GetStream();
 
-        var preamble = $"{EgressWire.Version} {EgressToken} {workspaceKey} HTTP {CodeModeLimits.VirtualHost} {CodeModeLimits.VirtualPort}\n";
+        var kindStr = kind == EgressKind.Connect ? "CONNECT" : "HTTP";
+        var preamble = $"{EgressWire.Version} {EgressToken} {workspaceKey} {kindStr} {CodeModeLimits.VirtualHost} {CodeModeLimits.VirtualPort}\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(preamble), linked.Token);
 
         var egressAnswer = await ReadLineAsync(stream, TimeSpan.FromSeconds(5));
