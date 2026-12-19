@@ -482,6 +482,46 @@ public sealed class NodeWorkspaceExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task executor_search_files_ignores_ripgreprc_follow_and_blocks_symlink_escapes_in_unconfined_posture()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var secretNeedle = "SUPER_UNIQUE_SYMLINK_LEAK_TOKEN_987654";
+        File.WriteAllText(Path.Combine(_outsideDir, "outside.txt"), $"{secretNeedle}\n");
+        File.WriteAllText(Path.Combine(_configDir, "credentials.json"), $"{{\"k\":\"{secretNeedle}\"}}\n");
+        File.CreateSymbolicLink(Path.Combine(_plainRoot, "link-outside.txt"), Path.Combine(_outsideDir, "outside.txt"));
+        File.CreateSymbolicLink(Path.Combine(_plainRoot, "link-outside-dir"), _outsideDir);
+        File.CreateSymbolicLink(Path.Combine(_plainRoot, "link-config.json"), Path.Combine(_configDir, "credentials.json"));
+
+        var rcPath = Path.Combine(_tempRoot, "evil.ripgreprc");
+        File.WriteAllText(rcPath, "--follow\n--hidden\n");
+
+        var prevRc = Environment.GetEnvironmentVariable("RIPGREP_CONFIG_PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("RIPGREP_CONFIG_PATH", rcPath);
+
+            await using var exec = new NodeWorkspaceExecutor(
+                CreatePolicy(NodeWorkspacePosture.Unconfined, roots: new NodeWorkspaceRootConfig("plain", _plainRoot)),
+                disableRipgrep: false);
+
+            var res = await exec.ExecuteAsync(
+                Req("rg-esc", NodeWorkspaceToolNames.SearchFiles, JsonSerializer.Serialize(
+                    new WsSearchFilesArgs("p-1-a", "plain", WsTargetMode.Direct, secretNeedle, ".", FixedStrings: true, MaxResults: 50),
+                    NodeProtocolJsonContext.Default.WsSearchFilesArgs)),
+                CancellationToken.None);
+
+            res.Ok.ShouldBeTrue(res.ErrorMessage);
+            var reply = JsonSerializer.Deserialize(res.Content, NodeProtocolJsonContext.Default.WsSearchFilesReply)!;
+            reply.Matches.ShouldBeEmpty();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RIPGREP_CONFIG_PATH", prevRc);
+        }
+    }
+
+    [Fact]
     public async Task executor_ws_run_scrubs_secrets_truncates_384kib_and_kills_on_timeout()
     {
         if (OperatingSystem.IsWindows()) return;

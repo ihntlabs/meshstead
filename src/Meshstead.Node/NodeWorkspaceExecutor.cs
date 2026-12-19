@@ -507,8 +507,14 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
         };
         psi.Environment.Clear();
         foreach (var (k, v) in BuildWorkspaceEnvironment())
+        {
+            if (string.Equals(k, "RIPGREP_CONFIG_PATH", StringComparison.OrdinalIgnoreCase))
+                continue;
             psi.Environment[k] = v;
+        }
 
+        psi.ArgumentList.Add("--no-config");
+        psi.ArgumentList.Add("--no-follow");
         psi.ArgumentList.Add("--line-number");
         psi.ArgumentList.Add("--no-heading");
         psi.ArgumentList.Add("--color=never");
@@ -593,7 +599,21 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
         if (!int.TryParse(line.AsSpan(firstColon + 1, secondColon - firstColon - 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineNo))
             return null;
 
-        var relPath = ToRelativeSlashPath(activeBase, rawPath);
+        string canonical;
+        try
+        {
+            var candidate = Path.IsPathRooted(rawPath) ? rawPath : Path.Combine(activeBase, rawPath);
+            canonical = NodePolicy.CanonicalizePath(candidate, Policy.HomeDir);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (!NodePolicy.IsPathWithinPrefix(canonical, activeBase) || Policy.IsPathInProtectedWorkspaceLocation(canonical))
+            return null;
+
+        var relPath = ToRelativeSlashPath(activeBase, canonical);
         var text = Scrub(line[(secondColon + 1)..]);
         if (text.Length > MaxSearchLineLength)
             text = text[..MaxSearchLineLength];
