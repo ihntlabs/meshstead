@@ -16,6 +16,8 @@ public sealed class ExtensionCapabilities
     public List<string> NetworkHosts { get; set; } = [];
     public List<string> RequiredSecretKeys { get; set; } = [];
     public List<string> ScriptPaths { get; set; } = [];
+    public DisclosureRiskLevel RiskLevel { get; set; } = DisclosureRiskLevel.Low;
+    public bool HasHiddenUnicode { get; set; }
 }
 
 /// <summary>
