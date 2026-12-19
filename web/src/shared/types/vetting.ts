@@ -192,7 +192,10 @@ export function riskMeta(level: DisclosureRiskLevel): { label: string; className
 
 export function statusMeta(status: VettingStatus, canaryLeaked = false): { label: string; className: string } {
   if (canaryLeaked || status === 'Critical') {
-    return { label: 'Critical: Canary leak', className: 'bg-destructive/15 text-destructive' }
+    return {
+      label: canaryLeaked ? 'Critical: Canary leak' : 'Critical findings',
+      className: 'bg-destructive/15 text-destructive',
+    }
   }
   switch (status) {
     case 'Passed':

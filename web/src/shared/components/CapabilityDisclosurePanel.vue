@@ -25,6 +25,7 @@ const props = withDefaults(defineProps<{
   dryRunError?: string | null
   canDryRun?: boolean
   showDryRunButton?: boolean
+  dryRunLabel?: string
 }>(), {
   disclosure: null,
   report: null,
@@ -32,6 +33,7 @@ const props = withDefaults(defineProps<{
   dryRunError: null,
   canDryRun: undefined,
   showDryRunButton: true,
+  dryRunLabel: 'Run sandboxed dry-run',
 })
 
 const emit = defineEmits<{
@@ -267,7 +269,7 @@ const executionTrace = computed(() => {
           data-run-dry-run
           @click="emit('dryRun')"
         >
-          {{ effectiveDryRunState === 'running' ? 'Running dry-run…' : effectiveDryRunState === 'stale' ? 'Re-run dry-run' : 'Run sandboxed dry-run' }}
+          {{ effectiveDryRunState === 'running' ? 'Checking…' : effectiveDryRunState === 'stale' ? 'Re-run dry-run' : dryRunLabel }}
         </Button>
       </div>
 

@@ -545,7 +545,7 @@ export function useIntegrations() {
       if (mcpVetConfigHashAtRun.value !== null && mcpVetConfigHashAtRun.value !== mcpVetConfigHash.value) {
         return 'stale'
       }
-      if (mcpVetReport.value.dryRunExecuted) return 'completed'
+      return 'completed'
     }
     return 'idle'
   })

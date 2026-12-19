@@ -91,14 +91,27 @@ watch(
       importScope.value = 'room'
       importAllAgents.value = false
       importSharedAgents.value = []
+      if (agentRooms.value.length === 1) {
+        importRoomId.value = agentRooms.value[0]!.id
+      }
     }
   },
 )
 
-watch(importScope, () => {
-  if (props.open && importFile.value) {
-    void runVet(importFile.value, false)
+watch(agentRooms, (list) => {
+  if (props.open && importScope.value === 'room' && !importRoomId.value && list.length === 1) {
+    importRoomId.value = list[0]!.id
   }
+})
+
+watch([importScope, importRoomId], ([scope, roomId], [prevScope, prevRoomId]) => {
+  if (!props.open || !importFile.value) return
+  if (scope === prevScope && roomId === prevRoomId) return
+  if (scope === 'room' && !roomId) {
+    resetVetting()
+    return
+  }
+  void runVet(importFile.value, false)
 })
 
 function closeImport() {
@@ -121,6 +134,9 @@ function parseMarkdownPreview(text: string) {
 }
 
 async function runVet(file: File, dryRun: boolean) {
+  if (importScope.value === 'room' && props.agent !== SHARED_SCOPE && !importRoomId.value) {
+    return
+  }
   const seq = ++vetSeq
   vetError.value = null
   if (dryRun) {
@@ -225,6 +241,7 @@ const importer = useMutation({
 
 const submitDisabled = computed(() =>
   !importFile.value
+  || staticVetting.value
   || (importScope.value === 'room' && !importRoomId.value)
   || (importScope.value === 'library' && !importAllAgents.value && importSharedAgents.value.length === 0)
   || (hasCritical.value && !criticalAck.value)

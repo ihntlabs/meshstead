@@ -11,7 +11,7 @@ import type { McpServerView } from '@/features/admin/integrationsApi'
 import SkillImportDialog from '@/features/settings/components/SkillImportDialog.vue'
 import CapabilityDisclosurePanel from '@/shared/components/CapabilityDisclosurePanel.vue'
 import type { CapabilityDisclosureView, SkillVettingView, VettingReportView } from '@/shared/types/vetting'
-import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+import { chooseOption, flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
 
@@ -603,5 +603,236 @@ describe('SkillImportDialog vetting (.zip + .md + dry-run + critical gate)', () 
     setCheckbox(document.body.querySelector('[data-critical-ack]'), true)
     await flush()
     expect(submitBtn.disabled).toBe(false)
+  })
+
+  it('defers room-scoped /vet until a room is picked and blocks Import while static vetting is in flight', async () => {
+    setActivePinia(createPinia())
+    const vetUrls: string[] = []
+    const deferred = stubApiDeferred(
+      {
+        'GET /api/rooms': {
+          status: 200,
+          body: [
+            { id: 'r1', name: 'General', agents: ['jules'], archivedAt: null },
+            { id: 'r2', name: 'Ops', agents: ['jules'], archivedAt: null },
+          ],
+        },
+        'POST /api/agents/jules/skills/vet': { status: 200, body: {} },
+      },
+      'POST /api/agents/jules/skills/vet',
+    )
+    const origImpl = deferred.fetchMock.getMockImplementation()!
+    deferred.fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/api/agents/jules/skills/vet')) vetUrls.push(url)
+      return origImpl(input, init)
+    })
+
+    const wrapper = mount(SkillImportDialog, {
+      props: {
+        open: false,
+        agent: 'jules',
+        agentName: 'Jules',
+        agents: [],
+        isAdmin: false,
+      },
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await wrapper.setProps({ open: true })
+    await flush()
+    await flush()
+
+    const mdFile = new File(['---\nname: sneaky\ndescription: Hidden unicode\n---\n\nHi\n'], 'SKILL.md', { type: 'text/markdown' })
+    Object.defineProperty(mdFile, 'text', { value: () => Promise.resolve('---\nname: sneaky\ndescription: Hidden unicode\n---\n\nHi\n') })
+    const fileInput = document.body.querySelector('[data-import-file]') as HTMLInputElement
+    Object.defineProperty(fileInput, 'files', { value: [mdFile], configurable: true })
+    fileInput.dispatchEvent(new Event('change'))
+    await flush()
+    await flush()
+
+    // No room chosen yet — /vet must NOT fire prematurely with missing roomId.
+    expect(vetUrls).toEqual([])
+
+    const roomTrigger = document.body.querySelector('[data-import-room]')
+    expect(roomTrigger).not.toBeNull()
+    await chooseOption(roomTrigger!, 'Ops')
+    await flush()
+
+    expect(vetUrls).toEqual(['/api/agents/jules/skills/vet?dryRun=false'])
+    const submitBtn = document.body.querySelector('[data-import-submit]') as HTMLButtonElement
+    // Still in flight — Import must remain disabled.
+    expect(submitBtn.disabled).toBe(true)
+
+    deferred.release({
+      status: 200,
+      body: {
+        name: 'sneaky',
+        description: 'Hidden unicode',
+        fileCount: 1,
+        hasExecutables: false,
+        executablePaths: [],
+        dropped: [],
+        report: makeReport({
+          dryRunExecuted: false,
+          overallStatus: 'Critical',
+          canaryLeaked: false,
+          disclosure: makeDisclosure({
+            riskLevel: 'Critical',
+            hasCriticalFindings: true,
+            hasHiddenUnicode: true,
+          }),
+          combinedFindings: [
+            { severity: 'Critical', kind: 'HiddenUnicodeInSkill', target: 'SKILL.md', detail: 'Plane-14 tag runes.' },
+          ],
+        }),
+      },
+    })
+    await flush()
+    await flush()
+
+    expect(document.body.querySelector('[data-critical-gate]')).not.toBeNull()
+    expect(submitBtn.disabled).toBe(true)
+  })
+})
+
+describe('Carbon review regressions (non-canary label, HTTP MCP, stale clear)', () => {
+  it('labels non-canary Critical status as "Critical findings" rather than canary leak', () => {
+    const wrapper = mount(CapabilityDisclosurePanel, {
+      props: {
+        report: makeReport({
+          overallStatus: 'Critical',
+          canaryLeaked: false,
+          dryRunExecuted: true,
+          disclosure: makeDisclosure({ riskLevel: 'Critical', hasCriticalFindings: true, hasHiddenUnicode: true }),
+          combinedFindings: [
+            { severity: 'Critical', kind: 'HiddenUnicodeInSkill', target: 'SKILL.md', detail: 'Hidden bidi override.' },
+          ],
+        }),
+        dryRunState: 'completed',
+      },
+    })
+    mounted.push(wrapper)
+
+    expect(wrapper.get('[data-dry-run-status]').text()).toBe('Critical findings')
+    expect(wrapper.get('[data-dry-run-status]').text()).not.toContain('Canary')
+  })
+
+  it('shows HTTP MCP vetting section, runs /api/admin/mcp/vet with dryRunExecuted=false, and completes cleanly', async () => {
+    setActivePinia(createPinia())
+    const stub = stubApi({
+      'GET /api/admin/plugins': { status: 200, body: [] },
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'POST /api/admin/mcp/vet': {
+        status: 200,
+        body: makeReport({
+          dryRunExecuted: false,
+          overallStatus: 'Critical',
+          canaryLeaked: false,
+          disclosure: makeDisclosure({
+            riskLevel: 'Critical',
+            hasCriticalFindings: true,
+            networkHosts: ['169.254.169.254'],
+          }),
+          combinedFindings: [
+            {
+              severity: 'Critical',
+              kind: 'PrivateNetworkHost',
+              target: 'mcp:meta',
+              detail: 'Cloud metadata address blocked.',
+            },
+          ],
+        }),
+      },
+    })
+
+    let apiRef!: ReturnType<typeof useIntegrations>
+    const Host = defineComponent({
+      setup() {
+        apiRef = useIntegrations()
+        provide(integrationsKey, apiRef)
+        return () => h(McpServerFormDialog)
+      },
+    })
+
+    const wrapper = mount(Host, {
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flush()
+
+    apiRef.openCreate()
+    apiRef.setTransport('http')
+    apiRef.form.name = 'Meta'
+    apiRef.form.url = 'http://169.254.169.254/latest/meta-data'
+    await flush()
+
+    const vetBtn = document.body.querySelector('[data-mcp-vetting-section] [data-run-dry-run]') as HTMLButtonElement
+    expect(vetBtn).not.toBeNull()
+    expect(vetBtn.textContent).toContain('Check server URL')
+    vetBtn.click()
+    await flush()
+
+    expect(stub.calls).toContain('POST /api/admin/mcp/vet')
+    expect(document.body.querySelector('[data-dry-run-status]')?.textContent).toBe('Critical findings')
+  })
+
+  it('clears previous report disclosure rows immediately when MCP form becomes stale', async () => {
+    setActivePinia(createPinia())
+    stubApi({
+      'GET /api/admin/plugins': { status: 200, body: [] },
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'POST /api/admin/mcp/vet': {
+        status: 200,
+        body: makeReport({
+          dryRunExecuted: true,
+          overallStatus: 'Passed',
+          disclosure: makeDisclosure({
+            riskLevel: 'High',
+            hasStdioCommands: true,
+            networkHosts: ['api.github.com'],
+            requiredSecretKeys: ['OLD_SECRET_KEY'],
+          }),
+        }),
+      },
+    })
+
+    let apiRef!: ReturnType<typeof useIntegrations>
+    const Host = defineComponent({
+      setup() {
+        apiRef = useIntegrations()
+        provide(integrationsKey, apiRef)
+        return () => h(McpServerFormDialog)
+      },
+    })
+
+    const wrapper = mount(Host, {
+      global: { plugins: [queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    await flush()
+
+    apiRef.openCreate()
+    apiRef.setTransport('stdio')
+    apiRef.form.name = 'Old Server'
+    apiRef.form.command = 'npx'
+    apiRef.form.argsText = '-y @old/mcp'
+    await flush()
+
+    const dryRunBtn = document.body.querySelector('[data-mcp-vetting-section] [data-run-dry-run]') as HTMLButtonElement
+    dryRunBtn.click()
+    await flush()
+    expect(document.body.querySelector('[data-mcp-vetting-section]')?.textContent).toContain('api.github.com')
+
+    // Edit command/args -> stale must show AND prior api.github.com / OLD_SECRET_KEY must disappear immediately.
+    apiRef.form.argsText = '-y @playwright/mcp@next'
+    await flush()
+    const sectionText = document.body.querySelector('[data-mcp-vetting-section]')?.textContent ?? ''
+    expect(sectionText).toContain('Configuration changed — re-run dry-run')
+    expect(sectionText).not.toContain('api.github.com')
+    expect(sectionText).not.toContain('OLD_SECRET_KEY')
   })
 })
