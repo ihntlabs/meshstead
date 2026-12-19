@@ -1,3 +1,4 @@
+using Meshstead.Advisors;
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Connections;
@@ -5,6 +6,7 @@ using Meshstead.Devices;
 using Meshstead.MailCalendar;
 using Meshstead.Plugins;
 using Meshstead.Subagents;
+using Meshstead.Tools.Advisors;
 using Meshstead.Tools.Boards;
 using Meshstead.Tools.CodeMode;
 using Meshstead.Tools.Devices;
@@ -276,6 +278,10 @@ public static class ToolsServices
         services.TryAddSingleton<SubagentWorktreeManager>();
         services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
         services.AddSingleton<ITool, DelegateTaskTool>();
+
+        // Read-only advisor tool (PR B): host registers real AdvisorService in Meshstead.Agent.
+        services.TryAddSingleton<IAdvisorService, NoAdvisorService>();
+        services.AddSingleton<ITool, AskAdvisorTool>();
 
         // Kanban work boards & cards (Phase 4b).
         services.TryAddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Boards.NullBoardChangeNotifier>();
