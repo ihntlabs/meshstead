@@ -1,30 +1,35 @@
 using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.WorkspaceBindings;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
-using Wolverine.Persistence;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Devices;
 
 public static class RevokeDeviceEndpoint
 {
-    public static async Task<(ProblemDetails, UserDevice?)> LoadAsync(
+    public static async Task<(ProblemDetails, UserDevice?, IReadOnlyList<WorkspaceBinding>)> LoadAsync(
         Guid deviceId,
         [NotBody] Person caller,
         UserDeviceStore devices,
+        WorkspaceBindingStore bindings,
         CancellationToken ct)
     {
         var device = await devices.FindOwnedAsync(caller.OrgId, caller.Id, deviceId, ct);
-        return device is null
-            ? (Refusals.NotFound(), null)
-            : (WolverineContinue.NoProblems, device);
+        if (device is null)
+            return (Refusals.NotFound(), null, []);
+
+        var deviceBindings = await bindings.ListByDeviceAsync(caller.OrgId, deviceId, ct);
+        return (WolverineContinue.NoProblems, device, deviceBindings);
     }
 
     [WolverineDelete("/api/me/devices/{deviceId:guid}"), EmptyResponse]
-    public static (Update<UserDevice>, OutgoingMessages) Delete(
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Delete(
         [NotBody] UserDevice device,
+        [NotBody] IReadOnlyList<WorkspaceBinding> deviceBindings,
         HttpContext httpContext,
         NodeConnectionRegistry registry,
         HubNodeApprovalNotifier notifier,
@@ -39,7 +44,20 @@ public static class RevokeDeviceEndpoint
             return notifier.NotifyDevicesChangedAsync(personId, CancellationToken.None);
         });
 
+        List<IMartenOp> ops = [MartenOps.Update(device)];
         OutgoingMessages outgoing = [new UserDeviceRevoked(device.OrgId, device.PersonId, device.Id)];
-        return (Storage.Update(device), outgoing);
+        foreach (var b in deviceBindings)
+        {
+            ops.Add(MartenOps.Delete<WorkspaceBinding>(b.Id));
+            outgoing.Add(new CleanupNodeWorkspace(
+                b.OrgId,
+                b.OwnerPersonId,
+                b.DeviceId,
+                b.WorkspaceKey,
+                (int)b.TargetKind,
+                b.RootAlias));
+        }
+
+        return (ops, outgoing);
     }
 }

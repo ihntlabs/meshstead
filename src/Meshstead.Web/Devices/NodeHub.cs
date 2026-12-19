@@ -110,6 +110,7 @@ public sealed class NodeHub(
                 || hello.Posture.Cua != NodeCuaPosture.Off
                 || hello.Posture.AllowedRootCount != 0
                 || hello.Posture.LocalMcpServerCount != 0
+                || (hello.WorkspaceRoots is { Count: > 0 })
                 || (hello.Capabilities is not null && hello.Capabilities.Any(NodeAccess.IsDeviceToolName)))
             {
                 logger.LogWarning("LAN bridge {DeviceId} advertised disallowed desktop posture or personal MCP servers; aborting.", deviceId);

@@ -240,6 +240,7 @@ builder.Services.AddSignalR()
     });
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddScoped<Meshstead.Devices.UserDeviceStore>();
+builder.Services.AddScoped<Meshstead.WorkspaceBindings.WorkspaceBindingStore>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.HubNodeApprovalNotifier>();
 builder.Services.AddSingleton<Meshstead.Devices.INodeApprovalNotifier>(sp => sp.GetRequiredService<Meshstead.Web.Devices.HubNodeApprovalNotifier>());
@@ -701,6 +702,11 @@ builder.Services.AddMarten(sp =>
             .Index(d => d.PersonId)
             .Index(d => d.OrgId)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.WorkspaceBindings.WorkspaceBinding>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex, b => b.OrgId, b => b.WorkspaceKey)
+            .Index(b => b.DeviceId)
+            .Index(b => b.OwnerPersonId)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Devices.DevicePairingCode>()
             .Index(c => c.PersonId)
             .Index(c => c.ExpiresAt)
@@ -739,6 +745,7 @@ builder.Services.AddMarten(sp =>
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
             [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
+            [Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex] = ("A workspace binding for this workspace was saved at the same moment.", "a workspace binding"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -928,6 +935,8 @@ builder.Host.UseWolverine(opts =>
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
     opts.PublishMessage<OrgPersonalDevicesDisabled>().ToLocalQueue(OrgPersonalDevicesDisabled.Queue);
+    opts.PublishMessage<OrgDirectNodeWorkspacesDisabled>().ToLocalQueue(OrgDirectNodeWorkspacesDisabled.Queue);
+    opts.PublishMessage<CleanupNodeWorkspace>().ToLocalQueue(CleanupNodeWorkspace.Queue);
     opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.

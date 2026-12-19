@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Devices;
+using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
 using Wolverine.Http;
 
@@ -11,6 +12,11 @@ public sealed record UserDeviceMcpServerView(
     string Posture,
     int ToolCount,
     bool Healthy);
+
+public sealed record AdvertisedWorkspaceRootView(
+    string Alias,
+    bool IsGitRepo,
+    string DisplayLeaf);
 
 public sealed record UserDeviceView(
     Guid Id,
@@ -31,7 +37,10 @@ public sealed record UserDeviceView(
     bool Paused = false,
     string ScreenPosture = "Off",
     string CuaPosture = "Off",
-    IReadOnlyList<UserDeviceMcpServerView>? McpServers = null);
+    IReadOnlyList<UserDeviceMcpServerView>? McpServers = null,
+    string WorkspacePosture = "Scrubbed",
+    bool AllowGitWorktrees = true,
+    IReadOnlyList<AdvertisedWorkspaceRootView>? WorkspaceRoots = null);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -58,6 +67,7 @@ public static class ListMyDevicesEndpoint
         var rows = list.Select(d =>
         {
             var live = registry.GetLiveOverlay(d.Id);
+            var ws = registry.GetWorkspaceSnapshot(d.Id);
             return new UserDeviceView(
                 d.Id,
                 d.Name,
@@ -84,6 +94,11 @@ public static class ListMyDevicesEndpoint
                         m.Posture,
                         m.Tools?.Count ?? 0,
                         m.Healthy))
+                    .ToList(),
+                (ws?.WorkspacePosture ?? NodeWorkspacePosture.Scrubbed).ToString(),
+                ws?.AllowGitWorktrees ?? true,
+                ws?.WorkspaceRoots
+                    .Select(r => new AdvertisedWorkspaceRootView(r.Alias, r.IsGitRepo, r.DisplayLeaf))
                     .ToList());
         }).ToList();
 

@@ -1,9 +1,11 @@
+using System.Text.Json;
 using Marten;
 using Meshstead.Channels;
 using Meshstead.Devices;
 using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Devices;
@@ -223,7 +225,218 @@ public sealed class NodeBridge(
             ct).ConfigureAwait(false);
     }
 
-    private async Task<NodeBridgeCallResult> DispatchToHubAsync(
+    public async Task<NodeWorkspaceCallResult> InvokeWorkspaceAsync(
+        NodeWorkspaceCallRequest request,
+        CancellationToken ct)
+    {
+        if (!NodeWorkspaceToolNames.IsWorkspaceTool(request.Tool))
+        {
+            return new NodeWorkspaceCallResult(
+                Ok: false,
+                PayloadJson: "",
+                ErrorCode: "tool_not_allowed",
+                ErrorMessage: $"Tool '{request.Tool}' is not a valid workspace tool.");
+        }
+
+        if (WorkspaceKey.PersonOf(request.WorkspaceKey) != request.OwnerPersonId)
+        {
+            return new NodeWorkspaceCallResult(
+                Ok: false,
+                PayloadJson: "",
+                ErrorCode: "invalid_workspace",
+                ErrorMessage: "Only personal workspaces matching the owner can be routed to a paired device.");
+        }
+
+        string deviceName;
+        await using (var query = store.QuerySession())
+        {
+            var batch = query.CreateBatchQuery();
+            var orgRead = batch.Load<Organization>(request.OrgId);
+            var ownerRead = batch.Load<Person>(request.OwnerPersonId);
+            var roomRead = request.Turn is { } turn ? batch.Load<Room>(turn.Room.Value) : null;
+            var deviceRead = UserDeviceStore.FindById(batch, request.DeviceId);
+            await batch.Execute(ct).ConfigureAwait(false);
+
+            var org = await orgRead.ConfigureAwait(false);
+            var owner = await ownerRead.ConfigureAwait(false);
+            var room = roomRead is not null ? await roomRead.ConfigureAwait(false) : null;
+            var device = UserDeviceStore.FilterOwned(
+                await deviceRead.ConfigureAwait(false),
+                request.OrgId,
+                request.OwnerPersonId);
+
+            if (org is null || !org.AllowPersonalDevices)
+            {
+                return new NodeWorkspaceCallResult(
+                    Ok: false,
+                    PayloadJson: "",
+                    ErrorCode: "org_disabled",
+                    ErrorMessage: NodeAccess.OrgDisabledRefusal);
+            }
+
+            if (request.RequireDirectAllowed && !org.AllowDirectNodeWorkspaces)
+            {
+                return new NodeWorkspaceCallResult(
+                    Ok: false,
+                    PayloadJson: "",
+                    ErrorCode: "direct_workspaces_disabled",
+                    ErrorMessage: "Direct (unsandboxed) node workspaces are disabled by your organization administrator.");
+            }
+
+            if (owner is null || owner.DisabledAt is not null || owner.OrgId != request.OrgId)
+            {
+                return new NodeWorkspaceCallResult(
+                    Ok: false,
+                    PayloadJson: "",
+                    ErrorCode: "owner_inactive",
+                    ErrorMessage: "The workspace owner account is inactive.");
+            }
+
+            if (device is null || device.Kind != NodeDeviceKind.Personal || device.RevokedAt is not null)
+            {
+                return new NodeWorkspaceCallResult(
+                    Ok: false,
+                    PayloadJson: "",
+                    ErrorCode: "device_not_found",
+                    ErrorMessage: "The paired device was not found or has been revoked.");
+            }
+
+            // Strictly enumerated Wall-1 caller contexts (fail-closed default).
+            var contextRefusal = ValidateWorkspaceCallerContext(request, room, owner, org, device);
+            if (contextRefusal is not null)
+            {
+                return new NodeWorkspaceCallResult(
+                    Ok: false,
+                    PayloadJson: "",
+                    ErrorCode: "unauthorized_context",
+                    ErrorMessage: contextRefusal);
+            }
+
+            deviceName = device.Name;
+        }
+
+        if (registry.IsPaused(request.DeviceId))
+        {
+            return new NodeWorkspaceCallResult(
+                Ok: false,
+                PayloadJson: "",
+                ErrorCode: "device_paused",
+                ErrorMessage: $"Device '{deviceName}' is currently paused. Resume it in the chat header or Settings → Devices to use local tools.");
+        }
+
+        var timeoutSeconds = ResolveWorkspaceTimeoutSeconds(request.Tool, request.ArgumentsJson);
+        var callKey = $"ws-{Guid.NewGuid():N}";
+        var hubResult = await DispatchToHubAsync(
+            request.DeviceId,
+            request.OrgId,
+            request.OwnerPersonId,
+            request.Turn?.Thread.Value ?? Guid.Empty,
+            request.Turn?.Turn.Value ?? Guid.Empty,
+            request.Turn?.Room.Value ?? Guid.Empty,
+            deviceName,
+            request.Tool,
+            callKey,
+            request.ArgumentsJson,
+            request.Turn?.Agent.Value,
+            timeoutSeconds,
+            dangerWarnings: null,
+            offlineErrorCode: "device_offline",
+            offlineMessage: $"Device '{deviceName}' is currently offline.",
+            onStatus: null,
+            waitForReconnect: !request.IsLifecycleCleanup,
+            ct).ConfigureAwait(false);
+
+        return new NodeWorkspaceCallResult(
+            Ok: hubResult.Ok,
+            PayloadJson: hubResult.Content,
+            BinaryBytes: hubResult.BinaryData,
+            ErrorCode: hubResult.ErrorCode,
+            ErrorMessage: hubResult.ErrorMessage);
+    }
+
+    private static string? ValidateWorkspaceCallerContext(
+        NodeWorkspaceCallRequest request,
+        Room? room,
+        Person owner,
+        Organization org,
+        UserDevice device)
+    {
+        if (request.Turn is { } turn)
+        {
+            if (request.ViewerPersonId is not null || request.IsBackgroundProcessPoll || request.IsLifecycleCleanup)
+                return "Personal device workspace access is not permitted with mixed execution contexts.";
+
+            if (room is not { Kind: RoomKind.Private, Archived: false })
+                return NodeAccess.PrivateRoomOnlyRefusal;
+
+            if (!NodeAccess.IsEligibleTurn(turn, room, owner, org, request.ParentSubagentRunId, request.DelegationDepth, device))
+                return NodeAccess.PrivateRoomOnlyRefusal;
+
+            if (request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove)
+                return "Workspace lifecycle cleanup tools cannot run directly inside an agent turn.";
+
+            return null;
+        }
+
+        if (request.ViewerPersonId is { } viewerId)
+        {
+            if (request.IsBackgroundProcessPoll || request.IsLifecycleCleanup)
+                return "Personal device workspace access is not permitted with mixed execution contexts.";
+
+            if (viewerId != request.OwnerPersonId)
+                return "Only the workspace owner can read files from a personal device workspace.";
+
+            if (request.Tool is not (NodeWorkspaceToolNames.List
+                or NodeWorkspaceToolNames.ReadFile
+                or NodeWorkspaceToolNames.ExportFile
+                or NodeWorkspaceToolNames.Usage))
+            {
+                return "Viewer access to a personal device workspace is strictly read-only.";
+            }
+
+            return null;
+        }
+
+        if (request.IsBackgroundProcessPoll)
+        {
+            if (request.IsLifecycleCleanup)
+                return "Personal device workspace access is not permitted with mixed execution contexts.";
+
+            return request.Tool == NodeWorkspaceToolNames.ProcessGet
+                ? null
+                : "Background process polling is restricted to ws_process_get.";
+        }
+
+        if (request.IsLifecycleCleanup)
+        {
+            return request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove
+                ? null
+                : "Lifecycle cleanup is restricted to ws_process_stop_workspace and ws_worktree_remove.";
+        }
+
+        return "Personal device workspace access is not permitted in this execution context.";
+    }
+
+    private static int ResolveWorkspaceTimeoutSeconds(string tool, string argumentsJson)
+    {
+        if (!string.Equals(tool, NodeWorkspaceToolNames.Run, StringComparison.Ordinal))
+            return 60;
+
+        try
+        {
+            var args = JsonSerializer.Deserialize(argumentsJson, NodeProtocolJsonContext.Default.WsRunArgs);
+            if (args is { TimeoutSeconds: > 0 })
+                return Math.Clamp(args.TimeoutSeconds, 1, 600);
+        }
+        catch (JsonException)
+        {
+            // Fall back to default; the node validates ArgumentsJson authoritatively.
+        }
+
+        return 120;
+    }
+
+    private Task<NodeBridgeCallResult> DispatchToHubAsync(
         Guid deviceId,
         TurnContext turn,
         string deviceName,
@@ -236,10 +449,52 @@ public sealed class NodeBridge(
         string offlineErrorCode,
         string offlineMessage,
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        CancellationToken ct) =>
+        DispatchToHubAsync(
+            deviceId,
+            turn.Org.Value,
+            turn.Speaker.Value,
+            turn.Thread.Value,
+            turn.Turn.Value,
+            turn.Room.Value,
+            deviceName,
+            tool,
+            callKey,
+            argumentsJson,
+            agentName,
+            timeoutSeconds,
+            dangerWarnings,
+            offlineErrorCode,
+            offlineMessage,
+            onStatus,
+            waitForReconnect: true,
+            ct);
+
+    private async Task<NodeBridgeCallResult> DispatchToHubAsync(
+        Guid deviceId,
+        Guid orgId,
+        Guid personId,
+        Guid threadId,
+        Guid turnId,
+        Guid roomId,
+        string deviceName,
+        string tool,
+        string callKey,
+        string argumentsJson,
+        string? agentName,
+        int timeoutSeconds,
+        IReadOnlyList<string>? dangerWarnings,
+        string offlineErrorCode,
+        string offlineMessage,
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        bool waitForReconnect,
         CancellationToken ct)
     {
         if (!registry.TryGetLiveConnectionId(deviceId, out var connectionId))
         {
+            if (!waitForReconnect)
+                return new NodeBridgeCallResult(false, "", offlineErrorCode, offlineMessage);
+
             var reconnected = await registry.WaitForLiveConnectionAsync(deviceId, ReconnectWaitOnInvoke, ct).ConfigureAwait(false);
             if (reconnected is null)
                 return new NodeBridgeCallResult(false, "", offlineErrorCode, offlineMessage);
@@ -248,11 +503,11 @@ public sealed class NodeBridge(
 
         var pending = registry.RegisterPendingCall(
             deviceId,
-            turn.Org.Value,
-            turn.Speaker.Value,
-            turn.Thread.Value,
-            turn.Turn.Value,
-            turn.Room.Value,
+            orgId,
+            personId,
+            threadId,
+            turnId,
+            roomId,
             deviceName,
             tool,
             callKey,

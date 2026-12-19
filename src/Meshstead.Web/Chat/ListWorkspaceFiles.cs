@@ -3,6 +3,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.WorkspaceBindings;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
@@ -33,7 +34,10 @@ public static class ListWorkspaceFilesEndpoint
         FileListing? listing;
         try
         {
-            listing = await sandbox.ListAsync(checkpoint!.Workspace, folder, ct);
+            using (WorkspaceExecutionContext.PushViewer(caller.Id))
+            {
+                listing = await sandbox.ListAsync(checkpoint!.Workspace, folder, ct);
+            }
         }
         catch (SandboxBadRequestException e)
         {

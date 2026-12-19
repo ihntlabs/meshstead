@@ -3,6 +3,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.WorkspaceBindings;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
@@ -35,7 +36,10 @@ public static class ReadWorkspaceFileEndpoint
         FileContent? content;
         try
         {
-            content = await sandbox.ReadFileAsync(checkpoint!.Workspace, file, ct);
+            using (WorkspaceExecutionContext.PushViewer(caller.Id))
+            {
+                content = await sandbox.ReadFileAsync(checkpoint!.Workspace, file, ct);
+            }
         }
         catch (SandboxBadRequestException e)
         {

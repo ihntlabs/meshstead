@@ -5,6 +5,19 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Devices;
 
+/// <summary>Live or grace-window companion workspace metadata advertised over <c>/hubs/node</c>.</summary>
+public sealed record NodeConnectionSnapshot(
+    Guid DeviceId,
+    Guid OrgId,
+    Guid PersonId,
+    string Name,
+    bool Online,
+    bool InGraceWindow,
+    bool Paused,
+    NodeWorkspacePosture WorkspacePosture,
+    bool AllowGitWorktrees,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots);
+
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
 /// so brief Wi-Fi/SignalR blips do not bust Anthropic prompt caches, holds a 15-second mid-call
@@ -46,6 +59,9 @@ public sealed class NodeConnectionRegistry
         public NodeCuaPosture CuaPosture { get; set; } = NodeCuaPosture.Off;
         public IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers { get; set; }
         public int AllowedRootCount { get; set; }
+        public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
+        public bool AllowGitWorktrees { get; set; } = true;
+        public IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots { get; set; } = [];
         public IReadOnlyList<Meshstead.Devices.NodeBridgeServiceInfo>? BridgeServices { get; set; }
         public IReadOnlyList<NodeBridgeMcpServerInfo>? BridgeMcpServers { get; set; }
         public bool Paused { get; set; }
@@ -185,6 +201,20 @@ public sealed class NodeConnectionRegistry
             state.McpServers = hello.Profile == NodeDeviceProfile.Personal
                 ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
                 : null;
+            if (hello.Profile == NodeDeviceProfile.Personal)
+            {
+                state.WorkspacePosture = Enum.IsDefined(hello.WorkspacePosture)
+                    ? hello.WorkspacePosture
+                    : NodeWorkspacePosture.Scrubbed;
+                state.AllowGitWorktrees = hello.AllowGitWorktrees;
+                state.WorkspaceRoots = SanitizeAdvertisedWorkspaceRoots(hello.WorkspaceRoots);
+            }
+            else
+            {
+                state.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
+                state.AllowGitWorktrees = false;
+                state.WorkspaceRoots = [];
+            }
             state.Os = hello.Os;
             state.Arch = hello.Arch;
             state.ClientVersion = hello.ClientVersion;
@@ -411,6 +441,29 @@ public sealed class NodeConnectionRegistry
         }
     }
 
+    public NodeConnectionSnapshot? GetWorkspaceSnapshot(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.Personal) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new NodeConnectionSnapshot(
+                s.DeviceId,
+                s.OrgId,
+                s.PersonId,
+                s.Name,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots);
+        }
+    }
+
     public PendingCall RegisterPendingCall(
         Guid deviceId,
         Guid orgId,
@@ -571,23 +624,33 @@ public sealed class NodeConnectionRegistry
             if (pending.BinaryFailure is not null)
                 return;
 
+            var isExportFile = string.Equals(pending.Tool, NodeWorkspaceToolNames.ExportFile, StringComparison.Ordinal);
             var isMcpCall = DeviceMcpNaming.IsDeviceMcpToolName(pending.Tool)
                 || pending.Tool.StartsWith("bridge_mcp_", StringComparison.Ordinal);
-            if (!isMcpCall
+            if (!isExportFile
+                && !isMcpCall
                 && !string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
                 && !string.Equals(pending.Tool, NodeToolNames.Cua, StringComparison.Ordinal))
             {
-                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, device_mcp_*, and bridge_mcp_* calls.");
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, ws_export_file, device_mcp_*, and bridge_mcp_* calls.");
                 return;
             }
 
             var normalizedMedia = NormalizeImageMediaType(chunk.MediaType);
-            if (!isMcpCall && !string.Equals(normalizedMedia, "image/png", StringComparison.Ordinal))
+            if (isExportFile)
+            {
+                if (!string.Equals(normalizedMedia, "application/octet-stream", StringComparison.Ordinal))
+                {
+                    FailBinaryLocked(pending, "Only application/octet-stream binary chunks are accepted for ws_export_file.");
+                    return;
+                }
+            }
+            else if (!isMcpCall && !string.Equals(normalizedMedia, "image/png", StringComparison.Ordinal))
             {
                 FailBinaryLocked(pending, "Only image/png binary chunks are accepted.");
                 return;
             }
-            if (isMcpCall && normalizedMedia is not ("image/png" or "image/jpeg" or "image/webp"))
+            else if (isMcpCall && normalizedMedia is not ("image/png" or "image/jpeg" or "image/webp"))
             {
                 FailBinaryLocked(pending, "Only image/png, image/jpeg, or image/webp binary chunks are accepted.");
                 return;
@@ -662,7 +725,7 @@ public sealed class NodeConnectionRegistry
                 return;
             }
 
-            if (chunk.ChunkIndex == 0)
+            if (chunk.ChunkIndex == 0 && !isExportFile)
             {
                 if (isMcpCall)
                 {
@@ -911,6 +974,44 @@ public sealed class NodeConnectionRegistry
         if (string.IsNullOrWhiteSpace(mediaType)) return null;
         var norm = mediaType.Trim().ToLowerInvariant();
         return norm == "image/jpg" ? "image/jpeg" : norm;
+    }
+
+    private static IReadOnlyList<NodeAdvertisedWorkspaceRoot> SanitizeAdvertisedWorkspaceRoots(
+        IReadOnlyList<NodeAdvertisedWorkspaceRoot>? roots)
+    {
+        if (roots is null || roots.Count == 0)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<NodeAdvertisedWorkspaceRoot>(Math.Min(roots.Count, 64));
+        foreach (var root in roots)
+        {
+            if (list.Count >= 64)
+                break;
+            if (!NodeWorkspaceAlias.TryNormalize(root.Alias, out var alias) || !seen.Add(alias))
+                continue;
+
+            var leaf = SanitizeDisplayLeaf(root.DisplayLeaf, alias);
+            list.Add(new NodeAdvertisedWorkspaceRoot(alias, root.IsGitRepo, leaf));
+        }
+
+        return list;
+    }
+
+    private static string SanitizeDisplayLeaf(string? raw, string fallbackAlias)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallbackAlias;
+
+        var trimmed = raw.Trim();
+        var sep = trimmed.LastIndexOfAny(['/', '\\']);
+        if (sep >= 0 && sep + 1 < trimmed.Length)
+            trimmed = trimmed[(sep + 1)..];
+        trimmed = trimmed.Replace("/", "", StringComparison.Ordinal).Replace("\\", "", StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return fallbackAlias;
+
+        return trimmed.Length <= 120 ? trimmed : trimmed[..120];
     }
 
     private static IReadOnlyList<NodeBridgeMcpServerInfo>? MapAdvertisedMcpServers(IReadOnlyList<NodeAdvertisedMcpServer>? servers)
