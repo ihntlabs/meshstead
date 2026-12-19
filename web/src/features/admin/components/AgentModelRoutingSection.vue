@@ -40,6 +40,7 @@ const doomLoopId = useId()
 const verificationId = useId()
 const contextOverflowId = useId()
 const complexTaskId = useId()
+const advisorBeforeEscalationId = useId()
 
 const hasEscalation = computed(() => Boolean(escalationProvider.value && escalationModel.value.trim()))
 const canClearEscalation = computed(() => Boolean(escalationProvider.value || escalationModel.value.trim()))
@@ -167,6 +168,13 @@ function removeBackup(index: number) {
                   >decision classifier</RouterLink>
                   flags the prompt as complex.
                 </span>
+              </span>
+            </label>
+            <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+              <Checkbox :id="advisorBeforeEscalationId" v-model="modelRouting.useAdvisorBeforeEscalation" data-routing-advisor-before-escalation class="mt-0.5" />
+              <span class="flex min-w-0 flex-col gap-0.5">
+                <span class="text-sm font-medium text-foreground">Consult advisor before escalating</span>
+                <span class="text-xs leading-normal text-muted-foreground">Asks the stronger model for read-only guidance on the first tool loop or verification failure while keeping the primary prompt cache warm.</span>
               </span>
             </label>
           </div>
