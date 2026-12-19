@@ -31,7 +31,9 @@ public static class ListModelsEndpoint
         CancellationToken ct)
     {
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null
+                && a.Runtime != AgentRuntimeKind.ExternalAcp
+                && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
             .OrderBy(a => a.Id)
             .ToListAsync(ct);
 

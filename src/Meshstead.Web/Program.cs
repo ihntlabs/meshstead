@@ -783,7 +783,8 @@ builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
-    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread), typeof(RunExternalAgentTurn)));
+    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
+    opts.Policies.Add(new StepTimeoutPolicy(Math.Max(Meshstead.Web.Devices.NodeBridge.MaxAcpTurnTimeoutSeconds + 60, (int)turnSettings.MaxTurnDuration.TotalSeconds + 60), typeof(RunExternalAgentTurn)));
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));

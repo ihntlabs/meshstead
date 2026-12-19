@@ -33,7 +33,7 @@ public static class ListSkillChangesEndpoint
     public static async Task<(ProblemDetails, RecentSkillChanges?, AuthorNames?)> LoadAsync([Entity("agentId", Required = false)] AgentDefinition? agent,
         [NotBody] Person caller, IQuerySession session, IConversationReader reader, TimeProvider clock, CancellationToken ct, int days = DefaultDays)
     {
-        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id)) return (Refusals.NotFound(), null, null);
         var now = clock.GetUtcNow();
         var digest = await SkillStore.DigestForViewerAsync(session, reader, new AgentId(agent.Id), caller, now, ct);
         var seen = await session.LoadAsync<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agent.Id), ct);

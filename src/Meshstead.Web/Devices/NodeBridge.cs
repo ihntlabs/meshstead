@@ -22,6 +22,7 @@ public sealed class NodeBridge(
     IHubContext<NodeHub> hub,
     IDocumentStore store) : INodeBridge, IAcpPermissionCoordinator
 {
+    public const int MaxAcpTurnTimeoutSeconds = 1800;
     private static readonly TimeSpan ReconnectWaitOnInvoke = TimeSpan.FromSeconds(10);
 
     public IReadOnlyList<NodeBridgeDevice> GetAvailableDevices(Guid orgId, Guid personId) =>
@@ -501,7 +502,7 @@ public sealed class NodeBridge(
             callKey,
             argsJson,
             request.Turn.Agent.Value,
-            timeoutSeconds: 600,
+            timeoutSeconds: MaxAcpTurnTimeoutSeconds,
             dangerWarnings: null,
             offlineErrorCode: "device_offline",
             offlineMessage: $"Device '{deviceName}' is currently offline.",

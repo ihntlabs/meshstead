@@ -87,7 +87,7 @@ public static class PutAdminMailCalAccountEndpoint
                 return (Refusals.BadRequest("Select an agent for an agent-scoped mailbox."), null);
             var candidateId = input.AgentId.Trim().ToLowerInvariant();
             var agent = await session.LoadAsync<AgentDefinition>(candidateId, ct);
-            if (agent is null || agent.OrgId != caller.OrgId)
+            if (agent is null || agent.OrgId != caller.OrgId || agent.IsPersonalExternal || agent.OwnerPersonId is not null)
                 return (Refusals.BadRequest("That agent was not found in your organization."), null);
             resolvedAgentId = agent.Id;
         }

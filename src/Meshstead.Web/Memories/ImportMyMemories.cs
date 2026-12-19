@@ -65,7 +65,7 @@ internal static class MemoryImportValidation
 
         var batch = session.CreateBatchQuery();
         var agentsTask = batch.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
             .ToList();
         var groupsTask = caller.Role == OrgRole.Admin
             ? null

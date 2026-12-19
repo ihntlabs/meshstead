@@ -163,6 +163,7 @@ public sealed class ExternalAcpAgentsTests(MeshsteadFixture f) : IAsyncLifetime
             paired,
             new LocalAcpAgentConfig("coder", NodeAcpPresetKind.Custom, "Local Coder", "myrepo", "python3", [_mockScriptPath]));
 
+        Guid ownerThreadId = Guid.Empty;
         try
         {
             // Owner sees the agent in GET /api/agents and GET /api/me/devices.
@@ -195,6 +196,12 @@ public sealed class ExternalAcpAgentsTests(MeshsteadFixture f) : IAsyncLifetime
                 var otherAgentsRes = await f.Host.Scenario(s => { s.AsPerson(other); s.Get.Url("/api/agents"); s.StatusCodeShouldBe(200); });
                 otherAgentsRes.ReadAsJson<List<AgentView>>()!.ShouldNotContain(a => a.Id == expectedAgentId);
 
+                var otherSkillsUnreadRes = await f.Host.Scenario(s => { s.AsPerson(other); s.Get.Url("/api/skills/unread"); s.StatusCodeShouldBe(200); });
+                (await otherSkillsUnreadRes.ReadAsTextAsync()).ShouldNotContain(expectedAgentId);
+
+                var otherModelsRes = await f.Host.Scenario(s => { s.AsPerson(other); s.Get.Url("/v1/models"); s.StatusCodeShouldBe(200); });
+                (await otherModelsRes.ReadAsTextAsync()).ShouldNotContain(expectedAgentId);
+
                 await f.Host.Scenario(s =>
                 {
                     s.AsPerson(other);
@@ -218,13 +225,21 @@ public sealed class ExternalAcpAgentsTests(MeshsteadFixture f) : IAsyncLifetime
                 });
             }
 
+            // Owner sees their own agent in /api/skills/unread; /v1/models excludes personal external ACP agents even for the owner.
+            var ownerSkillsUnreadRes = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/api/skills/unread"); s.StatusCodeShouldBe(200); });
+            (await ownerSkillsUnreadRes.ReadAsTextAsync()).ShouldContain(expectedAgentId);
+            var ownerModelsRes = await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url("/v1/models"); s.StatusCodeShouldBe(200); });
+            (await ownerModelsRes.ReadAsTextAsync()).ShouldNotContain(expectedAgentId);
+
             // Owner CAN open their own private 1:1 room.
-            await f.Host.Scenario(s =>
+            var ownerRoomRes = await f.Host.Scenario(s =>
             {
                 s.AsPerson(member);
                 s.Post.Url($"/api/agents/{expectedAgentId}/private-room");
                 s.StatusCodeShouldBe(200);
             });
+            var ownerRoomId = ownerRoomRes.ReadAsJson<RoomCreated>()!.RoomId;
+            ownerThreadId = await f.StartThreadAsync(member, ownerRoomId, "Archive Check Thread");
         }
         finally
         {
@@ -241,6 +256,26 @@ public sealed class ExternalAcpAgentsTests(MeshsteadFixture f) : IAsyncLifetime
                 var doc = await q.LoadAsync<AgentDefinition>(expectedAgentId);
                 return doc?.ArchivedAt is not null;
             });
+
+            // Archived ACP agent returns 404 on private-room and queues 0 turns on thread message post.
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(member);
+                s.Post.Url($"/api/agents/{expectedAgentId}/private-room");
+                s.StatusCodeShouldBe(404);
+            });
+
+            var archivedTracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(10)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(member);
+                    s.Post.Json(new { text = "Hello archived agent" }).ToUrl($"/api/threads/{ownerThreadId}/messages");
+                    s.StatusCodeShouldBe(202);
+                });
+            }));
+            archivedTracked.Sent.MessagesOf<RunTurn>().ShouldBeEmpty();
+            archivedTracked.Sent.MessagesOf<RunExternalAgentTurn>().ShouldBeEmpty();
         }
         finally
         {

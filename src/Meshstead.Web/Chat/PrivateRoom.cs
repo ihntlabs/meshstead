@@ -24,7 +24,7 @@ public static class PrivateRoomEndpoint
         var roomRead = batch.Load<Room>(roomId);
         await batch.Execute(ct);
         var definition = await agentRead;
-        if (definition is null || definition.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        if (definition is null || definition.OrgId != caller.OrgId || definition.ArchivedAt is not null) return (Refusals.NotFound(), null, null);
         if (definition.OwnerPersonId is not null || (caller.Role != OrgRole.Admin && definition.GroupIds.Count > 0))
         {
             var callerGroups = definition.GroupIds.Count > 0

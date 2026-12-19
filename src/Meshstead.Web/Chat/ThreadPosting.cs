@@ -98,7 +98,7 @@ public static class ThreadPosting
         if (room.Agents.Count == 0) return null;
         var batch = session.CreateBatchQuery();
         var agentsRead = batch.Query<AgentDefinition>()
-            .Where(a => a.OrgId == room.OrgId && room.Agents.Contains(a.Id))
+            .Where(a => a.OrgId == room.OrgId && a.ArchivedAt == null && room.Agents.Contains(a.Id))
             .ToList();
         var groupsRead = caller.Role == OrgRole.Admin
             ? null
