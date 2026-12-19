@@ -15,6 +15,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import DeviceAcpAgents from '../components/DeviceAcpAgents.vue'
 import DevicePairPanel from '../components/DevicePairPanel.vue'
 import DeviceWorkspaceRoots from '../components/DeviceWorkspaceRoots.vue'
+import PersonalSshTargetsPanel from '../components/PersonalSshTargetsPanel.vue'
 import { useDevices } from '../composables/useDevices'
 import type { UserDeviceView } from '../devicesApi'
 
@@ -279,6 +280,8 @@ function postureSummary(d: UserDeviceView): string {
       @generate="generatePairCode.mutate()"
       @copy-command="copyCommand"
     />
+
+    <PersonalSshTargetsPanel />
 
     <Dialog :open="editingDevice !== null" @update:open="(open) => { if (!open) editingDevice = null }">
       <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">

@@ -7,6 +7,9 @@ import { getRoomWorkspaceBinding, putRoomWorkspaceBinding } from '../api'
 import type { PutRoomWorkspaceBindingInput, RoomWorkspaceBindingView } from '../types'
 
 function toastForBinding(updated: RoomWorkspaceBindingView): string {
+  if (updated.targetKind === 'ssh_host') {
+    return `Switched to SSH · ${updated.sshTargetName ?? 'remote host'}.`
+  }
   const prefix = updated.isSharedRoom ? 'Host' : 'WSL'
   if (updated.targetKind === 'node_worktree') {
     return `Switched to ${prefix} Worktree · ${updated.deviceName ?? (updated.isSharedRoom ? 'host' : 'device')}.`
@@ -38,9 +41,14 @@ export function useRoomWorkspaceBinding(
     const b = binding.value
     if (!enabled.value || !b) return false
     if (toValue(isPrivateRoom)) {
-      return Boolean(b.allowPersonalDevices)
+      return Boolean(
+        b.allowPersonalDevices
+        || (b.allowSshWorkspaces && b.allowPersonalSshWorkspaces)
+        || (b.eligibleSshTargets?.length ?? 0) > 0
+        || b.targetKind !== 'managed_sandbox',
+      )
     }
-    return Boolean(b.canManageBinding && b.allowWorkspaceHosts) || b.targetKind !== 'managed_sandbox'
+    return Boolean(b.canManageBinding && (b.allowWorkspaceHosts || b.allowSshWorkspaces)) || b.targetKind !== 'managed_sandbox'
   })
 
   const hasAnyRoots = computed(() =>

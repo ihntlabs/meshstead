@@ -597,6 +597,8 @@ export type OrgSettingsView = {
   allowPersonalDevices?: boolean
   allowDirectNodeWorkspaces?: boolean
   allowExternalNodeAgents?: boolean
+  allowSshWorkspaces?: boolean
+  allowPersonalSshWorkspaces?: boolean
   skillReviewModel?: SkillReviewModel | null
 }
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')

@@ -156,6 +156,8 @@ export function useAgents() {
   const editing = shallowRef<string | null>(null)
   const editingAgent = computed(() => (editing.value ? (agentsQuery.data.value ?? []).find((a) => a.id === editing.value) ?? null : null))
   const isExternalAcp = computed(() => editingAgent.value?.runtime === 'ExternalAcp')
+  const isExternalA2a = computed(() => editingAgent.value?.runtime === 'ExternalA2a')
+  const isManagedExternal = computed(() => isExternalAcp.value || isExternalA2a.value)
   const form = ref<AgentDraft>(blankAgentDraft())
   const baseline = ref<AgentDraft>(blankAgentDraft())
 
@@ -404,7 +406,7 @@ export function useAgents() {
   })
 
   function save() {
-    if (isExternalAcp.value || commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
+    if (isManagedExternal.value || commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
     const draft = copyDraft(form.value)
     const { id, ...rest } = draft
     const hadEscalation = Boolean(baseline.value.escalationProvider && baseline.value.escalationModel.trim())
@@ -446,7 +448,10 @@ export function useAgents() {
     uninstalled,
     loading,
     editing,
+    editingAgent,
     isExternalAcp,
+    isExternalA2a,
+    isManagedExternal,
     form,
     dirty,
     isNew,

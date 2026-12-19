@@ -8,6 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getSandbox, type BackupSummaryView, type SandboxView } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import SshTargetsPanel from '../components/SshTargetsPanel.vue'
 import WorkspaceHostsPanel from '../components/WorkspaceHostsPanel.vue'
 import WorkspaceNetworkCard from '../components/WorkspaceNetworkCard.vue'
 
@@ -86,6 +87,7 @@ const tone = computed(() => {
       </section>
       <WorkspaceNetworkCard :network="view.network" />
       <WorkspaceHostsPanel />
+      <SshTargetsPanel />
       <ul v-if="view.warnings.length" class="flex flex-col divide-y divide-notice-border/70 overflow-hidden rounded-2xl border border-notice-border bg-notice text-notice-foreground" aria-label="Warnings">
         <li v-for="(warning, i) in view.warnings" :key="i" class="flex items-start gap-3 px-4 py-3">
           <TriangleAlert class="mt-0.5 size-4 shrink-0 text-notice-strong" aria-hidden="true" />

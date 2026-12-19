@@ -323,7 +323,7 @@ const escalationByMessageId = computed(() => {
     if (m.authorKind !== 'Agent' || !m.turnId || m.job || (m.agentHop ?? 0) > 0) continue
     if (m.fallback?.startsWith('Escalated to ')) continue
     const agent = agentById.get(m.authorId)
-    if (!agent || agent.runtime === 'ExternalAcp') continue
+    if (!agent || agent.runtime === 'ExternalAcp' || agent.runtime === 'ExternalA2a') continue
     if (!agent.hasEscalationModel && !agent.escalationModel?.model) continue
     const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
     const isOriginalSpeaker = parent
@@ -962,7 +962,7 @@ watch(
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
           :gifs-enabled="gifsEnabled"
-          :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length)"
+          :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length) && currentPrivateAgent?.runtime !== 'ExternalA2a' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
           :placeholder="bridgedUnavailable?.placeholder ?? (chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined)"
           @toggle-voice-call="voiceCall.toggle()"
           @send="handleComposerSend"
