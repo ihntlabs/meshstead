@@ -1,7 +1,9 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Egress;
 using Meshstead.Jobs;
@@ -9,6 +11,7 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
+using Meshstead.Tools.CodeMode;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 using Wolverine.Marten;
@@ -353,11 +356,20 @@ internal static class CommandRun
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
         EgressWindow? window = null;
+        CodeModeLease? codeModeLease = null;
+        string? codeModeToken = null;
         IReadOnlyList<GitTransport> transports = [];
         string? unavailable = null;
         Visibility? visibility = null;
         try
         {
+            codeModeLease = await TryMintCodeModeLeaseAsync(ctx, workspace, seconds, services, ct);
+            if (codeModeLease is not null)
+            {
+                codeModeToken = codeModeLease.Token;
+                rawSecrets = rawSecrets.Count == 0 ? [codeModeToken] : [.. rawSecrets, codeModeToken];
+            }
+
             // The window resolves the speaker's Git transports (Task 5's resolver: the speaker's authority only) before the run
             // carries their non-secret descriptors: the sandbox turns them into the command's fixed Git environment, and the
             // broker attaches the credential in core memory. No connection resolves no descriptor and the run is exactly what
@@ -367,14 +379,18 @@ internal static class CommandRun
             sshAgentLease = null;
             var ownedSecretLease = secretInjectionLease;
             secretInjectionLease = null;
+            var ownedCodeMode = codeModeLease;
+            codeModeLease = null;
             var unattendedGuarded = Initiators.IsUnattended(ctx.InitiatedBy) && !await IsCodeShipAllowedAsync(ctx, services, ct);
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, unattendedGuarded, ownedSecretLease);
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct, unattendedGuarded, ownedSecretLease, ownedCodeMode);
             // Read while the window is open: closing it drops them.
             transports = window.GitTransports;
+            var liveCodeModeToken = ownedCodeMode is { IsLive: true } ? codeModeToken : null;
             answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(effectiveCommand, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
                     GitTransports: transports.Count > 0 ? transports : null,
-                    SecretEnvironment: secretEnv is { Count: > 0 } ? secretEnv : null), ct);
+                    SecretEnvironment: secretEnv is { Count: > 0 } ? secretEnv : null,
+                    CodeModeToken: liveCodeModeToken), ct);
         }
         catch (SandboxUnavailableException e)
         {
@@ -384,6 +400,7 @@ internal static class CommandRun
         {
             sshAgentLease?.Dispose();
             secretInjectionLease?.Dispose();
+            codeModeLease?.Dispose();
             window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, services);
@@ -752,5 +769,70 @@ internal static class CommandRun
             return board is { AllowCodeShip: true, Archived: false };
         }
         return false;
+    }
+
+    private static async Task<CodeModeLease?> TryMintCodeModeLeaseAsync(
+        TurnContext ctx,
+        Workspace workspace,
+        int seconds,
+        IServiceProvider services,
+        CancellationToken ct)
+    {
+        // Only mint when the egress listener is active and this is a persistent p-/r- workspace.
+        if (services.GetService<EgressListener>() is null)
+            return null;
+        if (string.IsNullOrEmpty(workspace.Key)
+            || workspace.Key[0] is not ('p' or 'r')
+            || WorkspaceKey.IsScratch(workspace.Key)
+            || WorkspaceKey.IsMcp(workspace.Key))
+        {
+            return null;
+        }
+
+        var db = services.GetService<IDocumentStore>();
+        if (db is null)
+            return null;
+
+        AgentDefinition? agent;
+        await using (var q = db.QuerySession())
+        {
+            var batch = q.CreateBatchQuery();
+            var agentTask = batch.Load<AgentDefinition>(ctx.Agent.Value);
+            await batch.Execute(ct).ConfigureAwait(false);
+            agent = await agentTask.ConfigureAwait(false);
+        }
+
+        if (agent is null || agent.OrgId != ctx.Org.Value)
+            return null;
+
+        var rawNames = new HashSet<string>(agent.Tools, StringComparer.Ordinal) { ArtifactReadTool.Name };
+        var catalog = services.GetService<IToolCatalog>();
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
+        if (catalog is not null)
+        {
+            var offeredBuiltIns = JobTools.OfferedTo(catalog.For(rawNames), ctx.InitiatedBy, gated: false);
+            foreach (var def in offeredBuiltIns)
+                allowed.Add(def.Name);
+        }
+        // Preserve assigned dynamic MCP tools (not present in ToolRegistry).
+        foreach (var name in agent.Tools)
+        {
+            if (name.StartsWith("mcp_", StringComparison.Ordinal))
+                allowed.Add(name);
+        }
+
+        var callScope = services.GetService<ToolCallScope>();
+        if (callScope?.EffectiveTools is { } effective)
+            allowed.IntersectWith(effective);
+
+        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+        return CodeModeLease.Mint(
+            workspace.Key,
+            ctx,
+            allowed.ToFrozenSet(StringComparer.Ordinal),
+            expiresAt: clock.GetUtcNow().AddSeconds(seconds + RequestMarginSeconds),
+            delegationDepth: callScope?.DelegationDepth ?? 0,
+            parentSubagentRunId: callScope?.ParentSubagentRunId,
+            clock: clock);
     }
 }

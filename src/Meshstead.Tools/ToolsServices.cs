@@ -6,6 +6,7 @@ using Meshstead.MailCalendar;
 using Meshstead.Plugins;
 using Meshstead.Subagents;
 using Meshstead.Tools.Boards;
+using Meshstead.Tools.CodeMode;
 using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
 using Meshstead.Tools.Webhooks;
@@ -215,6 +216,9 @@ public static class ToolsServices
             sp.GetService<ILogger<BackgroundProcessEgressTracker>>()));
         services.AddHostedService(sp => sp.GetRequiredService<BackgroundProcessEgressTracker>());
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
+        services.AddSingleton<CodeModeToolPolicy>();
+        services.AddSingleton<CodeModeResultSanitizer>();
+        services.AddSingleton<CodeModeBroker>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])
             && !string.IsNullOrWhiteSpace(config[$"{EgressOptions.Section}:{nameof(EgressOptions.Token)}"]))
