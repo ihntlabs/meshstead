@@ -75,7 +75,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 
         var store = services.GetRequiredService<McpServerStore>();
         var callScope = services.GetService<ToolCallScope>();
-        var isInteractiveMainTurn = callScope?.ParentSubagentRunId is null && McpRules.IsInteractiveTurn(ctx);
+        var isInteractiveMainTurn = callScope?.ParentSubagentRunId is null && callScope?.IsCodeMode != true && McpRules.IsInteractiveTurn(ctx);
         var allowElicitation = server.Trust != McpTrustLevel.Untrusted && isInteractiveMainTurn;
         IMcpElicitationHandler? elicitationHandler = allowElicitation
             && services.GetService<IMcpElicitationCoordinator>() is { } coordinator

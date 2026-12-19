@@ -32,7 +32,8 @@ public sealed class ExecuteCodeTool : ITool
         + "there is no exit code and why (it never started, or the sandbox lost track of it); "
         + "its next line is the server's Network line (what the command connected to, and what was refused), "
         + "written before anything the command printed, so a Network line further down is the command's own output; "
-        + "then its output, then anything it wrote to stderr.",
+        + "then its output, then anything it wrote to stderr."
+        + " To batch read-only tools locally, GET $MESHSTEAD_CODE_MODE_URL/v1/tools or POST /v1/call ({tool,arguments} or {calls:[...]}) with header Authorization: Bearer $MESHSTEAD_CODE_MODE_TOKEN.",
         """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this program only."}},"required":["language","code"]}""",
         ToolEffect.Write,
         CommandRun.Timeout, Group: ToolGroups.Workspace);

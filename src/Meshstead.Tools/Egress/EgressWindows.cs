@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Meshstead.Connections;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
+using Meshstead.Tools.CodeMode;
 using Meshstead.Tools.Git;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -53,16 +54,16 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
 
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
         Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct,
-        bool unattendedGuarded = false, SecretInjectionLease? secretInjection = null)
+        bool unattendedGuarded = false, SecretInjectionLease? secretInjection = null, CodeModeLease? codeMode = null)
     {
         ArgumentNullException.ThrowIfNull(resolveGit);
-        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, key, ct), resolveGit, sshAgent, secretInjection, unattendedGuarded, ct);
+        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, key, ct), resolveGit, sshAgent, secretInjection, codeMode, unattendedGuarded, ct);
     }
 
     /// <summary>Opens a workspace egress window governed by org-wide network settings (used by org-level sandboxed MCP runners).</summary>
     public Task<EgressWindow> OpenForOrgAsync(string key, OrgId org, CancellationToken ct) =>
         OpenCoreAsync(key, org, () => policies.ReadForOrgAsync(org, ct),
-            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, secretInjection: null, unattendedGuarded: false, ct);
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, secretInjection: null, codeMode: null, unattendedGuarded: false, ct);
 
     /// <summary>
     /// A window for a command that resolves its Git transports: registered <em>pending</em> before the first await, so a connection
@@ -80,12 +81,13 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// </summary>
     private async Task<EgressWindow> OpenCoreAsync(string key, OrgId org, Func<Task<EgressPolicy>> readPolicy,
         Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, SecretInjectionLease? secretInjection,
-        bool unattendedGuarded, CancellationToken ct)
+        CodeModeLease? codeMode, bool unattendedGuarded, CancellationToken ct)
     {
         if (!WorkspaceKey.IsValid(key))
         {
             sshAgent?.Dispose();
             secretInjection?.Dispose();
+            codeMode?.Dispose();
             throw new ArgumentException("Not a workspace key.", nameof(key));
         }
         var window = new EgressWindow(this, key, org, unattendedGuarded);
@@ -94,6 +96,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             StateOf(key).Windows.Add(window);
             window.ArriveSshAgentLocked(sshAgent);
             window.ArriveSecretInjectionLocked(secretInjection);
+            window.ArriveCodeModeLocked(codeMode);
         }
         try
         {
@@ -420,6 +423,21 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
             var policy = PolicyOfLocked(c);
+            if (kind == EgressKind.Http
+                && (port == CodeModeLimits.VirtualPort || port == EgressDecision.HttpsPort)
+                && host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase))
+            {
+                var cmVerdict = IsCut(c) ? CutAnswer(c) : DecideCodeModeLocked(c, maxOpen);
+                if (cmVerdict is not null)
+                {
+                    // Code Mode is internal loopback RPC; never pollute external NetworkLine / NetworkUse / approval cards.
+                    c.Stage = Stage.Refused;
+                    return cmVerdict;
+                }
+                c.CodeModeAdmitted = true;
+                c.Stage = Stage.Dialling;
+                return null;
+            }
             if (kind == EgressKind.Connect && port == SshAgentBroker.VirtualPort && SshAgentBroker.TryParseLeaseHost(host, out var leaseId))
             {
                 EgressWindow? matchedWindow = null;
@@ -471,6 +489,17 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is opened.");
+            if (c.CodeModeAdmitted)
+            {
+                var cmVerdict = IsCut(c) ? CutAnswer(c) : OpenCodeModeLocked(c);
+                if (cmVerdict is not null)
+                {
+                    c.Stage = Stage.Refused;
+                    return cmVerdict;
+                }
+                c.Stage = Stage.Open;
+                return EgressAnswer.Ok;
+            }
             if (c.SshAgentLeaseId is { } leaseId)
             {
                 var sshPolicy = PolicyOfLocked(c);
@@ -511,6 +540,11 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is refused after its dial.");
             var verdict = IsCut(c) ? CutAnswer(c) : refusal;
+            if (c.CodeModeAdmitted)
+            {
+                c.Stage = Stage.Refused;
+                return verdict;
+            }
             RefuseLocked(c, verdict);
             return verdict;
         }
@@ -528,7 +562,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     {
         lock (_gate)
         {
-            if (c.Stage != Stage.Open) return;
+            if (c.Stage != Stage.Open || c.CodeModeAdmitted) return;
             foreach (var w in OpenWindowsOf(c)) w.MovedLocked(c.RowHost, c.Ask!.Port, up, down);
         }
     }
@@ -550,6 +584,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             c.ClearGitLocked();
             c.ClearSshAgentLocked();
             c.ClearSecretInjectionLocked();
+            c.ClearCodeModeLocked();
             if (_keys.TryGetValue(c.Key, out var state)) state.Live.Remove(c);
             PruneLocked(c.Key);
         }
@@ -571,7 +606,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
                     var secretLeaseLost = connection.SecretInjectionAdmitted
                         && connection.SecretInjectionHost is { } secretHost
                         && !connection.Windows.Any(w => w != window && !w.ClosedLocked && w.SecretInjectionLocked is { Live: true } lease && lease.AllowsAnyHost(secretHost));
-                    if (connection.SshAgentWindow == window || secretLeaseLost || connection.Windows.All(w => w == window || w.ClosedLocked))
+                    if (connection.SshAgentWindow == window || connection.CodeModeWindow == window || secretLeaseLost || connection.Windows.All(w => w == window || w.ClosedLocked))
                         CutLocked(connection, EgressEnd.CommandEnded, cancel);
                 }
             }
@@ -579,10 +614,50 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             window.DropGitLocked();
             window.DropSshAgentLocked();
             window.DropSecretInjectionLocked();
+            window.DropCodeModeLocked();
             PruneLocked(window.Key);
         }
         CancelAll(cancel);
         LogRecord(window.Key, record);
+    }
+
+    private static EgressAnswer? DecideCodeModeLocked(EgressConnection c, int maxOpen)
+    {
+        var key = c.Key;
+        if (string.IsNullOrEmpty(key) || key[0] is not ('p' or 'r') || WorkspaceKey.IsScratch(key) || WorkspaceKey.IsMcp(key))
+            return EgressAnswer.No(EgressRefusal.Off);
+        if (c.Ask!.CarriesKey) return EgressAnswer.No(EgressRefusal.CarriesKey);
+        if (c.Ask.OverRate) return EgressAnswer.No(EgressRefusal.TooFast);
+        if (c.Ask.OpenNow >= maxOpen) return EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
+        // Works even when policy.OrgOn == false (local in-process core RPC, never external egress).
+        return OpenWindowsOf(c).Any(w => w.CodeModeLocked is { IsLive: true })
+            ? null
+            : EgressAnswer.No(EgressRefusal.NoCommand);
+    }
+
+    private static EgressAnswer? OpenCodeModeLocked(EgressConnection c) =>
+        OpenWindowsOf(c).Any(w => w.CodeModeLocked is { IsLive: true })
+            ? null
+            : EgressAnswer.No(EgressRefusal.NoCommand);
+
+    internal bool TryResolveCodeMode(EgressConnection c, string bearerToken, out CodeModeLease? lease)
+    {
+        lock (_gate)
+        {
+            lease = null;
+            if (c.Stage != Stage.Open || IsCut(c) || !c.CodeModeAdmitted)
+                return false;
+            foreach (var w in OpenWindowsOf(c))
+            {
+                if (w.CodeModeLocked is { } candidate && candidate.MatchesToken(bearerToken))
+                {
+                    c.CodeModeWindow = w;
+                    lease = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private static EgressAnswer? DecideSshAgentLocked(EgressConnection c, EgressPolicy? policy, Guid leaseId, int maxOpen, out EgressWindow? matchedWindow)
@@ -726,7 +801,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         c.CutLocked = true;
         c.EndLocked = end;
         // Only a relayed connection has a row of its own to mark; a dialling one is refused when its dial returns.
-        if (c.Stage == Stage.Open)
+        if (c.Stage == Stage.Open && !c.CodeModeAdmitted)
             foreach (var w in OpenWindowsOf(c)) w.MarkCutLocked(c.RowHost, c.Ask!.Port, end);
         cancel.Add(c.CutSource);
     }
@@ -836,6 +911,7 @@ public sealed class EgressWindow : IDisposable
     private List<GitTransportOption>? _git; // null while the command's Git transports resolve
     private SshAgentLease? _sshAgent;
     private SecretInjectionLease? _secretInjection;
+    private CodeModeLease? _codeMode;
     private EgressPolicy? _read;
     private bool _off;
     private int _allowed, _refused;
@@ -885,6 +961,7 @@ public sealed class EgressWindow : IDisposable
         DropGitLocked();
         DropSshAgentLocked();
         DropSecretInjectionLocked();
+        DropCodeModeLocked();
     }
 
     internal void RemoveDestinationLocked(string host, int port)
@@ -955,6 +1032,25 @@ public sealed class EgressWindow : IDisposable
     {
         _secretInjection?.Dispose();
         _secretInjection = null;
+    }
+
+    internal CodeModeLease? CodeModeLocked => _codeMode;
+
+    internal void ArriveCodeModeLocked(CodeModeLease? lease)
+    {
+        if (lease is null) return;
+        if (_off || _final is not null)
+        {
+            lease.Dispose();
+            return;
+        }
+        _codeMode = lease;
+    }
+
+    internal void DropCodeModeLocked()
+    {
+        _codeMode?.Revoke();
+        _codeMode = null;
     }
 
     /// <summary>A revocation: the window's option for <paramref name="id"/> loses its lease and fails closed, under the gate.</summary>
@@ -1113,6 +1209,8 @@ public sealed class EgressConnection : IDisposable
     internal bool SshAgentAdmitted => SshAgentLeaseId.HasValue;
     internal bool SecretInjectionAdmitted { get; set; }
     internal string? SecretInjectionHost { get; set; }
+    internal bool CodeModeAdmitted { get; set; }
+    internal EgressWindow? CodeModeWindow { get; set; }
 
     internal void ClearGitLocked() => Git = null;
 
@@ -1127,6 +1225,15 @@ public sealed class EgressConnection : IDisposable
         SecretInjectionAdmitted = false;
         SecretInjectionHost = null;
     }
+
+    internal void ClearCodeModeLocked()
+    {
+        CodeModeAdmitted = false;
+        CodeModeWindow = null;
+    }
+
+    internal bool TryResolveCodeMode(string bearerToken, out CodeModeLease? lease) =>
+        _owner.TryResolveCodeMode(this, bearerToken, out lease);
 
     internal SecretPlaceholderCheckResult ValidateSecretPlaceholders(
         string admittedHost,
