@@ -135,6 +135,8 @@ export const keys = {
   decisionClassifier: {
     /** The org's opt-in System-One decision classifier setting. */
     setting: () => ['decision-classifier', 'setting'] as const,
+    /** Recent decision classifier calls and outcomes. */
+    recent: () => ['decision-classifier', 'recent'] as const,
     /** Every decision classifier query. */
     root: () => ['decision-classifier'] as const,
   },

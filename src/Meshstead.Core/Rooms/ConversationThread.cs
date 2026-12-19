@@ -161,6 +161,7 @@ public sealed class ConversationThread
             Resume = e.Resume,
             WaitForAgentIdle = e.WaitForAgentIdle,
             ReasoningEffort = e.ReasoningEffort,
+            ForceEscalate = e.ForceEscalate,
         });
     }
 
@@ -209,6 +210,7 @@ public sealed class ConversationThread
                     Model = usage.Model,
                     LastCacheCreationTokens = usage.CacheCreationInputTokens,
                     LastCacheReadTokens = usage.CachedInputTokens,
+                    LastReasoningEffort = usage.Effort,
                 };
             }
         }
@@ -327,6 +329,8 @@ public sealed class QueuedTurn
     public bool WaitForAgentIdle { get; set; }
     /// <summary>Optional per-message reasoning effort override carried into the turn when it starts.</summary>
     public ReasoningEffort? ReasoningEffort { get; set; }
+    /// <summary>When true, requests starting this turn on the agent's escalation model.</summary>
+    public bool ForceEscalate { get; set; }
 }
 
 /// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>

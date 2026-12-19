@@ -55,6 +55,9 @@ public static class RunTurnHandler
         TurnContext ctx;
         Dictionary<string, string> agentNames;
         var agentHop = 0;
+        var forceEscalate = false;
+        string? primaryProvider = null;
+        string? primaryModel = null;
 
         await using (var q = store.QuerySession())
         {
@@ -94,6 +97,9 @@ public static class RunTurnHandler
             }
 
             agentHop = trigger.AuthorKind == AuthorKind.Agent ? trigger.AgentHop + 1 : 0;
+            forceEscalate = cmd.ForceEscalate && agent.EscalationModel is not null;
+            primaryProvider = agent.Provider;
+            primaryModel = agent.Model;
             agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
@@ -106,7 +112,10 @@ public static class RunTurnHandler
             // The audience is pinned here, when the turn starts: who it speaks to for the rest of its life.
             // So is who set it going: a job's turn stays the job's, whatever becomes of the job.
             w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly,
-                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop, ReasoningEffort: cmd.ReasoningEffort));
+                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop, ReasoningEffort: cmd.ReasoningEffort,
+                Escalated: forceEscalate,
+                SwitchFromProvider: forceEscalate ? primaryProvider : null,
+                SwitchFromModel: forceEscalate ? primaryModel : null));
             await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);

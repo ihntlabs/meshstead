@@ -18,12 +18,12 @@ public class AgentFallbackTests(MeshsteadFixture f) : IAsyncLifetime
         return JsonDocument.Parse(body).RootElement.EnumerateArray().Single(a => a.GetProperty("id").GetString() == id).Clone();
     }
 
-    private async Task<string> PutAsync(Guid person, int status, string provider, string model, object[]? fallbacks, object? modelRouting = null)
+    private async Task<string> PutAsync(Guid person, int status, string provider, string model, object[]? fallbacks, object? modelRouting = null, object? escalationModel = null, bool clearEscalationModel = false)
     {
         var body = await f.Host.Scenario(s =>
         {
             s.AsPerson(person);
-            s.Put.Json(new { displayName = "Jules", soul = "", provider, model, fallbacks, modelRouting }).ToUrl("/api/agents/jules");
+            s.Put.Json(new { displayName = "Jules", soul = "", provider, model, fallbacks, modelRouting, escalationModel, clearEscalationModel }).ToUrl("/api/agents/jules");
             s.StatusCodeShouldBe(status);
         });
         return await body.ReadAsTextAsync();
@@ -95,7 +95,7 @@ public class AgentFallbackTests(MeshsteadFixture f) : IAsyncLifetime
             escalateOnVerificationFailure = true,
             escalateOnContextOverflow = true,
         };
-        await PutAsync(setup.PersonId, 204, "echo", "m", [new { provider = "fake", model = "b1" }], routing);
+        await PutAsync(setup.PersonId, 204, "echo", "m", [new { provider = "fake", model = "b1" }], routing, escalationModel: new { provider = "fake", model = "esc1" });
 
         var doc = await AgentAsDoc(setup.PersonId);
         var mr = doc.GetProperty("modelRouting");
@@ -120,9 +120,9 @@ public class AgentFallbackTests(MeshsteadFixture f) : IAsyncLifetime
         await f.CreateAgentAsync(setup.PersonId);
 
         (await PutAsync(setup.PersonId, 400, "echo", "m", [], new { enabled = true }))
-            .ShouldContain("at least one fallback");
+            .ShouldContain("requires an escalation model");
 
-        (await PutAsync(setup.PersonId, 400, "echo", "m", [new { provider = "fake", model = "b1" }], new
+        (await PutAsync(setup.PersonId, 400, "echo", "m", [], new
         {
             enabled = true,
             escalateOnHighEffort = false,
@@ -130,12 +130,12 @@ public class AgentFallbackTests(MeshsteadFixture f) : IAsyncLifetime
             escalateOnVerificationFailure = false,
             escalateOnContextOverflow = false,
             escalateOnComplexTask = false,
-        })).ShouldContain("at least one escalation trigger");
+        }, escalationModel: new { provider = "fake", model = "esc1" })).ShouldContain("at least one escalation trigger");
 
-        // Clearing fallbacks while routing is enabled is refused.
-        await PutAsync(setup.PersonId, 204, "echo", "m", [new { provider = "fake", model = "b1" }], new { enabled = true });
-        (await PutAsync(setup.PersonId, 400, "echo", "m", [], null))
-            .ShouldContain("at least one fallback");
+        // Clearing escalationModel while routing is enabled is refused.
+        await PutAsync(setup.PersonId, 204, "echo", "m", [], new { enabled = true }, escalationModel: new { provider = "fake", model = "esc1" });
+        (await PutAsync(setup.PersonId, 400, "echo", "m", [], null, clearEscalationModel: true))
+            .ShouldContain("requires an escalation model");
     }
 
     [Fact]

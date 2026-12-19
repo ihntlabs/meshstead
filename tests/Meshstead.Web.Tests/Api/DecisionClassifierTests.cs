@@ -66,6 +66,7 @@ public class DecisionClassifierTests(MeshsteadFixture f) : IAsyncLifetime
         agent.Provider = "fake";
         agent.Model = primary;
         agent.Fallbacks = [new ProviderChoice("fake", backup)];
+        agent.EscalationModel = new ProviderChoice("fake", backup);
         agent.MemoryLearningOff = !learns;
         agent.ModelRouting = new ModelRoutingPolicy
         {

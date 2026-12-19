@@ -44,6 +44,7 @@ describe('DecisionClassifierCard', () => {
       confidenceThreshold: 0.75,
       triageOptionalTurns: true,
       routeModelComplexity: true,
+      autoAdjustReasoningEffort: true,
       gateBackgroundLearners: true,
       keySet: false,
       keyLast4: null as string | null,
@@ -137,6 +138,7 @@ describe('DecisionClassifierCard', () => {
             confidenceThreshold: 0.75,
             triageOptionalTurns: true,
             routeModelComplexity: true,
+            autoAdjustReasoningEffort: true,
             gateBackgroundLearners: true,
             keySet: true,
             keyLast4: '4321',
@@ -248,5 +250,106 @@ describe('DecisionClassifierCard', () => {
     const text = wrapper.text()
     expect(text).toContain('250 to 10000 ms (default 1500).')
     expect(text).toContain('0.50 to 0.99 (default 0.75).')
+  })
+
+  it('toggles autoAdjustReasoningEffort and lazily loads recent decisions panel', async () => {
+    const recentRows = [
+      {
+        id: 'd1',
+        at: new Date(Date.now() - 120_000).toISOString(),
+        purpose: 'complexity',
+        provider: 'google',
+        model: 'gemini-decision-2',
+        succeeded: true,
+        fault: null,
+        verdict: 'complex',
+        confidence: 0.92,
+        latencyMs: 142,
+      },
+      {
+        id: 'd2',
+        at: new Date(Date.now() - 60_000).toISOString(),
+        purpose: 'triage',
+        provider: 'google',
+        model: 'gemini-decision-2',
+        succeeded: false,
+        fault: 'Timeout',
+        verdict: null,
+        confidence: null,
+        latencyMs: 1501,
+      },
+    ]
+
+    const stub = stubApi({
+      'GET /api/admin/decision-classifier': {
+        status: 200,
+        body: {
+          kind: 'gemini-provider',
+          provider: 'google',
+          url: null,
+          model: 'gemini-decision-2',
+          timeoutMs: 1500,
+          confidenceThreshold: 0.75,
+          triageOptionalTurns: true,
+          routeModelComplexity: true,
+          autoAdjustReasoningEffort: true,
+          gateBackgroundLearners: true,
+          keySet: true,
+          keyLast4: null,
+          updatedAt: '2026-12-18T00:00:00Z',
+        },
+      },
+      'GET /api/admin/provider-settings': {
+        status: 200,
+        body: [{ name: 'google', kind: 'gemini', baseUrl: null, source: 'stored', keySet: true, keyLast4: '1111', keyUnreadable: false }],
+      },
+      'GET /api/admin/decision-classifier/recent': { status: 200, body: recentRows },
+      'PUT /api/admin/decision-classifier': { status: 204 },
+    })
+
+    const router = makeRouter()
+    await router.push('/admin/agents?tab=capabilities')
+    await router.isReady()
+
+    const wrapper = track(
+      mount(DecisionClassifierCard, {
+        global: { plugins: [queryPlugin(testQueryClient()), router] },
+        attachTo: document.body,
+      }),
+    )
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Not fetched until opened.
+    expect(stub.calls).not.toContain('GET /api/admin/decision-classifier/recent')
+
+    const details = wrapper.get('[data-recent-decisions]')
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(stub.calls).toContain('GET /api/admin/decision-classifier/recent')
+    const rows = wrapper.findAll('[data-decision-row]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('Pass')
+    expect(rows[0]!.text()).toContain('complexity')
+    expect(rows[0]!.text()).toContain('complex · 92%')
+    expect(rows[0]!.text()).toContain('142 ms')
+    expect(rows[1]!.text()).toContain('Fault')
+    expect(rows[1]!.text()).toContain('Timeout')
+
+    // Refresh refetches.
+    await wrapper.get('[data-refresh-decisions]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(stub.calls.filter((c) => c === 'GET /api/admin/decision-classifier/recent').length).toBeGreaterThanOrEqual(2)
+
+    // Toggle autoAdjustReasoningEffort off and verify PUT payload.
+    await wrapper.get('[data-capability-configure]').trigger('click')
+    await flush()
+    await wrapper.get('[data-classifier-effort]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const putCall = stub.fetchMock.mock.calls.find(([u, init]) => String(u).includes('/api/admin/decision-classifier') && init?.method === 'PUT')
+    expect(JSON.parse(putCall![1]!.body as string).autoAdjustReasoningEffort).toBe(false)
   })
 })

@@ -122,12 +122,20 @@ public class ProviderFallbackTests
     }
 
     [Fact]
+    public void the_line_formats_manual_escalation() =>
+        FallbackLine.For(new("anthropic", "sonnet"), new("ollama", "qwen3"), FallbackReason.ManualEscalation)
+            .ShouldBe("Escalated to sonnet from qwen3: retried with stronger model.");
+
+    [Fact]
     public void fallback_reasons_distinguish_health_from_escalation_and_friction()
     {
         FallbackReason.NotAnswering.IsEscalation().ShouldBeFalse();
         FallbackReason.UsageLimit.IsEscalation().ShouldBeFalse();
         FallbackReason.HighEffort.IsEscalation().ShouldBeTrue();
         FallbackReason.HighEffort.IsFrictionEscalation().ShouldBeFalse();
+        FallbackReason.ManualEscalation.IsEscalation().ShouldBeTrue();
+        FallbackReason.ManualEscalation.IsFrictionEscalation().ShouldBeFalse();
+        ((int)FallbackReason.ManualEscalation).ShouldBe(10);
         FallbackReason.DoomLoop.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.VerificationFailed.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.ContextOverflow.IsFrictionEscalation().ShouldBeTrue();

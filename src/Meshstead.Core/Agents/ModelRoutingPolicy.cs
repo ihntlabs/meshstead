@@ -4,8 +4,8 @@ namespace Meshstead.Agents;
 
 /// <summary>
 /// Verification-gated local-first model routing policy for an agent.
-/// When enabled, turns start on the primary model (typically fast/local) and escalate along
-/// <see cref="AgentDefinition.Fallbacks"/> only for the current turn when enabled triggers fire.
+/// When enabled, turns start on the primary model (typically fast/local) and escalate to
+/// <see cref="AgentDefinition.EscalationModel"/> only for the current turn when enabled triggers fire.
 /// </summary>
 public sealed record ModelRoutingPolicy
 {

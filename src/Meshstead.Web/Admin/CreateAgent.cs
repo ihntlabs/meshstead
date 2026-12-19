@@ -18,7 +18,7 @@ public sealed record CreateAgent(string Id, string DisplayName, string Soul, str
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null,
     List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
     AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
-    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null);
+    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null, ProviderChoice? EscalationModel = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -40,7 +40,10 @@ public static class CreateAgentEndpoint
             return wrongModel;
         if (await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks, providers, ct) is { } wrongBackup)
             return wrongBackup;
-        if (AgentRules.CheckModelRouting(cmd.ModelRouting, cmd.Fallbacks) is { } routingProblem)
+        if (await AgentRules.CheckEscalationModelAsync(cmd.Provider, cmd.Model, cmd.EscalationModel, providers, ct) is { } wrongEscalation)
+            return wrongEscalation;
+        var storedEscalation = AgentRules.StoredEscalationModel(cmd.EscalationModel);
+        if (AgentRules.CheckModelRouting(cmd.ModelRouting, storedEscalation) is { } routingProblem)
             return routingProblem;
         if (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
             return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
@@ -87,5 +90,6 @@ public static class CreateAgentEndpoint
             ExcludePrivateChatsFromSharedMemory = cmd.ExcludePrivateChatsFromSharedMemory ?? false,
             DefaultReasoningEffort = cmd.DefaultReasoningEffort,
             ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting),
+            EscalationModel = AgentRules.StoredEscalationModel(cmd.EscalationModel),
         }));
 }

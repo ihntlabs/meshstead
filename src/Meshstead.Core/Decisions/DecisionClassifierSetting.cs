@@ -76,8 +76,11 @@ public sealed class DecisionClassifierSetting
     /// <summary>Triage shared-room <c>TurnMode.Optional</c> listening turns before invoking the full LLM.</summary>
     public bool TriageOptionalTurns { get; set; } = true;
 
-    /// <summary>Classify upfront task complexity and auto-effort routing in <c>ModelRoutingEvaluator</c>.</summary>
+    /// <summary>Classify upfront task complexity for model escalation in <c>ModelRoutingEvaluator</c>.</summary>
     public bool RouteModelComplexity { get; set; } = true;
+
+    /// <summary>Auto-select reasoning effort (Low/Medium/High) via the System-One classifier when no explicit or default effort is set.</summary>
+    public bool AutoAdjustReasoningEffort { get; set; } = true;
 
     /// <summary>Gate quiet-thread <c>MemoryLearner</c> and <c>SkillReviewer</c> no-op passes before invoking the full LLM.</summary>
     public bool GateBackgroundLearners { get; set; } = true;
@@ -89,5 +92,5 @@ public sealed class DecisionClassifierSetting
 
     /// <summary>Leaves the encrypted key out.</summary>
     public override string ToString() =>
-        $"{nameof(DecisionClassifierSetting)} {{ Id = {Id}, Kind = {Kind}, ProviderName = {ProviderName}, Url = {Url}, Model = {Model}, TimeoutMs = {TimeoutMs}, ConfidenceThreshold = {ConfidenceThreshold}, TriageOptionalTurns = {TriageOptionalTurns}, RouteModelComplexity = {RouteModelComplexity}, GateBackgroundLearners = {GateBackgroundLearners}, KeyLast4 = {KeyLast4}, UpdatedAt = {UpdatedAt}, UpdatedBy = {UpdatedBy} }}";
+        $"{nameof(DecisionClassifierSetting)} {{ Id = {Id}, Kind = {Kind}, ProviderName = {ProviderName}, Url = {Url}, Model = {Model}, TimeoutMs = {TimeoutMs}, ConfidenceThreshold = {ConfidenceThreshold}, TriageOptionalTurns = {TriageOptionalTurns}, RouteModelComplexity = {RouteModelComplexity}, AutoAdjustReasoningEffort = {AutoAdjustReasoningEffort}, GateBackgroundLearners = {GateBackgroundLearners}, KeyLast4 = {KeyLast4}, UpdatedAt = {UpdatedAt}, UpdatedBy = {UpdatedBy} }}";
 }

@@ -101,15 +101,37 @@ public static partial class AgentValidation
         return null;
     }
 
-    public static string? CheckModelRouting(ModelRoutingPolicy? routing, IReadOnlyList<ProviderChoice>? fallbacks)
+    public static async Task<string?> CheckEscalationModelAsync(
+        string provider,
+        string model,
+        ProviderChoice? escalationModel,
+        IAgentProviderCatalog providers,
+        CancellationToken ct)
+    {
+        if (escalationModel is null) return null;
+        if (string.IsNullOrWhiteSpace(escalationModel.Provider) || !await providers.HasProviderAsync(escalationModel.Provider, ct))
+            return $"Unknown provider '{escalationModel.Provider}'.";
+        if (string.IsNullOrWhiteSpace(escalationModel.Model))
+            return "An escalation model needs a model.";
+        var choice = new ProviderChoice(escalationModel.Provider, escalationModel.Model.Trim());
+        if (string.Equals(provider, choice.Provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(model.Trim(), choice.Model, StringComparison.Ordinal))
+            return "The escalation model can't be the same as the agent's primary model.";
+        return await CheckModelAsync(choice.Provider, choice.Model, providers, ct);
+    }
+
+    public static string? CheckModelRouting(ModelRoutingPolicy? routing, ProviderChoice? escalationModel)
     {
         if (routing is not { Enabled: true }) return null;
-        if (fallbacks is null or [])
-            return "Verification-gated model routing requires at least one fallback model.";
+        if (escalationModel is null)
+            return "Verification-gated model routing requires an escalation model.";
         if (!routing.HasAnyTrigger)
             return "Enable at least one escalation trigger when model routing is turned on.";
         return null;
     }
+
+    public static ProviderChoice? StoredEscalationModel(ProviderChoice? escalationModel) =>
+        escalationModel is null ? null : new ProviderChoice(escalationModel.Provider, escalationModel.Model.Trim());
 
     public static string? CheckTtsVoice(string? ttsVoice) =>
         ttsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength

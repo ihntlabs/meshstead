@@ -97,6 +97,13 @@ public sealed class AgentDefinition
     public ReasoningEffort? DefaultReasoningEffort { get; set; }
 
     /// <summary>
+    /// Dedicated stronger provider and model to escalate to when verification-gated model routing or manual
+    /// "retry with stronger model" fires. Kept separate from <see cref="Fallbacks"/> (outage backups).
+    /// Null means no escalation model is configured; agents stored before it existed load with null.
+    /// </summary>
+    public ProviderChoice? EscalationModel { get; set; }
+
+    /// <summary>
     /// Optional verification-gated local-first routing policy. Null means disabled (legacy agents load with null).
     /// </summary>
     public ModelRoutingPolicy? ModelRouting { get; set; }
@@ -107,6 +114,21 @@ public sealed class AgentDefinition
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]
     public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];
+
+    /// <summary>
+    /// Projects this agent onto its <see cref="EscalationModel"/> with outage <see cref="Fallbacks"/> excluding that model
+    /// so an escalated turn runs at chain index 0 (even when <see cref="Fallbacks"/> is empty) and fails over cleanly along
+    /// outage backups without dropping back to the primary model. Returns <c>this</c> when no escalation model is configured.
+    /// </summary>
+    public AgentDefinition AsEscalated()
+    {
+        if (EscalationModel is not { } esc) return this;
+        var copy = WithProviderChoice(esc);
+        copy.Fallbacks = [.. Fallbacks.Where(f =>
+            !(string.Equals(f.Provider, esc.Provider, StringComparison.OrdinalIgnoreCase)
+              && string.Equals(f.Model, esc.Model, StringComparison.Ordinal)))];
+        return copy;
+    }
 
     /// <summary>
     /// This agent as it answers with entry <paramref name="entry"/> of its <see cref="Chain"/>: itself for entry 0, otherwise a copy

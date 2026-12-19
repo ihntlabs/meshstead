@@ -25,8 +25,8 @@ public static class ListAgentsEndpoint
         return agents
             .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
             .Select(a => admin
-                ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds], [.. a.KnowledgeCollectionIds], a.MemoryScope, a.ExcludePrivateChatsFromSharedMemory, a.DefaultReasoningEffort, a.ModelRouting)
-                : new AgentView(a.Id, a.DisplayName, MemoryScope: a.MemoryScope, ExcludePrivateChatsFromSharedMemory: a.MemoryScope == AgentMemoryScope.Shared ? a.ExcludePrivateChatsFromSharedMemory : null, DefaultReasoningEffort: a.DefaultReasoningEffort))
+                ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds], [.. a.KnowledgeCollectionIds], a.MemoryScope, a.ExcludePrivateChatsFromSharedMemory, a.DefaultReasoningEffort, a.ModelRouting, a.EscalationModel, a.EscalationModel is not null, a.EscalationModel?.Model)
+                : new AgentView(a.Id, a.DisplayName, MemoryScope: a.MemoryScope, ExcludePrivateChatsFromSharedMemory: a.MemoryScope == AgentMemoryScope.Shared ? a.ExcludePrivateChatsFromSharedMemory : null, DefaultReasoningEffort: a.DefaultReasoningEffort, HasEscalationModel: a.EscalationModel is not null, EscalationModelLabel: a.EscalationModel?.Model))
             .ToList();
     }
 }

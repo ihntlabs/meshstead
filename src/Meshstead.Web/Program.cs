@@ -598,6 +598,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
         // The org's opt-in System-One decision classifier setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.Decisions.DecisionClassifierSetting>().UseOptimisticConcurrency(true);
+        // Bounded per-org recent decision classifier audit log (zero prompt content).
+        opts.Schema.For<Meshstead.Decisions.DecisionLogRecord>().Index(x => x.OrgId).Index(x => x.At);
         // The org's KLIPY GIF setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.Gifs.GifSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.
@@ -744,6 +746,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .InitializeWith<GeminiProviderUpgradeInitialData>()
     .InitializeWith<PluginOptInUpgradeInitialData>()
+    .InitializeWith<AgentEscalationUpgrade>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

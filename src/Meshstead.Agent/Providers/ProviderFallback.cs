@@ -93,6 +93,7 @@ public static class FallbackLine
                 FallbackReason.VerificationFailed => "verification check failed",
                 FallbackReason.ContextOverflow => "prompt exceeded context window",
                 FallbackReason.ClassifiedComplex => "classified as complex task",
+                FallbackReason.ManualEscalation => "retried with stronger model",
                 _ => "escalated",
             };
             return $"Escalated to {with} from {failed}: {escalationWhy}.";

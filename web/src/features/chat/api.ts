@@ -41,6 +41,10 @@ export const retryTurn = (threadId: string, turnId: string) =>
   api<{ turnId: string }>(`/api/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/retry`, {
     method: 'POST',
   })
+export const escalateTurn = (threadId: string, turnId: string) =>
+  api<{ turnId: string }>(`/api/threads/${encodeURIComponent(threadId)}/turns/${encodeURIComponent(turnId)}/escalate`, {
+    method: 'POST',
+  })
 export const steerTurn = (threadId: string, turnId: string, text: string) =>
   api<{ turnId: string; by: string; byName: string; text: string; at: string }>(`/api/threads/${threadId}/turns/${turnId}/steer`, {
     method: 'POST',

@@ -38,7 +38,7 @@ export type ComposerAttachment = {
   error?: string | null
 }
 
-/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. */
+/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. `routingNote`: quiet auto-selected reasoning effort note. */
 export type ChatMessage = {
   messageId: string
   threadId: string
@@ -50,6 +50,7 @@ export type ChatMessage = {
   turnId: string | null
   job?: MessageJob | null
   fallback?: string | null
+  routingNote?: string | null
   attachments?: MessageAttachment[] | null
   inReplyTo?: string | null
   agentHop?: number
@@ -205,7 +206,7 @@ export type ModelRoutingPolicy = {
   escalateOnContextOverflow: boolean
   escalateOnComplexTask: boolean
 }
-export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; hasEscalationModel?: boolean; escalationModelLabel?: string | null; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }

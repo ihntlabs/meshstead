@@ -50,6 +50,8 @@ export function blankAgentDraft() {
     soul: '',
     tools: [] as string[],
     fallbacks: [] as { id: string; provider: string; model: string }[],
+    escalationProvider: '',
+    escalationModel: '',
     groupIds: [] as string[],
     knowledgeCollectionIds: [] as string[],
     contextWindow: '',
@@ -94,6 +96,8 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.ttsVoice === b.ttsVoice
     && a.provider === b.provider
     && a.model === b.model
+    && a.escalationProvider === b.escalationProvider
+    && a.escalationModel === b.escalationModel
     && a.soul === b.soul
     && String(a.contextWindow ?? '') === String(b.contextWindow ?? '')
     && String(a.commandSeconds ?? '') === String(b.commandSeconds ?? '')
@@ -184,10 +188,16 @@ export function useAgents() {
 
   const maxBackups = 2
   const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
+  const hasEscalation = computed(() => Boolean(form.value.escalationProvider && form.value.escalationModel.trim()))
+  const escalationModelMissing = computed(() => {
+    const hasProvider = Boolean(form.value.escalationProvider)
+    const hasModel = Boolean(form.value.escalationModel.trim())
+    return hasProvider !== hasModel
+  })
   const modelRoutingInvalid = computed(() => {
     const mr = form.value.modelRouting
     if (!mr.enabled) return false
-    if (form.value.fallbacks.length === 0) return true
+    if (!hasEscalation.value) return true
     return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow || mr.escalateOnComplexTask)
   })
   function addBackup() {
@@ -271,6 +281,8 @@ export function useAgents() {
       soul: agent.soul ?? '',
       tools: [...(agent.tools ?? [])],
       fallbacks: (agent.fallbacks ?? []).map((f) => newFallback(f.provider, f.model)),
+      escalationProvider: agent.escalationModel?.provider ?? '',
+      escalationModel: agent.escalationModel?.model ?? '',
       groupIds: [...(agent.groupIds ?? [])],
       knowledgeCollectionIds: [...(agent.knowledgeCollectionIds ?? [])],
       contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
@@ -370,9 +382,13 @@ export function useAgents() {
   })
 
   function save() {
-    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || modelRoutingInvalid.value) return
+    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
     const draft = copyDraft(form.value)
     const { id, ...rest } = draft
+    const hadEscalation = Boolean(baseline.value.escalationProvider && baseline.value.escalationModel.trim())
+    const nextEscalation = rest.escalationProvider && rest.escalationModel.trim()
+      ? { provider: rest.escalationProvider, model: rest.escalationModel.trim() }
+      : null
     const input: AgentInput = {
       displayName: rest.displayName,
       role: rest.role,
@@ -382,6 +398,8 @@ export function useAgents() {
       model: rest.model,
       tools: rest.tools,
       fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })),
+      escalationModel: nextEscalation,
+      ...(!isNew.value && hadEscalation && !nextEscalation ? { clearEscalationModel: true } : {}),
       groupIds: rest.groupIds,
       knowledgeCollectionIds: rest.knowledgeCollectionIds,
       contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow),
@@ -414,6 +432,7 @@ export function useAgents() {
     notOffered,
     maxBackups,
     backupModelMissing,
+    escalationModelMissing,
     modelRoutingInvalid,
     addBackup,
     commandSecondsInvalid,

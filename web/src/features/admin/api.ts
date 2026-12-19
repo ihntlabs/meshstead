@@ -3,7 +3,7 @@ import type { JobOutcome } from '@/features/settings/jobWords'
 import type { AgentSummary, ModelRoutingPolicy, PersonSummary, ReasoningEffort, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
+export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; clearEscalationModel?: boolean; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null; group?: string; automatic?: boolean }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -264,6 +264,7 @@ export type DecisionClassifierView = {
   confidenceThreshold: number
   triageOptionalTurns: boolean
   routeModelComplexity: boolean
+  autoAdjustReasoningEffort: boolean
   gateBackgroundLearners: boolean
   keySet: boolean
   keyLast4: string | null
@@ -279,6 +280,7 @@ export type PutDecisionClassifierInput = {
   confidenceThreshold: number
   triageOptionalTurns: boolean
   routeModelComplexity: boolean
+  autoAdjustReasoningEffort: boolean
   gateBackgroundLearners: boolean
 }
 export type TestDecisionClassifierInput = {
@@ -298,11 +300,24 @@ export type DecisionClassifierTestView = {
   sampleConfidence: number | null
   error: string | null
 }
+export type DecisionLogRow = {
+  id: string
+  at: string
+  purpose: string
+  provider: string
+  model: string
+  succeeded: boolean
+  fault: string | null
+  verdict: string | null
+  confidence: number | null
+  latencyMs: number
+}
 export const getDecisionClassifier = () => api<DecisionClassifierView>('/api/admin/decision-classifier')
 export const saveDecisionClassifier = (input: PutDecisionClassifierInput) =>
   api('/api/admin/decision-classifier', { method: 'PUT', body: input })
 export const testDecisionClassifier = (input: TestDecisionClassifierInput) =>
   api<DecisionClassifierTestView>('/api/admin/decision-classifier/test', { method: 'POST', body: input })
+export const listRecentDecisions = () => api<DecisionLogRow[]>('/api/admin/decision-classifier/recent')
 
 export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Mcp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'

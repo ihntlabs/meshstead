@@ -19,7 +19,8 @@ public sealed record TokenUsage(
     long? CachedInputTokens,
     long? CacheCreationInputTokens = null,
     int? CacheTtlSeconds = null,
-    string? CacheTier = null);
+    string? CacheTier = null,
+    ReasoningEffort? Effort = null);
 
 /// <summary>
 /// A tool call the model asked for in a step. <see cref="BudgetSeconds"/> is how long the call may take, decided once
@@ -73,10 +74,10 @@ public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string 
 /// (<see cref="TurnRecord.ProviderEntry"/>). A turn's event, not a step's: no step record is made of it. It moves the turn's lease.
 /// </summary>
 public sealed record TurnProviderSwitched(Guid TurnId, int Step, int Entry, string FromProvider, string FromModel, FallbackReason Reason,
-    DateTimeOffset At) : ITurnEvent;
+    DateTimeOffset At, bool Escalated = false) : ITurnEvent;
 
 /// <summary>The turn's effective reasoning effort was resolved at step 1 (e.g. by the System-One classifier) and stays fixed for subsequent steps.</summary>
-public sealed record TurnReasoningEffortResolved(Guid TurnId, Meshstead.Agents.ReasoningEffort Effort, DateTimeOffset At) : ITurnEvent;
+public sealed record TurnReasoningEffortResolved(Guid TurnId, Meshstead.Agents.ReasoningEffort Effort, DateTimeOffset At, bool AutoSelected = false) : ITurnEvent;
 
 /// <summary>A tool call finished, however it ended: its content, and the visibility that content carries.</summary>
 public sealed record ToolCallCompleted(

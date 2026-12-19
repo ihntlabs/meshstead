@@ -175,6 +175,7 @@ export const useChat = defineStore('chat', () => {
   const hasOlderMessages = ref(false)
   const loadingOlder = ref(false)
   const retryingTurnIds = shallowRef<Set<string>>(new Set())
+  const escalatingTurnIds = shallowRef<Set<string>>(new Set())
   // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
   const pendingApprovals = ref(new Set<string>())
 
@@ -1031,6 +1032,23 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  async function escalateTurn(turnId: string) {
+    const threadId = currentThreadId.value
+    if (!threadId || escalatingTurnIds.value.has(turnId)) return
+    const next = new Set(escalatingTurnIds.value)
+    next.add(turnId)
+    escalatingTurnIds.value = next
+    try {
+      await chatApi.escalateTurn(threadId, turnId)
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not retry with stronger model. Try again.')
+    } finally {
+      const after = new Set(escalatingTurnIds.value)
+      after.delete(turnId)
+      escalatingTurnIds.value = after
+    }
+  }
+
   async function steerTurn(turnId: string, text: string) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -1163,6 +1181,7 @@ export const useChat = defineStore('chat', () => {
       undoError.value = null
       failures.value = []
       retryingTurnIds.value = new Set()
+      escalatingTurnIds.value = new Set()
       syncLiveTurnIds()
       hasOlderMessages.value = false
       loadingOlder.value = false
@@ -1376,6 +1395,7 @@ export const useChat = defineStore('chat', () => {
     undoError.value = null
     failures.value = []
     retryingTurnIds.value = new Set()
+    escalatingTurnIds.value = new Set()
     syncLiveTurnIds()
     startedCalls.clear()
     finishedCalls.clear()
@@ -1426,6 +1446,7 @@ export const useChat = defineStore('chat', () => {
     hasOlderMessages,
     loadingOlder,
     retryingTurnIds,
+    escalatingTurnIds,
     currentRoom,
     currentThread,
     activeRooms,
@@ -1550,6 +1571,7 @@ export const useChat = defineStore('chat', () => {
     sendAway,
     stopTurn,
     retryTurn,
+    escalateTurn,
     steerTurn,
   }
 })

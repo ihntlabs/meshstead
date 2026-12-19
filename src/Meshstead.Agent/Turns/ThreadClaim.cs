@@ -117,7 +117,7 @@ public static class ThreadClaim
             // The retry is a backstop for a hand-off that never comes; it is due when the holder's lease ends.
             if (thread?.Waiting.Any(q => q.TurnId == turn) != true)
                 w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
-                    WaitForAgentIdle: cmd.WaitForAgentIdle, ReasoningEffort: cmd.ReasoningEffort));
+                    WaitForAgentIdle: cmd.WaitForAgentIdle, ReasoningEffort: cmd.ReasoningEffort, ForceEscalate: cmd.ForceEscalate));
             var backstop = LeaseEnd(holder, settings)!.Value - now;
             return new ClaimResult(ClaimOutcome.RetryAfter, backstop < MinimumBackstop ? MinimumBackstop : backstop, []);
         }
@@ -127,7 +127,7 @@ public static class ThreadClaim
             logger.LogInformation("Turn {TurnId} waits: agent {Agent} has a parked turn on the thread.", turn, cmd.Agent);
             if (thread.Waiting.All(q => q.TurnId != turn))
                 w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
-                    Resume: false, WaitForAgentIdle: true, ReasoningEffort: cmd.ReasoningEffort));
+                    Resume: false, WaitForAgentIdle: true, ReasoningEffort: cmd.ReasoningEffort, ForceEscalate: cmd.ForceEscalate));
             return new ClaimResult(ClaimOutcome.RetryAfter, TurnSettings.Lease(settings.Timeout), interrupted);
         }
 
@@ -154,7 +154,7 @@ public static class ThreadClaim
             logger.LogInformation("Turn {TurnId} waits: turn {First} is first in line for the thread.", turn, first.TurnId);
             if (thread!.Waiting.All(q => q.TurnId != turn))
                 w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
-                    WaitForAgentIdle: cmd.WaitForAgentIdle, ReasoningEffort: cmd.ReasoningEffort));
+                    WaitForAgentIdle: cmd.WaitForAgentIdle, ReasoningEffort: cmd.ReasoningEffort, ForceEscalate: cmd.ForceEscalate));
             return new ClaimResult(ClaimOutcome.RetryAfter, TurnSettings.Lease(settings.Timeout), interrupted);
         }
 

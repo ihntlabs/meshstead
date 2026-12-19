@@ -23,8 +23,8 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
-const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; canEscalate?: boolean; escalationLabel?: string | null; escalating?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string]; escalate: [turnId: string] }>()
 
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = shallowRef<ReadonlySet<string>>(new Set())
@@ -238,6 +238,7 @@ onLongPress(
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
+      <p v-if="message.routingNote" data-routing-note class="px-1 text-xs text-muted-foreground">{{ message.routingNote }}</p>
       <WorkspaceUndo v-if="checkpoint" :checkpoint="checkpoint" inline />
       <MessageReactions
         :reactions="message.reactions"
@@ -248,7 +249,7 @@ onLongPress(
         @open-picker="openReactionPicker"
       />
       <MessageReactionBar
-        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen)"
+        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen || canEscalate)"
         v-model:menu-open="reactionMenuOpen"
         v-model:picker-open="reactionPickerOpen"
         :mine="mine"
@@ -257,6 +258,9 @@ onLongPress(
         :can-delete="canDelete"
         :can-share="canShare"
         :can-listen="canListen"
+        :can-escalate="canEscalate"
+        :escalation-label="escalationLabel"
+        :escalating="escalating"
         :tts-loading="ttsLoading"
         :tts-playing="ttsPlaying"
         :copy-text="message.text"
@@ -265,6 +269,7 @@ onLongPress(
         @delete="emit('delete', message.messageId)"
         @share="emit('share', message.messageId)"
         @toggle-listen="toggleListen"
+        @escalate="message.turnId && emit('escalate', message.turnId)"
       />
       <ImageViewer
         v-if="viewing"

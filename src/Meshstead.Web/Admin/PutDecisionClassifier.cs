@@ -23,11 +23,12 @@ public sealed record PutDecisionClassifier(
     bool TriageOptionalTurns = true,
     bool RouteModelComplexity = true,
     bool GateBackgroundLearners = true,
-    bool ClearKey = false)
+    bool ClearKey = false,
+    bool AutoAdjustReasoningEffort = true)
 {
     /// <summary>Leaves the key out, so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(PutDecisionClassifier)} {{ Kind = {Kind}, Provider = {Provider}, Url = {Url}, Model = {Model}, TimeoutMs = {TimeoutMs}, ConfidenceThreshold = {ConfidenceThreshold}, TriageOptionalTurns = {TriageOptionalTurns}, RouteModelComplexity = {RouteModelComplexity}, GateBackgroundLearners = {GateBackgroundLearners}, ClearKey = {ClearKey} }}";
+        $"{nameof(PutDecisionClassifier)} {{ Kind = {Kind}, Provider = {Provider}, Url = {Url}, Model = {Model}, TimeoutMs = {TimeoutMs}, ConfidenceThreshold = {ConfidenceThreshold}, TriageOptionalTurns = {TriageOptionalTurns}, RouteModelComplexity = {RouteModelComplexity}, GateBackgroundLearners = {GateBackgroundLearners}, AutoAdjustReasoningEffort = {AutoAdjustReasoningEffort}, ClearKey = {ClearKey} }}";
 }
 
 public static class PutDecisionClassifierEndpoint
@@ -141,6 +142,7 @@ public static class PutDecisionClassifierEndpoint
         setting.TriageOptionalTurns = cmd.TriageOptionalTurns;
         setting.RouteModelComplexity = cmd.RouteModelComplexity;
         setting.GateBackgroundLearners = cmd.GateBackgroundLearners;
+        setting.AutoAdjustReasoningEffort = cmd.AutoAdjustReasoningEffort;
 
         if (cmd.Kind == DecisionClassifierSetting.GeminiProvider)
         {

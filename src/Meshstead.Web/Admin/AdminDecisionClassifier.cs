@@ -22,7 +22,8 @@ public sealed record DecisionClassifierView(
     bool GateBackgroundLearners,
     bool KeySet,
     string? KeyLast4,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool AutoAdjustReasoningEffort = true);
 
 public static class AdminDecisionClassifierEndpoint
 {
@@ -50,7 +51,8 @@ public static class AdminDecisionClassifierEndpoint
                 GateBackgroundLearners: true,
                 KeySet: false,
                 KeyLast4: null,
-                UpdatedAt: null);
+                UpdatedAt: null,
+                AutoAdjustReasoningEffort: true);
         }
 
         return new DecisionClassifierView(
@@ -65,6 +67,7 @@ public static class AdminDecisionClassifierEndpoint
             setting.GateBackgroundLearners,
             !string.IsNullOrEmpty(setting.ProtectedKey),
             setting.KeyLast4,
-            setting.UpdatedAt);
+            setting.UpdatedAt,
+            setting.AutoAdjustReasoningEffort);
     }
 }

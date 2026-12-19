@@ -28,7 +28,8 @@ public sealed record UpdateAgent(string DisplayName, string Soul, string Provide
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
     List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
     AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
-    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null);
+    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null,
+    ProviderChoice? EscalationModel = null, bool ClearEscalationModel = false);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -90,11 +91,17 @@ public static class UpdateAgentEndpoint
             .SelectMany(s => s.Tools.Select(t => t.ToolName))
             .ToHashSet(StringComparer.Ordinal);
         var effectiveFallbacks = cmd.Fallbacks ?? agent.Fallbacks;
+        var effectiveEscalation = cmd.ClearEscalationModel
+            ? null
+            : cmd.EscalationModel is not null
+                ? AgentRules.StoredEscalationModel(cmd.EscalationModel)
+                : agent.EscalationModel;
         var effectiveRouting = cmd.ModelRouting is null ? agent.ModelRouting : ModelRoutingPolicy.Normalize(cmd.ModelRouting);
         return await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools)
             ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
             ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, effectiveFallbacks, providers, ct)
-            ?? AgentRules.CheckModelRouting(effectiveRouting, effectiveFallbacks)
+            ?? await AgentRules.CheckEscalationModelAsync(cmd.Provider, cmd.Model, effectiveEscalation, providers, ct)
+            ?? AgentRules.CheckModelRouting(effectiveRouting, effectiveEscalation)
             ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
                 ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
                 : null)
@@ -166,6 +173,10 @@ public static class UpdateAgentEndpoint
         if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
         agent.DefaultReasoningEffort = cmd.DefaultReasoningEffort;
         if (cmd.ModelRouting is not null) agent.ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting);
+        var previousEscalation = agent.EscalationModel;
+        if (cmd.ClearEscalationModel) agent.EscalationModel = null;
+        else if (cmd.EscalationModel is not null) agent.EscalationModel = AgentRules.StoredEscalationModel(cmd.EscalationModel);
+        var escalationChanged = !SameChoice(previousEscalation, agent.EscalationModel);
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;
@@ -176,6 +187,9 @@ public static class UpdateAgentEndpoint
             foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId)));
         }
         List<IMartenOp> ops = [MartenOps.Store(agent)];
+        var now = clock.GetUtcNow();
+        if (escalationChanged)
+            ops.Add(MartenOps.Insert(AgentAudit.Of(agent.OrgId, agent.Id, AgentAuditKind.Updated, caller.Id, now)));
         if (renamed && rooms.PrivateRooms is { Count: > 0 } privateRooms)
         {
             foreach (var room in privateRooms)
@@ -187,7 +201,13 @@ public static class UpdateAgentEndpoint
             }
         }
         return (ops, changed
-            ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))
+            ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, now))
             : Storage.Nothing<AgentAudit>(), stops);
     }
+
+    private static bool SameChoice(ProviderChoice? a, ProviderChoice? b) =>
+        (a is null && b is null)
+        || (a is not null && b is not null
+            && string.Equals(a.Provider, b.Provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Model, b.Model, StringComparison.Ordinal));
 }

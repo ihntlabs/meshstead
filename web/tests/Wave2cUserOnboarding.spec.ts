@@ -269,6 +269,84 @@ describe('Wave 2C User & Onboarding UI', () => {
       await flush()
       expect(wrapper.find('[data-pending-email-banner]').exists()).toBe(false)
     })
+
+    it('disables Save email when blank or unchanged, removes email via ConfirmDialog, and replays null after reverify', async () => {
+      setActivePinia(createPinia())
+      const session = useSession()
+      session.me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Home' }
+
+      const table: Record<string, { status: number; body?: unknown }> = {
+        'GET /api/me/profile': {
+          status: 200,
+          body: { displayName: 'Jeff', timeZone: 'UTC', location: null, units: 'Auto', about: null },
+        },
+        'GET /api/me/email': {
+          status: 200,
+          body: { email: 'old@example.com', systemEmailConfigured: true, emailVerified: true, pendingEmail: null },
+        },
+        'GET /api/me/sign-in': {
+          status: 200,
+          body: { name: 'jeff', passkey: false, password: true, ssoOnly: false, recentSignIn: false },
+        },
+        'GET /api/me/oidc': {
+          status: 200,
+          body: { linked: false, providerEnabled: false, providerDisplayName: null },
+        },
+        'POST /api/me/reverify/password': { status: 204 },
+        'PUT /api/me/email': { status: 403, body: { title: 'Verify your identity again before making this change.' } },
+      }
+      const { fetchMock } = stubApi(table)
+
+      const wrapper = mount(ProfileSettingsPage, {
+        attachTo: document.body,
+        global: { plugins: [queryPlugin(testQueryClient())] },
+      })
+      await flush()
+      await flush()
+
+      expect(wrapper.text()).not.toContain('Leave blank and save to remove your email address.')
+      expect(wrapper.get('[data-save-email]').attributes('disabled')).toBeDefined()
+
+      // Typing a blank value keeps Save email disabled.
+      await wrapper.get('#profile-email').setValue('   ')
+      expect(wrapper.get('[data-save-email]').attributes('disabled')).toBeDefined()
+
+      // Even if user typed something else in the input, confirming Remove email sends null and replays null after reverify!
+      await wrapper.get('#profile-email').setValue('draft@example.com')
+      await wrapper.get('[data-remove-email]').trigger('click')
+      await flush()
+
+      const confirmDialog = document.body.querySelector('[role="alertdialog"]')
+      expect(confirmDialog?.textContent).toContain('Remove email address?')
+      expect(confirmDialog?.textContent).toContain('offline digest')
+
+      const confirmBtn = document.body.querySelector('[data-testid="confirm-remove-email"], [data-confirm-remove-email], [role="alertdialog"] button:last-child') as HTMLButtonElement
+      confirmBtn.click()
+      for (let i = 0; i < 4; i++) await flush()
+
+      const reverifyDialog = document.body.querySelector('[data-email-reverify-dialog]')
+      expect(reverifyDialog).not.toBeNull()
+      expect(reverifyDialog?.textContent).toContain('remove your email address')
+
+      table['PUT /api/me/email'] = {
+        status: 200,
+        body: { email: null, systemEmailConfigured: true, emailVerified: false, pendingEmail: null },
+      }
+      const pwInput = document.body.querySelector('#email-reverify-password') as HTMLInputElement
+      pwInput.value = 'my-current-password'
+      pwInput.dispatchEvent(new Event('input'))
+      const pwForm = document.body.querySelector('[data-email-reverify-password-form]') as HTMLFormElement
+      pwForm.dispatchEvent(new Event('submit', { cancelable: true }))
+      for (let i = 0; i < 5; i++) await flush()
+
+      const emailPuts = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/api/me/email') && init?.method === 'PUT')
+      expect(emailPuts).toHaveLength(2)
+      expect(JSON.parse(emailPuts[0]![1]!.body as string)).toEqual({ email: null })
+      expect(JSON.parse(emailPuts[1]![1]!.body as string)).toEqual({ email: null })
+      expect(toast.success).toHaveBeenCalledWith('Email removed.')
+      expect(wrapper.find('[data-remove-email]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 
   describe('VerifyEmailPage & SignInPage label', () => {
