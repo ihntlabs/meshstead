@@ -1,3 +1,5 @@
+using Meshstead.Advisors;
+using Meshstead.Agent.Advisors;
 using Meshstead.Agents;
 using System.Text;
 using System.Text.Json;
@@ -110,7 +112,8 @@ public static class DecideNextHandler
         IToolOutputArchiver? artifacts = null,
         TurnDrainCoordinator? drain = null,
         INodeBridge? nodeBridge = null,
-        IDecisionClassifier? decisionClassifier = null)
+        IDecisionClassifier? decisionClassifier = null,
+        IAdvisorService? advisorService = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -124,7 +127,7 @@ public static class DecideNextHandler
             await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
                 bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
                 artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge,
-                decisionClassifier);
+                decisionClassifier, advisorService);
             return [];
         }
     }
@@ -162,7 +165,8 @@ public static class DecideNextHandler
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
         INodeBridge? nodeBridge = null,
-        IDecisionClassifier? decisionClassifier = null)
+        IDecisionClassifier? decisionClassifier = null,
+        IAdvisorService? advisorService = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -594,6 +598,8 @@ public static class DecideNextHandler
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
         var called = false;
+        var advisorInterjectedThisStep = false;
+        string? advisorGuidanceThisStep = null;
         try
         {
             timeout.CancelAfter(settings.Timeout);
@@ -629,6 +635,31 @@ public static class DecideNextHandler
                 else if (doom.Action == DoomLoopAction.Nudge)
                 {
                     doomNudge = doom.Message;
+                    if (AdvisorInterjectionHelper.CanInterject(advisorService, primary, isEscalated, record, advisorInterjectedThisStep))
+                    {
+                        advisorInterjectedThisStep = true;
+                        try
+                        {
+                            var advRequest = AdvisorInterjectionHelper.BuildDoomLoopRequest(
+                                ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
+                                doom, stepsForCurrentProvider, currentTurnSteps);
+                            var advResult = await advisorService!.AdviseAsync(advRequest, timeout.Token);
+                            if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
+                            {
+                                advisorGuidanceThisStep = advResult.Guidance;
+                                doomNudge = AdvisorInterjectionHelper.FormatPromptNote(advResult.Guidance);
+                            }
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception e)
+                        {
+                            logger.LogWarning("Advisor interjection (doom-loop) failed for turn {TurnId} step {Step}: {Error}",
+                                ctx.Turn, cmd.Step, e.GetType().Name);
+                        }
+                    }
                 }
             }
 
@@ -867,6 +898,15 @@ public static class DecideNextHandler
             var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged && !suppressNudgeForEscalation
                 ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered, declaredVerifyCommands)
                 : null;
+            if (!atLimit && !optional && !isEscalated && !advisorInterjectedThisStep
+                && record.VerificationNudged && !string.IsNullOrWhiteSpace(record.LastAdvisorGuidance)
+                && !suppressNudgeForEscalation)
+            {
+                var guidanceBlock = AdvisorInterjectionHelper.FormatPromptNote(record.LastAdvisorGuidance);
+                verificationNudgeNote = string.IsNullOrWhiteSpace(verificationNudgeNote)
+                    ? guidanceBlock
+                    : verificationNudgeNote + "\n\n" + guidanceBlock;
+            }
 
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
@@ -1203,7 +1243,7 @@ public static class DecideNextHandler
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage,
                 secrets, now, Live, writer, notifier, settings, logger, ct,
-                FailAsync, optional, ResultCap.For(window));
+                FailAsync, optional, ResultCap.For(window), advisorInterjectedThisStep, advisorGuidanceThisStep);
             return;
         }
 
@@ -1216,7 +1256,7 @@ public static class DecideNextHandler
                 : guardHit?.UserMessage ?? TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
-                UnpostedText: unposted));
+                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep));
             return;
         }
 
@@ -1230,7 +1270,9 @@ public static class DecideNextHandler
             ? $"Reasoning effort: {autoEffort.ToString().ToLowerInvariant()} (auto)."
             : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
-            UnpostedText: reply is null ? unposted : null);
+            UnpostedText: reply is null ? unposted : null,
+            AdvisorInterjected: advisorInterjectedThisStep,
+            AdvisorGuidance: advisorGuidanceThisStep);
         var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
         var maxHopsForPost = postedBoardCardId is not null ? settings.MaxBoardCardAgentHops : settings.MaxAgentHops;
         var canMentionAgents = loaded.RoomKind == RoomKind.Shared
@@ -1250,6 +1292,44 @@ public static class DecideNextHandler
         var steeredDuringCall = false;
         var verificationNudgedDuringCall = false;
         var verificationEscalatedDuringCall = false;
+        var siteBAdvisorInterjected = false;
+        string? siteBAdvisorGuidance = null;
+        if (!atLimit && !optional && posted is not null
+            && AdvisorInterjectionHelper.CanInterject(advisorService, primary, isEscalated, record, advisorInterjectedThisStep)
+            && PreCompletionVerifier.HasVerificationHeadroom(record, cmd.Step, settings, now, agent.DisplayName))
+        {
+            var verifyVerdict = PreCompletionVerifier.Evaluate(currentTurnSteps, offered, record.VerificationNudged, declaredVerifyCommands);
+            var verifyFailure = verifyVerdict.ShouldNudge
+                ? null
+                : PreCompletionVerifier.DetectFailureForEscalation(
+                    ModelRoutingEvaluator.StepsSinceSwitch(currentTurnSteps, record), currentTurnSteps, offered, record.VerificationNudged);
+            var wouldEscalateVerification = !verifyVerdict.ShouldNudge
+                && verifyFailure is not null
+                && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, record, cmd.Step, settings, now, currentTurnSteps, offered, skips) is not null;
+
+            if (verifyVerdict.ShouldNudge || wouldEscalateVerification)
+            {
+                siteBAdvisorInterjected = true;
+                try
+                {
+                    var advRequest = AdvisorInterjectionHelper.BuildVerificationRequest(
+                        ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
+                        verifyVerdict.UnverifiedPaths, verifyFailure, declaredVerifyCommands, currentTurnSteps);
+                    var advResult = await advisorService!.AdviseAsync(advRequest, ct);
+                    if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
+                        siteBAdvisorGuidance = advResult.Guidance;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    logger.LogWarning("Advisor interjection (verification) failed for turn {TurnId} step {Step}: {Error}",
+                        ctx.Turn, cmd.Step, e.GetType().Name);
+                }
+            }
+        }
         bool saved;
         try
         {
@@ -1271,7 +1351,31 @@ public static class DecideNextHandler
                     && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName)
                     && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged, declaredVerifyCommands).ShouldNudge)
                 {
-                    w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
+                    w.Stream.AppendOne(decided with
+                    {
+                        Text = null,
+                        UnpostedText = reply ?? unposted,
+                        VerificationNudge = true,
+                        AdvisorInterjected = decided.AdvisorInterjected || siteBAdvisorInterjected,
+                        AdvisorGuidance = siteBAdvisorGuidance ?? decided.AdvisorGuidance,
+                    });
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+                    verificationNudgedDuringCall = true;
+                    return;
+                }
+                if (!atLimit && !optional && stop is null && posted is not null
+                    && siteBAdvisorInterjected && !string.IsNullOrWhiteSpace(siteBAdvisorGuidance)
+                    && !w.Record!.AdvisorInterjected
+                    && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName))
+                {
+                    w.Stream.AppendOne(decided with
+                    {
+                        Text = null,
+                        UnpostedText = reply ?? unposted,
+                        VerificationNudge = true,
+                        AdvisorInterjected = true,
+                        AdvisorGuidance = siteBAdvisorGuidance,
+                    });
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
                     verificationNudgedDuringCall = true;
                     return;
@@ -1491,7 +1595,8 @@ public static class DecideNextHandler
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         IEnumerable<IKnownSecrets> secrets,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
+        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap,
+        bool advisorInterjected = false, string? advisorGuidance = null)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
@@ -1546,7 +1651,8 @@ public static class DecideNextHandler
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, now,
                     CallsEndBy: callsEndBy, UnpostedText: unposted, Reasoning: keptReasoning,
-                    ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source));
+                    ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source,
+                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)

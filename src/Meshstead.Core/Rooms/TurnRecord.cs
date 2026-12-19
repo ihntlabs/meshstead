@@ -91,6 +91,10 @@ public sealed class TurnRecord
     public bool EffortAutoSelected { get; set; }
     /// <summary>True once a pre-completion verification nudge step has been injected for this turn (at most once per turn).</summary>
     public bool VerificationNudged { get; set; }
+    /// <summary>True once a harness read-only advisor interjection has fired for this turn (at most once per turn).</summary>
+    public bool AdvisorInterjected { get; set; }
+    /// <summary>Concise scrubbed guidance returned by the latest harness advisor interjection for this turn.</summary>
+    public string? LastAdvisorGuidance { get; set; }
     /// <summary>Structured checklist tasks updated during this turn (<see cref="TurnChecklistUpdated"/>).</summary>
     public List<ChecklistItem> Checklist { get; set; } = [];
     /// <summary>True once this turn has explicitly updated or cleared its structured checklist.</summary>
@@ -181,6 +185,12 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 if (d.Calls.Count > 0) snapshot.CallsEndBy = Later(snapshot.CallsEndBy, d.CallsEndBy);
                 snapshot.ProviderCalls++;
                 if (d.VerificationNudge) snapshot.VerificationNudged = true;
+                if (d.AdvisorInterjected)
+                {
+                    snapshot.AdvisorInterjected = true;
+                    if (!string.IsNullOrWhiteSpace(d.AdvisorGuidance))
+                        snapshot.LastAdvisorGuidance = d.AdvisorGuidance;
+                }
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
                 break;

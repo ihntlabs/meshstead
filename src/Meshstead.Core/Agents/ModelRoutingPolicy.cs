@@ -15,12 +15,18 @@ public sealed record ModelRoutingPolicy
     public bool EscalateOnVerificationFailure { get; init; } = true;
     public bool EscalateOnContextOverflow { get; init; } = true;
     public bool EscalateOnComplexTask { get; init; } = true;
+    /// <summary>
+    /// When enabled, consult the agent's <see cref="AgentDefinition.EscalationModel"/> once as a read-only advisor
+    /// on the first doom-loop nudge or first pre-completion verification nudge before escalating the full turn.
+    /// Keeps the primary model and its warm prompt cache intact.
+    /// </summary>
+    public bool UseAdvisorBeforeEscalation { get; init; }
 
     public static readonly ModelRoutingPolicy Disabled = new();
 
     [JsonIgnore]
     public bool HasAnyTrigger => Enabled
-        && (EscalateOnHighEffort || EscalateOnDoomLoop || EscalateOnVerificationFailure || EscalateOnContextOverflow || EscalateOnComplexTask);
+        && (EscalateOnHighEffort || EscalateOnDoomLoop || EscalateOnVerificationFailure || EscalateOnContextOverflow || EscalateOnComplexTask || UseAdvisorBeforeEscalation);
 
     public bool Allows(FallbackReason reason) => Enabled && reason switch
     {
