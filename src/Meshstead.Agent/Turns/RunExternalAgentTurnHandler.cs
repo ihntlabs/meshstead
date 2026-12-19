@@ -12,6 +12,7 @@ using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.WorkspaceBindings;
 using Microsoft.Extensions.Logging;
+using Wolverine;
 
 namespace Meshstead.Turns;
 
@@ -32,7 +33,7 @@ public static class RunExternalAgentTurnHandler
 
     internal sealed record ExternalTurnOps(
         Func<Guid, Guid, CancellationToken, Task<TurnSnapshot?>> LoadAsync,
-        Func<Guid, Guid, Func<TurnRecord?, bool>, Func<IList<object>, ConversationThread?, TurnRecord?, List<object>, ValueTask>, CancellationToken, Task<bool>> WriteAsync,
+        Func<Guid, Guid, Func<TurnRecord?, bool>, Func<IList<object>, ConversationThread?, TurnRecord?, List<object>, List<(object Message, DateTimeOffset At)>, ValueTask>, CancellationToken, Task<bool>> WriteAsync,
         Func<TurnContext, string, string, CancellationToken, Task<ApprovalOutcome>> DecideLocalPermissionAsync,
         Func<ApprovalOutcome, Task> AnnounceApprovalAsync,
         Func<TurnContext, OrgSnapshot, Guid, CancellationToken, Task<string>> ReadRecentHistoryAsync,
@@ -43,7 +44,8 @@ public static class RunExternalAgentTurnHandler
         IWorkspaceBindingReader WorkspaceBindings,
         TurnSettings Settings,
         TimeProvider Clock,
-        ILogger Logger);
+        ILogger Logger,
+        TimeSpan? HeartbeatInterval = null);
 
     public static async Task Handle(
         RunExternalAgentTurn cmd,
@@ -88,11 +90,14 @@ public static class RunExternalAgentTurnHandler
                     {
                         var events = new List<object>();
                         var outboxMessages = new List<object>();
-                        await body(events, w.Stream.Aggregate, w.Record, outboxMessages);
+                        var scheduledMessages = new List<(object Message, DateTimeOffset At)>();
+                        await body(events, w.Stream.Aggregate, w.Record, outboxMessages, scheduledMessages);
                         foreach (var ev in events)
                             w.Stream.AppendOne(ev);
                         foreach (var msg in outboxMessages)
                             await w.Outbox.PublishAsync(msg);
+                        foreach (var (msg, at) in scheduledMessages)
+                            await w.Outbox.ScheduleAsync(msg, at);
                     }, token),
                 DecideLocalPermissionAsync: async (ctx, callId, localMode, token) =>
                 {
@@ -249,6 +254,10 @@ public static class RunExternalAgentTurnHandler
             }
         }
 
+        var heartbeatInterval = ops.HeartbeatInterval ?? TimeSpan.FromSeconds(Math.Max(15, ops.Settings.Timeout.TotalSeconds / 2));
+        using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var heartbeatTask = RunLeaseHeartbeatAsync(cmd, ops, heartbeatInterval, heartbeatCts.Token);
+
         NodeAcpTurnResult result;
         try
         {
@@ -256,23 +265,27 @@ public static class RunExternalAgentTurnHandler
         }
         catch (OperationCanceledException)
         {
-            await StopTurnAsync(cmd, ops, ct);
+            await StopHeartbeatAsync(heartbeatCts, heartbeatTask);
+            await StopTurnAsync(cmd, ops, ctx, CancellationToken.None);
             return;
         }
         catch (Exception ex)
         {
+            await StopHeartbeatAsync(heartbeatCts, heartbeatTask);
             ops.Logger.LogWarning(ex, "ACP invocation failed for turn {TurnId} on device {DeviceId}.", cmd.TurnId, external.DeviceId);
             var detail = Scrub(ex.Message);
             await FailTurnAsync(cmd, ops, ctx, TurnNotices.FailureMessage(agent.DisplayName), detail, CancellationToken.None);
             return;
         }
 
+        await StopHeartbeatAsync(heartbeatCts, heartbeatTask);
+
         if (ct.IsCancellationRequested
             || string.Equals(result.ErrorCode, "cancelled", StringComparison.OrdinalIgnoreCase)
             || string.Equals(result.ErrorCode, "stopped", StringComparison.OrdinalIgnoreCase)
             || string.Equals(result.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
         {
-            await StopTurnAsync(cmd, ops, CancellationToken.None);
+            await StopTurnAsync(cmd, ops, ctx, CancellationToken.None);
             return;
         }
 
@@ -300,7 +313,7 @@ public static class RunExternalAgentTurnHandler
             cmd.ThreadId,
             cmd.TurnId,
             r => r is { Status: TurnStatus.Started },
-            (events, thread, record, _) =>
+            (events, thread, record, _, _) =>
             {
                 if (thread is not null && record is not null && thread.StopReason(record) is { } stop)
                 {
@@ -435,7 +448,7 @@ public static class RunExternalAgentTurnHandler
                         cmd.ThreadId,
                         cmd.TurnId,
                         r => r is { Status: TurnStatus.Started },
-                        (events, _, _, _) =>
+                        (events, _, _, _, _) =>
                         {
                             events.Add(new TurnChecklistUpdated(cmd.TurnId, ctx.Agent.Value, tasks, now, [.. audience]));
                             return ValueTask.CompletedTask;
@@ -471,7 +484,7 @@ public static class RunExternalAgentTurnHandler
                         cmd.ThreadId,
                         cmd.TurnId,
                         r => r is { Status: TurnStatus.Started },
-                        (events, _, _, outboxMessages) =>
+                        (events, _, _, outboxMessages, scheduledMessages) =>
                         {
                             asked = new ApprovalRequested(
                                 cmd.TurnId,
@@ -510,6 +523,9 @@ public static class RunExternalAgentTurnHandler
                                 DeliveryKind.ApprovalRequested,
                                 TurnId: cmd.TurnId,
                                 CallId: perm.PermissionId));
+                            scheduledMessages.Add((
+                                new ExpireApproval(cmd.ThreadId, cmd.TurnId, perm.PermissionId),
+                                asked.ExpiresAt));
                             return ValueTask.CompletedTask;
                         },
                         ct);
@@ -568,18 +584,83 @@ public static class RunExternalAgentTurnHandler
         return null;
     }
 
-    private static async Task StopTurnAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, CancellationToken ct)
+    private static async Task RunLeaseHeartbeatAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TimeSpan interval, CancellationToken ct)
     {
-        await ops.WriteAsync(
+        if (interval <= TimeSpan.Zero) return;
+        try
+        {
+            using var timer = new PeriodicTimer(interval);
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await ops.WriteAsync(
+                    cmd.ThreadId,
+                    cmd.TurnId,
+                    r => r is { Status: TurnStatus.Started },
+                    (events, _, _, _, _) =>
+                    {
+                        events.Add(new TurnLeaseExtended(cmd.TurnId, ops.Clock.GetUtcNow()));
+                        return ValueTask.CompletedTask;
+                    },
+                    ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the turn completes, fails, or is cancelled.
+        }
+        catch (Exception ex)
+        {
+            ops.Logger.LogWarning(ex, "ACP turn lease heartbeat stopped unexpectedly for turn {TurnId}.", cmd.TurnId);
+        }
+    }
+
+    private static async Task StopHeartbeatAsync(CancellationTokenSource cts, Task heartbeatTask)
+    {
+        try
+        {
+            await cts.CancelAsync();
+            await heartbeatTask;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static async Task StopTurnAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TurnContext ctx, CancellationToken ct)
+    {
+        var closedApprovals = new List<PendingApproval>();
+        var now = ops.Clock.GetUtcNow();
+        var scopeStr = Scope.Room(ctx.Room).ToString();
+
+        var wrote = await ops.WriteAsync(
             cmd.ThreadId,
             cmd.TurnId,
             r => r is { Status: TurnStatus.Started },
-            (events, _, _, _) =>
+            (events, thread, _, _, _) =>
             {
+                closedApprovals.Clear();
+                if (thread is not null)
+                {
+                    foreach (var pending in thread.PendingApprovals.Values.Where(p => p.TurnId == cmd.TurnId).ToList())
+                    {
+                        closedApprovals.Add(pending);
+                        events.Add(new ApprovalDecided(cmd.TurnId, pending.Step, pending.CallId, false, null, null, StopReasons.Stopped, now));
+                        events.Add(new ToolCallCompleted(cmd.TurnId, pending.Step, pending.CallId, ToolOutcome.Denied, Approvals.Stopped, scopeStr, false, now));
+                    }
+                }
                 events.Add(new TurnPassed(cmd.TurnId, StopReasons.Stopped));
                 return ValueTask.CompletedTask;
             },
             ct);
+
+        if (wrote)
+        {
+            foreach (var pending in closedApprovals)
+            {
+                await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.ApprovalResolved(ctx, pending, false, StopReasons.Stopped, null));
+                await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.ToolFinished(ctx, pending.CallId, ToolOutcome.Denied));
+            }
+        }
     }
 
     private static Task FailTurnAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TurnContext ctx, string userMessage, string detail, CancellationToken ct) =>
@@ -587,19 +668,41 @@ public static class RunExternalAgentTurnHandler
 
     private static async Task FailQuietlyAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TurnContext? ctx, string agentLabel, string userMessage, string detail, CancellationToken ct)
     {
+        var closedApprovals = new List<PendingApproval>();
+        var now = ops.Clock.GetUtcNow();
+        var reason = Truncate(detail, 500);
+
         var wrote = await ops.WriteAsync(
             cmd.ThreadId,
             cmd.TurnId,
             r => r is { Status: TurnStatus.Started },
-            (events, _, _, _) =>
+            (events, thread, _, _, _) =>
             {
-                events.Add(new TurnFailed(cmd.TurnId, Truncate(detail, 500)));
+                closedApprovals.Clear();
+                if (thread is not null)
+                {
+                    var scopeStr = ctx is not null ? Scope.Room(ctx.Room).ToString() : Scope.Room(new RoomId(thread.RoomId)).ToString();
+                    foreach (var pending in thread.PendingApprovals.Values.Where(p => p.TurnId == cmd.TurnId).ToList())
+                    {
+                        closedApprovals.Add(pending);
+                        events.Add(new ApprovalDecided(cmd.TurnId, pending.Step, pending.CallId, false, null, null, "interrupted", now));
+                        events.Add(new ToolCallCompleted(cmd.TurnId, pending.Step, pending.CallId, ToolOutcome.Failed, reason, scopeStr, false, now));
+                    }
+                }
+                events.Add(new TurnFailed(cmd.TurnId, reason));
                 return ValueTask.CompletedTask;
             },
             ct);
 
         if (wrote && ctx is not null)
+        {
+            foreach (var pending in closedApprovals)
+            {
+                await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.ApprovalResolved(ctx, pending, false, "interrupted", null));
+                await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.ToolFinished(ctx, pending.CallId, ToolOutcome.Failed));
+            }
             await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.TurnFailed(ctx, userMessage, detail));
+        }
         else if (wrote)
             ops.Logger.LogWarning("External ACP turn {TurnId} ({Agent}) failed before context loaded: {Detail}", cmd.TurnId, agentLabel, detail);
     }

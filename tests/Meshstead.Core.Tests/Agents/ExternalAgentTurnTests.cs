@@ -327,7 +327,8 @@ public sealed class ExternalAgentTurnTests
             {
                 if (!guard(snap.Loaded.Record)) return false;
                 var outbox = new List<object>();
-                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, outbox);
+                var scheduled = new List<(object Message, DateTimeOffset At)>();
+                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, outbox, scheduled);
                 return true;
             },
             DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
@@ -437,7 +438,7 @@ public sealed class ExternalAgentTurnTests
             WriteAsync: async (_, _, guard, body, _) =>
             {
                 if (!guard(snap.Loaded.Record)) return false;
-                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, []);
+                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, [], []);
                 return true;
             },
             DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
@@ -466,6 +467,7 @@ public sealed class ExternalAgentTurnTests
         var snap = MakeTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId);
         var eventsWritten = new List<object>();
         var outboxMessages = new List<object>();
+        var scheduledMessages = new List<(object Message, DateTimeOffset At)>();
         var localDecisions = new List<(string CallId, string Mode)>();
         var announced = 0;
         var notifier = new RecordingTurnNotifier();
@@ -487,7 +489,7 @@ public sealed class ExternalAgentTurnTests
             WriteAsync: async (_, _, guard, body, _) =>
             {
                 if (!guard(snap.Loaded.Record)) return false;
-                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, outboxMessages);
+                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, outboxMessages, scheduledMessages);
                 return true;
             },
             DecideLocalPermissionAsync: (_, callId, mode, _) =>
@@ -521,6 +523,12 @@ public sealed class ExternalAgentTurnTests
         approval.CallId.ShouldBe("perm-1");
 
         outboxMessages.OfType<RequestDelivery>().Single().Kind.ShouldBe(DeliveryKind.ApprovalRequested);
+        var scheduledExpire = scheduledMessages.Single();
+        scheduledExpire.Message.ShouldBeOfType<ExpireApproval>().ShouldSatisfyAllConditions(
+            e => e.ThreadId.ShouldBe(threadId),
+            e => e.TurnId.ShouldBe(turnId),
+            e => e.CallId.ShouldBe("perm-1"));
+        scheduledExpire.At.ShouldBe(approval.ExpiresAt);
         notifier.ApprovalsRequested.Count.ShouldBe(1);
 
         localDecisions.ShouldBe([("perm-1", "turn")]);
@@ -554,6 +562,140 @@ public sealed class ExternalAgentTurnTests
         offlineNotifier.LastFailureUserMessage.ShouldContain("Work Laptop is offline");
     }
 
+    [Fact]
+    public void turn_lease_extends_for_awaiting_approval_and_heartbeat_event()
+    {
+        var settings = new TurnSettings { Timeout = TimeSpan.FromSeconds(120) };
+        var expiresAt = Now + TimeSpan.FromHours(2);
+        var record = new TurnRecord
+        {
+            Id = Guid.NewGuid(),
+            ThreadId = Guid.NewGuid(),
+            StartedAt = Now,
+            LastActivityAt = Now,
+            OpenCalls =
+            [
+                new OpenCall
+                {
+                    Step = 1,
+                    CallId = "perm-1",
+                    Tool = "acp:bash",
+                    AwaitingApproval = true,
+                    ExpiresAt = expiresAt,
+                },
+            ],
+        };
+
+        TurnLease.End(record, settings).ShouldBe(expiresAt + TurnSettings.CallMargin);
+
+        var laterHeartbeat = Now + TimeSpan.FromHours(3);
+        var projection = new TurnRecordProjection();
+        var extendedEvent = new JasperFx.Events.Event<TurnLeaseExtended>(new TurnLeaseExtended(record.Id, laterHeartbeat))
+        {
+            StreamId = record.ThreadId,
+        };
+        var updated = projection.Evolve(record, record.Id, extendedEvent);
+        updated.LastActivityAt.ShouldBe(laterHeartbeat);
+        TurnLease.End(updated, settings).ShouldBe(laterHeartbeat + TurnSettings.Lease(settings.Timeout));
+    }
+
+    [Fact]
+    public async Task run_external_agent_turn_emits_lease_heartbeat_and_closes_pending_approvals_on_failure_and_stop()
+    {
+        var (orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId) = Ids();
+
+        // 1. Heartbeat emits TurnLeaseExtended while turn runs, then failure closes dangling pending approvals.
+        var failSnap = MakeTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId);
+        var failEvents = new List<object>();
+        var failNotifier = new RecordingTurnNotifier();
+        var failBridge = new FakeNodeBridge(async (_, onEvent, _) =>
+        {
+            var prompt = new NodeAcpPermissionPromptUpdate("perm-fail", "Edit file", "write", [new("allow_once", "Allow once", "allow_once")]);
+            await onEvent(new NodeAcpTurnUpdate("k1", 1, "permission_request", Permission: prompt), CancellationToken.None);
+            await Task.Delay(75);
+            return new NodeAcpTurnResult(false, null, "", null, false, "node_disconnect", "Socket closed");
+        });
+        var failOps = new RunExternalAgentTurnHandler.ExternalTurnOps(
+            LoadAsync: (_, _, _) => Task.FromResult<RunExternalAgentTurnHandler.TurnSnapshot?>(failSnap),
+            WriteAsync: async (_, _, guard, body, _) =>
+            {
+                if (!guard(failSnap.Loaded.Record)) return false;
+                var local = new List<object>();
+                await body(local, failSnap.Loaded.Thread, failSnap.Loaded.Record, [], []);
+                failEvents.AddRange(local);
+                foreach (var ev in local.OfType<ApprovalRequested>())
+                    failSnap.Loaded.Thread!.Apply(ev);
+                return true;
+            },
+            DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
+            AnnounceApprovalAsync: _ => Task.CompletedTask,
+            ReadRecentHistoryAsync: (_, _, _, _) => Task.FromResult(""),
+            LoadSecretsAsync: _ => Task.FromResult<HeldSecrets?>(HeldSecrets.Of([])),
+            NodeBridge: failBridge,
+            Notifier: failNotifier,
+            ExternalSessions: new InMemorySessionAccess(),
+            WorkspaceBindings: NoWorkspaceBindingReader.Instance,
+            Settings: new TurnSettings(),
+            Clock: new FixedClock(Now),
+            Logger: NullLogger.Instance,
+            HeartbeatInterval: TimeSpan.FromMilliseconds(20));
+
+        await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), failOps, CancellationToken.None);
+
+        failEvents.OfType<TurnLeaseExtended>().ShouldNotBeEmpty();
+        var failDecided = failEvents.OfType<ApprovalDecided>().Single();
+        failDecided.CallId.ShouldBe("perm-fail");
+        failDecided.Granted.ShouldBeFalse();
+        failDecided.Reason.ShouldBe("interrupted");
+        failEvents.OfType<ToolCallCompleted>().Single().Outcome.ShouldBe(ToolOutcome.Failed);
+        failNotifier.ApprovalsResolved.ShouldBe([("perm-fail", false, "interrupted")]);
+        failNotifier.FinishedTools.ShouldBe([("perm-fail", ToolOutcome.Failed)]);
+
+        // 2. Stop/cancel also closes dangling pending approvals with StopReasons.Stopped.
+        var stopSnap = MakeTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId);
+        var stopEvents = new List<object>();
+        var stopNotifier = new RecordingTurnNotifier();
+        var stopBridge = new FakeNodeBridge(async (_, onEvent, _) =>
+        {
+            var prompt = new NodeAcpPermissionPromptUpdate("perm-stop", "Run build", "bash", [new("allow_once", "Allow once", "allow_once")]);
+            await onEvent(new NodeAcpTurnUpdate("k2", 1, "permission_request", Permission: prompt), CancellationToken.None);
+            return new NodeAcpTurnResult(false, null, "", "cancelled", false, "cancelled", "stopped");
+        });
+        var stopOps = new RunExternalAgentTurnHandler.ExternalTurnOps(
+            LoadAsync: (_, _, _) => Task.FromResult<RunExternalAgentTurnHandler.TurnSnapshot?>(stopSnap),
+            WriteAsync: async (_, _, guard, body, _) =>
+            {
+                if (!guard(stopSnap.Loaded.Record)) return false;
+                var local = new List<object>();
+                await body(local, stopSnap.Loaded.Thread, stopSnap.Loaded.Record, [], []);
+                stopEvents.AddRange(local);
+                foreach (var ev in local.OfType<ApprovalRequested>())
+                    stopSnap.Loaded.Thread!.Apply(ev);
+                return true;
+            },
+            DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
+            AnnounceApprovalAsync: _ => Task.CompletedTask,
+            ReadRecentHistoryAsync: (_, _, _, _) => Task.FromResult(""),
+            LoadSecretsAsync: _ => Task.FromResult<HeldSecrets?>(HeldSecrets.Of([])),
+            NodeBridge: stopBridge,
+            Notifier: stopNotifier,
+            ExternalSessions: new InMemorySessionAccess(),
+            WorkspaceBindings: NoWorkspaceBindingReader.Instance,
+            Settings: new TurnSettings(),
+            Clock: new FixedClock(Now),
+            Logger: NullLogger.Instance);
+
+        await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), stopOps, CancellationToken.None);
+
+        var stopDecided = stopEvents.OfType<ApprovalDecided>().Single();
+        stopDecided.CallId.ShouldBe("perm-stop");
+        stopDecided.Granted.ShouldBeFalse();
+        stopDecided.Reason.ShouldBe(StopReasons.Stopped);
+        stopEvents.OfType<ToolCallCompleted>().Single().Outcome.ShouldBe(ToolOutcome.Denied);
+        stopNotifier.ApprovalsResolved.ShouldBe([("perm-stop", false, StopReasons.Stopped)]);
+        stopNotifier.FinishedTools.ShouldBe([("perm-stop", ToolOutcome.Denied)]);
+    }
+
     private static RunExternalAgentTurnHandler.ExternalTurnOps MakeSimpleOps(
         RunExternalAgentTurnHandler.TurnSnapshot snap,
         INodeBridge bridge,
@@ -568,7 +710,7 @@ public sealed class ExternalAgentTurnTests
             WriteAsync: async (_, _, guard, body, _) =>
             {
                 if (!guard(snap.Loaded.Record)) return false;
-                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, []);
+                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, [], []);
                 return true;
             },
             DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
@@ -628,6 +770,7 @@ public sealed class ExternalAgentTurnTests
         public List<(string CallId, ToolOutcome Outcome)> FinishedTools { get; } = [];
         public List<IReadOnlyList<ChecklistItem>> Checklists { get; } = [];
         public List<PendingApproval> ApprovalsRequested { get; } = [];
+        public List<(string CallId, bool Granted, string Reason)> ApprovalsResolved { get; } = [];
         public List<MessageRecord> PostedMessages { get; } = [];
         public int CompletedCount { get; private set; }
         public int FailedCount { get; private set; }
@@ -643,7 +786,7 @@ public sealed class ExternalAgentTurnTests
         public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) { FinishedTools.Add((callId, outcome)); return Task.CompletedTask; }
         public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) => Task.CompletedTask;
         public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) { ApprovalsRequested.Add(approval); return Task.CompletedTask; }
-        public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
+        public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) { ApprovalsResolved.Add((approval.CallId, granted, reason)); return Task.CompletedTask; }
         public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
         public Task PromptCacheChanged(TurnContext ctx, PromptCacheState? state) => Task.CompletedTask;
         public Task ChecklistUpdated(TurnContext ctx, IReadOnlyList<ChecklistItem> tasks) { Checklists.Add(tasks); return Task.CompletedTask; }
