@@ -244,6 +244,11 @@ builder.Services.AddScoped<Meshstead.WorkspaceBindings.WorkspaceBindingStore>();
 builder.Services.AddScoped<Meshstead.Agents.ExternalAgentSessionStore>();
 builder.Services.AddSingleton<Meshstead.WorkspaceBindings.IWorkspaceBindingReader, Meshstead.WorkspaceBindings.StoreWorkspaceBindingReader>();
 builder.Services.AddSingleton<Meshstead.Agents.IExternalAgentSessionAccess, Meshstead.Agents.StoreExternalAgentSessionAccess>();
+builder.Services.AddSingleton<Meshstead.Agents.A2aTurnCancellationRegistry>();
+builder.Services.AddSingleton<Meshstead.Agents.IA2aAgentClient, Meshstead.Tools.A2a.A2aAgentClient>();
+builder.Services.AddScoped<Meshstead.Tools.A2a.A2aAgentSecretStore>();
+builder.Services.AddScoped<Meshstead.Agents.IA2aAgentSecretReader, Meshstead.Tools.A2a.A2aAgentSecretStore>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Tools.A2a.A2aKnownSecrets>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.HubNodeApprovalNotifier>();
 builder.Services.AddSingleton<Meshstead.Devices.INodeApprovalNotifier>(sp => sp.GetRequiredService<Meshstead.Web.Devices.HubNodeApprovalNotifier>());
@@ -544,6 +549,10 @@ builder.Services.AddMarten(sp =>
             .Index(p => p.ExpiresAt)
             .Index(p => p.WebhookId);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
+        opts.Schema.For<Meshstead.WorkspaceBindings.SshWorkspaceTarget>()
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.OrgId)
+            .Index(x => x.OwnerPersonId);
         opts.Schema.For<Meshstead.BrowserProfiles.BrowserProfile>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex, p => p.OrgId, p => p.Owner, p => p.ScopeKey)
             .UseOptimisticConcurrency(true);
@@ -785,6 +794,7 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
     opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
     opts.Policies.Add(new StepTimeoutPolicy(Math.Max(Meshstead.Web.Devices.NodeBridge.MaxAcpTurnTimeoutSeconds + 60, (int)turnSettings.MaxTurnDuration.TotalSeconds + 60), typeof(RunExternalAgentTurn)));
+    opts.Policies.Add(new StepTimeoutPolicy(360, typeof(RunA2aAgentTurn)));
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
@@ -958,6 +968,8 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<CleanupNodeWorkspace>().ToLocalQueue(CleanupNodeWorkspace.Queue);
     opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
     opts.PublishMessage<OrgWorkspaceHostsDisabled>().ToLocalQueue(OrgWorkspaceHostsDisabled.Queue);
+    opts.PublishMessage<OrgSshWorkspacesDisabled>().ToLocalQueue(OrgSshWorkspacesDisabled.Queue);
+    opts.PublishMessage<OrgPersonalSshWorkspacesDisabled>().ToLocalQueue(OrgPersonalSshWorkspacesDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);

@@ -4,6 +4,7 @@ using Meshstead.ApiKeys;
 using Meshstead.Auth;
 using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
+using Meshstead.Connections;
 using Meshstead.Devices;
 using Meshstead.Identity;
 using Meshstead.Messages;
@@ -14,6 +15,7 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Devices;
 using Meshstead.Web.Lifecycle;
+using Meshstead.WorkspaceBindings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -30,7 +32,9 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<UserDevice> ActiveDevices,
     IReadOnlyList<BrowserProfile> BrowserProfiles,
     IReadOnlyList<AgentDefinition> PersonalAcpAgents,
-    IReadOnlyList<ExternalAgentSession> ExternalAgentSessions);
+    IReadOnlyList<ExternalAgentSession> ExternalAgentSessions,
+    IReadOnlyList<SshWorkspaceTarget> PersonalSshTargets,
+    IReadOnlyList<WorkspaceBinding> PersonalSshBindings);
 
 public static class DeactivatePersonEndpoint
 {
@@ -43,6 +47,8 @@ public static class DeactivatePersonEndpoint
         IQuerySession session,
         BrowserProfileStore browserProfiles,
         ExternalAgentSessionStore externalSessions,
+        SshWorkspaceTargetStore sshTargets,
+        WorkspaceBindingStore workspaceBindings,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -69,6 +75,10 @@ public static class DeactivatePersonEndpoint
         await batch.Execute(ct);
         var ownedProfiles = await browserProfiles.ListForOwnerAsync(session, caller.OrgId, target.Id, ct);
         var ownedExternalSessions = await externalSessions.ListByOwnerAsync(caller.OrgId, target.Id, ct);
+        var ownedSshTargets = await sshTargets.ListPersonalAsync(caller.OrgId, target.Id, ct);
+        List<WorkspaceBinding> ownedSshBindings = [];
+        foreach (var sshTarget in ownedSshTargets)
+            ownedSshBindings.AddRange(await workspaceBindings.ListBySshTargetAsync(caller.OrgId, sshTarget.Id, ct));
 
         return (
             WolverineContinue.NoProblems,
@@ -80,7 +90,9 @@ public static class DeactivatePersonEndpoint
                 [.. await activeDevicesRead],
                 ownedProfiles,
                 [.. await personalAcpAgentsRead],
-                ownedExternalSessions));
+                ownedExternalSessions,
+                ownedSshTargets,
+                ownedSshBindings));
     }
 
     public static ProblemDetails Validate(
@@ -136,6 +148,14 @@ public static class DeactivatePersonEndpoint
         }
         if (ctx.ExternalAgentSessions.Count > 0)
             ops.AddRange(ExternalAgentSessionStore.DeleteOps(ctx.ExternalAgentSessions));
+        foreach (var sshBinding in ctx.PersonalSshBindings)
+            ops.Add(MartenOps.Delete<WorkspaceBinding>(sshBinding.Id));
+        foreach (var sshTarget in ctx.PersonalSshTargets)
+        {
+            if (sshTarget.SecretBlobId != Guid.Empty)
+                ops.Add(MartenOps.Delete<SecretBlob>(sshTarget.SecretBlobId));
+            ops.Add(MartenOps.Delete<SshWorkspaceTarget>(sshTarget.Id));
+        }
         foreach (var key in ctx.ActiveKeys)
         {
             key.RevokedAt = now;

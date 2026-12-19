@@ -264,6 +264,40 @@ public static class OrgWorkspaceHostsDisabledHandler
 }
 
 /// <summary>
+/// Reverts all <see cref="WorkspaceTargetKind.SshHost"/> bindings in an org back to <c>ManagedSandbox</c>
+/// when <c>Organization.AllowSshWorkspaces</c> is turned off. Never deletes remote host paths.
+/// </summary>
+public static class OrgSshWorkspacesDisabledHandler
+{
+    [Transactional]
+    public static async Task<IEnumerable<IMartenOp>> Handle(
+        OrgSshWorkspacesDisabled m,
+        WorkspaceBindingStore bindings,
+        CancellationToken ct)
+    {
+        var rows = await bindings.ListSshByOrgAsync(m.OrgId, ct);
+        return [.. rows.Select(b => MartenOps.Delete<WorkspaceBinding>(b.Id))];
+    }
+}
+
+/// <summary>
+/// Reverts all personal (<c>p-*</c>) <see cref="WorkspaceTargetKind.SshHost"/> bindings in an org back to <c>ManagedSandbox</c>
+/// when <c>Organization.AllowPersonalSshWorkspaces</c> is turned off. Org-shared (<c>r-*</c>) SSH bindings stay untouched.
+/// </summary>
+public static class OrgPersonalSshWorkspacesDisabledHandler
+{
+    [Transactional]
+    public static async Task<IEnumerable<IMartenOp>> Handle(
+        OrgPersonalSshWorkspacesDisabled m,
+        WorkspaceBindingStore bindings,
+        CancellationToken ct)
+    {
+        var rows = await bindings.ListPersonalSshByOrgAsync(m.OrgId, ct);
+        return [.. rows.Select(b => MartenOps.Delete<WorkspaceBinding>(b.Id))];
+    }
+}
+
+/// <summary>
 /// Cuts the live <c>/hubs/node</c> connection for a revoked paired device, removes any remaining
 /// <see cref="WorkspaceBinding"/> and <see cref="ExternalAgentSession"/> rows targeting it,
 /// archives its personal bridged ACP agents, and enqueues async node cleanup.

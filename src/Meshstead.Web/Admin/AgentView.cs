@@ -12,6 +12,39 @@ public sealed record ExternalAgentView(
     bool DevicePaused,
     string? DefaultWorkspaceRootAlias);
 
+public sealed record A2aSkillView(
+    string Id,
+    string Name,
+    string? Description = null);
+
+public sealed record A2aAgentView(
+    string BaseUrl,
+    string RpcEndpointUrl,
+    string AgentCardUrl,
+    bool AllowInternalNetwork,
+    bool AllowSelfHost,
+    string AuthScheme,
+    string? AuthHeaderName,
+    bool HasAuthToken,
+    bool StreamingSupported,
+    IReadOnlyList<A2aSkillView> Skills,
+    DateTimeOffset LastDiscoveredAt)
+{
+    public static A2aAgentView From(A2aAgentConfig c) =>
+        new(
+            c.BaseUrl,
+            c.RpcEndpointUrl,
+            c.AgentCardUrl,
+            c.AllowInternalNetwork,
+            c.AllowSelfHost,
+            c.AuthScheme,
+            c.AuthHeaderName,
+            HasAuthToken: c.SecretBlobId is not null,
+            c.CachedStreamingSupported,
+            [.. c.CachedSkills.Select(s => new A2aSkillView(s.Id, s.Name, s.Description))],
+            c.LastDiscoveredAt);
+}
+
 /// <summary>
 /// Members see id and name; admins also see soul, provider, model, the tool list, the context window, the command
 /// time, the role, whether it may run containers inside its machine (<c>containers</c>) and whether it reviews its quiet chats to improve
@@ -44,4 +77,5 @@ public sealed record AgentView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EscalationModelLabel = null,
     string Runtime = "Native",
     bool IsPersonalExternal = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExternalAgentView? External = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExternalAgentView? External = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] A2aAgentView? A2a = null);

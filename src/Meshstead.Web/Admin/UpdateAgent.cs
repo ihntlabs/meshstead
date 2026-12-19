@@ -88,7 +88,7 @@ public static class UpdateAgentEndpoint
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, [NotBody] AgentDefinition agent, IAgentChatClientFactory providers,
         IToolCatalog catalog, Meshstead.Tools.Mcp.McpServerStore mcpServers, ISandboxClient sandbox, IQuerySession session, KnowledgeStore knowledge, CancellationToken ct)
     {
-        if (agent.Runtime == AgentRuntimeKind.ExternalAcp)
+        if (agent.Runtime is AgentRuntimeKind.ExternalAcp or AgentRuntimeKind.ExternalA2a)
         {
             var providerChanged = !string.Equals(cmd.Provider?.Trim(), agent.Provider, StringComparison.OrdinalIgnoreCase);
             var modelChanged = !string.Equals(cmd.Model?.Trim(), agent.Model, StringComparison.Ordinal);
@@ -99,7 +99,10 @@ public static class UpdateAgentEndpoint
             if (providerChanged || modelChanged || toolsChanged || fallbacksChanged || routingChanged || escalationChanged
                 || cmd.ContextWindow is not null || cmd.CommandSeconds is not null || cmd.Containers == true)
             {
-                return Refusals.BadRequest("Bridged external ACP agents are managed by meshstead-node; their runtime, provider, model, routing, and tools cannot be changed here.");
+                var label = agent.Runtime == AgentRuntimeKind.ExternalA2a
+                    ? "External HTTP A2A peer agents are managed via the A2A peer settings; their runtime, provider, model, routing, and tools cannot be changed here."
+                    : "Bridged external ACP agents are managed by meshstead-node; their runtime, provider, model, routing, and tools cannot be changed here.";
+                return Refusals.BadRequest(label);
             }
             if (string.IsNullOrWhiteSpace(cmd.DisplayName) || cmd.DisplayName.Trim().Length > AgentDefinition.MaxNameLength)
                 return Refusals.BadRequest($"Agent name is required (up to {AgentDefinition.MaxNameLength} characters).");
@@ -188,7 +191,7 @@ public static class UpdateAgentEndpoint
         var changed = false;
         var escalationChanged = false;
         var containers = agent.MachineContainers;
-        if (agent.Runtime != AgentRuntimeKind.ExternalAcp)
+        if (agent.Runtime is not (AgentRuntimeKind.ExternalAcp or AgentRuntimeKind.ExternalA2a))
         {
             agent.Provider = cmd.Provider;
             agent.Model = cmd.Model.Trim();
