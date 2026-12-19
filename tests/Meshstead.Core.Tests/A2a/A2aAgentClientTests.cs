@@ -522,4 +522,126 @@ public sealed class A2aAgentClientTests
                 CancellationToken.None));
         ex.Message.ShouldContain("origin");
     }
+
+    [Fact]
+    public async Task DiscoverAsync_AllowSelfHostPermitsHostAddressOnlyWhenOptedIn()
+    {
+        var selfIp = IPAddress.Parse("192.168.50.11");
+        var floor = new GuardFloor([], new HashSet<IPAddress> { selfIp });
+        var resolver = new FakeHostResolver(_ => [selfIp]);
+        var dialedEndpoints = new List<IPEndPoint>();
+
+        var client = new A2aAgentClient(
+            resolver,
+            floor,
+            dial: (ep, _) =>
+            {
+                dialedEndpoints.Add(ep);
+                var raw = string.Join("\r\n",
+                    "HTTP/1.1 200 OK",
+                    "Content-Type: application/json",
+                    "Connection: close",
+                    "",
+                    "{\"name\":\"Self Peer\",\"url\":\"http://192.168.50.11:8080/rpc\",\"capabilities\":{\"streaming\":false}}");
+                return ValueTask.FromResult<Stream>(new HttpPipeStream(Encoding.UTF8.GetBytes(raw)));
+            },
+            allowLoopbackForTests: false);
+
+        // Refused when AllowSelfHost is false.
+        await Should.ThrowAsync<A2aDiscoveryException>(() =>
+            client.DiscoverAsync(
+                new A2aDiscoveryRequest("http://192.168.50.11:8080", AllowInternalNetwork: true, AllowSelfHost: false),
+                CancellationToken.None));
+        dialedEndpoints.ShouldBeEmpty();
+
+        // Permitted when AllowInternalNetwork && AllowSelfHost are both true.
+        var card = await client.DiscoverAsync(
+            new A2aDiscoveryRequest("http://192.168.50.11:8080", AllowInternalNetwork: true, AllowSelfHost: true),
+            CancellationToken.None);
+
+        card.Name.ShouldBe("Self Peer");
+        card.IsInternalHost.ShouldBeTrue();
+        card.ResolvedAddresses.ShouldBe(["192.168.50.11"]);
+        dialedEndpoints.ShouldBe([new IPEndPoint(selfIp, 8080)]);
+    }
+
+    [Fact]
+    public async Task SendTurnAsync_PublicHostWithAllowInternalNetwork_DoesNotRequirePinnedAddresses()
+    {
+        var currentIp = IPAddress.Parse("93.184.216.34");
+        var dialedEndpoints = new List<IPEndPoint>();
+
+        var client = new A2aAgentClient(
+            new FakeHostResolver(_ => [currentIp]),
+            GuardFloor.None,
+            dial: (ep, _) =>
+            {
+                dialedEndpoints.Add(ep);
+                // Abort after proving ConnectAsync dialed the public IP without missing_pin or pin mismatch.
+                throw new SocketException((int)SocketError.ConnectionRefused);
+            },
+            allowLoopbackForTests: false);
+
+        var config = ConfigFor("https://cdn-peer.example.com", streaming: false, allowInternal: true, pinned: []);
+        var ex = await Should.ThrowAsync<HttpRequestException>(() =>
+            client.SendTurnAsync(
+                new A2aTurnRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "cdn", config, null, "hi", null),
+                (_, _) => ValueTask.CompletedTask,
+                CancellationToken.None));
+
+        ex.InnerException.ShouldBeOfType<SocketException>();
+        dialedEndpoints.ShouldBe([new IPEndPoint(currentIp, 443)]);
+    }
+
+    [Fact]
+    public async Task SendTurnAsync_ReturnsResponseTooLargeErrorCode_ForOversizedJsonAndSseLine()
+    {
+        var oversizedBody = new string('a', A2aAgentClient.MaxResponseBytes + 1024);
+        await using var jsonServer = new MockA2aServer(_ =>
+            Task.FromResult(new MockResponse(200, "OK", "application/json", oversizedBody)));
+
+        var client = CreateTestClient();
+        var jsonResult = await client.SendTurnAsync(
+            new A2aTurnRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "peer", ConfigFor(jsonServer.BaseUrl, streaming: false), null, "hi", null),
+            (_, _) => ValueTask.CompletedTask,
+            CancellationToken.None);
+
+        jsonResult.Ok.ShouldBeFalse();
+        jsonResult.ErrorCode.ShouldBe("response_too_large");
+
+        var oversizedLine = new string('b', A2aAgentClient.MaxSseLineBytes + 1024);
+        await using var sseServer = new MockA2aServer(_ =>
+            Task.FromResult(new MockResponse(200, "OK", "text/event-stream", null, WriteRawAsync: async (stream, ct) =>
+            {
+                var raw = $"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {oversizedLine}\n\n";
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(raw), ct);
+                await stream.FlushAsync(ct);
+            })));
+
+        var sseResult = await client.SendTurnAsync(
+            new A2aTurnRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "peer", ConfigFor(sseServer.BaseUrl, streaming: true), null, "hi", null),
+            (_, _) => ValueTask.CompletedTask,
+            CancellationToken.None);
+
+        sseResult.Ok.ShouldBeFalse();
+        sseResult.ErrorCode.ShouldBe("response_too_large");
+    }
+
+    private sealed class HttpPipeStream(byte[] responseBytes) : Stream
+    {
+        private readonly MemoryStream _response = new(responseBytes);
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _response.Length;
+        public override long Position { get => _response.Position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => _response.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => _response.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+    }
 }

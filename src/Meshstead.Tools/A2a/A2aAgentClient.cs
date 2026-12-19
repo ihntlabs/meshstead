@@ -23,6 +23,15 @@ public sealed class A2aAgentClient : IA2aAgentClient
 
     private static readonly HashSet<string> EmptyAllowHosts = new(StringComparer.Ordinal);
 
+    private static readonly HashSet<string> BlockedMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata.azure.com",
+        "instance-data",
+        "metadata",
+    };
+
     private static readonly IPAddress[] MetadataAddresses =
     [
         IPAddress.Parse("169.254.169.254"),
@@ -78,9 +87,12 @@ public sealed class A2aAgentClient : IA2aAgentClient
         _cancelTimeout = cancelTimeout ?? DefaultCancelTimeout;
     }
 
+    private sealed class A2aResponseTooLargeException(string message) : Exception(message);
+
     private sealed record ValidatedTarget(
         Uri Uri,
         bool IsInternalHost,
+        bool IsSelfHost,
         bool IsTestLoopback,
         IReadOnlyList<IPAddress> Addresses,
         IReadOnlyList<string> AddressStrings);
@@ -104,10 +116,11 @@ public sealed class A2aAgentClient : IA2aAgentClient
         var primaryCardUrl = $"{baseUrl}/.well-known/agent-card.json";
         var fallbackCardUrl = $"{baseUrl}/.well-known/agent.json";
 
+        var requiresPin = (validatedBase.IsInternalHost || validatedBase.IsSelfHost) && !validatedBase.IsTestLoopback;
         using var http = CreateHttpClient(
-            request.AllowInternalNetwork,
-            request.AllowSelfHost,
-            validatedBase.IsTestLoopback ? null : validatedBase.AddressStrings,
+            requiresPin,
+            request.AllowInternalNetwork && request.AllowSelfHost,
+            requiresPin ? validatedBase.AddressStrings : null,
             validatedBase.Uri);
 
         string agentCardUrl = primaryCardUrl;
@@ -127,6 +140,10 @@ public sealed class A2aAgentClient : IA2aAgentClient
                 EnsureSuccessNoRedirect(primaryResp, primaryCardUrl);
                 bodyJson = await ReadBoundedUtf8Async(primaryResp.Content, MaxDiscoveryBytes, token);
             }
+        }
+        catch (A2aResponseTooLargeException ex)
+        {
+            throw new A2aDiscoveryException(ex.Message, ex);
         }
         catch (HttpRequestException ex) when (ex.InnerException is FetchRefusedException refused)
         {
@@ -177,7 +194,11 @@ public sealed class A2aAgentClient : IA2aAgentClient
             return new A2aTurnResult(false, "", request.ExistingContextId, null, "failed", "ssrf_refused", ex.Message);
         }
 
-        if (config.AllowInternalNetwork && !validatedRpc.IsTestLoopback && config.PinnedAddresses.Count == 0)
+        var requiresPin = config.AllowInternalNetwork
+            && (validatedRpc.IsInternalHost || validatedRpc.IsSelfHost)
+            && !validatedRpc.IsTestLoopback;
+
+        if (requiresPin && config.PinnedAddresses.Count == 0)
         {
             return new A2aTurnResult(
                 false,
@@ -190,11 +211,9 @@ public sealed class A2aAgentClient : IA2aAgentClient
         }
 
         var promptText = BuildOutboundPrompt(request.PromptText, request.ExistingContextId, request.FallbackHistorySummary);
-        var pinned = config.AllowInternalNetwork && !validatedRpc.IsTestLoopback
-            ? config.PinnedAddresses
-            : null;
+        var pinned = requiresPin ? config.PinnedAddresses : null;
 
-        using var http = CreateHttpClient(config.AllowInternalNetwork, config.AllowSelfHost, pinned, validatedRpc.Uri);
+        using var http = CreateHttpClient(requiresPin, config.AllowInternalNetwork && config.AllowSelfHost, pinned, validatedRpc.Uri);
 
         try
         {
@@ -232,6 +251,10 @@ public sealed class A2aAgentClient : IA2aAgentClient
                 onUpdate,
                 token);
         }
+        catch (A2aResponseTooLargeException ex)
+        {
+            return new A2aTurnResult(false, "", request.ExistingContextId, null, "failed", "response_too_large", ex.Message);
+        }
         catch (HttpRequestException ex) when (ex.InnerException is FetchRefusedException refused)
         {
             return new A2aTurnResult(false, "", request.ExistingContextId, null, "failed", "ssrf_refused", refused.Message);
@@ -261,14 +284,16 @@ public sealed class A2aAgentClient : IA2aAgentClient
             var validatedRpc = await ValidateAndClassifyAsync(config.RpcEndpointUrl, config.AllowInternalNetwork, config.AllowSelfHost, hasAuth, token);
             EnforceSameOriginIfRequired(validatedBase.Uri, validatedRpc.Uri, config.AllowInternalNetwork, hasAuth);
 
-            if (config.AllowInternalNetwork && !validatedRpc.IsTestLoopback && config.PinnedAddresses.Count == 0)
+            var requiresPin = config.AllowInternalNetwork
+                && (validatedRpc.IsInternalHost || validatedRpc.IsSelfHost)
+                && !validatedRpc.IsTestLoopback;
+
+            if (requiresPin && config.PinnedAddresses.Count == 0)
                 return;
 
-            var pinned = config.AllowInternalNetwork && !validatedRpc.IsTestLoopback
-                ? config.PinnedAddresses
-                : null;
+            var pinned = requiresPin ? config.PinnedAddresses : null;
 
-            using var http = CreateHttpClient(config.AllowInternalNetwork, config.AllowSelfHost, pinned, validatedRpc.Uri);
+            using var http = CreateHttpClient(requiresPin, config.AllowInternalNetwork && config.AllowSelfHost, pinned, validatedRpc.Uri);
             var payload = JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
@@ -844,9 +869,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
         bool hasAuth,
         CancellationToken ct)
     {
-        var (guardUri, guardError) = await AdminUrlGuard.ValidateCustomUrlAsync(rawUrl, _resolver, _floor, allowQuery: false, ct);
-        if (guardUri is null)
-            throw new A2aDiscoveryException(guardError ?? "Enter a valid absolute http or https URL.");
+        var guardUri = ParseAndValidateSyntax(rawUrl);
 
         var host = guardUri.IdnHost.TrimEnd('.');
         if (host.StartsWith('[') && host.EndsWith(']'))
@@ -885,7 +908,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
         if (_allowLoopbackForTests && addresses.All(a => IPAddress.IsLoopback(Reach.Standard(a))))
         {
             var loopbackStrings = addresses.Select(a => Reach.Standard(a).ToString()).Distinct(StringComparer.Ordinal).ToList();
-            return new ValidatedTarget(guardUri, IsInternalHost: false, IsTestLoopback: true, addresses, loopbackStrings);
+            return new ValidatedTarget(guardUri, IsInternalHost: false, IsSelfHost: false, IsTestLoopback: true, addresses, loopbackStrings);
         }
 
         // Loopback is unconditionally blocked outside tests.
@@ -893,6 +916,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
             throw new A2aDiscoveryException(Reach.Says(ReachRefusal.Floor, host, guardUri.Port));
 
         var effectiveAllowSelfHost = allowInternalNetwork && allowSelfHost;
+        var isSelfHost = addresses.Any(a => _floor.IsHostAddress(Reach.Standard(a)));
         var verdict = Reach.Classify(isHttps, addresses, _floor, effectiveAllowSelfHost);
         switch (verdict)
         {
@@ -900,13 +924,13 @@ public sealed class A2aAgentClient : IA2aAgentClient
                 if (!isHttps && (hasAuth || !allowInternalNetwork))
                     throw new A2aDiscoveryException(Reach.Says(ReachRefusal.HttpToPublic, host, guardUri.Port));
                 var publicStrings = addresses.Select(a => Reach.Standard(a).ToString()).Distinct(StringComparer.Ordinal).ToList();
-                return new ValidatedTarget(guardUri, IsInternalHost: false, IsTestLoopback: false, addresses, publicStrings);
+                return new ValidatedTarget(guardUri, IsInternalHost: false, IsSelfHost: isSelfHost, IsTestLoopback: false, addresses, publicStrings);
 
             case ReachVerdict.Internal internalVerdict:
                 if (!allowInternalNetwork)
                     throw new A2aDiscoveryException($"Meshstead can't reach {host}:{guardUri.Port}: internal network addresses require 'Allow internal network'.");
                 var internalStrings = internalVerdict.Addresses.Select(a => a.ToString()).Distinct(StringComparer.Ordinal).ToList();
-                return new ValidatedTarget(guardUri, IsInternalHost: true, IsTestLoopback: false, internalVerdict.Addresses, internalStrings);
+                return new ValidatedTarget(guardUri, IsInternalHost: true, IsSelfHost: isSelfHost, IsTestLoopback: false, internalVerdict.Addresses, internalStrings);
 
             case ReachVerdict.Refused refused:
                 throw new A2aDiscoveryException(Reach.Says(refused.Why, host, guardUri.Port));
@@ -914,6 +938,38 @@ public sealed class A2aAgentClient : IA2aAgentClient
             default:
                 throw new A2aDiscoveryException($"Meshstead can't reach {host}:{guardUri.Port}.");
         }
+    }
+
+    private static Uri ParseAndValidateSyntax(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+            throw new A2aDiscoveryException("Enter an absolute http or https URL.");
+
+        var trimmed = rawUrl.Trim();
+        if (trimmed.Contains('@', StringComparison.Ordinal) || trimmed.Contains('#', StringComparison.Ordinal))
+            throw new A2aDiscoveryException("URL must not contain credentials or a fragment.");
+        if (trimmed.Contains('?', StringComparison.Ordinal))
+            throw new A2aDiscoveryException("URL must not contain a query string.");
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrWhiteSpace(uri.Host)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new A2aDiscoveryException("Enter a valid absolute http or https URL.");
+        }
+
+        var host = uri.IdnHost.TrimEnd('.');
+        if (host.StartsWith('[') && host.EndsWith(']'))
+            host = host[1..^1];
+
+        if (BlockedMetadataHosts.Contains(host)
+            || host.EndsWith(".metadata.google.internal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new A2aDiscoveryException($"Meshstead can't reach {host}:{uri.Port}: cloud metadata addresses are not allowed.");
+        }
+
+        return uri;
     }
 
     private static void EnforceSameOriginIfRequired(Uri baseUri, Uri rpcUri, bool allowInternalNetwork, bool hasAuth)
@@ -932,7 +988,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
         (uri.Scheme.ToLowerInvariant(), GuardedConnector.NormaliseHost(uri.IdnHost) ?? uri.Host.ToLowerInvariant(), uri.Port);
 
     private HttpClient CreateHttpClient(
-        bool allowInternalNetwork,
+        bool requiresPin,
         bool allowSelfHost,
         IReadOnlyList<string>? pinnedAddresses,
         Uri targetUri)
@@ -984,13 +1040,13 @@ public sealed class A2aAgentClient : IA2aAgentClient
                     }
                 }
 
-                if (allowInternalNetwork && pinnedIps.Count > 0 && expectedHost is not null)
+                if (requiresPin && pinnedIps.Count > 0 && expectedHost is not null)
                 {
                     var destination = new ApprovedDestination(expectedHost, expectedPort, pinnedIps, allowSelfHost);
                     return await connector.ConnectListedAsync(connectHost, connectPort, destination, token);
                 }
 
-                if (allowInternalNetwork && pinnedIps.Count == 0)
+                if (requiresPin && pinnedIps.Count == 0)
                     throw new FetchRefusedException($"{connectHost}:{connectPort} has no pinned addresses.", FetchRefusal.Local);
 
                 return await connector.ConnectAsync(connectHost, connectPort, token, allowIpv6: true);
@@ -1142,7 +1198,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
     private static async Task<string> ReadBoundedUtf8Async(HttpContent content, int maxBytes, CancellationToken ct)
     {
         if (content.Headers.ContentLength is { } cl && cl > maxBytes)
-            throw new A2aDiscoveryException($"A2A response exceeded the {maxBytes} byte limit.");
+            throw new A2aResponseTooLargeException($"A2A response exceeded the {maxBytes} byte limit.");
 
         await using var stream = await content.ReadAsStreamAsync(ct);
         using var ms = new MemoryStream();
@@ -1155,7 +1211,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
             if (read == 0) break;
             total += read;
             if (total > maxBytes)
-                throw new A2aDiscoveryException($"A2A response exceeded the {maxBytes} byte limit.");
+                throw new A2aResponseTooLargeException($"A2A response exceeded the {maxBytes} byte limit.");
             ms.Write(buffer, 0, read);
         }
 
@@ -1202,7 +1258,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
                     sawAnyByte = true;
                     _totalBytes++;
                     if (_totalBytes > maxTotalBytes)
-                        throw new InvalidOperationException($"A2A SSE stream exceeded the {maxTotalBytes} byte limit.");
+                        throw new A2aResponseTooLargeException($"A2A SSE stream exceeded the {maxTotalBytes} byte limit.");
 
                     if (b == (byte)'\n')
                         return Encoding.UTF8.GetString(ms.ToArray());
@@ -1210,7 +1266,7 @@ public sealed class A2aAgentClient : IA2aAgentClient
                         continue;
 
                     if (ms.Length >= maxLineBytes)
-                        throw new InvalidOperationException($"A2A SSE line exceeded the {maxLineBytes} byte limit.");
+                        throw new A2aResponseTooLargeException($"A2A SSE line exceeded the {maxLineBytes} byte limit.");
                     ms.WriteByte(b);
                 }
             }
