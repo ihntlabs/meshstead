@@ -254,16 +254,26 @@ describe('Conversation', () => {
   })
 
   it('shows_escalate_button_only_for_original_speaker_and_updates_via_v_memo', async () => {
-    const { release } = stubApiDeferred({}, 'POST /api/threads/t1/turns/turn-1/escalate')
+    const room = { id: 'r1', kind: 'Shared' as const, name: 'General', people: ['p1', 'p2'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }
+    const agents = [{ id: 'jules', displayName: 'Jules', hasEscalationModel: true, escalationModelLabel: 'claude-sonnet-4-6' }]
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/rooms': { status: 200, body: [room] },
+        'GET /api/people': { status: 200, body: [] },
+        'GET /api/agents': { status: 200, body: agents },
+        'GET /api/threads/t1/remembered': { status: 200, body: [] },
+      },
+      'POST /api/threads/t1/turns/turn-1/escalate',
+    )
     const pinia = createPinia()
     setActivePinia(pinia)
     useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Org' }
-    await flush()
     const chat = useChat()
+    await flush()
     chat.currentThreadId = 't1'
-    chat.rooms = [{ id: 'r1', kind: 'Shared', name: 'General', people: ['p1', 'p2'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }]
+    chat.rooms = [room]
     chat.currentRoomId = 'r1'
-    chat.agents = [{ id: 'jules', displayName: 'Jules', hasEscalationModel: true, escalationModelLabel: 'claude-sonnet-4-6' }]
+    chat.agents = agents
     chat.messages = [
       { messageId: 'q1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'Explain this', at: '2026-11-10T12:00:00Z', turnId: null },
       { messageId: 'a1', threadId: 't1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Short answer', at: '2026-11-10T12:00:05Z', turnId: 'turn-1', inReplyTo: 'q1' },
@@ -273,23 +283,28 @@ describe('Conversation', () => {
     ]
 
     const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
-    await flush()
+    try {
+      await flush()
+      await flush()
 
-    const escalateBtns = wrapper.findAll('[data-escalate-turn]')
-    expect(escalateBtns).toHaveLength(1)
-    expect(escalateBtns[0]!.text()).toContain('Retry with claude-sonnet-4-6')
+      const escalateBtns = wrapper.findAll('[data-escalate-turn]')
+      expect(escalateBtns).toHaveLength(1)
+      expect(escalateBtns[0]!.text()).toContain('Retry with claude-sonnet-4-6')
 
-    await escalateBtns[0]!.trigger('click')
-    await flush()
+      await escalateBtns[0]!.trigger('click')
+      await flush()
 
-    // v-memo must update the button to disabled/busy while in flight.
-    expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[data-escalate-turn]').text()).toContain('Retrying…')
+      // v-memo must update the button to disabled/busy while in flight.
+      expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-escalate-turn]').text()).toContain('Retrying…')
 
-    release({ status: 202, body: { turnId: 'turn-esc-1' } })
-    await flush()
-    await flush()
+      release({ status: 202, body: { turnId: 'turn-esc-1' } })
+      await flush()
+      await flush()
 
-    expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeUndefined()
+      expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
