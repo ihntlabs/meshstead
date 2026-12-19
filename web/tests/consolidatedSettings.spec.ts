@@ -99,7 +99,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
       'GET /api/me/api-keys': { status: 200, body: [] },
     })
-    expect(creds.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Secrets', 'API keys'])
+    expect(creds.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Secrets', 'API keys', 'Browser profiles'])
     expect(creds.wrapper.text()).toContain('No saved secrets yet')
 
     await creds.wrapper.get('[data-tab="api-keys"]').trigger('click')

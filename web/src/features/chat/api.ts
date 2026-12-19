@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, ChatMessage, ChatSearchResponse, Checkpoint, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { ActivePreview, AdminConfigRequest, AdminConfigSubmitPayload, AgentSummary, Approval, ApprovalMode, BrowserProfileView, BrowserRecordingStateView, ChatMessage, ChatSearchResponse, Checkpoint, CompiledBrowserSkillDraft, EgressApprovalDecision, EgressApprovalRequest, GifPage, GifStatus, Loss, MailCalConfigRequest, MailCalConfigSubmitPayload, McpElicitation, McpElicitationRespondPayload, MessageReactionsChangedEvent, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, ReasoningEffort, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadBrowserSessionStatusView, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -105,6 +105,25 @@ export const stopScreen = (threadId: string, agent?: string) =>
   api<{ stopped: boolean; agent: string }>(
     `/api/threads/${threadId}/screen${agent ? `?agent=${encodeURIComponent(agent)}` : ''}`,
     { method: 'DELETE' },
+  )
+export const getThreadBrowserSession = (threadId: string, agent: string) =>
+  api<ThreadBrowserSessionStatusView>(
+    `/api/threads/${encodeURIComponent(threadId)}/browser-session?agent=${encodeURIComponent(agent)}`,
+  )
+export const saveThreadBrowserProfile = (threadId: string, agent: string) =>
+  api<BrowserProfileView>(
+    `/api/threads/${encodeURIComponent(threadId)}/browser-session/save`,
+    { method: 'POST', body: { agent } },
+  )
+export const startScreenRecording = (threadId: string, agent: string) =>
+  api<BrowserRecordingStateView>(
+    `/api/threads/${encodeURIComponent(threadId)}/screen/recording/start`,
+    { method: 'POST', body: { agent } },
+  )
+export const stopScreenRecording = (threadId: string, agent: string, suggestedName?: string) =>
+  api<CompiledBrowserSkillDraft>(
+    `/api/threads/${encodeURIComponent(threadId)}/screen/recording/stop`,
+    { method: 'POST', body: suggestedName ? { agent, suggestedName } : { agent } },
   )
 export const listWorkspacePorts = (threadId: string, reference: string) =>
   api<WorkspacePorts>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/ports`)
