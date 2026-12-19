@@ -310,7 +310,8 @@ public sealed class NodeHub(
                         adv.Slug,
                         adv.Preset,
                         adv.DefaultRootAlias,
-                        existing.External?.LoopbackMcpTools);
+                        existing.External?.LoopbackMcpTools,
+                        existing.External?.EnableLoopbackMcp ?? true);
 
                     if (existing.ArchivedAt is not null
                         || existing.Provider != "external-acp"
@@ -441,7 +442,8 @@ public sealed class NodeHub(
                         adv.Slug,
                         adv.Preset,
                         adv.DefaultRootAlias,
-                        existing.External?.LoopbackMcpTools);
+                        existing.External?.LoopbackMcpTools,
+                        existing.External?.EnableLoopbackMcp ?? true);
 
                     if (existing.ArchivedAt is not null
                         || existing.Provider != "external-acp"

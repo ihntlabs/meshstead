@@ -60,6 +60,7 @@ public class MessageNameTests
     [InlineData(typeof(RunExternalAgentTurn), "meshstead.turns.run-external-agent-turn.v1")]
     [InlineData(typeof(CleanupNodeWorkspace), "meshstead.workspaces.cleanup-node-workspace.v1")]
     [InlineData(typeof(OrgLanBridgesDisabled), "meshstead.devices.org-lan-bridges-disabled.v1")]
+    [InlineData(typeof(OrgWorkspaceHostsDisabled), "meshstead.devices.org-workspace-hosts-disabled.v1")]
     [InlineData(typeof(UserDeviceRevoked), "meshstead.devices.revoked.v1")]
     [InlineData(typeof(AdminConfigRequestCreated), "meshstead.admin.config-request-created.v1")]
     [InlineData(typeof(AdminConfigRequestUpdated), "meshstead.admin.config-request-updated.v1")]

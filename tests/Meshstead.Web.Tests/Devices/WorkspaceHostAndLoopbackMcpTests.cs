@@ -486,7 +486,29 @@ public sealed class WorkspaceHostAndLoopbackMcpTests(MeshsteadFixture f) : IAsyn
             hostView.WorkspaceRoots.Single().Path.ShouldBe("teamrepo"); // leaf only, never raw _repoDir!
             hostView.AcpAgents.Single().Slug.ShouldBe("team-coder");
 
-            // 5. Scope host strictly to allowedRoom.
+            // 5. Private room ID rejected in WorkspaceHost scope, org-shared wh-* agent rejected on private-room endpoint.
+            var privateRoomId = await f.PrivateRoomAsync(admin);
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Put.Json(new WorkspaceHostScopeInput(
+                    RoomScope: "SelectedRooms",
+                    AllowedRoomIds: [privateRoomId],
+                    AllowedBoardIds: [],
+                    AllowScheduledJobs: false,
+                    AllowSubagents: true))
+                    .ToUrl($"/api/admin/workspace-hosts/{paired.DeviceId}/scope");
+                s.StatusCodeShouldBe(400);
+            });
+
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Post.Url($"/api/agents/{sharedAgentId}/private-room");
+                s.StatusCodeShouldBe(400);
+            });
+
+            // 5b. Scope host strictly to allowedRoom.
             await f.Host.Scenario(s =>
             {
                 s.AsPerson(admin);

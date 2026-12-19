@@ -44,7 +44,8 @@ public sealed class ChannelInboundProcessor(
         agent is not null
         && agent.OrgId == orgId
         && agent.ArchivedAt is null
-        && (agent.OwnerPersonId is null || agent.OwnerPersonId == personId);
+        && (agent.OwnerPersonId is null || agent.OwnerPersonId == personId)
+        && !(agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null);
     public async Task HandleMessageAsync(ChannelInboundMessage msg, CancellationToken ct)
     {
         if (!msg.IsDirectMessage)
@@ -672,7 +673,8 @@ public sealed class ChannelInboundProcessor(
         var agents = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == linkCode.OrgId
                 && a.ArchivedAt == null
-                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id))
+                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -814,7 +816,8 @@ public sealed class ChannelInboundProcessor(
                 var agents = await session.Query<AgentDefinition>()
                     .Where(a => a.OrgId == account.OrgId
                         && a.ArchivedAt == null
-                        && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId))
+                        && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId)
+                        && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
                     .OrderBy(a => a.Id)
                     .ToListAsync(ct);
 
@@ -933,7 +936,8 @@ public sealed class ChannelInboundProcessor(
         var agents = await q.Query<AgentDefinition>()
             .Where(a => a.OrgId == account.OrgId
                 && a.ArchivedAt == null
-                && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId))
+                && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -1432,7 +1436,8 @@ public sealed class ChannelInboundProcessor(
         var orgAgents = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == account.OrgId
                 && a.ArchivedAt == null
-                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id))
+                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -1538,7 +1543,8 @@ public sealed class ChannelInboundProcessor(
         var orgAgents = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == orgId
                 && a.ArchivedAt == null
-                && (a.OwnerPersonId == null || a.OwnerPersonId == personId))
+                && (a.OwnerPersonId == null || a.OwnerPersonId == personId)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 

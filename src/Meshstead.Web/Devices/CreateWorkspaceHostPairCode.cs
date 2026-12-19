@@ -43,7 +43,7 @@ public static class CreateWorkspaceHostPairCodeEndpoint
         var batch = session.CreateBatchQuery();
         var orgRead = batch.Load<Organization>(caller.OrgId);
         var roomsRead = batch.Query<Room>()
-            .Where(r => r.OrgId == caller.OrgId && !r.Archived && !r.Gone && r.DeletingAt == null)
+            .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.ArchivedAt == null && r.DeletingAt == null)
             .Select(r => r.Id)
             .ToList();
         var boardsRead = batch.Query<WorkBoard>()

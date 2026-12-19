@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Devices;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
@@ -33,6 +34,8 @@ public static class PrivateRoomEndpoint
             if (!GroupAccess.CanAccessAgent(definition, caller.Id, caller.Role, callerGroups))
                 return (Refusals.NotFound(), null, null);
         }
+        if (definition.Runtime == AgentRuntimeKind.ExternalAcp && definition.OwnerPersonId is null)
+            return (Refusals.BadRequest(WorkspaceHostAccess.PrivateRoomRefusal), null, null);
         return (WolverineContinue.NoProblems, definition, await roomRead);
     }
 

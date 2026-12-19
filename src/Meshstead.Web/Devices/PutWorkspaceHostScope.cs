@@ -33,7 +33,7 @@ public static class PutWorkspaceHostScopeEndpoint
         var batch = session.CreateBatchQuery();
         var hostRead = UserDeviceStore.FindById(batch, deviceId);
         var roomsRead = batch.Query<Room>()
-            .Where(r => r.OrgId == caller.OrgId && !r.Archived && !r.Gone && r.DeletingAt == null)
+            .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.ArchivedAt == null && r.DeletingAt == null)
             .Select(r => r.Id)
             .ToList();
         var boardsRead = batch.Query<WorkBoard>()
