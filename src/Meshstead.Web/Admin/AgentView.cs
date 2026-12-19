@@ -43,6 +43,21 @@ public sealed record A2aAgentView(
             c.CachedStreamingSupported,
             [.. c.CachedSkills.Select(s => new A2aSkillView(s.Id, s.Name, s.Description))],
             c.LastDiscoveredAt);
+
+    /// <summary>Member-facing projection masking admin-only auth and network-policy metadata.</summary>
+    public static A2aAgentView ForMember(A2aAgentConfig c) =>
+        new(
+            c.BaseUrl,
+            c.RpcEndpointUrl,
+            c.AgentCardUrl,
+            AllowInternalNetwork: false,
+            AllowSelfHost: false,
+            AuthScheme: A2aAuthSchemes.None,
+            AuthHeaderName: null,
+            HasAuthToken: false,
+            c.CachedStreamingSupported,
+            [.. c.CachedSkills.Select(s => new A2aSkillView(s.Id, s.Name, s.Description))],
+            c.LastDiscoveredAt);
 }
 
 /// <summary>

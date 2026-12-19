@@ -97,7 +97,8 @@ public static class UpdateAgentEndpoint
             var routingChanged = cmd.ModelRouting is { Enabled: true };
             var escalationChanged = cmd.EscalationModel is not null || cmd.ClearEscalationModel;
             if (providerChanged || modelChanged || toolsChanged || fallbacksChanged || routingChanged || escalationChanged
-                || cmd.ContextWindow is not null || cmd.CommandSeconds is not null || cmd.Containers == true)
+                || cmd.ContextWindow is not null || cmd.CommandSeconds is not null || cmd.Containers == true
+                || cmd.SkillReview == true || cmd.Learns == true)
             {
                 var label = agent.Runtime == AgentRuntimeKind.ExternalA2a
                     ? "External HTTP A2A peer agents are managed via the A2A peer settings; their runtime, provider, model, routing, and tools cannot be changed here."

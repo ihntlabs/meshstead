@@ -487,12 +487,83 @@ public sealed class SshAndA2aIntegrationTests(MeshsteadFixture f) : IAsyncLifeti
         created.A2a.ShouldNotBeNull();
         created.A2a!.HasAuthToken.ShouldBeTrue();
         created.A2a.AuthScheme.ShouldBe("Bearer");
+        created.SkillReview.ShouldBe(false);
+        created.Learns.ShouldBe(false);
 
-        // UpdateAgent blocks mutating native model/provider/tools on ExternalA2a agent!
+        // Non-admin member sees A2A peer metadata with admin-only auth/network flags masked.
+        var memberAgentsRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Get.Url("/api/agents");
+            s.StatusCodeShouldBe(200);
+        });
+        var memberPeer = (await memberAgentsRes.ReadAsJsonAsync<List<AgentView>>())!.Single(a => a.Id == "peer-research");
+        memberPeer.A2a.ShouldNotBeNull();
+        memberPeer.A2a!.BaseUrl.ShouldBe("https://peer.example.com");
+        memberPeer.A2a.AllowInternalNetwork.ShouldBeFalse();
+        memberPeer.A2a.AllowSelfHost.ShouldBeFalse();
+        memberPeer.A2a.AuthScheme.ShouldBe(A2aAuthSchemes.None);
+        memberPeer.A2a.AuthHeaderName.ShouldBeNull();
+        memberPeer.A2a.HasAuthToken.ShouldBeFalse();
+
+        // Group-restricted ExternalA2a agent is hidden from non-group member on BOTH GET /api/agents and GET /v1/models.
+        var restrictedGroupId = Guid.NewGuid();
+        await using (var gs = f.Host.DocumentStore().LightweightSession())
+        {
+            gs.Store(new Meshstead.Orgs.OrgGroup
+            {
+                Id = restrictedGroupId,
+                OrgId = orgId,
+                Name = "Restricted A2A Group",
+                Members = [admin],
+            });
+            await gs.SaveChangesAsync();
+        }
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new CreateA2aAgentRequest(
+                Id: "peer-restricted",
+                DisplayName: "Restricted Peer",
+                Url: "https://peer.example.com",
+                GroupIds: [restrictedGroupId])).ToUrl("/api/admin/a2a-agents");
+            s.StatusCodeShouldBe(201);
+        });
+        var memberAgentsAfterRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Get.Url("/api/agents");
+            s.StatusCodeShouldBe(200);
+        });
+        (await memberAgentsAfterRes.ReadAsJsonAsync<List<AgentView>>())!.Select(a => a.Id).ShouldNotContain("peer-restricted");
+
+        var memberModelsRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Get.Url("/v1/models");
+            s.StatusCodeShouldBe(200);
+        });
+        (await memberModelsRes.ReadAsTextAsync()).ShouldNotContain("peer-restricted");
+
+        // UpdateAgent blocks mutating native model/provider/tools AND enabling SkillReview/Learns on ExternalA2a agent!
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
             s.Put.Json(new UpdateAgent("Research Peer", "External", "openai", "gpt-5"))
+                .ToUrl("/api/agents/peer-research");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new UpdateAgent("Research Peer", "External", "a2a", "external", SkillReview: true))
+                .ToUrl("/api/agents/peer-research");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new UpdateAgent("Research Peer", "External", "a2a", "external", Learns: true))
                 .ToUrl("/api/agents/peer-research");
             s.StatusCodeShouldBe(400);
         });

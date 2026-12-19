@@ -281,6 +281,8 @@ public static class CreateA2aAgentEndpoint
             Provider = "a2a",
             Model = "external",
             Tools = [],
+            SkillReviewOff = true,
+            MemoryLearningOff = true,
             GroupIds = (cmd.GroupIds ?? []).Distinct().ToList(),
             Runtime = AgentRuntimeKind.ExternalA2a,
             A2a = A2aAgentHelpers.BuildConfig(

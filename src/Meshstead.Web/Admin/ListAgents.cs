@@ -47,7 +47,9 @@ public static class ListAgentsEndpoint
                         ext.DefaultWorkspaceRootAlias);
                 }
                 var runtime = a.Runtime.ToString();
-                var a2aView = a.A2a is { } a2aCfg ? A2aAgentView.From(a2aCfg) : null;
+                var a2aView = a.A2a is { } a2aCfg
+                    ? (admin ? A2aAgentView.From(a2aCfg) : A2aAgentView.ForMember(a2aCfg))
+                    : null;
                 return admin
                     ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds], [.. a.KnowledgeCollectionIds], a.MemoryScope, a.ExcludePrivateChatsFromSharedMemory, a.DefaultReasoningEffort, a.ModelRouting, a.EscalationModel, a.EscalationModel is not null, a.EscalationModel?.Model, runtime, a.IsPersonalExternal, external, a2aView)
                     : new AgentView(a.Id, a.DisplayName, MemoryScope: a.MemoryScope, ExcludePrivateChatsFromSharedMemory: a.MemoryScope == AgentMemoryScope.Shared ? a.ExcludePrivateChatsFromSharedMemory : null, DefaultReasoningEffort: a.DefaultReasoningEffort, HasEscalationModel: a.EscalationModel is not null, EscalationModelLabel: a.EscalationModel?.Model, Runtime: runtime, IsPersonalExternal: a.IsPersonalExternal, External: external, A2a: a2aView);
