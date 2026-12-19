@@ -29,4 +29,7 @@ public sealed record AgentView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentMemoryScope? MemoryScope = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ExcludePrivateChatsFromSharedMemory = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReasoningEffort? DefaultReasoningEffort = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelRoutingPolicy? ModelRouting = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelRoutingPolicy? ModelRouting = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderChoice? EscalationModel = null,
+    bool HasEscalationModel = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EscalationModelLabel = null);

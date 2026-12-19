@@ -130,17 +130,6 @@ public static partial class AgentValidation
         return null;
     }
 
-    // Kept temporarily so Meshstead.Web compiles until Slice A2 switches callers to CheckModelRouting(routing, escalationModel).
-    public static string? CheckModelRouting(ModelRoutingPolicy? routing, IReadOnlyList<ProviderChoice>? fallbacks)
-    {
-        if (routing is not { Enabled: true }) return null;
-        if (fallbacks is null or [])
-            return "Verification-gated model routing requires at least one fallback model.";
-        if (!routing.HasAnyTrigger)
-            return "Enable at least one escalation trigger when model routing is turned on.";
-        return null;
-    }
-
     public static ProviderChoice? StoredEscalationModel(ProviderChoice? escalationModel) =>
         escalationModel is null ? null : new ProviderChoice(escalationModel.Provider, escalationModel.Model.Trim());
 

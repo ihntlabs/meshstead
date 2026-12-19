@@ -30,6 +30,7 @@ public class ModelRoutingTurnTests(MeshsteadFixture f) : IAsyncLifetime
         agent.Provider = "fake";
         agent.Model = primary;
         agent.Fallbacks = [new ProviderChoice("fake", backup)];
+        agent.EscalationModel = new ProviderChoice("fake", backup);
         agent.ModelRouting = routing ?? new ModelRoutingPolicy { Enabled = true };
         session.Store(agent);
         await session.SaveChangesAsync();
@@ -217,13 +218,13 @@ public class ModelRoutingTurnTests(MeshsteadFixture f) : IAsyncLifetime
         var invalidNeed = await manage.ApprovalNeededAsync(
             new ToolCall("c0", AdminManageAgentTool.Name, """{"action":"update","id":"jules","fallbacks":[],"model_routing":{"enabled":true}}"""),
             ctx, sp, CancellationToken.None);
-        invalidNeed.ShouldNotBeNull().Failure.ShouldNotBeNull().ShouldContain("at least one fallback");
+        invalidNeed.ShouldNotBeNull().Failure.ShouldNotBeNull().ShouldContain("requires an escalation model");
 
         var validArgs = """
             {
               "action": "update",
               "id": "jules",
-              "fallbacks": [{"provider":"fake","model":"frontier-model"}],
+              "escalation_model": {"provider":"fake","model":"frontier-model"},
               "model_routing": {
                 "enabled": true,
                 "escalate_on_high_effort": true,
@@ -253,7 +254,7 @@ public class ModelRoutingTurnTests(MeshsteadFixture f) : IAsyncLifetime
         using var doc = JsonDocument.Parse(inspectRes.Content);
         var jules = doc.RootElement.GetProperty("agents").EnumerateArray()
             .Single(a => a.GetProperty("id").GetString() == "jules");
-        jules.GetProperty("fallbacks").GetArrayLength().ShouldBe(1);
+        jules.GetProperty("escalationModel").GetProperty("model").GetString().ShouldBe("frontier-model");
         var mr = jules.GetProperty("modelRouting");
         mr.GetProperty("enabled").GetBoolean().ShouldBeTrue();
         mr.GetProperty("escalateOnDoomLoop").GetBoolean().ShouldBeFalse();

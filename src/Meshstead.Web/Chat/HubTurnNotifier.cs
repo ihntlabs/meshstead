@@ -258,6 +258,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             turnId = record.TurnId,
             job = MessageJob.Of(record),
             fallback = record.Fallback,
+            routingNote = record.RoutingNote,
             attachments = MessageAttachmentView.ListOf(record),
             inReplyTo = record.InReplyTo,
             agentHop = record.AgentHop,
