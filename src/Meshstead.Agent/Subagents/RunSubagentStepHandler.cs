@@ -185,9 +185,12 @@ public static class RunSubagentStepHandler
             }
 
             var effectiveSkips = skips ?? new ProviderSkips(clock);
-            var pick = ProviderChain.Pick(targetAgent, run.ProviderEntry, effectiveSkips);
-            var activeAgent = targetAgent.On(pick.Entry);
-            var hasNextProvider = pick.Entry + 1 < targetAgent.Chain.Count;
+            var baseAgent = run.ModelTier == SubagentModelTier.Escalation && targetAgent.EscalationModel is not null
+                ? targetAgent.AsEscalated()
+                : targetAgent;
+            var pick = ProviderChain.Pick(baseAgent, run.ProviderEntry, effectiveSkips);
+            var activeAgent = baseAgent.On(pick.Entry);
+            var hasNextProvider = pick.Entry + 1 < baseAgent.Chain.Count;
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
             var prunedOutputs = await PruneAndArchiveStepsAsync(
@@ -204,7 +207,7 @@ public static class RunSubagentStepHandler
                 effectiveSkips.Fail(activeAgent.Provider, activeAgent.Model, FallbackReason.Unusable);
                 if (hasNextProvider)
                 {
-                    var nextPick = ProviderChain.Pick(targetAgent, pick.Entry + 1, effectiveSkips);
+                    var nextPick = ProviderChain.Pick(baseAgent, pick.Entry + 1, effectiveSkips);
                     if (await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
                         return;
                 }
@@ -263,8 +266,8 @@ public static class RunSubagentStepHandler
                     effectiveSkips.Fail(activeAgent.Provider, activeAgent.Model, moveFor);
                     if (hasNextProvider)
                     {
-                        var nextPick = ProviderChain.Pick(targetAgent, pick.Entry + 1, effectiveSkips);
-                        if (nextPick.Entry < targetAgent.Chain.Count
+                        var nextPick = ProviderChain.Pick(baseAgent, pick.Entry + 1, effectiveSkips);
+                        if (nextPick.Entry < baseAgent.Chain.Count
                             && await MoveProviderAsync(store, scopes, cmd, nextPick.Entry, turnSettings, clock, ct))
                         {
                             logger.LogWarning(e, "Subagent run {RunId} step {Step} moving from {Provider} {Model} to chain entry {Entry}.",

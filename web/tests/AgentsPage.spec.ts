@@ -504,6 +504,7 @@ describe('AgentsPage', () => {
       escalateOnVerificationFailure: true,
       escalateOnContextOverflow: false,
       escalateOnComplexTask: false,
+      useAdvisorBeforeEscalation: false,
     })
 
     // Adding and removing a fallback MUST NOT disable automatic escalation.
@@ -525,6 +526,50 @@ describe('AgentsPage', () => {
     const cleared = JSON.parse(secondPut![1]!.body as string)
     expect(cleared.escalationModel).toBeNull()
     expect(cleared.clearEscalationModel).toBe(true)
+  })
+
+  it('consult_advisor_before_escalation_satisfies_trigger_validation_and_saves', async () => {
+    const { wrapper, fetchMock } = await mountTwoProviders()
+
+    expect(wrapper.find('[data-routing-advisor-before-escalation]').exists()).toBe(false)
+
+    await chooseOption(wrapper.get('[data-escalation-provider]').element, 'openrouter')
+    await wrapper.get('[data-escalation-model]').setValue('anthropic/claude-sonnet-4-6')
+    await wrapper.get('[data-model-routing-enabled]').trigger('click')
+
+    const advisorCheckbox = wrapper.get('[data-routing-advisor-before-escalation]')
+    const advisorRow = advisorCheckbox.element.closest('label')!
+    expect(advisorRow.textContent).toContain('Consult advisor before escalating')
+    expect(advisorCheckbox.attributes('aria-checked')).toBe('false')
+
+    // Uncheck the other 5 triggers so advisor consultation is the only selected option.
+    await wrapper.get('[data-routing-high-effort]').trigger('click')
+    await wrapper.get('[data-routing-doom-loop]').trigger('click')
+    await wrapper.get('[data-routing-verification]').trigger('click')
+    await wrapper.get('[data-routing-context-overflow]').trigger('click')
+    await wrapper.get('[data-routing-complex-task]').trigger('click')
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(true)
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
+
+    await advisorCheckbox.trigger('click')
+    expect(advisorCheckbox.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(false)
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const saved = JSON.parse(put![1]!.body as string)
+    expect(saved.modelRouting).toEqual({
+      enabled: true,
+      escalateOnHighEffort: false,
+      escalateOnDoomLoop: false,
+      escalateOnVerificationFailure: false,
+      escalateOnContextOverflow: false,
+      escalateOnComplexTask: false,
+      useAdvisorBeforeEscalation: true,
+    })
   })
 
   it('changing_the_provider_clears_the_model', async () => {

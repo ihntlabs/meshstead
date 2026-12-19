@@ -43,6 +43,7 @@ public sealed class CodeModeToolPolicy
         "browser",
         "workspace_preview",
         "delegate_task",
+        "ask_advisor",
         "share_file",
         "write_file",
         "edit_file",

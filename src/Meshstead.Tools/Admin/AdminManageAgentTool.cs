@@ -124,7 +124,8 @@ public sealed class AdminManageAgentTool : ITool
                 "escalate_on_doom_loop": { "type": "boolean" },
                 "escalate_on_verification_failure": { "type": "boolean" },
                 "escalate_on_context_overflow": { "type": "boolean" },
-                "escalate_on_complex_task": { "type": "boolean" }
+                "escalate_on_complex_task": { "type": "boolean" },
+                "use_advisor_before_escalation": { "type": "boolean" }
               }
             }
           }
@@ -730,13 +731,15 @@ public sealed class AdminManageAgentTool : ITool
         var verification = fallback?.EscalateOnVerificationFailure ?? true;
         var contextOverflow = fallback?.EscalateOnContextOverflow ?? true;
         var complexTask = fallback?.EscalateOnComplexTask ?? true;
+        var useAdvisor = fallback?.UseAdvisorBeforeEscalation ?? false;
 
         if (!TryReadOptionalBool(el, "enabled", ref enabled, out error)
             || !TryReadOptionalBool(el, "escalate_on_high_effort", ref highEffort, out error)
             || !TryReadOptionalBool(el, "escalate_on_doom_loop", ref doomLoop, out error)
             || !TryReadOptionalBool(el, "escalate_on_verification_failure", ref verification, out error)
             || !TryReadOptionalBool(el, "escalate_on_context_overflow", ref contextOverflow, out error)
-            || !TryReadOptionalBool(el, "escalate_on_complex_task", ref complexTask, out error))
+            || !TryReadOptionalBool(el, "escalate_on_complex_task", ref complexTask, out error)
+            || !TryReadOptionalBool(el, "use_advisor_before_escalation", ref useAdvisor, out error))
         {
             routing = null;
             return false;
@@ -750,6 +753,7 @@ public sealed class AdminManageAgentTool : ITool
             EscalateOnVerificationFailure = verification,
             EscalateOnContextOverflow = contextOverflow,
             EscalateOnComplexTask = complexTask,
+            UseAdvisorBeforeEscalation = useAdvisor,
         };
         return true;
     }

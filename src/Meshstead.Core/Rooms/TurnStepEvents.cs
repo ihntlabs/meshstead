@@ -63,7 +63,9 @@ public sealed record TurnStepDecided(
     string? Reasoning = null,
     List<ReasoningItem>? ReasoningItems = null,
     string? ReasoningSource = null,
-    bool VerificationNudge = false) : ITurnStepEvent;
+    bool VerificationNudge = false,
+    bool AdvisorInterjected = false,
+    string? AdvisorGuidance = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;

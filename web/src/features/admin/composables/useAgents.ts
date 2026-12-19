@@ -36,6 +36,7 @@ export function defaultModelRouting(): ModelRoutingPolicy {
     escalateOnVerificationFailure: true,
     escalateOnContextOverflow: true,
     escalateOnComplexTask: true,
+    useAdvisorBeforeEscalation: false,
   }
 }
 
@@ -77,7 +78,10 @@ function copyDraft(d: AgentDraft): AgentDraft {
     knowledgeCollectionIds: d.knowledgeCollectionIds.toSorted(),
     contextWindow: String(d.contextWindow ?? ''),
     commandSeconds: String(d.commandSeconds ?? ''),
-    modelRouting: { ...d.modelRouting },
+    modelRouting: {
+      ...d.modelRouting,
+      useAdvisorBeforeEscalation: d.modelRouting.useAdvisorBeforeEscalation ?? false,
+    },
   }
 }
 
@@ -113,6 +117,7 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.modelRouting.escalateOnVerificationFailure === b.modelRouting.escalateOnVerificationFailure
     && a.modelRouting.escalateOnContextOverflow === b.modelRouting.escalateOnContextOverflow
     && a.modelRouting.escalateOnComplexTask === b.modelRouting.escalateOnComplexTask
+    && (a.modelRouting.useAdvisorBeforeEscalation ?? false) === (b.modelRouting.useAdvisorBeforeEscalation ?? false)
     && stringArraysEqual(a.tools, b.tools)
     && stringArraysEqual(a.groupIds, b.groupIds)
     && stringArraysEqual(a.knowledgeCollectionIds, b.knowledgeCollectionIds)
@@ -198,7 +203,15 @@ export function useAgents() {
     const mr = form.value.modelRouting
     if (!mr.enabled) return false
     if (!hasEscalation.value) return true
-    return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow || mr.escalateOnComplexTask)
+    const hasAnyTrigger = Boolean(
+      mr.escalateOnHighEffort
+      || mr.escalateOnDoomLoop
+      || mr.escalateOnVerificationFailure
+      || mr.escalateOnContextOverflow
+      || mr.escalateOnComplexTask
+      || mr.useAdvisorBeforeEscalation,
+    )
+    return !hasAnyTrigger
   })
   function addBackup() {
     if (form.value.fallbacks.length >= maxBackups) return
@@ -293,7 +306,13 @@ export function useAgents() {
       memoryScope: agent.memoryScope ?? 'Conversation',
       excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
       defaultReasoningEffort: agent.defaultReasoningEffort ?? 'Auto',
-      modelRouting: agent.modelRouting ? { ...agent.modelRouting } : defaultModelRouting(),
+      modelRouting: agent.modelRouting
+        ? {
+            ...defaultModelRouting(),
+            ...agent.modelRouting,
+            useAdvisorBeforeEscalation: agent.modelRouting.useAdvisorBeforeEscalation ?? false,
+          }
+        : defaultModelRouting(),
     })
   }
 
@@ -408,7 +427,7 @@ export function useAgents() {
       excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false,
       defaultReasoningEffort: rest.defaultReasoningEffort === 'Auto' ? null : rest.defaultReasoningEffort,
       modelRouting: rest.modelRouting.enabled
-        ? { ...rest.modelRouting }
+        ? { ...rest.modelRouting, useAdvisorBeforeEscalation: Boolean(rest.modelRouting.useAdvisorBeforeEscalation) }
         : defaultModelRouting(),
     }
     if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers

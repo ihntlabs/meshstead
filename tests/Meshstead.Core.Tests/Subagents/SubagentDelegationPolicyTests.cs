@@ -2,6 +2,7 @@ using Meshstead.Agents;
 using Meshstead.Agent.Subagents;
 using Meshstead.Subagents;
 using Meshstead.Tools;
+using Meshstead.Tools.Subagents;
 using Shouldly;
 
 namespace Meshstead.Core.Tests.Subagents;
@@ -221,5 +222,36 @@ public class SubagentDelegationPolicyTests
         new SubagentRun { Status = SubagentStatus.Failed }.CanResume.ShouldBeTrue();
         new SubagentRun { Status = SubagentStatus.Running }.CanResume.ShouldBeFalse();
         new SubagentRun { Status = SubagentStatus.Completed }.CanResume.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void model_tier_enum_and_delegate_task_parser_allow_only_primary_or_escalation()
+    {
+        ((int)SubagentModelTier.Primary).ShouldBe(0);
+        ((int)SubagentModelTier.Escalation).ShouldBe(1);
+        new SubagentRun().ModelTier.ShouldBe(SubagentModelTier.Primary);
+
+        var schema = new DelegateTaskTool().Definition.ParametersSchema;
+        schema.ShouldContain("\"model_tier\"");
+        schema.ShouldContain("\"primary\"");
+        schema.ShouldContain("\"escalation\"");
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code"}""", out var omitted, out _).ShouldBeTrue();
+        omitted.ModelTier.ShouldBe(SubagentModelTier.Primary);
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code","model_tier":"primary"}""", out var primary, out _).ShouldBeTrue();
+        primary.ModelTier.ShouldBe(SubagentModelTier.Primary);
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code","model_tier":"ESCALATION"}""", out var escalation, out _).ShouldBeTrue();
+        escalation.ModelTier.ShouldBe(SubagentModelTier.Escalation);
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code","model_tier":"claude-opus-4-6"}""", out _, out var errModelId).ShouldBeFalse();
+        errModelId.ShouldContain("Arbitrary model ids are not allowed");
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code","model_tier":"gpt-5.4"}""", out _, out var errOpenAi).ShouldBeFalse();
+        errOpenAi.ShouldContain("model_tier");
+
+        DelegateTaskTool.TryParseArgs("""{"task":"Audit code","model_tier":123}""", out _, out var errType).ShouldBeFalse();
+        errType.ShouldContain("model_tier");
     }
 }
