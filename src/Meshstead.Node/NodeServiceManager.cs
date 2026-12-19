@@ -90,24 +90,42 @@ public sealed class NodeServiceManager
             _ => null,
         };
 
-    public string RenderManifest(string executablePath, string? customConfigDir = null, bool lanBridge = false) =>
-        _platform switch
+    public string RenderManifest(string executablePath, string? customConfigDir = null, bool lanBridge = false, Meshstead.NodeProtocol.NodeDeviceProfile? profile = null)
+    {
+        var effectiveProfile = profile ?? (lanBridge ? Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge : Meshstead.NodeProtocol.NodeDeviceProfile.Personal);
+        return _platform switch
         {
-            ServicePlatform.LinuxSystemd => RenderSystemdUnit(executablePath, customConfigDir, lanBridge),
-            ServicePlatform.MacOsLaunchd => RenderLaunchdPlist(executablePath, _homeDir, customConfigDir, lanBridge),
-            ServicePlatform.WindowsScheduledTask => RenderWindowsTaskXml(executablePath, customConfigDir, lanBridge),
+            ServicePlatform.LinuxSystemd => RenderSystemdUnit(executablePath, customConfigDir, lanBridge: effectiveProfile == Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge, profile: effectiveProfile),
+            ServicePlatform.MacOsLaunchd => RenderLaunchdPlist(executablePath, _homeDir, customConfigDir, lanBridge: effectiveProfile == Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge, profile: effectiveProfile),
+            ServicePlatform.WindowsScheduledTask => RenderWindowsTaskXml(executablePath, customConfigDir, lanBridge: effectiveProfile == Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge, profile: effectiveProfile),
             _ => throw new NotSupportedException($"Unsupported service platform '{_platform}'."),
         };
+    }
 
-    public static string RenderSystemdUnit(string executablePath, string? customConfigDir = null, bool lanBridge = false)
+    private static string? ProfileCliArg(Meshstead.NodeProtocol.NodeDeviceProfile profile) => profile switch
+    {
+        Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge => "lan-bridge",
+        Meshstead.NodeProtocol.NodeDeviceProfile.WorkspaceHost => "workspace-host",
+        _ => null,
+    };
+
+    public static string RenderSystemdUnit(string executablePath, string? customConfigDir = null, bool lanBridge = false, Meshstead.NodeProtocol.NodeDeviceProfile? profile = null)
     {
         ValidatePath(executablePath, nameof(executablePath));
         var escapedExe = EscapeSystemdArg(executablePath);
-        var runArgs = lanBridge ? "run --profile lan-bridge" : "run";
+        var effectiveProfile = profile ?? (lanBridge ? Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge : Meshstead.NodeProtocol.NodeDeviceProfile.Personal);
+        var profileArg = ProfileCliArg(effectiveProfile);
+        var runArgs = profileArg is not null ? $"run --profile {profileArg}" : "run";
+        var description = effectiveProfile switch
+        {
+            Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge => "Description=Meshstead Node LAN Bridge",
+            Meshstead.NodeProtocol.NodeDeviceProfile.WorkspaceHost => "Description=Meshstead Node Workspace Host",
+            _ => "Description=Meshstead Node Local Device Bridge",
+        };
 
         var sb = new StringBuilder();
         sb.AppendLine("[Unit]");
-        sb.AppendLine(lanBridge ? "Description=Meshstead Node LAN Bridge" : "Description=Meshstead Node Local Device Bridge");
+        sb.AppendLine(description);
         sb.AppendLine("After=network-online.target");
         sb.AppendLine("Wants=network-online.target");
         sb.AppendLine();
@@ -128,11 +146,13 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public static string RenderLaunchdPlist(string executablePath, string homeDir, string? customConfigDir = null, bool lanBridge = false)
+    public static string RenderLaunchdPlist(string executablePath, string homeDir, string? customConfigDir = null, bool lanBridge = false, Meshstead.NodeProtocol.NodeDeviceProfile? profile = null)
     {
         ValidatePath(executablePath, nameof(executablePath));
         ValidatePath(homeDir, nameof(homeDir));
 
+        var effectiveProfile = profile ?? (lanBridge ? Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge : Meshstead.NodeProtocol.NodeDeviceProfile.Personal);
+        var profileArg = ProfileCliArg(effectiveProfile);
         var logPath = Path.Combine(homeDir, "Library", "Logs", "meshstead-node.log");
         var sb = new StringBuilder();
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
@@ -145,10 +165,10 @@ public sealed class NodeServiceManager
         sb.AppendLine("  <array>");
         sb.AppendLine($"    <string>{EscapeXml(executablePath)}</string>");
         sb.AppendLine("    <string>run</string>");
-        if (lanBridge)
+        if (profileArg is not null)
         {
             sb.AppendLine("    <string>--profile</string>");
-            sb.AppendLine("    <string>lan-bridge</string>");
+            sb.AppendLine($"    <string>{profileArg}</string>");
         }
         sb.AppendLine("  </array>");
         if (!string.IsNullOrWhiteSpace(customConfigDir))
@@ -178,11 +198,13 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public static string RenderWindowsTaskXml(string executablePath, string? customConfigDir = null, bool lanBridge = false)
+    public static string RenderWindowsTaskXml(string executablePath, string? customConfigDir = null, bool lanBridge = false, Meshstead.NodeProtocol.NodeDeviceProfile? profile = null)
     {
         ValidatePath(executablePath, nameof(executablePath));
 
-        var arguments = lanBridge ? "run --profile lan-bridge" : "run";
+        var effectiveProfile = profile ?? (lanBridge ? Meshstead.NodeProtocol.NodeDeviceProfile.LanBridge : Meshstead.NodeProtocol.NodeDeviceProfile.Personal);
+        var profileArg = ProfileCliArg(effectiveProfile);
+        var arguments = profileArg is not null ? $"run --profile {profileArg}" : "run";
         if (!string.IsNullOrWhiteSpace(customConfigDir))
         {
             ValidatePath(customConfigDir, nameof(customConfigDir));
@@ -232,12 +254,12 @@ public sealed class NodeServiceManager
         return sb.ToString();
     }
 
-    public ServiceOperationResult Install(string executablePath, string? customConfigDir = null, bool printOnly = false, bool lanBridge = false)
+    public ServiceOperationResult Install(string executablePath, string? customConfigDir = null, bool printOnly = false, bool lanBridge = false, Meshstead.NodeProtocol.NodeDeviceProfile? profile = null)
     {
         string manifest;
         try
         {
-            manifest = RenderManifest(executablePath, customConfigDir, lanBridge);
+            manifest = RenderManifest(executablePath, customConfigDir, lanBridge, profile);
         }
         catch (ArgumentException ex)
         {

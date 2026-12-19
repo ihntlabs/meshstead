@@ -57,12 +57,12 @@ public static class Program
             meshstead-node — Local Device Bridge for Meshstead
 
             Commands:
-              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]
+              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>]
                   Exchange a one-time pairing code and save credentials (OS keychain or 0600 fallback).
               unpair
                   Remove locally stored credentials from the OS keychain and credentials.json.
-              run [--home <config-dir>] [--profile <personal|lan-bridge>] [--ui-bridge]
-                  Connect outbound to /hubs/node and serve local device_* or LAN bridge tools under policy.json.
+              run [--home <config-dir>] [--profile <personal|lan-bridge|workspace-host>] [--ui-bridge]
+                  Connect outbound to /hubs/node and serve local device_*, workspace, ACP, or LAN bridge tools under policy.json.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
               policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false] | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <alias> <path> | remove-root <alias|path> | list-roots | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
@@ -77,7 +77,7 @@ public static class Program
                   Configure and diagnose bridged external ACP CLI agents (claude-code, hermes, codex, gemini-cli, opencode, copilot, custom).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
-              service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge>] [--print-only]
+              service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge|workspace-host>] [--print-only]
                   Install, inspect, or remove the background user service (systemd --user, launchd, or Windows Scheduled Task).
             """);
     }
@@ -104,7 +104,7 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out profile))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
             }
@@ -121,7 +121,7 @@ public static class Program
 
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(code))
         {
-            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]");
+            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>]");
             return 2;
         }
 
@@ -150,8 +150,28 @@ public static class Program
             existing.LanBridge ??= new LanBridgePolicyConfig();
             storage.SavePolicyConfig(existing);
         }
+        else if (profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            var existing = storage.LoadPolicyConfig(out _);
+            existing.Profile = NodeDeviceProfile.WorkspaceHost;
+            existing.Files = NodeFilesPosture.Off;
+            existing.Shell = NodeShellPosture.Off;
+            existing.Screen = NodeScreenPosture.Off;
+            existing.Cua = NodeCuaPosture.Off;
+            existing.AllowInRoots = [];
+            existing.LocalMcpServers = [];
+            existing.LanBridge = null;
+            existing.NativePrompts = false;
+            storage.SavePolicyConfig(existing);
+        }
 
-        Console.WriteLine($"Paired {(profile == NodeDeviceProfile.LanBridge ? "LAN bridge" : "device")} '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
+        var profileLabel = profile switch
+        {
+            NodeDeviceProfile.LanBridge => "LAN bridge",
+            NodeDeviceProfile.WorkspaceHost => "workspace host",
+            _ => "device",
+        };
+        Console.WriteLine($"Paired {profileLabel} '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
         var custodyNote = storage.LastTokenStorage switch
         {
             "keychain" => $"Token stored in OS keychain; metadata saved to {storage.CredentialsPath} (mode 0600).",
@@ -164,6 +184,13 @@ public static class Program
             Console.WriteLine("Configure Home Assistant: meshstead-node bridge set-ha <ha-url> --token <long-lived-token>");
             Console.WriteLine("Start the bridge with:    meshstead-node run --profile lan-bridge");
             Console.WriteLine("Or install as a service:  meshstead-node service install --profile lan-bridge");
+        }
+        else if (profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            Console.WriteLine("Add a workspace root:     meshstead-node policy add-root <alias> <path>");
+            Console.WriteLine("Add a shared ACP agent:   meshstead-node agent add <preset>");
+            Console.WriteLine("Start the host with:      meshstead-node run --profile workspace-host");
+            Console.WriteLine("Or install as a service:  meshstead-node service install --profile workspace-host");
         }
         else
         {
@@ -204,7 +231,7 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out var p))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
                 requestedProfile = p;
@@ -282,6 +309,12 @@ public static class Program
             cfg.LanBridge ??= new LanBridgePolicyConfig();
             policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
         }
+        else if (requestedProfile == NodeDeviceProfile.WorkspaceHost && policy.Profile != NodeDeviceProfile.WorkspaceHost)
+        {
+            var cfg = storage.LoadPolicyConfig(out _);
+            cfg.Profile = NodeDeviceProfile.WorkspaceHost;
+            policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+        }
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -324,6 +357,19 @@ public static class Program
                 log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"),
                 extraSecrets: [credentials.Token]);
             await lanBridgeRunner.ProbeAsync(cts.Token).ConfigureAwait(false);
+        }
+        else if (policy.Profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            workspaceExecutor = new NodeWorkspaceExecutor(
+                policyHolder,
+                ownToken: credentials.Token);
+            acpRunner = new NodeAcpRunner(
+                policyHolder,
+                workspaceExecutor: workspaceExecutor,
+                approvals: approvals,
+                deviceName: credentials.DeviceName,
+                ownToken: credentials.Token,
+                onLocalPrompt: printLocalApproval);
         }
         else
         {
@@ -418,6 +464,7 @@ public static class Program
         {
             var localPolicy = storage.LoadImmutablePolicy(out _);
             Console.WriteLine($"Device:    {s.DeviceName} ({s.DeviceId})");
+            Console.WriteLine($"Profile:   {s.Profile}");
             Console.WriteLine($"Server:    {s.ServerUrl}");
             Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
             Console.WriteLine($"Daemon:    running ({s.State})");
@@ -433,6 +480,7 @@ public static class Program
 
         var policy = storage.LoadImmutablePolicy(out var warn);
         Console.WriteLine($"Device:    {creds.DeviceName} ({creds.DeviceId})");
+        Console.WriteLine($"Profile:   {policy.Profile}");
         Console.WriteLine($"Server:    {creds.ServerUrl}");
         Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
         Console.WriteLine("Daemon:    not running");
@@ -1438,7 +1486,7 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out profile))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
             }
@@ -1451,7 +1499,6 @@ public static class Program
 
         var manager = new NodeServiceManager(homeDir: storage.HomeDir);
         var customHome = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_HOME");
-        var isLanBridge = profile == NodeDeviceProfile.LanBridge;
 
         switch (action)
         {
@@ -1464,7 +1511,7 @@ public static class Program
                     Console.Error.WriteLine("Could not determine the meshstead-node executable path; pass --binary <path>.");
                     return 1;
                 }
-                var installRes = manager.Install(exe, customHome, printOnly, lanBridge: isLanBridge);
+                var installRes = manager.Install(exe, customHome, printOnly, lanBridge: profile == NodeDeviceProfile.LanBridge, profile: profile);
                 if (printOnly && installRes.RenderedManifest is not null)
                 {
                     Console.WriteLine(installRes.RenderedManifest);
@@ -1501,7 +1548,7 @@ public static class Program
         }
     }
 
-    private static bool TryParseProfile(string value, out NodeDeviceProfile profile)
+    internal static bool TryParseProfile(string value, out NodeDeviceProfile profile)
     {
         switch (value.Trim().ToLowerInvariant())
         {
@@ -1513,18 +1560,20 @@ public static class Program
             case "lanbridge":
                 profile = NodeDeviceProfile.LanBridge;
                 return true;
+            case "workspace-host":
+            case "workspace_host":
+            case "workspacehost":
+                profile = NodeDeviceProfile.WorkspaceHost;
+                return true;
             default:
                 profile = NodeDeviceProfile.Personal;
                 return false;
         }
     }
 
-    private static NodePolicyConfig CreateInitialPolicyConfig(NodeDeviceProfile profile)
+    internal static NodePolicyConfig CreateInitialPolicyConfig(NodeDeviceProfile profile) => profile switch
     {
-        if (profile != NodeDeviceProfile.LanBridge)
-            return new NodePolicyConfig();
-
-        return new NodePolicyConfig
+        NodeDeviceProfile.LanBridge => new NodePolicyConfig
         {
             Profile = NodeDeviceProfile.LanBridge,
             Files = NodeFilesPosture.Off,
@@ -1532,8 +1581,21 @@ public static class Program
             Screen = NodeScreenPosture.Off,
             Cua = NodeCuaPosture.Off,
             LanBridge = new LanBridgePolicyConfig(),
-        };
-    }
+        },
+        NodeDeviceProfile.WorkspaceHost => new NodePolicyConfig
+        {
+            Profile = NodeDeviceProfile.WorkspaceHost,
+            Files = NodeFilesPosture.Off,
+            Shell = NodeShellPosture.Off,
+            Screen = NodeScreenPosture.Off,
+            Cua = NodeCuaPosture.Off,
+            AllowInRoots = [],
+            LocalMcpServers = [],
+            LanBridge = null,
+            NativePrompts = false,
+        },
+        _ => new NodePolicyConfig(),
+    };
 
     private static async Task<int> BridgeAsync(NodeStorage storage, string[] args)
     {

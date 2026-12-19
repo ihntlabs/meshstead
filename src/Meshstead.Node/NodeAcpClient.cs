@@ -22,6 +22,12 @@ public sealed record AcpPermissionRequest(
     string Kind,
     IReadOnlyList<NodeAcpPermissionOption> Options);
 
+/// <summary>Ephemeral HTTP MCP server descriptor passed into ACP <c>session/new</c> and <c>session/load</c>.</summary>
+public sealed record AcpMcpServerDescriptor(
+    string Name,
+    string Url,
+    string BearerToken);
+
 /// <summary>Outcome of an ACP <c>session/prompt</c> call.</summary>
 public sealed record AcpPromptResult(
     string StopReason,
@@ -56,6 +62,7 @@ public sealed class NodeAcpClient : IAsyncDisposable
     private readonly Lock _stderrLock = new();
     private readonly StringBuilder _stderr = new();
     private readonly string? _ownToken;
+    private volatile string? _turnSecret;
     private readonly CancellationTokenSource _readerCts = new();
     private readonly Task _stdoutTask;
     private readonly Task _stderrTask;
@@ -89,13 +96,16 @@ public sealed class NodeAcpClient : IAsyncDisposable
     public bool SupportsLoadSession => _supportsLoadSession;
     public string? AgentName => _agentName;
 
+    /// <summary>Registers a per-turn secret (e.g. ephemeral loopback MCP bearer token) to scrub from diagnostics/errors.</summary>
+    public void SetTurnSecret(string? secret) => _turnSecret = secret;
+
     public string GetRecentStderrSummary()
     {
         lock (_stderrLock)
         {
             if (_stderr.Length == 0) return "";
             var raw = _stderr.ToString().Trim();
-            return NodeSecretScrubber.Scrub(raw, _ownToken);
+            return NodeSecretScrubber.Scrub(raw, _ownToken, _turnSecret);
         }
     }
 
@@ -186,7 +196,11 @@ public sealed class NodeAcpClient : IAsyncDisposable
     /// Attempts ACP <c>session/load</c>. Returns <c>false</c> on JSON-RPC error or unsupported capability
     /// so the caller can cleanly fall back to <see cref="NewSessionAsync"/>.
     /// </summary>
-    public async Task<bool> TryLoadSessionAsync(string sessionId, string cwd, CancellationToken ct)
+    public async Task<bool> TryLoadSessionAsync(
+        string sessionId,
+        string cwd,
+        CancellationToken ct,
+        IReadOnlyList<AcpMcpServerDescriptor>? mcpServers = null)
     {
         if (!_supportsLoadSession || string.IsNullOrWhiteSpace(sessionId))
             return false;
@@ -196,9 +210,7 @@ public sealed class NodeAcpClient : IAsyncDisposable
         {
             w.WriteString("sessionId", sessionId);
             w.WriteString("cwd", cwd);
-            w.WritePropertyName("mcpServers");
-            w.WriteStartArray();
-            w.WriteEndArray();
+            WriteMcpServers(w, mcpServers);
         });
 
         try
@@ -221,15 +233,16 @@ public sealed class NodeAcpClient : IAsyncDisposable
     }
 
     /// <summary>Creates a fresh ACP session (<c>session/new</c>) and returns its <c>sessionId</c>.</summary>
-    public async Task<string> NewSessionAsync(string cwd, CancellationToken ct)
+    public async Task<string> NewSessionAsync(
+        string cwd,
+        CancellationToken ct,
+        IReadOnlyList<AcpMcpServerDescriptor>? mcpServers = null)
     {
         var id = Interlocked.Increment(ref _nextId);
         var json = BuildJsonRpcRequest(id, "session/new", w =>
         {
             w.WriteString("cwd", cwd);
-            w.WritePropertyName("mcpServers");
-            w.WriteStartArray();
-            w.WriteEndArray();
+            WriteMcpServers(w, mcpServers);
         });
 
         var result = await SendRequestAsync(id, json, ct).ConfigureAwait(false);
@@ -242,6 +255,31 @@ public sealed class NodeAcpClient : IAsyncDisposable
         }
 
         throw new InvalidOperationException("ACP agent did not return a valid sessionId from session/new.");
+    }
+
+    private static void WriteMcpServers(Utf8JsonWriter w, IReadOnlyList<AcpMcpServerDescriptor>? mcpServers)
+    {
+        w.WritePropertyName("mcpServers");
+        w.WriteStartArray();
+        if (mcpServers is { Count: > 0 })
+        {
+            foreach (var server in mcpServers)
+            {
+                w.WriteStartObject();
+                w.WriteString("name", server.Name);
+                w.WriteString("type", "http");
+                w.WriteString("url", server.Url);
+                w.WritePropertyName("headers");
+                w.WriteStartArray();
+                w.WriteStartObject();
+                w.WriteString("name", "Authorization");
+                w.WriteString("value", "Bearer " + server.BearerToken);
+                w.WriteEndObject();
+                w.WriteEndArray();
+                w.WriteEndObject();
+            }
+        }
+        w.WriteEndArray();
     }
 
     /// <summary>
@@ -439,7 +477,7 @@ public sealed class NodeAcpClient : IAsyncDisposable
                                 var msg = errEl.TryGetProperty("message", out var mEl) && mEl.ValueKind == JsonValueKind.String
                                     ? mEl.GetString() ?? "ACP error"
                                     : "ACP error";
-                                tcs.TrySetException(new AcpJsonRpcException(code, NodeSecretScrubber.Scrub(msg, _ownToken)));
+                                tcs.TrySetException(new AcpJsonRpcException(code, NodeSecretScrubber.Scrub(msg, _ownToken, _turnSecret)));
                             }
                             else if (root.TryGetProperty("result", out var resEl))
                             {

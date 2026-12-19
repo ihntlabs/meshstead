@@ -137,6 +137,12 @@ namespace Meshstead.NodeProtocol;
 [JsonSerializable(typeof(NodeAdvertisedAgent))]
 [JsonSerializable(typeof(List<NodeAdvertisedAgent>))]
 [JsonSerializable(typeof(IReadOnlyList<NodeAdvertisedAgent>))]
+[JsonSerializable(typeof(NodeAcpLoopbackToolSpec))]
+[JsonSerializable(typeof(List<NodeAcpLoopbackToolSpec>))]
+[JsonSerializable(typeof(IReadOnlyList<NodeAcpLoopbackToolSpec>))]
+[JsonSerializable(typeof(NodeAcpLoopbackToolSpec[]))]
+[JsonSerializable(typeof(NodeAcpLoopbackToolCallRequest))]
+[JsonSerializable(typeof(NodeAcpLoopbackToolCallResult))]
 [JsonSerializable(typeof(AcpTurnStartArgs))]
 [JsonSerializable(typeof(AcpTurnReply))]
 [JsonSerializable(typeof(NodeAcpPlanItem))]
@@ -150,6 +156,8 @@ namespace Meshstead.NodeProtocol;
 [JsonSerializable(typeof(NodeAcpPermissionDecision))]
 [JsonSerializable(typeof(SignalRAcpEventInvocation))]
 [JsonSerializable(typeof(SignalRAcpPermissionDecisionInvocation))]
+[JsonSerializable(typeof(SignalRAcpLoopbackToolCallInvocation))]
+[JsonSerializable(typeof(SignalRAcpLoopbackToolResultInvocation))]
 public sealed partial class NodeProtocolJsonContext : JsonSerializerContext
 {
     private static readonly JsonSerializerOptions IndentedOptions = new()
