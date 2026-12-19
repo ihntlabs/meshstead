@@ -37,6 +37,10 @@ public static class StopBrowserRecordingEndpoint
             }
             held = HeldSecrets.Of(listed);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogWarning("Held secrets could not be listed while stopping browser recording ({Error}); failing closed", ex.GetType().Name);

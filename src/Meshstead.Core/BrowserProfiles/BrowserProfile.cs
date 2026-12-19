@@ -1,3 +1,5 @@
+using Marten.Schema;
+
 namespace Meshstead.BrowserProfiles;
 
 /// <summary>
@@ -41,6 +43,9 @@ public sealed class BrowserProfile
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset LastUsedAt { get; set; }
+
+    [Version]
+    public Guid Version { get; set; }
 }
 
 /// <summary>

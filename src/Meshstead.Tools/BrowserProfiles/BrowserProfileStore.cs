@@ -17,14 +17,16 @@ public sealed record PreparedBrowserProfileUpsert(
     {
         public void Execute(IDocumentSession session)
         {
+            session.Insert(blob);
             if (earlier is not null)
             {
-                session.Delete(earlier);
                 session.Delete<SecretBlob>(earlier.SecretBlobId);
+                session.Update(profile);
             }
-
-            session.Insert(blob);
-            session.Insert(profile);
+            else
+            {
+                session.Insert(profile);
+            }
         }
     }
 }
@@ -146,6 +148,7 @@ public sealed class BrowserProfileStore(IDocumentStore store, SecretKey key)
             CreatedAt = earlier?.CreatedAt ?? now,
             UpdatedAt = now,
             LastUsedAt = now,
+            Version = earlier?.Version ?? Guid.Empty,
         };
 
         var sealedState = SecretBox.Seal(storageStateJson, BindOf(profile), key);

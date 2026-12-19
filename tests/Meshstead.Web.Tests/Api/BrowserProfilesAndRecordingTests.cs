@@ -214,13 +214,33 @@ public class BrowserProfilesAndRecordingTests(MeshsteadFixture f) : IAsyncLifeti
         mcp.Calls.ShouldContain(c => c.Slug == $"builtin_browser_p_{owner:N}_jules");
 
         // SecretBlob exists encrypted in DB; neither profile nor blob contains plaintext cookies.
+        Guid firstBlobId;
         await using (var q = f.Query())
         {
             var profileDoc = (await q.LoadAsync<BrowserProfile>(saved.Id)).ShouldNotBeNull();
+            firstBlobId = profileDoc.SecretBlobId;
             var blobDoc = (await q.LoadAsync<SecretBlob>(profileDoc.SecretBlobId)).ShouldNotBeNull();
             JsonSerializer.Serialize(profileDoc).ShouldNotContain(CanaryCookie);
             JsonSerializer.Serialize(blobDoc).ShouldNotContain(CanaryCookie);
             JsonSerializer.Serialize(blobDoc).ShouldNotContain(CanaryLocalStorage);
+        }
+
+        // Second save overwrites the existing BrowserProfile in-place (optimistic concurrency) and deletes the old SecretBlob.
+        var saveAgainRes = await host.Scenario(s =>
+        {
+            s.AsPerson(owner);
+            s.Post.Json(new SaveThreadBrowserProfileRequest("jules")).ToUrl($"/api/threads/{privateThread}/browser-session/save");
+            s.StatusCodeShouldBe(200);
+        });
+        var savedAgain = (await saveAgainRes.ReadAsJsonAsync<BrowserProfileView>()).ShouldNotBeNull();
+        savedAgain.Id.ShouldBe(saved.Id);
+        await using (var q = f.Query())
+        {
+            (await q.Query<BrowserProfile>().CountAsync()).ShouldBe(1);
+            (await q.Query<SecretBlob>().CountAsync()).ShouldBe(1);
+            var updatedDoc = (await q.LoadAsync<BrowserProfile>(saved.Id)).ShouldNotBeNull();
+            updatedDoc.SecretBlobId.ShouldNotBe(firstBlobId);
+            (await q.LoadAsync<SecretBlob>(firstBlobId)).ShouldBeNull();
         }
 
         // GET /api/me/browser-profiles returns metadata only.
