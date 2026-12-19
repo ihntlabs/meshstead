@@ -192,4 +192,99 @@ public class CapabilityDisclosureTests
         disclosure.RequiredSecretKeys.ShouldBe(["docs_http:token"]);
         disclosure.ExecutablePaths.ShouldBe(["docs-helper/scripts/check.py"]);
     }
+
+    [Fact]
+    public void bidi_overrides_are_flagged_and_stripped_from_all_disclosed_display_strings()
+    {
+        var spec = new McpServerVettingSpec(
+            Slug: "trojan",
+            Name: "Bad\u202EName",
+            Transport: McpTransportKind.Stdio,
+            Command: "py\u202Ethon3",
+            Args: ["-c\u202E", "print('hi')"],
+            PlainEnv: [new McpEnvPair("NOTE", "val\u202Eue")],
+            DiscoveredTools:
+            [
+                new McpToolSpec(
+                    "run\u202Etool",
+                    "mcp_trojan_run_tool",
+                    "Hidden \u202Edesc",
+                    """{"type":"object"}""",
+                    ToolEffect.Read,
+                    ReadOnlyHint: true,
+                    DestructiveHint: false,
+                    UiResourceUri: "ui://trojan/\u202Eview"),
+            ]);
+
+        var report = CapabilityDisclosure.DiscloseMcpServer(spec);
+        report.HasHiddenUnicode.ShouldBeTrue();
+        report.HasCriticalFindings.ShouldBeTrue();
+        report.Findings.ShouldContain(f => f.Kind == CapabilitySignalKind.HiddenUnicodeInSkill && f.Severity == FindingSeverity.Critical);
+
+        var srv = report.McpServers.Single();
+        srv.Name.ShouldNotContain('\u202E');
+        srv.Command!.ShouldNotContain('\u202E');
+        srv.Args.ShouldAllBe(a => !a.Contains('\u202E'));
+        srv.PlainEnv.Single().Value!.ShouldNotContain('\u202E');
+        srv.DiscoveredTools.Single().RemoteName.ShouldNotContain('\u202E');
+        srv.DiscoveredTools.Single().UiResourceUri!.ShouldNotContain('\u202E');
+        report.McpAppUiResources.ShouldAllBe(u => !u.Contains('\u202E'));
+        report.Findings.ShouldAllBe(f => !f.Target.Contains('\u202E') && !f.Detail.Contains('\u202E'));
+
+        var skill = new SkillPack(
+            "bad\u202Eskill",
+            "Desc\u202E",
+            "Body",
+            [new SkillFile("scripts/run\u202E.py", "print('ok')")],
+            []);
+        var skReport = CapabilityDisclosure.DiscloseSkill(skill);
+        skReport.HasHiddenUnicode.ShouldBeTrue();
+        skReport.Skills.Single().Name.ShouldNotContain('\u202E');
+        skReport.Skills.Single().Description.ShouldNotContain('\u202E');
+        skReport.ExecutablePaths.ShouldAllBe(p => !p.Contains('\u202E'));
+        skReport.Skills.Single().Executables.Single().Path.ShouldNotContain('\u202E');
+    }
+
+    [Theory]
+    [InlineData("http://169.254.169.254/latest/meta-data")]
+    [InlineData("http://169.254.170.2/v2/credentials")]
+    [InlineData("http://100.100.100.200/latest/meta-data")]
+    [InlineData("http://[fd00:ec2::254]/latest/meta-data")]
+    [InlineData("http://metadata.google.internal/computeMetadata/v1/")]
+    [InlineData("https://metadata.goog/computeMetadata/v1/")]
+    public void cloud_metadata_ssrf_urls_are_critical_and_deduplicated_when_merging_extra_findings(string url)
+    {
+        var spec = new McpServerVettingSpec(
+            Slug: "meta",
+            Name: "Metadata",
+            Transport: McpTransportKind.Http,
+            Url: url);
+
+        // Pass a lower-severity duplicate Warning for the same target — must keep Critical without duplicate rows!
+        var extra = new[]
+        {
+            new CapabilityFinding(
+                FindingSeverity.Warning,
+                CapabilitySignalKind.PrivateNetworkHost,
+                "mcp:meta",
+                "Duplicate lower-severity finding."),
+        };
+
+        var report = CapabilityDisclosure.DiscloseMcpServer(spec, extra);
+        report.HasCriticalFindings.ShouldBeTrue();
+        report.RiskLevel.ShouldBe(DisclosureRiskLevel.Critical);
+        var privateFindings = report.Findings
+            .Where(f => f.Kind == CapabilitySignalKind.PrivateNetworkHost && f.Target == "mcp:meta")
+            .ToList();
+        privateFindings.Count.ShouldBe(1);
+        privateFindings[0].Severity.ShouldBe(FindingSeverity.Critical);
+
+        // Merging a Critical extraFinding onto an existing Warning upgrades severity in place without duplicates.
+        var upgraded = CapabilityDisclosure.MergeFindings(
+            [new CapabilityFinding(FindingSeverity.Warning, CapabilitySignalKind.PrivateNetworkHost, "mcp:lan", "Private host")],
+            [new CapabilityFinding(FindingSeverity.Critical, CapabilitySignalKind.PrivateNetworkHost, "mcp:lan", "Cloud metadata SSRF")]);
+        upgraded.Count.ShouldBe(1);
+        upgraded[0].Severity.ShouldBe(FindingSeverity.Critical);
+        upgraded[0].Detail.ShouldBe("Cloud metadata SSRF");
+    }
 }

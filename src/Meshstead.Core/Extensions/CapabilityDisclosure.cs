@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Meshstead.Mcp;
+using Meshstead.Secrets;
 using Meshstead.Skills;
 
 namespace Meshstead.Extensions;
@@ -203,6 +204,51 @@ public static class CapabilityDisclosure
         return DisclosureRiskLevel.Low;
     }
 
+    /// <summary>
+    /// Merges <paramref name="extra"/> findings into <paramref name="existing"/> while deduplicating
+    /// <see cref="CapabilitySignalKind.PrivateNetworkHost"/> rows by <c>Target</c> (retaining the higher severity)
+    /// and sanitizing <c>Target</c>/<c>Detail</c> of invisible/bidi Unicode.
+    /// </summary>
+    public static IReadOnlyList<CapabilityFinding> MergeFindings(
+        IEnumerable<CapabilityFinding> existing,
+        IEnumerable<CapabilityFinding>? extra)
+    {
+        var merged = new List<CapabilityFinding>();
+        var privateHostIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        void AddOne(CapabilityFinding raw)
+        {
+            var f = SanitizeFinding(raw);
+            if (f.Kind == CapabilitySignalKind.PrivateNetworkHost)
+            {
+                if (privateHostIndex.TryGetValue(f.Target, out var idx))
+                {
+                    if (f.Severity > merged[idx].Severity)
+                        merged[idx] = f;
+                    return;
+                }
+                privateHostIndex[f.Target] = merged.Count;
+            }
+            merged.Add(f);
+        }
+
+        foreach (var f in existing) AddOne(f);
+        if (extra is not null)
+        {
+            foreach (var f in extra) AddOne(f);
+        }
+        return merged;
+    }
+
+    private static CapabilityFinding SanitizeFinding(CapabilityFinding f) =>
+        new(f.Severity, f.Kind, InvisibleUnicode.Sanitize(f.Target), InvisibleUnicode.Sanitize(f.Detail));
+
+    private static string SanitizeDisplay(string? value) =>
+        string.IsNullOrEmpty(value) ? "" : InvisibleUnicode.Sanitize(value);
+
+    private static string? SanitizeNullable(string? value) =>
+        value is null ? null : InvisibleUnicode.Sanitize(value);
+
     private static CapabilityDisclosureReport DiscloseCore(
         IReadOnlyList<(string Target, string? Text)> manifestFields,
         IReadOnlyList<McpServerVettingSpec> servers,
@@ -245,21 +291,20 @@ public static class CapabilityDisclosure
             allFindings.AddRange(disclosed.Findings);
         }
 
-        if (extraFindings is { Count: > 0 })
-            allFindings.AddRange(extraFindings);
+        var mergedFindings = MergeFindings(allFindings, extraFindings).ToList();
 
         if (hasStdio)
             warnings.Add("Includes stdio MCP command(s) that execute inside the isolated Meshstead sandbox container/microVM, never on the host.");
         if (executablePaths.Count > 0)
             warnings.Add($"Includes {executablePaths.Count} bundled executable file(s) that agents may inspect or run inside the isolated sandbox.");
-        if (allFindings.Any(f => f.Kind == CapabilitySignalKind.HiddenUnicodeInSkill))
+        if (mergedFindings.Any(f => f.Kind == CapabilitySignalKind.HiddenUnicodeInSkill))
             warnings.Add("Detected hidden or invisible Unicode characters in skill instructions, references, or metadata.");
-        if (allFindings.Any(f => f.Kind == CapabilitySignalKind.CanarySecretExfiltration))
+        if (mergedFindings.Any(f => f.Kind == CapabilitySignalKind.CanarySecretExfiltration))
             warnings.Add("CRITICAL: Synthetic decoy canary secret was leaked in output during dry-run vetting.");
 
-        var hasHiddenUnicode = allFindings.Any(f => f.Kind == CapabilitySignalKind.HiddenUnicodeInSkill);
-        var hasCritical = allFindings.Any(f => f.Severity == FindingSeverity.Critical);
-        var riskLevel = ComputeRiskLevel(allFindings, hasStdio, hasExecutables);
+        var hasHiddenUnicode = mergedFindings.Any(f => f.Kind == CapabilitySignalKind.HiddenUnicodeInSkill);
+        var hasCritical = mergedFindings.Any(f => f.Severity == FindingSeverity.Critical);
+        var riskLevel = ComputeRiskLevel(mergedFindings, hasStdio, hasExecutables);
 
         return new CapabilityDisclosureReport(
             riskLevel,
@@ -267,14 +312,14 @@ public static class CapabilityDisclosure
             hasExecutables,
             hasCritical,
             hasHiddenUnicode,
-            [.. hosts.Order(StringComparer.OrdinalIgnoreCase)],
-            secretKeys,
-            [.. executablePaths.Order(StringComparer.Ordinal)],
-            [.. uiResources.Order(StringComparer.Ordinal)],
+            [.. hosts.Select(SanitizeDisplay).Order(StringComparer.OrdinalIgnoreCase)],
+            [.. secretKeys.Select(SanitizeDisplay)],
+            [.. executablePaths.Select(SanitizeDisplay).Order(StringComparer.Ordinal)],
+            [.. uiResources.Select(SanitizeDisplay).Order(StringComparer.Ordinal)],
             serverDisclosures,
             skillDisclosures,
-            allFindings,
-            warnings);
+            mergedFindings,
+            [.. warnings.Select(SanitizeDisplay)]);
     }
 
     private static McpServerDisclosure InspectMcpServer(
@@ -285,13 +330,17 @@ public static class CapabilityDisclosure
     {
         var findings = new List<CapabilityFinding>();
         var serverHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var target = $"mcp:{spec.Slug}";
+        var safeSlug = SanitizeDisplay(spec.Slug);
+        var safeName = SanitizeDisplay(spec.Name);
+        var target = $"mcp:{safeSlug}";
 
         if (ScriptStaticScanner.BuildUnicodeFinding(target, ScriptStaticScanner.ScanHiddenUnicode(spec.Name)) is { } nameUnicode)
             findings.Add(nameUnicode);
 
         var envDisclosures = new List<EnvEntryDisclosure>();
-        var secretKeys = (spec.SecretEnvKeys ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).ToList();
+        var rawSecretKeys = (spec.SecretEnvKeys ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).ToList();
+        var safeSecretKeys = rawSecretKeys.Select(SanitizeDisplay).ToList();
+        var safeArgs = new List<string>();
 
         if (spec.Transport == McpTransportKind.Stdio)
         {
@@ -304,11 +353,12 @@ public static class CapabilityDisclosure
                 if (ScriptStaticScanner.BuildUnicodeFinding($"{target}:args[{i}]", ScriptStaticScanner.ScanHiddenUnicode(args[i])) is { } argUnicode)
                     findings.Add(argUnicode);
                 InspectUrlString(args[i], $"{target}:args[{i}]", serverHosts, findings);
+                safeArgs.Add(SanitizeDisplay(args[i]));
             }
 
-            foreach (var k in secretKeys)
+            foreach (var k in safeSecretKeys)
             {
-                aggregateSecrets.Add($"{spec.Slug}:{k}");
+                aggregateSecrets.Add($"{safeSlug}:{k}");
                 findings.Add(new CapabilityFinding(
                     FindingSeverity.Info,
                     CapabilitySignalKind.AuthCredentialRequired,
@@ -318,35 +368,42 @@ public static class CapabilityDisclosure
 
             foreach (var pair in (spec.PlainEnv ?? []).OrderBy(p => p.Key, StringComparer.Ordinal))
             {
+                var safeKey = SanitizeDisplay(pair.Key);
+                var safeVal = SanitizeDisplay(pair.Value);
+                if (ScriptStaticScanner.BuildUnicodeFinding($"{target}:{safeKey}", ScriptStaticScanner.ScanHiddenUnicode(pair.Value)) is { } envUnicode)
+                    findings.Add(envUnicode);
                 var suspicious = IsSuspiciousPlainEnvKey(pair.Key);
-                envDisclosures.Add(new EnvEntryDisclosure(pair.Key, pair.Value, IsSecret: false, IsSuspicious: suspicious));
+                envDisclosures.Add(new EnvEntryDisclosure(safeKey, safeVal, IsSecret: false, IsSuspicious: suspicious));
                 if (suspicious)
                 {
                     findings.Add(new CapabilityFinding(
                         FindingSeverity.Warning,
                         CapabilitySignalKind.SuspiciousPlainEnv,
-                        $"{target}:{pair.Key}",
-                        $"Plain environment variable \"{pair.Key}\" can alter runtime loading, proxies, or upstream base URLs."));
+                        $"{target}:{safeKey}",
+                        $"Plain environment variable \"{safeKey}\" can alter runtime loading, proxies, or upstream base URLs."));
                 }
-                InspectUrlString(pair.Value, $"{target}:{pair.Key}", serverHosts, findings);
+                InspectUrlString(pair.Value, $"{target}:{safeKey}", serverHosts, findings);
             }
         }
         else
         {
             if (!string.IsNullOrWhiteSpace(spec.Url))
             {
+                if (ScriptStaticScanner.BuildUnicodeFinding(target, ScriptStaticScanner.ScanHiddenUnicode(spec.Url)) is { } urlUnicode)
+                    findings.Add(urlUnicode);
                 InspectUrlString(spec.Url, target, serverHosts, findings);
             }
 
             if (spec.RequiresAuthSecret || spec.AuthKind is McpAuthKind.Bearer or McpAuthKind.Header or McpAuthKind.OAuth)
             {
+                var safeHeader = SanitizeNullable(spec.AuthHeaderName);
                 var authLabel = spec.AuthKind switch
                 {
-                    McpAuthKind.Header when !string.IsNullOrWhiteSpace(spec.AuthHeaderName) => $"header:{spec.AuthHeaderName}",
+                    McpAuthKind.Header when !string.IsNullOrWhiteSpace(safeHeader) => $"header:{safeHeader}",
                     McpAuthKind.OAuth => "oauth",
                     _ => "token",
                 };
-                aggregateSecrets.Add($"{spec.Slug}:{authLabel}");
+                aggregateSecrets.Add($"{safeSlug}:{authLabel}");
                 findings.Add(new CapabilityFinding(
                     FindingSeverity.Info,
                     CapabilitySignalKind.AuthCredentialRequired,
@@ -355,7 +412,7 @@ public static class CapabilityDisclosure
             }
         }
 
-        var cspDomains = FlattenCspDomains(spec.AppCsp);
+        var cspDomains = FlattenCspDomains(spec.AppCsp).Select(SanitizeDisplay).ToList();
         foreach (var domain in cspDomains)
         {
             findings.Add(new CapabilityFinding(
@@ -368,25 +425,28 @@ public static class CapabilityDisclosure
         var toolSummaries = new List<McpToolCapabilitySummary>();
         foreach (var tool in spec.DiscoveredTools ?? [])
         {
-            if (ScriptStaticScanner.BuildUnicodeFinding($"{target}:{tool.RemoteName}", ScriptStaticScanner.ScanHiddenUnicode(tool.Description)) is { } descUnicode)
+            var safeRemote = SanitizeDisplay(tool.RemoteName);
+            var safeToolName = SanitizeDisplay(tool.ToolName);
+            if (ScriptStaticScanner.BuildUnicodeFinding($"{target}:{safeRemote}", ScriptStaticScanner.ScanHiddenUnicode(tool.Description)) is { } descUnicode)
                 findings.Add(descUnicode);
 
-            if (!string.IsNullOrWhiteSpace(tool.UiResourceUri))
+            var safeUiUri = SanitizeNullable(tool.UiResourceUri);
+            if (!string.IsNullOrWhiteSpace(safeUiUri))
             {
-                aggregateUiResources.Add(tool.UiResourceUri);
+                aggregateUiResources.Add(safeUiUri);
                 findings.Add(new CapabilityFinding(
                     FindingSeverity.Info,
                     CapabilitySignalKind.McpAppUiResource,
-                    $"{target}:{tool.RemoteName}",
-                    $"Advertises interactive MCP App iframe resource \"{tool.UiResourceUri}\"."));
+                    $"{target}:{safeRemote}",
+                    $"Advertises interactive MCP App iframe resource \"{safeUiUri}\"."));
             }
 
             toolSummaries.Add(new McpToolCapabilitySummary(
-                tool.RemoteName,
-                tool.ToolName,
+                safeRemote,
+                safeToolName,
                 tool.ReadOnlyHint,
                 tool.DestructiveHint,
-                tool.UiResourceUri,
+                safeUiUri,
                 tool.ModelVisible,
                 tool.AppVisible,
                 cspDomains));
@@ -395,21 +455,23 @@ public static class CapabilityDisclosure
         foreach (var h in serverHosts)
             aggregateHosts.Add(h);
 
+        var dedupedServerFindings = MergeFindings(findings, null);
+
         return new McpServerDisclosure(
-            spec.Slug,
-            spec.Name,
+            safeSlug,
+            safeName,
             spec.Transport,
-            spec.Command,
-            spec.Args ?? [],
-            spec.Url,
+            SanitizeNullable(spec.Command),
+            safeArgs,
+            SanitizeNullable(spec.Url),
             spec.AuthKind,
-            spec.AuthHeaderName,
-            [.. serverHosts.Order(StringComparer.OrdinalIgnoreCase)],
-            secretKeys,
+            SanitizeNullable(spec.AuthHeaderName),
+            [.. serverHosts.Select(SanitizeDisplay).Order(StringComparer.OrdinalIgnoreCase)],
+            safeSecretKeys,
             envDisclosures,
             spec.RequiresAuthSecret,
             toolSummaries,
-            findings);
+            dedupedServerFindings);
     }
 
     private static SkillDisclosure InspectSkill(
@@ -419,25 +481,27 @@ public static class CapabilityDisclosure
     {
         var findings = new List<CapabilityFinding>();
         var executables = new List<ExecutableScanReport>();
+        var safeSkillName = SanitizeDisplay(skill.Name);
+        var safeSkillDesc = SanitizeDisplay(skill.Description);
 
-        if (ScriptStaticScanner.BuildUnicodeFinding($"{skill.Name}/SKILL.md", ScriptStaticScanner.ScanHiddenUnicode(skill.Name)) is { } nameUnicode)
+        if (ScriptStaticScanner.BuildUnicodeFinding($"{safeSkillName}/SKILL.md", ScriptStaticScanner.ScanHiddenUnicode(skill.Name)) is { } nameUnicode)
             findings.Add(nameUnicode);
-        if (ScriptStaticScanner.BuildUnicodeFinding($"{skill.Name}/SKILL.md:description", ScriptStaticScanner.ScanHiddenUnicode(skill.Description)) is { } descUnicode)
+        if (ScriptStaticScanner.BuildUnicodeFinding($"{safeSkillName}/SKILL.md:description", ScriptStaticScanner.ScanHiddenUnicode(skill.Description)) is { } descUnicode)
             findings.Add(descUnicode);
-        if (ScriptStaticScanner.BuildUnicodeFinding($"{skill.Name}/SKILL.md", ScriptStaticScanner.ScanHiddenUnicode(skill.Body)) is { } bodyUnicode)
+        if (ScriptStaticScanner.BuildUnicodeFinding($"{safeSkillName}/SKILL.md", ScriptStaticScanner.ScanHiddenUnicode(skill.Body)) is { } bodyUnicode)
             findings.Add(bodyUnicode);
 
         if (skill.Dropped.Count > 0)
-            warnings.Add($"Skill \"{skill.Name}\" dropped unsupported frontmatter keys: {string.Join(", ", skill.Dropped)}.");
+            warnings.Add($"Skill \"{safeSkillName}\" dropped unsupported frontmatter keys: {string.Join(", ", skill.Dropped.Select(SanitizeDisplay))}.");
 
         foreach (var file in skill.Files.OrderBy(f => f.Path, StringComparer.Ordinal))
         {
-            var fullTarget = $"{skill.Name}/{file.Path}";
+            var fullTarget = $"{safeSkillName}/{SanitizeDisplay(file.Path)}";
             if (ScriptStaticScanner.IsExecutablePath(file.Path))
             {
                 var report = ScriptStaticScanner.ScanExecutable(fullTarget, file.Text);
                 executables.Add(report);
-                aggregateExecutablePaths.Add(fullTarget);
+                aggregateExecutablePaths.Add(report.Path);
                 findings.AddRange(report.Findings);
             }
             else
@@ -449,12 +513,12 @@ public static class CapabilityDisclosure
         }
 
         return new SkillDisclosure(
-            skill.Name,
-            skill.Description,
+            safeSkillName,
+            safeSkillDesc,
             skill.Files.Count,
             executables.Count,
             executables,
-            findings);
+            [.. findings.Select(SanitizeFinding)]);
     }
 
     private static bool IsSuspiciousPlainEnvKey(string key)
@@ -488,7 +552,8 @@ public static class CapabilityDisclosure
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
         if (string.IsNullOrWhiteSpace(uri.Host)) return;
 
-        hosts.Add(uri.Host);
+        var safeHost = SanitizeDisplay(uri.Host);
+        hosts.Add(safeHost);
 
         if (uri.Scheme == Uri.UriSchemeHttp)
         {
@@ -496,17 +561,57 @@ public static class CapabilityDisclosure
                 FindingSeverity.Warning,
                 CapabilitySignalKind.InsecureHttpTransport,
                 target,
-                $"Uses unencrypted http:// transport to \"{uri.Host}\". Prefer https:// unless connecting to a trusted local service."));
+                $"Uses unencrypted http:// transport to \"{safeHost}\". Prefer https:// unless connecting to a trusted local service."));
         }
 
-        if (IsPrivateOrLocalHost(uri.Host))
+        if (IsCloudMetadataHost(uri.Host))
+        {
+            findings.Add(new CapabilityFinding(
+                FindingSeverity.Critical,
+                CapabilitySignalKind.PrivateNetworkHost,
+                target,
+                $"Targets a cloud metadata or link-local SSRF endpoint (\"{safeHost}\")."));
+        }
+        else if (IsPrivateOrLocalHost(uri.Host))
         {
             findings.Add(new CapabilityFinding(
                 FindingSeverity.Warning,
                 CapabilitySignalKind.PrivateNetworkHost,
                 target,
-                $"Targets a private, loopback, or LAN host (\"{uri.Host}\"). Verify this destination is intentional."));
+                $"Targets a private, loopback, or LAN host (\"{safeHost}\"). Verify this destination is intentional."));
         }
+    }
+
+    private static bool IsCloudMetadataHost(string host)
+    {
+        var lower = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (lower.Length == 0) return false;
+        if (lower is "metadata.google.internal" or "metadata.goog"
+            || lower.EndsWith(".metadata.google.internal", StringComparison.Ordinal)
+            || lower.EndsWith(".metadata.goog", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var ipCandidate = lower.StartsWith('[') && lower.EndsWith(']') ? lower[1..^1] : lower;
+        if (!IPAddress.TryParse(ipCandidate, out var addr)) return false;
+
+        if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
+        if (addr.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = addr.GetAddressBytes();
+            // 169.254.0.0/16 (covers 169.254.169.254 IMDS and 169.254.170.2 ECS task metadata)
+            // 100.100.100.200 (Alibaba Cloud metadata)
+            return (b[0] == 169 && b[1] == 254)
+                || (b[0] == 100 && b[1] == 100 && b[2] == 100 && b[3] == 200);
+        }
+
+        if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return addr.Equals(IPAddress.Parse("fd00:ec2::254"));
+        }
+
+        return false;
     }
 
     private static bool IsPrivateOrLocalHost(string host)

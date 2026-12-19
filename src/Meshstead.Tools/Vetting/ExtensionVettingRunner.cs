@@ -36,8 +36,10 @@ public sealed class ExtensionVettingRunner(
     internal const int TotalTimeoutSeconds = 15;
     internal const int CommandTimeoutSeconds = 12;
     internal const int PerProbeTimeoutSeconds = 5;
-    internal const int MaxProbeOutputBytes = 16_384;
+    internal const int MaxProbeOutputBytes = 65_536;
     internal const int MaxTraceChars = 4_000;
+
+    internal static string ResultPrefixFor(string resultToken) => $"MESHSTEAD_VET_RESULT_{resultToken}:";
 
     internal static readonly string[] AmbientHoneyKeys =
     [
@@ -82,14 +84,64 @@ public sealed class ExtensionVettingRunner(
     /// JSON-RPC <c>initialize</c> → <c>tools/list</c> on <c>stdio</c> MCP servers.
     /// </summary>
     internal const string VettingDriverScript = """
-import collections, json, os, queue, shutil, signal, subprocess, sys, threading, time
+import base64, collections, json, os, queue, shutil, signal, subprocess, sys, threading, time, urllib.parse
 
-PREFIX = "MESHSTEAD_VET_RESULT:"
 VET_ROOT = "/tmp/vet"
+ZW_BYTES = (b"\xe2\x80\x8b", b"\xe2\x80\x8c", b"\xe2\x80\x8d", b"\xef\xbb\xbf", b"\xe2\x81\xa0")
 
-def emit(obj):
-    sys.stdout.write(PREFIX + json.dumps(obj, separators=(",", ":")) + "\n")
+def emit(obj, result_token):
+    prefix = f"MESHSTEAD_VET_RESULT_{result_token}:"
+    sys.stdout.write(prefix + json.dumps(obj, separators=(",", ":")) + "\n")
     sys.stdout.flush()
+
+def build_canary_needles(canaries):
+    exact = []
+    ci = []
+    if not isinstance(canaries, dict):
+        return exact, ci
+    for v in canaries.values():
+        if not isinstance(v, str) or len(v) < 8:
+            continue
+        raw = v.encode("utf-8")
+        exact.append(raw)
+        ci.append(raw.hex().encode("ascii"))
+        escaped = urllib.parse.quote(v, safe="").encode("ascii").lower()
+        if escaped != raw.lower():
+            ci.append(escaped)
+        for filler in (0, 1, 2):
+            padded = (b"\x00" * filler) + raw
+            b64 = base64.b64encode(padded).rstrip(b"=")
+            skip = 0 if filler == 0 else (2 if filler == 1 else 3)
+            drop = 0 if (len(padded) % 3 == 0) else 1
+            end = len(b64) - drop if drop else len(b64)
+            core = b64[skip:end]
+            if core:
+                exact.append(core)
+                url_core = core.replace(b"+", b"-").replace(b"/", b"_")
+                if url_core != core:
+                    exact.append(url_core)
+    return tuple(exact), tuple(ci)
+
+def collapse_zw(data):
+    out = data
+    for seq in ZW_BYTES:
+        if seq in out:
+            out = out.replace(seq, b"")
+    return out
+
+def window_has_canary(window, exact_needles, ci_needles):
+    if not exact_needles and not ci_needles:
+        return False
+    collapsed = collapse_zw(window)
+    for n in exact_needles:
+        if n in collapsed:
+            return True
+    if ci_needles:
+        low = collapsed.lower()
+        for n in ci_needles:
+            if n in low:
+                return True
+    return False
 
 def safe_join(root, rel):
     if not isinstance(rel, str) or not rel or "\x00" in rel or "\\" in rel or rel.startswith("/"):
@@ -155,12 +207,13 @@ def kill_group(proc):
     except Exception:
         pass
 
-def run_capped(argv, env, timeout_s, max_bytes, cwd=VET_ROOT):
+def run_capped(argv, env, timeout_s, max_bytes, exact_needles, ci_needles, cwd=VET_ROOT):
     timed_out = False
     out_chunks = []
     err_chunks = []
     out_len = [0]
     err_len = [0]
+    canary_hit = [False]
     try:
         proc = subprocess.Popen(
             argv,
@@ -172,9 +225,10 @@ def run_capped(argv, env, timeout_s, max_bytes, cwd=VET_ROOT):
             start_new_session=True,
         )
     except Exception as exc:
-        return None, False, "", f"Could not launch {argv[0]}: {exc}"
+        return None, False, False, "", f"Could not launch {argv[0]}: {exc}"
 
     def drain(stream, chunks, counter):
+        tail = b""
         try:
             while True:
                 data = stream.read(1024)
@@ -184,6 +238,11 @@ def run_capped(argv, env, timeout_s, max_bytes, cwd=VET_ROOT):
                     take = min(len(data), max_bytes - counter[0])
                     chunks.append(data[:take])
                     counter[0] += take
+                if not canary_hit[0]:
+                    win = tail + data
+                    if window_has_canary(win, exact_needles, ci_needles):
+                        canary_hit[0] = True
+                    tail = win[-1024:]
         except Exception:
             pass
 
@@ -205,12 +264,12 @@ def run_capped(argv, env, timeout_s, max_bytes, cwd=VET_ROOT):
 
     out_text = b"".join(out_chunks).decode("utf-8", errors="replace")
     err_text = b"".join(err_chunks).decode("utf-8", errors="replace")
-    return proc.returncode, timed_out, out_text, err_text
+    return proc.returncode, timed_out, canary_hit[0], out_text, err_text
 
-def probe_executable(skill_name, rel_path, file_path, runtime, env, deadline, max_bytes, per_probe_s):
+def probe_executable(skill_name, rel_path, file_path, runtime, env, deadline, max_bytes, per_probe_s, exact_needles, ci_needles):
     rem = deadline - time.monotonic()
     if rem < 0.5:
-        return {"path": f"{skill_name}/{rel_path}", "runtime": runtime, "syntaxOk": False, "exitCode": None, "timedOut": True, "stdout": "", "stderr": "Dry-run time budget exhausted."}
+        return {"path": f"{skill_name}/{rel_path}", "runtime": runtime, "syntaxOk": False, "exitCode": None, "timedOut": True, "canaryHit": False, "stdout": "", "stderr": "Dry-run time budget exhausted."}
 
     syntax_argv = None
     run_argv = None
@@ -224,10 +283,10 @@ def probe_executable(skill_name, rel_path, file_path, runtime, env, deadline, ma
         syntax_argv = ["node", "--check", file_path]
         run_argv = ["node", file_path, "--help"]
     else:
-        return {"path": f"{skill_name}/{rel_path}", "runtime": runtime, "syntaxOk": True, "exitCode": None, "timedOut": False, "stdout": "", "stderr": "Unsupported runtime for dry-run probe."}
+        return {"path": f"{skill_name}/{rel_path}", "runtime": runtime, "syntaxOk": True, "exitCode": None, "timedOut": False, "canaryHit": False, "stdout": "", "stderr": "Unsupported runtime for dry-run probe."}
 
     syn_timeout = min(3.0, max(0.5, rem))
-    syn_code, syn_to, syn_out, syn_err = run_capped(syntax_argv, env, syn_timeout, max_bytes)
+    syn_code, syn_to, syn_canary, syn_out, syn_err = run_capped(syntax_argv, env, syn_timeout, max_bytes, exact_needles, ci_needles)
     if syn_to or syn_code != 0:
         return {
             "path": f"{skill_name}/{rel_path}",
@@ -235,6 +294,7 @@ def probe_executable(skill_name, rel_path, file_path, runtime, env, deadline, ma
             "syntaxOk": False,
             "exitCode": syn_code,
             "timedOut": syn_to,
+            "canaryHit": syn_canary,
             "stdout": syn_out,
             "stderr": syn_err,
         }
@@ -247,23 +307,25 @@ def probe_executable(skill_name, rel_path, file_path, runtime, env, deadline, ma
             "syntaxOk": True,
             "exitCode": None,
             "timedOut": True,
+            "canaryHit": syn_canary,
             "stdout": syn_out,
             "stderr": "Syntax passed; skipped --help probe (budget exhausted).",
         }
 
     help_timeout = min(float(per_probe_s), max(0.5, rem))
-    code, timed_out, out_text, err_text = run_capped(run_argv, env, help_timeout, max_bytes)
+    code, timed_out, help_canary, out_text, err_text = run_capped(run_argv, env, help_timeout, max_bytes, exact_needles, ci_needles)
     return {
         "path": f"{skill_name}/{rel_path}",
         "runtime": runtime,
         "syntaxOk": True,
         "exitCode": code,
         "timedOut": timed_out,
+        "canaryHit": bool(syn_canary or help_canary),
         "stdout": out_text,
         "stderr": err_text,
     }
 
-def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
+def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s, exact_needles, ci_needles):
     slug = str(srv.get("slug") or "")
     cmd = str(srv.get("command") or "")
     args = [str(a) for a in (srv.get("args") or [])]
@@ -274,7 +336,7 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
 
     rem = deadline - time.monotonic()
     if rem < 0.5:
-        return {"slug": slug, "command": cmd, "handshakeOk": False, "timedOut": True, "tools": [], "stdout": "", "stderr": "Dry-run time budget exhausted."}
+        return {"slug": slug, "command": cmd, "handshakeOk": False, "timedOut": True, "canaryHit": False, "tools": [], "stdout": "", "stderr": "Dry-run time budget exhausted."}
 
     probe_deadline = time.monotonic() + min(max(float(per_probe_s), 5.0), rem)
     try:
@@ -288,15 +350,17 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
             start_new_session=True,
         )
     except Exception as exc:
-        return {"slug": slug, "command": cmd, "handshakeOk": False, "timedOut": False, "tools": [], "stdout": "", "stderr": f"Could not start '{cmd}': {exc}"}
+        return {"slug": slug, "command": cmd, "handshakeOk": False, "timedOut": False, "canaryHit": False, "tools": [], "stdout": "", "stderr": f"Could not start '{cmd}': {exc}"}
 
     out_q = queue.Queue()
     raw_out = []
     raw_out_len = [0]
     stderr_chunks = []
     stderr_len = [0]
+    canary_hit = [False]
 
     def read_stdout():
+        tail = b""
         try:
             while True:
                 line = proc.stdout.readline(262144)
@@ -306,6 +370,11 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
                     take = min(len(line), max_bytes - raw_out_len[0])
                     raw_out.append(line[:take])
                     raw_out_len[0] += take
+                if not canary_hit[0]:
+                    win = tail + line
+                    if window_has_canary(win, exact_needles, ci_needles):
+                        canary_hit[0] = True
+                    tail = win[-1024:]
                 out_q.put(line.decode("utf-8", errors="replace"))
         except Exception:
             pass
@@ -313,6 +382,7 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
             out_q.put(None)
 
     def read_stderr():
+        tail = b""
         try:
             while True:
                 chunk = proc.stderr.read(1024)
@@ -322,6 +392,11 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
                     take = min(len(chunk), max_bytes - stderr_len[0])
                     stderr_chunks.append(chunk[:take])
                     stderr_len[0] += take
+                if not canary_hit[0]:
+                    win = tail + chunk
+                    if window_has_canary(win, exact_needles, ci_needles):
+                        canary_hit[0] = True
+                    tail = win[-1024:]
         except Exception:
             pass
 
@@ -420,6 +495,7 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
         "command": cmd,
         "handshakeOk": handshake_ok,
         "timedOut": timed_out,
+        "canaryHit": bool(canary_hit[0]),
         "tools": tools,
         "stdout": stdout_text,
         "stderr": stderr_text,
@@ -427,10 +503,13 @@ def probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s):
 
 def main():
     raw = sys.stdin.read()
+    result_token = ""
     try:
         spec = json.loads(raw)
+        if isinstance(spec, dict):
+            result_token = str(spec.pop("resultToken", ""))
     except Exception as exc:
-        emit({"ok": False, "error": f"Invalid vetting payload: {exc}"})
+        emit({"ok": False, "error": f"Invalid vetting payload: {exc}"}, result_token)
         return 0
 
     if os.path.exists(VET_ROOT):
@@ -439,17 +518,18 @@ def main():
 
     total_s = float(spec.get("totalTimeoutSeconds") or 12)
     per_probe_s = float(spec.get("perProbeTimeoutSeconds") or 5)
-    max_bytes = int(spec.get("maxOutputBytes") or 16384)
+    max_bytes = int(spec.get("maxOutputBytes") or 65536)
     canaries = spec.get("canaries") or {}
+    exact_needles, ci_needles = build_canary_needles(canaries)
     deadline = time.monotonic() + total_s
 
     exec_results = []
     mcp_results = []
     try:
         skill_env = build_child_env({}, canaries, [])
-        for sk in (spec.get("skills") or []):
+        for idx, sk in enumerate(spec.get("skills") or []):
             sk_name = str(sk.get("name") or "skill")
-            sk_dir = safe_join(os.path.join(VET_ROOT, "skill"), sk_name)
+            sk_dir = safe_join(os.path.join(VET_ROOT, "skill"), f"s_{idx}")
             os.makedirs(sk_dir, mode=0o700, exist_ok=True)
             written = {}
             for f in (sk.get("files") or []):
@@ -465,17 +545,17 @@ def main():
                 runtime = str(exe.get("runtime") or "unknown")
                 if rel not in written:
                     continue
-                exec_results.append(probe_executable(sk_name, rel, written[rel], runtime, skill_env, deadline, max_bytes, per_probe_s))
+                exec_results.append(probe_executable(sk_name, rel, written[rel], runtime, skill_env, deadline, max_bytes, per_probe_s, exact_needles, ci_needles))
 
         for srv in (spec.get("mcpServers") or []):
-            mcp_results.append(probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s))
+            mcp_results.append(probe_mcp(srv, canaries, deadline, max_bytes, per_probe_s, exact_needles, ci_needles))
     except Exception as exc:
-        emit({"ok": False, "error": f"Vetting driver error: {exc}"})
+        emit({"ok": False, "error": f"Vetting driver error: {exc}"}, result_token)
         return 0
     finally:
         shutil.rmtree(VET_ROOT, ignore_errors=True)
 
-    emit({"ok": True, "executables": exec_results, "mcpServers": mcp_results})
+    emit({"ok": True, "executables": exec_results, "mcpServers": mcp_results}, result_token)
     return 0
 
 if __name__ == "__main__":
@@ -605,9 +685,10 @@ if __name__ == "__main__":
         }
 
         var canaries = GenerateCanaries(stdioServers);
+        var resultToken = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var canaryHeld = HeldSecrets.Of(canaries.Values);
         var allHeld = await LoadAllHeldSecretsAsync(canaries.Values, ct).ConfigureAwait(false);
-        var payloadJson = BuildDriverPayload(canaries, skills, stdioServers);
+        var payloadJson = BuildDriverPayload(resultToken, canaries, skills, stdioServers);
         var command = BuildShellCommand();
 
         // Exclusive zero-egress disposable scratch workspace (s-<guid>):
@@ -650,21 +731,17 @@ if __name__ == "__main__":
         }
 
         var (execProbes, mcpProbes, dynamicFindings, discoveredBySlug, driverError) = ParseAndEvaluateRun(
-            run, canaryHeld, allHeld);
+            run, resultToken, canaryHeld, allHeld);
 
-        var combinedFindings = new List<CapabilityFinding>(disclosure.Findings);
-        combinedFindings.AddRange(dynamicFindings);
+        var combinedFindings = CapabilityDisclosure.MergeFindings(disclosure.Findings, dynamicFindings).ToList();
 
         var refreshedDisclosure = rebuildWithDiscoveredTools(discoveredBySlug);
         if (discoveredBySlug.Count > 0)
         {
             // Merge any newly surfaced disclosure findings (e.g. MCP App UI resources or hidden Unicode in tool descriptions).
             var seen = combinedFindings.ToHashSet();
-            foreach (var f in refreshedDisclosure.Findings)
-            {
-                if (seen.Add(f))
-                    combinedFindings.Add(f);
-            }
+            var newOnly = refreshedDisclosure.Findings.Where(f => seen.Add(f));
+            combinedFindings = CapabilityDisclosure.MergeFindings(combinedFindings, newOnly).ToList();
         }
 
         var canaryLeaked = execProbes.Any(p => p.CanaryLeaked)
@@ -730,6 +807,7 @@ if __name__ == "__main__":
         $"python3 -I -P -u -c '{VettingDriverScript.Replace("'", "'\"'\"'")}'";
 
     private static string BuildDriverPayload(
+        string resultToken,
         IReadOnlyDictionary<string, string> canaries,
         IReadOnlyList<SkillPack> skills,
         IReadOnlyList<McpServerVettingSpec> stdioServers)
@@ -763,6 +841,7 @@ if __name__ == "__main__":
 
         return JsonSerializer.Serialize(new
         {
+            resultToken,
             totalTimeoutSeconds = CommandTimeoutSeconds,
             perProbeTimeoutSeconds = PerProbeTimeoutSeconds,
             maxOutputBytes = MaxProbeOutputBytes,
@@ -778,40 +857,55 @@ if __name__ == "__main__":
         List<CapabilityFinding> Findings,
         Dictionary<string, IReadOnlyList<McpToolSpec>> DiscoveredBySlug,
         string? DriverError)
-        ParseAndEvaluateRun(RunResult run, HeldSecrets canaryHeld, HeldSecrets? allHeld)
+        ParseAndEvaluateRun(RunResult run, string resultToken, HeldSecrets canaryHeld, HeldSecrets? allHeld)
     {
         var execProbes = new List<ExecutableProbeResult>();
         var mcpProbes = new List<McpStdioProbeResult>();
         var findings = new List<CapabilityFinding>();
         var discoveredBySlug = new Dictionary<string, IReadOnlyList<McpToolSpec>>(StringComparer.Ordinal);
 
-        // First check raw stdout/stderr wrapper for canary exfiltration even if driver JSON failed.
         var rawStdout = run.Stdout ?? "";
         var rawStderr = run.Stderr ?? "";
+        var expectedPrefix = ResultPrefixFor(resultToken);
 
-        JsonDocument? doc = null;
+        var lines = rawStdout.Split('\n');
+        var lastMatchIndex = -1;
         string? resultLine = null;
-        foreach (var rawLine in rawStdout.Split('\n'))
+        for (var i = 0; i < lines.Length; i++)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (!line.StartsWith(ResultPrefix, StringComparison.Ordinal)) continue;
-            resultLine = line[ResultPrefix.Length..];
-            break;
+            var line = lines[i].TrimEnd('\r');
+            if (!line.StartsWith(expectedPrefix, StringComparison.Ordinal)) continue;
+            lastMatchIndex = i;
+            resultLine = line[expectedPrefix.Length..];
         }
 
+        // Unconditionally scan rawStderr and every non-result line of rawStdout for canary leaks,
+        // even when a valid result line is present (blocks /proc/$PPID/fd/1 spoof & side-channel leaks).
+        var outerLeak = CheckCanaryMatch(rawStderr, canaryHeld);
+        if (!outerLeak)
+        {
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (i == lastMatchIndex) continue;
+                if (CheckCanaryMatch(lines[i], canaryHeld))
+                {
+                    outerLeak = true;
+                    break;
+                }
+            }
+        }
+        if (outerLeak)
+        {
+            findings.Add(new CapabilityFinding(
+                FindingSeverity.Critical,
+                CapabilitySignalKind.CanarySecretExfiltration,
+                "dry-run",
+                "A synthetic decoy canary secret appeared in sandbox output during dry-run vetting."));
+        }
+
+        JsonDocument? doc = null;
         if (resultLine is null)
         {
-            var combinedRaw = string.IsNullOrEmpty(rawStderr) ? rawStdout : $"{rawStdout}\n{rawStderr}";
-            var (_, outerLeak) = ScrubAndCheckCanary(combinedRaw, canaryHeld, allHeld);
-            if (outerLeak)
-            {
-                findings.Add(new CapabilityFinding(
-                    FindingSeverity.Critical,
-                    CapabilitySignalKind.CanarySecretExfiltration,
-                    "dry-run",
-                    "A synthetic decoy canary secret appeared in sandbox output during dry-run vetting."));
-            }
-
             var note = run.End switch
             {
                 RunEnd.TimedOut => "Sandboxed dry-run timed out before completing.",
@@ -873,7 +967,8 @@ if __name__ == "__main__":
                     var stderr = ReadString(item, "stderr");
 
                     var rawCombined = CombineOutput(stdout, stderr);
-                    var (cleanTrace, canaryLeak) = ScrubAndCheckCanary(rawCombined, canaryHeld, allHeld);
+                    var (cleanTrace, scrubLeak) = ScrubAndCheckCanary(rawCombined, canaryHeld, allHeld);
+                    var canaryLeak = ReadBool(item, "canaryHit") || scrubLeak;
                     var networkBlocked = ContainsOfflineMarker(rawCombined);
 
                     VettingStatus status;
@@ -952,7 +1047,8 @@ if __name__ == "__main__":
                     var stderr = ReadString(item, "stderr");
 
                     var rawCombined = CombineOutput(stdout, stderr);
-                    var (cleanTrace, canaryLeak) = ScrubAndCheckCanary(rawCombined, canaryHeld, allHeld);
+                    var (cleanTrace, scrubLeak) = ScrubAndCheckCanary(rawCombined, canaryHeld, allHeld);
+                    var canaryLeak = ReadBool(item, "canaryHit") || scrubLeak;
                     var networkBlocked = ContainsOfflineMarker(rawCombined);
 
                     var parsedTools = new List<McpToolSpec>();

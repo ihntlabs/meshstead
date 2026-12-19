@@ -176,12 +176,14 @@ public static partial class ScriptStaticScanner
     {
         if (!scan.Any) return null;
 
+        var safeTarget = InvisibleUnicode.Sanitize(target);
+
         if (scan.HasTagSmuggling)
         {
             return new CapabilityFinding(
                 FindingSeverity.Critical,
                 CapabilitySignalKind.HiddenUnicodeInSkill,
-                target,
+                safeTarget,
                 $"Contains {scan.Count} hidden Plane-14 tag/variation-selector Unicode character(s) that can smuggle invisible prompt instructions.");
         }
 
@@ -190,14 +192,14 @@ public static partial class ScriptStaticScanner
             return new CapabilityFinding(
                 FindingSeverity.Critical,
                 CapabilitySignalKind.HiddenUnicodeInSkill,
-                target,
+                safeTarget,
                 $"Contains {scan.Count} bidirectional override/isolate Unicode character(s) that can disguise displayed text or code.");
         }
 
         return new CapabilityFinding(
             FindingSeverity.Warning,
             CapabilitySignalKind.HiddenUnicodeInSkill,
-            target,
+            safeTarget,
             $"Contains {scan.Count} invisible zero-width, filler, or control Unicode character(s).");
     }
 
@@ -205,13 +207,14 @@ public static partial class ScriptStaticScanner
     public static ExecutableScanReport ScanExecutable(string targetPath, string? content)
     {
         var runtime = DetectRuntime(targetPath, content);
+        var safeTarget = InvisibleUnicode.Sanitize(targetPath);
         var findings = new List<CapabilityFinding>();
 
         if (string.IsNullOrEmpty(content))
-            return new ExecutableScanReport(targetPath, runtime, false, false, false, false, findings);
+            return new ExecutableScanReport(safeTarget, runtime, false, false, false, false, findings);
 
         var unicodeScan = ScanHiddenUnicode(content);
-        if (BuildUnicodeFinding(targetPath, unicodeScan) is { } unicodeFinding)
+        if (BuildUnicodeFinding(safeTarget, unicodeScan) is { } unicodeFinding)
             findings.Add(unicodeFinding);
 
         var normalized = content.Replace("\\\n", "", StringComparison.Ordinal);
@@ -225,7 +228,7 @@ public static partial class ScriptStaticScanner
                 findings.Add(new CapabilityFinding(
                     severity,
                     CapabilitySignalKind.DangerousShellPattern,
-                    targetPath,
+                    safeTarget,
                     detail));
             }
         }
@@ -236,7 +239,7 @@ public static partial class ScriptStaticScanner
             findings.Add(new CapabilityFinding(
                 FindingSeverity.Warning,
                 CapabilitySignalKind.ReadsEnvironment,
-                targetPath,
+                safeTarget,
                 "Reads environment variables (for example os.environ, process.env, printenv, or /proc/self/environ)."));
         }
 
@@ -246,7 +249,7 @@ public static partial class ScriptStaticScanner
             findings.Add(new CapabilityFinding(
                 FindingSeverity.Warning,
                 CapabilitySignalKind.UsesNetwork,
-                targetPath,
+                safeTarget,
                 "References network APIs or URL literals (outbound network is blocked during dry-run vetting)."));
         }
 
@@ -256,7 +259,7 @@ public static partial class ScriptStaticScanner
             findings.Add(new CapabilityFinding(
                 FindingSeverity.Warning,
                 CapabilitySignalKind.SpawnsSubprocess,
-                targetPath,
+                safeTarget,
                 "Spawns subprocesses or dynamically evaluates code (for example subprocess, os.system, child_process, or eval)."));
         }
 
@@ -266,12 +269,12 @@ public static partial class ScriptStaticScanner
             findings.Add(new CapabilityFinding(
                 FindingSeverity.Warning,
                 CapabilitySignalKind.TouchesOutsideWorkspace,
-                targetPath,
+                safeTarget,
                 "References privileged commands or paths outside the workspace (for example sudo, /etc/, /root/, or ~/.ssh)."));
         }
 
         return new ExecutableScanReport(
-            targetPath,
+            safeTarget,
             runtime,
             readsEnv,
             usesNetwork,
