@@ -437,10 +437,11 @@ describe('McpServerFormDialog dirty-state & zero-secret vetting', () => {
     await flush()
     expect(document.body.querySelector('[data-dry-run-stale]')).toBeNull()
 
-    // Editing command/args marks dry-run stale and resets critical ack.
+    // Editing command/args marks dry-run stale and resets critical ack, keeping the critical gate visible.
     apiRef.form.argsText = 'server.py --verbose'
     await flush()
     expect(document.body.querySelector('[data-dry-run-stale]')?.textContent).toContain('Configuration changed — re-run dry-run')
+    expect(document.body.querySelector('[data-critical-gate]')).not.toBeNull()
     expect(saveBtn.disabled).toBe(true)
   })
 })
@@ -768,6 +769,14 @@ describe('Carbon review regressions (non-canary label, HTTP MCP, stale clear)', 
     apiRef.form.name = 'Meta'
     apiRef.form.url = 'http://169.254.169.254/latest/meta-data'
     await flush()
+
+    // Save must be disabled immediately while the critical gate is unchecked (even before Check server URL).
+    const saveBtn = document.body.querySelector('[data-mcp-save]') as HTMLButtonElement
+    expect(document.body.querySelector('[data-critical-gate]')).not.toBeNull()
+    expect(saveBtn.disabled).toBe(true)
+    setCheckbox(document.body.querySelector('[data-critical-ack]'), true)
+    await flush()
+    expect(saveBtn.disabled).toBe(false)
 
     const vetBtn = document.body.querySelector('[data-mcp-vetting-section] [data-run-dry-run]') as HTMLButtonElement
     expect(vetBtn).not.toBeNull()

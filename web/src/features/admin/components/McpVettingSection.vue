@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import CapabilityDisclosurePanel from '@/shared/components/CapabilityDisclosurePanel.vue'
-import type { CapabilityDisclosureView, DryRunState, VettingFindingView, VettingReportView } from '@/shared/types/vetting'
+import {
+  hasCriticalVettingSignal,
+  isCloudMetadataUrl,
+  type CapabilityDisclosureView,
+  type DryRunState,
+  type VettingFindingView,
+  type VettingReportView,
+} from '@/shared/types/vetting'
 import type { EnvRow } from '../composables/useIntegrations'
 import { parseMcpArgs } from '../mcpPresets'
 
@@ -38,6 +45,10 @@ const activeReport = computed<VettingReportView | null>(() =>
   props.state === 'stale' ? null : props.report,
 )
 
+const priorCritical = computed(() =>
+  props.state === 'stale' && hasCriticalVettingSignal(props.report?.disclosure, props.report),
+)
+
 function inspectHttpDraft(rawUrl: string, serverSlug: string): { host: string | null; findings: VettingFindingView[] } {
   const findings: VettingFindingView[] = []
   let parsed: URL
@@ -56,14 +67,7 @@ function inspectHttpDraft(rawUrl: string, serverSlug: string): { host: string | 
       detail: 'Uses unencrypted http:// transport.',
     })
   }
-  const isMetadata =
-    host === '169.254.169.254'
-    || host === '169.254.170.2'
-    || host === '100.100.100.200'
-    || host === 'fd00:ec2::254'
-    || host === 'metadata.google.internal'
-    || host === 'metadata.goog'
-    || host.startsWith('169.254.')
+  const isMetadata = isCloudMetadataUrl(rawUrl)
   const isPrivate =
     host === 'localhost'
     || host === '::1'
@@ -97,7 +101,7 @@ const previewDisclosure = computed<CapabilityDisclosureView | null>(() => {
     const trimmedUrl = props.url.trim()
     if (!trimmedUrl) return null
     const { host, findings } = inspectHttpDraft(trimmedUrl, props.slug)
-    const hasCritical = findings.some((f) => f.severity === 'Critical')
+    const hasCritical = findings.some((f) => f.severity === 'Critical') || priorCritical.value
     const hasWarning = findings.some((f) => f.severity === 'Warning')
     return {
       riskLevel: hasCritical ? 'Critical' : hasWarning ? 'Medium' : 'Low',
@@ -124,10 +128,10 @@ const previewDisclosure = computed<CapabilityDisclosureView | null>(() => {
     .map((r) => ({ key: r.key.trim(), value: r.value || null, isSecret: false, isSuspicious: false }))
 
   return {
-    riskLevel: 'Medium',
+    riskLevel: priorCritical.value ? 'Critical' : 'Medium',
     hasStdioCommands: true,
     hasExecutableFiles: false,
-    hasCriticalFindings: false,
+    hasCriticalFindings: priorCritical.value,
     hasHiddenUnicode: false,
     networkHosts: [],
     requiredSecretKeys: secretEnvKeys,

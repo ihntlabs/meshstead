@@ -233,6 +233,26 @@ export function formatExecutableFlags(scan: VettingExecutableScanView): string[]
   return flags
 }
 
+export function isCloudMetadataUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  let host: string
+  try {
+    host = new URL(trimmed).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  } catch {
+    return false
+  }
+  return (
+    host === '169.254.169.254'
+    || host === '169.254.170.2'
+    || host === '100.100.100.200'
+    || host === 'fd00:ec2::254'
+    || host === 'metadata.google.internal'
+    || host === 'metadata.goog'
+    || host.startsWith('169.254.')
+  )
+}
+
 export function mergeDiscoveredTools(report?: VettingReportView | null): VettingMcpToolView[] {
   if (!report) return []
   const byKey = new Map<string, VettingMcpToolView>()

@@ -4,7 +4,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { hasCriticalVettingSignal, type DryRunState, type VettingReportView } from '@/shared/types/vetting'
+import { hasCriticalVettingSignal, isCloudMetadataUrl, type DryRunState, type VettingReportView } from '@/shared/types/vetting'
 import {
   deleteMcpServer,
   listMcpServers,
@@ -551,7 +551,8 @@ export function useIntegrations() {
   })
 
   const mcpHasCritical = computed(() =>
-    hasCriticalVettingSignal(mcpVetReport.value?.disclosure, mcpVetReport.value),
+    hasCriticalVettingSignal(mcpVetReport.value?.disclosure, mcpVetReport.value)
+    || (form.transport === 'http' && isCloudMetadataUrl(form.url)),
   )
 
   const saveMcp = useMutation({
