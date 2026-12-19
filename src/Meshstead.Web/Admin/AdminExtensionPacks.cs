@@ -25,10 +25,19 @@ public sealed record ExtensionCapabilitiesView(
     bool HasSkillScripts,
     IReadOnlyList<string> NetworkHosts,
     IReadOnlyList<string> RequiredSecretKeys,
-    IReadOnlyList<string> ScriptPaths)
+    IReadOnlyList<string> ScriptPaths,
+    DisclosureRiskLevel RiskLevel = DisclosureRiskLevel.Low,
+    bool HasHiddenUnicode = false)
 {
     public static ExtensionCapabilitiesView Of(ExtensionCapabilities c) =>
-        new(c.HasStdioCommands, c.HasSkillScripts, c.NetworkHosts, c.RequiredSecretKeys, c.ScriptPaths);
+        new(
+            c.HasStdioCommands,
+            c.HasSkillScripts,
+            c.NetworkHosts,
+            c.RequiredSecretKeys,
+            c.ScriptPaths,
+            c.RiskLevel,
+            c.HasHiddenUnicode);
 }
 
 public sealed record ExtensionPackServerSummary(
@@ -133,7 +142,8 @@ public sealed record ExtensionPackPreviewView(
     IReadOnlyList<ExtensionPackServerSummary> McpServers,
     IReadOnlyList<ExtensionPackSkillSummary> Skills,
     ExtensionCapabilitiesView Capabilities,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    CapabilityDisclosureView? Disclosure = null);
 
 public sealed record ExtensionPackPreviewRequest(string? ManifestJson = null, string? CatalogSlug = null);
 
@@ -356,7 +366,8 @@ public static class AdminPreviewExtensionPackEndpoint
             ExtensionPackMapper.SummarizeServers(pack, existingMcp),
             ExtensionPackMapper.SummarizeSkills(pack, existingSkills),
             ExtensionCapabilitiesView.Of(pack.Capabilities),
-            pack.Warnings));
+            pack.Warnings,
+            CapabilityDisclosureView.Of(CapabilityDisclosure.DisclosePack(pack))));
     }
 
     [Authorize(Policy = Policies.Admin)]
