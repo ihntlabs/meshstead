@@ -7,16 +7,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
 import { useResizablePanel } from '../composables/useResizablePanel'
+import type { CompiledBrowserSkillDraft } from '../types'
+import RecordToSkillDialog from './RecordToSkillDialog.vue'
+import ScreenSessionToolbar from './ScreenSessionToolbar.vue'
 
 const DEFAULT_WIDTH = 640
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   threadId: string
   wide: boolean
   agents: { id: string; displayName: string }[]
   defaultAgent: string | null
   preferredViewOnly?: boolean
-}>()
+  isPrivateRoom?: boolean
+  roomId?: string | null
+}>(), {
+  isPrivateRoom: false,
+  roomId: null,
+})
 const open = defineModel<boolean>('open', { required: true })
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
@@ -41,6 +49,8 @@ const url = shallowRef<string | null>(null)
 const loading = ref(false)
 const error = shallowRef<string | null>(null)
 const renderKey = ref(0)
+const skillDraft = shallowRef<CompiledBrowserSkillDraft | null>(null)
+const skillDialogOpen = ref(false)
 let generation = 0
 
 watch(
@@ -101,6 +111,16 @@ watch(
 
 function toggleControl() {
   viewOnly.value = !viewOnly.value
+}
+
+function handleRecordingStarted() {
+  viewOnly.value = false
+}
+
+function handleRecordingStopped(draft: CompiledBrowserSkillDraft) {
+  skillDraft.value = draft
+  if (!props.wide) open.value = false
+  skillDialogOpen.value = true
 }
 
 async function stopDesktop() {
@@ -207,6 +227,16 @@ async function openNewTab() {
       </div>
     </header>
 
+    <ScreenSessionToolbar
+      v-if="isPrivateRoom && threadId && selectedAgent"
+      :open="open"
+      :is-private-room="isPrivateRoom"
+      :thread-id="threadId"
+      :agent="selectedAgent"
+      @recording-started="handleRecordingStarted"
+      @recording-stopped="handleRecordingStopped"
+    />
+
     <div class="relative min-h-0 flex-1 bg-screen">
       <div v-if="loading" class="flex size-full flex-col items-center justify-center gap-2 text-sm text-screen-foreground/80">
         <span>Starting agent screen…</span>
@@ -228,25 +258,37 @@ async function openNewTab() {
   </aside>
 
   <Sheet v-else-if="open && !wide" :open="open" @update:open="open = $event">
-    <SheetContent side="right" class="flex w-full flex-col p-0 sm:max-w-lg">
+    <SheetContent side="right" :show-close-button="false" class="flex w-full flex-col gap-0 p-0 sm:max-w-lg">
       <SheetTitle class="sr-only">Agent screen</SheetTitle>
       <SheetDescription class="sr-only">Live virtual desktop for the workspace browser.</SheetDescription>
       <header class="flex min-h-14 items-center gap-2 border-b px-3 py-2">
         <Monitor class="size-4 shrink-0 text-primary" />
         <span class="truncate text-sm font-semibold">Agent screen</span>
         <div class="ml-auto flex items-center gap-1">
-          <Button type="button" size="sm" :variant="viewOnly ? 'outline' : 'secondary'" class="h-8 gap-1 px-2 text-xs" @click="toggleControl">
+          <Button type="button" size="sm" :variant="viewOnly ? 'outline' : 'secondary'" class="h-8 gap-1 px-2 text-xs pointer-coarse:min-h-11" @click="toggleControl">
             <Hand class="size-3.5" />
             {{ viewOnly ? 'Take control' : 'View only' }}
           </Button>
-          <Button v-if="url" type="button" variant="ghost" size="icon" class="size-8" aria-label="Open screen in new tab" @click="openNewTab">
+          <Button v-if="url" type="button" variant="ghost" size="icon" class="size-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Open screen in new tab" @click="openNewTab">
             <ExternalLink class="size-4" />
           </Button>
-          <Button type="button" variant="ghost" size="icon" class="size-8" aria-label="Stop agent screen" @click="stopDesktop">
+          <Button type="button" variant="ghost" size="icon" class="size-8 text-muted-foreground hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Stop agent screen" @click="stopDesktop">
             <Power class="size-4" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon" class="size-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Close screen" @click="open = false">
+            <X class="size-4" />
           </Button>
         </div>
       </header>
+      <ScreenSessionToolbar
+        v-if="isPrivateRoom && threadId && selectedAgent"
+        :open="open"
+        :is-private-room="isPrivateRoom"
+        :thread-id="threadId"
+        :agent="selectedAgent"
+        @recording-started="handleRecordingStarted"
+        @recording-stopped="handleRecordingStopped"
+      />
       <div class="relative min-h-0 flex-1 bg-screen">
         <div v-if="loading" class="flex size-full items-center justify-center text-sm text-screen-foreground/80">Starting agent screen…</div>
         <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-screen-foreground/85">
@@ -257,4 +299,13 @@ async function openNewTab() {
       </div>
     </SheetContent>
   </Sheet>
+
+  <RecordToSkillDialog
+    v-if="isPrivateRoom"
+    v-model:open="skillDialogOpen"
+    :draft="skillDraft"
+    :agent-id="selectedAgent"
+    :agent-name="agents.find((a) => a.id === selectedAgent)?.displayName"
+    :room-id="roomId"
+  />
 </template>

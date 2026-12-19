@@ -509,6 +509,8 @@ const subtitle = computed(() => {
         :agents="roomAgents"
         :default-agent="defaultScreenAgent"
         :preferred-view-only="screenPreferredViewOnly"
+        :is-private-room="chat.currentRoom?.kind === 'Private'"
+        :room-id="roomId"
       />
     </div>
     <YoloConfirmDialog

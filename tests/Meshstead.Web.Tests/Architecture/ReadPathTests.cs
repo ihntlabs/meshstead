@@ -59,8 +59,10 @@ public class ReadPathTests
         new(typeof(MailCalAccount), typeof(MailCalAccountStore), StoreReads.AnyRead,
             "Mail and calendar accounts are read only through MailCalAccountStore, which applies org and owner scoping and opens secrets only for their bound record."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
-            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, McpOAuthTokenStore, MailCalAccountStore, InboundWebhookStore), each of which opens a blob only for its own bound record.",
-            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore), typeof(MailCalAccountStore), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore)]),
+            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, McpOAuthTokenStore, MailCalAccountStore, InboundWebhookStore, BrowserProfileStore), each of which opens a blob only for its own bound record.",
+            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore), typeof(MailCalAccountStore), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), typeof(Meshstead.Tools.BrowserProfiles.BrowserProfileStore)]),
+        new(typeof(Meshstead.BrowserProfiles.BrowserProfile), typeof(Meshstead.Tools.BrowserProfiles.BrowserProfileStore), StoreReads.AnyRead,
+            "Durable browser profiles are read only through BrowserProfileStore, which enforces org, owner, and scope isolation and opens sealed storageState blobs only for their bound record."),
         new(typeof(Meshstead.Webhooks.InboundWebhook), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
             "Inbound webhooks are read only through InboundWebhookStore, which enforces org scoping and slug lookup."),
         new(typeof(Meshstead.Webhooks.InboundWebhookStats), typeof(Meshstead.Tools.Webhooks.InboundWebhookStore), StoreReads.AnyRead,
@@ -117,7 +119,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name, typeof(Meshstead.Egress.WorkspaceEgressGrant).Name, typeof(Meshstead.Egress.EgressApprovalRequest).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name, typeof(Meshstead.Egress.WorkspaceEgressGrant).Name, typeof(Meshstead.Egress.EgressApprovalRequest).Name, typeof(Meshstead.BrowserProfiles.BrowserProfile).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

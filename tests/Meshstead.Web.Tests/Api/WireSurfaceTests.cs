@@ -57,6 +57,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
         GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
+        GetBrowserSession, PostSaveBrowserSession, PostStartBrowserRecording, PostStopBrowserRecording,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
@@ -88,6 +89,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.PostMailCalConfigRequestCancel, Caller.Outsider, 404);
         rows.Add(Route.GetEgressApprovals, Caller.Outsider, 404);
         rows.Add(Route.PostEgressApprovalDecide, Caller.Outsider, 404);
+        rows.Add(Route.GetBrowserSession, Caller.Outsider, 404);
+        rows.Add(Route.PostSaveBrowserSession, Caller.Outsider, 404);
+        rows.Add(Route.PostStartBrowserRecording, Caller.Outsider, 404);
+        rows.Add(Route.PostStopBrowserRecording, Caller.Outsider, 404);
         return rows;
     }
 
@@ -129,6 +134,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostMailCalConfigRequestCancel: s.Post.Url($"/api/threads/{thread}/mail-cal-config-requests/{Guid.NewGuid()}/cancel"); break;
             case Route.GetEgressApprovals: s.Get.Url($"/api/threads/{thread}/egress-approvals"); break;
             case Route.PostEgressApprovalDecide: s.Post.Json(new { decision = "once" }).ToUrl($"/api/egress-approvals/{Guid.NewGuid()}/decide"); break;
+            case Route.GetBrowserSession: s.Get.Url($"/api/threads/{thread}/browser-session?agent=jules"); break;
+            case Route.PostSaveBrowserSession: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/browser-session/save"); break;
+            case Route.PostStartBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/start"); break;
+            case Route.PostStopBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/stop"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;

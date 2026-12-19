@@ -298,6 +298,14 @@ export const keys = {
     /** The signed-in person's saved secrets, for Settings → Secrets and Settings → Jobs. */
     mine: () => ['secrets', 'mine'] as const,
   },
+  browserProfiles: {
+    /** Every browser-profile and thread browser-session query. */
+    root: () => ['browser-profiles'] as const,
+    /** The signed-in person's saved browser profiles (personal & private job scopes). */
+    all: () => ['browser-profiles', 'all'] as const,
+    /** Browser session & recording status for one private thread + agent. */
+    threadSession: (threadId: string, agent: string) => ['browser-profiles', 'thread', threadId, agent] as const,
+  },
   plugins: {
     /** Every org-level bundled plugin query. */
     root: () => ['admin', 'plugins'] as const,

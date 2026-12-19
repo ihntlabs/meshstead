@@ -1,12 +1,14 @@
 using Marten;
 using Meshstead.ApiKeys;
 using Meshstead.Auth;
+using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
 using Meshstead.Devices;
 using Meshstead.Identity;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools.BrowserProfiles;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Devices;
@@ -24,7 +26,8 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<Person> ActivePeople,
     IReadOnlyList<PersonalApiKey> ActiveKeys,
     IReadOnlyList<Room> SharedRooms,
-    IReadOnlyList<UserDevice> ActiveDevices);
+    IReadOnlyList<UserDevice> ActiveDevices,
+    IReadOnlyList<BrowserProfile> BrowserProfiles);
 
 public static class DeactivatePersonEndpoint
 {
@@ -35,6 +38,7 @@ public static class DeactivatePersonEndpoint
         Guid personId,
         [NotBody] Person caller,
         IQuerySession session,
+        BrowserProfileStore browserProfiles,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -53,6 +57,7 @@ public static class DeactivatePersonEndpoint
             .ToList();
         var activeDevicesRead = UserDeviceStore.ListActiveForDeactivation(batch, caller.OrgId, target.Id);
         await batch.Execute(ct);
+        var ownedProfiles = await browserProfiles.ListForOwnerAsync(session, caller.OrgId, target.Id, ct);
 
         return (
             WolverineContinue.NoProblems,
@@ -61,7 +66,8 @@ public static class DeactivatePersonEndpoint
                 [.. await activePeopleRead],
                 [.. await activeKeysRead],
                 [.. await sharedRoomsRead],
-                [.. await activeDevicesRead]));
+                [.. await activeDevicesRead],
+                ownedProfiles));
     }
 
     public static ProblemDetails Validate(
@@ -108,6 +114,8 @@ public static class DeactivatePersonEndpoint
             MartenOps.DeleteWhere<DevicePairingCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
         ];
+        if (ctx.BrowserProfiles.Count > 0)
+            ops.AddRange(BrowserProfileStore.RemoveOps(ctx.BrowserProfiles));
         foreach (var key in ctx.ActiveKeys)
         {
             key.RevokedAt = now;

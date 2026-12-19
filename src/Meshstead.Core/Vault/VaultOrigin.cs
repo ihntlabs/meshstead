@@ -74,6 +74,75 @@ public static class VaultOrigin
         return false;
     }
 
+    /// <summary>
+    /// Derives strict canonical origins from pinned <c>UserSecret.AllowedHosts</c> entries for direct saved-secret
+    /// <c>vault_fill</c>. Wildcard patterns (<c>*.</c> / <c>*</c>) are rejected (wildcards are for network egress only).
+    /// Each exact pinned host maps to <c>https://{host}:443</c>. Plain <c>http://localhost:&lt;port&gt;</c> or
+    /// <c>http://127.0.0.1:&lt;port&gt;</c> is additionally included only when that exact loopback host is pinned and
+    /// <paramref name="requestedUrl"/> targets that loopback origin.
+    /// </summary>
+    public static IReadOnlyList<string> DeriveAllowedOriginsFromPinnedHosts(
+        IReadOnlyList<string>? allowedHosts,
+        string? requestedUrl)
+    {
+        if (allowedHosts is null || allowedHosts.Count == 0)
+            return [];
+
+        string? requestedLoopbackOrigin = null;
+        string? requestedLoopbackHost = null;
+        if (!string.IsNullOrWhiteSpace(requestedUrl)
+            && TryExtractUrlOrigin(requestedUrl, out var reqOrigin)
+            && reqOrigin.StartsWith("http://", StringComparison.Ordinal)
+            && Uri.TryCreate(reqOrigin, UriKind.Absolute, out var reqUri))
+        {
+            var reqHost = NormaliseHost(reqUri.Host);
+            if (reqHost is "localhost" or "127.0.0.1")
+            {
+                requestedLoopbackOrigin = reqOrigin;
+                requestedLoopbackHost = reqHost;
+            }
+        }
+
+        var origins = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in allowedHosts)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || raw.Length > MaxLength) continue;
+            var h = raw.Trim().TrimEnd('.');
+            if (h.Length == 0 || h.Any(IsNotPlainText)) continue;
+            // Wildcards are never auto-trusted for password origin blind-fill.
+            if (h.Contains('*') || h.Contains('/') || h.Contains('?') || h.Contains('#') || h.Contains('@') || h.Contains('%'))
+                continue;
+
+            var unbracketed = h.Length > 2 && h[0] == '[' && h[^1] == ']' ? h[1..^1] : h;
+            if (unbracketed.Contains(':') && !IPAddress.TryParse(unbracketed, out _))
+                continue;
+            if (IsAmbiguousNumber(unbracketed))
+                continue;
+
+            var normalized = NormaliseHost(unbracketed);
+            if (normalized is null || IsAmbiguousNumber(normalized))
+                continue;
+
+            if (IPAddress.TryParse(normalized, out var address))
+                normalized = (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+            else if (EndsInANumber(normalized))
+                continue;
+
+            var formattedHost = normalized.Contains(':') ? $"[{normalized}]" : normalized;
+            if (TryParseAllowedOrigin($"https://{formattedHost}:443", out var httpsOrigin, out _))
+                origins.Add(httpsOrigin);
+
+            if (requestedLoopbackOrigin is not null
+                && requestedLoopbackHost is not null
+                && string.Equals(normalized, requestedLoopbackHost, StringComparison.Ordinal))
+            {
+                origins.Add(requestedLoopbackOrigin);
+            }
+        }
+
+        return origins.Count == 0 ? [] : [.. origins.OrderBy(o => o, StringComparer.Ordinal)];
+    }
+
     private static bool TryExtractOriginCore(string s, bool requireOriginOnly, out string canonical)
     {
         canonical = "";

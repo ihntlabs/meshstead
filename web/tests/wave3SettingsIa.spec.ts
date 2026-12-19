@@ -137,7 +137,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     const personalPages = [
       { component: AccountChannelsPage, path: '/settings/account', expectedTabs: ['Profile', 'Sign-in', 'Notifications'] },
       { component: IntegrationsCredentialsPage, path: '/settings/integrations', expectedTabs: ['Connections', 'Channels', 'Mail & Calendar'] },
-      { component: CredentialsPage, path: '/settings/credentials', expectedTabs: ['Secrets', 'API keys'] },
+      { component: CredentialsPage, path: '/settings/credentials', expectedTabs: ['Secrets', 'API keys', 'Browser profiles'] },
       { component: MemorySkillsPage, path: '/settings/memory', expectedTabs: ['Knowledge', 'Memory', 'Skills'] },
       { component: JobsSafetyPage, path: '/settings/jobs', expectedTabs: ['Jobs', 'Approvals', 'Network activity'] },
     ]
