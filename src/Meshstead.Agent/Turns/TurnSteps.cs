@@ -53,3 +53,10 @@ public sealed record ExpireApproval(Guid ThreadId, Guid TurnId, string CallId, s
 /// </summary>
 [MessageIdentity("meshstead.turns.run-external-agent-turn.v1")]
 public sealed record RunExternalAgentTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
+
+/// <summary>
+/// Run an external HTTP A2A v1.0 peer agent turn (<see cref="Meshstead.Agents.AgentRuntimeKind.ExternalA2a"/>)
+/// instead of entering the native <see cref="DecideNext"/> tool loop.
+/// </summary>
+[MessageIdentity("meshstead.turns.run-a2a-agent-turn.v1")]
+public sealed record RunA2aAgentTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
