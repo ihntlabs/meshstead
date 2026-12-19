@@ -63,6 +63,33 @@ public sealed class WorkspaceBindingStore(IQuerySession session)
         return list;
     }
 
+    public async Task<IReadOnlyList<WorkspaceBinding>> ListBySshTargetAsync(Guid orgId, Guid sshTargetId, CancellationToken ct)
+    {
+        var list = await session.Query<WorkspaceBinding>()
+            .Where(b => b.OrgId == orgId && b.TargetKind == WorkspaceTargetKind.SshHost && b.SshTargetId == sshTargetId)
+            .OrderBy(b => b.WorkspaceKey)
+            .ToListAsync(ct);
+        return list;
+    }
+
+    public async Task<IReadOnlyList<WorkspaceBinding>> ListSshByOrgAsync(Guid orgId, CancellationToken ct)
+    {
+        var list = await session.Query<WorkspaceBinding>()
+            .Where(b => b.OrgId == orgId && b.TargetKind == WorkspaceTargetKind.SshHost)
+            .OrderBy(b => b.WorkspaceKey)
+            .ToListAsync(ct);
+        return list;
+    }
+
+    public async Task<IReadOnlyList<WorkspaceBinding>> ListPersonalSshByOrgAsync(Guid orgId, CancellationToken ct)
+    {
+        var list = await session.Query<WorkspaceBinding>()
+            .Where(b => b.OrgId == orgId && b.TargetKind == WorkspaceTargetKind.SshHost && b.RoomId == null)
+            .OrderBy(b => b.WorkspaceKey)
+            .ToListAsync(ct);
+        return list;
+    }
+
     public async Task<IReadOnlyList<WorkspaceBinding>> ListByAgentSuffixAsync(Guid orgId, string agentId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(agentId))

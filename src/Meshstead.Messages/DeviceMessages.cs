@@ -84,3 +84,23 @@ public sealed record CleanupNodeWorkspace(
 {
     public const string Queue = WorkspaceNetworkTurnedOff.Queue;
 }
+
+/// <summary>
+/// Emitted in the same transaction that turns off <c>Organization.AllowSshWorkspaces</c>,
+/// unbinding all <c>SshHost</c> workspaces for the organization on the durable <c>egress</c> queue.
+/// </summary>
+[MessageIdentity("meshstead.workspaces.org-ssh-workspaces-disabled.v1")]
+public sealed record OrgSshWorkspacesDisabled(Guid OrgId)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}
+
+/// <summary>
+/// Emitted in the same transaction that turns off <c>Organization.AllowPersonalSshWorkspaces</c>,
+/// unbinding personal (<c>p-*</c>) <c>SshHost</c> workspaces for the organization on the durable <c>egress</c> queue.
+/// </summary>
+[MessageIdentity("meshstead.workspaces.personal-ssh-workspaces-disabled.v1")]
+public sealed record OrgPersonalSshWorkspacesDisabled(Guid OrgId)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}

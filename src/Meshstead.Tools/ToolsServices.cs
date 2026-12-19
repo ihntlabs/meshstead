@@ -189,6 +189,23 @@ public static class ToolsServices
         services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileStore>();
         services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileSessionManager>();
         services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserWorkflowRecorder>();
+        services.AddScoped<SshWorkspaceTargetStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SshTargetKnownSecrets>();
+        services.TryAddSingleton<ISshHostProber>(sp => new SshHostProber(
+            sp.GetRequiredService<IHostResolver>(),
+            sp.GetRequiredService<GuardFloor>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<ISshWorkspaceSandboxClient>(sp => new SshSandboxClient(
+            sp.GetRequiredService<ISshHostProber>(),
+            async (target, ct) =>
+            {
+                await using var scope = sp.CreateAsyncScope();
+                var store = scope.ServiceProvider.GetService<SshWorkspaceTargetStore>();
+                if (store is null) return null;
+                return await store.OpenPrivateKeyAsync(target, ct);
+            },
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<IVaultBrowserBridge, McpVaultFillBridge>();
         services.AddSingleton<ITool, RequestCredentialsTool>();
         services.AddSingleton<ITool, VaultFillTool>();
@@ -323,7 +340,9 @@ public static class ToolsServices
                     sp.GetRequiredService<IOptions<SandboxOptions>>(),
                     sp.GetRequiredService<TimeProvider>()),
                 sp.GetRequiredService<INodeBridge>(),
-                BuildWorkspaceBindingLookup(sp)));
+                BuildWorkspaceBindingLookup(sp),
+                sp.GetRequiredService<ISshWorkspaceSandboxClient>(),
+                BuildSshTargetContextLookup(sp)));
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
             services.AddSingleton<ITool, TerminalTool>();
             services.AddSingleton<ITool, ExecuteCodeTool>();
@@ -345,7 +364,9 @@ public static class ToolsServices
             services.AddSingleton<ISandboxClient>(sp => new RoutingSandboxClient(
                 new NoSandboxClient(),
                 sp.GetRequiredService<INodeBridge>(),
-                BuildWorkspaceBindingLookup(sp)));
+                BuildWorkspaceBindingLookup(sp),
+                sp.GetRequiredService<ISshWorkspaceSandboxClient>(),
+                BuildSshTargetContextLookup(sp)));
             services.AddSingleton<IWorkspaceInstructionReader, NoWorkspaceInstructionReader>();
         }
 
@@ -362,6 +383,21 @@ public static class ToolsServices
         {
             await using var query = store.QuerySession();
             return await new WorkspaceBindingStore(query).GetByWorkspaceKeyAsync(workspaceKey, ct);
+        };
+    }
+
+    private static Func<WorkspaceBinding, CancellationToken, Task<SshWorkspaceTargetContext?>> BuildSshTargetContextLookup(IServiceProvider sp)
+    {
+        if (sp.GetService<Marten.IDocumentStore>() is null)
+            return static (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(null);
+
+        return async (binding, ct) =>
+        {
+            await using var scope = sp.CreateAsyncScope();
+            var targetStore = scope.ServiceProvider.GetService<SshWorkspaceTargetStore>();
+            if (targetStore is null)
+                return null;
+            return await targetStore.LoadContextAsync(binding, ct);
         };
     }
 
