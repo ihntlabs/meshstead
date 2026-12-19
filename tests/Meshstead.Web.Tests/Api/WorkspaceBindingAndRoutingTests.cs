@@ -199,14 +199,15 @@ public sealed class WorkspaceBindingAndRoutingTests(MeshsteadFixture f) : IAsync
             outsiderGet.Context.Response.StatusCode.ShouldBe(404);
             (await outsiderGet.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
 
+            // Non-admin member in a shared room gets fixed 403 on PUT even with an invalid body; outsider gets 404.
             var sharedPut = await f.Host.Scenario(s =>
             {
                 s.AsPerson(member);
                 s.Put.Json(new { targetKind = "bogus" }).ToUrl($"/api/rooms/{sharedRoom}/workspace-binding");
                 s.IgnoreStatusCode();
             });
-            sharedPut.Context.Response.StatusCode.ShouldBe(404);
-            (await sharedPut.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
+            sharedPut.Context.Response.StatusCode.ShouldBe(403);
+            (await sharedPut.ReadAsTextAsync()).ShouldBe(ProblemBodies.Forbidden);
 
             // GET /api/me/devices returns posture + roots with NO raw host paths.
             var devRes = await f.Host.Scenario(s =>

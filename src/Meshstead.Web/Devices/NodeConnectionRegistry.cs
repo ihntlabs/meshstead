@@ -19,6 +19,25 @@ public sealed record NodeConnectionSnapshot(
     IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
     IReadOnlyList<NodeAdvertisedAgent>? AcpAgents = null);
 
+/// <summary>Live or recently-disconnected org-scoped headless <see cref="NodeDeviceKind.WorkspaceHost"/> node summary.</summary>
+public sealed record WorkspaceHostOverlay(
+    Guid DeviceId,
+    Guid OrgId,
+    string Name,
+    string Slug,
+    bool Online,
+    bool InGraceWindow,
+    bool Paused,
+    NodeWorkspacePosture WorkspacePosture,
+    bool AllowGitWorktrees,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
+    IReadOnlyList<NodeAdvertisedAgent> AcpAgents,
+    string? Os = null,
+    string? Arch = null,
+    string? ClientVersion = null,
+    DateTimeOffset? ConnectedAt = null,
+    DateTimeOffset? DisconnectedAt = null);
+
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
 /// so brief Wi-Fi/SignalR blips do not bust Anthropic prompt caches, holds a 15-second mid-call
@@ -91,6 +110,7 @@ public sealed class NodeConnectionRegistry
         public required TaskCompletionSource<NodeBridgeCallResult> Tcs { get; init; }
         public Func<NodeBridgeStatusUpdate, Task>? OnStatus { get; init; }
         public Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? OnAcpEvent { get; init; }
+        public Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? OnLoopbackToolCall { get; init; }
         internal readonly Lock AcpSeqLock = new();
         internal readonly HashSet<int> SeenAcpSeqs = [];
         internal const int MaxTrackedAcpEvents = 20_000;
@@ -207,7 +227,7 @@ public sealed class NodeConnectionRegistry
             state.McpServers = hello.Profile == NodeDeviceProfile.Personal
                 ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
                 : null;
-            if (hello.Profile == NodeDeviceProfile.Personal)
+            if (hello.Profile is NodeDeviceProfile.Personal or NodeDeviceProfile.WorkspaceHost)
             {
                 state.WorkspacePosture = Enum.IsDefined(hello.WorkspacePosture)
                     ? hello.WorkspacePosture
@@ -473,6 +493,59 @@ public sealed class NodeConnectionRegistry
         }
     }
 
+    public NodeConnectionSnapshot? GetWorkspaceHostSnapshot(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.WorkspaceHost) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new NodeConnectionSnapshot(
+                s.DeviceId,
+                s.OrgId,
+                s.PersonId,
+                s.Name,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots,
+                s.AcpAgents);
+        }
+    }
+
+    public WorkspaceHostOverlay? GetWorkspaceHostOverlay(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.WorkspaceHost) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new WorkspaceHostOverlay(
+                s.DeviceId,
+                s.OrgId,
+                s.Name,
+                s.Slug,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots,
+                s.AcpAgents,
+                s.Os,
+                s.Arch,
+                s.ClientVersion,
+                s.ConnectedAt,
+                s.DisconnectedAt);
+        }
+    }
+
     public PendingCall RegisterPendingCall(
         Guid deviceId,
         Guid orgId,
@@ -484,7 +557,8 @@ public sealed class NodeConnectionRegistry
         string tool,
         string callKey,
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
-        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? onAcpEvent = null)
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? onAcpEvent = null,
+        Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? onLoopbackToolCall = null)
     {
         var pending = new PendingCall
         {
@@ -500,6 +574,7 @@ public sealed class NodeConnectionRegistry
             Tcs = new TaskCompletionSource<NodeBridgeCallResult>(TaskCreationOptions.RunContinuationsAsynchronously),
             OnStatus = onStatus,
             OnAcpEvent = onAcpEvent,
+            OnLoopbackToolCall = onLoopbackToolCall,
         };
         if (!_pendingCalls.TryAdd(callKey, pending))
             throw new InvalidOperationException($"Call key '{callKey}' is already pending.");
@@ -604,6 +679,65 @@ public sealed class NodeConnectionRegistry
         catch
         {
             // Stream callback errors must not break hub dispatch.
+        }
+    }
+
+    /// <summary>
+    /// Dispatches an inbound loopback MCP tool call strictly to the active ACP turn matching
+    /// <c>(request.CallKey, authenticatedDeviceId)</c>. Fails closed if no matching active turn exists
+    /// or if the caller device does not own the turn.
+    /// </summary>
+    public async Task<NodeAcpLoopbackToolCallResult> InvokeAcpLoopbackToolAsync(
+        string connectionId,
+        NodeAcpLoopbackToolCallRequest request,
+        CancellationToken ct)
+    {
+        if (!TryGetDeviceForConnection(connectionId, out var deviceId)
+            || !_pendingCalls.TryGetValue(request.CallKey, out var pending)
+            || pending.DeviceId != deviceId
+            || !string.Equals(pending.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal)
+            || pending.OnLoopbackToolCall is not { } callback)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "No active ACP turn for loopback tool call.",
+                IsError: true);
+        }
+
+        try
+        {
+            var call = new NodeAcpLoopbackToolCall(
+                request.CallKey,
+                request.RequestId,
+                request.ToolName,
+                request.ArgumentsJson);
+            var outcome = await callback(call, ct).ConfigureAwait(false);
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                outcome.Ok,
+                outcome.Content,
+                outcome.IsError);
+        }
+        catch (OperationCanceledException)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Loopback tool call was cancelled.",
+                IsError: true);
+        }
+        catch
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Loopback tool execution failed.",
+                IsError: true);
         }
     }
 
@@ -985,6 +1119,30 @@ public sealed class NodeConnectionRegistry
             timer?.Dispose();
             waiter?.TrySetCanceled();
             FailCallsForDevice(id, "OrgLanBridgesDisabled", NodeAccess.LanBridgeDisabledRefusal);
+            ctx?.Abort();
+        }
+    }
+
+    /// <summary>Immediately aborts all headless <see cref="NodeDeviceKind.WorkspaceHost"/> nodes in an org when <c>Organization.AllowWorkspaceHosts</c> is turned off.</summary>
+    public void AbortOrgWorkspaceHosts(Guid orgId)
+    {
+        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
+        lock (_lock)
+        {
+            foreach (var state in _devices.Values.Where(s => s.Kind == NodeDeviceKind.WorkspaceHost && s.OrgId == orgId).ToList())
+            {
+                _pausedDevices.Remove(state.DeviceId);
+                _devices.Remove(state.DeviceId);
+                if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
+                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));
+                state.CallDisconnectTimer = null;
+            }
+        }
+        foreach (var (id, ctx, waiter, timer) in removed)
+        {
+            timer?.Dispose();
+            waiter?.TrySetCanceled();
+            FailCallsForDevice(id, "OrgWorkspaceHostsDisabled", WorkspaceHostAccess.DisabledRefusal);
             ctx?.Abort();
         }
     }

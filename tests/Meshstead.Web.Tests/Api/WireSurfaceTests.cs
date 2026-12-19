@@ -96,8 +96,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.PostStopBrowserRecording, Caller.Outsider, 404);
         rows.Add(Route.GetRoomWorkspaceBinding, Caller.Outsider, 404);
         rows.Add(Route.PutRoomWorkspaceBinding, Caller.Outsider, 404);
-        rows.Add(Route.GetRoomWorkspaceBinding, Caller.Member, 404);
-        rows.Add(Route.PutRoomWorkspaceBinding, Caller.Member, 404);
+        rows.Add(Route.PutRoomWorkspaceBinding, Caller.Member, 403);
         return rows;
     }
 

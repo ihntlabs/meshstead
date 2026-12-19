@@ -24,8 +24,11 @@ public sealed record PutRoomWorkspaceBindingRequest(
 
 public sealed record RoomWorkspaceBindingContext(
     string WorkspaceKey,
+    bool IsSharedRoom,
+    Guid? RoomId,
     bool AllowPersonalDevices,
     bool AllowDirectNodeWorkspaces,
+    bool AllowWorkspaceHosts,
     IReadOnlyList<UserDevice> Devices,
     WorkspaceBinding? Existing);
 
@@ -41,28 +44,62 @@ public static class PutRoomWorkspaceBindingEndpoint
         var batch = session.CreateBatchQuery();
         var roomRead = batch.Load<Room>(roomId);
         var orgRead = batch.Load<Organization>(caller.OrgId);
-        var devicesRead = UserDeviceStore.ListActiveForPerson(batch, caller.OrgId, caller.Id);
+        var personalDevicesRead = UserDeviceStore.ListActiveForPerson(batch, caller.OrgId, caller.Id);
+        var workspaceHostsRead = UserDeviceStore.ListActiveWorkspaceHostsForOrg(batch, caller.OrgId);
         await batch.Execute(ct);
 
         var room = await roomRead;
-        if (!WorkspaceBindingViews.IsEligiblePrivateOneToOne(room, caller))
-            return (Refusals.NotFound(), null);
-
         var org = await orgRead;
-        var devices = (await devicesRead)
-            .Where(d => d.Kind == NodeDeviceKind.Personal && d.RevokedAt is null)
-            .ToList();
-        var workspaceKey = WorkspaceKey.ForPerson(caller.Id, room!.Agents[0]);
-        var existing = await bindings.GetAsync(caller.OrgId, workspaceKey, ct);
+        var allowPersonalDevices = org?.AllowPersonalDevices ?? true;
+        var allowDirectNodeWorkspaces = org?.AllowDirectNodeWorkspaces ?? true;
+        var allowWorkspaceHosts = org?.AllowWorkspaceHosts ?? true;
 
-        return (
-            WolverineContinue.NoProblems,
-            new RoomWorkspaceBindingContext(
-                workspaceKey,
-                org?.AllowPersonalDevices ?? true,
-                org?.AllowDirectNodeWorkspaces ?? true,
-                devices,
-                existing));
+        if (WorkspaceBindingViews.IsEligiblePrivateOneToOne(room, caller))
+        {
+            var devices = (await personalDevicesRead)
+                .Where(d => d.Kind == NodeDeviceKind.Personal && d.RevokedAt is null)
+                .ToList();
+            var workspaceKey = WorkspaceKey.ForPerson(caller.Id, room!.Agents[0]);
+            var existing = await bindings.GetAsync(caller.OrgId, workspaceKey, ct);
+
+            return (
+                WolverineContinue.NoProblems,
+                new RoomWorkspaceBindingContext(
+                    workspaceKey,
+                    IsSharedRoom: false,
+                    RoomId: null,
+                    allowPersonalDevices,
+                    allowDirectNodeWorkspaces,
+                    allowWorkspaceHosts,
+                    devices,
+                    existing));
+        }
+
+        if (WorkspaceBindingViews.IsAccessibleSharedRoom(room, caller))
+        {
+            if (caller.Role != OrgRole.Admin)
+                return (Refusals.Forbidden(), null);
+
+            var hosts = (await workspaceHostsRead)
+                .Where(h => h.Kind == NodeDeviceKind.WorkspaceHost && h.RevokedAt is null)
+                .ToList();
+            var workspaceKey = WorkspaceKey.ForRoom(room!.Id);
+            var existing = await bindings.GetForRoomAsync(caller.OrgId, room.Id, ct);
+
+            return (
+                WolverineContinue.NoProblems,
+                new RoomWorkspaceBindingContext(
+                    workspaceKey,
+                    IsSharedRoom: true,
+                    RoomId: room.Id,
+                    allowPersonalDevices,
+                    allowDirectNodeWorkspaces,
+                    allowWorkspaceHosts,
+                    hosts,
+                    existing));
+        }
+
+        return (Refusals.NotFound(), null);
     }
 
     public static ProblemDetails Validate(
@@ -79,20 +116,38 @@ public static class PutRoomWorkspaceBindingEndpoint
         if (targetKind == WorkspaceTargetKind.ManagedSandbox)
             return WolverineContinue.NoProblems;
 
-        if (!ctx.AllowPersonalDevices)
+        if (ctx.IsSharedRoom)
+        {
+            if (!ctx.AllowWorkspaceHosts)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = WorkspaceHostAccess.DisabledRefusal };
+        }
+        else if (!ctx.AllowPersonalDevices)
+        {
             return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = NodeAccess.OrgDisabledRefusal };
+        }
 
         if (targetKind == WorkspaceTargetKind.NodeDirect && !ctx.AllowDirectNodeWorkspaces)
             return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = "Direct (unsandboxed) node workspaces are disabled by your organization administrator." };
 
         if (cmd.DeviceId is not { } deviceId || deviceId == Guid.Empty)
-            return Refusals.BadRequest("Select a paired personal device.");
+            return Refusals.BadRequest(ctx.IsSharedRoom ? "Select a workspace host." : "Select a paired personal device.");
 
         var device = ctx.Devices.FirstOrDefault(d => d.Id == deviceId);
         if (device is null)
             return Refusals.NotFound();
 
-        var snapshot = registry.GetWorkspaceSnapshot(deviceId);
+        if (ctx.IsSharedRoom && ctx.RoomId is { } sharedRoomId && !WorkspaceHostAccess.IsRoomAllowed(sharedRoomId, device.HostScope))
+        {
+            return new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = WorkspaceHostAccess.RoomNotAllowedRefusal,
+            };
+        }
+
+        var snapshot = ctx.IsSharedRoom
+            ? registry.GetWorkspaceHostSnapshot(deviceId)
+            : registry.GetWorkspaceSnapshot(deviceId);
         if (snapshot is null || !snapshot.Online)
             return Refusals.BadRequest($"Device '{device.Name}' is offline. Reconnect it before binding this workspace.");
 
@@ -130,6 +185,9 @@ public static class PutRoomWorkspaceBindingEndpoint
 
         OutgoingMessages outgoing = [];
         var prev = ctx.Existing;
+        var eligibleDevices = ctx.IsSharedRoom && ctx.RoomId is { } rid
+            ? ctx.Devices.Where(d => WorkspaceHostAccess.IsRoomAllowed(rid, d.HostScope)).ToList()
+            : ctx.Devices;
 
         if (targetKind == WorkspaceTargetKind.ManagedSandbox)
         {
@@ -151,8 +209,12 @@ public static class PutRoomWorkspaceBindingEndpoint
                 binding: null,
                 ctx.AllowPersonalDevices,
                 ctx.AllowDirectNodeWorkspaces,
-                ctx.Devices,
-                registry);
+                eligibleDevices,
+                registry,
+                isSharedRoom: ctx.IsSharedRoom,
+                canManageBinding: true,
+                allowWorkspaceHosts: ctx.AllowWorkspaceHosts,
+                includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts);
             return (clearedView, deleteOp, outgoing);
         }
 
@@ -169,6 +231,7 @@ public static class PutRoomWorkspaceBindingEndpoint
             WorkspaceKey = ctx.WorkspaceKey,
             TargetKind = targetKind,
             OwnerPersonId = caller.Id,
+            RoomId = ctx.IsSharedRoom ? ctx.RoomId : null,
             DeviceId = cmd.DeviceId!.Value,
             RootAlias = alias,
             WorktreeBranch = branch,
@@ -198,8 +261,12 @@ public static class PutRoomWorkspaceBindingEndpoint
             incoming,
             ctx.AllowPersonalDevices,
             ctx.AllowDirectNodeWorkspaces,
-            ctx.Devices,
-            registry);
+            eligibleDevices,
+            registry,
+            isSharedRoom: ctx.IsSharedRoom,
+            canManageBinding: true,
+            allowWorkspaceHosts: ctx.AllowWorkspaceHosts,
+            includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts);
         return (view, saveOp, outgoing);
     }
 }

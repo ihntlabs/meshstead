@@ -34,7 +34,9 @@ public static class ListAgentsEndpoint
                 ExternalAgentView? external = null;
                 if (a.External is { } ext)
                 {
-                    var snap = registry.GetWorkspaceSnapshot(ext.DeviceId);
+                    var snap = a.OwnerPersonId is not null
+                        ? registry.GetWorkspaceSnapshot(ext.DeviceId)
+                        : registry.GetWorkspaceHostSnapshot(ext.DeviceId);
                     external = new ExternalAgentView(
                         ext.DeviceId,
                         ext.DeviceName,
