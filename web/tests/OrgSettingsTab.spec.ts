@@ -88,4 +88,44 @@ describe('OrgSettingsTab', () => {
     expect(client.getQueryData(keys.providers.names())).toEqual(['anthropic', 'ollama'])
     expect(client.getQueryData(keys.providers.all())).toBeUndefined()
   })
+
+  it('toggles_allow_direct_node_workspaces_and_invalidates_org_and_rooms', async () => {
+    const { wrapper, fetchMock, client } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', allowPersonalDevices: true, allowDirectNodeWorkspaces: true },
+      },
+      'PUT /api/admin/direct-node-workspaces': {
+        status: 200,
+        body: { allowDirectNodeWorkspaces: false },
+      },
+    })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    const checkbox = wrapper.get('[data-allow-direct-node-workspaces]')
+    expect(checkbox.attributes('data-state')).toBe('checked')
+    expect(checkbox.attributes('disabled')).toBeUndefined()
+    await checkbox.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/admin/direct-node-workspaces') && init?.method === 'PUT',
+    )
+    expect(put).toBeDefined()
+    expect(JSON.parse(String(put![1]!.body))).toEqual({ allowDirectNodeWorkspaces: false })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.rooms.root() })
+  })
+
+  it('disables_direct_node_workspaces_toggle_when_personal_devices_are_off', async () => {
+    const { wrapper } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', allowPersonalDevices: false, allowDirectNodeWorkspaces: true },
+      },
+    })
+
+    const checkbox = wrapper.get('[data-allow-direct-node-workspaces]')
+    expect(checkbox.attributes('disabled')).toBeDefined()
+  })
 })

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, useId } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { Badge } from '@/shared/ui/badge'
@@ -12,6 +13,7 @@ import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 import DevicePairPanel from '../components/DevicePairPanel.vue'
+import DeviceWorkspaceRoots from '../components/DeviceWorkspaceRoots.vue'
 import { useDevices } from '../composables/useDevices'
 import type { UserDeviceView } from '../devicesApi'
 
@@ -40,6 +42,11 @@ const {
 
 const renameInputId = useId()
 const showPairPanel = shallowRef(false)
+const ROOT_SETUP_SNIPPET = [
+  'meshstead-node policy set-posture dev-toolchain',
+  'meshstead-node policy add-root myrepo ~/src/myrepo',
+].join('\n')
+const { copy: copyRootSnippet, copied: copiedRootSnippet } = useClipboard({ source: ROOT_SETUP_SNIPPET })
 const pairPanelVisible = computed(
   () => showPairPanel.value || (!query.isPending.value && devices.value.length === 0) || activePairCode.value !== null,
 )
@@ -198,6 +205,8 @@ function postureSummary(d: UserDeviceView): string {
                   {{ app.name }} · {{ app.posture }} ({{ app.toolCount }})
                 </Badge>
               </div>
+
+              <DeviceWorkspaceRoots :posture="device.workspacePosture" :roots="device.workspaceRoots" />
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
@@ -226,6 +235,32 @@ function postureSummary(d: UserDeviceView): string {
             </div>
           </li>
         </ul>
+
+        <details v-if="devices.length > 0" data-workspace-roots-help class="mt-3 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5 text-sm">
+          <summary class="cursor-pointer select-none font-medium text-foreground pointer-coarse:min-h-11 pointer-coarse:content-center">
+            Configure workspace roots
+          </summary>
+          <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+            <p class="text-xs text-muted-foreground">
+              Only root aliases and folder names are shared with Meshstead — raw host paths stay local to your device.
+            </p>
+            <div class="flex items-start gap-2 rounded-lg bg-muted p-2.5">
+              <pre class="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">{{ ROOT_SETUP_SNIPPET }}</pre>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-copy-root-snippet
+                class="size-8 shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                aria-label="Copy workspace root commands"
+                @click="copyRootSnippet(ROOT_SETUP_SNIPPET)"
+              >
+                <Check v-if="copiedRootSnippet" class="size-4 text-status-success" aria-hidden="true" />
+                <Copy v-else class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </details>
       </CardContent>
     </Card>
 

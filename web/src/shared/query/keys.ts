@@ -175,6 +175,8 @@ export const keys = {
     root: () => ['rooms'] as const,
     /** The shared rooms, for the admin list of them. */
     all: () => ['rooms', 'all'] as const,
+    /** Private 1:1 room workspace target binding (Managed Sandbox, WSL worktree, or direct folder). */
+    workspaceBinding: (roomId: string) => ['rooms', roomId, 'workspace-binding'] as const,
   },
   usage: {
     /** Every usage query. */

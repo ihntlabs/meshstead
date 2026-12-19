@@ -214,8 +214,9 @@ public sealed partial class JobManageTool : ITool
                 return JobPlan.Refused(KeysUnchecked);
             }
         }
-        // A script needs the sandbox; an install with none can't run one (NoSandboxClient is what is registered without one).
-        var scripts = services.GetRequiredService<ISandboxClient>() is not NoSandboxClient;
+        // A script needs the sandbox; an install with none can't run one (NoSandboxClient or RoutingSandboxClient wrapping it).
+        var scripts = services.GetRequiredService<ISandboxClient>()
+            is not (NoSandboxClient or Meshstead.WorkspaceBindings.RoutingSandboxClient { HasManagedSandbox: false });
         // One create per reply goes without a card (review 1, M4): a reply that has made its no-card job asks for the next one.
         var noCardId = JobIds.NoCardJobId(ctx.Turn.Value);
         var firstCreate = args.Action == "create" && clean

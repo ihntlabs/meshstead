@@ -33,6 +33,7 @@ public sealed class SandboxWorkspaceInstructionReader(ISandboxClient sandbox, IL
         CancellationToken ct)
     {
         var workspace = Workspaces.For(ctx);
+        using var wsScope = Meshstead.WorkspaceBindings.WorkspaceExecutionContext.PushTurn(ctx);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(DiscoveryBudget);
 

@@ -5,10 +5,12 @@ using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Meshstead.Channels.Slack;
 using Meshstead.Channels.Telegram;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools.BrowserProfiles;
+using Meshstead.WorkspaceBindings;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
@@ -25,7 +27,8 @@ public sealed record AgentSharedRooms(
     IReadOnlyList<Room> Rooms,
     IReadOnlySet<string> AgentsWithContainers,
     IReadOnlyList<ChannelConfig> Channels,
-    IReadOnlyList<BrowserProfile> BrowserProfiles);
+    IReadOnlyList<BrowserProfile> BrowserProfiles,
+    IReadOnlyList<WorkspaceBinding> WorkspaceBindings);
 
 public static class DeleteAgentEndpoint
 {
@@ -34,6 +37,7 @@ public static class DeleteAgentEndpoint
         [NotBody] Person caller,
         IQuerySession session,
         BrowserProfileStore browserProfiles,
+        WorkspaceBindingStore workspaceBindings,
         CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
@@ -67,7 +71,8 @@ public static class DeleteAgentEndpoint
         }
 
         var browserProfilesForAgent = await browserProfiles.ListForAgentAsync(session, caller.OrgId, agent.Id, ct);
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent));
+        var bindingsForAgent = await workspaceBindings.ListByAgentSuffixAsync(caller.OrgId, agent.Id, ct);
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent, bindingsForAgent));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -86,6 +91,17 @@ public static class DeleteAgentEndpoint
         if (sharedRooms.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
         var cascade = new OutgoingMessages();
+        foreach (var b in sharedRooms.WorkspaceBindings)
+        {
+            ops.Add(MartenOps.Delete<WorkspaceBinding>(b.Id));
+            cascade.Add(new CleanupNodeWorkspace(
+                b.OrgId,
+                b.OwnerPersonId,
+                b.DeviceId,
+                b.WorkspaceKey,
+                (int)b.TargetKind,
+                b.RootAlias));
+        }
 
         foreach (var room in sharedRooms.Rooms)
         {

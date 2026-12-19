@@ -32,7 +32,9 @@ public class SandboxRegistrationTests
         using var page = new LoopbackPage();
         await using var provider = Build(
             ("Meshstead:Sandbox:Url", $"http://127.0.0.1:{page.Port}/prefix"), ("Meshstead:Sandbox:Token", Token));
-        var client = provider.GetRequiredService<ISandboxClient>().ShouldBeOfType<SandboxClient>();
+        var routing = provider.GetRequiredService<ISandboxClient>().ShouldBeOfType<Meshstead.WorkspaceBindings.RoutingSandboxClient>();
+        routing.HasManagedSandbox.ShouldBeTrue();
+        var client = routing.Inner.ShouldBeOfType<SandboxClient>();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         var answering = page.AnswerOneAsync("""{"version":"1.0","imagePresent":true,"warnings":[]}""", cts.Token, "application/json");

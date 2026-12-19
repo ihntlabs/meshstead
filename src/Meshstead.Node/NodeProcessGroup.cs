@@ -34,7 +34,8 @@ public sealed partial class NodeProcessGroup : IDisposable
     public static NodeProcessGroup StartShell(
         string command,
         string workingDirectory,
-        IReadOnlyDictionary<string, string> cleanEnvironment)
+        IReadOnlyDictionary<string, string> cleanEnvironment,
+        bool keepStdinOpen = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -89,8 +90,11 @@ public sealed partial class NodeProcessGroup : IDisposable
             throw new InvalidOperationException("Failed to start child shell process.");
         }
 
-        // Close stdin immediately so commands waiting for interactive input receive EOF rather than hanging.
-        try { process.StandardInput.Close(); } catch { }
+        // Close stdin immediately unless caller requested interactive stdin (e.g. ws_run with stdin or ws_process_start).
+        if (!keepStdinOpen)
+        {
+            try { process.StandardInput.Close(); } catch { }
+        }
 
         if (OperatingSystem.IsWindows())
         {

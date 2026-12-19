@@ -55,6 +55,8 @@ public class MessageNameTests
     [InlineData(typeof(CheckOrgSpendAlert), "meshstead.cost.check-alert.v1")]
     [InlineData(typeof(SweepExpiredDevicePairingCodes), "meshstead.devices.sweep-expired-codes.v1")]
     [InlineData(typeof(OrgPersonalDevicesDisabled), "meshstead.devices.org-disabled.v1")]
+    [InlineData(typeof(OrgDirectNodeWorkspacesDisabled), "meshstead.devices.org-direct-node-workspaces-disabled.v1")]
+    [InlineData(typeof(CleanupNodeWorkspace), "meshstead.workspaces.cleanup-node-workspace.v1")]
     [InlineData(typeof(OrgLanBridgesDisabled), "meshstead.devices.org-lan-bridges-disabled.v1")]
     [InlineData(typeof(UserDeviceRevoked), "meshstead.devices.revoked.v1")]
     [InlineData(typeof(AdminConfigRequestCreated), "meshstead.admin.config-request-created.v1")]

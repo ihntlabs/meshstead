@@ -591,7 +591,13 @@ export const testSystemEmail = (toEmail?: string | null) =>
   })
 
 export type SkillReviewModel = { provider: string; model: string }
-export type OrgSettingsView = { id: string; name: string; allowPersonalDevices?: boolean; skillReviewModel?: SkillReviewModel | null }
+export type OrgSettingsView = {
+  id: string
+  name: string
+  allowPersonalDevices?: boolean
+  allowDirectNodeWorkspaces?: boolean
+  skillReviewModel?: SkillReviewModel | null
+}
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
 export const renameAdminOrg = (name: string) =>
   api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
@@ -599,6 +605,11 @@ export const setAdminPersonalDevices = (allowPersonalDevices: boolean) =>
   api<{ allowPersonalDevices: boolean }>('/api/admin/personal-devices', {
     method: 'PUT',
     body: { allowPersonalDevices },
+  })
+export const setAdminDirectNodeWorkspaces = (allowDirectNodeWorkspaces: boolean) =>
+  api<{ allowDirectNodeWorkspaces: boolean }>('/api/admin/direct-node-workspaces', {
+    method: 'PUT',
+    body: { allowDirectNodeWorkspaces },
   })
 export const setAdminSkillReviewModel = (choice: SkillReviewModel | null) =>
   api<{ skillReviewModel: SkillReviewModel | null }>('/api/admin/skill-review-model', {

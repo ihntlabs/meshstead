@@ -26,6 +26,7 @@ import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
+import WorkspaceSwitcherPill from '../components/WorkspaceSwitcherPill.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
 
 const AgentScreenPanel = defineAsyncComponent(() => import('../components/AgentScreenPanel.vue'))
@@ -329,6 +330,11 @@ const subtitle = computed(() => {
             <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <WorkspaceSwitcherPill
+            v-if="chat.currentRoom?.kind === 'Private'"
+            :room-id="roomId"
+            :is-private-room="true"
+          />
           <div class="hidden md:contents">
             <DeviceHeaderPill
               v-if="chat.currentRoom?.kind === 'Private'"

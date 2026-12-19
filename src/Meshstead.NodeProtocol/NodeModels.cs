@@ -128,7 +128,9 @@ public sealed record NodePosture(
     NodeCuaPosture Cua = NodeCuaPosture.Off,
     int LocalMcpServerCount = 0,
     int BridgeServiceCount = 0,
-    NodeDeviceProfile Profile = NodeDeviceProfile.Personal);
+    NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
+    NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
+    bool AllowGitWorktrees = true);
 
 /// <summary>Initial handshake payload sent by <c>meshstead-node</c> after SignalR handshake completes.</summary>
 public sealed record NodeHello(
@@ -141,7 +143,10 @@ public sealed record NodeHello(
     IReadOnlyList<string> Capabilities,
     IReadOnlyList<NodeAdvertisedMcpServer>? McpServers = null,
     IReadOnlyList<NodeBridgeServiceInfo>? BridgeServices = null,
-    NodeDeviceProfile Profile = NodeDeviceProfile.Personal);
+    NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
+    NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
+    bool AllowGitWorktrees = true,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot>? WorkspaceRoots = null);
 
 /// <summary>Tool invocation dispatched from <c>NodeHub</c> to the paired device.</summary>
 public sealed record NodeToolRequest(
@@ -263,6 +268,10 @@ public sealed class NodePolicyConfig
     public int ApprovalTimeoutSeconds { get; set; } = NodeLimits.DefaultApprovalTimeoutSeconds;
     public List<LocalMcpServerConfig> LocalMcpServers { get; set; } = [];
     public LanBridgePolicyConfig? LanBridge { get; set; }
+    public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
+    public List<NodeWorkspaceRootConfig> WorkspaceRoots { get; set; } = [];
+    public bool AllowGitWorktrees { get; set; } = true;
+    public bool AllowSshAuthSock { get; set; } = false;
 }
 
 /// <summary>Pending local approval item surfaced via <c>meshstead-node approve</c>.</summary>

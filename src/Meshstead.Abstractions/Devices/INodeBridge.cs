@@ -135,6 +135,28 @@ public sealed record NodeBridgeCallResult(
     byte[]? BinaryData = null,
     string? BinaryMediaType = null);
 
+public sealed record NodeWorkspaceCallRequest(
+    Guid OrgId,
+    Guid OwnerPersonId,
+    Guid DeviceId,
+    string WorkspaceKey,
+    bool RequireDirectAllowed,
+    string Tool,
+    string ArgumentsJson,
+    TurnContext? Turn = null,
+    Guid? ParentSubagentRunId = null,
+    int DelegationDepth = 0,
+    Guid? ViewerPersonId = null,
+    bool IsBackgroundProcessPoll = false,
+    bool IsLifecycleCleanup = false);
+
+public sealed record NodeWorkspaceCallResult(
+    bool Ok,
+    string PayloadJson,
+    byte[]? BinaryBytes = null,
+    string? ErrorCode = null,
+    string? ErrorMessage = null);
+
 /// <summary>Live chat status banner payload when a local <c>Ask</c> approval wait starts, resumes, or finishes.</summary>
 public sealed record NodeApprovalBanner(
     Guid ThreadId,
@@ -203,6 +225,20 @@ public interface INodeBridge
         LanBridgeCallRequest request,
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
         CancellationToken ct);
+
+    /// <summary>
+    /// Dispatches a workspace tool call (<c>ws_*</c>) to a paired personal device over <c>/hubs/node</c>.
+    /// Re-verifies Wall-1 org policy, ownership, device revocation/pause state, and the strictly enumerated caller context on every call.
+    /// </summary>
+    Task<NodeWorkspaceCallResult> InvokeWorkspaceAsync(
+        NodeWorkspaceCallRequest request,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeWorkspaceCallResult(
+            Ok: false,
+            PayloadJson: "",
+            BinaryBytes: null,
+            ErrorCode: "not_implemented",
+            ErrorMessage: "Node workspace routing is not configured."));
 }
 
 /// <summary>Default no-op bridge used when no live SignalR host is registered (e.g. unit tests).</summary>
@@ -242,4 +278,14 @@ public sealed class NullNodeBridge : INodeBridge
             Content: "",
             ErrorCode: "BridgeOffline",
             ErrorMessage: "No LAN bridge is currently connected."));
+
+    public Task<NodeWorkspaceCallResult> InvokeWorkspaceAsync(
+        NodeWorkspaceCallRequest request,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeWorkspaceCallResult(
+            Ok: false,
+            PayloadJson: "",
+            BinaryBytes: null,
+            ErrorCode: "device_offline",
+            ErrorMessage: "No paired device is currently connected."));
 }

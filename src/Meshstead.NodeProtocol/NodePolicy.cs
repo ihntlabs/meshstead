@@ -105,6 +105,12 @@ public sealed class NodePolicy
     private readonly int _approvalTimeoutSeconds;
     private readonly IReadOnlyList<LocalMcpServerConfig> _localMcpServers;
     private readonly LanBridgePolicyConfig? _lanBridge;
+    private readonly NodeWorkspacePosture _workspacePosture;
+    private readonly IReadOnlyList<NodeWorkspaceRootConfig> _workspaceRoots;
+    private readonly bool _allowGitWorktrees;
+    private readonly bool _allowSshAuthSock;
+    private readonly IReadOnlyList<string> _alwaysProtectedNodeConfigPrefixes;
+    private readonly IReadOnlyList<string> _credentialDirPrefixes;
 
     private NodePolicy(
         NodeDeviceProfile profile,
@@ -126,7 +132,13 @@ public sealed class NodePolicy
         bool nativePrompts,
         int approvalTimeoutSeconds,
         IReadOnlyList<LocalMcpServerConfig> localMcpServers,
-        LanBridgePolicyConfig? lanBridge)
+        LanBridgePolicyConfig? lanBridge,
+        NodeWorkspacePosture workspacePosture,
+        IReadOnlyList<NodeWorkspaceRootConfig> workspaceRoots,
+        bool allowGitWorktrees,
+        bool allowSshAuthSock,
+        IReadOnlyList<string> alwaysProtectedNodeConfigPrefixes,
+        IReadOnlyList<string> credentialDirPrefixes)
     {
         _profile = profile;
         _filesPosture = filesPosture;
@@ -148,6 +160,12 @@ public sealed class NodePolicy
         _approvalTimeoutSeconds = approvalTimeoutSeconds;
         _localMcpServers = localMcpServers;
         _lanBridge = lanBridge;
+        _workspacePosture = workspacePosture;
+        _workspaceRoots = workspaceRoots;
+        _allowGitWorktrees = allowGitWorktrees;
+        _allowSshAuthSock = allowSshAuthSock;
+        _alwaysProtectedNodeConfigPrefixes = alwaysProtectedNodeConfigPrefixes;
+        _credentialDirPrefixes = credentialDirPrefixes;
     }
 
     public NodeDeviceProfile Profile => _profile;
@@ -159,12 +177,18 @@ public sealed class NodePolicy
     public IReadOnlyList<string> CuaAllowedApps => _cuaAllowedApps;
     public IReadOnlyList<string> CuaDeniedApps => _cuaDeniedApps;
     public string? CuaDriverPath => _cuaDriverPath;
+    public string HomeDir => _homeDir;
+    public string ConfigDir => _configDir;
     public IReadOnlyList<string> AllowedRoots => _allowedRoots;
     public IReadOnlySet<string> AllowedEnv => _allowedEnv;
     public bool NativePrompts => _nativePrompts;
     public int ApprovalTimeoutSeconds => _approvalTimeoutSeconds;
     public IReadOnlyList<LocalMcpServerConfig> LocalMcpServers => _localMcpServers;
     public LanBridgePolicyConfig? LanBridge => _lanBridge;
+    public NodeWorkspacePosture WorkspacePosture => _workspacePosture;
+    public IReadOnlyList<NodeWorkspaceRootConfig> WorkspaceRoots => _workspaceRoots;
+    public bool AllowGitWorktrees => _allowGitWorktrees;
+    public bool AllowSshAuthSock => _allowSshAuthSock;
 
     public NodePosture ToPosture()
     {
@@ -188,7 +212,9 @@ public sealed class NodePolicy
             _cuaPosture,
             localMcpCount,
             bridgeServiceCount,
-            _profile);
+            _profile,
+            _workspacePosture,
+            _allowGitWorktrees);
     }
 
     /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off, cua Off).</summary>
@@ -266,6 +292,212 @@ public sealed class NodePolicy
 
         canonicalRoot = canonical;
         return true;
+    }
+
+    /// <summary>
+    /// Validates a named workspace root directory for <c>policy.json</c> <c>workspaceRoots</c>.
+    /// Rejects <c>/</c>, filesystem roots, <c>$HOME</c> (and ancestors), <c>~/.config/meshstead-node</c>
+    /// (and descendants — unconditional across all postures), <c>~/.ssh</c>, <c>~/.gnupg</c>,
+    /// <c>~/.aws</c>, <c>~/.kube</c>, and non-existent directories.
+    /// </summary>
+    public static bool TryValidateWorkspaceRoot(
+        string rawPath,
+        string configDir,
+        out string canonicalPath,
+        out bool isGitRepo,
+        out string? error) =>
+        TryValidateWorkspaceRoot(rawPath, configDir, homeDir: null, out canonicalPath, out isGitRepo, out error);
+
+    /// <summary>
+    /// Overload of <see cref="TryValidateWorkspaceRoot(string,string,out string,out bool,out string?)"/>
+    /// accepting an explicit <paramref name="homeDir"/> for isolated tests.
+    /// </summary>
+    public static bool TryValidateWorkspaceRoot(
+        string rawPath,
+        string configDir,
+        string? homeDir,
+        out string canonicalPath,
+        out bool isGitRepo,
+        out string? error)
+    {
+        canonicalPath = "";
+        isGitRepo = false;
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(rawPath) || rawPath.IndexOf('\0') >= 0)
+        {
+            error = "Workspace root path cannot be empty or contain NUL characters.";
+            return false;
+        }
+
+        var rawHome = string.IsNullOrWhiteSpace(homeDir)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            : homeDir;
+        var canonicalHome = CanonicalizePath(rawHome, rawHome);
+        var effectiveConfigDir = string.IsNullOrWhiteSpace(configDir)
+            ? Path.Combine(canonicalHome, ".config", "meshstead-node")
+            : configDir;
+        var canonicalConfigDir = CanonicalizePath(effectiveConfigDir, canonicalHome);
+
+        var expanded = ExpandHome(rawPath.Trim(), canonicalHome);
+        if (!Path.IsPathFullyQualified(expanded))
+        {
+            error = $"Workspace root '{rawPath}' must be an absolute path (or start with ~/).";
+            return false;
+        }
+
+        if (!Directory.Exists(expanded))
+        {
+            error = $"Workspace root directory does not exist: '{rawPath}'.";
+            return false;
+        }
+
+        string canonical;
+        try
+        {
+            canonical = CanonicalizePath(expanded, canonicalHome);
+        }
+        catch (Exception ex)
+        {
+            error = $"Workspace root '{rawPath}' could not be canonicalized: {ex.Message}";
+            return false;
+        }
+
+        if (!Directory.Exists(canonical))
+        {
+            error = $"Workspace root target is not an existing directory: '{rawPath}'.";
+            return false;
+        }
+
+        var fsRoot = Path.GetPathRoot(canonical);
+        if (fsRoot is not null && PathsEqual(TrimTrailingSep(canonical), TrimTrailingSep(fsRoot)))
+        {
+            error = $"Filesystem root '{rawPath}' cannot be added as a workspace root.";
+            return false;
+        }
+
+        if (PathsEqual(canonical, canonicalHome))
+        {
+            error = "Home directory ($HOME) cannot be added as a workspace root; choose a specific project subdirectory.";
+            return false;
+        }
+
+        if (IsUnderPrefix(canonicalHome, canonical))
+        {
+            error = $"Ancestor of $HOME ('{rawPath}') cannot be added as a workspace root.";
+            return false;
+        }
+
+        var protectedNodeConfig = BuildAlwaysProtectedNodeConfigPrefixes(canonicalHome, canonicalConfigDir);
+        foreach (var cfgPrefix in protectedNodeConfig)
+        {
+            if (IsUnderPrefix(canonical, cfgPrefix) || IsUnderPrefix(cfgPrefix, canonical))
+            {
+                error = $"meshstead-node config directory ('{cfgPrefix}') and its ancestors/descendants can never be added as a workspace root.";
+                return false;
+            }
+        }
+
+        var credentialDirs = BuildCredentialDirPrefixes(canonicalHome);
+        foreach (var credPrefix in credentialDirs)
+        {
+            if (IsUnderPrefix(canonical, credPrefix))
+            {
+                error = $"Protected credential directory ('{rawPath}') cannot be added as a workspace root.";
+                return false;
+            }
+        }
+
+        isGitRepo = Directory.Exists(Path.Combine(canonical, ".git"))
+            || File.Exists(Path.Combine(canonical, ".git"));
+        canonicalPath = canonical;
+        return true;
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="canonicalPath"/> falls inside a protected workspace location.
+    /// <c>~/.config/meshstead-node</c> and <c>configDir</c> are ALWAYS blocked across ALL postures
+    /// (<c>Scrubbed</c>, <c>DevToolchain</c>, and <c>Unconfined</c>); credential dirs
+    /// (<c>~/.ssh</c>, <c>~/.gnupg</c>, <c>~/.aws</c>, <c>~/.kube</c>) are blocked in
+    /// <c>Scrubbed</c> and <c>DevToolchain</c>.
+    /// </summary>
+    public bool IsPathInProtectedWorkspaceLocation(string canonicalPath)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalPath))
+            return true;
+
+        foreach (var prefix in _alwaysProtectedNodeConfigPrefixes)
+        {
+            if (IsUnderPrefix(canonicalPath, prefix))
+                return true;
+        }
+
+        if (_workspacePosture != NodeWorkspacePosture.Unconfined)
+        {
+            foreach (var prefix in _credentialDirPrefixes)
+            {
+                if (IsUnderPrefix(canonicalPath, prefix))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Resolves and re-validates a configured workspace root by alias against current policy.
+    /// </summary>
+    public bool TryResolveWorkspaceRoot(string? alias, out string canonicalPath, out bool isGitRepo, out string? error)
+    {
+        canonicalPath = "";
+        isGitRepo = false;
+        if (!NodeWorkspaceAlias.TryNormalize(alias, out var normalized))
+        {
+            error = $"Invalid workspace root alias '{alias}'.";
+            return false;
+        }
+
+        NodeWorkspaceRootConfig? match = null;
+        foreach (var root in _workspaceRoots)
+        {
+            if (string.Equals(root.Alias, normalized, StringComparison.Ordinal))
+            {
+                match = root;
+                break;
+            }
+        }
+
+        if (match is null)
+        {
+            error = $"Workspace root alias '{normalized}' is not configured on this node.";
+            return false;
+        }
+
+        return TryValidateWorkspaceRoot(match.Path, _configDir, _homeDir, out canonicalPath, out isGitRepo, out error);
+    }
+
+    /// <summary>
+    /// Returns privacy-preserving root advertisements (alias, git flag, directory leaf name only — never raw host paths).
+    /// </summary>
+    public IReadOnlyList<NodeAdvertisedWorkspaceRoot> GetAdvertisedWorkspaceRoots()
+    {
+        if (_profile == NodeDeviceProfile.LanBridge || _workspaceRoots.Count == 0)
+            return [];
+
+        var result = new List<NodeAdvertisedWorkspaceRoot>(_workspaceRoots.Count);
+        foreach (var root in _workspaceRoots)
+        {
+            if (!TryValidateWorkspaceRoot(root.Path, _configDir, _homeDir, out var canonical, out var isGitRepo, out _))
+                continue;
+
+            var leaf = Path.GetFileName(TrimTrailingSep(canonical));
+            if (string.IsNullOrWhiteSpace(leaf))
+                leaf = root.Alias;
+
+            result.Add(new NodeAdvertisedWorkspaceRoot(root.Alias, isGitRepo, leaf));
+        }
+
+        return result;
     }
 
     public static NodePolicy Create(NodePolicyConfig config, string? homeDir = null, string? configDir = null)
@@ -358,6 +590,12 @@ public sealed class NodePolicy
         var effectiveRoots = isLanBridge ? [] : roots;
         var localMcpServers = isLanBridge ? [] : NormalizeMcpServers(config.LocalMcpServers);
         var lanBridge = isLanBridge ? NormalizeLanBridge(config.LanBridge) : null;
+        var workspacePosture = isLanBridge ? NodeWorkspacePosture.Scrubbed : config.WorkspacePosture;
+        var allowGitWorktrees = !isLanBridge && config.AllowGitWorktrees;
+        var allowSshAuthSock = !isLanBridge && config.AllowSshAuthSock;
+        var workspaceRoots = isLanBridge ? [] : NormalizeWorkspaceRoots(config.WorkspaceRoots);
+        var alwaysProtectedNodeConfig = BuildAlwaysProtectedNodeConfigPrefixes(canonicalHome, canonicalConfigDir);
+        var credentialDirs = BuildCredentialDirPrefixes(canonicalHome);
 
         return new NodePolicy(
             profile,
@@ -379,7 +617,13 @@ public sealed class NodePolicy
             config.NativePrompts,
             timeout,
             localMcpServers,
-            lanBridge);
+            lanBridge,
+            workspacePosture,
+            workspaceRoots,
+            allowGitWorktrees,
+            allowSshAuthSock,
+            alwaysProtectedNodeConfig,
+            credentialDirs);
     }
 
     public PolicyEvaluation EvaluateFile(string? rawPath, NodeFileOp op)
@@ -982,6 +1226,56 @@ public sealed class NodePolicy
         return false;
     }
 
+    private static List<NodeWorkspaceRootConfig> NormalizeWorkspaceRoots(List<NodeWorkspaceRootConfig>? raw)
+    {
+        var list = new List<NodeWorkspaceRootConfig>();
+        if (raw is null || raw.Count == 0)
+            return list;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in raw)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Path))
+                continue;
+            if (!NodeWorkspaceAlias.TryNormalize(item.Alias, out var alias))
+                continue;
+            if (!seen.Add(alias))
+                continue;
+            list.Add(new NodeWorkspaceRootConfig(alias, item.Path.Trim()));
+        }
+
+        return list;
+    }
+
+    private static List<string> BuildAlwaysProtectedNodeConfigPrefixes(string homeDir, string configDir)
+    {
+        var list = new List<string>
+        {
+            configDir,
+            CanonicalizePath(Path.Combine(homeDir, ".config", "meshstead-node"), homeDir),
+        };
+        if (OperatingSystem.IsWindows())
+            list.Add(CanonicalizePath(Path.Combine(homeDir, "AppData", "Roaming", "meshstead-node"), homeDir));
+        return list;
+    }
+
+    private static List<string> BuildCredentialDirPrefixes(string homeDir)
+    {
+        var list = new List<string>
+        {
+            CanonicalizePath(Path.Combine(homeDir, ".ssh"), homeDir),
+            CanonicalizePath(Path.Combine(homeDir, ".gnupg"), homeDir),
+            CanonicalizePath(Path.Combine(homeDir, ".aws"), homeDir),
+            CanonicalizePath(Path.Combine(homeDir, ".kube"), homeDir),
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            list.Add(CanonicalizePath(Path.Combine(homeDir, "AppData", "Roaming", "Microsoft", "Credentials"), homeDir));
+            list.Add(CanonicalizePath(Path.Combine(homeDir, "AppData", "Local", "Microsoft", "Credentials"), homeDir));
+        }
+        return list;
+    }
+
     private static List<string> BuildDefaultHardDenyPrefixes(string homeDir, string configDir)
     {
         var list = new List<string>
@@ -1127,6 +1421,13 @@ public sealed class NodePolicy
             return Path.Combine(homeDir, path[2..]);
         return path;
     }
+
+    /// <summary>Returns true when <paramref name="candidate"/> equals or lies inside <paramref name="prefix"/> using platform path comparison.</summary>
+    public static bool IsPathWithinPrefix(string candidate, string prefix) => IsUnderPrefix(candidate, prefix);
+
+    /// <summary>Returns true when <paramref name="candidate"/> lies strictly inside <paramref name="prefix"/> (never equal to it).</summary>
+    public static bool IsPathStrictlyWithinPrefix(string candidate, string prefix) =>
+        !PathsEqual(TrimTrailingSep(candidate), TrimTrailingSep(prefix)) && IsUnderPrefix(candidate, prefix);
 
     private static bool IsUnderPrefix(string candidate, string prefix)
     {

@@ -406,4 +406,48 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(wrapper.get('[data-device-id="d-off"] [data-device-posture]').text()).not.toContain('CUA:')
     expect(wrapper.get('[data-device-id="d-omitted"] [data-device-posture]').text()).not.toContain('CUA:')
   })
+
+  it('renders workspace posture badge, advertised root chips, and CLI setup help without raw paths', async () => {
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd-ws',
+              name: 'WSL Workstation',
+              slug: 'wsl-workstation',
+              tokenPrefix: 'msn_ws123456',
+              os: 'Linux 6.6',
+              arch: 'X64',
+              clientVersion: '0.5.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Allow',
+              workspacePosture: 'DevToolchain',
+              allowGitWorktrees: true,
+              workspaceRoots: [
+                { alias: 'meshstead', isGitRepo: true, displayLeaf: 'meshstead' },
+                { alias: 'scratch', isGitRepo: false, displayLeaf: 'scratch' },
+              ],
+              allowedRootCount: 2,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+          ],
+        },
+      },
+    })
+
+    const roots = wrapper.get('[data-device-id="d-ws"] [data-device-workspace-roots]')
+    expect(roots.get('[data-device-workspace-posture]').text()).toBe('DevToolchain')
+    expect(roots.get('[data-device-root-chip="meshstead"]').text()).toContain('meshstead')
+    expect(roots.get('[data-device-root-chip="meshstead"]').text()).toContain('git')
+    expect(roots.get('[data-device-root-chip="scratch"]').text()).toContain('scratch')
+    expect(roots.get('[data-device-root-chip="scratch"]').text()).not.toContain('git')
+    expect(wrapper.get('[data-workspace-roots-help]').text()).toContain('meshstead-node policy add-root myrepo ~/src/myrepo')
+  })
 })
