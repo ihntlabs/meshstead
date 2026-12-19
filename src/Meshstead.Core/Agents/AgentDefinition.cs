@@ -20,6 +20,22 @@ public enum ReasoningEffort
     High = 3,
 }
 
+/// <summary>How an agent executes its turns.</summary>
+public enum AgentRuntimeKind
+{
+    Native = 0,
+    ExternalAcp = 1,
+}
+
+/// <summary>Metadata linking a personal <see cref="AgentRuntimeKind.ExternalAcp"/> agent to a paired <c>meshstead-node</c> device.</summary>
+public sealed record ExternalAgentConfig(
+    Guid DeviceId,
+    string DeviceName,
+    string AcpAgentSlug,
+    string PresetKind,
+    string? DefaultWorkspaceRootAlias = null,
+    List<string>? LoopbackMcpTools = null);
+
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
 public sealed class AgentDefinition
 {
@@ -108,6 +124,19 @@ public sealed class AgentDefinition
     /// </summary>
     public ModelRoutingPolicy? ModelRouting { get; set; }
 
+    /// <summary>Execution runtime for this agent (<see cref="AgentRuntimeKind.Native"/> for legacy agents).</summary>
+    public AgentRuntimeKind Runtime { get; set; } = AgentRuntimeKind.Native;
+
+    /// <summary>Owner person id for personal agents (e.g. bridged ACP device agents). Null for shared/org agents.</summary>
+    public Guid? OwnerPersonId { get; set; }
+
+    /// <summary>Bridged ACP device metadata when <see cref="Runtime"/> is <see cref="AgentRuntimeKind.ExternalAcp"/>.</summary>
+    public ExternalAgentConfig? External { get; set; }
+
+    /// <summary>True for personal bridged external CLI agents owned by a single person.</summary>
+    [JsonIgnore]
+    public bool IsPersonalExternal => Runtime == AgentRuntimeKind.ExternalAcp && OwnerPersonId is not null;
+
     [JsonIgnore]
     public ModelRoutingPolicy EffectiveModelRouting => ModelRouting ?? ModelRoutingPolicy.Disabled;
 
@@ -156,6 +185,13 @@ public sealed class AgentDefinition
         copy.Fallbacks = [.. Fallbacks];
         copy.GroupIds = [.. GroupIds];
         copy.KnowledgeCollectionIds = [.. KnowledgeCollectionIds];
+        if (External is { } external)
+        {
+            copy.External = external with
+            {
+                LoopbackMcpTools = external.LoopbackMcpTools is null ? null : [.. external.LoopbackMcpTools],
+            };
+        }
         return copy;
     }
 

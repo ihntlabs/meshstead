@@ -37,6 +37,16 @@ public sealed record SignalRToolResultInvocation(
     string Target,
     NodeToolResponse[] Arguments);
 
+public sealed record SignalRAcpEventInvocation(
+    int Type,
+    string Target,
+    NodeAcpStreamEvent[] Arguments);
+
+public sealed record SignalRAcpPermissionDecisionInvocation(
+    int Type,
+    string Target,
+    NodeAcpPermissionDecision[] Arguments);
+
 public sealed record SignalRPingFrame(int Type);
 
 /// <summary>
@@ -87,6 +97,19 @@ public static class SignalRFraming
         EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
             new SignalRToolResultInvocation(TypeInvocation, NodeHubMethods.ReportToolResult, [response]),
             NodeProtocolJsonContext.Default.SignalRToolResultInvocation));
+
+    public static byte[] EncodeAcpEvent(NodeAcpStreamEvent acpEvent) =>
+        EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
+            new SignalRAcpEventInvocation(TypeInvocation, NodeHubMethods.ReportAcpEvent, [acpEvent]),
+            NodeProtocolJsonContext.Default.SignalRAcpEventInvocation));
+
+    public static byte[] EncodeAcpPermissionDecision(NodeAcpPermissionDecision decision) =>
+        EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
+            new SignalRAcpPermissionDecisionInvocation(TypeInvocation, NodeHubMethods.DeliverAcpPermissionDecision, [decision]),
+            NodeProtocolJsonContext.Default.SignalRAcpPermissionDecisionInvocation));
+
+    public static bool TryReadAcpPermissionDecision(SignalRMessageEnvelope envelope, out NodeAcpPermissionDecision? decision) =>
+        TryReadFirstArg(envelope, NodeProtocolJsonContext.Default.NodeAcpPermissionDecision, out decision);
 
     public static byte[] EncodeBytes(ReadOnlySpan<byte> jsonPayload)
     {

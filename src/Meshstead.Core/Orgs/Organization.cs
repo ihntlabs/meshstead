@@ -67,6 +67,12 @@ public sealed class Organization
     public bool AllowDirectNodeWorkspaces { get; set; } = true;
 
     /// <summary>
+    /// Whether members may advertise and chat with personal external CLI agents bridged over ACP via <c>meshstead-node</c>.
+    /// Defaults to <c>true</c> (zero-config out of the box); admins can disable external node agents org-wide.
+    /// </summary>
+    public bool AllowExternalNodeAgents { get; set; } = true;
+
+    /// <summary>
     /// Optional org-wide provider and model override for quiet-thread background skill reviews.
     /// Null uses each agent's own provider chain.
     /// </summary>

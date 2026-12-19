@@ -157,6 +157,56 @@ public sealed record NodeWorkspaceCallResult(
     string? ErrorCode = null,
     string? ErrorMessage = null);
 
+public sealed record NodeAcpPlanItemUpdate(string Content, string Status);
+
+public sealed record NodeAcpPermissionOptionUpdate(string OptionId, string Name, string Kind);
+
+public sealed record NodeAcpPermissionPromptUpdate(
+    string PermissionId,
+    string ToolTitle,
+    string Kind,
+    IReadOnlyList<NodeAcpPermissionOptionUpdate> Options);
+
+/// <summary>Incremental ACP turn update forwarded from <c>NodeHub.ReportAcpEvent</c> to <c>RunExternalAgentTurnHandler</c>.</summary>
+public sealed record NodeAcpTurnUpdate(
+    string CallKey,
+    int Seq,
+    string Kind,
+    string? Text = null,
+    string? ToolCallId = null,
+    string? ToolTitle = null,
+    string? ToolStatus = null,
+    IReadOnlyList<NodeAcpPlanItemUpdate>? Plan = null,
+    NodeAcpPermissionPromptUpdate? Permission = null,
+    bool? LocallyGranted = null,
+    string? LocalMode = null);
+
+/// <summary>Request payload for invoking one bridged external ACP turn over <c>/hubs/node</c>.</summary>
+public sealed record NodeAcpTurnRequest(
+    Guid OrgId,
+    Guid OwnerPersonId,
+    Guid DeviceId,
+    TurnContext Turn,
+    string AgentSlug,
+    string? ExistingSessionId,
+    string PromptText,
+    string? FallbackHistorySummary,
+    string? BoundRootAlias,
+    int BoundMode,
+    string? WorktreeBranch,
+    string? WorkspaceKey,
+    bool AutoApproveAll);
+
+/// <summary>Terminal outcome of a bridged external ACP turn invocation.</summary>
+public sealed record NodeAcpTurnResult(
+    bool Ok,
+    string? SessionId,
+    string FinalText,
+    string? StopReason,
+    bool ReCreatedSession,
+    string? ErrorCode = null,
+    string? ErrorMessage = null);
+
 /// <summary>Live chat status banner payload when a local <c>Ask</c> approval wait starts, resumes, or finishes.</summary>
 public sealed record NodeApprovalBanner(
     Guid ThreadId,
@@ -239,6 +289,23 @@ public interface INodeBridge
             BinaryBytes: null,
             ErrorCode: "not_implemented",
             ErrorMessage: "Node workspace routing is not configured."));
+
+    /// <summary>
+    /// Dispatches a bridged external ACP agent turn (<c>acp_turn</c>) to a paired personal device over <c>/hubs/node</c>.
+    /// Streams incremental updates via <paramref name="onEvent"/> until the turn finishes, fails, or is cancelled.
+    /// </summary>
+    Task<NodeAcpTurnResult> InvokeAcpTurnAsync(
+        NodeAcpTurnRequest request,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask> onEvent,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeAcpTurnResult(
+            Ok: false,
+            SessionId: null,
+            FinalText: "",
+            StopReason: null,
+            ReCreatedSession: false,
+            ErrorCode: "not_implemented",
+            ErrorMessage: "External ACP turn routing is not configured."));
 }
 
 /// <summary>Default no-op bridge used when no live SignalR host is registered (e.g. unit tests).</summary>
@@ -286,6 +353,19 @@ public sealed class NullNodeBridge : INodeBridge
             Ok: false,
             PayloadJson: "",
             BinaryBytes: null,
+            ErrorCode: "device_offline",
+            ErrorMessage: "No paired device is currently connected."));
+
+    public Task<NodeAcpTurnResult> InvokeAcpTurnAsync(
+        NodeAcpTurnRequest request,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask> onEvent,
+        CancellationToken ct) =>
+        Task.FromResult(new NodeAcpTurnResult(
+            Ok: false,
+            SessionId: null,
+            FinalText: "",
+            StopReason: null,
+            ReCreatedSession: false,
             ErrorCode: "device_offline",
             ErrorMessage: "No paired device is currently connected."));
 }

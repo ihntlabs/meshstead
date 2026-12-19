@@ -30,6 +30,7 @@ const {
   uninstalled,
   loading,
   editing,
+  isExternalAcp,
   form,
   dirty,
   isNew,
@@ -111,6 +112,9 @@ function turnOffAllTools() {
         <CardTitle>{{ isNew ? 'New agent' : form.displayName }}</CardTitle>
       </CardHeader>
       <CardContent>
+        <p v-if="isExternalAcp" data-external-acp-notice role="status" class="mb-4 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2.5 text-sm text-primary">
+          Managed by <code class="font-mono text-xs">meshstead-node</code>. Runtime, model, routing, and tools are configured locally on the owner's workstation.
+        </p>
         <form id="agent-form" @submit.prevent="save">
           <FieldGroup>
             <div class="grid gap-4 sm:grid-cols-2">
@@ -139,8 +143,8 @@ function turnOffAllTools() {
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>
-                <Select :model-value="form.provider" @update:model-value="(v) => chooseProvider(String(v))">
-                  <SelectTrigger id="agent-provider" class="w-full"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
+                <Select :model-value="form.provider" :disabled="isExternalAcp" @update:model-value="(v) => chooseProvider(String(v))">
+                  <SelectTrigger id="agent-provider" class="w-full" :disabled="isExternalAcp"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
                       <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
@@ -152,8 +156,8 @@ function turnOffAllTools() {
               <Field :data-invalid="notOffered ? true : undefined">
                 <FieldLabel for="agent-model">Model</FieldLabel>
                 <template v-if="offered.models">
-                  <Select v-model="form.model">
-                    <SelectTrigger id="agent-model" class="w-full" :aria-invalid="notOffered ? true : undefined">
+                  <Select v-model="form.model" :disabled="isExternalAcp">
+                    <SelectTrigger id="agent-model" class="w-full" :disabled="isExternalAcp" :aria-invalid="notOffered ? true : undefined">
                       <SelectValue placeholder="Choose a model" />
                     </SelectTrigger>
                     <SelectContent>
@@ -171,6 +175,7 @@ function turnOffAllTools() {
                     autocorrect="off"
                     autocapitalize="none"
                     spellcheck="false"
+                    :disabled="isExternalAcp"
                     required
                   />
                   <FieldDescription v-if="offered.error">{{ offered.error }} Enter the exact model ID from the provider.</FieldDescription>
@@ -187,12 +192,12 @@ function turnOffAllTools() {
               <FieldDescription>Optional system instructions for this agent's persona.</FieldDescription>
             </Field>
 
-            <FieldSet>
+            <FieldSet :disabled="isExternalAcp" :class="isExternalAcp && 'opacity-60'">
               <FieldLegend variant="label">Tools</FieldLegend>
               <FieldDescription>Enabled tools for this agent. Tools marked “requires approval” prompt before each run.</FieldDescription>
               <div ref="allToolsButtons" class="flex flex-wrap gap-2" role="group" aria-label="All tools">
-                <Button type="button" size="sm" variant="outline" data-tools-on-all class="pointer-coarse:min-h-11" :disabled="loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
-                <Button type="button" size="sm" variant="outline" data-tools-off-all class="pointer-coarse:min-h-11" :disabled="loading || !tools.some((t) => form.tools.includes(t.name))" @click="turnOffAllTools">Turn off all</Button>
+                <Button type="button" size="sm" variant="outline" data-tools-on-all class="pointer-coarse:min-h-11" :disabled="isExternalAcp || loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
+                <Button type="button" size="sm" variant="outline" data-tools-off-all class="pointer-coarse:min-h-11" :disabled="isExternalAcp || loading || !tools.some((t) => form.tools.includes(t.name))" @click="turnOffAllTools">Turn off all</Button>
               </div>
               <div v-if="loading" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
                 <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
@@ -220,7 +225,7 @@ function turnOffAllTools() {
                 <div class="grid gap-4 sm:grid-cols-2">
                   <Field>
                     <FieldLabel for="agent-context-window">Context window (tokens)</FieldLabel>
-                    <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" />
+                    <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" :disabled="isExternalAcp" />
                     <FieldDescription>Leave empty to use the provider's reported limit (defaults to 32,000).</FieldDescription>
                   </Field>
                   <Field :data-invalid="commandSecondsInvalid ? true : undefined">
@@ -259,17 +264,19 @@ function turnOffAllTools() {
                   </Field>
                 </div>
 
-                <AgentModelRoutingSection
-                  v-model:fallbacks="form.fallbacks"
-                  v-model:escalation-provider="form.escalationProvider"
-                  v-model:escalation-model="form.escalationModel"
-                  v-model:model-routing="form.modelRouting"
-                  :providers="providers"
-                  :max-backups="maxBackups"
-                  :routing-invalid="modelRoutingInvalid"
-                  :escalation-model-missing="escalationModelMissing"
-                  @add-backup="addBackup"
-                />
+                <fieldset :disabled="isExternalAcp" :class="isExternalAcp && 'opacity-60'">
+                  <AgentModelRoutingSection
+                    v-model:fallbacks="form.fallbacks"
+                    v-model:escalation-provider="form.escalationProvider"
+                    v-model:escalation-model="form.escalationModel"
+                    v-model:model-routing="form.modelRouting"
+                    :providers="providers"
+                    :max-backups="maxBackups"
+                    :routing-invalid="modelRoutingInvalid"
+                    :escalation-model-missing="escalationModelMissing"
+                    @add-backup="addBackup"
+                  />
+                </fieldset>
 
                 <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
                   <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
@@ -328,7 +335,7 @@ function turnOffAllTools() {
             <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
             <div v-if="!isNew" class="flex items-center justify-between border-t pt-4">
               <div class="text-sm text-muted-foreground">Archiving hides this agent from new threads and removes it from rooms.</div>
-              <Button type="button" variant="destructive" size="sm" data-archive-agent class="pointer-coarse:min-h-11" :disabled="busy" @click="confirmArchive = true">
+              <Button type="button" variant="destructive" size="sm" data-archive-agent class="pointer-coarse:min-h-11" :disabled="isExternalAcp || busy" @click="confirmArchive = true">
                 Archive agent
               </Button>
             </div>
@@ -343,7 +350,7 @@ function turnOffAllTools() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard class="pointer-coarse:min-h-11" :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || escalationModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="isExternalAcp || busy || !form.provider || !form.model.trim() || backupModelMissing || escalationModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
     <ConfirmDialog

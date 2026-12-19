@@ -38,6 +38,7 @@ public sealed class SignalRNodeClient
     private NodePolicy _policy => _policyHolder.Current;
     private readonly NodeFileToolExecutor _executor;
     private readonly NodeWorkspaceExecutor? _workspaceExecutor;
+    private readonly NodeAcpRunner? _acpRunner;
     private readonly NodeLanBridgeRunner? _lanBridgeRunner;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeMcpLeaseManager? _mcpLeaseManager;
@@ -72,7 +73,8 @@ public sealed class SignalRNodeClient
         NodeMcpLeaseManager? mcpLeaseManager = null,
         NodeMcpManager? mcpManager = null,
         NodeLanBridgeRunner? lanBridgeRunner = null,
-        NodeWorkspaceExecutor? workspaceExecutor = null)
+        NodeWorkspaceExecutor? workspaceExecutor = null,
+        NodeAcpRunner? acpRunner = null)
         : this(
             credentials,
             new NodePolicyHolder(policy),
@@ -87,7 +89,8 @@ public sealed class SignalRNodeClient
             mcpLeaseManager,
             mcpManager,
             lanBridgeRunner,
-            workspaceExecutor) { }
+            workspaceExecutor,
+            acpRunner) { }
 
     public SignalRNodeClient(
         NodeCredentials credentials,
@@ -103,12 +106,14 @@ public sealed class SignalRNodeClient
         NodeMcpLeaseManager? mcpLeaseManager = null,
         NodeMcpManager? mcpManager = null,
         NodeLanBridgeRunner? lanBridgeRunner = null,
-        NodeWorkspaceExecutor? workspaceExecutor = null)
+        NodeWorkspaceExecutor? workspaceExecutor = null,
+        NodeAcpRunner? acpRunner = null)
     {
         _credentials = credentials;
         _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         _executor = executor;
         _workspaceExecutor = workspaceExecutor;
+        _acpRunner = acpRunner;
         _lanBridgeRunner = lanBridgeRunner;
         _cuaLeaseManager = cuaLeaseManager ?? executor.CuaLeaseManager;
         _mcpLeaseManager = mcpLeaseManager ?? executor.McpLeaseManager;
@@ -160,7 +165,8 @@ public sealed class SignalRNodeClient
                 Profile: NodeDeviceProfile.LanBridge,
                 WorkspacePosture: NodeWorkspacePosture.Scrubbed,
                 AllowGitWorktrees: false,
-                WorkspaceRoots: []));
+                WorkspaceRoots: [],
+                Agents: []));
         }
 
         return NodeMcpPayloadCapper.CapHello(new NodeHello(
@@ -175,7 +181,8 @@ public sealed class SignalRNodeClient
             Profile: _policy.Profile,
             WorkspacePosture: _policy.WorkspacePosture,
             AllowGitWorktrees: _policy.AllowGitWorktrees,
-            WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots()));
+            WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots(),
+            Agents: _policy.GetAdvertisedAgents()));
     }
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(
@@ -311,6 +318,7 @@ public sealed class SignalRNodeClient
                 // Daemon shutting down: kill all in-flight process groups immediately.
                 CancelDisconnectGraceTimer();
                 _ledger.CancelAllInFlight();
+                _acpRunner?.CancelAll();
                 _workspaceExecutor?.StopAllProcesses();
             }
             else if (_ledger.InFlightCount > 0)
@@ -378,6 +386,7 @@ public sealed class SignalRNodeClient
         {
             CancelDisconnectGraceTimer();
             _ledger.CancelAllInFlight();
+            _acpRunner?.CancelAll();
             _workspaceExecutor?.StopAllProcesses();
         }
     }
@@ -480,10 +489,17 @@ public sealed class SignalRNodeClient
                     && cancelReq is not null)
                 {
                     _ledger.CancelCall(cancelReq.CallKey);
+                    _acpRunner?.CancelTurn(cancelReq.CallKey);
                     if (_cuaLeaseManager.Revoke($"Cancelled tool call {cancelReq.CallKey}: {cancelReq.Reason}"))
                         _log?.Invoke($"Revoked active CUA desktop control lease on CancelTool ({cancelReq.CallKey}).");
                     if (_mcpLeaseManager is not null && _mcpLeaseManager.RevokeAll($"Cancelled tool call {cancelReq.CallKey}: {cancelReq.Reason}") > 0)
                         _log?.Invoke($"Revoked active local MCP leases on CancelTool ({cancelReq.CallKey}).");
+                }
+                else if (string.Equals(envelope.Target, NodeHubMethods.DeliverAcpPermissionDecision, StringComparison.Ordinal)
+                    && SignalRFraming.TryReadAcpPermissionDecision(envelope, out var permDecision)
+                    && permDecision is not null)
+                {
+                    _acpRunner?.DeliverServerPermissionDecision(permDecision);
                 }
                 return true;
 
@@ -517,6 +533,22 @@ public sealed class SignalRNodeClient
             if (_policy.Profile == NodeDeviceProfile.LanBridge && _lanBridgeRunner is not null)
             {
                 response = await _lanBridgeRunner.ExecuteAsync(req, callCts!.Token).ConfigureAwait(false);
+            }
+            else if (string.Equals(req.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal))
+            {
+                if (_policy.Profile == NodeDeviceProfile.LanBridge || _acpRunner is null)
+                {
+                    response = new NodeToolResponse(
+                        req.CallKey,
+                        Ok: false,
+                        Content: "",
+                        ErrorCode: NodeToolErrorCode.PolicyOff,
+                        ErrorMessage: "ACP bridged agents are not enabled on this node.");
+                }
+                else
+                {
+                    response = await _acpRunner.ExecuteTurnAsync(req, SendAcpEventAsync, callCts!.Token).ConfigureAwait(false);
+                }
             }
             else if (NodeWorkspaceToolNames.IsWorkspaceTool(req.Tool))
             {
@@ -586,6 +618,21 @@ public sealed class SignalRNodeClient
             await SendRawAsync(ws, SignalRFraming.EncodeToolStatus(status), CancellationToken.None).ConfigureAwait(false);
         }
         catch { }
+    }
+
+    internal async Task SendAcpEventAsync(NodeAcpStreamEvent acpEvent)
+    {
+        var ws = GetCurrentSocket();
+        if (ws is null || ws.State != WebSocketState.Open) return;
+        try
+        {
+            var encoded = SignalRFraming.EncodeAcpEvent(acpEvent);
+            await SendRawAsync(ws, encoded, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"Failed to send ACP stream event #{acpEvent.Seq} ({acpEvent.Kind}) for {acpEvent.CallKey}: {ex.Message}");
+        }
     }
 
     internal async Task<bool> TrySendResultAsync(WebSocket ws, NodeToolResponse response, CancellationToken ct)

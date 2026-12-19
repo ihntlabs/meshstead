@@ -16,7 +16,8 @@ public sealed record NodeConnectionSnapshot(
     bool Paused,
     NodeWorkspacePosture WorkspacePosture,
     bool AllowGitWorktrees,
-    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots);
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
+    IReadOnlyList<NodeAdvertisedAgent>? AcpAgents = null);
 
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
@@ -62,6 +63,7 @@ public sealed class NodeConnectionRegistry
         public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
         public bool AllowGitWorktrees { get; set; } = true;
         public IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots { get; set; } = [];
+        public IReadOnlyList<NodeAdvertisedAgent> AcpAgents { get; set; } = [];
         public IReadOnlyList<Meshstead.Devices.NodeBridgeServiceInfo>? BridgeServices { get; set; }
         public IReadOnlyList<NodeBridgeMcpServerInfo>? BridgeMcpServers { get; set; }
         public bool Paused { get; set; }
@@ -88,6 +90,10 @@ public sealed class NodeConnectionRegistry
         public required string CallKey { get; init; }
         public required TaskCompletionSource<NodeBridgeCallResult> Tcs { get; init; }
         public Func<NodeBridgeStatusUpdate, Task>? OnStatus { get; init; }
+        public Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? OnAcpEvent { get; init; }
+        internal readonly Lock AcpSeqLock = new();
+        internal readonly HashSet<int> SeenAcpSeqs = [];
+        internal const int MaxTrackedAcpEvents = 20_000;
         public volatile string? CurrentState;
         public volatile string? CurrentSummary;
         public volatile string? CurrentApprovalId;
@@ -208,12 +214,14 @@ public sealed class NodeConnectionRegistry
                     : NodeWorkspacePosture.Scrubbed;
                 state.AllowGitWorktrees = hello.AllowGitWorktrees;
                 state.WorkspaceRoots = SanitizeAdvertisedWorkspaceRoots(hello.WorkspaceRoots);
+                state.AcpAgents = SanitizeAdvertisedAcpAgents(hello.Agents);
             }
             else
             {
                 state.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
                 state.AllowGitWorktrees = false;
                 state.WorkspaceRoots = [];
+                state.AcpAgents = [];
             }
             state.Os = hello.Os;
             state.Arch = hello.Arch;
@@ -460,7 +468,8 @@ public sealed class NodeConnectionRegistry
                 s.Paused,
                 s.WorkspacePosture,
                 s.AllowGitWorktrees,
-                s.WorkspaceRoots);
+                s.WorkspaceRoots,
+                s.AcpAgents);
         }
     }
 
@@ -474,7 +483,8 @@ public sealed class NodeConnectionRegistry
         string deviceName,
         string tool,
         string callKey,
-        Func<NodeBridgeStatusUpdate, Task>? onStatus)
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? onAcpEvent = null)
     {
         var pending = new PendingCall
         {
@@ -489,6 +499,7 @@ public sealed class NodeConnectionRegistry
             CallKey = callKey,
             Tcs = new TaskCompletionSource<NodeBridgeCallResult>(TaskCreationOptions.RunContinuationsAsynchronously),
             OnStatus = onStatus,
+            OnAcpEvent = onAcpEvent,
         };
         if (!_pendingCalls.TryAdd(callKey, pending))
             throw new InvalidOperationException($"Call key '{callKey}' is already pending.");
@@ -524,6 +535,76 @@ public sealed class NodeConnectionRegistry
                 p.CurrentApprovalId));
         }
         return list;
+    }
+
+    public bool TryGetActiveAcpCallForTurn(Guid turnId, out Guid deviceId, out string callKey)
+    {
+        foreach (var p in _pendingCalls.Values)
+        {
+            if (p.TurnId == turnId && string.Equals(p.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal))
+            {
+                deviceId = p.DeviceId;
+                callKey = p.CallKey;
+                return true;
+            }
+        }
+        deviceId = Guid.Empty;
+        callKey = "";
+        return false;
+    }
+
+    public async Task ReportAcpEventAsync(string connectionId, NodeAcpStreamEvent ev)
+    {
+        if (!TryGetDeviceForConnection(connectionId, out var deviceId)) return;
+        if (!_pendingCalls.TryGetValue(ev.CallKey, out var pending)
+            || pending.DeviceId != deviceId
+            || !string.Equals(pending.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (pending.OnAcpEvent is not { } callback)
+            return;
+
+        lock (pending.AcpSeqLock)
+        {
+            if (pending.SeenAcpSeqs.Count >= PendingCall.MaxTrackedAcpEvents)
+                return;
+            if (!pending.SeenAcpSeqs.Add(ev.Seq))
+                return;
+        }
+
+        var boundedText = CapUtf8(ev.Text, NodeLimits.MaxAcpEventTextBytes);
+        var plan = ev.Plan?.Select(p => new NodeAcpPlanItemUpdate(p.Content, p.Status)).ToList();
+        var perm = ev.Permission is { } pr
+            ? new NodeAcpPermissionPromptUpdate(
+                pr.PermissionId,
+                pr.ToolTitle,
+                pr.Kind,
+                pr.Options.Select(o => new NodeAcpPermissionOptionUpdate(o.OptionId, o.Name, o.Kind)).ToList())
+            : null;
+
+        var update = new NodeAcpTurnUpdate(
+            ev.CallKey,
+            ev.Seq,
+            ev.Kind,
+            boundedText,
+            ev.ToolCallId,
+            ev.ToolTitle,
+            ev.ToolStatus,
+            plan,
+            perm,
+            ev.LocallyGranted,
+            ev.LocalMode);
+
+        try
+        {
+            await callback(update, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Stream callback errors must not break hub dispatch.
+        }
     }
 
     public IReadOnlyList<(Guid DeviceId, string CallKey)> GetPendingCallsForTurn(Guid turnId)
@@ -974,6 +1055,58 @@ public sealed class NodeConnectionRegistry
         if (string.IsNullOrWhiteSpace(mediaType)) return null;
         var norm = mediaType.Trim().ToLowerInvariant();
         return norm == "image/jpg" ? "image/jpeg" : norm;
+    }
+
+    internal static IReadOnlyList<NodeAdvertisedAgent> SanitizeAdvertisedAcpAgents(
+        IReadOnlyList<NodeAdvertisedAgent>? agents)
+    {
+        if (agents is null || agents.Count == 0)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<NodeAdvertisedAgent>(Math.Min(agents.Count, NodeLimits.MaxAcpAgents));
+        foreach (var agent in agents)
+        {
+            if (list.Count >= NodeLimits.MaxAcpAgents)
+                break;
+            if (agent is null || !NodeAcpSlug.TryNormalize(agent.Slug, out var slug) || !seen.Add(slug))
+                continue;
+
+            var preset = NodeAcpPresets.Find(agent.Preset);
+            if (preset is null)
+                continue;
+
+            var displayName = string.IsNullOrWhiteSpace(agent.DisplayName)
+                ? preset.DisplayName
+                : agent.DisplayName.Trim();
+            if (displayName.Length > 100)
+                displayName = displayName[..100];
+
+            string? rootAlias = null;
+            if (!string.IsNullOrWhiteSpace(agent.DefaultRootAlias)
+                && NodeWorkspaceAlias.TryNormalize(agent.DefaultRootAlias, out var normalizedAlias))
+            {
+                rootAlias = normalizedAlias;
+            }
+
+            list.Add(new NodeAdvertisedAgent(slug, preset.Kind, displayName, rootAlias));
+        }
+
+        return list;
+    }
+
+    private static string? CapUtf8(string? value, int maxBytes)
+    {
+        if (value is null || System.Text.Encoding.UTF8.GetByteCount(value) <= maxBytes)
+            return value;
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+        var len = Math.Min(bytes.Length, maxBytes);
+        while (len > 0 && (bytes[len - 1] & 0xC0) == 0x80)
+            len--;
+        if (len > 0 && bytes[len - 1] >= 0xC0)
+            len--;
+        return System.Text.Encoding.UTF8.GetString(bytes, 0, len);
     }
 
     private static IReadOnlyList<NodeAdvertisedWorkspaceRoot> SanitizeAdvertisedWorkspaceRoots(

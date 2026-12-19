@@ -19,6 +19,7 @@ import {
   listProviders,
   renameAdminOrg,
   setAdminDirectNodeWorkspaces,
+  setAdminExternalNodeAgents,
   setAdminPersonalDevices,
   setAdminSkillReviewModel,
   type SkillReviewModel,
@@ -37,6 +38,7 @@ const reviewModelError = shallowRef<string | null>(null)
 const hydrated = shallowRef(false)
 const allowPersonalDevices = shallowRef(true)
 const allowDirectNodeWorkspaces = shallowRef(true)
+const allowExternalNodeAgents = shallowRef(true)
 const reviewProvider = shallowRef('')
 const reviewModel = shallowRef('')
 
@@ -44,6 +46,8 @@ const personalDevicesToggleId = useId()
 const personalDevicesDescId = useId()
 const directNodeWorkspacesToggleId = useId()
 const directNodeWorkspacesDescId = useId()
+const externalNodeAgentsToggleId = useId()
+const externalNodeAgentsDescId = useId()
 const reviewProviderId = useId()
 const reviewModelId = useId()
 
@@ -61,6 +65,7 @@ watch(
     if (!v) return
     allowPersonalDevices.value = v.allowPersonalDevices ?? true
     allowDirectNodeWorkspaces.value = v.allowDirectNodeWorkspaces ?? true
+    allowExternalNodeAgents.value = v.allowExternalNodeAgents ?? true
     if (hydrated.value) return
     hydrated.value = true
     name.value = v.name
@@ -129,6 +134,22 @@ const directNodeWorkspacesMutation = useMutation({
   },
   onError: (e) => {
     const message = e instanceof ApiError ? e.message : 'Could not update direct node workspaces setting.'
+    devicesError.value = message
+    toast.error(message)
+  },
+})
+
+const externalNodeAgentsMutation = useMutation({
+  mutationFn: (nextAllowed: boolean) => setAdminExternalNodeAgents(nextAllowed),
+  onMutate: () => { devicesError.value = null },
+  onSuccess: (updated) => {
+    allowExternalNodeAgents.value = updated.allowExternalNodeAgents
+    toast.success(updated.allowExternalNodeAgents ? 'External bridged node agents enabled.' : 'External bridged node agents disabled.')
+    void queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
+  },
+  onError: (e) => {
+    const message = e instanceof ApiError ? e.message : 'Could not update external bridged node agents setting.'
     devicesError.value = message
     toast.error(message)
   },
@@ -280,6 +301,15 @@ function submit() {
             </label>
             <FieldDescription :id="directNodeWorkspacesDescId">
               Allows members to bind a private chat directly to a live local folder without a Git worktree. Turning this off unbinds active direct-folder rooms while preserving Git worktree bindings.
+            </FieldDescription>
+          </Field>
+          <Field>
+            <label :class="['flex min-h-12 items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 pointer-coarse:min-h-11', allowPersonalDevices ? 'cursor-pointer' : 'cursor-not-allowed opacity-60']">
+              <Checkbox :id="externalNodeAgentsToggleId" data-allow-external-node-agents class="mt-0.5" :model-value="allowExternalNodeAgents" :disabled="!allowPersonalDevices || externalNodeAgentsMutation.isPending.value" :aria-describedby="externalNodeAgentsDescId" @update:model-value="(v) => externalNodeAgentsMutation.mutate(v === true)" />
+              <span class="font-semibold">Allow external bridged node agents</span>
+            </label>
+            <FieldDescription :id="externalNodeAgentsDescId">
+              Allows members to bridge local ACP agents (such as Claude Code or Codex) from their workstation into private 1-on-1 chats.
             </FieldDescription>
           </Field>
         </div>

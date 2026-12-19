@@ -148,12 +148,14 @@ export function useAgents() {
   const toolsQuery = useQuery({ queryKey: keys.tools.all(), queryFn: listTools })
   const sandboxQuery = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
 
-  const agents = computed(() => agentsQuery.data.value ?? [])
+  const agents = computed(() => (agentsQuery.data.value ?? []).filter((a) => !a.isPersonalExternal))
   const providers = computed(() => providerNamesQuery.data.value ?? [])
   const installed = computed(() => toolsQuery.data.value ?? [])
   const tools = computed(() => installed.value.filter((t) => !t.automatic))
 
   const editing = shallowRef<string | null>(null)
+  const editingAgent = computed(() => (editing.value ? (agentsQuery.data.value ?? []).find((a) => a.id === editing.value) ?? null : null))
+  const isExternalAcp = computed(() => editingAgent.value?.runtime === 'ExternalAcp')
   const form = ref<AgentDraft>(blankAgentDraft())
   const baseline = ref<AgentDraft>(blankAgentDraft())
 
@@ -327,7 +329,8 @@ export function useAgents() {
         form.value.provider ||= providerList[0] ?? ''
         return
       }
-      if (agentList[0]) open(agentList[0])
+      const orgAgents = agentList.filter((a) => !a.isPersonalExternal)
+      if (orgAgents[0]) open(orgAgents[0])
       else openNew()
     },
     { immediate: true },
@@ -401,7 +404,7 @@ export function useAgents() {
   })
 
   function save() {
-    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
+    if (isExternalAcp.value || commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
     const draft = copyDraft(form.value)
     const { id, ...rest } = draft
     const hadEscalation = Boolean(baseline.value.escalationProvider && baseline.value.escalationModel.trim())
@@ -443,6 +446,7 @@ export function useAgents() {
     uninstalled,
     loading,
     editing,
+    isExternalAcp,
     form,
     dirty,
     isNew,

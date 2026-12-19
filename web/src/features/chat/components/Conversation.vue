@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, Zap } from '@lucide/vue'
+import { ArrowDown, PauseCircle, WifiOff, Zap } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -78,13 +78,40 @@ const activeTypingTurns = computed(() =>
 const failedTurns = computed(() =>
   chat.liveTimeline.filter((item): item is Extract<typeof item, { kind: 'failed' }> => item.kind === 'failed'),
 )
+const currentPrivateAgent = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.kind !== 'Private' || room.agents.length === 0) return null
+  return chat.agents.find((a) => a.id === room.agents[0]) ?? null
+})
+const bridgedUnavailable = computed(() => {
+  const agent = currentPrivateAgent.value
+  if (!agent || agent.runtime !== 'ExternalAcp') return null
+  const ext = agent.external
+  if (!ext) return null
+  if (!ext.deviceOnline) {
+    return {
+      kind: 'offline' as const,
+      placeholder: `${ext.deviceName} is offline.`,
+      message: `${ext.deviceName} is offline — start meshstead-node on your workstation to chat with @${agent.displayName}.`,
+    }
+  }
+  if (ext.devicePaused) {
+    return {
+      kind: 'paused' as const,
+      placeholder: `${ext.deviceName} is paused.`,
+      message: `${ext.deviceName} is paused — resume it on your workstation or in Settings to chat with @${agent.displayName}.`,
+    }
+  }
+  return null
+})
+const composerIsDisabled = computed(() => chat.composerDisabled || Boolean(bridgedUnavailable.value))
 const voiceCall = useVoiceConversation({
   typing: activeTypingTurns,
   messages: computed(() => chat.messages),
   failures: failedTurns,
   currentThreadId: computed(() => chat.currentThreadId),
   currentRoomId: computed(() => chat.currentRoomId),
-  disabled: computed(() => chat.composerDisabled),
+  disabled: composerIsDisabled,
   sttKind: computed(() => voiceStatus.value?.sttKind ?? 'provider'),
   send: (text) => emit('send', text),
   stopActiveTurns: async () => {
@@ -296,7 +323,8 @@ const escalationByMessageId = computed(() => {
     if (m.authorKind !== 'Agent' || !m.turnId || m.job || (m.agentHop ?? 0) > 0) continue
     if (m.fallback?.startsWith('Escalated to ')) continue
     const agent = agentById.get(m.authorId)
-    if (!agent?.hasEscalationModel && !agent?.escalationModel?.model) continue
+    if (!agent || agent.runtime === 'ExternalAcp') continue
+    if (!agent.hasEscalationModel && !agent.escalationModel?.model) continue
     const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
     const isOriginalSpeaker = parent
       ? parent.authorKind === 'Person' && parent.authorId === meId
@@ -416,7 +444,7 @@ function useStarter(text: string) {
 }
 
 function onTurnActionPrompt(text: string, autoSend: boolean) {
-  if (autoSend && !chat.composerDisabled) handleComposerSend(text)
+  if (autoSend && !composerIsDisabled.value) handleComposerSend(text)
   else { draft.value = text; void composer.value?.focus() }
 }
 
@@ -859,6 +887,17 @@ watch(
           :is-cancelling="chat.isNodeCallCancelling"
           @cancel="cancelNodeApproval"
         />
+        <p
+          v-if="bridgedUnavailable"
+          role="status"
+          data-bridged-offline-banner
+          :data-bridged-unavailable-kind="bridgedUnavailable.kind"
+          class="mb-2 flex items-start gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <PauseCircle v-if="bridgedUnavailable.kind === 'paused'" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <WifiOff v-else class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">{{ bridgedUnavailable.message }}</span>
+        </p>
         <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           Off the record: nothing said here is remembered.
         </p>
@@ -916,7 +955,7 @@ watch(
           :agents="mentionable"
           :people="mentionablePeople"
           :commands="slashCommands"
-          :disabled="chat.composerDisabled"
+          :disabled="composerIsDisabled"
           :busy="chat.sending"
           :stt-enabled="voiceStatus?.sttEnabled ?? false"
           :stt-kind="voiceStatus?.sttKind ?? 'provider'"
@@ -924,7 +963,7 @@ watch(
           :voice-call-active="voiceCall.active.value"
           :gifs-enabled="gifsEnabled"
           :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length)"
-          :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
+          :placeholder="bridgedUnavailable?.placeholder ?? (chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined)"
           @toggle-voice-call="voiceCall.toggle()"
           @send="handleComposerSend"
         />

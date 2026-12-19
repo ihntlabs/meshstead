@@ -57,6 +57,10 @@ public static class UpdateJobEndpoint
         if (!AgentId.TryParse(job.Agent, out var agentId))
             return (Refusals.BadRequest("This job's agent id is invalid."), null);
 
+        var jobAgent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
+        if (jobAgent is { IsPersonalExternal: true })
+            return (Refusals.BadRequest(CreateJobEndpoint.PersonalExternalJobRefusal), null);
+
         string? targetRoomName = null;
         Room? newPrivateRoom = null;
         if (input.TargetRoomId is { } targetRoomId)
@@ -81,13 +85,12 @@ public static class UpdateJobEndpoint
             var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
             if (existingPrivate is null)
             {
-                var agent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
                 newPrivateRoom = new Room
                 {
                     Id = privateId,
                     OrgId = caller.OrgId,
                     Kind = RoomKind.Private,
-                    Name = agent?.DisplayName ?? job.Agent,
+                    Name = jobAgent?.DisplayName ?? job.Agent,
                     People = [caller.Id],
                     Agents = [agentId.Value],
                 };

@@ -59,6 +59,7 @@ public static class RunTurnHandler
         string? primaryProvider = null;
         string? primaryModel = null;
 
+        var agentRuntime = AgentRuntimeKind.Native;
         await using (var q = store.QuerySession())
         {
             var trigger = await q.LoadAsync<MessageRecord>(cmd.TriggerMessageId, ct);
@@ -96,6 +97,7 @@ public static class RunTurnHandler
                 return [];
             }
 
+            agentRuntime = agent.Runtime;
             agentHop = trigger.AuthorKind == AuthorKind.Agent ? trigger.AgentHop + 1 : 0;
             forceEscalate = cmd.ForceEscalate && agent.EscalationModel is not null;
             primaryProvider = agent.Provider;
@@ -116,7 +118,9 @@ public static class RunTurnHandler
                 Escalated: forceEscalate,
                 SwitchFromProvider: forceEscalate ? primaryProvider : null,
                 SwitchFromModel: forceEscalate ? primaryModel : null));
-            await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
+            await w.Outbox.PublishAsync(agentRuntime == AgentRuntimeKind.ExternalAcp
+                ? (object)new RunExternalAgentTurn(cmd.ThreadId, ctx.Turn.Value)
+                : new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);
 

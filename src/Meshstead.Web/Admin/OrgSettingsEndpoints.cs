@@ -15,7 +15,8 @@ public sealed record OrgSettingsView(
     string Name,
     bool AllowPersonalDevices = true,
     ProviderChoice? SkillReviewModel = null,
-    bool AllowDirectNodeWorkspaces = true);
+    bool AllowDirectNodeWorkspaces = true,
+    bool AllowExternalNodeAgents = true);
 
 public sealed record RenameOrgRequest(string Name);
 
@@ -32,7 +33,8 @@ public static class GetOrgSettingsEndpoint
             org?.Name ?? "",
             org?.AllowPersonalDevices ?? true,
             org?.SkillReviewModel,
-            org?.AllowDirectNodeWorkspaces ?? true);
+            org?.AllowDirectNodeWorkspaces ?? true,
+            org?.AllowExternalNodeAgents ?? true);
 }
 
 public static class PutOrgSettingsEndpoint
@@ -59,10 +61,10 @@ public static class PutOrgSettingsEndpoint
     {
         var trimmed = cmd.Name.Trim();
         if (string.Equals(org.Name, trimmed, StringComparison.Ordinal))
-            return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel, org.AllowDirectNodeWorkspaces), Storage.Nothing<Organization>(), Storage.Nothing<OrgAudit>());
+            return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel, org.AllowDirectNodeWorkspaces, org.AllowExternalNodeAgents), Storage.Nothing<Organization>(), Storage.Nothing<OrgAudit>());
 
         org.Name = trimmed;
         var audit = OrgAudit.Of(org.Id, OrgAuditKind.OrgRenamed, caller.Id, clock.GetUtcNow());
-        return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel, org.AllowDirectNodeWorkspaces), Storage.Update(org), Storage.Insert(audit));
+        return (new OrgSettingsView(org.Id, org.Name, org.AllowPersonalDevices, org.SkillReviewModel, org.AllowDirectNodeWorkspaces, org.AllowExternalNodeAgents), Storage.Update(org), Storage.Insert(audit));
     }
 }

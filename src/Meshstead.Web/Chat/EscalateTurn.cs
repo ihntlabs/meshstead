@@ -74,7 +74,7 @@ public static class EscalateTurnEndpoint
         if (!AgentId.TryParse(sourceTurn.Agent, out var agentId))
             return (TypedResults.Problem(Refusals.Conflict("The agent is no longer available.")), []);
         var agent = await session.LoadAsync<AgentDefinition>(sourceTurn.Agent, ct);
-        if (agent is null || agent.OrgId != caller.OrgId)
+        if (agent is null || agent.OrgId != caller.OrgId || agent.ArchivedAt is not null || (agent.OwnerPersonId is { } owner && owner != caller.Id))
             return (TypedResults.Problem(Refusals.Conflict("The agent is no longer available.")), []);
 
         if (agent.EscalationModel is null)

@@ -146,7 +146,8 @@ public sealed record NodeHello(
     NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
     NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
     bool AllowGitWorktrees = true,
-    IReadOnlyList<NodeAdvertisedWorkspaceRoot>? WorkspaceRoots = null);
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot>? WorkspaceRoots = null,
+    IReadOnlyList<NodeAdvertisedAgent>? Agents = null);
 
 /// <summary>Tool invocation dispatched from <c>NodeHub</c> to the paired device.</summary>
 public sealed record NodeToolRequest(
@@ -272,6 +273,7 @@ public sealed class NodePolicyConfig
     public List<NodeWorkspaceRootConfig> WorkspaceRoots { get; set; } = [];
     public bool AllowGitWorktrees { get; set; } = true;
     public bool AllowSshAuthSock { get; set; } = false;
+    public List<LocalAcpAgentConfig> AcpAgents { get; set; } = [];
 }
 
 /// <summary>Pending local approval item surfaced via <c>meshstead-node approve</c>.</summary>
@@ -408,6 +410,7 @@ public static class NodeToolNames
     public const string Exec = "device_exec";
     public const string Screenshot = "device_screenshot";
     public const string Cua = "device_cua";
+    public const string AcpTurn = "acp_turn";
 
     public const string LocalMcpPrefix = "device_mcp_";
     public const string BridgeMcpPrefix = "bridge_mcp_";
@@ -526,8 +529,10 @@ public static class NodeHubMethods
     public const string ReportToolStatus = "ReportToolStatus";
     public const string ReportToolChunk = "ReportToolChunk";
     public const string ReportToolResult = "ReportToolResult";
+    public const string ReportAcpEvent = "ReportAcpEvent";
 
     // Server -> Client
     public const string ExecuteTool = "ExecuteTool";
     public const string CancelTool = "CancelTool";
+    public const string DeliverAcpPermissionDecision = "DeliverAcpPermissionDecision";
 }

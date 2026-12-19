@@ -6,7 +6,7 @@ using Meshstead.NodeProtocol;
 
 namespace Meshstead.Node;
 
-public readonly record struct NodeApprovalOutcome(NodeApprovalDecision Decision, int? LeaseMinutes = null);
+public readonly record struct NodeApprovalOutcome(NodeApprovalDecision Decision, int? LeaseMinutes = null, bool TimedOut = false);
 
 public interface ILocalApprovalBroker
 {
@@ -151,7 +151,7 @@ public sealed class LocalApprovalQueue(
                 }
                 else
                 {
-                    if (tcs.TrySetResult(new NodeApprovalOutcome(NodeApprovalDecision.Deny)))
+                    if (tcs.TrySetResult(new NodeApprovalOutcome(NodeApprovalDecision.Deny, TimedOut: true)))
                         _onResolved?.Invoke(id, NodeApprovalDecision.Deny);
                 }
             }

@@ -27,7 +27,8 @@ internal static class ApprovalDecisions
     // TurnWriter write, the announce after it, the logger from a factory) is audit A H5, a Tier 3 design item, and is unchanged.
     public static async Task<IResult> DecideAsync(bool grant, Guid threadId, Guid turnId, string callId, Person caller,
         IDocumentStore store, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        TimeProvider clock, ILogger logger, CancellationToken ct, ApprovalMode mode = ApprovalMode.Once)
+        TimeProvider clock, ILogger logger, CancellationToken ct, ApprovalMode mode = ApprovalMode.Once,
+        IAcpPermissionCoordinator? acpCoordinator = null)
     {
         var me = new PersonId(caller.Id);
 
@@ -37,13 +38,19 @@ internal static class ApprovalDecisions
             var room = new RoomId(scene.Thread.RoomId);
             if (!Meshstead.Rooms.ApprovalAuthority.CanSeeCard(me, approval, room, scene.Org))
                 return new ApprovalVerdict(ApprovalAnswer.NotFound);
-            var (approve, deny) = Meshstead.Rooms.ApprovalAuthority.For(me, approval, room, scene.Org);
+            var isAcp = string.Equals(approval.Target, AcpApprovals.Target, StringComparison.Ordinal);
+            var (approve, deny) = isAcp
+                ? (me.Value == approval.Owner, me.Value == approval.Owner)
+                : Meshstead.Rooms.ApprovalAuthority.For(me, approval, room, scene.Org);
             if (!(grant ? approve : deny)) return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             // Widening: offered by the card, and only to its own asker. Asked only of someone who may approve the card at all,
             // so nobody else learns from the answer what the card offers.
             if (grant && ((mode == ApprovalMode.Turn && approval.TurnKey is null) || (mode == ApprovalMode.Always && approval.StandingKey is null)))
                 return new ApprovalVerdict(ApprovalAnswer.CannotWiden);
-            if (grant && mode == ApprovalMode.Turn && !Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn(me, approval, room, scene.Org))
+            var mayAllowForTurn = isAcp
+                ? approval.TurnKey is not null && me.Value == approval.Owner && approve
+                : Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn(me, approval, room, scene.Org);
+            if (grant && mode == ApprovalMode.Turn && !mayAllowForTurn)
                 return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             if (grant && mode == ApprovalMode.Always && !Meshstead.Rooms.ApprovalAuthority.MayAlwaysAllow(me, approval, room, scene.Org))
                 return new ApprovalVerdict(ApprovalAnswer.Forbidden);
@@ -63,6 +70,19 @@ internal static class ApprovalDecisions
                 ? ApprovalDecision.Grant(caller.Id, mode)
                 : ApprovalDecision.Decline(caller.Id, "denied", Approvals.Declined(caller.DisplayName)));
         }, ct);
+
+        if (acpCoordinator is not null
+            && outcome.Answer == ApprovalAnswer.Decided
+            && outcome.Decision is { } acpDecision
+            && string.Equals(outcome.Approval?.Target, AcpApprovals.Target, StringComparison.Ordinal))
+        {
+            var modeStr = !acpDecision.Granted
+                ? "deny"
+                : acpDecision.Mode == ApprovalMode.Turn
+                    ? "turn"
+                    : "once";
+            await acpCoordinator.NotifyServerDecisionAsync(turnId, callId, acpDecision.Granted, modeStr, ct);
+        }
 
         await Approvals.AnnounceAsync(outcome, store, notifier, logger);
         return outcome.Answer switch

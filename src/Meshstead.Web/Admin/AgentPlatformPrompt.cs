@@ -31,7 +31,7 @@ public static class AgentPlatformPromptEndpoint
         var orgRead = batch.Load<Organization>(caller.OrgId);
         await batch.Execute(ct);
         var agent = await agentRead;
-        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id)) return (Refusals.NotFound(), null, null);
         return (WolverineContinue.NoProblems, agent, await orgRead);
     }
 

@@ -44,7 +44,7 @@ public static class AdminTelegramChannelEndpoint
             .Where(c => c.OrgId == caller.OrgId && c.ChannelId == TelegramChannel.Id)
             .ToList();
         var agentsTask = batch.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null && a.OwnerPersonId == null)
             .OrderBy(a => a.DisplayName)
             .ToList();
         var countTask = batch.Query<ChannelAccount>()

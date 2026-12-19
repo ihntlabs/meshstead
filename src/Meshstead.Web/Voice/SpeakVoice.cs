@@ -58,7 +58,9 @@ public static class SpeakVoiceEndpoint
         if (string.IsNullOrWhiteSpace(voiceOverride) && !string.IsNullOrWhiteSpace(req.AgentId))
         {
             var agent = await session.LoadAsync<AgentDefinition>(req.AgentId.Trim(), ct);
-            if (agent is not null && agent.OrgId == caller.OrgId && !string.IsNullOrWhiteSpace(agent.TtsVoice))
+            if (agent is not null && agent.OrgId == caller.OrgId
+                && (agent.OwnerPersonId is null || agent.OwnerPersonId == caller.Id)
+                && !string.IsNullOrWhiteSpace(agent.TtsVoice))
                 voiceOverride = agent.TtsVoice;
         }
 

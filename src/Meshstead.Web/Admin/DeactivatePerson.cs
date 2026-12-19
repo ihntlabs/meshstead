@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.ApiKeys;
 using Meshstead.Auth;
 using Meshstead.BrowserProfiles;
@@ -27,7 +28,9 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<PersonalApiKey> ActiveKeys,
     IReadOnlyList<Room> SharedRooms,
     IReadOnlyList<UserDevice> ActiveDevices,
-    IReadOnlyList<BrowserProfile> BrowserProfiles);
+    IReadOnlyList<BrowserProfile> BrowserProfiles,
+    IReadOnlyList<AgentDefinition> PersonalAcpAgents,
+    IReadOnlyList<ExternalAgentSession> ExternalAgentSessions);
 
 public static class DeactivatePersonEndpoint
 {
@@ -39,6 +42,7 @@ public static class DeactivatePersonEndpoint
         [NotBody] Person caller,
         IQuerySession session,
         BrowserProfileStore browserProfiles,
+        ExternalAgentSessionStore externalSessions,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -56,8 +60,15 @@ public static class DeactivatePersonEndpoint
             .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.People.Contains(target.Id))
             .ToList();
         var activeDevicesRead = UserDeviceStore.ListActiveForDeactivation(batch, caller.OrgId, target.Id);
+        var personalAcpAgentsRead = batch.Query<AgentDefinition>()
+            .Where(a => a.OrgId == caller.OrgId
+                && a.OwnerPersonId == target.Id
+                && a.Runtime == AgentRuntimeKind.ExternalAcp
+                && a.ArchivedAt == null)
+            .ToList();
         await batch.Execute(ct);
         var ownedProfiles = await browserProfiles.ListForOwnerAsync(session, caller.OrgId, target.Id, ct);
+        var ownedExternalSessions = await externalSessions.ListByOwnerAsync(caller.OrgId, target.Id, ct);
 
         return (
             WolverineContinue.NoProblems,
@@ -67,7 +78,9 @@ public static class DeactivatePersonEndpoint
                 [.. await activeKeysRead],
                 [.. await sharedRoomsRead],
                 [.. await activeDevicesRead],
-                ownedProfiles));
+                ownedProfiles,
+                [.. await personalAcpAgentsRead],
+                ownedExternalSessions));
     }
 
     public static ProblemDetails Validate(
@@ -116,6 +129,13 @@ public static class DeactivatePersonEndpoint
         ];
         if (ctx.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(ctx.BrowserProfiles));
+        foreach (var acpAgent in ctx.PersonalAcpAgents)
+        {
+            acpAgent.ArchivedAt = now;
+            ops.Add(MartenOps.Store(acpAgent));
+        }
+        if (ctx.ExternalAgentSessions.Count > 0)
+            ops.AddRange(ExternalAgentSessionStore.DeleteOps(ctx.ExternalAgentSessions));
         foreach (var key in ctx.ActiveKeys)
         {
             key.RevokedAt = now;

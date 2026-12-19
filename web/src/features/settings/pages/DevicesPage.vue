@@ -12,6 +12,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
+import DeviceAcpAgents from '../components/DeviceAcpAgents.vue'
 import DevicePairPanel from '../components/DevicePairPanel.vue'
 import DeviceWorkspaceRoots from '../components/DeviceWorkspaceRoots.vue'
 import { useDevices } from '../composables/useDevices'
@@ -45,6 +46,7 @@ const showPairPanel = shallowRef(false)
 const ROOT_SETUP_SNIPPET = [
   'meshstead-node policy set-posture dev-toolchain',
   'meshstead-node policy add-root myrepo ~/src/myrepo',
+  'meshstead-node agent add claude-code --root myrepo',
 ].join('\n')
 const { copy: copyRootSnippet, copied: copiedRootSnippet } = useClipboard({ source: ROOT_SETUP_SNIPPET })
 const pairPanelVisible = computed(
@@ -207,6 +209,7 @@ function postureSummary(d: UserDeviceView): string {
               </div>
 
               <DeviceWorkspaceRoots :posture="device.workspacePosture" :roots="device.workspaceRoots" />
+              <DeviceAcpAgents :agents="device.acpAgents" />
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
@@ -238,7 +241,7 @@ function postureSummary(d: UserDeviceView): string {
 
         <details v-if="devices.length > 0" data-workspace-roots-help class="mt-3 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5 text-sm">
           <summary class="cursor-pointer select-none font-medium text-foreground pointer-coarse:min-h-11 pointer-coarse:content-center">
-            Configure workspace roots
+            Configure workspace roots &amp; bridged agents
           </summary>
           <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
             <p class="text-xs text-muted-foreground">

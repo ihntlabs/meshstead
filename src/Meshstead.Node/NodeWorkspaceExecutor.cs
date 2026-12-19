@@ -1200,6 +1200,21 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
 
     private sealed record TargetResolution(bool Ok, string ActiveDir, string CanonicalRoot, bool IsGitRepo, NodeToolErrorCode ErrorCode, string? Error);
 
+    /// <summary>
+    /// Resolves a configured workspace root alias (and optional Git worktree) using the exact same
+    /// containment, policy, and worktree-provisioning rules as <c>ws_*</c> tools.
+    /// </summary>
+    internal async Task<(bool Ok, string ActiveDir, NodeToolErrorCode ErrorCode, string? Error)> ResolveTargetDirectoryAsync(
+        string workspaceKey,
+        string rootAlias,
+        WsTargetMode mode,
+        string? worktreeBranch,
+        CancellationToken ct)
+    {
+        var res = await ResolveWorkspaceTargetAsync(workspaceKey, rootAlias, mode, worktreeBranch, ct).ConfigureAwait(false);
+        return (res.Ok, res.ActiveDir, res.ErrorCode, res.Error);
+    }
+
     private async Task<TargetResolution> ResolveWorkspaceTargetAsync(
         string workspaceKey,
         string rootAlias,

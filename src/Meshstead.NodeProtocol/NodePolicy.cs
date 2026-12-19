@@ -109,6 +109,7 @@ public sealed class NodePolicy
     private readonly IReadOnlyList<NodeWorkspaceRootConfig> _workspaceRoots;
     private readonly bool _allowGitWorktrees;
     private readonly bool _allowSshAuthSock;
+    private readonly IReadOnlyList<LocalAcpAgentConfig> _acpAgents;
     private readonly IReadOnlyList<string> _alwaysProtectedNodeConfigPrefixes;
     private readonly IReadOnlyList<string> _credentialDirPrefixes;
 
@@ -137,6 +138,7 @@ public sealed class NodePolicy
         IReadOnlyList<NodeWorkspaceRootConfig> workspaceRoots,
         bool allowGitWorktrees,
         bool allowSshAuthSock,
+        IReadOnlyList<LocalAcpAgentConfig> acpAgents,
         IReadOnlyList<string> alwaysProtectedNodeConfigPrefixes,
         IReadOnlyList<string> credentialDirPrefixes)
     {
@@ -164,6 +166,7 @@ public sealed class NodePolicy
         _workspaceRoots = workspaceRoots;
         _allowGitWorktrees = allowGitWorktrees;
         _allowSshAuthSock = allowSshAuthSock;
+        _acpAgents = acpAgents;
         _alwaysProtectedNodeConfigPrefixes = alwaysProtectedNodeConfigPrefixes;
         _credentialDirPrefixes = credentialDirPrefixes;
     }
@@ -189,6 +192,7 @@ public sealed class NodePolicy
     public IReadOnlyList<NodeWorkspaceRootConfig> WorkspaceRoots => _workspaceRoots;
     public bool AllowGitWorktrees => _allowGitWorktrees;
     public bool AllowSshAuthSock => _allowSshAuthSock;
+    public IReadOnlyList<LocalAcpAgentConfig> AcpAgents => _acpAgents;
 
     public NodePosture ToPosture()
     {
@@ -477,6 +481,59 @@ public sealed class NodePolicy
     }
 
     /// <summary>
+    /// Returns true when <paramref name="canonicalPath"/> falls inside <c>~/.config/meshstead-node</c>
+    /// or <c>configDir</c> (unconditionally blocked across ALL postures, including <c>Unconfined</c>).
+    /// </summary>
+    public bool IsPathInNodeConfigDir(string canonicalPath)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalPath))
+            return true;
+
+        foreach (var prefix in _alwaysProtectedNodeConfigPrefixes)
+        {
+            if (IsUnderPrefix(canonicalPath, prefix))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns privacy-preserving ACP agent advertisements for <see cref="NodeHello"/>.
+    /// Never exposes <c>customCommand</c>, <c>customArgs</c>, or raw host paths.
+    /// </summary>
+    public IReadOnlyList<NodeAdvertisedAgent> GetAdvertisedAgents()
+    {
+        if (_profile == NodeDeviceProfile.LanBridge || _acpAgents.Count == 0)
+            return [];
+
+        var result = new List<NodeAdvertisedAgent>(_acpAgents.Count);
+        foreach (var agent in _acpAgents)
+            result.Add(new NodeAdvertisedAgent(agent.Slug, agent.Preset, agent.DisplayName, agent.DefaultRootAlias));
+        return result;
+    }
+
+    /// <summary>Looks up a locally configured ACP agent by normalized slug.</summary>
+    public bool TryGetAcpAgent(string? slug, out LocalAcpAgentConfig? agent)
+    {
+        agent = null;
+        if (_profile == NodeDeviceProfile.LanBridge)
+            return false;
+        if (!NodeAcpSlug.TryNormalize(slug, out var normalized))
+            return false;
+
+        foreach (var entry in _acpAgents)
+        {
+            if (string.Equals(entry.Slug, normalized, StringComparison.Ordinal))
+            {
+                agent = entry;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Returns privacy-preserving root advertisements (alias, git flag, directory leaf name only — never raw host paths).
     /// </summary>
     public IReadOnlyList<NodeAdvertisedWorkspaceRoot> GetAdvertisedWorkspaceRoots()
@@ -594,6 +651,7 @@ public sealed class NodePolicy
         var allowGitWorktrees = !isLanBridge && config.AllowGitWorktrees;
         var allowSshAuthSock = !isLanBridge && config.AllowSshAuthSock;
         var workspaceRoots = isLanBridge ? [] : NormalizeWorkspaceRoots(config.WorkspaceRoots);
+        var acpAgents = isLanBridge ? [] : NormalizeAcpAgents(config.AcpAgents);
         var alwaysProtectedNodeConfig = BuildAlwaysProtectedNodeConfigPrefixes(canonicalHome, canonicalConfigDir);
         var credentialDirs = BuildCredentialDirPrefixes(canonicalHome);
 
@@ -622,6 +680,7 @@ public sealed class NodePolicy
             workspaceRoots,
             allowGitWorktrees,
             allowSshAuthSock,
+            acpAgents,
             alwaysProtectedNodeConfig,
             credentialDirs);
     }
@@ -1242,6 +1301,58 @@ public sealed class NodePolicy
             if (!seen.Add(alias))
                 continue;
             list.Add(new NodeWorkspaceRootConfig(alias, item.Path.Trim()));
+        }
+
+        return list;
+    }
+
+    private static List<LocalAcpAgentConfig> NormalizeAcpAgents(List<LocalAcpAgentConfig>? raw)
+    {
+        var list = new List<LocalAcpAgentConfig>();
+        if (raw is null || raw.Count == 0)
+            return list;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in raw)
+        {
+            if (list.Count >= NodeLimits.MaxAcpAgents)
+                break;
+            if (item is null)
+                continue;
+            if (!NodeAcpSlug.TryNormalize(item.Slug, out var slug))
+                continue;
+            var preset = NodeAcpPresets.Find(item.Preset);
+            if (preset is null)
+                continue;
+            if (!seen.Add(slug))
+                continue;
+
+            var displayName = string.IsNullOrWhiteSpace(item.DisplayName)
+                ? preset.DisplayName
+                : item.DisplayName.Trim();
+            if (displayName.Length > 60)
+                displayName = displayName[..60];
+
+            string? defaultRoot = null;
+            if (!string.IsNullOrWhiteSpace(item.DefaultRootAlias)
+                && NodeWorkspaceAlias.TryNormalize(item.DefaultRootAlias, out var normalizedRoot))
+            {
+                defaultRoot = normalizedRoot;
+            }
+
+            string? customCommand = null;
+            List<string>? customArgs = null;
+            if (string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(item.CustomCommand))
+                    continue;
+                customCommand = item.CustomCommand.Trim();
+                customArgs = item.CustomArgs is { Count: > 0 }
+                    ? [.. item.CustomArgs.Where(a => a is not null)]
+                    : [];
+            }
+
+            list.Add(new LocalAcpAgentConfig(slug, preset.Kind, displayName, defaultRoot, customCommand, customArgs));
         }
 
         return list;

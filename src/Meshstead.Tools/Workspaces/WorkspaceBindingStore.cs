@@ -110,3 +110,13 @@ public sealed class WorkspaceBindingStore(IQuerySession session)
         return earlier is not null ? MartenOps.Delete<WorkspaceBinding>(earlier.Id) : null;
     }
 }
+
+/// <summary>Marten-backed <see cref="IWorkspaceBindingReader"/> delegating reads to <see cref="WorkspaceBindingStore"/>.</summary>
+public sealed class StoreWorkspaceBindingReader(IDocumentStore store) : IWorkspaceBindingReader
+{
+    public async Task<WorkspaceBinding?> GetAsync(Guid orgId, string workspaceKey, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        return await new WorkspaceBindingStore(q).GetAsync(orgId, workspaceKey, ct);
+    }
+}

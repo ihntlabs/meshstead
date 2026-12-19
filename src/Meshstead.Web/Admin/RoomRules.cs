@@ -7,6 +7,8 @@ namespace Meshstead.Web.Admin;
 internal static class RoomRules
 {
     public const string PeopleTitle = "Every person must be in this organization.";
+    public const string PersonalExternalSharedRoomRefusal = "Personal bridged device agents can only be used in your private 1-on-1 chat.";
+    public const string PersonalExternalBoardRefusal = "Personal bridged device agents cannot be assigned to shared work boards.";
 
     /// <summary>
     /// The org's person ids, as <see cref="CheckPeople"/> wants them: only people with a role this build knows, so a person stored with
@@ -24,8 +26,13 @@ internal static class RoomRules
 
     public static async Task<string?> CheckAgentsAsync(IQuerySession session, Guid orgId, IReadOnlyCollection<string> agents, CancellationToken ct)
     {
-        var known = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId && a.ArchivedAt == null).Select(a => a.Id).ToListAsync(ct);
-        return agents.All(known.Contains) ? null : "Every agent must exist in this organization.";
+        var known = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == orgId && a.ArchivedAt == null)
+            .ToListAsync(ct);
+        var byId = known.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        if (!agents.All(byId.ContainsKey))
+            return "Every agent must exist in this organization.";
+        return agents.Any(id => byId[id].IsPersonalExternal) ? PersonalExternalSharedRoomRefusal : null;
     }
 
     public static async Task<IReadOnlySet<Guid>> CallerGroupIdsAsync(IQuerySession session, Guid orgId, Guid personId, CancellationToken ct) =>
@@ -48,13 +55,18 @@ internal static class RoomRules
         var byId = orgAgents.ToDictionary(a => a.Id, StringComparer.Ordinal);
         if (!agents.All(byId.ContainsKey))
             return (400, "Every agent must exist in this organization.");
+        var selected = agents.Select(id => byId[id]).ToList();
+        if (selected.Any(a => a.OwnerPersonId is { } owner && owner != caller.Id))
+            return (400, "Every agent must exist in this organization.");
+        if (selected.Any(a => a.IsPersonalExternal))
+            return (400, PersonalExternalSharedRoomRefusal);
         if (caller.Role == OrgRole.Admin) return null;
 
-        var restricted = agents.Select(id => byId[id]).Where(a => a.GroupIds.Count > 0).ToList();
+        var restricted = selected.Where(a => a.GroupIds.Count > 0).ToList();
         if (restricted.Count == 0) return null;
 
         var callerGroups = await CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
-        if (restricted.Any(a => !GroupAccess.CanAccessAgent(a, caller.Role, callerGroups)))
+        if (restricted.Any(a => !GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroups)))
             return (403, "You do not have group access to one or more of the selected agents.");
         return null;
     }

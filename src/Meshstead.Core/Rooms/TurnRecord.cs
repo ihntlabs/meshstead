@@ -197,6 +197,9 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnStepRetried r:
                 snapshot.LastActivityAt = r.At;
                 break;
+            case TurnLeaseExtended ext:
+                snapshot.LastActivityAt = ext.At;
+                break;
             case TurnProviderSwitched p:
                 snapshot.ProviderEntry = p.Entry;
                 if (p.Escalated) snapshot.Escalated = true;

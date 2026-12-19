@@ -35,7 +35,7 @@ public static class CreateSkillEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        if (agent is null || agent.OrgId != caller.OrgId)
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id))
             return (Refusals.NotFound(), null, SkillActTarget.None, SkillActReads.None);
 
         if (string.Equals(cmd.Scope, "room", StringComparison.OrdinalIgnoreCase) && cmd.RoomId is null)

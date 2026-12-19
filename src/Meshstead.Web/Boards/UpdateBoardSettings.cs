@@ -4,6 +4,7 @@ using Meshstead.Boards;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -44,15 +45,21 @@ public static class UpdateBoardSettingsEndpoint
         if (!string.IsNullOrWhiteSpace(cmd.ReviewerAgentId))
         {
             var reviewer = await session.LoadAsync<AgentDefinition>(cmd.ReviewerAgentId.Trim(), ct);
-            if (reviewer is null || reviewer.OrgId != board.OrgId)
+            if (reviewer is null || reviewer.OrgId != board.OrgId
+                || (reviewer.OwnerPersonId is { } revOwner && revOwner != caller.Id))
                 return Refusals.BadRequest("Selected reviewer agent was not found.");
+            if (reviewer.IsPersonalExternal)
+                return Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal);
         }
 
         if (!string.IsNullOrWhiteSpace(cmd.CoordinatorAgentId))
         {
             var coordinator = await session.LoadAsync<AgentDefinition>(cmd.CoordinatorAgentId.Trim(), ct);
-            if (coordinator is null || coordinator.OrgId != board.OrgId)
+            if (coordinator is null || coordinator.OrgId != board.OrgId
+                || (coordinator.OwnerPersonId is { } coordOwner && coordOwner != caller.Id))
                 return Refusals.BadRequest("Selected coordinator agent was not found.");
+            if (coordinator.IsPersonalExternal)
+                return Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal);
         }
 
         if (cmd.WorkflowRoomId is { } wfRoomId)

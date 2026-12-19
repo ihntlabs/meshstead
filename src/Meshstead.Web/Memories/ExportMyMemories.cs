@@ -35,7 +35,7 @@ public static class ExportMyMemoriesEndpoint
         if (IsMarkdown(format))
         {
             var agents = await session.Query<AgentDefinition>()
-                .Where(a => a.OrgId == caller.OrgId)
+                .Where(a => a.OrgId == caller.OrgId && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
                 .ToListAsync(ct);
             agentNames = agents.ToDictionary(a => a.Id, a => a.DisplayName, StringComparer.Ordinal);
         }

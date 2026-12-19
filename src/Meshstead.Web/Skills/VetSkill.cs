@@ -35,7 +35,7 @@ public static class VetSkillEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        if (agent is null || agent.OrgId != caller.OrgId)
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id))
             return (Refusals.NotFound(), null);
 
         bool? queryDryRun = null;

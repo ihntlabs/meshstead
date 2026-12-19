@@ -209,11 +209,20 @@ public static class OpenAiTurnBridge
                 return null;
 
             var agent = await session.LoadAsync<AgentDefinition>(aid.Value, ct);
-            return agent is not null && agent.OrgId == caller.OrgId ? agent : null;
+            return agent is not null
+                && agent.OrgId == caller.OrgId
+                && agent.ArchivedAt is null
+                && !agent.IsPersonalExternal
+                && (agent.OwnerPersonId is null || agent.OwnerPersonId == caller.Id)
+                ? agent
+                : null;
         }
 
         return await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId)
+            .Where(a => a.OrgId == caller.OrgId
+                && a.ArchivedAt == null
+                && a.Runtime != AgentRuntimeKind.ExternalAcp
+                && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
             .OrderBy(a => a.Id)
             .FirstOrDefaultAsync(ct);
     }

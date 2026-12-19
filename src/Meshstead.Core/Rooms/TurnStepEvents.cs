@@ -70,6 +70,9 @@ public sealed record TurnStepDecided(
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
 
+/// <summary>Heartbeat keeping an active long-running turn's lease alive (e.g. a bridged external ACP turn).</summary>
+public sealed record TurnLeaseExtended(Guid TurnId, DateTimeOffset At) : ITurnEvent;
+
 /// <summary>
 /// The turn moved to entry <see cref="Entry"/> of its agent's chain (<see cref="AgentDefinition.Chain"/>) at step <see cref="Step"/>: the
 /// provider and model it moved from failed for <see cref="Reason"/>, or were being passed over for it. The rest of the turn stays there

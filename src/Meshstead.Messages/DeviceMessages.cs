@@ -50,6 +50,16 @@ public sealed record OrgDirectNodeWorkspacesDisabled(Guid OrgId)
 }
 
 /// <summary>
+/// Emitted in the same transaction that turns off <c>Organization.AllowExternalNodeAgents</c>,
+/// archiving personal bridged ACP agents and removing stored <c>ExternalAgentSession</c> rows for the organization.
+/// </summary>
+[MessageIdentity("meshstead.devices.org-external-node-agents-disabled.v1")]
+public sealed record OrgExternalNodeAgentsDisabled(Guid OrgId)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}
+
+/// <summary>
 /// Emitted when a node-backed workspace binding is removed or replaced so tracked background processes
 /// (and any <c>NodeWorktree</c> checkout, never <c>NodeDirect</c> host files) are cleaned up asynchronously.
 /// </summary>
