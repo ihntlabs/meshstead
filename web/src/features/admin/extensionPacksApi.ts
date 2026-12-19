@@ -1,4 +1,5 @@
 import { api } from '@/shared/api/client'
+import type { CapabilityDisclosureView, DisclosureRiskLevel, VettingReportView } from '@/shared/types/vetting'
 
 export type ExtensionCapabilitiesView = {
   hasStdioCommands: boolean
@@ -6,6 +7,8 @@ export type ExtensionCapabilitiesView = {
   networkHosts: string[]
   requiredSecretKeys: string[]
   scriptPaths: string[]
+  riskLevel?: DisclosureRiskLevel
+  hasHiddenUnicode?: boolean
 }
 
 export type ExtensionPackServerSummary = {
@@ -66,6 +69,7 @@ export type ExtensionPackCatalogItemView = {
   skills: ExtensionPackSkillSummary[]
   capabilities: ExtensionCapabilitiesView
   warnings: string[]
+  disclosure?: CapabilityDisclosureView | null
 }
 
 export type ExtensionPackPreviewView = {
@@ -82,6 +86,7 @@ export type ExtensionPackPreviewView = {
   skills: ExtensionPackSkillSummary[]
   capabilities: ExtensionCapabilitiesView
   warnings: string[]
+  disclosure?: CapabilityDisclosureView | null
 }
 
 export type ExtensionPackInstallOptions = {
@@ -107,6 +112,28 @@ export const previewExtensionPackZip = (file: File) => {
   const form = new FormData()
   form.append('file', file)
   return api<ExtensionPackPreviewView>('/api/admin/extension-packs/preview', { method: 'POST', body: form })
+}
+
+/** Never accepts serverSecrets or serverEnvSecrets — vetting runs with decoy secrets only. */
+export const vetExtensionPackJson = (input: { catalogSlug?: string; manifestJson?: string; dryRun?: boolean }) => {
+  const dryRun = input.dryRun ?? true
+  return api<VettingReportView>(`/api/admin/extension-packs/vet?dryRun=${dryRun ? 'true' : 'false'}`, {
+    method: 'POST',
+    body: {
+      ...(input.catalogSlug ? { catalogSlug: input.catalogSlug } : {}),
+      ...(input.manifestJson ? { manifestJson: input.manifestJson } : {}),
+      dryRun,
+    },
+  })
+}
+
+export const vetExtensionPackZip = (file: File, dryRun = true) => {
+  const form = new FormData()
+  form.append('file', file)
+  return api<VettingReportView>(`/api/admin/extension-packs/vet?dryRun=${dryRun ? 'true' : 'false'}`, {
+    method: 'POST',
+    body: form,
+  })
 }
 
 export const installExtensionPackJson = (options: ExtensionPackInstallOptions) =>

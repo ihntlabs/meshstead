@@ -5,6 +5,7 @@ using Meshstead.Extensions;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Tools.Extensions;
@@ -25,10 +26,19 @@ public sealed record ExtensionCapabilitiesView(
     bool HasSkillScripts,
     IReadOnlyList<string> NetworkHosts,
     IReadOnlyList<string> RequiredSecretKeys,
-    IReadOnlyList<string> ScriptPaths)
+    IReadOnlyList<string> ScriptPaths,
+    DisclosureRiskLevel RiskLevel = DisclosureRiskLevel.Low,
+    bool HasHiddenUnicode = false)
 {
     public static ExtensionCapabilitiesView Of(ExtensionCapabilities c) =>
-        new(c.HasStdioCommands, c.HasSkillScripts, c.NetworkHosts, c.RequiredSecretKeys, c.ScriptPaths);
+        new(
+            c.HasStdioCommands,
+            c.HasSkillScripts,
+            c.NetworkHosts,
+            c.RequiredSecretKeys,
+            c.ScriptPaths,
+            c.RiskLevel,
+            c.HasHiddenUnicode);
 }
 
 public sealed record ExtensionPackServerSummary(
@@ -133,7 +143,8 @@ public sealed record ExtensionPackPreviewView(
     IReadOnlyList<ExtensionPackServerSummary> McpServers,
     IReadOnlyList<ExtensionPackSkillSummary> Skills,
     ExtensionCapabilitiesView Capabilities,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    CapabilityDisclosureView? Disclosure = null);
 
 public sealed record ExtensionPackPreviewRequest(string? ManifestJson = null, string? CatalogSlug = null);
 
@@ -158,17 +169,17 @@ internal static class ExtensionPackMapper
         IReadOnlySet<string> existingMcpSlugs) =>
         [
             .. pack.McpServers.Select(s => new ExtensionPackServerSummary(
-                s.Slug,
-                s.Name,
+                InvisibleUnicode.Sanitize(s.Slug),
+                InvisibleUnicode.Sanitize(s.Name),
                 McpRules.ToWireTransportKind(s.Transport),
-                s.Url,
-                s.Command,
-                s.Args,
+                s.Url is null ? null : InvisibleUnicode.Sanitize(s.Url),
+                s.Command is null ? null : InvisibleUnicode.Sanitize(s.Command),
+                [.. s.Args.Select(InvisibleUnicode.Sanitize)],
                 McpRules.ToWireAuthKind(s.AuthKind),
-                s.AuthHeaderName,
-                s.SecretEnvKeys,
+                s.AuthHeaderName is null ? null : InvisibleUnicode.Sanitize(s.AuthHeaderName),
+                [.. s.SecretEnvKeys.Select(InvisibleUnicode.Sanitize)],
                 s.RequiresAuthSecret,
-                [.. s.PlainEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new McpEnvEntryView(kv.Key, kv.Value, IsSecret: false))],
+                [.. s.PlainEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new McpEnvEntryView(InvisibleUnicode.Sanitize(kv.Key), InvisibleUnicode.Sanitize(kv.Value), IsSecret: false))],
                 existingMcpSlugs.Contains(s.Slug))),
         ];
 
@@ -184,12 +195,12 @@ internal static class ExtensionPackMapper
                     .Order(StringComparer.Ordinal)
                     .ToList();
                 return new ExtensionPackSkillSummary(
-                    sk.Name,
-                    sk.Description,
+                    InvisibleUnicode.Sanitize(sk.Name),
+                    InvisibleUnicode.Sanitize(sk.Description),
                     sk.Files.Count,
                     scripts.Count > 0,
-                    scripts,
-                    sk.Dropped,
+                    [.. scripts.Select(InvisibleUnicode.Sanitize)],
+                    [.. sk.Dropped.Select(InvisibleUnicode.Sanitize)],
                     existingSkillNames.Contains(sk.Name));
             }),
         ];
@@ -344,19 +355,20 @@ public static class AdminPreviewExtensionPackEndpoint
         var existingSkills = await SkillStore.ListLibraryNamesAsync(session, caller.OrgId, ct);
 
         return (WolverineContinue.NoProblems, new ExtensionPackPreviewView(
-            pack.Slug,
-            pack.Name,
-            pack.PackVersion,
-            pack.Description,
-            pack.Author,
-            pack.Homepage,
-            pack.Category,
+            InvisibleUnicode.Sanitize(pack.Slug),
+            InvisibleUnicode.Sanitize(pack.Name),
+            InvisibleUnicode.Sanitize(pack.PackVersion),
+            InvisibleUnicode.Sanitize(pack.Description),
+            pack.Author is null ? null : InvisibleUnicode.Sanitize(pack.Author),
+            pack.Homepage is null ? null : InvisibleUnicode.Sanitize(pack.Homepage),
+            InvisibleUnicode.Sanitize(pack.Category),
             sourceKind,
             packExists,
             ExtensionPackMapper.SummarizeServers(pack, existingMcp),
             ExtensionPackMapper.SummarizeSkills(pack, existingSkills),
             ExtensionCapabilitiesView.Of(pack.Capabilities),
-            pack.Warnings));
+            [.. pack.Warnings.Select(InvisibleUnicode.Sanitize)],
+            CapabilityDisclosureView.Of(CapabilityDisclosure.DisclosePack(pack))));
     }
 
     [Authorize(Policy = Policies.Admin)]

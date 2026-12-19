@@ -1,4 +1,5 @@
 import { api } from '@/shared/api/client'
+import type { VettingReportView } from '@/shared/types/vetting'
 
 export type PluginListing = {
   id: string
@@ -17,6 +18,11 @@ export type McpToolView = {
   description: string
   effect: 'Read' | 'Write' | 'Destructive'
   enabled: boolean
+  readOnlyHint?: boolean
+  destructiveHint?: boolean
+  uiResourceUri?: string | null
+  modelVisible?: boolean
+  appVisible?: boolean
 }
 
 export type McpServerHealthView = {
@@ -155,6 +161,20 @@ export const deleteMcpServer = (slug: string) =>
     method: 'DELETE',
   })
 
+export type VetMcpServerInput = {
+  name: string
+  transport: 'http' | 'stdio'
+  url?: string | null
+  authKind?: 'none' | 'bearer' | 'header' | 'oauth'
+  authHeaderName?: string | null
+  command?: string | null
+  args?: string[]
+  plainEnv?: Record<string, string>
+  secretEnvKeys?: string[]
+  trust?: 'trusted' | 'untrusted'
+  dryRun?: boolean
+}
+
 export const searchMcpRegistry = (q?: string, limit = 12) => {
   const params = new URLSearchParams()
   if (q && q.trim() !== '') params.set('q', q.trim())
@@ -162,3 +182,22 @@ export const searchMcpRegistry = (q?: string, limit = 12) => {
   const qs = params.toString()
   return api<McpRegistrySearchResult>(`/api/admin/mcp/registry${qs ? `?${qs}` : ''}`)
 }
+
+/** Never accepts secret token or secret env values — vetting uses synthetic decoy secrets only. */
+export const vetMcpServer = (input: VetMcpServerInput) =>
+  api<VettingReportView>('/api/admin/mcp/vet', {
+    method: 'POST',
+    body: {
+      name: input.name,
+      transport: input.transport,
+      url: input.url ?? null,
+      authKind: input.authKind ?? 'none',
+      authHeaderName: input.authHeaderName ?? null,
+      command: input.command ?? null,
+      args: input.args ?? [],
+      plainEnv: input.plainEnv ?? {},
+      secretEnvKeys: input.secretEnvKeys ?? [],
+      trust: input.trust ?? 'trusted',
+      dryRun: input.dryRun ?? true,
+    },
+  })

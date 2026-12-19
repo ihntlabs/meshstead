@@ -240,6 +240,14 @@ public static class ExtensionPackCodec
         if (scriptPaths.Count > 0)
             warnings.Add($"Includes {scriptPaths.Count} bundled skill script(s) under scripts/ that agents may inspect or run inside the isolated sandbox.");
 
+        var disclosure = CapabilityDisclosure.DiscloseComponents(meta.Name, meta.Description, meta.Author, servers, skills);
+        if (disclosure.HasHiddenUnicode)
+            warnings.Add("Detected hidden or invisible Unicode characters in skill instructions, references, or metadata.");
+        if (disclosure.Findings.Any(f => f.Kind == CapabilitySignalKind.SuspiciousPlainEnv))
+            warnings.Add("One or more stdio MCP plain environment variables can alter runtime loading, proxies, or upstream base URLs.");
+        if (disclosure.Findings.Any(f => f.Kind == CapabilitySignalKind.InsecureHttpTransport))
+            warnings.Add("One or more endpoints use unencrypted http:// transport.");
+
         var capabilities = new ExtensionCapabilities
         {
             HasStdioCommands = hasStdio,
@@ -247,6 +255,8 @@ public static class ExtensionPackCodec
             NetworkHosts = [.. hosts.Order(StringComparer.OrdinalIgnoreCase)],
             RequiredSecretKeys = secretKeys,
             ScriptPaths = [.. scriptPaths.Order(StringComparer.Ordinal)],
+            RiskLevel = disclosure.RiskLevel,
+            HasHiddenUnicode = disclosure.HasHiddenUnicode,
         };
 
         return new ParsedExtensionPack(

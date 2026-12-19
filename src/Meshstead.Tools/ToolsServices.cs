@@ -268,6 +268,7 @@ public static class ToolsServices
         services.AddScoped<MailCalProviderFactory>();
         services.AddScoped<MailCalAccess>();
         services.AddSingleton<Meshstead.Tools.Extensions.ExtensionPackStore>();
+        services.TryAddSingleton<Meshstead.Tools.Vetting.IExtensionVettingRunner, Meshstead.Tools.Vetting.ExtensionVettingRunner>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
         services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();

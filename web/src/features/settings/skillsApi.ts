@@ -1,4 +1,5 @@
 import { api, ApiError } from '@/shared/api/client'
+import type { SkillVettingView } from '@/shared/types/vetting'
 
 /** One skill as a list row. `reach` is `room` (one conversation) or `library` (shared across assigned agents). */
 export type SkillRow = {
@@ -159,6 +160,53 @@ export async function importSharedSkill(
     body: form,
   })
   return parseImportResponse(response)
+}
+
+async function parseVetResponse(response: Response): Promise<SkillVettingView> {
+  if (!response.ok) {
+    let message = response.statusText || `Request failed (${response.status})`
+    let title: string | undefined
+    try {
+      const problem = (await response.json()) as { title?: string; detail?: string }
+      title = problem.title
+      message = problem.detail || problem.title || message
+    } catch {
+      // no JSON body
+    }
+    throw new ApiError(response.status, message, title)
+  }
+  return (await response.json()) as SkillVettingView
+}
+
+export async function vetSkill(
+  agent: string,
+  file: File,
+  options: { dryRun?: boolean; scope?: 'library' | 'room'; roomId?: string } = {},
+): Promise<SkillVettingView> {
+  const form = new FormData()
+  form.append('file', file)
+  if (options.scope) form.append('scope', options.scope)
+  if (options.roomId) form.append('roomId', options.roomId)
+  const dryRun = options.dryRun ? 'true' : 'false'
+
+  const response = await fetch(`/api/agents/${encodeURIComponent(agent)}/skills/vet?dryRun=${dryRun}`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return parseVetResponse(response)
+}
+
+export async function vetSharedSkill(file: File, dryRun = false): Promise<SkillVettingView> {
+  const form = new FormData()
+  form.append('file', file)
+
+  const response = await fetch(`/api/skills/shared/vet?dryRun=${dryRun ? 'true' : 'false'}`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  return parseVetResponse(response)
 }
 
 export const listSkills = (agent: string) => api<SkillList>(`/api/agents/${encodeURIComponent(agent)}/skills`)
