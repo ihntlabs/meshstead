@@ -7,11 +7,12 @@ import { getRoomWorkspaceBinding, putRoomWorkspaceBinding } from '../api'
 import type { PutRoomWorkspaceBindingInput, RoomWorkspaceBindingView } from '../types'
 
 function toastForBinding(updated: RoomWorkspaceBindingView): string {
+  const prefix = updated.isSharedRoom ? 'Host' : 'WSL'
   if (updated.targetKind === 'node_worktree') {
-    return `Switched to WSL Worktree · ${updated.deviceName ?? 'device'}.`
+    return `Switched to ${prefix} Worktree · ${updated.deviceName ?? (updated.isSharedRoom ? 'host' : 'device')}.`
   }
   if (updated.targetKind === 'node_direct') {
-    return `Switched to WSL Direct · ${updated.deviceName ?? 'device'} (unsandboxed).`
+    return `Switched to ${prefix} Direct · ${updated.deviceName ?? (updated.isSharedRoom ? 'host' : 'device')} (unsandboxed).`
   }
   return 'Switched to Managed Sandbox.'
 }
@@ -22,7 +23,7 @@ export function useRoomWorkspaceBinding(
 ) {
   const queryClient = useQueryClient()
   const activeRoomId = computed(() => toValue(roomId))
-  const enabled = computed(() => toValue(isPrivateRoom) && Boolean(activeRoomId.value))
+  const enabled = computed(() => Boolean(activeRoomId.value))
 
   const query = useQuery({
     queryKey: computed(() => keys.rooms.workspaceBinding(activeRoomId.value ?? '__none__')),
@@ -33,9 +34,14 @@ export function useRoomWorkspaceBinding(
 
   const binding = computed(() => query.data.value ?? null)
 
-  const isVisible = computed(
-    () => enabled.value && Boolean(binding.value?.allowPersonalDevices),
-  )
+  const isVisible = computed(() => {
+    const b = binding.value
+    if (!enabled.value || !b) return false
+    if (toValue(isPrivateRoom)) {
+      return Boolean(b.allowPersonalDevices)
+    }
+    return Boolean(b.canManageBinding && b.allowWorkspaceHosts) || b.targetKind !== 'managed_sandbox'
+  })
 
   const hasAnyRoots = computed(() =>
     (binding.value?.eligibleDevices ?? []).some((d) => d.roots.length > 0),

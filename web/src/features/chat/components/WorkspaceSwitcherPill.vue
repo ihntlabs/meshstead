@@ -7,6 +7,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { useRoomWorkspaceBinding } from '../composables/useRoomWorkspaceBinding'
 import type { PutRoomWorkspaceBindingInput } from '../types'
 import WorkspaceSwitcherBody from './WorkspaceSwitcherBody.vue'
+import WorkspaceSwitcherReadOnly from './WorkspaceSwitcherReadOnly.vue'
 
 const props = defineProps<{
   roomId: string | null
@@ -38,10 +39,14 @@ const deviceSuffix = computed(() => {
   return b.deviceName ? ` · ${b.deviceName}` : ''
 })
 
+const isShared = computed(() => binding.value?.isSharedRoom ?? !props.isPrivateRoom)
+const isReadOnly = computed(() => binding.value?.canManageBinding === false)
+
 const shortDesktopPrefix = computed(() => {
   const kind = binding.value?.targetKind ?? 'managed_sandbox'
-  if (kind === 'node_direct') return 'WSL Direct'
-  if (kind === 'node_worktree') return 'WSL Worktree'
+  const prefix = isShared.value ? 'Host' : 'WSL'
+  if (kind === 'node_direct') return `${prefix} Direct`
+  if (kind === 'node_worktree') return `${prefix} Worktree`
   return 'Sandbox'
 })
 
@@ -49,9 +54,18 @@ const pillLabel = computed(() => `${shortDesktopPrefix.value}${deviceSuffix.valu
 
 const shortLabel = computed(() => {
   const kind = binding.value?.targetKind ?? 'managed_sandbox'
-  if (kind === 'node_direct') return 'WSL Direct'
+  if (kind === 'node_direct') return isShared.value ? 'Host Direct' : 'WSL Direct'
   if (kind === 'node_worktree') return 'Worktree'
   return 'Sandbox'
+})
+
+const sheetDescription = computed(() => {
+  if (isShared.value) {
+    return isReadOnly.value
+      ? 'Where this shared room executes workspace commands.'
+      : 'Choose where this shared room runs files and shell commands.'
+  }
+  return 'Choose where this private chat runs files and shell commands.'
 })
 
 const showOfflineDot = computed(() => {
@@ -103,7 +117,13 @@ function handleSave(input: PutRoomWorkspaceBindingInput) {
             {{ binding.rootAlias }}
           </span>
         </div>
+        <WorkspaceSwitcherReadOnly
+          v-if="isReadOnly"
+          :binding="binding"
+          @close="open = false"
+        />
         <WorkspaceSwitcherBody
+          v-else
           :binding="binding"
           :saving="updateMutation.isPending.value"
           @save="handleSave"
@@ -143,9 +163,15 @@ function handleSave(input: PutRoomWorkspaceBindingInput) {
         >
           <SheetHeader class="mb-3 p-0 text-left">
             <SheetTitle>Workspace</SheetTitle>
-            <SheetDescription>Choose where this private chat runs files and shell commands.</SheetDescription>
+            <SheetDescription>{{ sheetDescription }}</SheetDescription>
           </SheetHeader>
+          <WorkspaceSwitcherReadOnly
+            v-if="isReadOnly"
+            :binding="binding"
+            @close="open = false"
+          />
           <WorkspaceSwitcherBody
+            v-else
             :binding="binding"
             :saving="updateMutation.isPending.value"
             @save="handleSave"

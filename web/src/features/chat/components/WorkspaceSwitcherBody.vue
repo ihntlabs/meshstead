@@ -96,6 +96,22 @@ watch([draftTarget, activeDevices, draftDeviceId], () => {
   }
 })
 
+const isShared = computed(() => Boolean(props.binding.isSharedRoom))
+const worktreeLabel = computed(() => (isShared.value ? 'Host Git Worktree' : 'WSL Git Worktree'))
+const directLabel = computed(() => (isShared.value ? 'Host Direct Folder' : 'WSL Direct Folder'))
+const targetNoun = computed(() => (isShared.value ? 'Shared workspace host' : 'Device'))
+const noRootsWorktreeText = computed(() =>
+  isShared.value ? 'No workspace host advertises a Git repository root.' : 'No device advertises a Git repository root.',
+)
+const noRootsDirectText = computed(() =>
+  isShared.value ? 'No workspace host advertises a workspace root yet.' : 'No device advertises a workspace root yet.',
+)
+const directWarningText = computed(() =>
+  isShared.value
+    ? 'Writes directly to the live shared host folder. Snapshot undo and vault secret injection are disabled.'
+    : 'Writes directly to your live host folder. Snapshot undo and vault secret injection are disabled.',
+)
+
 const isDirty = computed(() => {
   const b = props.binding
   if (draftTarget.value !== b.targetKind) return true
@@ -177,11 +193,11 @@ function switchToSandboxNow() {
         <div class="min-w-0 space-y-0.5">
           <div class="flex flex-wrap items-center gap-1.5">
             <GitBranch class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <p class="text-sm leading-tight font-medium text-foreground">WSL Git Worktree</p>
+            <p class="text-sm leading-tight font-medium text-foreground">{{ worktreeLabel }}</p>
             <span class="text-[0.6875rem] font-medium text-primary">Recommended</span>
           </div>
           <p class="text-xs text-muted-foreground">
-            {{ canUseWorktree ? 'Isolated worktree checkout inside your local Git repo.' : 'No device advertises a Git repository root.' }}
+            {{ canUseWorktree ? (isShared ? 'Isolated worktree checkout inside a shared host Git repo.' : 'Isolated worktree checkout inside your local Git repo.') : noRootsWorktreeText }}
           </p>
         </div>
       </label>
@@ -201,13 +217,13 @@ function switchToSandboxNow() {
           <div class="flex flex-wrap items-center gap-1.5">
             <AlertTriangle class="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
             <p class="text-sm leading-tight font-medium text-foreground">
-              WSL Direct Folder <span class="text-xs font-normal text-status-warning">(Unsandboxed)</span>
+              {{ directLabel }} <span class="text-xs font-normal text-status-warning">(Unsandboxed)</span>
             </p>
           </div>
           <p class="text-xs text-muted-foreground">
             <template v-if="!binding.allowDirectNodeWorkspaces">Disabled by your organization admin.</template>
-            <template v-else-if="!hasAnyRoots">No device advertises a workspace root yet.</template>
-            <template v-else>Edits files directly inside your live host directory.</template>
+            <template v-else-if="!hasAnyRoots">{{ noRootsDirectText }}</template>
+            <template v-else>{{ isShared ? 'Edits files directly inside the shared host directory.' : 'Edits files directly inside your live host directory.' }}</template>
           </p>
         </div>
       </label>
@@ -218,7 +234,7 @@ function switchToSandboxNow() {
       class="space-y-2.5 border-t border-border/60 pt-3"
     >
       <div class="space-y-1">
-        <Label :for="activeDevices.length > 1 ? deviceSelectId : undefined" class="text-xs text-muted-foreground">Device</Label>
+        <Label :for="activeDevices.length > 1 ? deviceSelectId : undefined" class="text-xs text-muted-foreground">{{ targetNoun }}</Label>
         <Select v-if="activeDevices.length > 1" v-model="draftDeviceId">
           <SelectTrigger :id="deviceSelectId" data-workspace-device-select class="w-full pointer-coarse:min-h-11">
             <SelectValue placeholder="Choose device…" />
@@ -274,7 +290,7 @@ function switchToSandboxNow() {
         role="status"
         class="rounded-lg border border-status-warning/40 bg-status-warning/10 px-2.5 py-2 text-xs text-status-warning"
       >
-        Writes directly to your live host folder. Snapshot undo and vault secret injection are disabled.
+        {{ directWarningText }}
       </p>
     </div>
 
@@ -299,12 +315,16 @@ function switchToSandboxNow() {
         </Button>
       </div>
       <RouterLink
+        v-if="!isShared"
         to="/settings/devices"
         class="inline-block font-medium text-primary hover:underline"
         @click="emit('close')"
       >
         Manage devices &amp; roots
       </RouterLink>
+      <p v-else class="text-muted-foreground">
+        Configure workspace hosts in <RouterLink to="/admin/infrastructure" class="font-medium text-primary hover:underline" @click="emit('close')">Admin → Sandbox</RouterLink>.
+      </p>
     </div>
 
     <div class="flex items-center justify-end gap-2 border-t border-border/60 pt-3">

@@ -648,6 +648,9 @@ export type RoomWorkspaceBindingView = {
   gitCheckpointMode: GitCheckpointMode
   allowPersonalDevices: boolean
   allowDirectNodeWorkspaces: boolean
+  isSharedRoom?: boolean
+  canManageBinding?: boolean
+  allowWorkspaceHosts?: boolean
   eligibleDevices: EligibleWorkspaceDeviceView[]
 }
 

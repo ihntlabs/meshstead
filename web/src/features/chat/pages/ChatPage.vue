@@ -343,9 +343,9 @@ const subtitle = computed(() => {
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
           <WorkspaceSwitcherPill
-            v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
+            v-if="(chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp') || chat.currentRoom?.kind === 'Shared'"
             :room-id="roomId"
-            :is-private-room="true"
+            :is-private-room="chat.currentRoom.kind === 'Private'"
           />
           <div class="hidden md:contents">
             <DeviceHeaderPill
