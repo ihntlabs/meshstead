@@ -450,7 +450,7 @@ public static class CompactThreadHandler
         {
             // No summary was saved, so the step comes back uncompacted, sized for the entry it moves to.
             var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted: false, entry, record.ProviderEntry,
-                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None);
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, heldEscalated: record.Escalated);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }

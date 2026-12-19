@@ -188,16 +188,31 @@ public sealed class DecisionClassifierService(
         if (!result.Succeeded || result.Answers.Count == 0)
             return (null, null);
 
-        var first = result.Answers.OrderBy(kv => kv.Key, StringComparer.Ordinal).First().Value;
-        string? verdict = first.Choice is { Length: > 0 } choice
+        var ordered = result.Answers.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
+        if (ordered.Count == 1)
+        {
+            var single = ordered[0].Value;
+            return (FormatAnswer(single), single.Confidence);
+        }
+
+        var parts = ordered
+            .Select(kv => FormatAnswer(kv.Value) is { } formatted ? $"{kv.Key}={formatted}" : null)
+            .Where(p => p is not null)
+            .Cast<string>()
+            .ToList();
+        var verdict = parts.Count > 0 ? string.Join("; ", parts) : null;
+        var confidence = ordered.Min(kv => kv.Value.Confidence);
+        return (verdict, confidence);
+    }
+
+    private static string? FormatAnswer(DecisionQuestionAnswer answer) =>
+        answer.Choice is { Length: > 0 } choice
             ? choice
-            : first.Noul is { } noul
+            : answer.Noul is { } noul
                 ? (noul >= 0.5 ? $"yes ({noul.ToString("0.00", CultureInfo.InvariantCulture)})" : $"no ({noul.ToString("0.00", CultureInfo.InvariantCulture)})")
-                : first.Score is { } score
+                : answer.Score is { } score
                     ? score.ToString("0.00", CultureInfo.InvariantCulture)
                     : null;
-        return (verdict, first.Confidence);
-    }
 
     private async Task TryLogDecisionAsync(Guid orgId, string provider, string model, string purpose, DecisionResult result, long latencyMs)
     {

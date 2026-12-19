@@ -378,6 +378,45 @@ public class ModelRoutingEvaluatorTests
         record.EffortAutoSelected.ShouldBeTrue();
     }
 
+    [Fact]
+    public void waiting_turn_handoff_preserves_force_escalate()
+    {
+        var threadId = Guid.NewGuid();
+        var turnId = Guid.NewGuid();
+        var triggerId = Guid.NewGuid();
+        var at = new DateTimeOffset(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+        var thread = new ConversationThread { Id = threadId, RoomId = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+
+        thread.Apply(new TurnWaiting(
+            turnId, triggerId, "jules", TurnMode.Required, NamedPlainly: false, at,
+            Resume: false, WaitForAgentIdle: false, ReasoningEffort: ReasoningEffort.Medium, ForceEscalate: true));
+
+        thread.Waiting.Count.ShouldBe(1);
+        var queued = thread.Waiting[0];
+        queued.ForceEscalate.ShouldBeTrue();
+
+        var handedOff = TurnWriter.HandOffRunTurn(threadId, queued);
+        handedOff.ThreadId.ShouldBe(threadId);
+        handedOff.TurnId.ShouldBe(turnId);
+        handedOff.TriggerMessageId.ShouldBe(triggerId);
+        handedOff.ReasoningEffort.ShouldBe(ReasoningEffort.Medium);
+        handedOff.ForceEscalate.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void provider_moves_matches_held_checks_both_entry_and_escalated()
+    {
+        var primary = new TurnRecord { Id = Guid.NewGuid(), ProviderEntry = 0, Escalated = false };
+        var escalatedAtZero = new TurnRecord { Id = primary.Id, ProviderEntry = 0, Escalated = true };
+        var escalatedFailover = new TurnRecord { Id = primary.Id, ProviderEntry = 1, Escalated = true };
+
+        ProviderMoves.MatchesHeld(primary, heldEntry: 0, heldEscalated: false).ShouldBeTrue();
+        ProviderMoves.MatchesHeld(escalatedAtZero, heldEntry: 0, heldEscalated: false).ShouldBeFalse();
+        ProviderMoves.MatchesHeld(escalatedAtZero, heldEntry: 0, heldEscalated: true).ShouldBeTrue();
+        ProviderMoves.MatchesHeld(escalatedFailover, heldEntry: 0, heldEscalated: true).ShouldBeFalse();
+        ProviderMoves.MatchesHeld(null, heldEntry: 0, heldEscalated: false).ShouldBeFalse();
+    }
+
     private static JasperFx.Events.IEvent Wrap<T>(Guid streamId, T data) where T : notnull =>
         new JasperFx.Events.Event<T>(data) { StreamId = streamId, Version = 1 };
 

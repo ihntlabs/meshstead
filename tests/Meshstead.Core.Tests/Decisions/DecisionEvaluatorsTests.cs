@@ -167,6 +167,14 @@ public class DecisionEvaluatorsTests
 
         var failed = DecisionResult.Failed(DecisionFault.Timeout);
         DecisionClassifierService.SummarizeVerdict(failed).ShouldBe((null, null));
+
+        var combined = DecisionResult.Ok(new Dictionary<string, DecisionQuestionAnswer>
+        {
+            ["should_respond"] = new("noul", 0.91, null, null, 0.94, null),
+            ["task_complexity"] = new("choice", null, "complex", null, 0.82, null),
+        });
+        DecisionClassifierService.SummarizeVerdict(combined)
+            .ShouldBe(("should_respond=yes (0.91); task_complexity=complex", 0.82));
     }
 
     [Fact]

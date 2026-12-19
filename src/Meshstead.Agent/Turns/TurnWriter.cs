@@ -117,7 +117,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
-                else await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly, next.WaitForAgentIdle, next.TurnId, next.ReasoningEffort));
+                else await outbox.PublishAsync(HandOffRunTurn(threadId, next));
             }
             await session.SaveChangesAsync(ct);
             wrote = true;
@@ -226,6 +226,9 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
                 records[r.Id] = r;
         return records;
     }
+
+    internal static RunTurn HandOffRunTurn(Guid threadId, QueuedTurn next) =>
+        new(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly, next.WaitForAgentIdle, next.TurnId, next.ReasoningEffort, next.ForceEscalate);
 
     /// <summary>
     /// The waiting turn to hand the thread to after <paramref name="appended"/>, or null. Decided from the

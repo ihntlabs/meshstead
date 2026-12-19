@@ -446,7 +446,7 @@ public static class DecideNextHandler
         if (initialSwitch is not null)
         {
             var nowStart = clock.GetUtcNow();
-            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held, w =>
+            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && ProviderMoves.MatchesHeld(r, held, isEscalated), w =>
             {
                 w.Stream.AppendOne(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart, Escalated: initialSwitch.Escalated));
                 return ValueTask.CompletedTask;
@@ -479,7 +479,7 @@ public static class DecideNextHandler
             {
                 var passed = effectiveBase.Chain[over];
                 var because = pick.SkippedBecause!.Value;
-                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
+                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && ProviderMoves.MatchesHeld(r, held, isEscalated),
                     Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, pick.Entry, passed.Provider, passed.Model, because, clock.GetUtcNow())), ct);
                 if (!recorded)
                 {
@@ -557,7 +557,7 @@ public static class DecideNextHandler
                 {
                     var nowEffort = clock.GetUtcNow();
                     var recordedEffort = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ReasoningEffort is null,
-                        Append(new TurnReasoningEffortResolved(cmd.TurnId, kept, nowEffort, AutoSelected: false)), ct);
+                        Append(new TurnReasoningEffortResolved(cmd.TurnId, kept, nowEffort, AutoSelected: true)), ct);
                     if (!recordedEffort)
                     {
                         logger.LogInformation("Step {Step} of turn {TurnId} was closed or resolved before its pinned reasoning effort could be recorded; ignoring it.",
@@ -565,7 +565,7 @@ public static class DecideNextHandler
                         return;
                     }
                     record.ReasoningEffort = kept;
-                    record.EffortAutoSelected = false;
+                    record.EffortAutoSelected = true;
                 }
             }
             else
@@ -1277,7 +1277,7 @@ public static class DecideNextHandler
                     return;
                 }
                 if (!atLimit && !optional && stop is null && posted is not null
-                    && w.Record!.ProviderEntry == held
+                    && ProviderMoves.MatchesHeld(w.Record, held, isEscalated)
                     && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, w.Record!, cmd.Step, settings, now, currentTurnSteps, offered, skips) is { } verifyEscalation)
                 {
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted });
@@ -1399,7 +1399,7 @@ public static class DecideNextHandler
         async Task MoveToAsync(int targetEntry, FallbackReason why, bool compacted, bool escalated = false)
         {
             var moved = await ProviderMoves.MoveToAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted, targetEntry, held,
-                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, escalated: escalated);
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, escalated: escalated, heldEscalated: isEscalated);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }
