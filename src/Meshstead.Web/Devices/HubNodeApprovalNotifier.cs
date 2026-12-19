@@ -67,6 +67,27 @@ public sealed class HubNodeApprovalNotifier(
             logger.LogDebug(ex, "Could not push devicesChanged notice for person {PersonId}.", personId);
         }
     }
+
+    public async Task NotifyPeopleDevicesChangedAsync(IEnumerable<Guid> personIds, CancellationToken ct = default)
+    {
+        var recipients = personIds
+            .Distinct()
+            .SelectMany(id => chatConnections.ConnectionsOf(new PersonId(id)))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (recipients.Count == 0) return;
+
+        try
+        {
+            await chatHub.Clients.Clients(recipients)
+                .SendAsync(DevicesChangedEvent, new { }, ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not push devicesChanged notice to {Count} recipients.", recipients.Count);
+        }
+    }
 }
 
 public sealed record NodeApprovalBannerView(

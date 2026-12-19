@@ -17,8 +17,12 @@ using Wolverine;
 namespace Meshstead.Turns;
 
 /// <summary>
-/// Executes a personal bridged external CLI agent turn (<see cref="AgentRuntimeKind.ExternalAcp"/>) over <c>/hubs/node</c>.
+/// Executes a bridged external CLI agent turn (<see cref="AgentRuntimeKind.ExternalAcp"/>) over <c>/hubs/node</c>:
+/// either a personal laptop agent (<see cref="AgentDefinition.OwnerPersonId"/> set) in a private 1:1 room,
+/// or an org-shared headless <see cref="NodeDeviceKind.WorkspaceHost"/> agent (<see cref="AgentDefinition.OwnerPersonId"/> null)
+/// in a scoped shared room.
 /// Re-verifies Wall-1 eligibility, streams scrubbed deltas/tools/plans/dual-surface permission requests,
+/// routes ephemeral loopback Meshstead MCP calls through <see cref="ILoopbackMcpToolExecutor"/>,
 /// commits the reply and <see cref="ExternalAgentSession"/> mapping on completion, and resolves local permission races
 /// without ever publishing <c>ExecuteTool</c> or <c>DecideNext</c>.
 /// </summary>
@@ -45,7 +49,9 @@ public static class RunExternalAgentTurnHandler
         TurnSettings Settings,
         TimeProvider Clock,
         ILogger Logger,
-        TimeSpan? HeartbeatInterval = null);
+        TimeSpan? HeartbeatInterval = null,
+        ILoopbackMcpToolExecutor? LoopbackExecutor = null,
+        Func<Guid, Guid, IReadOnlyList<TurnPartAdded>, CancellationToken, Task<IReadOnlyList<AppendedPart>>>? AppendPartsAsync = null);
 
     public static async Task Handle(
         RunExternalAgentTurn cmd,
@@ -61,7 +67,8 @@ public static class RunExternalAgentTurnHandler
         IExternalAgentSessionAccess? externalSessions = null,
         IWorkspaceBindingReader? workspaceBindings = null,
         IEnumerable<IKnownSecrets>? secretSources = null,
-        TurnDrainCoordinator? drain = null)
+        TurnDrainCoordinator? drain = null,
+        ILoopbackMcpToolExecutor? loopbackExecutor = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -81,7 +88,10 @@ public static class RunExternalAgentTurnHandler
                     if (loaded.Agent.External is { } ext)
                     {
                         await using var q = store.QuerySession();
-                        device = await new UserDeviceStore(q).FindOwnedAsync(loaded.Context.Org.Value, loaded.Context.Speaker.Value, ext.DeviceId, token);
+                        var devices = new UserDeviceStore(q);
+                        device = loaded.Agent.OwnerPersonId is null
+                            ? await devices.FindActiveWorkspaceHostAsync(loaded.Context.Org.Value, ext.DeviceId, token)
+                            : await devices.FindOwnedAsync(loaded.Context.Org.Value, loaded.Context.Speaker.Value, ext.DeviceId, token);
                     }
                     return new TurnSnapshot(loaded, device);
                 },
@@ -129,7 +139,30 @@ public static class RunExternalAgentTurnHandler
                 WorkspaceBindings: workspaceBindings ?? NoWorkspaceBindingReader.Instance,
                 Settings: settings,
                 Clock: clock,
-                Logger: logger);
+                Logger: logger,
+                LoopbackExecutor: loopbackExecutor,
+                AppendPartsAsync: async (threadId, turnId, parts, token) =>
+                {
+                    var appended = new List<JasperFx.Events.IEvent>();
+                    var wrote = await writer.WriteAsync(
+                        threadId,
+                        turnId,
+                        r => r is { Status: TurnStatus.Started },
+                        w =>
+                        {
+                            appended = [];
+                            foreach (var part in parts)
+                            {
+                                w.Stream.AppendOne(part);
+                                appended.Add(w.Stream.Events[^1]);
+                            }
+                            return ValueTask.CompletedTask;
+                        },
+                        token);
+                    if (!wrote)
+                        return [];
+                    return appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version)).ToList();
+                });
 
             await ExecuteCoreAsync(cmd, ops, ct);
         }
@@ -169,14 +202,19 @@ public static class RunExternalAgentTurnHandler
             return;
         }
 
-        // Fail clearly if the paired device is explicitly paused right now.
-        var available = ops.NodeBridge.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value);
-        var liveDevice = available.FirstOrDefault(d => d.DeviceId == external!.DeviceId);
-        if (liveDevice is { Paused: true })
+        var isWorkspaceHostAgent = agent.OwnerPersonId is null;
+
+        // Fail clearly if a personal paired device is explicitly paused right now.
+        if (!isWorkspaceHostAgent)
         {
-            var msg = $"{external!.DeviceName} is paused — resume it on your workstation to chat with @{agent.DisplayName}.";
-            await FailTurnAsync(cmd, ops, ctx, msg, "device_paused", ct);
-            return;
+            var available = ops.NodeBridge.GetAvailableDevices(ctx.Org.Value, ctx.Speaker.Value);
+            var liveDevice = available.FirstOrDefault(d => d.DeviceId == external!.DeviceId);
+            if (liveDevice is { Paused: true })
+            {
+                var msg = $"{external!.DeviceName} is paused — resume it on your workstation to chat with @{agent.DisplayName}.";
+                await FailTurnAsync(cmd, ops, ctx, msg, "device_paused", ct);
+                return;
+            }
         }
 
         var held = await ops.LoadSecretsAsync(ct);
@@ -189,19 +227,24 @@ public static class RunExternalAgentTurnHandler
         }
 
         var existingSession = await ops.ExternalSessions.GetAsync(ctx.Org.Value, ctx.Thread.Value, agent.Id, external!.DeviceId, ct);
-        var personalWorkspaceKey = WorkspaceKey.ForPerson(ctx.Speaker.Value, agent.Id);
-        var binding = await ops.WorkspaceBindings.GetAsync(ctx.Org.Value, personalWorkspaceKey, ct);
+        var targetWorkspaceKey = isWorkspaceHostAgent
+            ? WorkspaceKey.ForRoom(ctx.Room.Value)
+            : WorkspaceKey.ForPerson(ctx.Speaker.Value, agent.Id);
+        var binding = await ops.WorkspaceBindings.GetAsync(ctx.Org.Value, targetWorkspaceKey, ct);
 
         string? boundRootAlias = null;
         var boundMode = 0; // WsTargetMode.Direct
         string? worktreeBranch = null;
         string? workspaceKey = null;
-        if (binding is not null
+        var bindingMatches = binding is not null
             && binding.DeviceId == external.DeviceId
-            && binding.OwnerPersonId == ctx.Speaker.Value
-            && binding.TargetKind != WorkspaceTargetKind.ManagedSandbox)
+            && binding.TargetKind != WorkspaceTargetKind.ManagedSandbox
+            && (isWorkspaceHostAgent
+                ? binding.RoomId == ctx.Room.Value
+                : binding.OwnerPersonId == ctx.Speaker.Value);
+        if (bindingMatches)
         {
-            boundRootAlias = binding.RootAlias;
+            boundRootAlias = binding!.RootAlias;
             boundMode = binding.TargetKind == WorkspaceTargetKind.NodeWorktree ? 1 : 0;
             worktreeBranch = binding.WorktreeBranch;
             workspaceKey = binding.WorkspaceKey;
@@ -209,8 +252,59 @@ public static class RunExternalAgentTurnHandler
 
         var rawHistory = await ops.ReadRecentHistoryAsync(ctx, loaded.Org, loaded.Trigger.Id, ct);
         var fallbackSummary = Truncate(Scrub(rawHistory), MaxFallbackHistoryChars);
-        var autoApproveAll = loaded.Thread?.IsYoloActive(ctx.Speaker.Value, ops.Clock.GetUtcNow()) == true;
+        var autoApproveAll = !isWorkspaceHostAgent && loaded.Thread?.IsYoloActive(ctx.Speaker.Value, ops.Clock.GetUtcNow()) == true;
         var promptText = Scrub(loaded.Trigger.Text);
+
+        var eventGate = new SemaphoreSlim(1, 1);
+        var nextStep = Math.Max(0, loaded.Record.Step);
+        var requestedPermissions = new HashSet<string>(StringComparer.Ordinal);
+        var audience = ctx.Audience.Select(p => p.Value).Order().ToList();
+        var triggerId = loaded.Trigger.Id;
+
+        IReadOnlyList<NodeAcpLoopbackToolSpecInfo>? loopbackSpecs = null;
+        Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? onLoopbackToolCall = null;
+        if (ops.LoopbackExecutor is { } loopback && orgDoc is not null && external.EnableLoopbackMcp)
+        {
+            var specs = loopback.BuildToolSpecs(agent, orgDoc);
+            if (specs.Count > 0)
+            {
+                loopbackSpecs = specs;
+                var loopbackCallCount = 0;
+                onLoopbackToolCall = async (call, callCt) =>
+                {
+                    var callIndex = Interlocked.Increment(ref loopbackCallCount) - 1;
+                    var execResult = await loopback.ExecuteAsync(
+                        ctx,
+                        agent,
+                        orgDoc,
+                        call.ToolName,
+                        call.ArgumentsJson,
+                        callIndex,
+                        callCt);
+
+                    if (execResult.Parts is { Count: > 0 })
+                    {
+                        var stepNum = Interlocked.Increment(ref nextStep);
+                        var stamped = execResult.Parts.Select(p => p with { Step = stepNum }).ToList();
+                        await eventGate.WaitAsync(callCt);
+                        IReadOnlyList<AppendedPart> appendedParts;
+                        try
+                        {
+                            appendedParts = await AppendLoopbackPartsAsync(cmd, ops, stamped, callCt);
+                        }
+                        finally
+                        {
+                            eventGate.Release();
+                        }
+
+                        foreach (var (part, seq) in appendedParts)
+                            await TurnNotices.NotifyAsync(ops.Logger, () => ops.Notifier.TurnPart(ctx, part, seq));
+                    }
+
+                    return new NodeAcpLoopbackToolOutcome(execResult.Ok, execResult.ScrubbedText, execResult.IsError);
+                };
+            }
+        }
 
         var request = new NodeAcpTurnRequest(
             OrgId: ctx.Org.Value,
@@ -225,20 +319,16 @@ public static class RunExternalAgentTurnHandler
             BoundMode: boundMode,
             WorktreeBranch: worktreeBranch,
             WorkspaceKey: workspaceKey,
-            AutoApproveAll: autoApproveAll);
-
-        var eventGate = new SemaphoreSlim(1, 1);
-        var nextStep = Math.Max(1, loaded.Record.Step + 1);
-        var requestedPermissions = new HashSet<string>(StringComparer.Ordinal);
-        var audience = ctx.Audience.Select(p => p.Value).Order().ToList();
-        var triggerId = loaded.Trigger.Id;
+            AutoApproveAll: autoApproveAll,
+            LoopbackTools: loopbackSpecs,
+            OnLoopbackToolCall: onLoopbackToolCall);
 
         async ValueTask OnEventAsync(NodeAcpTurnUpdate ev, CancellationToken eventCt)
         {
             await eventGate.WaitAsync(eventCt);
             try
             {
-                await HandleStreamEventAsync(ev, cmd, ops, ctx, agent, triggerId, audience, requestedPermissions, () => nextStep++, Scrub, eventCt);
+                await HandleStreamEventAsync(ev, cmd, ops, ctx, agent, triggerId, audience, requestedPermissions, () => Interlocked.Increment(ref nextStep), Scrub, eventCt);
             }
             catch (OperationCanceledException)
             {
@@ -302,7 +392,7 @@ public static class RunExternalAgentTurnHandler
         }
 
         var finalText = Scrub(result.FinalText ?? "");
-        var finalStep = nextStep++;
+        var finalStep = Interlocked.Increment(ref nextStep);
         var now = ops.Clock.GetUtcNow();
         var messageId = Guid.NewGuid();
         var scopeStr = Scope.Room(ctx.Room).ToString();
@@ -566,22 +656,65 @@ public static class RunExternalAgentTurnHandler
         if (agent.Runtime != AgentRuntimeKind.ExternalAcp || external is null)
             return "This agent is not configured as a bridged external ACP agent.";
 
-        if (agent.OwnerPersonId != ctx.Speaker.Value)
-            return "Personal bridged device agents can only be used by their owner.";
+        // Branch 1: Personal laptop ACP agent (100% owner-locked to Private 1:1).
+        if (agent.OwnerPersonId is not null)
+        {
+            if (agent.OwnerPersonId != ctx.Speaker.Value)
+                return "Personal bridged device agents can only be used by their owner.";
 
-        if (org is not { AllowPersonalDevices: true, AllowExternalNodeAgents: true })
-            return "External bridged device agents are disabled for this organization.";
+            if (org is not { AllowPersonalDevices: true, AllowExternalNodeAgents: true })
+                return "External bridged device agents are disabled for this organization.";
 
-        if (room is not { Kind: RoomKind.Private, Archived: false, Gone: false, DeletingAt: null })
-            return "Personal bridged device agents can only be used in your private 1-on-1 chat.";
+            if (room is not { Kind: RoomKind.Private, Archived: false, Gone: false, DeletingAt: null })
+                return "Personal bridged device agents can only be used in your private 1-on-1 chat.";
 
-        if (device is null)
+            if (device is null || device.Kind != NodeDeviceKind.Personal)
+                return $"{external.DeviceName} is unavailable or revoked.";
+
+            if (!NodeAccess.IsEligibleTurn(ctx, room, speaker, org, parentSubagentRunId: null, delegationDepth: 0, device))
+                return "Personal bridged device agents can only run direct interactive turns in your private 1-on-1 chat.";
+
+            return null;
+        }
+
+        // Branch 2: Org-shared headless WorkspaceHost ACP agent (scoped shared rooms only).
+        if (org is not { AllowWorkspaceHosts: true, AllowExternalNodeAgents: true })
+            return WorkspaceHostAccess.DisabledRefusal;
+
+        if (device is null || device.Kind != NodeDeviceKind.WorkspaceHost || device.OrgId != org.Id || !device.IsActive)
             return $"{external.DeviceName} is unavailable or revoked.";
 
-        if (!NodeAccess.IsEligibleTurn(ctx, room, speaker, org, parentSubagentRunId: null, delegationDepth: 0, device))
-            return "Personal bridged device agents can only run direct interactive turns in your private 1-on-1 chat.";
+        if (room is { Kind: RoomKind.Private })
+            return WorkspaceHostAccess.PrivateRoomRefusal;
+
+        if (!WorkspaceHostAccess.IsTurnAllowed(ctx, room, device.HostScope))
+            return WorkspaceHostAccess.RoomNotAllowedRefusal;
 
         return null;
+    }
+
+    private static async Task<IReadOnlyList<AppendedPart>> AppendLoopbackPartsAsync(
+        RunExternalAgentTurn cmd,
+        ExternalTurnOps ops,
+        IReadOnlyList<TurnPartAdded> parts,
+        CancellationToken ct)
+    {
+        if (ops.AppendPartsAsync is not null)
+            return await ops.AppendPartsAsync(cmd.ThreadId, cmd.TurnId, parts, ct);
+
+        var wrote = await ops.WriteAsync(
+            cmd.ThreadId,
+            cmd.TurnId,
+            r => r is { Status: TurnStatus.Started },
+            (events, _, _, _, _) =>
+            {
+                foreach (var part in parts)
+                    events.Add(part);
+                return ValueTask.CompletedTask;
+            },
+            ct);
+
+        return wrote ? parts.Select(p => new AppendedPart(p, 0)).ToList() : [];
     }
 
     private static async Task RunLeaseHeartbeatAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TimeSpan interval, CancellationToken ct)

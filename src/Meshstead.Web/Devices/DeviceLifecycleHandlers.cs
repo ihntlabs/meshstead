@@ -83,18 +83,20 @@ public static class OrgPersonalDevicesDisabledHandler
         Guid? deviceId,
         DateTimeOffset now,
         List<IMartenOp> ops,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeOrgShared = false)
     {
         var candidates = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == orgId
                 && a.Runtime == AgentRuntimeKind.ExternalAcp
-                && a.OwnerPersonId != null
                 && a.ArchivedAt == null)
             .ToListAsync(ct);
 
         var affectedOwners = new HashSet<Guid>();
         foreach (var agent in candidates)
         {
+            if (agent.OwnerPersonId is null && !includeOrgShared)
+                continue;
             if (deviceId is { } targetDevice && agent.External?.DeviceId != targetDevice)
                 continue;
 
@@ -112,11 +114,53 @@ public static class OrgPersonalDevicesDisabledHandler
 
         return [.. affectedOwners];
     }
+
+    internal static async Task ArchiveOrgSharedAcpAgentsAndSessionsAsync(
+        IQuerySession session,
+        ExternalAgentSessionStore externalSessions,
+        Guid orgId,
+        Guid? deviceId,
+        DateTimeOffset now,
+        List<IMartenOp> ops,
+        CancellationToken ct)
+    {
+        var candidates = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == orgId
+                && a.Runtime == AgentRuntimeKind.ExternalAcp
+                && a.OwnerPersonId == null
+                && a.ArchivedAt == null)
+            .ToListAsync(ct);
+
+        var archivedAgentIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var agent in candidates)
+        {
+            if (deviceId is { } targetDevice && agent.External?.DeviceId != targetDevice)
+                continue;
+
+            agent.ArchivedAt = now;
+            ops.Add(MartenOps.Store(agent));
+            archivedAgentIds.Add(agent.Id);
+        }
+
+        if (deviceId is { } did)
+        {
+            var sessions = await externalSessions.ListByDeviceAsync(orgId, did, ct);
+            if (sessions.Count > 0)
+                ops.AddRange(ExternalAgentSessionStore.DeleteOps(sessions));
+        }
+        else if (archivedAgentIds.Count > 0)
+        {
+            var sessions = await externalSessions.ListByOrgAsync(orgId, ct);
+            var matching = sessions.Where(s => archivedAgentIds.Contains(s.AgentId)).ToList();
+            if (matching.Count > 0)
+                ops.AddRange(ExternalAgentSessionStore.DeleteOps(matching));
+        }
+    }
 }
 
 /// <summary>
-/// Archives all personal bridged ACP <see cref="AgentDefinition"/> documents and deletes all
-/// <see cref="ExternalAgentSession"/> rows for an org when <c>Organization.AllowExternalNodeAgents</c> is turned off.
+/// Archives all personal (<c>acp-*</c>) and org-shared (<c>wh-*</c>) bridged ACP <see cref="AgentDefinition"/> documents
+/// and deletes all <see cref="ExternalAgentSession"/> rows for an org when <c>Organization.AllowExternalNodeAgents</c> is turned off.
 /// </summary>
 public static class OrgExternalNodeAgentsDisabledHandler
 {
@@ -137,9 +181,15 @@ public static class OrgExternalNodeAgentsDisabledHandler
             deviceId: null,
             clock.GetUtcNow(),
             ops,
-            ct);
-        foreach (var ownerId in affectedOwners)
-            await chatNotifier.NotifyDevicesChangedAsync(ownerId, CancellationToken.None);
+            ct,
+            includeOrgShared: true);
+
+        var adminIds = await session.Query<Person>()
+            .Where(p => p.OrgId == m.OrgId && p.DisabledAt == null && p.Role == OrgRole.Admin)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+
+        await chatNotifier.NotifyPeopleDevicesChangedAsync(affectedOwners.Concat(adminIds), CancellationToken.None);
 
         return ops;
     }
@@ -150,6 +200,67 @@ public static class OrgLanBridgesDisabledHandler
 {
     public static void Handle(OrgLanBridgesDisabled m, NodeConnectionRegistry registry) =>
         registry.AbortOrgBridges(m.OrgId);
+}
+
+/// <summary>
+/// Cuts all live headless <c>WorkspaceHost</c> sockets for an org when <c>Organization.AllowWorkspaceHosts</c> is turned off,
+/// archives org-shared <c>wh-*</c> ACP agents, reverts <c>r-*</c> bindings targeting those hosts back to <c>ManagedSandbox</c>,
+/// deletes their <see cref="ExternalAgentSession"/> rows, and notifies org admins.
+/// </summary>
+public static class OrgWorkspaceHostsDisabledHandler
+{
+    [Transactional]
+    public static async Task<(IEnumerable<IMartenOp>, OutgoingMessages)> Handle(
+        OrgWorkspaceHostsDisabled m,
+        NodeConnectionRegistry registry,
+        HubNodeApprovalNotifier chatNotifier,
+        IQuerySession session,
+        UserDeviceStore devices,
+        WorkspaceBindingStore bindings,
+        ExternalAgentSessionStore externalSessions,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        registry.AbortOrgWorkspaceHosts(m.OrgId);
+
+        var hosts = await devices.ListActiveWorkspaceHostsForOrgAsync(m.OrgId, ct);
+        var hostIds = hosts.Select(h => h.Id).ToHashSet();
+
+        List<IMartenOp> ops = [];
+        OutgoingMessages outgoing = [];
+        foreach (var hostId in hostIds)
+        {
+            var rows = await bindings.ListByDeviceAsync(m.OrgId, hostId, ct);
+            foreach (var b in rows)
+            {
+                ops.Add(MartenOps.Delete<WorkspaceBinding>(b.Id));
+                outgoing.Add(new CleanupNodeWorkspace(
+                    b.OrgId,
+                    b.OwnerPersonId,
+                    b.DeviceId,
+                    b.WorkspaceKey,
+                    (int)b.TargetKind,
+                    b.RootAlias));
+            }
+        }
+
+        await OrgPersonalDevicesDisabledHandler.ArchiveOrgSharedAcpAgentsAndSessionsAsync(
+            session,
+            externalSessions,
+            m.OrgId,
+            deviceId: null,
+            clock.GetUtcNow(),
+            ops,
+            ct);
+
+        var adminIds = await session.Query<Person>()
+            .Where(p => p.OrgId == m.OrgId && p.DisabledAt == null && p.Role == OrgRole.Admin)
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+        await chatNotifier.NotifyPeopleDevicesChangedAsync(adminIds, CancellationToken.None);
+
+        return (ops, outgoing);
+    }
 }
 
 /// <summary>
@@ -193,7 +304,8 @@ public static class UserDeviceRevokedHandler
             m.DeviceId,
             clock.GetUtcNow(),
             ops,
-            ct);
+            ct,
+            includeOrgShared: true);
 
         return (ops, outgoing);
     }

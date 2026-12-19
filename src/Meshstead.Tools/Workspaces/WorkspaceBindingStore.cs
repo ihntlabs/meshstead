@@ -6,7 +6,7 @@ namespace Meshstead.WorkspaceBindings;
 
 /// <summary>
 /// Sole reader and write-op builder for <see cref="WorkspaceBinding"/> documents (enforced by <c>ReadPathTests</c>),
-/// scoping lookups by organization, owner, device, and personal workspace key.
+/// scoping lookups by organization, owner, room, device, and workspace key.
 /// </summary>
 public sealed class WorkspaceBindingStore(IQuerySession session)
 {
@@ -14,12 +14,23 @@ public sealed class WorkspaceBindingStore(IQuerySession session)
 
     public async Task<WorkspaceBinding?> GetByWorkspaceKeyAsync(string workspaceKey, CancellationToken ct)
     {
-        if (WorkspaceKey.PersonOf(workspaceKey) is not { } ownerPersonId)
-            return null;
+        if (WorkspaceKey.PersonOf(workspaceKey) is { } ownerPersonId)
+        {
+            return await session.Query<WorkspaceBinding>()
+                .FirstOrDefaultAsync(b => b.WorkspaceKey == workspaceKey && b.OwnerPersonId == ownerPersonId, ct);
+        }
 
-        return await session.Query<WorkspaceBinding>()
-            .FirstOrDefaultAsync(b => b.WorkspaceKey == workspaceKey && b.OwnerPersonId == ownerPersonId, ct);
+        if (WorkspaceKey.RoomOf(workspaceKey) is { } roomId)
+        {
+            return await session.Query<WorkspaceBinding>()
+                .FirstOrDefaultAsync(b => b.WorkspaceKey == workspaceKey && b.RoomId == roomId, ct);
+        }
+
+        return null;
     }
+
+    public Task<WorkspaceBinding?> GetForRoomAsync(Guid orgId, Guid roomId, CancellationToken ct) =>
+        GetAsync(orgId, WorkspaceKey.ForRoom(roomId), ct);
 
     public Task<WorkspaceBinding?> GetAsync(Guid orgId, string workspaceKey, CancellationToken ct) =>
         session.Query<WorkspaceBinding>()

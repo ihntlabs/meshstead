@@ -47,6 +47,16 @@ public sealed record SignalRAcpPermissionDecisionInvocation(
     string Target,
     NodeAcpPermissionDecision[] Arguments);
 
+public sealed record SignalRAcpLoopbackToolCallInvocation(
+    int Type,
+    string Target,
+    NodeAcpLoopbackToolCallRequest[] Arguments);
+
+public sealed record SignalRAcpLoopbackToolResultInvocation(
+    int Type,
+    string Target,
+    NodeAcpLoopbackToolCallResult[] Arguments);
+
 public sealed record SignalRPingFrame(int Type);
 
 /// <summary>
@@ -110,6 +120,19 @@ public static class SignalRFraming
 
     public static bool TryReadAcpPermissionDecision(SignalRMessageEnvelope envelope, out NodeAcpPermissionDecision? decision) =>
         TryReadFirstArg(envelope, NodeProtocolJsonContext.Default.NodeAcpPermissionDecision, out decision);
+
+    public static byte[] EncodeAcpLoopbackToolCall(NodeAcpLoopbackToolCallRequest request) =>
+        EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
+            new SignalRAcpLoopbackToolCallInvocation(TypeInvocation, NodeHubMethods.InvokeAcpLoopbackTool, [request]),
+            NodeProtocolJsonContext.Default.SignalRAcpLoopbackToolCallInvocation));
+
+    public static byte[] EncodeAcpLoopbackToolResult(NodeAcpLoopbackToolCallResult result) =>
+        EncodeBytes(JsonSerializer.SerializeToUtf8Bytes(
+            new SignalRAcpLoopbackToolResultInvocation(TypeInvocation, NodeHubMethods.DeliverAcpLoopbackToolResult, [result]),
+            NodeProtocolJsonContext.Default.SignalRAcpLoopbackToolResultInvocation));
+
+    public static bool TryReadAcpLoopbackToolResult(SignalRMessageEnvelope envelope, out NodeAcpLoopbackToolCallResult? result) =>
+        TryReadFirstArg(envelope, NodeProtocolJsonContext.Default.NodeAcpLoopbackToolCallResult, out result);
 
     public static byte[] EncodeBytes(ReadOnlySpan<byte> jsonPayload)
     {

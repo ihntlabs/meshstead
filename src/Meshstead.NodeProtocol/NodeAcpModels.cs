@@ -166,6 +166,27 @@ public static class NodeAcpEventKinds
     public const string PermissionResolvedLocally = "permission_resolved_locally";
 }
 
+/// <summary>Descriptor of a Meshstead platform tool exposed over the per-turn ephemeral loopback MCP server.</summary>
+public sealed record NodeAcpLoopbackToolSpec(
+    string Name,
+    string Description,
+    string InputSchemaJson);
+
+/// <summary>Request sent Client -> Server via <c>InvokeAcpLoopbackTool</c> when an ACP agent calls a loopback MCP tool.</summary>
+public sealed record NodeAcpLoopbackToolCallRequest(
+    string CallKey,
+    string RequestId,
+    string ToolName,
+    string ArgumentsJson);
+
+/// <summary>Result sent Server -> Client via <c>DeliverAcpLoopbackToolResult</c> for one loopback MCP tool call.</summary>
+public sealed record NodeAcpLoopbackToolCallResult(
+    string CallKey,
+    string RequestId,
+    bool Ok,
+    string Content,
+    bool IsError);
+
 /// <summary>Arguments sent inside <c>ExecuteTool("acp_turn", ...)</c> to start a bridged ACP turn.</summary>
 public sealed record AcpTurnStartArgs(
     Guid TurnId,
@@ -178,7 +199,8 @@ public sealed record AcpTurnStartArgs(
     WsTargetMode BoundMode = WsTargetMode.Direct,
     string? WorktreeBranch = null,
     string? WorkspaceKey = null,
-    bool AutoApproveAll = false);
+    bool AutoApproveAll = false,
+    IReadOnlyList<NodeAcpLoopbackToolSpec>? LoopbackTools = null);
 
 /// <summary>Terminal JSON reply returned inside <see cref="NodeToolResponse.Content"/> for <c>acp_turn</c>.</summary>
 public sealed record AcpTurnReply(

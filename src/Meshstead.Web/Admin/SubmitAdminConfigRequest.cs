@@ -711,6 +711,8 @@ public static class SubmitAdminConfigRequestEndpoint
                 return (Refusals.BadRequest($"Agent '{agentId}' was not found in this organization."), null);
             if (agent.IsPersonalExternal)
                 return (Refusals.BadRequest(RoomRules.PersonalExternalSharedRoomRefusal), null);
+            if (agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null)
+                return (Refusals.BadRequest(Meshstead.Devices.WorkspaceHostAccess.PrivateRoomRefusal), null);
         }
 
         var configId = agentId is null

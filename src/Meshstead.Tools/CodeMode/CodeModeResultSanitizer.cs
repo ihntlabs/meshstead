@@ -134,4 +134,68 @@ public sealed class CodeModeResultSanitizer(
             return (SecretForms.Unchecked, false);
         }
     }
+
+    /// <summary>
+    /// Applies the mandatory Wall 3 scrubbing pipeline and caps the UTF-8 byte length to
+    /// <paramref name="maxBytes"/> (appending <paramref name="truncatedMarker"/> when cut).
+    /// Fails closed to <see cref="SecretForms.Unchecked"/> on any failure.
+    /// </summary>
+    public static (string Text, bool Truncated) CleanWithMaxBytes(
+        string? raw,
+        HeldSecrets? held,
+        int maxBytes,
+        string truncatedMarker)
+    {
+        if (string.IsNullOrEmpty(raw)) return ("", false);
+        if (held is null) return (SecretForms.Unchecked, false);
+        if (maxBytes <= 0) return ("", true);
+
+        try
+        {
+            var margin = Math.Max(CodeModeLimits.ScanMarginChars, held.LongestSpelling);
+            var windowLimit = maxBytes + margin;
+            var preCut = raw.Length > windowLimit;
+            var scanned = preCut ? raw[..TextCuts.End(raw, windowLimit)] : raw;
+
+            var noAnsi = SecretForms.WithoutAnsi(scanned);
+            var preClean = InvisibleUnicode.Sanitize(noAnsi);
+            var cleaned = AnswerText.Clean(preClean, held, out _, out _);
+            var postClean = InvisibleUnicode.Sanitize(cleaned);
+
+            if (!preCut && System.Text.Encoding.UTF8.GetByteCount(postClean) <= maxBytes)
+                return (postClean, false);
+
+            var markerBytes = System.Text.Encoding.UTF8.GetByteCount(truncatedMarker);
+            var contentBudget = Math.Max(0, maxBytes - markerBytes);
+            var source = preCut && postClean.Length > margin
+                ? postClean[..TextCuts.End(postClean, postClean.Length - margin)]
+                : postClean;
+
+            var cut = CutUtf8(source, contentBudget);
+            return (cut + truncatedMarker, true);
+        }
+        catch
+        {
+            return (SecretForms.Unchecked, false);
+        }
+    }
+
+    private static string CutUtf8(string text, int maxBytes)
+    {
+        if (maxBytes <= 0 || text.Length == 0) return "";
+        if (System.Text.Encoding.UTF8.GetByteCount(text) <= maxBytes) return text;
+
+        var used = 0;
+        var index = 0;
+        while (index < text.Length)
+        {
+            var rune = System.Text.Rune.GetRuneAt(text, index);
+            var runeBytes = rune.Utf8SequenceLength;
+            if (used + runeBytes > maxBytes)
+                break;
+            used += runeBytes;
+            index += rune.Utf16SequenceLength;
+        }
+        return text[..index];
+    }
 }

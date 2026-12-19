@@ -696,6 +696,271 @@ public sealed class ExternalAgentTurnTests
         stopNotifier.FinishedTools.ShouldBe([("perm-stop", ToolOutcome.Denied)]);
     }
 
+    [Fact]
+    public async Task run_external_agent_turn_executes_loopback_mcp_tools_and_emits_render_card_part()
+    {
+        var (orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId) = Ids();
+        var snap = MakeTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId);
+        var eventsWritten = new List<object>();
+        var notifier = new RecordingTurnNotifier();
+        var cardPart = new TurnPartAdded(
+            turnId,
+            Step: 0,
+            PartId: "uc-123456789abc",
+            Kind: TurnPartKinds.UiCard,
+            KindVersion: TurnPartKinds.UiCardVersion,
+            CallId: "lb-1",
+            Summary: "Status card",
+            DataJson: """{"title":"Status card","blocks":[]}""",
+            Scope: Scope.Room(new RoomId(roomId)).ToString(),
+            At: Now);
+
+        var loopbackCalls = new List<(string ToolName, int CallCountSoFar)>();
+        var loopbackExecutor = new StubLoopbackExecutor(
+            [
+                new NodeAcpLoopbackToolSpecInfo("knowledge_search", "Search knowledge", "{}"),
+                new NodeAcpLoopbackToolSpecInfo("render_card", "Render card", "{}"),
+            ],
+            (toolName, _, callCountSoFar) =>
+            {
+                loopbackCalls.Add((toolName, callCountSoFar));
+                return toolName == "render_card"
+                    ? Task.FromResult(new LoopbackMcpToolExecutionResult(true, "Rendered card: Status card", false, [cardPart]))
+                    : Task.FromResult(new LoopbackMcpToolExecutionResult(true, "Found 2 docs", false));
+            });
+
+        NodeAcpTurnRequest? capturedRequest = null;
+        NodeAcpLoopbackToolOutcome? searchOutcome = null;
+        NodeAcpLoopbackToolOutcome? cardOutcome = null;
+        var bridge = new FakeNodeBridge(async (req, _, ct) =>
+        {
+            capturedRequest = req;
+            req.LoopbackTools.ShouldNotBeNull();
+            req.OnLoopbackToolCall.ShouldNotBeNull();
+            searchOutcome = await req.OnLoopbackToolCall!(new NodeAcpLoopbackToolCall("k1", "r1", "knowledge_search", "{}"), ct);
+            cardOutcome = await req.OnLoopbackToolCall!(new NodeAcpLoopbackToolCall("k1", "r2", "render_card", "{}"), ct);
+            return new NodeAcpTurnResult(true, "sess-lb", "Done", "end_turn", false);
+        });
+
+        var ops = new RunExternalAgentTurnHandler.ExternalTurnOps(
+            LoadAsync: (_, _, _) => Task.FromResult<RunExternalAgentTurnHandler.TurnSnapshot?>(snap),
+            WriteAsync: async (_, _, guard, body, _) =>
+            {
+                if (!guard(snap.Loaded.Record)) return false;
+                await body(eventsWritten, snap.Loaded.Thread, snap.Loaded.Record, [], []);
+                return true;
+            },
+            DecideLocalPermissionAsync: (_, _, _, _) => throw new InvalidOperationException("Not expected"),
+            AnnounceApprovalAsync: _ => Task.CompletedTask,
+            ReadRecentHistoryAsync: (_, _, _, _) => Task.FromResult(""),
+            LoadSecretsAsync: _ => Task.FromResult<HeldSecrets?>(HeldSecrets.Of([])),
+            NodeBridge: bridge,
+            Notifier: notifier,
+            ExternalSessions: new InMemorySessionAccess(),
+            WorkspaceBindings: NoWorkspaceBindingReader.Instance,
+            Settings: new TurnSettings(),
+            Clock: new FixedClock(Now),
+            Logger: NullLogger.Instance,
+            LoopbackExecutor: loopbackExecutor,
+            AppendPartsAsync: (_, _, parts, _) =>
+            {
+                eventsWritten.AddRange(parts);
+                return Task.FromResult<IReadOnlyList<AppendedPart>>(parts.Select((p, i) => new AppendedPart(p, 10 + i)).ToList());
+            });
+
+        await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), ops, CancellationToken.None);
+
+        capturedRequest!.LoopbackTools!.Select(t => t.Name).ShouldBe(["knowledge_search", "render_card"]);
+        searchOutcome.ShouldBe(new NodeAcpLoopbackToolOutcome(true, "Found 2 docs", false));
+        cardOutcome.ShouldBe(new NodeAcpLoopbackToolOutcome(true, "Rendered card: Status card", false));
+        loopbackCalls.ShouldBe([("knowledge_search", 0), ("render_card", 1)]);
+        eventsWritten.OfType<TurnPartAdded>().Single().PartId.ShouldBe("uc-123456789abc");
+        notifier.TurnParts.Count.ShouldBe(1);
+        notifier.TurnParts[0].Seq.ShouldBe(10);
+    }
+
+    [Fact]
+    public async Task run_external_agent_turn_routes_workspace_host_agent_in_scoped_shared_room()
+    {
+        var (orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId) = Ids();
+        var hostSnap = MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, allowedRooms: [roomId]);
+        var sharedKey = WorkspaceKey.ForRoom(roomId);
+        var bindingReader = new InMemoryBindingReader(new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = orgId,
+            RoomId = roomId,
+            OwnerPersonId = adminId,
+            DeviceId = deviceId,
+            WorkspaceKey = sharedKey,
+            TargetKind = WorkspaceTargetKind.NodeWorktree,
+            RootAlias = "team-repo",
+            WorktreeBranch = "feat/shared",
+        });
+
+        NodeAcpTurnRequest? capturedRequest = null;
+        var bridge = new FakeNodeBridge((req, _, _) =>
+        {
+            capturedRequest = req;
+            return Task.FromResult(new NodeAcpTurnResult(true, "wh-sess", "Shared OK", "end_turn", false));
+        });
+
+        var eventsWritten = new List<object>();
+        var ops = MakeSimpleOps(hostSnap, bridge, bindingReader, eventsWritten);
+        await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), ops, CancellationToken.None);
+
+        capturedRequest.ShouldNotBeNull();
+        capturedRequest!.WorkspaceKey.ShouldBe(sharedKey);
+        capturedRequest.BoundRootAlias.ShouldBe("team-repo");
+        capturedRequest.BoundMode.ShouldBe(1);
+        capturedRequest.WorktreeBranch.ShouldBe("feat/shared");
+        eventsWritten.OfType<TurnCompleted>().Count().ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("private_room")]
+    [InlineData("unselected_shared_room")]
+    [InlineData("workspace_hosts_disabled")]
+    [InlineData("external_agents_disabled")]
+    [InlineData("personal_device_kind")]
+    public async Task run_external_agent_turn_rejects_invalid_workspace_host_turns(string caseName)
+    {
+        var (orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId) = Ids();
+        var snap = caseName switch
+        {
+            "private_room" => MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, roomKind: RoomKind.Private, allowedRooms: [roomId]),
+            "unselected_shared_room" => MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, allowedRooms: [Guid.NewGuid()]),
+            "workspace_hosts_disabled" => MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, allowedRooms: [roomId], allowWorkspaceHosts: false),
+            "external_agents_disabled" => MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, allowedRooms: [roomId], allowExternalNodeAgents: false),
+            "personal_device_kind" => MakeWorkspaceHostTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId, allowedRooms: [roomId], deviceKind: NodeDeviceKind.Personal),
+            _ => throw new ArgumentOutOfRangeException(nameof(caseName)),
+        };
+
+        var invoked = false;
+        var eventsWritten = new List<object>();
+        var bridge = new FakeNodeBridge((_, _, _) =>
+        {
+            invoked = true;
+            return Task.FromResult(new NodeAcpTurnResult(true, "s1", "nope", "end_turn", false));
+        });
+
+        var ops = MakeSimpleOps(snap, bridge, NoWorkspaceBindingReader.Instance, eventsWritten);
+        await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), ops, CancellationToken.None);
+
+        invoked.ShouldBeFalse();
+        eventsWritten.OfType<TurnFailed>().Count().ShouldBe(1);
+    }
+
+    private static RunExternalAgentTurnHandler.TurnSnapshot MakeWorkspaceHostTurnSnapshot(
+        Guid orgId,
+        Guid ownerId,
+        Guid otherMemberId,
+        Guid adminId,
+        Guid deviceId,
+        Guid roomId,
+        Guid threadId,
+        Guid triggerId,
+        Guid turnId,
+        RoomKind roomKind = RoomKind.Shared,
+        List<Guid>? allowedRooms = null,
+        bool allowWorkspaceHosts = true,
+        bool allowExternalNodeAgents = true,
+        NodeDeviceKind deviceKind = NodeDeviceKind.WorkspaceHost)
+    {
+        var agent = new AgentDefinition
+        {
+            Id = ExternalAgentIds.ForWorkspaceHost(deviceId, "claude"),
+            OrgId = orgId,
+            DisplayName = "Shared Claude",
+            Runtime = AgentRuntimeKind.ExternalAcp,
+            OwnerPersonId = null,
+            Provider = "external-acp",
+            Model = "claude-code",
+            External = new ExternalAgentConfig(deviceId, "Build Box", "claude", "claude-code"),
+        };
+        var orgSnapshot = MakeSnapshot(orgId, ownerId, otherMemberId, adminId);
+        var orgDoc = new Organization
+        {
+            Id = orgId,
+            Name = "Test Org",
+            AllowWorkspaceHosts = allowWorkspaceHosts,
+            AllowExternalNodeAgents = allowExternalNodeAgents,
+        };
+        var room = new Room
+        {
+            Id = roomId,
+            OrgId = orgId,
+            Kind = roomKind,
+            People = roomKind == RoomKind.Private ? [ownerId] : [ownerId, otherMemberId],
+            Agents = [agent.Id],
+        };
+        var speaker = new Person { Id = ownerId, OrgId = orgId, DisplayName = "Jeff", Role = OrgRole.Member };
+        var trigger = new MessageRecord
+        {
+            Id = triggerId,
+            ThreadId = threadId,
+            RoomId = roomId,
+            OrgId = orgId,
+            AuthorKind = AuthorKind.Person,
+            AuthorId = ownerId.ToString(),
+            Text = "Hello host",
+            Scope = Scope.Room(new RoomId(roomId)).ToString(),
+            At = Now,
+        };
+        var record = new TurnRecord
+        {
+            Id = turnId,
+            ThreadId = threadId,
+            Agent = agent.Id,
+            Status = TurnStatus.Started,
+            Speaker = ownerId,
+            TriggerMessageId = triggerId,
+            Step = 0,
+            Audience = room.People.ToList(),
+            InitiatedBy = [Initiators.Person(new PersonId(ownerId))],
+        };
+        var ctx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(roomId),
+            new ThreadId(threadId),
+            new PersonId(ownerId),
+            room.People.Select(p => new PersonId(p)).ToHashSet(),
+            new AgentId(agent.Id),
+            ActingAgent: null,
+            InitiatedBy: record.InitiatedBy,
+            new TurnId(turnId));
+        var loaded = new LoadedTurn(
+            record,
+            ctx,
+            trigger,
+            agent,
+            orgSnapshot,
+            new Dictionary<PersonId, string> { [new PersonId(ownerId)] = "Jeff" },
+            new Dictionary<string, string> { [agent.Id] = agent.DisplayName },
+            new Dictionary<PersonId, string>())
+        {
+            Organization = orgDoc,
+            Room = room,
+            RoomKind = room.Kind,
+            Speaker = speaker,
+            Thread = new ConversationThread { Id = threadId, RoomId = roomId, OrgId = orgId },
+        };
+        var device = new UserDevice
+        {
+            Id = deviceId,
+            OrgId = orgId,
+            PersonId = adminId,
+            Kind = deviceKind,
+            Name = "Build Box",
+            HostScope = new WorkspaceHostScope
+            {
+                RoomScope = LanBridgeRoomScopeMode.SelectedRooms,
+                AllowedRoomIds = allowedRooms ?? [],
+            },
+        };
+        return new RunExternalAgentTurnHandler.TurnSnapshot(loaded, device);
+    }
+
     private static RunExternalAgentTurnHandler.ExternalTurnOps MakeSimpleOps(
         RunExternalAgentTurnHandler.TurnSnapshot snap,
         INodeBridge bridge,
@@ -724,6 +989,23 @@ public sealed class ExternalAgentTurnTests
             Settings: new TurnSettings(),
             Clock: new FixedClock(Now),
             Logger: NullLogger.Instance);
+    }
+
+    private sealed class StubLoopbackExecutor(
+        IReadOnlyList<NodeAcpLoopbackToolSpecInfo> specs,
+        Func<string, string, int, Task<LoopbackMcpToolExecutionResult>> execute) : ILoopbackMcpToolExecutor
+    {
+        public IReadOnlyList<NodeAcpLoopbackToolSpecInfo> BuildToolSpecs(AgentDefinition agent, Organization org) => specs;
+
+        public Task<LoopbackMcpToolExecutionResult> ExecuteAsync(
+            TurnContext ctx,
+            AgentDefinition agent,
+            Organization org,
+            string toolName,
+            string argumentsJson,
+            int callCountSoFar,
+            CancellationToken ct) =>
+            execute(toolName, argumentsJson, callCountSoFar);
     }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
@@ -784,7 +1066,8 @@ public sealed class ExternalAgentTurnTests
         public Task StepRetrying(TurnContext ctx) => Task.CompletedTask;
         public Task ToolStarted(TurnContext ctx, string callId, string tool) { StartedTools.Add((callId, tool)); return Task.CompletedTask; }
         public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) { FinishedTools.Add((callId, outcome)); return Task.CompletedTask; }
-        public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) => Task.CompletedTask;
+        public List<(TurnPartAdded Part, long Seq)> TurnParts { get; } = [];
+        public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) { TurnParts.Add((part, seq)); return Task.CompletedTask; }
         public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) { ApprovalsRequested.Add(approval); return Task.CompletedTask; }
         public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) { ApprovalsResolved.Add((approval.CallId, granted, reason)); return Task.CompletedTask; }
         public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;

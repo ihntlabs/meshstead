@@ -156,6 +156,7 @@ describe('consolidated settings and admin screens', () => {
         status: 200,
         body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } },
       },
+      'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/admin/network': { status: 200, body: [] },
       'GET /api/admin/standing-approvals': { status: 200, body: [] },
     })

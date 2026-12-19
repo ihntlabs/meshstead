@@ -13,8 +13,8 @@ export const invalidatedBy: Record<string, () => readonly QueryKey[]> = {
   boardChanged: () => [keys.boards.root()],
   /** A shared list changed in the signed-in person's org. */
   listChanged: () => [keys.lists.root()],
-  /** One of the signed-in person's paired devices connected, disconnected, paused, resumed, renamed, or was revoked. */
-  devicesChanged: () => [keys.devices.root(), keys.agents.root(), keys.rooms.root()],
+  /** One of the signed-in person's paired devices or org workspace hosts changed state. */
+  devicesChanged: () => [keys.devices.root(), keys.workspaceHosts.all(), keys.agents.root(), keys.rooms.root()],
 }
 
 /**

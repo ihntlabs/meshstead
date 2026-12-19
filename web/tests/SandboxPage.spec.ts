@@ -25,6 +25,7 @@ async function mountPage(view: View) {
   const stub = stubApi({
     'GET /api/admin/sandbox': { status: 200, body: { network: untouched, ...view } },
     'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
+    'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -44,7 +45,7 @@ const healthy = { configured: true, reachable: true, imagePresent: true, warning
 /** Mounts the page with the switch as given; the next read of the sandbox view answers `after`, and the PUT answers `put`. */
 async function mountSwitch(network: Network, put: Route, after: Network = network) {
   let reads = 0
-  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: put })
+  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, [PUT]: put })
   const base = stub.fetchMock.getMockImplementation()!
   stub.fetchMock.mockImplementation(async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
@@ -156,6 +157,7 @@ describe('SandboxPage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 500, body: { title: 'The status could not be read.' } },
+      'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -222,7 +224,7 @@ describe('SandboxPage', () => {
 
   it('the_button_is_disabled_while_the_request_is_pending', async () => {
     const stub = stubApiDeferred(
-      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
+      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
       PUT,
     )
     const pinia = createPinia()

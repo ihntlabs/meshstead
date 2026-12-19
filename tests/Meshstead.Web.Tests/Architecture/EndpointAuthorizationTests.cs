@@ -536,6 +536,13 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/admin/bridges/{deviceId:guid}/paused"] = Audience.AdminPolicy,
         ["DELETE /api/admin/bridges/{deviceId:guid}"] = Audience.AdminPolicy,
         ["PUT /api/admin/lan-bridges"] = Audience.AdminPolicy,
+        ["GET /api/admin/workspace-hosts"] = Audience.AdminPolicy,
+        ["PUT /api/admin/workspace-hosts"] = Audience.AdminPolicy,
+        ["POST /api/admin/workspace-hosts/pair-codes"] = Audience.AdminPolicy,
+        ["PUT /api/admin/workspace-hosts/{deviceId:guid}/scope"] = Audience.AdminPolicy,
+        ["PATCH /api/admin/workspace-hosts/{deviceId:guid}"] = Audience.AdminPolicy,
+        ["PUT /api/admin/workspace-hosts/{deviceId:guid}/paused"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/workspace-hosts/{deviceId:guid}"] = Audience.AdminPolicy,
 
         ["GET /api/admin/onboarding"] = Audience.AdminPolicy,
         ["POST /api/admin/onboarding/dismiss"] = Audience.AdminPolicy,

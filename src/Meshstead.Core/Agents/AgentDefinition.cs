@@ -27,14 +27,15 @@ public enum AgentRuntimeKind
     ExternalAcp = 1,
 }
 
-/// <summary>Metadata linking a personal <see cref="AgentRuntimeKind.ExternalAcp"/> agent to a paired <c>meshstead-node</c> device.</summary>
+/// <summary>Metadata linking an <see cref="AgentRuntimeKind.ExternalAcp"/> agent to a paired <c>meshstead-node</c> device.</summary>
 public sealed record ExternalAgentConfig(
     Guid DeviceId,
     string DeviceName,
     string AcpAgentSlug,
     string PresetKind,
     string? DefaultWorkspaceRootAlias = null,
-    List<string>? LoopbackMcpTools = null);
+    List<string>? LoopbackMcpTools = null,
+    bool EnableLoopbackMcp = true);
 
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
 public sealed class AgentDefinition

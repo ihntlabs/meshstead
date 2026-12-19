@@ -88,6 +88,10 @@ export const keys = {
     /** Org LAN bridges list and AllowLanBridges setting. */
     list: () => ['admin', 'lan-bridges', 'list'] as const,
   },
+  workspaceHosts: {
+    /** Headless org-scoped workspace hosts list and AllowWorkspaceHosts setting. */
+    all: () => ['workspace-hosts'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

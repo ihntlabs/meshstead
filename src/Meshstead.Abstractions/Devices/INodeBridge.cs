@@ -25,6 +25,7 @@ public enum NodeDeviceKind
 {
     Personal = 0,
     LanBridge = 1,
+    WorkspaceHost = 2,
 }
 
 public enum NodeBridgeCuaPosture
@@ -181,6 +182,25 @@ public sealed record NodeAcpTurnUpdate(
     bool? LocallyGranted = null,
     string? LocalMode = null);
 
+/// <summary>Descriptor of a Meshstead platform tool exposed over a per-turn ephemeral loopback MCP server.</summary>
+public sealed record NodeAcpLoopbackToolSpecInfo(
+    string Name,
+    string Description,
+    string InputSchemaJson);
+
+/// <summary>Inbound loopback MCP tool call dispatched from a paired node for an active ACP turn.</summary>
+public sealed record NodeAcpLoopbackToolCall(
+    string CallKey,
+    string RequestId,
+    string ToolName,
+    string ArgumentsJson);
+
+/// <summary>Outcome returned to the node for one loopback MCP tool call.</summary>
+public sealed record NodeAcpLoopbackToolOutcome(
+    bool Ok,
+    string Content,
+    bool IsError);
+
 /// <summary>Request payload for invoking one bridged external ACP turn over <c>/hubs/node</c>.</summary>
 public sealed record NodeAcpTurnRequest(
     Guid OrgId,
@@ -195,7 +215,9 @@ public sealed record NodeAcpTurnRequest(
     int BoundMode,
     string? WorktreeBranch,
     string? WorkspaceKey,
-    bool AutoApproveAll);
+    bool AutoApproveAll,
+    IReadOnlyList<NodeAcpLoopbackToolSpecInfo>? LoopbackTools = null,
+    Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? OnLoopbackToolCall = null);
 
 /// <summary>Terminal outcome of a bridged external ACP turn invocation.</summary>
 public sealed record NodeAcpTurnResult(

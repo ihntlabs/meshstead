@@ -74,6 +74,7 @@ public enum NodeDeviceProfile
 {
     Personal = 0,
     LanBridge = 1,
+    WorkspaceHost = 2,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<NodeLocalMcpPosture>))]
@@ -530,9 +531,11 @@ public static class NodeHubMethods
     public const string ReportToolChunk = "ReportToolChunk";
     public const string ReportToolResult = "ReportToolResult";
     public const string ReportAcpEvent = "ReportAcpEvent";
+    public const string InvokeAcpLoopbackTool = "InvokeAcpLoopbackTool";
 
     // Server -> Client
     public const string ExecuteTool = "ExecuteTool";
     public const string CancelTool = "CancelTool";
     public const string DeliverAcpPermissionDecision = "DeliverAcpPermissionDecision";
+    public const string DeliverAcpLoopbackToolResult = "DeliverAcpLoopbackToolResult";
 }

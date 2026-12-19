@@ -48,6 +48,8 @@ public static class SetChannelDefaultAgentEndpoint
             return (Refusals.NotFound(), null);
         if (agent.IsPersonalExternal)
             return (Refusals.BadRequest(RoomRules.PersonalExternalSharedRoomRefusal), null);
+        if (agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null)
+            return (Refusals.BadRequest(Meshstead.Devices.WorkspaceHostAccess.PrivateRoomRefusal), null);
 
         return (WolverineContinue.NoProblems, agent);
     }

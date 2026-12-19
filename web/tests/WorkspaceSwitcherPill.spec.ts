@@ -99,13 +99,148 @@ describe('WorkspaceSwitcherPill', () => {
     vi.unstubAllGlobals()
   })
 
-  it('never renders or fetches in shared rooms', async () => {
+  it('hides pill in shared rooms when sandbox-bound and user cannot manage or hosts are off', async () => {
     const { wrapper, calls } = await mountPill(
       { roomId: 'r-shared', isPrivateRoom: false },
-      { 'GET /api/rooms/r-shared/workspace-binding': { status: 200, body: makeBinding() } },
+      {
+        'GET /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            workspaceKey: 's-r-shared',
+            targetKind: 'managed_sandbox',
+            isSharedRoom: true,
+            canManageBinding: false,
+            allowWorkspaceHosts: true,
+          }),
+        },
+      },
     )
+    expect(calls).toContain('GET /api/rooms/r-shared/workspace-binding')
     expect(wrapper.find('[data-workspace-switcher-pill]').exists()).toBe(false)
-    expect(calls).not.toContain('GET /api/rooms/r-shared/workspace-binding')
+  })
+
+  it('shows read-only Host Worktree pill for non-admin in shared room', async () => {
+    const { wrapper } = await mountPill(
+      { roomId: 'r-shared', isPrivateRoom: false },
+      {
+        'GET /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            workspaceKey: 's-r-shared',
+            targetKind: 'node_worktree',
+            deviceId: 'h1',
+            deviceName: 'build-box-01',
+            deviceOnline: true,
+            devicePosture: 'DevToolchain',
+            rootAlias: 'meshstead',
+            worktreeBranch: 'agent/fix-tests',
+            isSharedRoom: true,
+            canManageBinding: false,
+            allowWorkspaceHosts: true,
+            eligibleDevices: [],
+          }),
+        },
+      },
+    )
+    const pill = wrapper.get('[data-workspace-switcher-pill]')
+    expect(pill.attributes('data-workspace-target')).toBe('node_worktree')
+    expect(pill.text()).toContain('Host Worktree · build-box-01')
+
+    expect(wrapper.find('[data-workspace-switcher-readonly]').exists()).toBe(true)
+    expect(wrapper.get('[data-readonly-target-label]').text()).toBe('Host Worktree')
+    expect(wrapper.get('[data-readonly-host-name]').text()).toBe('build-box-01')
+    expect(wrapper.get('[data-readonly-root-alias]').text()).toBe('meshstead')
+    expect(wrapper.get('[data-readonly-worktree-branch]').text()).toBe('agent/fix-tests')
+    expect(wrapper.get('[data-readonly-admin-note]').text()).toContain('managed by an organization admin')
+    expect(wrapper.find('[data-apply-workspace-binding]').exists()).toBe(false)
+  })
+
+  it('shows amber read-only Host Direct pill for non-admin in shared room even when hosts disabled', async () => {
+    const { wrapper } = await mountPill(
+      { roomId: 'r-shared', isPrivateRoom: false },
+      {
+        'GET /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            workspaceKey: 's-r-shared',
+            targetKind: 'node_direct',
+            deviceId: 'h2',
+            deviceName: 'wsl-dev',
+            deviceOnline: false,
+            devicePaused: true,
+            devicePosture: 'Unconfined',
+            rootAlias: 'api',
+            isSharedRoom: true,
+            canManageBinding: false,
+            allowWorkspaceHosts: false,
+            eligibleDevices: [],
+          }),
+        },
+      },
+      false,
+    )
+    const pill = wrapper.get('[data-workspace-switcher-pill]')
+    expect(pill.attributes('data-workspace-target')).toBe('node_direct')
+    expect(pill.text()).toBe('Host Direct')
+    expect(wrapper.find('[data-workspace-offline-dot]').exists()).toBe(true)
+    expect(wrapper.get('[data-readonly-host-status]').text()).toBe('Paused')
+    expect(wrapper.get('[data-readonly-direct-warning]').text()).toContain('live shared host folder')
+  })
+
+  it('allows org admin to switch shared room to Host Git Worktree', async () => {
+    const sharedHost = {
+      id: 'h1',
+      name: 'build-box-01',
+      online: true,
+      paused: false,
+      workspacePosture: 'DevToolchain' as const,
+      allowGitWorktrees: true,
+      roots: [{ alias: 'meshstead', isGitRepo: true, displayLeaf: 'meshstead' }],
+    }
+    const { wrapper, fetchMock } = await mountPill(
+      { roomId: 'r-shared', isPrivateRoom: false },
+      {
+        'GET /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            workspaceKey: 's-r-shared',
+            targetKind: 'managed_sandbox',
+            isSharedRoom: true,
+            canManageBinding: true,
+            allowWorkspaceHosts: true,
+            eligibleDevices: [sharedHost],
+          }),
+        },
+        'PUT /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            workspaceKey: 's-r-shared',
+            targetKind: 'node_worktree',
+            deviceId: 'h1',
+            deviceName: 'build-box-01',
+            deviceOnline: true,
+            rootAlias: 'meshstead',
+            isSharedRoom: true,
+            canManageBinding: true,
+            allowWorkspaceHosts: true,
+            eligibleDevices: [sharedHost],
+          }),
+        },
+      },
+    )
+
+    expect(wrapper.text()).toContain('Host Git Worktree')
+    expect(wrapper.text()).toContain('Host Direct Folder')
+    await wrapper.get('[data-target-option="node_worktree"]').trigger('click')
+    await flush()
+    await wrapper.get('[data-apply-workspace-binding]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/rooms/r-shared/workspace-binding') && init?.method === 'PUT',
+    )
+    expect(put).toBeDefined()
+    expect(wrapper.get('[data-workspace-switcher-pill]').text()).toContain('Host Worktree · build-box-01')
   })
 
   it('hides pill when org disables personal devices', async () => {

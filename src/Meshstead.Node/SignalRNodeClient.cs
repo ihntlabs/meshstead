@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -51,6 +52,7 @@ public sealed class SignalRNodeClient
     private readonly NodeCallLedger _ledger;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly Lock _sessionLock = new();
+    private readonly ConcurrentDictionary<(string CallKey, string RequestId), TaskCompletionSource<NodeAcpLoopbackToolCallResult>> _pendingLoopbackCalls = new();
 
     private WebSocket? _activeSocket;
     private CancellationTokenSource? _disconnectGraceCts;
@@ -167,6 +169,25 @@ public sealed class SignalRNodeClient
                 AllowGitWorktrees: false,
                 WorkspaceRoots: [],
                 Agents: []));
+        }
+
+        if (_policy.Profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            return NodeMcpPayloadCapper.CapHello(new NodeHello(
+                NodeLimits.ProtocolVersion,
+                ClientVersion,
+                RuntimeInformation.OSDescription,
+                RuntimeInformation.OSArchitecture.ToString(),
+                Environment.MachineName,
+                _policy.ToPosture(),
+                [.. NodeWorkspaceToolNames.All, NodeToolNames.AcpTurn],
+                McpServers: null,
+                BridgeServices: null,
+                Profile: NodeDeviceProfile.WorkspaceHost,
+                WorkspacePosture: _policy.WorkspacePosture,
+                AllowGitWorktrees: _policy.AllowGitWorktrees,
+                WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots(),
+                Agents: _policy.GetAdvertisedAgents()));
         }
 
         return NodeMcpPayloadCapper.CapHello(new NodeHello(
@@ -311,6 +332,8 @@ public sealed class SignalRNodeClient
                 _log?.Invoke("Revoked active CUA desktop control lease on disconnect.");
             if (_mcpLeaseManager is not null && _mcpLeaseManager.RevokeAll("Disconnected from server") > 0)
                 _log?.Invoke("Revoked active local MCP leases on disconnect.");
+
+            FailPendingLoopbackCalls("Disconnected from server.");
 
             await sessionCts.CancelAsync().ConfigureAwait(false);
             if (ct.IsCancellationRequested)
@@ -501,6 +524,12 @@ public sealed class SignalRNodeClient
                 {
                     _acpRunner?.DeliverServerPermissionDecision(permDecision);
                 }
+                else if (string.Equals(envelope.Target, NodeHubMethods.DeliverAcpLoopbackToolResult, StringComparison.Ordinal)
+                    && SignalRFraming.TryReadAcpLoopbackToolResult(envelope, out var loopbackResult)
+                    && loopbackResult is not null)
+                {
+                    DeliverAcpLoopbackToolResult(loopbackResult);
+                }
                 return true;
 
             default:
@@ -547,7 +576,11 @@ public sealed class SignalRNodeClient
                 }
                 else
                 {
-                    response = await _acpRunner.ExecuteTurnAsync(req, SendAcpEventAsync, callCts!.Token).ConfigureAwait(false);
+                    response = await _acpRunner.ExecuteTurnAsync(
+                        req,
+                        SendAcpEventAsync,
+                        callCts!.Token,
+                        InvokeAcpLoopbackToolAsync).ConfigureAwait(false);
                 }
             }
             else if (NodeWorkspaceToolNames.IsWorkspaceTool(req.Tool))
@@ -565,6 +598,15 @@ public sealed class SignalRNodeClient
                 {
                     response = await _workspaceExecutor.ExecuteAsync(req, callCts!.Token).ConfigureAwait(false);
                 }
+            }
+            else if (_policy.Profile == NodeDeviceProfile.WorkspaceHost)
+            {
+                response = new NodeToolResponse(
+                    req.CallKey,
+                    Ok: false,
+                    Content: "",
+                    ErrorCode: NodeToolErrorCode.PolicyOff,
+                    ErrorMessage: $"Desktop tool '{req.Tool}' is disabled in WorkspaceHost profile.");
             }
             else
             {
@@ -618,6 +660,82 @@ public sealed class SignalRNodeClient
             await SendRawAsync(ws, SignalRFraming.EncodeToolStatus(status), CancellationToken.None).ConfigureAwait(false);
         }
         catch { }
+    }
+
+    internal bool DeliverAcpLoopbackToolResult(NodeAcpLoopbackToolCallResult result)
+    {
+        if (result is null || string.IsNullOrWhiteSpace(result.CallKey) || string.IsNullOrWhiteSpace(result.RequestId))
+            return false;
+
+        if (!_pendingLoopbackCalls.TryRemove((result.CallKey, result.RequestId), out var tcs))
+            return false;
+
+        return tcs.TrySetResult(result);
+    }
+
+    internal async Task<NodeAcpLoopbackToolCallResult> InvokeAcpLoopbackToolAsync(
+        NodeAcpLoopbackToolCallRequest request,
+        CancellationToken ct)
+    {
+        var ws = GetCurrentSocket();
+        if (ws is null || ws.State != WebSocketState.Open)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Node is not connected to server.",
+                IsError: true);
+        }
+
+        var key = (request.CallKey, request.RequestId);
+        var tcs = new TaskCompletionSource<NodeAcpLoopbackToolCallResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingLoopbackCalls[key] = tcs;
+
+        try
+        {
+            var encoded = SignalRFraming.EncodeAcpLoopbackToolCall(request);
+            await SendRawAsync(ws, encoded, ct).ConfigureAwait(false);
+            return await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Loopback tool call was cancelled or timed out.",
+                IsError: true);
+        }
+        catch (Exception ex)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: NodeSecretScrubber.Scrub($"Failed to invoke loopback tool: {ex.Message}", _credentials.Token),
+                IsError: true);
+        }
+        finally
+        {
+            _pendingLoopbackCalls.TryRemove(key, out _);
+        }
+    }
+
+    private void FailPendingLoopbackCalls(string reason)
+    {
+        foreach (var kv in _pendingLoopbackCalls)
+        {
+            if (_pendingLoopbackCalls.TryRemove(kv.Key, out var tcs))
+            {
+                tcs.TrySetResult(new NodeAcpLoopbackToolCallResult(
+                    kv.Key.CallKey,
+                    kv.Key.RequestId,
+                    Ok: false,
+                    Content: reason,
+                    IsError: true));
+            }
+        }
     }
 
     internal async Task SendAcpEventAsync(NodeAcpStreamEvent acpEvent)

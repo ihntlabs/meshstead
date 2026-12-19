@@ -169,17 +169,19 @@ const allItems = computed<JumpItem[]>(() => {
     run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
   }))
 
-  const agents: JumpItem[] = chat.agents.map((a) => ({
-    id: `agent:${a.id}`,
-    group: 'Agents',
-    label: a.displayName,
-    subtitle: a.role || 'Agent',
-    keywords: `agent chat ${a.id}`,
-    run: async () => {
-      const roomId = await chat.openPrivateRoom(a.id)
-      await goTo(`/rooms/${encodeURIComponent(roomId)}`)
-    },
-  }))
+  const agents: JumpItem[] = chat.agents
+    .filter((a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal))
+    .map((a) => ({
+      id: `agent:${a.id}`,
+      group: 'Agents',
+      label: a.displayName,
+      subtitle: a.role || 'Agent',
+      keywords: `agent chat ${a.id}`,
+      run: async () => {
+        const roomId = await chat.openPrivateRoom(a.id)
+        await goTo(`/rooms/${encodeURIComponent(roomId)}`)
+      },
+    }))
 
   const people: JumpItem[] = chat.people
     .filter((p) => !p.disabledAt && p.id !== session.me?.personId)

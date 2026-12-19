@@ -81,6 +81,8 @@ public static class UpdateJobEndpoint
         }
         else
         {
+            if (jobAgent is { Runtime: AgentRuntimeKind.ExternalAcp, OwnerPersonId: null })
+                return (Refusals.BadRequest("Workspace host agents require a shared target room for scheduled jobs."), null);
             var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
             var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
             if (existingPrivate is null)

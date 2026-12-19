@@ -69,6 +69,7 @@ async function mountPage(component: unknown, url: string, role: 'Member' | 'Admi
     'GET /api/admin/plugins': { status: 200, body: [] },
     'GET /api/admin/mcp': { status: 200, body: [] },
     'GET /api/admin/sandbox': { status: 200, body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } } },
+    'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     'GET /api/admin/providers': { status: 200, body: [] },
     'GET /api/admin/provider-settings': { status: 200, body: [] },
     ...routes,

@@ -957,6 +957,7 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<OrgExternalNodeAgentsDisabled>().ToLocalQueue(OrgExternalNodeAgentsDisabled.Queue);
     opts.PublishMessage<CleanupNodeWorkspace>().ToLocalQueue(CleanupNodeWorkspace.Queue);
     opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
+    opts.PublishMessage<OrgWorkspaceHostsDisabled>().ToLocalQueue(OrgWorkspaceHostsDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);

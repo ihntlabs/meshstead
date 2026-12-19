@@ -107,7 +107,8 @@ public sealed class NodeAcpRunner : IAsyncDisposable
     public async Task<NodeToolResponse> ExecuteTurnAsync(
         NodeToolRequest request,
         Func<NodeAcpStreamEvent, Task> emitEvent,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<NodeAcpLoopbackToolCallRequest, CancellationToken, Task<NodeAcpLoopbackToolCallResult>>? invokeLoopbackTool = null)
     {
         if (Policy.Profile == NodeDeviceProfile.LanBridge)
             return Error(request.CallKey, NodeToolErrorCode.PolicyOff, "ACP bridged agents are disabled in LanBridge profile.");
@@ -148,6 +149,7 @@ public sealed class NodeAcpRunner : IAsyncDisposable
         var activeTurn = new ActiveTurn(request.CallKey, agentConfig.DisplayName, _approvals, turnCts, args.AutoApproveAll);
         _activeTurns[request.CallKey] = activeTurn;
 
+        string? turnSecret = null;
         try
         {
             var cwdRes = await ResolveWorkingDirectoryAsync(args, agentConfig, policy, turnCts.Token).ConfigureAwait(false);
@@ -169,26 +171,40 @@ public sealed class NodeAcpRunner : IAsyncDisposable
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(turnCts.Token, timeoutCts.Token);
 
+            await using var loopbackServer = args.LoopbackTools is { Count: > 0 } && invokeLoopbackTool is not null
+                ? NodeAcpLoopbackMcpServer.Start(request.CallKey, args.LoopbackTools, invokeLoopbackTool, linked.Token)
+                : null;
+            IReadOnlyList<AcpMcpServerDescriptor>? mcpServers = loopbackServer is not null
+                ? [new AcpMcpServerDescriptor("meshstead", loopbackServer.Url, loopbackServer.BearerToken)]
+                : null;
+            if (loopbackServer is not null)
+            {
+                turnSecret = loopbackServer.BearerToken;
+                client.SetTurnSecret(turnSecret);
+            }
+
+            string ScrubTurn(string text) => NodeSecretScrubber.Scrub(text, _ownToken, turnSecret);
+
             await client.InitializeAsync(linked.Token).ConfigureAwait(false);
 
             var reCreatedSession = false;
             string sessionId;
             if (!string.IsNullOrWhiteSpace(args.ExistingSessionId) && client.SupportsLoadSession)
             {
-                var loaded = await client.TryLoadSessionAsync(args.ExistingSessionId, canonicalCwd, linked.Token).ConfigureAwait(false);
+                var loaded = await client.TryLoadSessionAsync(args.ExistingSessionId, canonicalCwd, linked.Token, mcpServers).ConfigureAwait(false);
                 if (loaded)
                 {
                     sessionId = args.ExistingSessionId!;
                 }
                 else
                 {
-                    sessionId = await client.NewSessionAsync(canonicalCwd, linked.Token).ConfigureAwait(false);
+                    sessionId = await client.NewSessionAsync(canonicalCwd, linked.Token, mcpServers).ConfigureAwait(false);
                     reCreatedSession = true;
                 }
             }
             else
             {
-                sessionId = await client.NewSessionAsync(canonicalCwd, linked.Token).ConfigureAwait(false);
+                sessionId = await client.NewSessionAsync(canonicalCwd, linked.Token, mcpServers).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(args.ExistingSessionId))
                     reCreatedSession = true;
             }
@@ -207,7 +223,7 @@ public sealed class NodeAcpRunner : IAsyncDisposable
 
             async Task EmitChunkedTextAsync(string kind, string rawText)
             {
-                var scrubbed = Scrub(rawText);
+                var scrubbed = ScrubTurn(rawText);
                 if (scrubbed.Length == 0)
                     return;
 
@@ -227,7 +243,7 @@ public sealed class NodeAcpRunner : IAsyncDisposable
                 {
                     case NodeAcpEventKinds.TextDelta when update.Text is not null:
                     {
-                        var scrubbed = Scrub(update.Text);
+                        var scrubbed = ScrubTurn(update.Text);
                         if (scrubbed.Length == 0) return;
 
                         lock (replyLock)
@@ -264,7 +280,7 @@ public sealed class NodeAcpRunner : IAsyncDisposable
                     {
                         var scrubbedPlan = update.Plan
                             .Select(p => new NodeAcpPlanItem(
-                                TruncateUtf8Safe(Scrub(p.Content), 4096, out _),
+                                TruncateUtf8Safe(ScrubTurn(p.Content), 4096, out _),
                                 p.Status))
                             .ToList();
                         await emitEvent(new NodeAcpStreamEvent(
@@ -277,8 +293,8 @@ public sealed class NodeAcpRunner : IAsyncDisposable
                     case NodeAcpEventKinds.ToolStarted:
                     case NodeAcpEventKinds.ToolUpdated:
                     {
-                        var title = update.ToolTitle is null ? null : TruncateUtf8Safe(Scrub(update.ToolTitle), 2048, out _);
-                        var status = update.ToolStatus is null ? null : TruncateUtf8Safe(Scrub(update.ToolStatus), 128, out _);
+                        var title = update.ToolTitle is null ? null : TruncateUtf8Safe(ScrubTurn(update.ToolTitle), 2048, out _);
+                        var status = update.ToolStatus is null ? null : TruncateUtf8Safe(ScrubTurn(update.ToolStatus), 128, out _);
                         await emitEvent(new NodeAcpStreamEvent(
                             request.CallKey,
                             Interlocked.Increment(ref seq),
@@ -301,10 +317,10 @@ public sealed class NodeAcpRunner : IAsyncDisposable
 
                 var scrubbedPrompt = new NodeAcpPermissionPrompt(
                     permReq.PermissionId,
-                    TruncateUtf8Safe(Scrub(permReq.ToolTitle), 4096, out _),
-                    TruncateUtf8Safe(Scrub(permReq.Kind), 64, out _),
+                    TruncateUtf8Safe(ScrubTurn(permReq.ToolTitle), 4096, out _),
+                    TruncateUtf8Safe(ScrubTurn(permReq.Kind), 64, out _),
                     permReq.Options
-                        .Select(o => new NodeAcpPermissionOption(o.OptionId, TruncateUtf8Safe(Scrub(o.Name), 256, out _), o.Kind))
+                        .Select(o => new NodeAcpPermissionOption(o.OptionId, TruncateUtf8Safe(ScrubTurn(o.Name), 256, out _), o.Kind))
                         .ToList());
 
                 var race = activeTurn.RegisterPermission(scrubbedPrompt);
@@ -410,7 +426,7 @@ public sealed class NodeAcpRunner : IAsyncDisposable
 
             string finalText;
             lock (replyLock)
-                finalText = Scrub(finalTextBuilder.ToString());
+                finalText = ScrubTurn(finalTextBuilder.ToString());
 
             var reply = new AcpTurnReply(
                 sessionId,
@@ -431,11 +447,11 @@ public sealed class NodeAcpRunner : IAsyncDisposable
         }
         catch (UnauthorizedAccessException ex)
         {
-            return Error(request.CallKey, NodeToolErrorCode.PathDenied, Scrub(ex.Message));
+            return Error(request.CallKey, NodeToolErrorCode.PathDenied, NodeSecretScrubber.Scrub(ex.Message, _ownToken, turnSecret));
         }
         catch (Exception ex)
         {
-            return Error(request.CallKey, NodeToolErrorCode.InternalError, Scrub($"ACP turn failed: {ex.Message}"));
+            return Error(request.CallKey, NodeToolErrorCode.InternalError, NodeSecretScrubber.Scrub($"ACP turn failed: {ex.Message}", _ownToken, turnSecret));
         }
         finally
         {
@@ -557,8 +573,6 @@ public sealed class NodeAcpRunner : IAsyncDisposable
         }
         return null; // Signals JSON-RPC { outcome: { outcome: "cancelled" } }.
     }
-
-    private string Scrub(string text) => NodeSecretScrubber.Scrub(text, _ownToken);
 
     private static List<string> SplitUtf8Chunks(string text, int maxBytes)
     {

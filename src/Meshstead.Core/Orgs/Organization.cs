@@ -73,6 +73,12 @@ public sealed class Organization
     public bool AllowExternalNodeAgents { get; set; } = true;
 
     /// <summary>
+    /// Whether admin-paired headless <c>meshstead-node --profile workspace-host</c> machines may connect and serve
+    /// scoped shared-room workspaces and org-shared ACP agents. Defaults to <c>true</c>; admins can toggle this as an org-wide kill-switch.
+    /// </summary>
+    public bool AllowWorkspaceHosts { get; set; } = true;
+
+    /// <summary>
     /// Optional org-wide provider and model override for quiet-thread background skill reviews.
     /// Null uses each agent's own provider chain.
     /// </summary>

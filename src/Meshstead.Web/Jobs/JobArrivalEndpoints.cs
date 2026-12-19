@@ -74,6 +74,9 @@ public static class CreateArrivalJobEndpoint
             return (WolverineContinue.NoProblems, org, agent, new PreparedTarget(null, room.Name));
         }
 
+        if (agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null)
+            return (Refusals.BadRequest("Workspace host agents require a shared target room for scheduled jobs."), null, null, null);
+
         var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
         var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
         Room? newPrivateRoom = null;

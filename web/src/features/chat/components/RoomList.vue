@@ -65,8 +65,12 @@ function startDirectMessage(personId: string) {
 
 const { openQuickJump } = useQuickJump()
 
-/** Agents you haven't talked with privately yet: one tap opens that room. */
-const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
+/** Agents you haven't talked with privately yet: one tap opens that room. Shared-room-only WorkspaceHost ACP agents are excluded. */
+const newAgents = computed(() =>
+  chat.agents.filter(
+    (a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal) && !privateRooms.value.some((r) => r.agents.includes(a.id)),
+  ),
+)
 /** People in the org you don't have a direct room with yet: picked via the New message dialog. */
 const newPeople = computed(() =>
   chat.people.filter((p) => p.id !== session.me?.personId && !directRooms.value.some((r) => r.people.includes(p.id))),

@@ -53,6 +53,34 @@ public sealed class UserDeviceStore(IQuerySession session)
     public static UserDevice? FilterLanBridge(UserDevice? device, Guid orgId) =>
         device is { RevokedAt: null, Kind: NodeDeviceKind.LanBridge } && device.OrgId == orgId ? device : null;
 
+    /// <summary>Lists all active headless <see cref="NodeDeviceKind.WorkspaceHost"/> devices for <paramref name="orgId"/>.</summary>
+    public async Task<IReadOnlyList<UserDevice>> ListActiveWorkspaceHostsForOrgAsync(Guid orgId, CancellationToken ct)
+    {
+        var list = await session.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.RevokedAt == null && d.Kind == NodeDeviceKind.WorkspaceHost)
+            .OrderByDescending(d => d.CreatedAt)
+            .ToListAsync(ct);
+        return list;
+    }
+
+    /// <summary>Enqueues an active workspace-host listing for <paramref name="orgId"/> inside a caller's <see cref="IBatchedQuery"/>.</summary>
+    public static Task<IReadOnlyList<UserDevice>> ListActiveWorkspaceHostsForOrg(IBatchedQuery batch, Guid orgId) =>
+        batch.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.RevokedAt == null && d.Kind == NodeDeviceKind.WorkspaceHost)
+            .OrderByDescending(d => d.CreatedAt)
+            .ToList();
+
+    /// <summary>Loads an active headless <see cref="NodeDeviceKind.WorkspaceHost"/> by ID, or <c>null</c> if missing, revoked, or another device kind.</summary>
+    public async Task<UserDevice?> FindActiveWorkspaceHostAsync(Guid orgId, Guid deviceId, CancellationToken ct)
+    {
+        var device = await session.LoadAsync<UserDevice>(deviceId, ct);
+        return FilterWorkspaceHost(device, orgId);
+    }
+
+    /// <summary>Applies org, active-status, and <see cref="NodeDeviceKind.WorkspaceHost"/> scoping to a device loaded via <see cref="FindById(IBatchedQuery, Guid)"/>.</summary>
+    public static UserDevice? FilterWorkspaceHost(UserDevice? device, Guid orgId) =>
+        device is { RevokedAt: null, Kind: NodeDeviceKind.WorkspaceHost } && device.OrgId == orgId ? device : null;
+
     /// <summary>Enqueues an org-wide active paired-device existence check inside a caller's <see cref="IBatchedQuery"/>.</summary>
     public static Task<bool> AnyActiveInOrg(IBatchedQuery batch, Guid orgId) =>
         batch.Query<UserDevice>()

@@ -637,21 +637,25 @@ public sealed class NodePolicy
 
         var profile = config.Profile;
         var isLanBridge = profile == NodeDeviceProfile.LanBridge;
+        var isWorkspaceHost = profile == NodeDeviceProfile.WorkspaceHost;
+        var isHeadless = isLanBridge || isWorkspaceHost;
 
-        // LanBridge hard-lock: desktop capabilities (Files, Shell, Screen, Cua) and personal LocalMcpServers
-        // are forcibly disabled regardless of raw policy.json contents.
-        var filesPosture = isLanBridge ? NodeFilesPosture.Off : config.Files;
-        var shellPosture = isLanBridge ? NodeShellPosture.Off : config.Shell;
-        var screenPosture = isLanBridge ? NodeScreenPosture.Off : config.Screen;
-        var cuaPosture = isLanBridge ? NodeCuaPosture.Off : config.Cua;
-        var effectiveRoots = isLanBridge ? [] : roots;
-        var localMcpServers = isLanBridge ? [] : NormalizeMcpServers(config.LocalMcpServers);
+        // LanBridge & WorkspaceHost hard-lock: desktop capabilities (Files, Shell, Screen, Cua),
+        // AllowedRoots, and personal LocalMcpServers are forcibly disabled regardless of raw policy.json contents.
+        // WorkspaceHost preserves WorkspacePosture, WorkspaceRoots, AllowGitWorktrees, AllowSshAuthSock, and AcpAgents.
+        var filesPosture = isHeadless ? NodeFilesPosture.Off : config.Files;
+        var shellPosture = isHeadless ? NodeShellPosture.Off : config.Shell;
+        var screenPosture = isHeadless ? NodeScreenPosture.Off : config.Screen;
+        var cuaPosture = isHeadless ? NodeCuaPosture.Off : config.Cua;
+        var effectiveRoots = isHeadless ? [] : roots;
+        var localMcpServers = isHeadless ? [] : NormalizeMcpServers(config.LocalMcpServers);
         var lanBridge = isLanBridge ? NormalizeLanBridge(config.LanBridge) : null;
         var workspacePosture = isLanBridge ? NodeWorkspacePosture.Scrubbed : config.WorkspacePosture;
         var allowGitWorktrees = !isLanBridge && config.AllowGitWorktrees;
         var allowSshAuthSock = !isLanBridge && config.AllowSshAuthSock;
         var workspaceRoots = isLanBridge ? [] : NormalizeWorkspaceRoots(config.WorkspaceRoots);
         var acpAgents = isLanBridge ? [] : NormalizeAcpAgents(config.AcpAgents);
+        var nativePrompts = !isHeadless && config.NativePrompts;
         var alwaysProtectedNodeConfig = BuildAlwaysProtectedNodeConfigPrefixes(canonicalHome, canonicalConfigDir);
         var credentialDirs = BuildCredentialDirPrefixes(canonicalHome);
 
@@ -672,7 +676,7 @@ public sealed class NodePolicy
             writeDeny,
             extraAsk,
             allowedEnv,
-            config.NativePrompts,
+            nativePrompts,
             timeout,
             localMcpServers,
             lanBridge,
@@ -889,12 +893,12 @@ public sealed class NodePolicy
 
     /// <summary>
     /// Evaluates whether a local MCP tool call (<c>device_mcp_{slug}_{tool}</c>) is permitted by <c>policy.json</c>.
-    /// Always denied when <see cref="Profile"/> is <see cref="NodeDeviceProfile.LanBridge"/>.
+    /// Always denied when <see cref="Profile"/> is not <see cref="NodeDeviceProfile.Personal"/>.
     /// </summary>
     public PolicyEvaluation EvaluateLocalMcp(string slug, string remoteToolName)
     {
-        if (_profile == NodeDeviceProfile.LanBridge)
-            return new PolicyEvaluation(PolicyDecision.Deny, null, "Personal local MCP servers are disabled in LanBridge profile.");
+        if (_profile != NodeDeviceProfile.Personal)
+            return new PolicyEvaluation(PolicyDecision.Deny, null, $"Personal local MCP servers are disabled in {_profile} profile.");
 
         if (string.IsNullOrWhiteSpace(slug) || string.IsNullOrWhiteSpace(remoteToolName))
             return new PolicyEvaluation(PolicyDecision.Deny, null, "MCP server slug and remote tool name are required.");
