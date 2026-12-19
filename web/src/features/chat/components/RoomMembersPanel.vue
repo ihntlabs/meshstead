@@ -124,7 +124,9 @@ function personActions(person: PersonEntry): MemberRowAction[] {
 }
 
 function agentActions(agent: AgentEntry): MemberRowAction[] {
-  const actions: MemberRowAction[] = [{ id: 'message', label: 'Private chat' }]
+  const summary = chat.agents.find((x) => x.id === agent.id)
+  const isSharedWorkspaceHostAgent = summary?.runtime === 'ExternalAcp' && !summary.isPersonalExternal
+  const actions: MemberRowAction[] = isSharedWorkspaceHostAgent ? [] : [{ id: 'message', label: 'Private chat' }]
   if (!archived.value) {
     actions.push({ id: 'mention', label: 'Mention' })
     if (agent.listening) actions.push({ id: 'dismiss', label: 'Dismiss from thread' })
