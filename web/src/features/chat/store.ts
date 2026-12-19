@@ -1118,6 +1118,7 @@ export const useChat = defineStore('chat', () => {
         roomDeleted: onRoomDeleted as (p: never) => void,
         presenceSnapshot: dir.onPresenceSnapshot as (p: never) => void,
         presenceChanged: dir.onPresenceChanged as (p: never) => void,
+        devicesChanged: (() => { void dir.loadDirectory().catch(() => {}) }) as (p: never) => void,
         messageAlert: onMessageAlert as (p: never) => void,
       },
       () => void afterReconnect(),

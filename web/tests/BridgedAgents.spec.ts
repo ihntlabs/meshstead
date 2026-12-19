@@ -10,6 +10,8 @@ import { formatAcpPresetLabel } from '@/features/chat/lib/acpPreset'
 import { useChat } from '@/features/chat/store'
 import type { AgentSummary, ChatMessage } from '@/features/chat/types'
 import DeviceAcpAgents from '@/features/settings/components/DeviceAcpAgents.vue'
+import { hubInvalidations } from '@/shared/query/hubInvalidation'
+import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({
@@ -256,5 +258,17 @@ describe('Bridged external ACP agents UI', () => {
     expect(codexChip.text()).toContain('Codex')
     expect(codexChip.text()).toContain('@acp-codex')
     expect(codexChip.text()).not.toContain('root:')
+  })
+
+  it('invalidates devices, agents, and rooms query keys on devicesChanged hub event', () => {
+    const client = testQueryClient()
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    const inv = hubInvalidations(client)
+
+    inv.onEvent('devicesChanged')
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.devices.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.agents.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.rooms.root() })
   })
 })
