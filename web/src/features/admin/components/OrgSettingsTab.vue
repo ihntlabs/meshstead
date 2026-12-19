@@ -27,7 +27,7 @@ const queryClient = useQueryClient()
 const session = useSession()
 
 const query = useQuery({ queryKey: keys.adminOrg.detail(), queryFn: getAdminOrg })
-const providersQuery = useQuery({ queryKey: keys.providers.all(), queryFn: listProviders })
+const providersQuery = useQuery({ queryKey: keys.providers.names(), queryFn: listProviders })
 
 const name = shallowRef('')
 const saveError = shallowRef<string | null>(null)

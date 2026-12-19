@@ -64,7 +64,7 @@ const advancedBadgeText = computed(() => {
 
 <template>
   <Dialog v-model:open="dialogOpen">
-    <DialogContent class="max-h-[90dvh] max-w-2xl overflow-y-auto" data-mcp-form>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-mcp-form>
       <DialogHeader>
         <div class="flex flex-wrap items-start justify-between gap-2 pr-6">
           <div>

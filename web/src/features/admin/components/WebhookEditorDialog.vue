@@ -176,7 +176,7 @@ function handleSubmit() {
 
 <template>
   <Dialog v-model:open="open">
-    <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto" data-webhook-editor-dialog>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg" data-webhook-editor-dialog>
       <DialogHeader>
         <DialogTitle>{{ editing ? 'Edit webhook' : 'Create inbound webhook' }}</DialogTitle>
         <DialogDescription>
@@ -184,13 +184,16 @@ function handleSubmit() {
         </DialogDescription>
       </DialogHeader>
 
-      <form class="space-y-4" @submit.prevent="handleSubmit">
+      <form class="min-w-0 space-y-4" autocomplete="off" @submit.prevent="handleSubmit">
         <div class="space-y-1.5">
           <Label :for="`${idPrefix}-name`">Name</Label>
           <Input
             :id="`${idPrefix}-name`"
             v-model="form.name"
             data-webhook-name
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
             :placeholder="form.provider === 'Linear' ? 'Linear Issue Updates' : 'GitHub CI & Releases'"
           />
         </div>
@@ -201,14 +204,17 @@ function handleSubmit() {
             :id="`${idPrefix}-desc`"
             v-model="form.description"
             data-webhook-desc
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
             placeholder="Optional note for team members"
           />
         </div>
 
-        <div class="space-y-1.5">
+        <div class="min-w-0 space-y-1.5">
           <Label :for="`${idPrefix}-provider`">Provider</Label>
           <Select v-model="form.provider" :disabled="Boolean(editing)">
-            <SelectTrigger :id="`${idPrefix}-provider`" data-webhook-provider class="w-full">
+            <SelectTrigger :id="`${idPrefix}-provider`" data-webhook-provider class="w-full min-w-0 overflow-hidden *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -228,7 +234,9 @@ function handleSubmit() {
             :id="`${idPrefix}-secret`"
             v-model="form.signingSecret"
             data-webhook-secret
-            autocomplete="off"
+            autocomplete="new-password"
+            data-1p-ignore="true"
+            data-lpignore="true"
             :placeholder="providerMeta.secretPlaceholder"
           />
         </div>
@@ -239,9 +247,9 @@ function handleSubmit() {
           class="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5"
           @toggle="onAdvancedToggle"
         >
-          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-foreground pointer-coarse:min-h-11">
-            <span>Advanced security</span>
-            <span class="text-[11px] font-normal text-muted-foreground">{{ advancedSummary }}</span>
+          <summary class="flex min-w-0 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-foreground pointer-coarse:min-h-11">
+            <span class="shrink-0">Advanced security</span>
+            <span class="min-w-0 truncate text-right text-[11px] font-normal text-muted-foreground">{{ advancedSummary }}</span>
           </summary>
 
           <div class="mt-3 space-y-3 border-t border-border/60 pt-3">

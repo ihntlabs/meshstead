@@ -81,4 +81,11 @@ describe('OrgSettingsTab', () => {
     expect(JSON.parse(put![1]!.body as string)).toEqual({ provider: 'anthropic', model: 'claude-opus-4' })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
   })
+
+  it('caches_provider_names_under_providers_names_without_colliding_with_providers_all', async () => {
+    const { client } = await mountTab()
+
+    expect(client.getQueryData(keys.providers.names())).toEqual(['anthropic', 'ollama'])
+    expect(client.getQueryData(keys.providers.all())).toBeUndefined()
+  })
 })
