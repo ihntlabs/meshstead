@@ -84,7 +84,7 @@ function syncDraftFromBinding(b: RoomWorkspaceBindingView) {
 
 watch(() => props.binding, syncDraftFromBinding)
 
-watch([draftTarget, activeDevices], () => {
+watch([draftTarget, activeDevices, draftDeviceId], () => {
   if (draftTarget.value === 'managed_sandbox') return
   const dev = selectedDevice.value
   if (dev && dev.id !== draftDeviceId.value) {

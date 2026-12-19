@@ -48,16 +48,14 @@ export function useRoomWorkspaceBinding(
   })
 
   const updateMutation = useMutation({
-    mutationFn: (input: PutRoomWorkspaceBindingInput) => {
+    mutationFn: async (input: PutRoomWorkspaceBindingInput) => {
       const id = activeRoomId.value
       if (!id) throw new Error('No active room selected.')
-      return putRoomWorkspaceBinding(id, input)
+      const updated = await putRoomWorkspaceBinding(id, input)
+      return { id, updated }
     },
-    onSuccess: (updated) => {
-      const id = activeRoomId.value
-      if (id) {
-        queryClient.setQueryData(keys.rooms.workspaceBinding(id), updated)
-      }
+    onSuccess: ({ id, updated }) => {
+      queryClient.setQueryData(keys.rooms.workspaceBinding(id), updated)
       toast.success(toastForBinding(updated))
     },
     onError: (err) => {

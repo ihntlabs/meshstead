@@ -291,4 +291,71 @@ describe('WorkspaceSwitcherPill', () => {
     expect(pill.attributes('aria-label')).toBe('Workspace: WSL Worktree · WSL Rig')
     expect(wrapper.find('[data-sheet-content]').exists()).toBe(true)
   })
+
+  it('syncs root alias when switching between devices with distinct roots', async () => {
+    const multiDevice = makeBinding({
+      targetKind: 'node_worktree',
+      deviceId: 'd1',
+      deviceName: 'Rig One',
+      deviceOnline: true,
+      rootAlias: 'repo-a',
+      displayLeaf: 'repo-a',
+      eligibleDevices: [
+        {
+          id: 'd1',
+          name: 'Rig One',
+          online: true,
+          paused: false,
+          workspacePosture: 'DevToolchain',
+          allowGitWorktrees: true,
+          roots: [{ alias: 'repo-a', isGitRepo: true, displayLeaf: 'repo-a' }],
+        },
+        {
+          id: 'd2',
+          name: 'Rig Two',
+          online: true,
+          paused: false,
+          workspacePosture: 'DevToolchain',
+          allowGitWorktrees: true,
+          roots: [
+            { alias: 'repo-b', isGitRepo: true, displayLeaf: 'repo-b' },
+            { alias: 'repo-c', isGitRepo: true, displayLeaf: 'repo-c' },
+          ],
+        },
+      ],
+    })
+    const { wrapper, fetchMock } = await mountPill(
+      { roomId: 'r1', isPrivateRoom: true },
+      {
+        'GET /api/rooms/r1/workspace-binding': { status: 200, body: multiDevice },
+        'PUT /api/rooms/r1/workspace-binding': {
+          status: 200,
+          body: { ...multiDevice, deviceId: 'd2', deviceName: 'Rig Two', rootAlias: 'repo-b', displayLeaf: 'repo-b' },
+        },
+      },
+    )
+
+    const selects = wrapper.findAllComponents({ name: 'Select' })
+    expect(selects.length).toBeGreaterThanOrEqual(1)
+    selects[0]!.vm.$emit('update:modelValue', 'd2')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const updatedSelects = wrapper.findAllComponents({ name: 'Select' })
+    expect(updatedSelects.length).toBe(2)
+    expect(updatedSelects[1]!.props('modelValue')).toBe('repo-b')
+
+    await wrapper.get('[data-apply-workspace-binding]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/rooms/r1/workspace-binding') && init?.method === 'PUT',
+    )
+    expect(put).toBeDefined()
+    expect(JSON.parse(String(put![1]!.body))).toEqual({
+      targetKind: 'node_worktree',
+      deviceId: 'd2',
+      rootAlias: 'repo-b',
+      gitCheckpointMode: 'off',
+    })
+  })
 })
