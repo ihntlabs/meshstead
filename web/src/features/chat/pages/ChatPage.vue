@@ -317,7 +317,7 @@ const subtitle = computed(() => {
         <header
           :class="[
             'flex min-h-16 items-center gap-2 bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur sm:px-6',
-            currentPrivateAgent?.runtime === 'ExternalAcp' ? 'pb-1' : 'border-b pb-2',
+            (currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a') ? 'pb-1' : 'border-b pb-2',
           ]"
         >
           <Button
@@ -343,13 +343,13 @@ const subtitle = computed(() => {
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
           <WorkspaceSwitcherPill
-            v-if="(chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp') || chat.currentRoom?.kind === 'Shared'"
+            v-if="(chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp' && currentPrivateAgent?.runtime !== 'ExternalA2a') || chat.currentRoom?.kind === 'Shared'"
             :room-id="roomId"
             :is-private-room="chat.currentRoom.kind === 'Private'"
           />
           <div class="hidden md:contents">
             <DeviceHeaderPill
-              v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
+              v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp' && currentPrivateAgent?.runtime !== 'ExternalA2a'"
               :is-private-room="true"
             />
             <PromptCachePill
@@ -465,13 +465,13 @@ const subtitle = computed(() => {
           <NavButton />
         </header>
         <div
-          v-if="currentPrivateAgent?.runtime === 'ExternalAcp'"
+          v-if="currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a'"
           data-bridged-agent-bar
           class="flex flex-wrap items-center gap-1.5 border-b bg-background/90 px-3 py-1.5 backdrop-blur sm:px-6"
         >
           <BridgedAgentHeaderPill :agent="currentPrivateAgent" />
-          <WorkspaceSwitcherPill :room-id="roomId" :is-private-room="true" />
-          <div class="hidden md:contents">
+          <WorkspaceSwitcherPill v-if="currentPrivateAgent?.runtime === 'ExternalAcp'" :room-id="roomId" :is-private-room="true" />
+          <div v-if="currentPrivateAgent?.runtime === 'ExternalAcp'" class="hidden md:contents">
             <DeviceHeaderPill :is-private-room="true" />
           </div>
         </div>

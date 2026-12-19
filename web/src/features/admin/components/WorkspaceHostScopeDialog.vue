@@ -2,9 +2,9 @@
 import { useQuery } from '@tanstack/vue-query'
 import { computed, shallowRef, useId, watch } from 'vue'
 import type {
-  AdminWorkspaceHostView,
   WorkspaceHostRoomScopeMode,
   WorkspaceHostScopeInput,
+  WorkspaceHostScopeView,
 } from '@/features/admin/workspaceHostsApi'
 import { listBoards } from '@/features/boards/api'
 import { listRooms } from '@/features/chat/api'
@@ -23,8 +23,9 @@ import { Label } from '@/shared/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 
 const props = defineProps<{
-  host: AdminWorkspaceHostView | null
+  host: { id: string; name: string; scope: WorkspaceHostScopeView } | null
   saving: boolean
+  description?: string
 }>()
 
 const emit = defineEmits<{
@@ -99,7 +100,7 @@ function submit() {
       <DialogHeader>
         <DialogTitle>Scope — {{ host?.name }}</DialogTitle>
         <DialogDescription>
-          Control which shared rooms, boards, scheduled jobs, and subagents may run on this host.
+          {{ description ?? 'Control which shared rooms, boards, scheduled jobs, and subagents may run on this host.' }}
         </DialogDescription>
       </DialogHeader>
 

@@ -5,6 +5,7 @@ using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Meshstead.Channels.Slack;
 using Meshstead.Channels.Telegram;
+using Meshstead.Connections;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -82,6 +83,11 @@ public static class DeleteAgentEndpoint
             var deviceSessions = await externalSessions.ListByDeviceAsync(caller.OrgId, ext.DeviceId, ct);
             sessionsForAgent = [.. deviceSessions.Where(s => string.Equals(s.AgentId, agent.Id, StringComparison.Ordinal))];
         }
+        else if (agent.Runtime == AgentRuntimeKind.ExternalA2a)
+        {
+            var a2aSessions = await externalSessions.ListByDeviceAsync(caller.OrgId, Guid.Empty, ct);
+            sessionsForAgent = [.. a2aSessions.Where(s => string.Equals(s.AgentId, agent.Id, StringComparison.Ordinal))];
+        }
         return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent, bindingsForAgent, sessionsForAgent));
     }
 
@@ -102,6 +108,8 @@ public static class DeleteAgentEndpoint
             ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
         if (sharedRooms.ExternalSessions is { Count: > 0 } extSessions)
             ops.AddRange(ExternalAgentSessionStore.DeleteOps(extSessions));
+        if (agent.Runtime == AgentRuntimeKind.ExternalA2a && agent.A2a?.SecretBlobId is { } a2aBlobId && a2aBlobId != Guid.Empty)
+            ops.Add(MartenOps.Delete<SecretBlob>(a2aBlobId));
         var cascade = new OutgoingMessages();
         foreach (var b in sharedRooms.WorkspaceBindings)
         {

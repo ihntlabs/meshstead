@@ -25,7 +25,32 @@ public enum AgentRuntimeKind
 {
     Native = 0,
     ExternalAcp = 1,
+    ExternalA2a = 2,
 }
+
+/// <summary>Summary of a skill advertised by an external A2A peer's Agent Card.</summary>
+public sealed record A2aSkillSummary(string Id, string Name, string? Description = null);
+
+/// <summary>
+/// Configuration and cached Agent Card metadata for an <see cref="AgentRuntimeKind.ExternalA2a"/> peer agent.
+/// Auth credentials are never stored here; they are sealed in <c>SecretBlob</c> and referenced by <see cref="SecretBlobId"/>.
+/// </summary>
+public sealed record A2aAgentConfig(
+    string BaseUrl,
+    string RpcEndpointUrl,
+    string AgentCardUrl,
+    bool AllowInternalNetwork,
+    bool AllowSelfHost,
+    List<string> PinnedAddresses,
+    Guid? SecretBlobId,
+    string AuthScheme,
+    string? AuthHeaderName,
+    string CachedCardName,
+    string? CachedCardDescription,
+    string? CachedProtocolVersion,
+    bool CachedStreamingSupported,
+    List<A2aSkillSummary> CachedSkills,
+    DateTimeOffset LastDiscoveredAt);
 
 /// <summary>Metadata linking an <see cref="AgentRuntimeKind.ExternalAcp"/> agent to a paired <c>meshstead-node</c> device.</summary>
 public sealed record ExternalAgentConfig(
@@ -134,6 +159,9 @@ public sealed class AgentDefinition
     /// <summary>Bridged ACP device metadata when <see cref="Runtime"/> is <see cref="AgentRuntimeKind.ExternalAcp"/>.</summary>
     public ExternalAgentConfig? External { get; set; }
 
+    /// <summary>HTTP A2A v1.0 peer metadata when <see cref="Runtime"/> is <see cref="AgentRuntimeKind.ExternalA2a"/>.</summary>
+    public A2aAgentConfig? A2a { get; set; }
+
     /// <summary>True for personal bridged external CLI agents owned by a single person.</summary>
     [JsonIgnore]
     public bool IsPersonalExternal => Runtime == AgentRuntimeKind.ExternalAcp && OwnerPersonId is not null;
@@ -191,6 +219,14 @@ public sealed class AgentDefinition
             copy.External = external with
             {
                 LoopbackMcpTools = external.LoopbackMcpTools is null ? null : [.. external.LoopbackMcpTools],
+            };
+        }
+        if (A2a is { } a2a)
+        {
+            copy.A2a = a2a with
+            {
+                PinnedAddresses = [.. a2a.PinnedAddresses],
+                CachedSkills = [.. a2a.CachedSkills],
             };
         }
         return copy;

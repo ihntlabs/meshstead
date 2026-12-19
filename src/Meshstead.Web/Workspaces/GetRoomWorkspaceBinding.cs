@@ -21,6 +21,15 @@ public sealed record EligibleWorkspaceDeviceView(
     bool AllowGitWorktrees,
     IReadOnlyList<AdvertisedWorkspaceRootView> Roots);
 
+public sealed record EligibleSshTargetView(
+    Guid Id,
+    string Name,
+    string Host,
+    int Port,
+    string Username,
+    string RootPath,
+    bool Verified);
+
 public sealed record RoomWorkspaceBindingView(
     string WorkspaceKey,
     string TargetKind,
@@ -38,7 +47,13 @@ public sealed record RoomWorkspaceBindingView(
     IReadOnlyList<EligibleWorkspaceDeviceView> EligibleDevices,
     bool IsSharedRoom = false,
     bool CanManageBinding = true,
-    bool AllowWorkspaceHosts = true);
+    bool AllowWorkspaceHosts = true,
+    Guid? SshTargetId = null,
+    string? SshTargetName = null,
+    string? SshDisplayHost = null,
+    bool AllowSshWorkspaces = true,
+    bool AllowPersonalSshWorkspaces = true,
+    IReadOnlyList<EligibleSshTargetView>? EligibleSshTargets = null);
 
 internal static class WorkspaceBindingViews
 {
@@ -46,6 +61,7 @@ internal static class WorkspaceBindingViews
     {
         WorkspaceTargetKind.NodeWorktree => "node_worktree",
         WorkspaceTargetKind.NodeDirect => "node_direct",
+        WorkspaceTargetKind.SshHost => "ssh_host",
         _ => "managed_sandbox",
     };
 
@@ -61,6 +77,9 @@ internal static class WorkspaceBindingViews
                 return true;
             case "node_direct":
                 kind = WorkspaceTargetKind.NodeDirect;
+                return true;
+            case "ssh_host":
+                kind = WorkspaceTargetKind.SshHost;
                 return true;
             default:
                 kind = WorkspaceTargetKind.ManagedSandbox;
@@ -144,6 +163,26 @@ internal static class WorkspaceBindingViews
         return result;
     }
 
+    public static IReadOnlyList<EligibleSshTargetView> BuildEligibleSshTargets(
+        IReadOnlyList<SshWorkspaceTarget> sshTargets,
+        bool includeEligible)
+    {
+        if (!includeEligible)
+            return [];
+
+        return
+        [
+            .. sshTargets.Select(t => new EligibleSshTargetView(
+                t.Id,
+                t.Name,
+                t.Host,
+                t.Port,
+                t.Username,
+                t.RootPath,
+                t.LastVerifiedAt is not null)),
+        ];
+    }
+
     public static RoomWorkspaceBindingView Build(
         string workspaceKey,
         WorkspaceBinding? binding,
@@ -154,9 +193,16 @@ internal static class WorkspaceBindingViews
         bool isSharedRoom = false,
         bool canManageBinding = true,
         bool allowWorkspaceHosts = true,
-        bool includeEligible = true)
+        bool includeEligible = true,
+        IReadOnlyList<SshWorkspaceTarget>? sshTargets = null,
+        bool allowSshWorkspaces = true,
+        bool allowPersonalSshWorkspaces = true,
+        bool includeEligibleSsh = false)
     {
         var eligible = BuildEligibleDevices(devices, registry, isSharedRoom, includeEligible);
+        var sshList = sshTargets ?? [];
+        var eligibleSsh = BuildEligibleSshTargets(sshList, includeEligibleSsh);
+
         if (binding is null || binding.TargetKind == WorkspaceTargetKind.ManagedSandbox)
         {
             return new RoomWorkspaceBindingView(
@@ -176,7 +222,44 @@ internal static class WorkspaceBindingViews
                 eligible,
                 IsSharedRoom: isSharedRoom,
                 CanManageBinding: canManageBinding,
-                AllowWorkspaceHosts: allowWorkspaceHosts);
+                AllowWorkspaceHosts: allowWorkspaceHosts,
+                SshTargetId: null,
+                SshTargetName: null,
+                SshDisplayHost: null,
+                AllowSshWorkspaces: allowSshWorkspaces,
+                AllowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
+                EligibleSshTargets: eligibleSsh);
+        }
+
+        if (binding.TargetKind == WorkspaceTargetKind.SshHost)
+        {
+            var ssh = binding.SshTargetId is { } tid
+                ? sshList.FirstOrDefault(t => t.Id == tid)
+                : null;
+            return new RoomWorkspaceBindingView(
+                workspaceKey,
+                "ssh_host",
+                DeviceId: null,
+                DeviceName: null,
+                DeviceOnline: false,
+                DevicePaused: false,
+                DevicePosture: null,
+                RootAlias: null,
+                DisplayLeaf: ssh?.RootPath,
+                WorktreeBranch: null,
+                GitCheckpointMode: ToCheckpointWire(binding.GitCheckpointMode),
+                allowPersonalDevices,
+                allowDirectNodeWorkspaces,
+                eligible,
+                IsSharedRoom: isSharedRoom,
+                CanManageBinding: canManageBinding,
+                AllowWorkspaceHosts: allowWorkspaceHosts,
+                SshTargetId: binding.SshTargetId,
+                SshTargetName: ssh?.Name,
+                SshDisplayHost: ssh?.DisplayHost,
+                AllowSshWorkspaces: allowSshWorkspaces,
+                AllowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
+                EligibleSshTargets: eligibleSsh);
         }
 
         var device = devices.FirstOrDefault(d => d.Id == binding.DeviceId);
@@ -203,7 +286,13 @@ internal static class WorkspaceBindingViews
             eligible,
             IsSharedRoom: isSharedRoom,
             CanManageBinding: canManageBinding,
-            AllowWorkspaceHosts: allowWorkspaceHosts);
+            AllowWorkspaceHosts: allowWorkspaceHosts,
+            SshTargetId: null,
+            SshTargetName: null,
+            SshDisplayHost: null,
+            AllowSshWorkspaces: allowSshWorkspaces,
+            AllowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
+            EligibleSshTargets: eligibleSsh);
     }
 }
 
@@ -215,6 +304,7 @@ public static class GetRoomWorkspaceBindingEndpoint
         [NotBody] Person caller,
         IQuerySession session,
         WorkspaceBindingStore bindings,
+        SshWorkspaceTargetStore sshTargets,
         NodeConnectionRegistry registry,
         CancellationToken ct)
     {
@@ -230,10 +320,13 @@ public static class GetRoomWorkspaceBindingEndpoint
         var allowPersonalDevices = org?.AllowPersonalDevices ?? true;
         var allowDirectNodeWorkspaces = org?.AllowDirectNodeWorkspaces ?? true;
         var allowWorkspaceHosts = org?.AllowWorkspaceHosts ?? true;
+        var allowSshWorkspaces = org?.AllowSshWorkspaces ?? true;
+        var allowPersonalSshWorkspaces = org?.AllowPersonalSshWorkspaces ?? true;
 
         if (WorkspaceBindingViews.IsEligiblePrivateOneToOne(room, caller))
         {
             var devices = await personalDevicesRead;
+            var personalSsh = await sshTargets.ListPersonalAsync(caller.OrgId, caller.Id, ct);
             var workspaceKey = WorkspaceKey.ForPerson(caller.Id, room!.Agents[0]);
             var existing = await bindings.GetAsync(caller.OrgId, workspaceKey, ct);
 
@@ -247,7 +340,11 @@ public static class GetRoomWorkspaceBindingEndpoint
                 isSharedRoom: false,
                 canManageBinding: true,
                 allowWorkspaceHosts: allowWorkspaceHosts,
-                includeEligible: true);
+                includeEligible: true,
+                sshTargets: personalSsh,
+                allowSshWorkspaces: allowSshWorkspaces,
+                allowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
+                includeEligibleSsh: allowSshWorkspaces && allowPersonalSshWorkspaces);
 
             return (WolverineContinue.NoProblems, view);
         }
@@ -259,12 +356,16 @@ public static class GetRoomWorkspaceBindingEndpoint
             var scopedHosts = allHosts
                 .Where(h => WorkspaceHostAccess.IsRoomAllowed(room!.Id, h.HostScope))
                 .ToList();
+            var allOrgSsh = await sshTargets.ListOrgSharedAsync(caller.OrgId, ct);
+            var scopedOrgSsh = allOrgSsh
+                .Where(t => WorkspaceHostAccess.IsRoomAllowed(room!.Id, t.HostScope))
+                .ToList();
             var workspaceKey = WorkspaceKey.ForRoom(room!.Id);
             var existing = await bindings.GetForRoomAsync(caller.OrgId, room.Id, ct);
 
-            var deviceLookup = isAdmin
-                ? scopedHosts
-                : allHosts;
+            var deviceLookup = isAdmin ? scopedHosts : allHosts;
+            // Non-admin shared-room members never see org SSH host inventory (only bound target's safe name/displayHost).
+            var sshLookup = isAdmin ? scopedOrgSsh : allOrgSsh;
 
             var view = WorkspaceBindingViews.Build(
                 workspaceKey,
@@ -276,7 +377,11 @@ public static class GetRoomWorkspaceBindingEndpoint
                 isSharedRoom: true,
                 canManageBinding: isAdmin,
                 allowWorkspaceHosts: allowWorkspaceHosts,
-                includeEligible: isAdmin && allowWorkspaceHosts);
+                includeEligible: isAdmin && allowWorkspaceHosts,
+                sshTargets: sshLookup,
+                allowSshWorkspaces: allowSshWorkspaces,
+                allowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
+                includeEligibleSsh: isAdmin && allowSshWorkspaces);
 
             return (WolverineContinue.NoProblems, view);
         }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, Check, Copy, GitBranch, ShieldCheck } from '@lucide/vue'
+import { AlertTriangle, Check, Copy, GitBranch, ShieldCheck, Terminal } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { computed, shallowRef, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -9,12 +9,14 @@ import { Label } from '@/shared/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import type {
+  EligibleSshTargetView,
   EligibleWorkspaceDeviceView,
   GitCheckpointMode,
   PutRoomWorkspaceBindingInput,
   RoomWorkspaceBindingView,
   WorkspaceTargetKind,
 } from '../types'
+import SshTargetPickerSection from './SshTargetPickerSection.vue'
 
 const props = defineProps<{
   binding: RoomWorkspaceBindingView
@@ -32,6 +34,7 @@ const { copy, copied } = useClipboard({ source: ADD_ROOT_CMD })
 const sandboxRadioId = useId()
 const worktreeRadioId = useId()
 const directRadioId = useId()
+const sshRadioId = useId()
 const deviceSelectId = useId()
 const rootSelectId = useId()
 const stashCheckboxId = useId()
@@ -40,6 +43,7 @@ const draftTarget = shallowRef<WorkspaceTargetKind>(props.binding.targetKind)
 const draftDeviceId = shallowRef<string>(props.binding.deviceId ?? '')
 const draftRootAlias = shallowRef<string>(props.binding.rootAlias ?? '')
 const draftCheckpoint = shallowRef<GitCheckpointMode>(props.binding.gitCheckpointMode)
+const draftSshTargetId = shallowRef<string>(props.binding.sshTargetId ?? '')
 
 const worktreeDevices = computed<EligibleWorkspaceDeviceView[]>(() =>
   props.binding.eligibleDevices
@@ -51,6 +55,12 @@ const directDevices = computed<EligibleWorkspaceDeviceView[]>(() =>
   props.binding.eligibleDevices.filter((d) => d.roots.length > 0),
 )
 
+const sshTargets = computed<EligibleSshTargetView[]>(() => props.binding.eligibleSshTargets ?? [])
+const canUseSsh = computed(() => sshTargets.value.length > 0)
+const selectedSshTarget = computed<EligibleSshTargetView | null>(() => {
+  if (sshTargets.value.length === 0) return null
+  return sshTargets.value.find((t) => t.id === draftSshTargetId.value) ?? sshTargets.value[0] ?? null
+})
 const hasAnyRoots = computed(() => directDevices.value.length > 0)
 const canUseWorktree = computed(() => worktreeDevices.value.length > 0)
 const canUseDirect = computed(() => props.binding.allowDirectNodeWorkspaces && directDevices.value.length > 0)
@@ -80,12 +90,19 @@ function syncDraftFromBinding(b: RoomWorkspaceBindingView) {
   draftDeviceId.value = b.deviceId ?? ''
   draftRootAlias.value = b.rootAlias ?? ''
   draftCheckpoint.value = b.gitCheckpointMode
+  draftSshTargetId.value = b.sshTargetId ?? ''
 }
 
 watch(() => props.binding, syncDraftFromBinding)
 
-watch([draftTarget, activeDevices, draftDeviceId], () => {
+watch([draftTarget, activeDevices, draftDeviceId, sshTargets], () => {
   if (draftTarget.value === 'managed_sandbox') return
+  if (draftTarget.value === 'ssh_host') {
+    if (selectedSshTarget.value && selectedSshTarget.value.id !== draftSshTargetId.value) {
+      draftSshTargetId.value = selectedSshTarget.value.id
+    }
+    return
+  }
   const dev = selectedDevice.value
   if (dev && dev.id !== draftDeviceId.value) {
     draftDeviceId.value = dev.id
@@ -116,6 +133,7 @@ const isDirty = computed(() => {
   const b = props.binding
   if (draftTarget.value !== b.targetKind) return true
   if (draftTarget.value === 'managed_sandbox') return false
+  if (draftTarget.value === 'ssh_host') return (selectedSshTarget.value?.id ?? null) !== (b.sshTargetId ?? null)
   if ((selectedDevice.value?.id ?? null) !== b.deviceId) return true
   if ((selectedRoot.value?.alias ?? null) !== b.rootAlias) return true
   if (draftTarget.value === 'node_worktree' && draftCheckpoint.value !== b.gitCheckpointMode) return true
@@ -125,6 +143,7 @@ const isDirty = computed(() => {
 const canApply = computed(() => {
   if (props.saving || !isDirty.value) return false
   if (draftTarget.value === 'managed_sandbox') return true
+  if (draftTarget.value === 'ssh_host') return Boolean(selectedSshTarget.value)
   if (draftTarget.value === 'node_direct' && !props.binding.allowDirectNodeWorkspaces) return false
   return Boolean(selectedDevice.value && selectedRoot.value)
 })
@@ -133,6 +152,10 @@ function applySelection() {
   if (!canApply.value) return
   if (draftTarget.value === 'managed_sandbox') {
     emit('save', { targetKind: 'managed_sandbox' })
+    return
+  }
+  if (draftTarget.value === 'ssh_host') {
+    emit('save', { targetKind: 'ssh_host', sshTargetId: selectedSshTarget.value!.id })
     return
   }
   emit('save', {
@@ -227,10 +250,34 @@ function switchToSandboxNow() {
           </p>
         </div>
       </label>
+      <label
+        v-if="binding.allowSshWorkspaces || canUseSsh || binding.targetKind === 'ssh_host'"
+        :for="sshRadioId"
+        :class="['flex items-start gap-2.5 py-2.5', canUseSsh ? 'cursor-pointer' : 'cursor-not-allowed opacity-60']"
+      >
+        <RadioGroupItem :id="sshRadioId" value="ssh_host" data-target-option="ssh_host" :disabled="!canUseSsh" class="mt-0.5" />
+        <div class="min-w-0 space-y-0.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <Terminal class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <p class="text-sm leading-tight font-medium text-foreground">SSH Remote Host</p>
+          </div>
+          <p class="text-xs text-muted-foreground">
+            {{ canUseSsh ? 'Run commands directly over SSH with pinned host keys.' : 'No SSH targets available yet.' }}
+          </p>
+        </div>
+      </label>
     </RadioGroup>
 
+    <SshTargetPickerSection
+      v-if="draftTarget === 'ssh_host'"
+      v-model="draftSshTargetId"
+      :targets="sshTargets"
+      :is-shared="isShared"
+      @close="emit('close')"
+    />
+
     <div
-      v-if="draftTarget === 'node_worktree' || draftTarget === 'node_direct'"
+      v-else-if="draftTarget === 'node_worktree' || draftTarget === 'node_direct'"
       class="space-y-2.5 border-t border-border/60 pt-3"
     >
       <div class="space-y-1">
@@ -295,7 +342,7 @@ function switchToSandboxNow() {
     </div>
 
     <div
-      v-if="!hasAnyRoots"
+      v-if="!hasAnyRoots && draftTarget !== 'ssh_host'"
       data-no-roots-hint
       class="space-y-1.5 border-t border-border/60 pt-3 text-xs text-muted-foreground"
     >

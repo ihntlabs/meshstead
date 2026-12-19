@@ -1137,7 +1137,7 @@ public static class SubmitAdminConfigRequestEndpoint
         CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(agentId, ct);
-        if (agent is null || agent.OrgId != orgId || agent.Runtime == AgentRuntimeKind.ExternalAcp || agent.OwnerPersonId is not null) return null;
+        if (agent is null || agent.OrgId != orgId || agent.Runtime != AgentRuntimeKind.Native || agent.OwnerPersonId is not null) return null;
         agent.Provider = providerName;
         agent.Model = model;
         return agent;
@@ -1152,7 +1152,7 @@ public static class SubmitAdminConfigRequestEndpoint
     {
         if (server.Tools is not { Count: > 0 }) return null;
         var agent = await session.LoadAsync<AgentDefinition>(agentId, ct);
-        if (agent is null || agent.OrgId != orgId || agent.Runtime == AgentRuntimeKind.ExternalAcp || agent.OwnerPersonId is not null) return null;
+        if (agent is null || agent.OrgId != orgId || agent.Runtime != AgentRuntimeKind.Native || agent.OwnerPersonId is not null) return null;
         var toolNames = server.EnabledModelTools().Select(t => t.ToolName).ToList();
         if (toolNames.Count == 0) return null;
         var merged = agent.Tools.Concat(toolNames).Distinct(StringComparer.Ordinal).OrderBy(t => t, StringComparer.Ordinal).ToList();

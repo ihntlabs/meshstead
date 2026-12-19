@@ -92,6 +92,14 @@ export const keys = {
     /** Headless org-scoped workspace hosts list and AllowWorkspaceHosts setting. */
     all: () => ['workspace-hosts'] as const,
   },
+  sshTargets: {
+    /** Every SSH workspace target query. */
+    root: () => ['ssh-targets'] as const,
+    /** Org-shared SSH workspace targets and kill switches. */
+    admin: () => ['ssh-targets', 'admin'] as const,
+    /** The signed-in person's SSH workspace targets and kill switches. */
+    personal: () => ['ssh-targets', 'personal'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

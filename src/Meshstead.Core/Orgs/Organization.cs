@@ -79,6 +79,18 @@ public sealed class Organization
     public bool AllowWorkspaceHosts { get; set; } = true;
 
     /// <summary>
+    /// Whether agentless <c>ssh://</c> remote workspaces may be configured and used in this organization.
+    /// Defaults to <c>true</c>; admins can toggle this as an org-wide kill-switch.
+    /// </summary>
+    public bool AllowSshWorkspaces { get; set; } = true;
+
+    /// <summary>
+    /// Whether members may configure and use personal <c>ssh://</c> remote workspaces in their Private 1:1 chats.
+    /// Defaults to <c>true</c>; admins can disable personal SSH targets while keeping org-shared SSH targets enabled.
+    /// </summary>
+    public bool AllowPersonalSshWorkspaces { get; set; } = true;
+
+    /// <summary>
     /// Optional org-wide provider and model override for quiet-thread background skill reviews.
     /// Null uses each agent's own provider chain.
     /// </summary>

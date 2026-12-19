@@ -202,6 +202,10 @@ public static class OpenAiTurnBridge
         string? defaultAgentId,
         CancellationToken ct)
     {
+        var callerGroupIds = caller.Role == OrgRole.Admin
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : await Meshstead.Web.Admin.RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
+
         var candidate = !string.IsNullOrWhiteSpace(model) ? model.Trim() : defaultAgentId;
         if (!string.IsNullOrWhiteSpace(candidate))
         {
@@ -212,19 +216,22 @@ public static class OpenAiTurnBridge
             return agent is not null
                 && agent.OrgId == caller.OrgId
                 && agent.ArchivedAt is null
-                && !agent.IsPersonalExternal
+                && agent.Runtime != AgentRuntimeKind.ExternalAcp
                 && (agent.OwnerPersonId is null || agent.OwnerPersonId == caller.Id)
+                && GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, callerGroupIds)
                 ? agent
                 : null;
         }
 
-        return await session.Query<AgentDefinition>()
+        var candidates = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == caller.OrgId
                 && a.ArchivedAt == null
                 && a.Runtime != AgentRuntimeKind.ExternalAcp
                 && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
             .OrderBy(a => a.Id)
-            .FirstOrDefaultAsync(ct);
+            .ToListAsync(ct);
+
+        return candidates.FirstOrDefault(a => GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroupIds));
     }
 
     private static bool TryParseResponseTurnId(string raw, out Guid turnId)

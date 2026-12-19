@@ -118,9 +118,7 @@ public static class RunTurnHandler
                 Escalated: forceEscalate,
                 SwitchFromProvider: forceEscalate ? primaryProvider : null,
                 SwitchFromModel: forceEscalate ? primaryModel : null));
-            await w.Outbox.PublishAsync(agentRuntime == AgentRuntimeKind.ExternalAcp
-                ? (object)new RunExternalAgentTurn(cmd.ThreadId, ctx.Turn.Value)
-                : new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
+            await w.Outbox.PublishAsync(FirstStepMessage(agentRuntime, cmd.ThreadId, ctx.Turn.Value));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);
 
@@ -141,6 +139,13 @@ public static class RunTurnHandler
         if (cmd.Mode != TurnMode.Optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(ctx));
         return [];
     }
+
+    internal static object FirstStepMessage(AgentRuntimeKind runtime, Guid threadId, Guid turnId) => runtime switch
+    {
+        AgentRuntimeKind.ExternalAcp => new RunExternalAgentTurn(threadId, turnId),
+        AgentRuntimeKind.ExternalA2a => new RunA2aAgentTurn(threadId, turnId),
+        _ => new DecideNext(threadId, turnId, 1),
+    };
 
     /// <summary>
     /// A turn that can't run (its trigger, room or agent is gone, or the speaker or agent left the room) must

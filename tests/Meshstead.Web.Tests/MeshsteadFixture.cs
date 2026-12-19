@@ -75,6 +75,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestChatGptAuth ChatGptAuth { get; } = new();
     /// <summary>The sandbox the test host's ISandboxClient resolves to.</summary>
     public FakeSandbox Sandbox { get; } = new();
+    /// <summary>Optional test override for <see cref="Meshstead.WorkspaceBindings.ISshHostProber"/>; null delegates to the real <c>SshHostProber</c>.</summary>
+    public Meshstead.WorkspaceBindings.ISshHostProber? SshProberOverride { get; set; }
+    /// <summary>Optional test override for <see cref="Meshstead.Agents.IA2aAgentClient"/>; null delegates to the real <c>A2aAgentClient</c>.</summary>
+    public Meshstead.Agents.IA2aAgentClient? A2aClientOverride { get; set; }
     /// <summary>The host's clock: real time, plus whatever a test moves it forward by. Reset to real time in <see cref="ResetAsync"/>.</summary>
     public TestClock Clock { get; } = new();
     /// <summary>The spans the host's tracer provider ends, while a test records them (see <see cref="SpanRecorder"/>).</summary>
@@ -201,6 +205,20 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddSingleton<Meshstead.ImageGen.IImageGenTransport>(ImageGen);
                 services.AddSingleton<Meshstead.Decisions.IDecisionTransport>(Decisions);
                 services.AddSingleton<ISandboxClient>(Sandbox);
+                services.AddSingleton<Meshstead.WorkspaceBindings.ISshHostProber>(sp =>
+                    new DelegatingSshHostProber(
+                        this,
+                        new Meshstead.WorkspaceBindings.SshHostProber(
+                            sp.GetRequiredService<IHostResolver>(),
+                            sp.GetRequiredService<GuardFloor>(),
+                            sp.GetRequiredService<IServiceScopeFactory>(),
+                            sp.GetRequiredService<TimeProvider>())));
+                services.AddSingleton<Meshstead.Agents.IA2aAgentClient>(sp =>
+                    new DelegatingA2aAgentClient(
+                        this,
+                        new Meshstead.Tools.A2a.A2aAgentClient(
+                            sp.GetRequiredService<IHostResolver>(),
+                            sp.GetRequiredService<GuardFloor>())));
                 services.AddSingleton<TimeProvider>(Clock);
                 // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
                 services.ConfigureOpenTelemetryTracerProvider(b => b.AddProcessor(Spans));
@@ -288,6 +306,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Discord.Reset();
         Slack.Reset();
         Ha.Reset();
+        SshProberOverride = null;
+        A2aClientOverride = null;
         GitHubApi.Reset();
         Search.Reset();
         Klipy.Reset();
@@ -451,4 +471,34 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 ? Task.FromResult(plainStream)
                 : _tcp.UpgradeToTlsAsync(plainStream, targetHost, ct);
     }
+}
+
+internal sealed class DelegatingSshHostProber(MeshsteadFixture fixture, Meshstead.WorkspaceBindings.ISshHostProber inner)
+    : Meshstead.WorkspaceBindings.ISshHostProber
+{
+    public Task<Meshstead.WorkspaceBindings.ResolvedSshAddress> ResolveAndCheckAsync(
+        Guid orgId, string host, int port, bool isPersonal, bool allowSelfHost, IReadOnlyList<string>? pinnedAddresses, CancellationToken ct) =>
+        (fixture.SshProberOverride ?? inner).ResolveAndCheckAsync(orgId, host, port, isPersonal, allowSelfHost, pinnedAddresses, ct);
+
+    public Task<Meshstead.WorkspaceBindings.SshHostProbeResult> ProbeAsync(
+        Guid orgId, string host, int port, bool isPersonal, bool allowSelfHost, CancellationToken ct) =>
+        (fixture.SshProberOverride ?? inner).ProbeAsync(orgId, host, port, isPersonal, allowSelfHost, ct);
+
+    public Task<Meshstead.WorkspaceBindings.SshConnectionTestResult> TestConnectionAsync(
+        Meshstead.WorkspaceBindings.SshWorkspaceTarget target, string privateKeyPem, CancellationToken ct) =>
+        (fixture.SshProberOverride ?? inner).TestConnectionAsync(target, privateKeyPem, ct);
+}
+
+internal sealed class DelegatingA2aAgentClient(MeshsteadFixture fixture, Meshstead.Agents.IA2aAgentClient inner)
+    : Meshstead.Agents.IA2aAgentClient
+{
+    public Task<Meshstead.Agents.A2aDiscoveredCard> DiscoverAsync(Meshstead.Agents.A2aDiscoveryRequest request, CancellationToken ct) =>
+        (fixture.A2aClientOverride ?? inner).DiscoverAsync(request, ct);
+
+    public Task<Meshstead.Agents.A2aTurnResult> SendTurnAsync(
+        Meshstead.Agents.A2aTurnRequest request, Func<Meshstead.Agents.A2aTurnUpdate, CancellationToken, ValueTask> onUpdate, CancellationToken ct) =>
+        (fixture.A2aClientOverride ?? inner).SendTurnAsync(request, onUpdate, ct);
+
+    public Task CancelTaskAsync(Meshstead.Agents.A2aAgentConfig config, string taskId, Meshstead.Agents.A2aAuthCredentials? auth, CancellationToken ct) =>
+        (fixture.A2aClientOverride ?? inner).CancelTaskAsync(config, taskId, auth, ct);
 }

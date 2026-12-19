@@ -16,6 +16,8 @@ public sealed class ExternalAgentSession
     public Guid DeviceId { get; set; }
     public string AcpSessionId { get; set; } = "";
     public string? WorkspaceRootAlias { get; set; }
+    public string? A2aContextId { get; set; }
+    public string? A2aLastTaskId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

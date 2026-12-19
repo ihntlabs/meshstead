@@ -20,7 +20,8 @@ public sealed record PutRoomWorkspaceBindingRequest(
     Guid? DeviceId = null,
     string? RootAlias = null,
     string? WorktreeBranch = null,
-    string? GitCheckpointMode = null);
+    string? GitCheckpointMode = null,
+    Guid? SshTargetId = null);
 
 public sealed record RoomWorkspaceBindingContext(
     string WorkspaceKey,
@@ -29,7 +30,10 @@ public sealed record RoomWorkspaceBindingContext(
     bool AllowPersonalDevices,
     bool AllowDirectNodeWorkspaces,
     bool AllowWorkspaceHosts,
+    bool AllowSshWorkspaces,
+    bool AllowPersonalSshWorkspaces,
     IReadOnlyList<UserDevice> Devices,
+    IReadOnlyList<SshWorkspaceTarget> SshTargets,
     WorkspaceBinding? Existing);
 
 public static class PutRoomWorkspaceBindingEndpoint
@@ -39,6 +43,7 @@ public static class PutRoomWorkspaceBindingEndpoint
         [NotBody] Person caller,
         IQuerySession session,
         WorkspaceBindingStore bindings,
+        SshWorkspaceTargetStore sshTargets,
         CancellationToken ct)
     {
         var batch = session.CreateBatchQuery();
@@ -53,12 +58,15 @@ public static class PutRoomWorkspaceBindingEndpoint
         var allowPersonalDevices = org?.AllowPersonalDevices ?? true;
         var allowDirectNodeWorkspaces = org?.AllowDirectNodeWorkspaces ?? true;
         var allowWorkspaceHosts = org?.AllowWorkspaceHosts ?? true;
+        var allowSshWorkspaces = org?.AllowSshWorkspaces ?? true;
+        var allowPersonalSshWorkspaces = org?.AllowPersonalSshWorkspaces ?? true;
 
         if (WorkspaceBindingViews.IsEligiblePrivateOneToOne(room, caller))
         {
             var devices = (await personalDevicesRead)
                 .Where(d => d.Kind == NodeDeviceKind.Personal && d.RevokedAt is null)
                 .ToList();
+            var personalSsh = await sshTargets.ListPersonalAsync(caller.OrgId, caller.Id, ct);
             var workspaceKey = WorkspaceKey.ForPerson(caller.Id, room!.Agents[0]);
             var existing = await bindings.GetAsync(caller.OrgId, workspaceKey, ct);
 
@@ -71,7 +79,10 @@ public static class PutRoomWorkspaceBindingEndpoint
                     allowPersonalDevices,
                     allowDirectNodeWorkspaces,
                     allowWorkspaceHosts,
+                    allowSshWorkspaces,
+                    allowPersonalSshWorkspaces,
                     devices,
+                    personalSsh,
                     existing));
         }
 
@@ -83,6 +94,7 @@ public static class PutRoomWorkspaceBindingEndpoint
             var hosts = (await workspaceHostsRead)
                 .Where(h => h.Kind == NodeDeviceKind.WorkspaceHost && h.RevokedAt is null)
                 .ToList();
+            var orgSsh = await sshTargets.ListOrgSharedAsync(caller.OrgId, ct);
             var workspaceKey = WorkspaceKey.ForRoom(room!.Id);
             var existing = await bindings.GetForRoomAsync(caller.OrgId, room.Id, ct);
 
@@ -95,7 +107,10 @@ public static class PutRoomWorkspaceBindingEndpoint
                     allowPersonalDevices,
                     allowDirectNodeWorkspaces,
                     allowWorkspaceHosts,
+                    allowSshWorkspaces,
+                    allowPersonalSshWorkspaces,
                     hosts,
+                    orgSsh,
                     existing));
         }
 
@@ -108,13 +123,38 @@ public static class PutRoomWorkspaceBindingEndpoint
         NodeConnectionRegistry registry)
     {
         if (cmd is null || !WorkspaceBindingViews.TryParseTargetKind(cmd.TargetKind, out var targetKind))
-            return Refusals.BadRequest("targetKind must be 'managed_sandbox', 'node_worktree', or 'node_direct'.");
+            return Refusals.BadRequest("targetKind must be 'managed_sandbox', 'node_worktree', 'node_direct', or 'ssh_host'.");
 
         if (!WorkspaceBindingViews.TryParseCheckpointMode(cmd.GitCheckpointMode, out _))
             return Refusals.BadRequest("gitCheckpointMode must be 'off' or 'git_stash'.");
 
         if (targetKind == WorkspaceTargetKind.ManagedSandbox)
             return WolverineContinue.NoProblems;
+
+        if (targetKind == WorkspaceTargetKind.SshHost)
+        {
+            if (!ctx.AllowSshWorkspaces)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = SshWorkspaceTargetAccess.DisabledRefusal };
+            if (!ctx.IsSharedRoom && !ctx.AllowPersonalSshWorkspaces)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = SshWorkspaceTargetAccess.PersonalDisabledRefusal };
+            if (cmd.SshTargetId is not { } sshTargetId || sshTargetId == Guid.Empty)
+                return Refusals.BadRequest("Select an SSH workspace target.");
+
+            var ssh = ctx.SshTargets.FirstOrDefault(t => t.Id == sshTargetId);
+            if (ssh is null)
+                return Refusals.NotFound();
+
+            if (ctx.IsSharedRoom && ctx.RoomId is { } sharedSshRoomId && !WorkspaceHostAccess.IsRoomAllowed(sharedSshRoomId, ssh.HostScope))
+            {
+                return new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = SshWorkspaceTargetAccess.RoomNotAllowedRefusal,
+                };
+            }
+
+            return WolverineContinue.NoProblems;
+        }
 
         if (ctx.IsSharedRoom)
         {
@@ -188,6 +228,12 @@ public static class PutRoomWorkspaceBindingEndpoint
         var eligibleDevices = ctx.IsSharedRoom && ctx.RoomId is { } rid
             ? ctx.Devices.Where(d => WorkspaceHostAccess.IsRoomAllowed(rid, d.HostScope)).ToList()
             : ctx.Devices;
+        var eligibleSsh = ctx.IsSharedRoom && ctx.RoomId is { } sshRid
+            ? ctx.SshTargets.Where(t => WorkspaceHostAccess.IsRoomAllowed(sshRid, t.HostScope)).ToList()
+            : ctx.SshTargets;
+        var includeEligibleSsh = ctx.IsSharedRoom
+            ? ctx.AllowSshWorkspaces
+            : ctx.AllowSshWorkspaces && ctx.AllowPersonalSshWorkspaces;
 
         if (targetKind == WorkspaceTargetKind.ManagedSandbox)
         {
@@ -195,13 +241,16 @@ public static class PutRoomWorkspaceBindingEndpoint
             if (prev is not null)
             {
                 deleteOp = MartenOps.Delete<WorkspaceBinding>(prev.Id);
-                outgoing.Add(new CleanupNodeWorkspace(
-                    prev.OrgId,
-                    prev.OwnerPersonId,
-                    prev.DeviceId,
-                    prev.WorkspaceKey,
-                    (int)prev.TargetKind,
-                    prev.RootAlias));
+                if (prev.TargetKind != WorkspaceTargetKind.SshHost)
+                {
+                    outgoing.Add(new CleanupNodeWorkspace(
+                        prev.OrgId,
+                        prev.OwnerPersonId,
+                        prev.DeviceId,
+                        prev.WorkspaceKey,
+                        (int)prev.TargetKind,
+                        prev.RootAlias));
+                }
             }
 
             var clearedView = WorkspaceBindingViews.Build(
@@ -214,12 +263,65 @@ public static class PutRoomWorkspaceBindingEndpoint
                 isSharedRoom: ctx.IsSharedRoom,
                 canManageBinding: true,
                 allowWorkspaceHosts: ctx.AllowWorkspaceHosts,
-                includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts);
+                includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts,
+                sshTargets: eligibleSsh,
+                allowSshWorkspaces: ctx.AllowSshWorkspaces,
+                allowPersonalSshWorkspaces: ctx.AllowPersonalSshWorkspaces,
+                includeEligibleSsh: includeEligibleSsh);
             return (clearedView, deleteOp, outgoing);
         }
 
-        NodeWorkspaceAlias.TryNormalize(cmd.RootAlias, out var alias);
         var now = clock.GetUtcNow();
+        if (targetKind == WorkspaceTargetKind.SshHost)
+        {
+            var sshIncoming = new WorkspaceBinding
+            {
+                Id = prev?.Id ?? Guid.NewGuid(),
+                OrgId = caller.OrgId,
+                WorkspaceKey = ctx.WorkspaceKey,
+                TargetKind = WorkspaceTargetKind.SshHost,
+                OwnerPersonId = caller.Id,
+                RoomId = ctx.IsSharedRoom ? ctx.RoomId : null,
+                DeviceId = Guid.Empty,
+                SshTargetId = cmd.SshTargetId!.Value,
+                RootAlias = "",
+                WorktreeBranch = null,
+                GitCheckpointMode = checkpointMode,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+
+            var sshSaveOp = await WorkspaceBindingStore.SaveOpAsync(session, sshIncoming, ct);
+            if (prev is not null && prev.TargetKind != WorkspaceTargetKind.SshHost)
+            {
+                outgoing.Add(new CleanupNodeWorkspace(
+                    prev.OrgId,
+                    prev.OwnerPersonId,
+                    prev.DeviceId,
+                    prev.WorkspaceKey,
+                    (int)prev.TargetKind,
+                    prev.RootAlias));
+            }
+
+            var sshView = WorkspaceBindingViews.Build(
+                ctx.WorkspaceKey,
+                sshIncoming,
+                ctx.AllowPersonalDevices,
+                ctx.AllowDirectNodeWorkspaces,
+                eligibleDevices,
+                registry,
+                isSharedRoom: ctx.IsSharedRoom,
+                canManageBinding: true,
+                allowWorkspaceHosts: ctx.AllowWorkspaceHosts,
+                includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts,
+                sshTargets: eligibleSsh,
+                allowSshWorkspaces: ctx.AllowSshWorkspaces,
+                allowPersonalSshWorkspaces: ctx.AllowPersonalSshWorkspaces,
+                includeEligibleSsh: includeEligibleSsh);
+            return (sshView, sshSaveOp, outgoing);
+        }
+
+        NodeWorkspaceAlias.TryNormalize(cmd.RootAlias, out var alias);
         string? branch = null;
         if (targetKind == WorkspaceTargetKind.NodeWorktree && !string.IsNullOrWhiteSpace(cmd.WorktreeBranch))
             branch = SubagentWorktreeManager.SanitizeBranchName(cmd.WorktreeBranch, Guid.Empty);
@@ -233,6 +335,7 @@ public static class PutRoomWorkspaceBindingEndpoint
             OwnerPersonId = caller.Id,
             RoomId = ctx.IsSharedRoom ? ctx.RoomId : null,
             DeviceId = cmd.DeviceId!.Value,
+            SshTargetId = null,
             RootAlias = alias,
             WorktreeBranch = branch,
             GitCheckpointMode = checkpointMode,
@@ -243,6 +346,7 @@ public static class PutRoomWorkspaceBindingEndpoint
         var saveOp = await WorkspaceBindingStore.SaveOpAsync(session, incoming, ct);
 
         if (prev is not null
+            && prev.TargetKind != WorkspaceTargetKind.SshHost
             && (prev.DeviceId != incoming.DeviceId
                 || prev.TargetKind != incoming.TargetKind
                 || !string.Equals(prev.RootAlias, incoming.RootAlias, StringComparison.Ordinal)))
@@ -266,7 +370,11 @@ public static class PutRoomWorkspaceBindingEndpoint
             isSharedRoom: ctx.IsSharedRoom,
             canManageBinding: true,
             allowWorkspaceHosts: ctx.AllowWorkspaceHosts,
-            includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts);
+            includeEligible: !ctx.IsSharedRoom || ctx.AllowWorkspaceHosts,
+            sshTargets: eligibleSsh,
+            allowSshWorkspaces: ctx.AllowSshWorkspaces,
+            allowPersonalSshWorkspaces: ctx.AllowPersonalSshWorkspaces,
+            includeEligibleSsh: includeEligibleSsh);
         return (view, saveOp, outgoing);
     }
 }

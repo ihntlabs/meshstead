@@ -493,4 +493,73 @@ describe('WorkspaceSwitcherPill', () => {
       gitCheckpointMode: 'off',
     })
   })
+
+  it('shows SSH · <targetName> pill, switches to ssh_host, and renders read-only SSH summary in shared rooms', async () => {
+    const sshTarget = {
+      id: 'ssh-1',
+      name: 'appsvr2',
+      host: 'appsvr2.lan',
+      port: 22,
+      username: 'deploy',
+      rootPath: '/srv/app',
+      verified: true,
+    }
+    const base = makeBinding({
+      workspaceKey: 's-r-ssh',
+      targetKind: 'ssh_host',
+      sshTargetId: 'ssh-1',
+      sshTargetName: 'appsvr2',
+      sshDisplayHost: 'deploy@appsvr2.lan:app',
+      isSharedRoom: true,
+      canManageBinding: false,
+      allowSshWorkspaces: true,
+      allowWorkspaceHosts: false,
+      eligibleDevices: [],
+      eligibleSshTargets: [sshTarget],
+    })
+    const ro = await mountPill(
+      { roomId: 'r-ssh', isPrivateRoom: false },
+      { 'GET /api/rooms/r-ssh/workspace-binding': { status: 200, body: base } },
+    )
+    const pill = ro.wrapper.get('[data-workspace-switcher-pill]')
+    expect(pill.attributes('data-workspace-target')).toBe('ssh_host')
+    expect(pill.text()).toContain('SSH · appsvr2')
+    expect(ro.wrapper.get('[data-readonly-target-label]').text()).toBe('SSH Remote Host')
+    expect(ro.wrapper.get('[data-readonly-ssh-name]').text()).toBe('appsvr2')
+    expect(ro.wrapper.get('[data-readonly-ssh-host]').text()).toBe('deploy@appsvr2.lan:app')
+    ro.wrapper.unmount()
+
+    const manageable = makeBinding({
+      workspaceKey: 'p-p1-a1',
+      targetKind: 'managed_sandbox',
+      allowPersonalDevices: false,
+      allowSshWorkspaces: true,
+      allowPersonalSshWorkspaces: true,
+      eligibleDevices: [],
+      eligibleSshTargets: [sshTarget],
+    })
+    const rw = await mountPill(
+      { roomId: 'r-priv', isPrivateRoom: true },
+      {
+        'GET /api/rooms/r-priv/workspace-binding': { status: 200, body: manageable },
+        'PUT /api/rooms/r-priv/workspace-binding': {
+          status: 200,
+          body: { ...manageable, targetKind: 'ssh_host', sshTargetId: 'ssh-1', sshTargetName: 'appsvr2' },
+        },
+      },
+    )
+    await rw.wrapper.get('[data-target-option="ssh_host"]').trigger('click')
+    await flush()
+    expect(rw.wrapper.find('[data-ssh-picker-section]').exists()).toBe(true)
+    await rw.wrapper.get('[data-apply-workspace-binding]').trigger('click')
+    await flush()
+    const put = rw.fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/rooms/r-priv/workspace-binding') && init?.method === 'PUT',
+    )
+    expect(put).toBeDefined()
+    expect(JSON.parse(String(put![1]!.body))).toEqual({
+      targetKind: 'ssh_host',
+      sshTargetId: 'ssh-1',
+    })
+  })
 })
