@@ -17,6 +17,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
+import BridgedAgentHeaderPill from '../components/BridgedAgentHeaderPill.vue'
 import ChatMenu from '../components/ChatMenu.vue'
 import ChatMobileToolsMenu from '../components/ChatMobileToolsMenu.vue'
 import Conversation from '../components/Conversation.vue'
@@ -65,6 +66,12 @@ const roomAgents = computed(() => {
     id,
     displayName: chat.agents.find((a) => a.id === id)?.displayName ?? id,
   }))
+})
+
+const currentPrivateAgent = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.kind !== 'Private' || room.agents.length === 0) return null
+  return chat.agents.find((a) => a.id === room.agents[0]) ?? null
 })
 
 const sharedMemoryAgents = computed(() => {
@@ -307,7 +314,12 @@ const subtitle = computed(() => {
 
       <!-- The conversation -->
       <section v-if="wide || depth === 2" class="page-in flex min-w-0 flex-1 flex-col" aria-label="Conversation">
-        <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur sm:px-6">
+        <header
+          :class="[
+            'flex min-h-16 items-center gap-2 bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur sm:px-6',
+            currentPrivateAgent?.runtime === 'ExternalAcp' ? 'pb-1' : 'border-b pb-2',
+          ]"
+        >
           <Button
             v-if="!wide"
             variant="ghost"
@@ -331,13 +343,13 @@ const subtitle = computed(() => {
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
           <WorkspaceSwitcherPill
-            v-if="chat.currentRoom?.kind === 'Private'"
+            v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
             :room-id="roomId"
             :is-private-room="true"
           />
           <div class="hidden md:contents">
             <DeviceHeaderPill
-              v-if="chat.currentRoom?.kind === 'Private'"
+              v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
               :is-private-room="true"
             />
             <PromptCachePill
@@ -452,6 +464,17 @@ const subtitle = computed(() => {
           />
           <NavButton />
         </header>
+        <div
+          v-if="currentPrivateAgent?.runtime === 'ExternalAcp'"
+          data-bridged-agent-bar
+          class="flex flex-wrap items-center gap-1.5 border-b bg-background/90 px-3 py-1.5 backdrop-blur sm:px-6"
+        >
+          <BridgedAgentHeaderPill :agent="currentPrivateAgent" />
+          <WorkspaceSwitcherPill :room-id="roomId" :is-private-room="true" />
+          <div class="hidden md:contents">
+            <DeviceHeaderPill :is-private-room="true" />
+          </div>
+        </div>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation ref="conversationEl" @send="handleSend" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>

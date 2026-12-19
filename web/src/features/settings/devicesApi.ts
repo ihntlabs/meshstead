@@ -16,6 +16,14 @@ export type AdvertisedWorkspaceRootView = {
   displayLeaf: string
 }
 
+export type AdvertisedAcpAgentView = {
+  slug: string
+  preset: string
+  displayName: string
+  agentId: string
+  defaultRootAlias: string | null
+}
+
 export type UserDeviceView = {
   id: string
   name: string
@@ -35,6 +43,7 @@ export type UserDeviceView = {
   workspacePosture?: NodeWorkspacePosture
   allowGitWorktrees?: boolean
   workspaceRoots?: AdvertisedWorkspaceRootView[] | null
+  acpAgents?: AdvertisedAcpAgentView[]
   allowedRootCount: number
   connectedAt: string | null
   paused?: boolean

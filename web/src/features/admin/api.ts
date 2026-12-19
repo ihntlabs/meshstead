@@ -596,6 +596,7 @@ export type OrgSettingsView = {
   name: string
   allowPersonalDevices?: boolean
   allowDirectNodeWorkspaces?: boolean
+  allowExternalNodeAgents?: boolean
   skillReviewModel?: SkillReviewModel | null
 }
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
@@ -610,6 +611,11 @@ export const setAdminDirectNodeWorkspaces = (allowDirectNodeWorkspaces: boolean)
   api<{ allowDirectNodeWorkspaces: boolean }>('/api/admin/direct-node-workspaces', {
     method: 'PUT',
     body: { allowDirectNodeWorkspaces },
+  })
+export const setAdminExternalNodeAgents = (allowExternalNodeAgents: boolean) =>
+  api<{ allowExternalNodeAgents: boolean }>('/api/admin/external-node-agents', {
+    method: 'PUT',
+    body: { allowExternalNodeAgents },
   })
 export const setAdminSkillReviewModel = (choice: SkillReviewModel | null) =>
   api<{ skillReviewModel: SkillReviewModel | null }>('/api/admin/skill-review-model', {

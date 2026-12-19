@@ -207,7 +207,17 @@ export type ModelRoutingPolicy = {
   escalateOnComplexTask: boolean
   useAdvisorBeforeEscalation?: boolean
 }
-export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; hasEscalationModel?: boolean; escalationModelLabel?: string | null; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
+export type AgentRuntimeKind = 'Native' | 'ExternalAcp'
+export type ExternalAgentView = {
+  deviceId: string
+  deviceName: string
+  acpAgentSlug: string
+  presetKind: string
+  deviceOnline: boolean
+  devicePaused: boolean
+  defaultWorkspaceRootAlias: string | null
+}
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; hasEscalationModel?: boolean; escalationModelLabel?: string | null; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null; runtime?: AgentRuntimeKind; isPersonalExternal?: boolean; external?: ExternalAgentView | null }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }

@@ -449,5 +449,50 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(roots.get('[data-device-root-chip="scratch"]').text()).toContain('scratch')
     expect(roots.get('[data-device-root-chip="scratch"]').text()).not.toContain('git')
     expect(wrapper.get('[data-workspace-roots-help]').text()).toContain('meshstead-node policy add-root myrepo ~/src/myrepo')
+    expect(wrapper.get('[data-workspace-roots-help]').text()).toContain('meshstead-node agent add claude-code --root myrepo')
+  })
+
+  it('renders advertised ACP agent chips without raw host paths', async () => {
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd-acp',
+              name: 'WSL Workstation',
+              slug: 'wsl-workstation',
+              tokenPrefix: 'msn_acp12345',
+              os: 'Linux 6.6',
+              arch: 'X64',
+              clientVersion: '0.6.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Allow',
+              workspacePosture: 'DevToolchain',
+              workspaceRoots: [{ alias: 'myrepo', isGitRepo: true, displayLeaf: 'myrepo' }],
+              acpAgents: [
+                { slug: 'claude-code', preset: 'claude-code', displayName: 'Claude Code', agentId: 'acp-claude', defaultRootAlias: 'myrepo' },
+                { slug: 'hermes', preset: 'hermes', displayName: 'Hermes', agentId: 'acp-hermes', defaultRootAlias: null },
+              ],
+              allowedRootCount: 1,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+          ],
+        },
+      },
+    })
+
+    const acp = wrapper.get('[data-device-id="d-acp"] [data-device-acp-agents]')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('Claude Code')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('@acp-claude')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('root: myrepo')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).toContain('Hermes')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).toContain('@acp-hermes')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).not.toContain('root:')
   })
 })
