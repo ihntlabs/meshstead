@@ -669,7 +669,7 @@ if __name__ == "__main__":
                 sw.Elapsed);
         }
 
-        if (_sandbox is NoSandboxClient)
+        if (_sandbox is NoSandboxClient or Meshstead.WorkspaceBindings.RoutingSandboxClient { HasManagedSandbox: false })
         {
             var status = disclosure.HasCriticalFindings ? VettingStatus.Critical : VettingStatus.Unavailable;
             return new ExtensionVettingReport(

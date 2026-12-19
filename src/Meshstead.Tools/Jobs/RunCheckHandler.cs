@@ -184,7 +184,7 @@ public static class RunCheckHandler
         ILogger logger, int room, Func<string, string> clean, CancellationToken ct)
     {
         // No sandbox is set up on this install: the job asks for what it can't have (job_manage refuses such a script before its card).
-        if (sandbox is NoSandboxClient) return CheckResult.Failed(CheckFaults.Own, NoSandboxClient.NotSetUp);
+        if (sandbox is NoSandboxClient or Meshstead.WorkspaceBindings.RoutingSandboxClient { HasManagedSandbox: false }) return CheckResult.Failed(CheckFaults.Own, NoSandboxClient.NotSetUp);
         var key = WorkspaceKey.ForScratch(Guid.NewGuid());
         var answered = false;
         try
