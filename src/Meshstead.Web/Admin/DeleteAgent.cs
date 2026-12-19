@@ -28,7 +28,8 @@ public sealed record AgentSharedRooms(
     IReadOnlySet<string> AgentsWithContainers,
     IReadOnlyList<ChannelConfig> Channels,
     IReadOnlyList<BrowserProfile> BrowserProfiles,
-    IReadOnlyList<WorkspaceBinding> WorkspaceBindings);
+    IReadOnlyList<WorkspaceBinding> WorkspaceBindings,
+    IReadOnlyList<ExternalAgentSession>? ExternalSessions = null);
 
 public static class DeleteAgentEndpoint
 {
@@ -38,10 +39,13 @@ public static class DeleteAgentEndpoint
         IQuerySession session,
         BrowserProfileStore browserProfiles,
         WorkspaceBindingStore workspaceBindings,
+        ExternalAgentSessionStore externalSessions,
         CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId)
+            return (Refusals.NotFound(), null, null);
+        if (agent.OwnerPersonId is { } owner && owner != caller.Id)
             return (Refusals.NotFound(), null, null);
 
         var batch = session.CreateBatchQuery();
@@ -72,7 +76,13 @@ public static class DeleteAgentEndpoint
 
         var browserProfilesForAgent = await browserProfiles.ListForAgentAsync(session, caller.OrgId, agent.Id, ct);
         var bindingsForAgent = await workspaceBindings.ListByAgentSuffixAsync(caller.OrgId, agent.Id, ct);
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent, bindingsForAgent));
+        IReadOnlyList<ExternalAgentSession> sessionsForAgent = [];
+        if (agent.IsPersonalExternal && agent.External is { } ext)
+        {
+            var deviceSessions = await externalSessions.ListByDeviceAsync(caller.OrgId, ext.DeviceId, ct);
+            sessionsForAgent = [.. deviceSessions.Where(s => string.Equals(s.AgentId, agent.Id, StringComparison.Ordinal))];
+        }
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent, bindingsForAgent, sessionsForAgent));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -90,6 +100,8 @@ public static class DeleteAgentEndpoint
         List<IMartenOp> ops = [MartenOps.Store(agent)];
         if (sharedRooms.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
+        if (sharedRooms.ExternalSessions is { Count: > 0 } extSessions)
+            ops.AddRange(ExternalAgentSessionStore.DeleteOps(extSessions));
         var cascade = new OutgoingMessages();
         foreach (var b in sharedRooms.WorkspaceBindings)
         {

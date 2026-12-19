@@ -528,6 +528,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/me/devices/{deviceId:guid}"] = Audience.InlineGate,
         ["PUT /api/admin/personal-devices"] = Audience.AdminPolicy,
         ["PUT /api/admin/direct-node-workspaces"] = Audience.AdminPolicy,
+        ["PUT /api/admin/external-node-agents"] = Audience.AdminPolicy,
         ["GET /api/admin/bridges"] = Audience.AdminPolicy,
         ["POST /api/admin/bridges/pair-codes"] = Audience.AdminPolicy,
         ["PUT /api/admin/bridges/{deviceId:guid}/scope"] = Audience.AdminPolicy,

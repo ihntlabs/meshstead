@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.ApiKeys;
 using Meshstead.Orgs;
+using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -48,6 +49,10 @@ public static class CreateApiKeyEndpoint
         var agent = await session.LoadAsync<AgentDefinition>(agentId.Value, ct);
         if (agent is null || agent.OrgId != caller.OrgId)
             return (Refusals.BadRequest("Unknown default agent."), null);
+        if (agent.OwnerPersonId is { } owner && owner != caller.Id)
+            return (Refusals.BadRequest("Unknown default agent."), null);
+        if (agent.IsPersonalExternal)
+            return (Refusals.BadRequest(RoomRules.PersonalExternalSharedRoomRefusal), null);
 
         return (WolverineContinue.NoProblems, agent);
     }

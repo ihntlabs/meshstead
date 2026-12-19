@@ -3,6 +3,15 @@ using Meshstead.Agents;
 
 namespace Meshstead.Web.Admin;
 
+public sealed record ExternalAgentView(
+    Guid DeviceId,
+    string DeviceName,
+    string AcpAgentSlug,
+    string PresetKind,
+    bool DeviceOnline,
+    bool DevicePaused,
+    string? DefaultWorkspaceRootAlias);
+
 /// <summary>
 /// Members see id and name; admins also see soul, provider, model, the tool list, the context window, the command
 /// time, the role, whether it may run containers inside its machine (<c>containers</c>) and whether it reviews its quiet chats to improve
@@ -32,4 +41,7 @@ public sealed record AgentView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelRoutingPolicy? ModelRouting = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderChoice? EscalationModel = null,
     bool HasEscalationModel = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EscalationModelLabel = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EscalationModelLabel = null,
+    string Runtime = "Native",
+    bool IsPersonalExternal = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExternalAgentView? External = null);

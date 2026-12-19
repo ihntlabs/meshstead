@@ -1,8 +1,10 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -67,6 +69,14 @@ public static class CreateCardEndpoint
         var (assignee, assigneeErr) = await store.ResolveAssigneeAsync(caller.OrgId, cmd.AssigneeId, kindStr, ct);
         if (assigneeErr is not null)
             return (Refusals.BadRequest(assigneeErr), null);
+        if (assignee is { Kind: AssigneeKind.Agent })
+        {
+            var agent = await session.LoadAsync<AgentDefinition>(assignee.Id, ct);
+            if (agent is { OwnerPersonId: not null } && agent.OwnerPersonId != caller.Id)
+                return (Refusals.BadRequest($"Agent '{assignee.Id}' was not found."), null);
+            if (agent is { IsPersonalExternal: true })
+                return (Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal), null);
+        }
 
         var topCard = await session.Query<WorkCard>()
             .Where(c => c.BoardId == board.Id && c.Column == cmd.Column)

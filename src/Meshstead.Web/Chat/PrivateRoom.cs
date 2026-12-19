@@ -25,9 +25,11 @@ public static class PrivateRoomEndpoint
         await batch.Execute(ct);
         var definition = await agentRead;
         if (definition is null || definition.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
-        if (caller.Role != OrgRole.Admin && definition.GroupIds.Count > 0)
+        if (definition.OwnerPersonId is not null || (caller.Role != OrgRole.Admin && definition.GroupIds.Count > 0))
         {
-            var callerGroups = await Meshstead.Web.Admin.RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
+            var callerGroups = definition.GroupIds.Count > 0
+                ? await Meshstead.Web.Admin.RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct)
+                : (IReadOnlySet<Guid>)new HashSet<Guid>();
             if (!GroupAccess.CanAccessAgent(definition, caller.Id, caller.Role, callerGroups))
                 return (Refusals.NotFound(), null, null);
         }

@@ -27,7 +27,7 @@ public static class DenyApprovalEndpoint
     [WolverinePost("/api/threads/{threadId}/approvals/{turnId}/{callId}/deny")]
     public static Task<IResult> Post(Guid threadId, Guid turnId, string callId, [NotBody] Person caller,
         IDocumentStore store, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings, TimeProvider clock,
-        ILoggerFactory loggers, CancellationToken ct) =>
+        ILoggerFactory loggers, IAcpPermissionCoordinator acpCoordinator, CancellationToken ct) =>
         ApprovalDecisions.DecideAsync(false, threadId, turnId, callId, caller, store, writer, notifier, settings, clock,
-            loggers.CreateLogger("Meshstead.Approvals"), ct);
+            loggers.CreateLogger("Meshstead.Approvals"), ct, acpCoordinator: acpCoordinator);
 }

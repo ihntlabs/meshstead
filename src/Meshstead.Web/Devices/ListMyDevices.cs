@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Devices;
 using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
@@ -17,6 +18,13 @@ public sealed record AdvertisedWorkspaceRootView(
     string Alias,
     bool IsGitRepo,
     string DisplayLeaf);
+
+public sealed record AdvertisedAcpAgentView(
+    string Slug,
+    string Preset,
+    string DisplayName,
+    string AgentId,
+    string? DefaultRootAlias);
 
 public sealed record UserDeviceView(
     Guid Id,
@@ -40,7 +48,8 @@ public sealed record UserDeviceView(
     IReadOnlyList<UserDeviceMcpServerView>? McpServers = null,
     string WorkspacePosture = "Scrubbed",
     bool AllowGitWorktrees = true,
-    IReadOnlyList<AdvertisedWorkspaceRootView>? WorkspaceRoots = null);
+    IReadOnlyList<AdvertisedWorkspaceRootView>? WorkspaceRoots = null,
+    IReadOnlyList<AdvertisedAcpAgentView>? AcpAgents = null);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -99,6 +108,14 @@ public static class ListMyDevicesEndpoint
                 ws?.AllowGitWorktrees ?? true,
                 ws?.WorkspaceRoots
                     .Select(r => new AdvertisedWorkspaceRootView(r.Alias, r.IsGitRepo, r.DisplayLeaf))
+                    .ToList(),
+                ws?.AcpAgents?
+                    .Select(a => new AdvertisedAcpAgentView(
+                        a.Slug,
+                        a.Preset,
+                        a.DisplayName,
+                        ExternalAgentIds.ForPersonalNode(d.Id, a.Slug),
+                        a.DefaultRootAlias))
                     .ToList());
         }).ToList();
 

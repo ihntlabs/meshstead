@@ -6,19 +6,21 @@ using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Turns;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Devices;
 
 /// <summary>
-/// Server-side <see cref="INodeBridge"/> implementation over <see cref="NodeHub"/> and <see cref="NodeConnectionRegistry"/>.
+/// Server-side <see cref="INodeBridge"/> and <see cref="IAcpPermissionCoordinator"/> implementation over
+/// <see cref="NodeHub"/> and <see cref="NodeConnectionRegistry"/>.
 /// Re-verifies the canonical Wall-1 <see cref="NodeAccess.IsEligibleTurn"/> gate, org kill-switch, pause state, and
 /// device ownership/revocation immediately before dispatching any call over the WebSocket.
 /// </summary>
 public sealed class NodeBridge(
     NodeConnectionRegistry registry,
     IHubContext<NodeHub> hub,
-    IDocumentStore store) : INodeBridge
+    IDocumentStore store) : INodeBridge, IAcpPermissionCoordinator
 {
     private static readonly TimeSpan ReconnectWaitOnInvoke = TimeSpan.FromSeconds(10);
 
@@ -354,6 +356,234 @@ public sealed class NodeBridge(
             ErrorMessage: hubResult.ErrorMessage);
     }
 
+    public async Task<NodeAcpTurnResult> InvokeAcpTurnAsync(
+        NodeAcpTurnRequest request,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask> onEvent,
+        CancellationToken ct)
+    {
+        if (request.Turn.Speaker.Value != request.OwnerPersonId)
+        {
+            return new NodeAcpTurnResult(
+                Ok: false,
+                SessionId: null,
+                FinalText: "",
+                StopReason: null,
+                ReCreatedSession: false,
+                ErrorCode: "unauthorized_context",
+                ErrorMessage: NodeAccess.PrivateRoomOnlyRefusal);
+        }
+
+        string deviceName;
+        await using (var query = store.QuerySession())
+        {
+            var batch = query.CreateBatchQuery();
+            var orgRead = batch.Load<Organization>(request.OrgId);
+            var ownerRead = batch.Load<Person>(request.OwnerPersonId);
+            var roomRead = batch.Load<Room>(request.Turn.Room.Value);
+            var deviceRead = UserDeviceStore.FindById(batch, request.DeviceId);
+            await batch.Execute(ct).ConfigureAwait(false);
+
+            var org = await orgRead.ConfigureAwait(false);
+            var owner = await ownerRead.ConfigureAwait(false);
+            var room = await roomRead.ConfigureAwait(false);
+            var device = UserDeviceStore.FilterOwned(
+                await deviceRead.ConfigureAwait(false),
+                request.OrgId,
+                request.OwnerPersonId);
+
+            if (org is null || !org.AllowPersonalDevices)
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "org_disabled",
+                    ErrorMessage: NodeAccess.OrgDisabledRefusal);
+            }
+
+            if (!org.AllowExternalNodeAgents)
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "external_agents_disabled",
+                    ErrorMessage: "External bridged node agents are disabled by your organization administrator.");
+            }
+
+            if (owner is null || owner.DisabledAt is not null || owner.OrgId != request.OrgId)
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "owner_inactive",
+                    ErrorMessage: "The agent owner account is inactive.");
+            }
+
+            if (device is null || device.Kind != NodeDeviceKind.Personal || device.RevokedAt is not null)
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "device_not_found",
+                    ErrorMessage: "The paired device was not found or has been revoked.");
+            }
+
+            if (room is not { Kind: RoomKind.Private, Archived: false }
+                || !NodeAccess.IsEligibleTurn(
+                    request.Turn,
+                    room,
+                    owner,
+                    org,
+                    parentSubagentRunId: null,
+                    delegationDepth: 0,
+                    device: device))
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "unauthorized_context",
+                    ErrorMessage: NodeAccess.PrivateRoomOnlyRefusal);
+            }
+
+            deviceName = device.Name;
+        }
+
+        if (registry.IsPaused(request.DeviceId))
+        {
+            return new NodeAcpTurnResult(
+                Ok: false,
+                SessionId: null,
+                FinalText: "",
+                StopReason: null,
+                ReCreatedSession: false,
+                ErrorCode: "device_paused",
+                ErrorMessage: $"Device '{deviceName}' is currently paused. Resume it on your workstation to chat.");
+        }
+
+        var args = new AcpTurnStartArgs(
+            TurnId: request.Turn.Turn.Value,
+            ThreadId: request.Turn.Thread.Value,
+            AgentSlug: request.AgentSlug,
+            ExistingSessionId: request.ExistingSessionId,
+            PromptText: request.PromptText,
+            FallbackHistorySummary: request.FallbackHistorySummary,
+            BoundRootAlias: request.BoundRootAlias,
+            BoundMode: (WsTargetMode)request.BoundMode,
+            WorktreeBranch: request.WorktreeBranch,
+            WorkspaceKey: request.WorkspaceKey,
+            AutoApproveAll: request.AutoApproveAll);
+        var argsJson = JsonSerializer.Serialize(args, NodeProtocolJsonContext.Default.AcpTurnStartArgs);
+        var callKey = $"acp-{Guid.NewGuid():N}";
+
+        var hubResult = await DispatchToHubAsync(
+            request.DeviceId,
+            request.OrgId,
+            request.OwnerPersonId,
+            request.Turn.Thread.Value,
+            request.Turn.Turn.Value,
+            request.Turn.Room.Value,
+            deviceName,
+            NodeToolNames.AcpTurn,
+            callKey,
+            argsJson,
+            request.Turn.Agent.Value,
+            timeoutSeconds: 600,
+            dangerWarnings: null,
+            offlineErrorCode: "device_offline",
+            offlineMessage: $"Device '{deviceName}' is currently offline.",
+            onStatus: null,
+            waitForReconnect: true,
+            ct,
+            onAcpEvent: onEvent).ConfigureAwait(false);
+
+        if (!hubResult.Ok)
+        {
+            return new NodeAcpTurnResult(
+                Ok: false,
+                SessionId: null,
+                FinalText: "",
+                StopReason: null,
+                ReCreatedSession: false,
+                ErrorCode: hubResult.ErrorCode,
+                ErrorMessage: hubResult.ErrorMessage);
+        }
+
+        try
+        {
+            var reply = JsonSerializer.Deserialize(hubResult.Content, NodeProtocolJsonContext.Default.AcpTurnReply);
+            if (reply is null)
+            {
+                return new NodeAcpTurnResult(
+                    Ok: false,
+                    SessionId: null,
+                    FinalText: "",
+                    StopReason: null,
+                    ReCreatedSession: false,
+                    ErrorCode: "invalid_reply",
+                    ErrorMessage: "The bridged ACP node returned an empty reply.");
+            }
+
+            return new NodeAcpTurnResult(
+                Ok: true,
+                SessionId: reply.SessionId,
+                FinalText: reply.FinalText,
+                StopReason: reply.StopReason,
+                ReCreatedSession: reply.ReCreatedSession);
+        }
+        catch (JsonException)
+        {
+            return new NodeAcpTurnResult(
+                Ok: false,
+                SessionId: null,
+                FinalText: "",
+                StopReason: null,
+                ReCreatedSession: false,
+                ErrorCode: "invalid_reply",
+                ErrorMessage: "The bridged ACP node returned an invalid reply payload.");
+        }
+    }
+
+    public async Task NotifyServerDecisionAsync(Guid turnId, string callId, bool granted, string mode, CancellationToken ct)
+    {
+        if (!registry.TryGetActiveAcpCallForTurn(turnId, out var deviceId, out var callKey))
+            return;
+        if (!registry.TryGetLiveConnectionId(deviceId, out var connectionId))
+            return;
+
+        try
+        {
+            var normalizedMode = !granted
+                ? "deny"
+                : string.Equals(mode, "turn", StringComparison.OrdinalIgnoreCase)
+                    ? "turn"
+                    : "once";
+            await hub.Clients.Client(connectionId)
+                .SendAsync(
+                    NodeHubMethods.DeliverAcpPermissionDecision,
+                    new NodeAcpPermissionDecision(callKey, callId, granted, normalizedMode),
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort push; node may have disconnected or timed out.
+        }
+    }
+
     private static string? ValidateWorkspaceCallerContext(
         NodeWorkspaceCallRequest request,
         Room? room,
@@ -488,7 +718,8 @@ public sealed class NodeBridge(
         string offlineMessage,
         Func<NodeBridgeStatusUpdate, Task>? onStatus,
         bool waitForReconnect,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? onAcpEvent = null)
     {
         if (!registry.TryGetLiveConnectionId(deviceId, out var connectionId))
         {
@@ -511,7 +742,8 @@ public sealed class NodeBridge(
             deviceName,
             tool,
             callKey,
-            onStatus);
+            onStatus,
+            onAcpEvent);
 
         try
         {

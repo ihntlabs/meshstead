@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.NodeProtocol;
@@ -20,7 +21,8 @@ public static class SweepExpiredDevicePairingCodesHandler
 
 /// <summary>
 /// Cuts all live <c>/hubs/node</c> connections for an org when personal devices are disabled,
-/// deletes every <see cref="WorkspaceBinding"/> in the org, and enqueues async node cleanup.
+/// deletes every <see cref="WorkspaceBinding"/> and <see cref="ExternalAgentSession"/> in the org,
+/// archives personal bridged ACP agents, and enqueues async node cleanup.
 /// </summary>
 public static class OrgPersonalDevicesDisabledHandler
 {
@@ -28,8 +30,11 @@ public static class OrgPersonalDevicesDisabledHandler
     public static async Task<(IEnumerable<IMartenOp>, OutgoingMessages)> Handle(
         OrgPersonalDevicesDisabled m,
         NodeConnectionRegistry registry,
+        HubNodeApprovalNotifier chatNotifier,
         IQuerySession session,
         WorkspaceBindingStore bindings,
+        ExternalAgentSessionStore externalSessions,
+        TimeProvider clock,
         CancellationToken ct)
     {
         registry.AbortOrg(m.OrgId);
@@ -57,7 +62,86 @@ public static class OrgPersonalDevicesDisabledHandler
             }
         }
 
+        var affectedOwners = await ArchivePersonalAcpAgentsAndSessionsAsync(
+            session,
+            externalSessions,
+            m.OrgId,
+            deviceId: null,
+            clock.GetUtcNow(),
+            ops,
+            ct);
+        foreach (var ownerId in affectedOwners)
+            await chatNotifier.NotifyDevicesChangedAsync(ownerId, CancellationToken.None);
+
         return (ops, outgoing);
+    }
+
+    internal static async Task<IReadOnlyList<Guid>> ArchivePersonalAcpAgentsAndSessionsAsync(
+        IQuerySession session,
+        ExternalAgentSessionStore externalSessions,
+        Guid orgId,
+        Guid? deviceId,
+        DateTimeOffset now,
+        List<IMartenOp> ops,
+        CancellationToken ct)
+    {
+        var candidates = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == orgId
+                && a.Runtime == AgentRuntimeKind.ExternalAcp
+                && a.OwnerPersonId != null
+                && a.ArchivedAt == null)
+            .ToListAsync(ct);
+
+        var affectedOwners = new HashSet<Guid>();
+        foreach (var agent in candidates)
+        {
+            if (deviceId is { } targetDevice && agent.External?.DeviceId != targetDevice)
+                continue;
+
+            agent.ArchivedAt = now;
+            ops.Add(MartenOps.Store(agent));
+            if (agent.OwnerPersonId is { } ownerId)
+                affectedOwners.Add(ownerId);
+        }
+
+        var sessions = deviceId is { } did
+            ? await externalSessions.ListByDeviceAsync(orgId, did, ct)
+            : await externalSessions.ListByOrgAsync(orgId, ct);
+        if (sessions.Count > 0)
+            ops.AddRange(ExternalAgentSessionStore.DeleteOps(sessions));
+
+        return [.. affectedOwners];
+    }
+}
+
+/// <summary>
+/// Archives all personal bridged ACP <see cref="AgentDefinition"/> documents and deletes all
+/// <see cref="ExternalAgentSession"/> rows for an org when <c>Organization.AllowExternalNodeAgents</c> is turned off.
+/// </summary>
+public static class OrgExternalNodeAgentsDisabledHandler
+{
+    [Transactional]
+    public static async Task<IEnumerable<IMartenOp>> Handle(
+        OrgExternalNodeAgentsDisabled m,
+        IQuerySession session,
+        ExternalAgentSessionStore externalSessions,
+        HubNodeApprovalNotifier chatNotifier,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        List<IMartenOp> ops = [];
+        var affectedOwners = await OrgPersonalDevicesDisabledHandler.ArchivePersonalAcpAgentsAndSessionsAsync(
+            session,
+            externalSessions,
+            m.OrgId,
+            deviceId: null,
+            clock.GetUtcNow(),
+            ops,
+            ct);
+        foreach (var ownerId in affectedOwners)
+            await chatNotifier.NotifyDevicesChangedAsync(ownerId, CancellationToken.None);
+
+        return ops;
     }
 }
 
@@ -70,7 +154,8 @@ public static class OrgLanBridgesDisabledHandler
 
 /// <summary>
 /// Cuts the live <c>/hubs/node</c> connection for a revoked paired device, removes any remaining
-/// <see cref="WorkspaceBinding"/> rows targeting it, and enqueues async node cleanup.
+/// <see cref="WorkspaceBinding"/> and <see cref="ExternalAgentSession"/> rows targeting it,
+/// archives its personal bridged ACP agents, and enqueues async node cleanup.
 /// </summary>
 public static class UserDeviceRevokedHandler
 {
@@ -78,7 +163,10 @@ public static class UserDeviceRevokedHandler
     public static async Task<(IEnumerable<IMartenOp>, OutgoingMessages)> Handle(
         UserDeviceRevoked m,
         NodeConnectionRegistry registry,
+        IQuerySession session,
         WorkspaceBindingStore bindings,
+        ExternalAgentSessionStore externalSessions,
+        TimeProvider clock,
         CancellationToken ct)
     {
         registry.AbortDevice(m.DeviceId);
@@ -97,6 +185,15 @@ public static class UserDeviceRevokedHandler
                 (int)b.TargetKind,
                 b.RootAlias));
         }
+
+        await OrgPersonalDevicesDisabledHandler.ArchivePersonalAcpAgentsAndSessionsAsync(
+            session,
+            externalSessions,
+            m.OrgId,
+            m.DeviceId,
+            clock.GetUtcNow(),
+            ops,
+            ct);
 
         return (ops, outgoing);
     }

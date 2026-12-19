@@ -241,10 +241,15 @@ builder.Services.AddSignalR()
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddScoped<Meshstead.Devices.UserDeviceStore>();
 builder.Services.AddScoped<Meshstead.WorkspaceBindings.WorkspaceBindingStore>();
+builder.Services.AddScoped<Meshstead.Agents.ExternalAgentSessionStore>();
+builder.Services.AddSingleton<Meshstead.WorkspaceBindings.IWorkspaceBindingReader, Meshstead.WorkspaceBindings.StoreWorkspaceBindingReader>();
+builder.Services.AddSingleton<Meshstead.Agents.IExternalAgentSessionAccess, Meshstead.Agents.StoreExternalAgentSessionAccess>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.HubNodeApprovalNotifier>();
 builder.Services.AddSingleton<Meshstead.Devices.INodeApprovalNotifier>(sp => sp.GetRequiredService<Meshstead.Web.Devices.HubNodeApprovalNotifier>());
-builder.Services.AddSingleton<Meshstead.Devices.INodeBridge, Meshstead.Web.Devices.NodeBridge>();
+builder.Services.AddSingleton<Meshstead.Web.Devices.NodeBridge>();
+builder.Services.AddSingleton<Meshstead.Devices.INodeBridge>(sp => sp.GetRequiredService<Meshstead.Web.Devices.NodeBridge>());
+builder.Services.AddSingleton<Meshstead.Turns.IAcpPermissionCoordinator>(sp => sp.GetRequiredService<Meshstead.Web.Devices.NodeBridge>());
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ChannelTurnNotifier>();
@@ -707,6 +712,17 @@ builder.Services.AddMarten(sp =>
             .Index(b => b.DeviceId)
             .Index(b => b.OwnerPersonId)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Agents.ExternalAgentSession>()
+            .UniqueIndex(
+                UniqueIndexType.Computed,
+                Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex,
+                s => s.OrgId,
+                s => s.ThreadId,
+                s => s.AgentId,
+                s => s.DeviceId)
+            .Index(s => s.DeviceId)
+            .Index(s => s.OwnerPersonId)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Devices.DevicePairingCode>()
             .Index(c => c.PersonId)
             .Index(c => c.ExpiresAt)
@@ -746,6 +762,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
             [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
             [Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex] = ("A workspace binding for this workspace was saved at the same moment.", "a workspace binding"),
+            [Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex] = ("An external agent session for this thread was saved at the same moment.", "an external agent session"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -766,7 +783,7 @@ builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
-    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
+    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread), typeof(RunExternalAgentTurn)));
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
@@ -936,6 +953,7 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
     opts.PublishMessage<OrgPersonalDevicesDisabled>().ToLocalQueue(OrgPersonalDevicesDisabled.Queue);
     opts.PublishMessage<OrgDirectNodeWorkspacesDisabled>().ToLocalQueue(OrgDirectNodeWorkspacesDisabled.Queue);
+    opts.PublishMessage<OrgExternalNodeAgentsDisabled>().ToLocalQueue(OrgExternalNodeAgentsDisabled.Queue);
     opts.PublishMessage<CleanupNodeWorkspace>().ToLocalQueue(CleanupNodeWorkspace.Queue);
     opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);

@@ -33,6 +33,10 @@ public static class PutAgentTelegramChannelEndpoint
         var agent = await agentTask;
         if (agent is null || agent.OrgId != caller.OrgId)
             return (Refusals.NotFound(), null, null);
+        if (agent.OwnerPersonId is { } owner && owner != caller.Id)
+            return (Refusals.NotFound(), null, null);
+        if (agent.IsPersonalExternal)
+            return (Refusals.BadRequest(RoomRules.PersonalExternalSharedRoomRefusal), null, null);
 
         return (WolverineContinue.NoProblems, agent, await configTask);
     }

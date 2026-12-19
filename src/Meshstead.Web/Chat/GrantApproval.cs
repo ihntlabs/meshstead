@@ -51,7 +51,7 @@ public static class GrantApprovalEndpoint
     [WolverinePost("/api/threads/{threadId}/approvals/{turnId}/{callId}/grant")]
     public static Task<IResult> Post(Guid threadId, Guid turnId, string callId, string? mode, [NotBody] Person caller,
         IDocumentStore store, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings, TimeProvider clock,
-        ILoggerFactory loggers, CancellationToken ct) =>
+        ILoggerFactory loggers, IAcpPermissionCoordinator acpCoordinator, CancellationToken ct) =>
         ApprovalDecisions.DecideAsync(true, threadId, turnId, callId, caller, store, writer, notifier, settings, clock,
-            loggers.CreateLogger("Meshstead.Approvals"), ct, ModeOf(mode)!.Value); // Validate refused any other mode
+            loggers.CreateLogger("Meshstead.Approvals"), ct, ModeOf(mode)!.Value, acpCoordinator); // Validate refused any other mode
 }
