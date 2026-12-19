@@ -416,6 +416,197 @@ public sealed class SshWorkspaceTargetTests
         sshCalls.ShouldContain("DeleteWorkspace");
     }
 
+    [Fact]
+    public async Task RoutingSandboxClient_Rejects_CrossRoom_Turn_And_BindingKind_Mismatch()
+    {
+        var org = new Organization { Id = OrgId, AllowSshWorkspaces = true, AllowPersonalSshWorkspaces = true };
+        var privateRoom = MakePrivateRoom(OwnerId);
+        var sharedRoomA = MakeSharedRoom(SharedRoomId, OwnerId);
+        var sharedRoomB = MakeSharedRoom(UnlistedRoomId, OwnerId);
+
+        // Personal target bound to p-{owner}-{agent}, invoked by a turn running in SharedRoomA
+        var personalTarget = MakeTarget(OwnerId);
+        var personalBinding = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = OrgId,
+            WorkspaceKey = WorkspaceKey.ForPerson(OwnerId, TestAgent.Value),
+            TargetKind = WorkspaceTargetKind.SshHost,
+            OwnerPersonId = OwnerId,
+            RoomId = null,
+            SshTargetId = personalTarget.Id,
+        };
+
+        var calls = new List<string>();
+        var personalRouting = new RoutingSandboxClient(
+            new NoSandboxClient(),
+            NullNodeBridge.Instance,
+            (_, _) => Task.FromResult<WorkspaceBinding?>(personalBinding),
+            new FakeSshSandboxClient(calls),
+            (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(new SshWorkspaceTargetContext(personalTarget, org, privateRoom, OwnerIsActive: true)));
+
+        // Direct SshWorkspaceTargetAccess check: ctx.Room = SharedRoomA != privateRoom.Id
+        SshWorkspaceTargetAccess.IsTurnAllowed(personalTarget, org, MakeTurn(sharedRoomA.Id, OwnerId), privateRoom).ShouldBeFalse();
+        SshWorkspaceTargetAccess.RefusalReasonForTurn(personalTarget, org, MakeTurn(sharedRoomA.Id, OwnerId), privateRoom).ShouldNotBeNull();
+
+        using (WorkspaceExecutionContext.PushTurn(MakeTurn(sharedRoomA.Id, OwnerId)))
+        {
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                personalRouting.RunAsync(personalBinding.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+        }
+        calls.ShouldBeEmpty();
+
+        // Org target bound to r-{sharedRoomB}, invoked by a turn running in sharedRoomA
+        var orgTarget = MakeTarget(ownerPersonId: null, scope: new WorkspaceHostScope { RoomScope = LanBridgeRoomScopeMode.AllOrgRooms });
+        var orgBindingB = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = OrgId,
+            WorkspaceKey = WorkspaceKey.ForRoom(sharedRoomB.Id),
+            TargetKind = WorkspaceTargetKind.SshHost,
+            OwnerPersonId = OwnerId,
+            RoomId = sharedRoomB.Id,
+            SshTargetId = orgTarget.Id,
+        };
+
+        var orgRouting = new RoutingSandboxClient(
+            new NoSandboxClient(),
+            NullNodeBridge.Instance,
+            (_, _) => Task.FromResult<WorkspaceBinding?>(orgBindingB),
+            new FakeSshSandboxClient(calls),
+            (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(new SshWorkspaceTargetContext(orgTarget, org, sharedRoomB, OwnerIsActive: true)));
+
+        SshWorkspaceTargetAccess.IsTurnAllowed(orgTarget, org, MakeTurn(sharedRoomA.Id, OwnerId), sharedRoomB).ShouldBeFalse();
+        SshWorkspaceTargetAccess.RefusalReasonForTurn(orgTarget, org, MakeTurn(sharedRoomA.Id, OwnerId), sharedRoomB).ShouldNotBeNull();
+
+        using (WorkspaceExecutionContext.PushTurn(MakeTurn(sharedRoomA.Id, OwnerId)))
+        {
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                orgRouting.RunAsync(orgBindingB.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+        }
+        calls.ShouldBeEmpty();
+
+        // Binding-kind mismatch: personal target with non-null RoomId
+        var mismatchedPersonalBinding = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = OrgId,
+            WorkspaceKey = WorkspaceKey.ForRoom(sharedRoomA.Id),
+            TargetKind = WorkspaceTargetKind.SshHost,
+            OwnerPersonId = OwnerId,
+            RoomId = sharedRoomA.Id,
+            SshTargetId = personalTarget.Id,
+        };
+        var mismatchedPersonalRouting = new RoutingSandboxClient(
+            new NoSandboxClient(),
+            NullNodeBridge.Instance,
+            (_, _) => Task.FromResult<WorkspaceBinding?>(mismatchedPersonalBinding),
+            new FakeSshSandboxClient(calls),
+            (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(new SshWorkspaceTargetContext(personalTarget, org, privateRoom, OwnerIsActive: true)));
+
+        using (WorkspaceExecutionContext.PushTurn(MakeTurn(privateRoom.Id, OwnerId)))
+        {
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                mismatchedPersonalRouting.RunAsync(mismatchedPersonalBinding.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+        }
+
+        // Binding-kind mismatch: org target with null RoomId
+        var mismatchedOrgBinding = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = OrgId,
+            WorkspaceKey = WorkspaceKey.ForPerson(OwnerId, TestAgent.Value),
+            TargetKind = WorkspaceTargetKind.SshHost,
+            OwnerPersonId = OwnerId,
+            RoomId = null,
+            SshTargetId = orgTarget.Id,
+        };
+        var mismatchedOrgRouting = new RoutingSandboxClient(
+            new NoSandboxClient(),
+            NullNodeBridge.Instance,
+            (_, _) => Task.FromResult<WorkspaceBinding?>(mismatchedOrgBinding),
+            new FakeSshSandboxClient(calls),
+            (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(new SshWorkspaceTargetContext(orgTarget, org, sharedRoomA, OwnerIsActive: true)));
+
+        using (WorkspaceExecutionContext.PushTurn(MakeTurn(sharedRoomA.Id, OwnerId)))
+        {
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                mismatchedOrgRouting.RunAsync(mismatchedOrgBinding.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+        }
+        calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RoutingSandboxClient_Restricts_Viewer_And_ProcessPoll_To_Least_Privilege()
+    {
+        var org = new Organization { Id = OrgId, AllowSshWorkspaces = true, AllowPersonalSshWorkspaces = true };
+        var privateRoom = MakePrivateRoom(OwnerId);
+        var target = MakeTarget(OwnerId);
+        var binding = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = OrgId,
+            WorkspaceKey = WorkspaceKey.ForPerson(OwnerId, TestAgent.Value),
+            TargetKind = WorkspaceTargetKind.SshHost,
+            OwnerPersonId = OwnerId,
+            SshTargetId = target.Id,
+        };
+
+        var calls = new List<string>();
+        var routing = new RoutingSandboxClient(
+            new NoSandboxClient(),
+            NullNodeBridge.Instance,
+            (_, _) => Task.FromResult<WorkspaceBinding?>(binding),
+            new FakeSshSandboxClient(calls),
+            (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(new SshWorkspaceTargetContext(target, org, privateRoom, OwnerIsActive: true)));
+
+        // Viewer: read-only operations succeed, mutating/exec/process-control ops MUST fail
+        using (WorkspaceExecutionContext.PushViewer(OwnerId))
+        {
+            (await routing.ReadFileAsync(binding.WorkspaceKey, "a.txt", CancellationToken.None)).ShouldNotBeNull();
+            (await routing.ListAsync(binding.WorkspaceKey, ".", CancellationToken.None)).ShouldNotBeNull();
+            (await routing.SearchFilesAsync(binding.WorkspaceKey, new SearchFilesRequest(".", "x"), CancellationToken.None)).ShouldNotBeNull();
+            (await routing.UsageAsync(binding.WorkspaceKey, CancellationToken.None)).ShouldNotBeNull();
+
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.RunAsync(binding.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.WriteFileAsync(binding.WorkspaceKey, "a.txt", new WriteFileRequest("x"), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.EditFileAsync(binding.WorkspaceKey, "a.txt", new EditFileRequest("a", "b"), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.StartProcessAsync(binding.WorkspaceKey, new StartProcessRequest("sleep 1"), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.SendProcessInputAsync(binding.WorkspaceKey, "abc", new ProcessInputRequest("x"), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.KillProcessAsync(binding.WorkspaceKey, "abc", CancellationToken.None));
+        }
+
+        // BackgroundProcessPoll: list/get succeed, exec/write/read/kill MUST fail
+        using (WorkspaceExecutionContext.PushBackgroundProcessPoll())
+        {
+            (await routing.ListProcessesAsync(binding.WorkspaceKey, CancellationToken.None)).ShouldNotBeNull();
+            (await routing.GetProcessAsync(binding.WorkspaceKey, "abc", 10, CancellationToken.None)).ShouldBeNull();
+
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.RunAsync(binding.WorkspaceKey, new RunRequest("id", null, 10), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.WriteFileAsync(binding.WorkspaceKey, "a.txt", new WriteFileRequest("x"), CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.ReadFileAsync(binding.WorkspaceKey, "a.txt", CancellationToken.None));
+            await Should.ThrowAsync<SandboxBadRequestException>(() =>
+                routing.KillProcessAsync(binding.WorkspaceKey, "abc", CancellationToken.None));
+        }
+    }
+
+    [Fact]
+    public void StartProcess_Script_Sets_Umask077_And_Chmods_State_Dir_0700()
+    {
+        var script = SshRemoteScripts.StartProcess("/srv/app", "/tmp/ms-ssh-procs-abcd1234", "proc1", "echo hi", null, "2026-01-01T00:00:00Z");
+        script.ShouldContain("umask 077");
+        script.ShouldContain("chmod 700 -- \"$STATE\" \"$STATE/$PROC_ID\"");
+    }
+
     private sealed class FakeSshSandboxClient(List<string> calls) : ISshWorkspaceSandboxClient
     {
         public Task<RunResult> RunAsync(SshWorkspaceTarget target, WorkspaceBinding binding, RunRequest request, CancellationToken ct)

@@ -418,6 +418,7 @@ public static class SshWorkspaceTargetAccess
 
             if (room is not { Kind: RoomKind.Private, Archived: false, Gone: false, DeletingAt: null }
                 || room.OrgId != ctx.Org.Value
+                || room.Id != ctx.Room.Value
                 || !room.HasMember(new PersonId(ownerId))
                 || ctx.Speaker.Value != ownerId)
             {
@@ -439,6 +440,9 @@ public static class SshWorkspaceTargetAccess
 
             return true;
         }
+
+        if (room is null || room.Id != ctx.Room.Value)
+            return false;
 
         return WorkspaceHostAccess.IsTurnAllowed(ctx, room, target.HostScope, boardId, parentSubagentRunId, delegationDepth);
     }
@@ -519,6 +523,7 @@ public static class SshWorkspaceTargetAccess
                 return OwnerOnlyRefusal;
             if (room is not { Kind: RoomKind.Private, Archived: false, Gone: false, DeletingAt: null }
                 || room.OrgId != ctx.Org.Value
+                || room.Id != ctx.Room.Value
                 || !room.HasMember(new PersonId(ownerId))
                 || room.Id != Room.PrivateRoomId(new PersonId(ownerId), ctx.Agent))
             {
@@ -537,6 +542,9 @@ public static class SshWorkspaceTargetAccess
 
         if (room is { Kind: RoomKind.Private })
             return PrivateRoomRefusal;
+
+        if (room is null || room.Id != ctx.Room.Value)
+            return RoomNotAllowedRefusal;
 
         if (!WorkspaceHostAccess.IsTurnAllowed(ctx, room, target.HostScope, boardId, parentSubagentRunId, delegationDepth))
             return RoomNotAllowedRefusal;

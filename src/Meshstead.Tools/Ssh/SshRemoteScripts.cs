@@ -319,12 +319,13 @@ fi
         string command,
         string? name,
         string startedAtIso) =>
-        "set -eu\n" +
+        "set -eu\numask 077\n" +
         $"ROOT_IN={QuoteSh(rootPath)}\nSTATE={QuoteSh(stateDir)}\nPROC_ID={QuoteSh(procId)}\n" +
         $"CMD={QuoteSh(command)}\nNAME={QuoteSh(name ?? "")}\nSTARTED={QuoteSh(startedAtIso)}\n" +
         """
 test -d "$ROOT_IN" || exit 44
 mkdir -p -m 700 -- "$STATE/$PROC_ID"
+chmod 700 -- "$STATE" "$STATE/$PROC_ID"
 PDIR="$STATE/$PROC_ID"
 printf '%s' "$CMD" > "$PDIR/cmd"
 printf '%s' "$NAME" > "$PDIR/name"

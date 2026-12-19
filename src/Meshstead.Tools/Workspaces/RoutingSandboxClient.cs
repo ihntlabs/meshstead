@@ -72,7 +72,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().RunAsync(target, binding, request, ct);
         }
 
@@ -117,7 +117,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().ReadFileAsync(target, binding, path, ct);
         }
 
@@ -147,7 +147,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().WriteFileAsync(target, binding, path, request, ct);
         }
 
@@ -180,7 +180,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().EditFileAsync(target, binding, path, request, ct);
         }
 
@@ -222,7 +222,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().ListAsync(target, binding, path, ct);
         }
 
@@ -255,7 +255,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().SearchFilesAsync(target, binding, request, ct);
         }
 
@@ -293,7 +293,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().ExportAsync(target, binding, path, maxBytes, ct);
         }
 
@@ -331,7 +331,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().UsageAsync(target, binding, ct);
         }
 
@@ -360,7 +360,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().StartProcessAsync(target, binding, request, ct);
         }
 
@@ -394,7 +394,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.ProcessPoll, ct);
             return await RequireSshClient().ListProcessesAsync(target, binding, ct);
         }
 
@@ -423,7 +423,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.ProcessPoll, ct);
             return await RequireSshClient().GetProcessAsync(target, binding, id, tailLines, ct);
         }
 
@@ -457,7 +457,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().SendProcessInputAsync(target, binding, id, request, ct);
         }
 
@@ -489,7 +489,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOnly, ct);
             return await RequireSshClient().KillProcessAsync(target, binding, id, ct);
         }
 
@@ -543,7 +543,7 @@ public sealed class RoutingSandboxClient(
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
             using var _ssh = WorkspaceExecutionContext.PushLifecycleCleanup();
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: true, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.LifecycleCleanup, ct);
             await RequireSshClient().StopAsync(target, binding, ct);
             return;
         }
@@ -573,7 +573,7 @@ public sealed class RoutingSandboxClient(
         {
             // Never delete target.RootPath — only stop tracked background processes.
             using var _ssh = WorkspaceExecutionContext.PushLifecycleCleanup();
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: true, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.LifecycleCleanup, ct);
             await RequireSshClient().DeleteWorkspaceAsync(target, binding, ct);
             return;
         }
@@ -652,7 +652,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().OpenTcpAsync(target, binding, port, ct);
         }
 
@@ -669,7 +669,7 @@ public sealed class RoutingSandboxClient(
 
         if (binding.TargetKind == WorkspaceTargetKind.SshHost)
         {
-            var target = await AuthorizeSshAsync(binding, allowLifecycleCleanup: false, ct);
+            var target = await AuthorizeSshAsync(binding, SshAccessMode.TurnOrReadOnlyViewer, ct);
             return await RequireSshClient().ZipAsync(target, binding, ct);
         }
 
@@ -693,12 +693,20 @@ public sealed class RoutingSandboxClient(
         return binding;
     }
 
+    private enum SshAccessMode
+    {
+        TurnOnly,
+        TurnOrReadOnlyViewer,
+        ProcessPoll,
+        LifecycleCleanup,
+    }
+
     private ISshWorkspaceSandboxClient RequireSshClient() =>
         sshClient ?? throw new SandboxUnavailableException(SshNotConfiguredRefusal);
 
     private async Task<SshWorkspaceTarget> AuthorizeSshAsync(
         WorkspaceBinding binding,
-        bool allowLifecycleCleanup,
+        SshAccessMode mode,
         CancellationToken ct)
     {
         if (sshTargetContextLookup is null)
@@ -712,9 +720,19 @@ public sealed class RoutingSandboxClient(
         if (ctx is null || ctx.Target.OrgId != binding.OrgId)
             throw new SandboxUnavailableException(SshWorkspaceTargetAccess.TargetNotFoundRefusal);
 
+        var bindingMatchesKind = ctx.Target.IsPersonal
+            ? binding.RoomId is null
+            : binding.RoomId is not null && binding.RoomId == ctx.Room?.Id;
+        if (!bindingMatchesKind)
+        {
+            throw new SandboxBadRequestException(ctx.Target.IsPersonal
+                ? SshWorkspaceTargetAccess.SharedRoomRefusal
+                : SshWorkspaceTargetAccess.PrivateRoomRefusal);
+        }
+
         switch (scope.Kind)
         {
-            case WorkspaceCallerKind.Turn when scope.Turn is not null:
+            case WorkspaceCallerKind.Turn when scope.Turn is not null && mode is SshAccessMode.TurnOnly or SshAccessMode.TurnOrReadOnlyViewer or SshAccessMode.ProcessPoll:
             {
                 var refusal = SshWorkspaceTargetAccess.RefusalReasonForTurn(
                     ctx.Target,
@@ -728,19 +746,19 @@ public sealed class RoutingSandboxClient(
                     throw new SandboxBadRequestException(refusal);
                 return ctx.Target;
             }
-            case WorkspaceCallerKind.Viewer when scope.ViewerPersonId is { } viewerId:
+            case WorkspaceCallerKind.Viewer when scope.ViewerPersonId is { } viewerId && mode == SshAccessMode.TurnOrReadOnlyViewer:
             {
                 if (!SshWorkspaceTargetAccess.IsViewerAllowed(ctx.Target, ctx.Org, viewerId, ctx.Room, ctx.OwnerIsActive))
                     throw new SandboxBadRequestException(MissingSshContextRefusal);
                 return ctx.Target;
             }
-            case WorkspaceCallerKind.BackgroundProcessPoll:
+            case WorkspaceCallerKind.BackgroundProcessPoll when mode == SshAccessMode.ProcessPoll:
             {
                 if (!SshWorkspaceTargetAccess.IsBackgroundPollAllowed(ctx.Target, ctx.Org, ctx.Room, ctx.OwnerIsActive))
                     throw new SandboxBadRequestException(MissingSshContextRefusal);
                 return ctx.Target;
             }
-            case WorkspaceCallerKind.LifecycleCleanup when allowLifecycleCleanup:
+            case WorkspaceCallerKind.LifecycleCleanup when mode == SshAccessMode.LifecycleCleanup:
                 return ctx.Target;
             default:
                 throw new SandboxBadRequestException(MissingSshContextRefusal);
