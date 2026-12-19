@@ -28,6 +28,7 @@ const revealed = ref(false)
   <div :class="cn('relative', wrapperClass)">
     <Input
       v-model="modelValue"
+      autocomplete="new-password"
       autocorrect="off"
       autocapitalize="none"
       spellcheck="false"

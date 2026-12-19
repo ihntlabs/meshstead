@@ -320,7 +320,7 @@ watch(
   </Card>
 
   <Dialog v-model:open="editorDialogOpen">
-    <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto" data-agent-bot-dialog>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-agent-bot-dialog>
       <DialogHeader>
         <DialogTitle>
           {{ editingSlot && isConfigured(editingSlot) ? `Edit ${editingAgentName}'s ${attrs.label} bot` : `Configure ${editingAgentName}'s ${attrs.label} bot` }}

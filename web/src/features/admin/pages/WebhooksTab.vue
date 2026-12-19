@@ -343,7 +343,7 @@ async function copyText(key: string, value: string, label: string) {
     />
 
     <Dialog :open="Boolean(rotating)" @update:open="(v) => { if (!v) rotating = null }">
-      <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto">
+      <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Rotate signing secret for {{ rotating?.name }}?</DialogTitle>
           <DialogDescription>
@@ -360,7 +360,9 @@ async function copyText(key: string, value: string, label: string) {
           <SecretInput
             :id="rotateInputId"
             v-model="rotateCustomSecret"
-            autocomplete="off"
+            autocomplete="new-password"
+            data-1p-ignore="true"
+            data-lpignore="true"
             placeholder="Paste provider secret or leave blank"
           />
         </div>

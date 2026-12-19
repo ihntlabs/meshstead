@@ -109,6 +109,14 @@ describe('Wave 4 Admin Integrations Redesigns', () => {
     await flush()
 
     const body = new DOMWrapper(document.body)
+    const dialog = body.get('[data-webhook-editor-dialog]')
+    expect(dialog.classes()).toContain('sm:max-w-lg')
+    expect(dialog.classes()).toContain('grid-cols-1')
+    expect(dialog.classes()).toContain('overflow-x-hidden')
+    expect(body.get('[data-webhook-name]').attributes('autocomplete')).toBe('off')
+    expect(body.get('[data-webhook-desc]').attributes('autocomplete')).toBe('off')
+    expect(body.get('[data-webhook-secret]').attributes('autocomplete')).toBe('new-password')
+
     const advancedDetails = body.get('[data-webhook-advanced]').element as HTMLDetailsElement
     expect(advancedDetails.open).toBe(false)
     expect(body.get('[data-webhook-signature-hint]').text()).toContain('X-Meshstead-Signature')
