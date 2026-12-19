@@ -64,7 +64,7 @@ public static class Program
                   Connect outbound to /hubs/node and serve local device_* or LAN bridge tools under policy.json.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
-              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
+              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false] | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <alias> <path> | remove-root <alias|path> | list-roots | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
               bridge <init | set-ha <url> [--token <tok> | --token-env <ENV>] [--read-only <on|off>] | add-mcp <slug> (--http <url> | --stdio <cmd>) | remove-mcp <slug> | doctor>
                   Configure and diagnose Home Assistant and LAN MCP servers for --profile lan-bridge.
@@ -299,6 +299,7 @@ public static class Program
         NodeLanBridgeRunner? lanBridgeRunner = null;
         CuaDriverMcpClient? cuaDriver = null;
         NodeMcpManager? mcpManager = null;
+        NodeWorkspaceExecutor? workspaceExecutor = null;
 
         if (policy.Profile == NodeDeviceProfile.LanBridge)
         {
@@ -317,11 +318,15 @@ public static class Program
             mcpManager = new NodeMcpManager(
                 policyHolder,
                 log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+            workspaceExecutor = new NodeWorkspaceExecutor(
+                policyHolder,
+                ownToken: credentials.Token);
             await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         await using var _cuaDispose = cuaDriver;
         await using var _mcpDispose = mcpManager;
+        await using var _wsDispose = workspaceExecutor;
         await using var _bridgeDispose = lanBridgeRunner;
         var executor = new NodeFileToolExecutor(
             policyHolder,
@@ -351,7 +356,10 @@ public static class Program
             cuaLeaseManager: cuaLeaseManager,
             mcpLeaseManager: mcpLeaseManager,
             mcpManager: mcpManager,
-            lanBridgeRunner: lanBridgeRunner);
+            lanBridgeRunner: lanBridgeRunner,
+            workspaceExecutor: workspaceExecutor);
+
+        using var policyWatcher = StartPolicyWatcher(storage, policyHolder, client, cts.Token);
 
         await using var control = new LocalControlServer(
             storage.ControlSocketPath,
@@ -393,11 +401,13 @@ public static class Program
 
         if (live?.Ok == true && live.Status is { } s)
         {
+            var localPolicy = storage.LoadImmutablePolicy(out _);
             Console.WriteLine($"Device:    {s.DeviceName} ({s.DeviceId})");
             Console.WriteLine($"Server:    {s.ServerUrl}");
             Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
             Console.WriteLine($"Daemon:    running ({s.State})");
             Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, screen={s.Posture.Screen}, cua={s.Posture.Cua}, allowedRoots={s.Posture.AllowedRootCount}");
+            PrintWorkspaceStatus(localPolicy);
             if (s.CuaLeaseExpiresAt is { } leaseExp)
                 Console.WriteLine($"CUA Lease: active until {leaseExp.ToLocalTime():HH:mm:ss}");
             Console.WriteLine($"Pending:   {s.PendingApprovals} approval(s)");
@@ -412,9 +422,93 @@ public static class Program
         Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
         Console.WriteLine("Daemon:    not running");
         Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, screen={policy.ScreenPosture}, cua={policy.CuaPosture}, allowedRoots={policy.AllowedRoots.Count}");
+        PrintWorkspaceStatus(policy);
         if (warn is not null)
             Console.WriteLine($"Warning:   {warn}");
         return 0;
+    }
+
+    private static void PrintWorkspaceStatus(NodePolicy policy)
+    {
+        Console.WriteLine($"Workspace: posture={policy.WorkspacePosture}, worktrees={policy.AllowGitWorktrees}, sshSock={policy.AllowSshAuthSock}, roots={policy.WorkspaceRoots.Count}");
+        foreach (var root in policy.WorkspaceRoots)
+        {
+            if (NodePolicy.TryValidateWorkspaceRoot(root.Path, policy.ConfigDir, policy.HomeDir, out var canonical, out var isGit, out var err))
+            {
+                var leaf = Path.GetFileName(canonical.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                Console.WriteLine($"  root {root.Alias,-16} {(isGit ? "[git]" : "[dir]")} {leaf}");
+            }
+            else
+            {
+                Console.WriteLine($"  root {root.Alias,-16} [invalid] {err}");
+            }
+        }
+    }
+
+    private static FileSystemWatcher? StartPolicyWatcher(
+        NodeStorage storage,
+        NodePolicyHolder policyHolder,
+        SignalRNodeClient client,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (!Directory.Exists(storage.ConfigDir))
+                return null;
+
+            var policyFileName = Path.GetFileName(storage.PolicyPath);
+            var debounceVersion = 0;
+
+            void TriggerReload(object _, FileSystemEventArgs e)
+            {
+                if (!string.Equals(e.Name, policyFileName, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                var version = Interlocked.Increment(ref debounceVersion);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(250, ct).ConfigureAwait(false);
+                        if (Volatile.Read(ref debounceVersion) != version || ct.IsCancellationRequested)
+                            return;
+
+                        var next = storage.LoadImmutablePolicy(out var warn);
+                        if (warn is not null)
+                        {
+                            Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Policy reload warning: {warn}");
+                            return;
+                        }
+
+                        policyHolder.Update(next);
+                        if (await client.SendHelloUpdateAsync(ct).ConfigureAwait(false))
+                        {
+                            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Reloaded policy.json and updated server posture (roots={next.WorkspaceRoots.Count}, posture={next.WorkspacePosture}).");
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Policy reload failed: {ex.Message}");
+                    }
+                }, CancellationToken.None);
+            }
+
+            var watcher = new FileSystemWatcher(storage.ConfigDir)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true,
+            };
+            watcher.Changed += TriggerReload;
+            watcher.Created += TriggerReload;
+            watcher.Renamed += (s, e) => TriggerReload(s, e);
+            return watcher;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Warning: policy.json watcher unavailable: {ex.Message}");
+            return null;
+        }
     }
 
     private static int Policy(NodeStorage storage, string[] args)
@@ -667,10 +761,93 @@ public static class Program
                 Console.WriteLine($"Updated native OS prompts to {(current.NativePrompts ? "on" : "off")}. Restart `meshstead-node run` to apply.");
                 return 0;
 
-            case "add-root":
+            case "set-posture":
                 if (args.Length < 2)
                 {
-                    Console.Error.WriteLine("Usage: meshstead-node policy add-root <path>");
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false]");
+                    return 2;
+                }
+                switch (args[1].Trim().ToLowerInvariant())
+                {
+                    case "scrubbed":
+                        current.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
+                        break;
+                    case "dev-toolchain":
+                    case "devtoolchain":
+                    case "dev_toolchain":
+                        current.WorkspacePosture = NodeWorkspacePosture.DevToolchain;
+                        break;
+                    case "unconfined":
+                        current.WorkspacePosture = NodeWorkspacePosture.Unconfined;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid workspace posture '{args[1]}'. Expected scrubbed, dev-toolchain, or unconfined.");
+                        return 2;
+                }
+                for (var i = 2; i < args.Length; i++)
+                {
+                    if (args[i] == "--allow-ssh-sock" && i + 1 < args.Length)
+                    {
+                        if (!bool.TryParse(args[++i], out var allowSock))
+                        {
+                            Console.Error.WriteLine($"Invalid value '{args[i]}' for --allow-ssh-sock. Expected true or false.");
+                            return 2;
+                        }
+                        current.AllowSshAuthSock = allowSock;
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
+                        return 2;
+                    }
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated workspace posture to {current.WorkspacePosture} (allowSshAuthSock={current.AllowSshAuthSock}). Running daemon will hot-reload automatically.");
+                return 0;
+
+            case "list-roots":
+                if (current.WorkspaceRoots.Count == 0 && current.AllowInRoots.Count == 0)
+                {
+                    Console.WriteLine("No workspace roots configured. Add one with: meshstead-node policy add-root <alias> <path>");
+                    return 0;
+                }
+                foreach (var root in current.WorkspaceRoots)
+                {
+                    if (NodePolicy.TryValidateWorkspaceRoot(root.Path, storage.ConfigDir, storage.HomeDir, out var wsCanonical, out var isGit, out var wsErr))
+                        Console.WriteLine($"{root.Alias,-16} {(isGit ? "[git]" : "[dir]")} {wsCanonical}");
+                    else
+                        Console.WriteLine($"{root.Alias,-16} [invalid] {root.Path} ({wsErr})");
+                }
+                if (current.AllowInRoots.Count > 0)
+                {
+                    Console.WriteLine("Legacy allowInRoots:");
+                    foreach (var r in current.AllowInRoots)
+                        Console.WriteLine($"  {r}");
+                }
+                return 0;
+
+            case "add-root":
+                if (args.Length >= 3)
+                {
+                    if (!NodeWorkspaceAlias.TryNormalize(args[1], out var alias))
+                    {
+                        Console.Error.WriteLine($"Invalid root alias '{args[1]}'. Must match ^[a-z0-9][a-z0-9._-]{{0,39}}$.");
+                        return 2;
+                    }
+                    if (!NodePolicy.TryValidateWorkspaceRoot(args[2], storage.ConfigDir, storage.HomeDir, out var wsCanonical, out var isGit, out var wsErr))
+                    {
+                        Console.Error.WriteLine(wsErr ?? "Invalid workspace root path.");
+                        return 2;
+                    }
+                    current.WorkspaceRoots.RemoveAll(r => string.Equals(r.Alias, alias, StringComparison.OrdinalIgnoreCase));
+                    current.WorkspaceRoots.Add(new NodeWorkspaceRootConfig(alias, wsCanonical));
+                    storage.SavePolicyConfig(current);
+                    Console.WriteLine($"Added workspace root '{alias}' -> {wsCanonical} ({(isGit ? "git repo" : "directory")}). Running daemon will hot-reload automatically.");
+                    return 0;
+                }
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy add-root <alias> <path>");
                     return 2;
                 }
                 if (!NodePolicy.TryValidateAllowedRoot(args[1], storage.HomeDir, out var canonical, out var rootErr))
@@ -687,16 +864,27 @@ public static class Program
             case "remove-root":
                 if (args.Length < 2)
                 {
-                    Console.Error.WriteLine("Usage: meshstead-node policy remove-root <path>");
+                    Console.Error.WriteLine("Usage: meshstead-node policy remove-root <alias|path>");
                     return 2;
                 }
-                var target = NodePolicy.CanonicalizePath(args[1], storage.HomeDir);
+                var removeArg = args[1].Trim();
+                if (NodeWorkspaceAlias.TryNormalize(removeArg, out var removeAlias))
+                {
+                    var removedWs = current.WorkspaceRoots.RemoveAll(r => string.Equals(r.Alias, removeAlias, StringComparison.OrdinalIgnoreCase));
+                    if (removedWs > 0)
+                    {
+                        storage.SavePolicyConfig(current);
+                        Console.WriteLine($"Removed workspace root '{removeAlias}'. Running daemon will hot-reload automatically.");
+                        return 0;
+                    }
+                }
+                var target = NodePolicy.CanonicalizePath(removeArg, storage.HomeDir);
                 var removed = current.AllowInRoots.RemoveAll(r =>
                     string.Equals(NodePolicy.CanonicalizePath(r, storage.HomeDir), target, StringComparison.Ordinal));
                 storage.SavePolicyConfig(current);
                 Console.WriteLine(removed > 0
                     ? $"Removed allowed root: {target}. Restart `meshstead-node run` to apply."
-                    : $"Root not found: {target}.");
+                    : $"Root not found: {removeArg}.");
                 return 0;
 
             default:

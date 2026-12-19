@@ -37,6 +37,7 @@ public sealed class SignalRNodeClient
     private readonly NodePolicyHolder _policyHolder;
     private NodePolicy _policy => _policyHolder.Current;
     private readonly NodeFileToolExecutor _executor;
+    private readonly NodeWorkspaceExecutor? _workspaceExecutor;
     private readonly NodeLanBridgeRunner? _lanBridgeRunner;
     private readonly NodeCuaLeaseManager _cuaLeaseManager;
     private readonly NodeMcpLeaseManager? _mcpLeaseManager;
@@ -70,7 +71,8 @@ public sealed class SignalRNodeClient
         Action? onStateChanged = null,
         NodeMcpLeaseManager? mcpLeaseManager = null,
         NodeMcpManager? mcpManager = null,
-        NodeLanBridgeRunner? lanBridgeRunner = null)
+        NodeLanBridgeRunner? lanBridgeRunner = null,
+        NodeWorkspaceExecutor? workspaceExecutor = null)
         : this(
             credentials,
             new NodePolicyHolder(policy),
@@ -84,7 +86,8 @@ public sealed class SignalRNodeClient
             onStateChanged,
             mcpLeaseManager,
             mcpManager,
-            lanBridgeRunner) { }
+            lanBridgeRunner,
+            workspaceExecutor) { }
 
     public SignalRNodeClient(
         NodeCredentials credentials,
@@ -99,11 +102,13 @@ public sealed class SignalRNodeClient
         Action? onStateChanged = null,
         NodeMcpLeaseManager? mcpLeaseManager = null,
         NodeMcpManager? mcpManager = null,
-        NodeLanBridgeRunner? lanBridgeRunner = null)
+        NodeLanBridgeRunner? lanBridgeRunner = null,
+        NodeWorkspaceExecutor? workspaceExecutor = null)
     {
         _credentials = credentials;
         _policyHolder = policyHolder ?? throw new ArgumentNullException(nameof(policyHolder));
         _executor = executor;
+        _workspaceExecutor = workspaceExecutor;
         _lanBridgeRunner = lanBridgeRunner;
         _cuaLeaseManager = cuaLeaseManager ?? executor.CuaLeaseManager;
         _mcpLeaseManager = mcpLeaseManager ?? executor.McpLeaseManager;
@@ -152,7 +157,10 @@ public sealed class SignalRNodeClient
                 _lanBridgeRunner.GetCapabilities(),
                 McpServers: _lanBridgeRunner.AdvertisedMcpServers,
                 BridgeServices: _lanBridgeRunner.AdvertisedServices,
-                Profile: NodeDeviceProfile.LanBridge));
+                Profile: NodeDeviceProfile.LanBridge,
+                WorkspacePosture: NodeWorkspacePosture.Scrubbed,
+                AllowGitWorktrees: false,
+                WorkspaceRoots: []));
         }
 
         return NodeMcpPayloadCapper.CapHello(new NodeHello(
@@ -164,7 +172,10 @@ public sealed class SignalRNodeClient
             _policy.ToPosture(),
             NodeToolNames.Phase4All,
             McpServers: _mcpManager?.GetAdvertisedServers(),
-            Profile: _policy.Profile));
+            Profile: _policy.Profile,
+            WorkspacePosture: _policy.WorkspacePosture,
+            AllowGitWorktrees: _policy.AllowGitWorktrees,
+            WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots()));
     }
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(
@@ -300,6 +311,7 @@ public sealed class SignalRNodeClient
                 // Daemon shutting down: kill all in-flight process groups immediately.
                 CancelDisconnectGraceTimer();
                 _ledger.CancelAllInFlight();
+                _workspaceExecutor?.StopAllProcesses();
             }
             else if (_ledger.InFlightCount > 0)
             {
@@ -366,6 +378,7 @@ public sealed class SignalRNodeClient
         {
             CancelDisconnectGraceTimer();
             _ledger.CancelAllInFlight();
+            _workspaceExecutor?.StopAllProcesses();
         }
     }
 
@@ -504,6 +517,22 @@ public sealed class SignalRNodeClient
             if (_policy.Profile == NodeDeviceProfile.LanBridge && _lanBridgeRunner is not null)
             {
                 response = await _lanBridgeRunner.ExecuteAsync(req, callCts!.Token).ConfigureAwait(false);
+            }
+            else if (NodeWorkspaceToolNames.IsWorkspaceTool(req.Tool))
+            {
+                if (_policy.Profile == NodeDeviceProfile.LanBridge || _workspaceExecutor is null)
+                {
+                    response = new NodeToolResponse(
+                        req.CallKey,
+                        Ok: false,
+                        Content: "",
+                        ErrorCode: NodeToolErrorCode.PolicyOff,
+                        ErrorMessage: "Workspace tools are not enabled on this node.");
+                }
+                else
+                {
+                    response = await _workspaceExecutor.ExecuteAsync(req, callCts!.Token).ConfigureAwait(false);
+                }
             }
             else
             {

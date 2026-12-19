@@ -98,4 +98,25 @@ public static class NodeLimits
 
     /// <summary>Default local MCP lease duration in minutes.</summary>
     public const int DefaultMcpLeaseMinutes = 10;
+
+    /// <summary>Maximum inline UTF-8 bytes returned in <c>WsRunReply</c>, <c>WsReadFileReply</c>, and <c>WsProcessGetReply</c> (384 KiB).</summary>
+    public const int MaxWorkspaceInlineUtf8Bytes = 384 * 1024;
+
+    /// <summary>Maximum concurrent background processes tracked per workspace.</summary>
+    public const int MaxWorkspaceProcessesPerWorkspace = 8;
+
+    /// <summary>Maximum concurrent background processes tracked across the entire node daemon.</summary>
+    public const int MaxWorkspaceProcessesTotal = 16;
+
+    /// <summary>Per-stream ring buffer size retained for each background workspace process (256 KiB).</summary>
+    public const int WorkspaceProcessRingBufferBytes = 256 * 1024;
+
+    /// <summary>Maximum entries returned from <c>ws_list</c>.</summary>
+    public const int MaxWorkspaceListEntries = 2_000;
+
+    /// <summary>Maximum matches returned from <c>ws_search_files</c>.</summary>
+    public const int MaxWorkspaceSearchResults = 500;
+
+    /// <summary>Maximum files traversed during <c>ws_usage</c>.</summary>
+    public const int MaxWorkspaceUsageFiles = 25_000;
 }
