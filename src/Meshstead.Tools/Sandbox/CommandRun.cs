@@ -805,8 +805,26 @@ internal static class CommandRun
         if (agent is null || agent.OrgId != ctx.Org.Value)
             return null;
 
+        var callScope = services.GetService<ToolCallScope>();
+        var allowed = ComputeCodeModeAllowedTools(agent, ctx, services.GetService<IToolCatalog>(), callScope?.EffectiveTools);
+        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
+        return CodeModeLease.Mint(
+            workspace.Key,
+            ctx,
+            allowed,
+            expiresAt: clock.GetUtcNow().AddSeconds(seconds + RequestMarginSeconds),
+            delegationDepth: callScope?.DelegationDepth ?? 0,
+            parentSubagentRunId: callScope?.ParentSubagentRunId,
+            clock: clock);
+    }
+
+    internal static FrozenSet<string> ComputeCodeModeAllowedTools(
+        AgentDefinition agent,
+        TurnContext ctx,
+        IToolCatalog? catalog,
+        IReadOnlyCollection<string>? effectiveTools)
+    {
         var rawNames = new HashSet<string>(agent.Tools, StringComparer.Ordinal) { ArtifactReadTool.Name };
-        var catalog = services.GetService<IToolCatalog>();
         var allowed = new HashSet<string>(StringComparer.Ordinal);
         if (catalog is not null)
         {
@@ -820,19 +838,12 @@ internal static class CommandRun
             if (name.StartsWith("mcp_", StringComparison.Ordinal))
                 allowed.Add(name);
         }
-
-        var callScope = services.GetService<ToolCallScope>();
-        if (callScope?.EffectiveTools is { } effective)
-            allowed.IntersectWith(effective);
-
-        var clock = services.GetService<TimeProvider>() ?? TimeProvider.System;
-        return CodeModeLease.Mint(
-            workspace.Key,
-            ctx,
-            allowed.ToFrozenSet(StringComparer.Ordinal),
-            expiresAt: clock.GetUtcNow().AddSeconds(seconds + RequestMarginSeconds),
-            delegationDepth: callScope?.DelegationDepth ?? 0,
-            parentSubagentRunId: callScope?.ParentSubagentRunId,
-            clock: clock);
+        if (effectiveTools is not null)
+        {
+            // SubagentToolRunner excludes always-offered artifact_read from EffectiveTools; preserve it here.
+            var effectiveWithArtifact = new HashSet<string>(effectiveTools, StringComparer.Ordinal) { ArtifactReadTool.Name };
+            allowed.IntersectWith(effectiveWithArtifact);
+        }
+        return allowed.ToFrozenSet(StringComparer.Ordinal);
     }
 }

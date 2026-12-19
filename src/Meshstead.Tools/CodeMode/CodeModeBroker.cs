@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Marten;
@@ -104,12 +105,31 @@ public sealed class CodeModeBroker
     public async Task ServeAsync(Stream workspace, EgressConnection connection, TimeSpan idle, CancellationToken stopping)
     {
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, connection.Cut);
+        var responded = false;
+        var bodyConsumed = false;
         try
         {
             var head = await GitRequestHeadReader.ReadAsync(workspace, idle, _time, bound.Token).ConfigureAwait(false);
             if (head is null)
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.BadRequest, BadRequest, "Malformed HTTP request head.", stopping).ConfigureAwait(false);
+                responded = true;
+                connection.Ended(EgressEnd.Closed);
+                return;
+            }
+
+            if (head.Version is not ("HTTP/1.1" or "HTTP/1.0"))
+            {
+                await WriteErrorAsync(workspace, HttpStatusCode.BadRequest, BadRequest, "Unsupported HTTP version.", stopping).ConfigureAwait(false);
+                responded = true;
+                connection.Ended(EgressEnd.Closed);
+                return;
+            }
+
+            if (!ValidateHostHeader(head.Version, head.Headers, out var hostError))
+            {
+                await WriteErrorAsync(workspace, HttpStatusCode.BadRequest, BadRequest, hostError!, stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
@@ -117,6 +137,7 @@ public sealed class CodeModeBroker
             if (!TryParseTarget(head.Target, out var path, out var query))
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.BadRequest, BadRequest, "Invalid request target for Code Mode.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
@@ -126,6 +147,7 @@ public sealed class CodeModeBroker
             if (!isTools && !isCall)
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.NotFound, NotFound, "Unknown Code Mode endpoint.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
@@ -133,12 +155,14 @@ public sealed class CodeModeBroker
             if (isTools && !string.Equals(head.Method, "GET", StringComparison.Ordinal))
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.MethodNotAllowed, MethodNotAllowed, "Use GET for /v1/tools.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
             if (isCall && !string.Equals(head.Method, "POST", StringComparison.Ordinal))
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.MethodNotAllowed, MethodNotAllowed, "Use POST for /v1/call.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
@@ -147,6 +171,7 @@ public sealed class CodeModeBroker
             if (bearer is null || !connection.TryResolveCodeMode(bearer, out var lease) || lease is null)
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.Unauthorized, InvalidOrExpiredToken, "Invalid, expired, or revoked Code Mode token.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
@@ -154,18 +179,22 @@ public sealed class CodeModeBroker
             if (!string.Equals(connection.Key, lease.WorkspaceKey, StringComparison.Ordinal))
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.Unauthorized, InvalidOrExpiredToken, "Code Mode token does not belong to this workspace.", stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
 
             if (isTools)
             {
+                bodyConsumed = !HasRequestBodyFraming(head.Headers);
                 await HandleListToolsAsync(workspace, query, lease, bound.Token, stopping).ConfigureAwait(false);
+                responded = true;
                 connection.Ended(EgressEnd.Closed);
                 return;
             }
 
-            await HandleCallAsync(workspace, head, lease, bound.Token, stopping).ConfigureAwait(false);
+            bodyConsumed = await HandleCallAsync(workspace, head, lease, idle, bound.Token, stopping).ConfigureAwait(false);
+            responded = true;
             connection.Ended(EgressEnd.Closed);
         }
         catch (OperationCanceledException) when (connection.Cut.IsCancellationRequested || stopping.IsCancellationRequested)
@@ -182,12 +211,27 @@ public sealed class CodeModeBroker
             try
             {
                 await WriteErrorAsync(workspace, HttpStatusCode.InternalServerError, InternalError, "Code Mode request failed.", stopping).ConfigureAwait(false);
+                responded = true;
             }
             catch
             {
                 // Socket may already be closed.
             }
             connection.Ended(EgressEnd.Closed);
+        }
+        finally
+        {
+            if (responded && !stopping.IsCancellationRequested && !connection.Cut.IsCancellationRequested)
+            {
+                // Half-close send before draining unread body bytes so the proxy/vsock relay delivers our JSON
+                // error response instead of resetting the connection with TCP RST.
+                if (workspace is NetworkStream ns)
+                {
+                    try { ns.Socket.Shutdown(SocketShutdown.Send); } catch { }
+                }
+                if (!bodyConsumed)
+                    await DrainBoundedAsync(workspace, stopping, connection.Cut).ConfigureAwait(false);
+            }
         }
     }
 
@@ -198,11 +242,29 @@ public sealed class CodeModeBroker
         CancellationToken ct,
         CancellationToken stopping)
     {
+        if (!lease.TryReserveDiscovery())
+        {
+            await WriteErrorAsync(
+                workspace,
+                HttpStatusCode.TooManyRequests,
+                BudgetExhausted,
+                $"Code Mode discovery budget exhausted ({CodeModeLimits.MaxDiscoveryCallsPerLease} calls per command).",
+                stopping).ConfigureAwait(false);
+            return;
+        }
+
         await using var scope = _scopes.CreateAsyncScope();
         var org = await CheckLivenessAsync(lease.Context, scope.ServiceProvider, ct).ConfigureAwait(false);
         if (org is null)
         {
             await WriteErrorAsync(workspace, HttpStatusCode.Forbidden, ThreadClosed, "This conversation is no longer open or accessible.", stopping).ConfigureAwait(false);
+            return;
+        }
+
+        var heldForContent = await _sanitizer.LoadHeldForContentAsync(lease.Token).ConfigureAwait(false);
+        if (heldForContent is null)
+        {
+            await WriteErrorAsync(workspace, HttpStatusCode.InternalServerError, SecretCheckFailed, SecretForms.NotChecked, stopping).ConfigureAwait(false);
             return;
         }
 
@@ -231,7 +293,10 @@ public sealed class CodeModeBroker
                 if (!_policy.EvaluateMcp(spec.ToolName, server, spec, lease).Allowed) continue;
                 var def = McpRules.ToToolDefinition(server, spec);
                 if (!MatchesFilter(def.Name, def.Group, def.Description, kw, groupFilter)) continue;
-                entries.Add(new ToolEntry(def.Name, def.Group, def.Description, def.ParametersSchema));
+                // Wall 3: sanitize external MCP metadata before returning it over Code Mode IPC.
+                var (cleanDesc, _) = CodeModeResultSanitizer.CleanWithHeld(def.Description, heldForContent);
+                var (cleanSchema, _) = CodeModeResultSanitizer.CleanWithHeld(def.ParametersSchema, heldForContent);
+                entries.Add(new ToolEntry(def.Name, def.Group, cleanDesc, cleanSchema));
             }
         }
 
@@ -241,24 +306,25 @@ public sealed class CodeModeBroker
         await WriteBudgetedJsonAsync(workspace, HttpStatusCode.OK, payload, lease, stopping).ConfigureAwait(false);
     }
 
-    private async Task HandleCallAsync(
+    private async Task<bool> HandleCallAsync(
         Stream workspace,
         GitRequestHead head,
         CodeModeLease lease,
+        TimeSpan idle,
         CancellationToken ct,
         CancellationToken stopping)
     {
-        var bodyResult = await ReadRequestBodyAsync(head, workspace, stopping, ct).ConfigureAwait(false);
+        var bodyResult = await ReadRequestBodyAsync(head, workspace, idle, stopping, ct).ConfigureAwait(false);
         if (bodyResult.Status is not HttpStatusCode.OK)
         {
             await WriteErrorAsync(workspace, bodyResult.Status, bodyResult.ErrorCode!, bodyResult.ErrorMessage!, stopping).ConfigureAwait(false);
-            return;
+            return bodyResult.BodyConsumed;
         }
 
         if (!TryParseCallPayload(bodyResult.Body, out var isBatch, out var calls, out var parseError))
         {
             await WriteErrorAsync(workspace, HttpStatusCode.BadRequest, BadRequest, parseError!, stopping).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         await using var livenessScope = _scopes.CreateAsyncScope();
@@ -266,21 +332,21 @@ public sealed class CodeModeBroker
         if (org is null)
         {
             await WriteErrorAsync(workspace, HttpStatusCode.Forbidden, ThreadClosed, "This conversation is no longer open or accessible.", stopping).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var rawSecrets = await _sanitizer.ListRawSecretsAsync(lease.Token, ct).ConfigureAwait(false);
         if (rawSecrets is null)
         {
             await WriteErrorAsync(workspace, HttpStatusCode.InternalServerError, SecretCheckFailed, SecretForms.NotChecked, stopping).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var heldForContent = await _sanitizer.LoadHeldForContentAsync(lease.Token).ConfigureAwait(false);
         if (heldForContent is null)
         {
             await WriteErrorAsync(workspace, HttpStatusCode.InternalServerError, SecretCheckFailed, SecretForms.NotChecked, stopping).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         if (!isBatch)
@@ -289,7 +355,7 @@ public sealed class CodeModeBroker
             var outcome = await ExecuteSingleCallAsync(item, lease, org, rawSecrets, heldForContent, ct).ConfigureAwait(false);
             var payload = SerializeSingleResponse(outcome, lease);
             await WriteBudgetedJsonAsync(workspace, outcome.StatusCode, payload, lease, stopping).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var results = new CallOutcome[calls.Count];
@@ -314,6 +380,7 @@ public sealed class CodeModeBroker
 
         var batchPayload = SerializeBatchResponse(results, lease);
         await WriteBudgetedJsonAsync(workspace, HttpStatusCode.OK, batchPayload, lease, stopping).ConfigureAwait(false);
+        return true;
     }
 
     private async Task<CallOutcome> ExecuteSingleCallAsync(
@@ -609,7 +676,7 @@ public sealed class CodeModeBroker
             return false;
         if (!string.Equals(uri.Host, CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase))
             return false;
-        if (!uri.IsDefaultPort && uri.Port != CodeModeLimits.VirtualPort)
+        if (!uri.IsDefaultPort && uri.Port != CodeModeLimits.VirtualPort && uri.Port != EgressDecision.HttpsPort)
             return false;
         if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
             return false;
@@ -617,6 +684,77 @@ public sealed class CodeModeBroker
         path = uri.AbsolutePath;
         query = uri.Query.Length > 1 ? uri.Query[1..] : "";
         return true;
+    }
+
+    internal static bool ValidateHostHeader(string version, IReadOnlyList<KeyValuePair<string, string>> headers, out string? error)
+    {
+        error = null;
+        string? host = null;
+        foreach (var (name, value) in headers)
+        {
+            if (!name.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+            if (host is not null)
+            {
+                error = "Duplicate Host header.";
+                return false;
+            }
+            host = value.Trim();
+        }
+
+        if (host is null)
+        {
+            if (string.Equals(version, "HTTP/1.1", StringComparison.Ordinal))
+            {
+                error = "Missing Host header.";
+                return false;
+            }
+            return true;
+        }
+
+        if (host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase)
+            || host.Equals($"{CodeModeLimits.VirtualHost}:80", StringComparison.OrdinalIgnoreCase)
+            || host.Equals($"{CodeModeLimits.VirtualHost}:443", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        error = "Invalid Host header for Code Mode.";
+        return false;
+    }
+
+    private static bool HasRequestBodyFraming(IReadOnlyList<KeyValuePair<string, string>> headers)
+    {
+        foreach (var (name, value) in headers)
+        {
+            if (name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+                && (!long.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n > 0))
+                return true;
+        }
+        return false;
+    }
+
+    private async Task DrainBoundedAsync(Stream workspace, CancellationToken stopping, CancellationToken cut)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(CodeModeLimits.DrainTimeout, _time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, cut, timeout.Token);
+            var buf = new byte[8192];
+            var drained = 0;
+            while (drained < CodeModeLimits.MaxRequestBodyBytes)
+            {
+                var n = await workspace.ReadAsync(buf.AsMemory(0, Math.Min(buf.Length, CodeModeLimits.MaxRequestBodyBytes - drained)), linked.Token)
+                    .ConfigureAwait(false);
+                if (n == 0) break;
+                drained += n;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Best-effort drain on closing error connection.
+        }
     }
 
     private static string? ExtractBearerToken(IReadOnlyList<KeyValuePair<string, string>> headers)
@@ -634,9 +772,10 @@ public sealed class CodeModeBroker
         return found;
     }
 
-    private static async Task<(HttpStatusCode Status, byte[] Body, string? ErrorCode, string? ErrorMessage)> ReadRequestBodyAsync(
+    private async Task<(HttpStatusCode Status, byte[] Body, bool BodyConsumed, string? ErrorCode, string? ErrorMessage)> ReadRequestBodyAsync(
         GitRequestHead head,
         Stream workspace,
+        TimeSpan idle,
         CancellationToken stopping,
         CancellationToken ct)
     {
@@ -646,23 +785,23 @@ public sealed class CodeModeBroker
             if (name.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase))
             {
                 if (!string.Equals(value.Trim(), "identity", StringComparison.OrdinalIgnoreCase))
-                    return (HttpStatusCode.RequestEntityTooLarge, [], PayloadTooLarge, "Unsupported Content-Encoding.");
+                    return (HttpStatusCode.RequestEntityTooLarge, [], false, PayloadTooLarge, "Unsupported Content-Encoding.");
             }
         }
 
         var hasContentLength = TryGetSingleContentLength(head.Headers, out var contentLength, out var clError);
         var hasTransferEncoding = TryGetChunked(head.Headers, out var isChunked, out var teError);
         if (clError is not null || teError is not null || (hasContentLength && hasTransferEncoding))
-            return (HttpStatusCode.BadRequest, [], BadRequest, clError ?? teError ?? "Conflicting Content-Length and Transfer-Encoding headers.");
+            return (HttpStatusCode.BadRequest, [], false, BadRequest, clError ?? teError ?? "Conflicting Content-Length and Transfer-Encoding headers.");
 
         if (!hasContentLength && !isChunked)
         {
             // No framing header means empty body, which fails JSON validation cleanly with 400.
-            return (HttpStatusCode.OK, [], null, null);
+            return (HttpStatusCode.OK, [], true, null, null);
         }
 
         if (hasContentLength && contentLength > CodeModeLimits.MaxRequestBodyBytes)
-            return (HttpStatusCode.RequestEntityTooLarge, [], PayloadTooLarge, $"Request body exceeds {CodeModeLimits.MaxRequestBodyBytes} bytes.");
+            return (HttpStatusCode.RequestEntityTooLarge, [], false, PayloadTooLarge, $"Request body exceeds {CodeModeLimits.MaxRequestBodyBytes} bytes.");
 
         var expectContinue = head.Headers.Any(h =>
             h.Key.Equals("Expect", StringComparison.OrdinalIgnoreCase)
@@ -670,26 +809,30 @@ public sealed class CodeModeBroker
         if (expectContinue)
             await workspace.WriteAsync(ContinueResponse, stopping).ConfigureAwait(false);
 
+        using var bodyTimeout = new CancellationTokenSource(idle, _time);
+        using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(ct, bodyTimeout.Token);
         try
         {
             using var content = hasContentLength
                 ? GitRequestContent.ForLength(head.After, workspace, contentLength)
                 : GitRequestContent.ForChunked(head.After, workspace);
-            await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var ms = new MemoryStream();
-            var buf = new byte[8192];
-            int n;
-            while ((n = await stream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                if (ms.Length + n > CodeModeLimits.MaxRequestBodyBytes)
-                    return (HttpStatusCode.RequestEntityTooLarge, [], PayloadTooLarge, $"Request body exceeds {CodeModeLimits.MaxRequestBodyBytes} bytes.");
-                ms.Write(buf, 0, n);
-            }
-            return (HttpStatusCode.OK, ms.ToArray(), null, null);
+            // Stream directly into a bounded sink rather than ReadAsStreamAsync() so chunked bodies
+            // cannot buffer unboundedly via HttpContent.LoadIntoBufferAsync(long.MaxValue).
+            using var bounded = new BoundedWriteStream(CodeModeLimits.MaxRequestBodyBytes);
+            await content.CopyToAsync(bounded, null, bodyCts.Token).ConfigureAwait(false);
+            return (HttpStatusCode.OK, bounded.ToArray(), true, null, null);
+        }
+        catch (PayloadTooLargeException)
+        {
+            return (HttpStatusCode.RequestEntityTooLarge, [], false, PayloadTooLarge, $"Request body exceeds {CodeModeLimits.MaxRequestBodyBytes} bytes.");
+        }
+        catch (OperationCanceledException) when (bodyTimeout.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return (HttpStatusCode.BadRequest, [], false, BadRequest, "Request body read timed out.");
         }
         catch (Exception ex) when (ex is IOException or EndOfStreamException)
         {
-            return (HttpStatusCode.BadRequest, [], BadRequest, "Malformed or truncated HTTP request body.");
+            return (HttpStatusCode.BadRequest, [], false, BadRequest, "Malformed or truncated HTTP request body.");
         }
     }
 
@@ -824,7 +967,32 @@ public sealed class CodeModeBroker
         item = default!;
         error = null;
 
-        if (!obj.TryGetProperty("tool", out var toolEl) || toolEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(toolEl.GetString()))
+        if (id.Length > CodeModeLimits.MaxCallIdLength)
+        {
+            error = $"\"id\" must be at most {CodeModeLimits.MaxCallIdLength} characters.";
+            return false;
+        }
+        var cleanId = InvisibleUnicode.Sanitize(id);
+
+        if (!obj.TryGetProperty("tool", out var toolEl) || toolEl.ValueKind != JsonValueKind.String)
+        {
+            error = "Missing or invalid \"tool\" string.";
+            return false;
+        }
+
+        var rawTool = toolEl.GetString();
+        if (string.IsNullOrWhiteSpace(rawTool))
+        {
+            error = "Missing or invalid \"tool\" string.";
+            return false;
+        }
+        if (rawTool.Length > CodeModeLimits.MaxToolNameLength)
+        {
+            error = $"\"tool\" must be at most {CodeModeLimits.MaxToolNameLength} characters.";
+            return false;
+        }
+        var cleanTool = InvisibleUnicode.Sanitize(rawTool).Trim();
+        if (cleanTool.Length == 0 || cleanTool.Length > CodeModeLimits.MaxToolNameLength)
         {
             error = "Missing or invalid \"tool\" string.";
             return false;
@@ -841,11 +1009,11 @@ public sealed class CodeModeBroker
             argsJson = argsEl.GetRawText();
         }
 
-        item = new ParsedCallItem(id, toolEl.GetString()!.Trim(), argsJson);
+        item = new ParsedCallItem(cleanId, cleanTool, argsJson);
         return true;
     }
 
-    private static void ParseQueryParams(string query, out string? q, out string? group)
+    internal static void ParseQueryParams(string query, out string? q, out string? group)
     {
         q = null;
         group = null;
@@ -855,7 +1023,7 @@ public sealed class CodeModeBroker
         {
             var eq = pair.IndexOf('=');
             var key = eq < 0 ? pair : pair[..eq];
-            var val = eq < 0 ? "" : Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' '));
+            var val = eq < 0 ? "" : WebUtility.UrlDecode(pair[(eq + 1)..]);
             if (key.Equals("q", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
                 q = val.Trim();
             else if (key.Equals("group", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
@@ -1032,6 +1200,59 @@ public sealed class CodeModeBroker
         if (body.Length > 0)
             await workspace.WriteAsync(body, ct).ConfigureAwait(false);
         await workspace.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed class PayloadTooLargeException : Exception;
+
+    private sealed class BoundedWriteStream(int maxBytes) : Stream
+    {
+        private readonly MemoryStream _ms = new();
+
+        public byte[] ToArray() => _ms.ToArray();
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _ms.Length;
+        public override long Position { get => _ms.Position; set => throw new NotSupportedException(); }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (count > 0 && _ms.Length + count > maxBytes)
+                throw new PayloadTooLargeException();
+            _ms.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (!buffer.IsEmpty && _ms.Length + buffer.Length > maxBytes)
+                throw new PayloadTooLargeException();
+            _ms.Write(buffer);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _ms.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     private sealed record ToolEntry(string Name, string Group, string Description, string ParametersSchema);

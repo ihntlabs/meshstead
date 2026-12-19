@@ -98,15 +98,30 @@ public sealed class CodeModeResultSanitizer(
 
         try
         {
+            // Pre-window before regex/Rune passes (matching ExecuteToolHandler.CleanAsync) to bound CPU on
+            // multi-MB outputs while leaving a margin so secrets straddling the cut boundary are still caught.
+            var margin = Math.Max(CodeModeLimits.ScanMarginChars, held.LongestSpelling);
+            var windowLimit = CodeModeLimits.MaxPerCallResultChars + margin;
+            var preCut = raw.Length > windowLimit;
+            var scanned = preCut ? raw[..TextCuts.End(raw, windowLimit)] : raw;
+
             // Mandatory order:
             // 1. Strip ANSI escape sequences
             // 2. Strip invisible Unicode (collapses zero-width split secrets like s\u200Bk-...)
             // 3. Scrub held secrets + lease token + known API key shapes
             // 4. Strip any residual invisible Unicode after cleaning
-            var noAnsi = SecretForms.WithoutAnsi(raw);
+            var noAnsi = SecretForms.WithoutAnsi(scanned);
             var preClean = InvisibleUnicode.Sanitize(noAnsi);
             var cleaned = AnswerText.Clean(preClean, held, out _, out _);
             var postClean = InvisibleUnicode.Sanitize(cleaned);
+
+            if (preCut)
+            {
+                var safeLen = Math.Max(0, postClean.Length - margin);
+                if (safeLen > CodeModeLimits.MaxPerCallResultChars)
+                    safeLen = CodeModeLimits.MaxPerCallResultChars;
+                return (postClean[..TextCuts.End(postClean, safeLen)], true);
+            }
 
             if (postClean.Length <= CodeModeLimits.MaxPerCallResultChars)
                 return (postClean, false);

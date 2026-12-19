@@ -2,9 +2,11 @@ using System.Collections.Frozen;
 using System.IO.Pipelines;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Agents;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
+using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Subagents;
@@ -603,13 +605,313 @@ public sealed class CodeModePolicyAndBrokerTests
         lease.IsLive.ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task Chunked_body_over_64KiB_returns_413_immediately_without_buffering_trailing_chunks_and_body_timeout_returns_400()
+    {
+        var orgDoc = MakeOrgDoc();
+        var services = new ServiceCollection();
+        services.AddScoped<ToolCallScope>();
+        services.AddSingleton<IOrgSnapshotSource>(new FixedOrgSnapshotSource(MakeOrgSnapshot()));
+        using var sp = services.BuildServiceProvider();
+
+        var broker = new CodeModeBroker(
+            new ToolRegistry([new StubTool("knowledge_search", ToolEffect.Read)]),
+            new CodeModeToolPolicy(),
+            new CodeModeResultSanitizer(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            plugins: null,
+            logger: null,
+            livenessOverride: (_, _, _) => Task.FromResult<Organization?>(orgDoc));
+
+        var windows = new EgressWindows(new FixedPolicy(EgressPolicy.Off));
+        var lease = CodeModeLease.Mint(RoomKey, MakeContext(), new[] { "knowledge_search" }.ToFrozenSet(StringComparer.Ordinal), DateTimeOffset.UtcNow.AddMinutes(5));
+        using var win = await windows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: lease);
+
+        // 1. Multi-chunk stream: 40 KiB + 40 KiB (exceeds 64 KiB) + huge trailing chunk.
+        var chunk1 = new string('a', 40 * 1024);
+        var chunk2 = new string('b', 40 * 1024);
+        var trailingMarker = new string('z', 200 * 1024);
+        var head = Encoding.ASCII.GetBytes(
+            $"POST /v1/call HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {lease.Token}\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n");
+        var bodyBytes = Encoding.ASCII.GetBytes(
+            $"{chunk1.Length:X}\r\n{chunk1}\r\n{chunk2.Length:X}\r\n{chunk2}\r\n{trailingMarker.Length:X}\r\n{trailingMarker}\r\n0\r\n\r\n");
+
+        var readStream = new CountingReadStream([.. head, .. bodyBytes]);
+        using var responseMs = new MemoryStream();
+        await using var serverStream = new DuplexStream(readStream, responseMs);
+        using (var conn = windows.Register(RoomKey))
+        {
+            conn.Admit(EgressKind.Http, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64).ShouldBeNull();
+            conn.Open().Refused.ShouldBeNull();
+            await broker.ServeAsync(serverStream, conn, TimeSpan.FromSeconds(5), CancellationToken.None);
+        }
+
+        var responseText = Encoding.UTF8.GetString(responseMs.ToArray());
+        responseText.ShouldStartWith("HTTP/1.1 413 ");
+        responseText.ShouldContain(CodeModeBroker.PayloadTooLarge);
+        // Drain is bounded to at most 64 KiB after rejection, so the 200 KiB trailing chunk is never read in full.
+        readStream.TotalBytesRead.ShouldBeLessThan(head.Length + bodyBytes.Length);
+
+        // 2. Body-read timeout (stalled stream after headers) -> 400 bad_request.
+        var stallHead = Encoding.UTF8.GetBytes(
+            $"POST /v1/call HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {lease.Token}\r\nContent-Length: 100\r\nContent-Type: application/json\r\n\r\n{{\"to");
+        var stallStream = new StallingAfterPrefixStream(stallHead);
+        using var stallOut = new MemoryStream();
+        await using var stallDuplex = new DuplexStream(stallStream, stallOut);
+        using (var conn = windows.Register(RoomKey))
+        {
+            conn.Admit(EgressKind.Http, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64).ShouldBeNull();
+            conn.Open().Refused.ShouldBeNull();
+            await broker.ServeAsync(stallDuplex, conn, TimeSpan.FromMilliseconds(80), CancellationToken.None);
+        }
+
+        var stallResp = Encoding.UTF8.GetString(stallOut.ToArray());
+        stallResp.ShouldStartWith("HTTP/1.1 400 ");
+        stallResp.ShouldContain("timed out");
+    }
+
+    [Fact]
+    public async Task Broker_validates_http_version_host_header_and_accepts_origin_form_port_443()
+    {
+        var orgDoc = MakeOrgDoc();
+        var services = new ServiceCollection();
+        services.AddScoped<ToolCallScope>();
+        services.AddSingleton<IOrgSnapshotSource>(new FixedOrgSnapshotSource(MakeOrgSnapshot()));
+        using var sp = services.BuildServiceProvider();
+
+        var broker = new CodeModeBroker(
+            new ToolRegistry([new StubTool("knowledge_search", ToolEffect.Read)]),
+            new CodeModeToolPolicy(),
+            new CodeModeResultSanitizer(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            plugins: null,
+            logger: null,
+            livenessOverride: (_, _, _) => Task.FromResult<Organization?>(orgDoc));
+
+        var windows = new EgressWindows(new FixedPolicy(EgressPolicy.Off));
+        var lease = CodeModeLease.Mint(RoomKey, MakeContext(), new[] { "knowledge_search" }.ToFrozenSet(StringComparer.Ordinal), DateTimeOffset.UtcNow.AddMinutes(5));
+        using var win = await windows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: lease);
+
+        // Origin-form port 443 (matching ProxyRequest.Parse) MUST be admitted in EgressWindows.Admit.
+        using (var conn443 = windows.Register(RoomKey))
+        {
+            conn443.Admit(EgressKind.Http, CodeModeLimits.VirtualHost, 443, overRate: false, maxOpen: 64).ShouldBeNull();
+            conn443.CodeModeAdmitted.ShouldBeTrue();
+            conn443.Open().Refused.ShouldBeNull();
+        }
+
+        // Unsupported HTTP version -> 400
+        (await SendRawAsync(windows, broker, $"GET /v1/tools HTTP/2.0\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {lease.Token}\r\n\r\n"))
+            .Status.ShouldBe(400);
+
+        // Missing Host on HTTP/1.1 -> 400
+        (await SendRawAsync(windows, broker, $"GET /v1/tools HTTP/1.1\r\nAuthorization: Bearer {lease.Token}\r\n\r\n"))
+            .Status.ShouldBe(400);
+
+        // Duplicate Host -> 400
+        (await SendRawAsync(windows, broker, $"GET /v1/tools HTTP/1.1\r\nHost: tools.meshstead.internal\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {lease.Token}\r\n\r\n"))
+            .Status.ShouldBe(400);
+
+        // Evil Host -> 400
+        (await SendRawAsync(windows, broker, $"GET /v1/tools HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer {lease.Token}\r\n\r\n"))
+            .Status.ShouldBe(400);
+
+        // Valid Host: tools.meshstead.internal:443 -> 200
+        (await SendRawAsync(windows, broker, $"GET /v1/tools HTTP/1.1\r\nHost: tools.meshstead.internal:443\r\nAuthorization: Bearer {lease.Token}\r\n\r\n", port: 443))
+            .Status.ShouldBe(200);
+
+        // Malformed % query param does NOT throw 500 (WebUtility.UrlDecode)
+        (await SendRawAsync(windows, broker, $"GET /v1/tools?q=%ZZ%2 HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {lease.Token}\r\n\r\n"))
+            .Status.ShouldBe(200);
+
+        // Oversized id (> 64) and oversized tool (> 128) rejected with 400
+        var bigId = new string('i', CodeModeLimits.MaxCallIdLength + 1);
+        (await SendRawAsync(windows, broker, PostRequest("/v1/call", lease.Token, $$$"""{"calls":[{"id":"{{{bigId}}}","tool":"knowledge_search","arguments":{}}]}""")))
+            .Status.ShouldBe(400);
+
+        var bigTool = new string('t', CodeModeLimits.MaxToolNameLength + 1);
+        (await SendRawAsync(windows, broker, PostRequest("/v1/call", lease.Token, $$$"""{"tool":"{{{bigTool}}}","arguments":{}}""")))
+            .Status.ShouldBe(400);
+    }
+
+    [Fact]
+    public async Task Discovery_sanitizes_mcp_metadata_hides_oauth_in_shared_rooms_and_caps_discovery_at_25()
+    {
+        const string fakeKey = "sk-proj-McpMetaCanary1234567890ABCDEFGHIJ";
+        var orgDoc = MakeOrgDoc();
+        var privateRoom = new RoomId(Room.PrivateRoomId(Alice, Agent));
+        var privateCtx = new TurnContext(Org, privateRoom, Thread, Alice, new HashSet<PersonId> { Alice }, Agent, Agent,
+            [new Initiator(InitiatorKind.Person, Alice.Value.ToString())], Turn);
+
+        var pubSpec = new McpToolSpec(
+            "search",
+            "mcp_docs_search",
+            $"Docs s\u200Bk-proj-McpMetaCanary1234567890ABCDEFGHIJ \U000E0041\u202E",
+            """{"type":"object","properties":{"q":{"type":"string","description":"hint \u001b[31m\uE0042"}}}""",
+            ToolEffect.Read,
+            ReadOnlyHint: true,
+            DestructiveHint: false);
+        var oauthSpec = new McpToolSpec("list", "mcp_personal_list", "Personal OAuth list", """{"type":"object"}""",
+            ToolEffect.Read, ReadOnlyHint: true, DestructiveHint: false);
+
+        var servers = new List<McpServer>
+        {
+            new() { Slug = "docs", Name = "Docs", Enabled = true, Trust = McpTrustLevel.Trusted, AuthKind = McpAuthKind.None, Tools = [pubSpec] },
+            new() { Slug = "personal", Name = "Personal", Enabled = true, Trust = McpTrustLevel.Trusted, AuthKind = McpAuthKind.OAuth, Tools = [oauthSpec] },
+        };
+
+        var policy = new CodeModeToolPolicy();
+        var allowed = new[] { "mcp_docs_search", "mcp_personal_list" }.ToFrozenSet(StringComparer.Ordinal);
+        var sharedLease = CodeModeLease.Mint(RoomKey, MakeContext(), allowed, DateTimeOffset.UtcNow.AddMinutes(5));
+        var privateLease = CodeModeLease.Mint(PersonKey, privateCtx, allowed, DateTimeOffset.UtcNow.AddMinutes(5));
+
+        // OAuth MCP refused in shared room, allowed in own private chat.
+        policy.EvaluateMcp("mcp_personal_list", servers[1], oauthSpec, sharedLease).ErrorCode.ShouldBe(CodeModeToolPolicy.UnauthorizedTool);
+        policy.EvaluateMcp("mcp_personal_list", servers[1], oauthSpec, privateLease).Allowed.ShouldBeTrue();
+
+        var services = new ServiceCollection();
+        services.AddScoped<ToolCallScope>();
+        services.AddSingleton<IOrgSnapshotSource>(new FixedOrgSnapshotSource(MakeOrgSnapshot()));
+        using var sp = services.BuildServiceProvider();
+
+        var broker = new CodeModeBroker(
+            new ToolRegistry([]),
+            policy,
+            new CodeModeResultSanitizer([new StaticSecrets(fakeKey)]),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System,
+            plugins: null,
+            logger: null,
+            livenessOverride: (_, _, _) => Task.FromResult<Organization?>(orgDoc),
+            mcpListOverride: (_, _, _) => Task.FromResult<IReadOnlyList<McpServer>>(servers));
+
+        var windows = new EgressWindows(new FixedPolicy(EgressPolicy.Off));
+        using var win = await windows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: sharedLease);
+
+        // First discovery call returns sanitized mcp_docs_search and hides mcp_personal_list.
+        var first = await SendRawAsync(windows, broker,
+            $"GET /v1/tools HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {sharedLease.Token}\r\n\r\n");
+        first.Status.ShouldBe(200);
+        first.Body.ShouldContain("mcp_docs_search");
+        first.Body.ShouldNotContain("mcp_personal_list");
+        first.Body.ShouldNotContain("McpMetaCanary1234567890");
+        first.Body.ShouldNotContain("\\uE0041");
+        first.Body.ShouldNotContain("\\u202E");
+
+        // Remaining 24 discovery calls succeed; 26th returns 429 budget_exhausted.
+        for (var i = 1; i < CodeModeLimits.MaxDiscoveryCallsPerLease; i++)
+        {
+            (await SendRawAsync(windows, broker,
+                $"GET /v1/tools HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {sharedLease.Token}\r\n\r\n"))
+                .Status.ShouldBe(200);
+        }
+        var exhausted = await SendRawAsync(windows, broker,
+            $"GET /v1/tools HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {sharedLease.Token}\r\n\r\n");
+        exhausted.Status.ShouldBe(429);
+        exhausted.Body.ShouldContain(CodeModeBroker.BudgetExhausted);
+    }
+
+    [Fact]
+    public void CommandRun_subagent_intersection_retains_artifact_read_and_sanitizer_prewindows_large_output()
+    {
+        var agent = new AgentDefinition
+        {
+            Id = Agent.Value,
+            OrgId = Org.Value,
+            Tools = ["read_file", "knowledge_search", "artifact_read"],
+        };
+        var catalog = new ToolRegistry([
+            new StubTool("read_file", ToolEffect.Read, ToolGroups.Workspace),
+            new StubTool("knowledge_search", ToolEffect.Read, ToolGroups.Knowledge),
+            new StubTool("artifact_read", ToolEffect.Read, ToolGroups.Workspace),
+        ]);
+
+        // Subagent EffectiveTools does NOT explicitly include artifact_read; CommandRun MUST retain it.
+        var allowed = CommandRun.ComputeCodeModeAllowedTools(agent, MakeContext(), catalog, effectiveTools: ["knowledge_search"]);
+        allowed.ShouldContain("knowledge_search");
+        allowed.ShouldContain("artifact_read");
+        allowed.ShouldNotContain("read_file");
+
+        // Pre-windowed sanitization catches a secret straddling MaxPerCallResultChars without exceeding the limit.
+        const string boundarySecret = "sk-proj-BoundarySecret1234567890XYZABCDEF";
+        var prefixLen = CodeModeLimits.MaxPerCallResultChars - 10;
+        var large = new string('p', prefixLen) + boundarySecret + new string('t', 20_000);
+        var held = HeldSecrets.Of([boundarySecret]);
+        var (cleaned, truncated) = CodeModeResultSanitizer.CleanWithHeld(large, held);
+        truncated.ShouldBeTrue();
+        cleaned.Length.ShouldBeLessThanOrEqualTo(CodeModeLimits.MaxPerCallResultChars);
+        cleaned.ShouldNotContain("BoundarySecret1234567890");
+    }
+
+    private sealed class CountingReadStream(byte[] data) : Stream
+    {
+        private int _pos;
+        public int TotalBytesRead => _pos;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var remaining = data.Length - _pos;
+            if (remaining <= 0) return 0;
+            var n = Math.Min(remaining, Math.Min(count, 4096));
+            Array.Copy(data, _pos, buffer, offset, n);
+            _pos += n;
+            return n;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            var remaining = data.Length - _pos;
+            if (remaining <= 0) return ValueTask.FromResult(0);
+            var n = Math.Min(remaining, Math.Min(buffer.Length, 4096));
+            data.AsSpan(_pos, n).CopyTo(buffer.Span);
+            _pos += n;
+            return ValueTask.FromResult(n);
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class StallingAfterPrefixStream(byte[] prefix) : Stream
+    {
+        private int _pos;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (_pos < prefix.Length)
+            {
+                var n = Math.Min(buffer.Length, prefix.Length - _pos);
+                prefix.AsSpan(_pos, n).CopyTo(buffer.Span);
+                _pos += n;
+                return n;
+            }
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private static string PostRequest(string path, string token, string body) =>
         $"POST {path} HTTP/1.1\r\nHost: tools.meshstead.internal\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}";
 
-    private static async Task<(int Status, string Body)> SendRawAsync(EgressWindows windows, CodeModeBroker broker, string rawRequest)
+    private static async Task<(int Status, string Body)> SendRawAsync(EgressWindows windows, CodeModeBroker broker, string rawRequest, int port = CodeModeLimits.VirtualPort)
     {
         using var conn = windows.Register(RoomKey);
-        conn.Admit(EgressKind.Http, CodeModeLimits.VirtualHost, CodeModeLimits.VirtualPort, overRate: false, maxOpen: 64).ShouldBeNull();
+        conn.Admit(EgressKind.Http, CodeModeLimits.VirtualHost, port, overRate: false, maxOpen: 64).ShouldBeNull();
         conn.Open().Refused.ShouldBeNull();
 
         var c2s = new Pipe(new PipeOptions(pauseWriterThreshold: 0));

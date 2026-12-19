@@ -162,6 +162,9 @@ public sealed class CodeModeToolPolicy
         if (!server.Enabled || !server.IsToolEnabled(spec.RemoteName))
             return CodeModePolicyDecision.Deny(UnauthorizedTool, $"MCP tool '{toolName}' is currently disabled.");
 
+        if (server.AuthKind == McpAuthKind.OAuth && !McpRules.IsOwnPrivateTurn(lease.Context))
+            return CodeModePolicyDecision.Deny(UnauthorizedTool, $"OAuth MCP tool '{toolName}' is only available in your private chat.");
+
         if (!spec.ModelVisible)
             return CodeModePolicyDecision.Deny(UntrustedMcp, $"MCP tool '{toolName}' is app-only and not permitted in Code Mode.");
 

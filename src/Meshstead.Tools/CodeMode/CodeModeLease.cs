@@ -18,6 +18,7 @@ public sealed class CodeModeLease : IDisposable
     private readonly SemaphoreSlim _concurrency = new(CodeModeLimits.MaxConcurrencyPerLease, CodeModeLimits.MaxConcurrencyPerLease);
     private int _revoked;
     private int _callsUsed;
+    private int _discoveryCallsUsed;
     private long _responseBytesUsed;
 
     private CodeModeLease(
@@ -73,6 +74,10 @@ public sealed class CodeModeLease : IDisposable
     public int CallsUsed => Volatile.Read(ref _callsUsed);
 
     public int RemainingCalls => Math.Max(0, CodeModeLimits.MaxCallsPerLease - Volatile.Read(ref _callsUsed));
+
+    public int DiscoveryCallsUsed => Volatile.Read(ref _discoveryCallsUsed);
+
+    public int RemainingDiscoveryCalls => Math.Max(0, CodeModeLimits.MaxDiscoveryCallsPerLease - Volatile.Read(ref _discoveryCallsUsed));
 
     public long ResponseBytesUsed => Interlocked.Read(ref _responseBytesUsed);
 
@@ -143,6 +148,18 @@ public sealed class CodeModeLease : IDisposable
             var current = Volatile.Read(ref _callsUsed);
             if (current >= CodeModeLimits.MaxCallsPerLease) return false;
             if (Interlocked.CompareExchange(ref _callsUsed, current + 1, current) == current)
+                return true;
+        }
+    }
+
+    /// <summary>Atomically reserves one <c>GET /v1/tools</c> discovery call against <see cref="CodeModeLimits.MaxDiscoveryCallsPerLease"/>.</summary>
+    public bool TryReserveDiscovery()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _discoveryCallsUsed);
+            if (current >= CodeModeLimits.MaxDiscoveryCallsPerLease) return false;
+            if (Interlocked.CompareExchange(ref _discoveryCallsUsed, current + 1, current) == current)
                 return true;
         }
     }

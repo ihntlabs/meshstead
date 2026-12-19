@@ -423,7 +423,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
             var policy = PolicyOfLocked(c);
-            if (kind == EgressKind.Http && port == CodeModeLimits.VirtualPort && host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase))
+            if (kind == EgressKind.Http
+                && (port == CodeModeLimits.VirtualPort || port == EgressDecision.HttpsPort)
+                && host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase))
             {
                 var cmVerdict = IsCut(c) ? CutAnswer(c) : DecideCodeModeLocked(c, maxOpen);
                 if (cmVerdict is not null)
