@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Meshstead.Channels.Slack;
@@ -7,6 +8,7 @@ using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools.BrowserProfiles;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
@@ -22,7 +24,8 @@ namespace Meshstead.Web.Admin;
 public sealed record AgentSharedRooms(
     IReadOnlyList<Room> Rooms,
     IReadOnlySet<string> AgentsWithContainers,
-    IReadOnlyList<ChannelConfig> Channels);
+    IReadOnlyList<ChannelConfig> Channels,
+    IReadOnlyList<BrowserProfile> BrowserProfiles);
 
 public static class DeleteAgentEndpoint
 {
@@ -30,6 +33,7 @@ public static class DeleteAgentEndpoint
         string id,
         [NotBody] Person caller,
         IQuerySession session,
+        BrowserProfileStore browserProfiles,
         CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
@@ -62,7 +66,8 @@ public static class DeleteAgentEndpoint
             }
         }
 
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels));
+        var browserProfilesForAgent = await browserProfiles.ListForAgentAsync(session, caller.OrgId, agent.Id, ct);
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -78,6 +83,8 @@ public static class DeleteAgentEndpoint
             agent.ArchivedAt = now;
 
         List<IMartenOp> ops = [MartenOps.Store(agent)];
+        if (sharedRooms.BrowserProfiles.Count > 0)
+            ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
         var cascade = new OutgoingMessages();
 
         foreach (var room in sharedRooms.Rooms)

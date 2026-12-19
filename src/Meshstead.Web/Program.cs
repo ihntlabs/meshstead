@@ -538,6 +538,9 @@ builder.Services.AddMarten(sp =>
             .Index(p => p.ExpiresAt)
             .Index(p => p.WebhookId);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
+        opts.Schema.For<Meshstead.BrowserProfiles.BrowserProfile>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex, p => p.OrgId, p => p.Owner, p => p.ScopeKey)
+            .UseOptimisticConcurrency(true);
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
         // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).
@@ -735,6 +738,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
+            [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
