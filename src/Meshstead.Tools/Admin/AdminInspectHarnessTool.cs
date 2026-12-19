@@ -128,6 +128,7 @@ public sealed class AdminInspectHarnessTool : ITool
                 provider = a.Provider,
                 model = a.Model,
                 fallbacks = a.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
+                escalationModel = a.EscalationModel is { } esc ? new { provider = esc.Provider, model = esc.Model } : null,
                 modelRouting = a.ModelRouting,
                 memoryScope = a.MemoryScope.ToString(),
                 excludePrivateWritesFromShared = a.ExcludePrivateChatsFromSharedMemory,
@@ -196,6 +197,7 @@ public sealed class AdminInspectHarnessTool : ITool
                 confidenceThreshold = decisionClassifier.ConfidenceThreshold,
                 triageOptionalTurns = decisionClassifier.TriageOptionalTurns,
                 routeModelComplexity = decisionClassifier.RouteModelComplexity,
+                autoAdjustReasoningEffort = decisionClassifier.AutoAdjustReasoningEffort,
                 gateBackgroundLearners = decisionClassifier.GateBackgroundLearners,
             },
             embeddings = embeddings is null ? null : new

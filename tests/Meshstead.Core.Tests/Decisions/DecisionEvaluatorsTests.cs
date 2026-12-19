@@ -95,14 +95,14 @@ public class DecisionEvaluatorsTests
     }
 
     [Fact]
-    public void evaluate_complex_task_requires_entry_zero_and_policy_enabled()
+    public void evaluate_complex_task_requires_escalation_model_and_policy_enabled()
     {
         var primary = new AgentDefinition
         {
             Id = "jules",
             Provider = "ollama",
             Model = "qwen3",
-            Fallbacks = [new ProviderChoice("anthropic", "sonnet")],
+            EscalationModel = new ProviderChoice("anthropic", "sonnet"),
             ModelRouting = new ModelRoutingPolicy { Enabled = true, EscalateOnComplexTask = true },
         };
         var skips = new ProviderSkips(TimeProvider.System);
@@ -110,7 +110,8 @@ public class DecisionEvaluatorsTests
 
         var decision = ModelRoutingEvaluator.EvaluateComplexTask(primary, record, skips);
         decision.ShouldNotBeNull();
-        decision.TargetEntry.ShouldBe(1);
+        decision.TargetEntry.ShouldBe(0);
+        decision.Escalated.ShouldBeTrue();
         decision.Reason.ShouldBe(FallbackReason.ClassifiedComplex);
 
         var disabledPolicy = new AgentDefinition
@@ -118,10 +119,54 @@ public class DecisionEvaluatorsTests
             Id = "jules",
             Provider = "ollama",
             Model = "qwen3",
-            Fallbacks = [new ProviderChoice("anthropic", "sonnet")],
+            EscalationModel = new ProviderChoice("anthropic", "sonnet"),
             ModelRouting = new ModelRoutingPolicy { Enabled = true, EscalateOnComplexTask = false },
         };
         ModelRoutingEvaluator.EvaluateComplexTask(disabledPolicy, record, skips).ShouldBeNull();
+
+        var fallbackOnly = new AgentDefinition
+        {
+            Id = "jules",
+            Provider = "ollama",
+            Model = "qwen3",
+            Fallbacks = [new ProviderChoice("anthropic", "sonnet")],
+            ModelRouting = new ModelRoutingPolicy { Enabled = true, EscalateOnComplexTask = true },
+        };
+        ModelRoutingEvaluator.EvaluateComplexTask(fallbackOnly, record, skips).ShouldBeNull();
+    }
+
+    [Fact]
+    public void decision_classifier_policy_defaults_auto_adjust_reasoning_effort_true_and_fault_is_enum()
+    {
+        var policy = new DecisionClassifierPolicy("gemini", "gemini-decision-2", 1500, 0.75, true, true, true);
+        policy.AutoAdjustReasoningEffort.ShouldBeTrue();
+
+        var setting = new DecisionClassifierSetting();
+        setting.AutoAdjustReasoningEffort.ShouldBeTrue();
+        setting.ToString().ShouldContain("AutoAdjustReasoningEffort = True");
+
+        var faultProp = typeof(DecisionLogRecord).GetProperty(nameof(DecisionLogRecord.Fault));
+        faultProp.ShouldNotBeNull();
+        faultProp.PropertyType.ShouldBe(typeof(DecisionFault?));
+    }
+
+    [Fact]
+    public void summarize_verdict_extracts_answer_without_prompt_text()
+    {
+        var choice = DecisionResult.Ok(new Dictionary<string, DecisionQuestionAnswer>
+        {
+            ["complexity"] = new("choice", null, "complex", null, 0.91, null),
+        });
+        DecisionClassifierService.SummarizeVerdict(choice).ShouldBe(("complex", 0.91));
+
+        var noulYes = DecisionResult.Ok(new Dictionary<string, DecisionQuestionAnswer>
+        {
+            ["respond"] = new("noul", 0.87, null, null, 0.88, null),
+        });
+        DecisionClassifierService.SummarizeVerdict(noulYes).ShouldBe(("yes (0.87)", 0.88));
+
+        var failed = DecisionResult.Failed(DecisionFault.Timeout);
+        DecisionClassifierService.SummarizeVerdict(failed).ShouldBe((null, null));
     }
 
     [Fact]

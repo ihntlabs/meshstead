@@ -32,6 +32,7 @@ public sealed partial class MessageRecordProjection : MultiStreamProjection<Mess
                     Version = e.Version,
                     OffRecord = p.OffRecord,
                     Fallback = p.Fallback,
+                    RoutingNote = p.RoutingNote,
                     Attachments = p.Attachments,
                     BoardCardId = p.BoardCardId,
                     ActsFor = p.ActsFor,

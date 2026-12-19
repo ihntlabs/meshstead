@@ -85,7 +85,16 @@ public sealed class AdminManageAgentTool : ITool
                   "model": { "type": "string" }
                 }
               },
-              "description": "Up to 2 backup provider/model pairs."
+              "description": "Up to 2 outage backup provider/model pairs."
+            },
+            "escalation_model": {
+              "type": ["object", "null"],
+              "description": "Optional dedicated stronger provider/model pair for verification-gated escalation and manual retry (null clears).",
+              "required": ["provider", "model"],
+              "properties": {
+                "provider": { "type": "string" },
+                "model": { "type": "string" }
+              }
             },
             "group_ids": {
               "type": "array",
@@ -108,7 +117,7 @@ public sealed class AdminManageAgentTool : ITool
             },
             "model_routing": {
               "type": ["object", "null"],
-              "description": "Optional verification-gated local-first routing policy. Requires at least one fallback when enabled.",
+              "description": "Optional verification-gated local-first routing policy. Requires escalation_model when enabled.",
               "properties": {
                 "enabled": { "type": "boolean" },
                 "escalate_on_high_effort": { "type": "boolean" },
@@ -143,6 +152,7 @@ public sealed class AdminManageAgentTool : ITool
         int? CommandSeconds,
         string? TtsVoice,
         List<ProviderChoice> Fallbacks,
+        ProviderChoice? EscalationModel,
         List<Guid> GroupIds,
         List<Guid> KnowledgeCollectionIds,
         List<string> KnowledgeCollectionSlugs,
@@ -191,6 +201,7 @@ public sealed class AdminManageAgentTool : ITool
                 CommandSeconds = p.CommandSeconds,
                 TtsVoice = p.TtsVoice,
                 Fallbacks = p.Fallbacks,
+                EscalationModel = p.EscalationModel,
                 GroupIds = p.GroupIds,
                 KnowledgeCollectionIds = p.KnowledgeCollectionIds,
                 MemoryScope = p.MemoryScope,
@@ -212,6 +223,7 @@ public sealed class AdminManageAgentTool : ITool
             agent.CommandSeconds = p.CommandSeconds;
             agent.TtsVoice = p.TtsVoice;
             agent.Fallbacks = p.Fallbacks;
+            agent.EscalationModel = p.EscalationModel;
             agent.GroupIds = p.GroupIds;
             agent.KnowledgeCollectionIds = p.KnowledgeCollectionIds;
             agent.MemoryScope = p.MemoryScope;
@@ -242,6 +254,7 @@ public sealed class AdminManageAgentTool : ITool
             command_seconds = agent.CommandSeconds,
             tts_voice = agent.TtsVoice,
             fallbacks = agent.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
+            escalation_model = agent.EscalationModel is { } esc ? new { provider = esc.Provider, model = esc.Model } : null,
             group_ids = agent.GroupIds,
             knowledge_collections = agent.KnowledgeCollectionIds,
             memory_scope = agent.MemoryScope.ToString(),
@@ -318,6 +331,8 @@ public sealed class AdminManageAgentTool : ITool
             return (null, ttsErr);
         if (!TryReadFallbacks(root, existing?.Fallbacks, out var fallbacks, out var fbErr))
             return (null, fbErr);
+        if (!TryReadEscalationModel(root, existing?.EscalationModel, out var escalationModel, out var escErr))
+            return (null, escErr);
         if (!TryReadModelRouting(root, existing?.ModelRouting, out var modelRouting, out var mrErr))
             return (null, mrErr);
         if (!TryReadGroupIds(root, existing?.GroupIds, out var groupIds, out var grpErr))
@@ -356,7 +371,8 @@ public sealed class AdminManageAgentTool : ITool
             await AgentValidation.CheckAsync(displayName!, soul, role, provider!, model!, providers, tools, contextWindow, commandSeconds, catalog, ct, extraTools)
             ?? await AgentValidation.CheckModelAsync(provider!, model!, providers, ct)
             ?? await AgentValidation.CheckFallbacksAsync(provider!, model!, fallbacks, providers, ct)
-            ?? AgentValidation.CheckModelRouting(modelRouting, fallbacks)
+            ?? await AgentValidation.CheckEscalationModelAsync(provider!, model!, escalationModel, providers, ct)
+            ?? AgentValidation.CheckModelRouting(modelRouting, escalationModel)
             ?? AgentValidation.CheckTtsVoice(ttsVoice)
             ?? await AgentValidation.CheckGroupsAsync(q, ctx.Org.Value, groupIds, ct);
 
@@ -400,6 +416,7 @@ public sealed class AdminManageAgentTool : ITool
 
         var normalizedTools = AgentValidation.StoredTools(tools);
         var normalizedFallbacks = AgentValidation.StoredFallbacks(fallbacks);
+        var normalizedEscalation = AgentValidation.StoredEscalationModel(escalationModel);
         var normalizedGroups = groupIds.Distinct().ToList();
         var normalizedVoice = string.IsNullOrWhiteSpace(ttsVoice) ? null : ttsVoice.Trim();
 
@@ -416,6 +433,7 @@ public sealed class AdminManageAgentTool : ITool
             commandSeconds,
             normalizedVoice,
             normalizedFallbacks,
+            normalizedEscalation,
             normalizedGroups,
             knowledgeCollectionIds,
             knowledgeCollectionSlugs,
@@ -441,6 +459,8 @@ public sealed class AdminManageAgentTool : ITool
             sb.Append($"\nMemory scope: Shared{(plan.ExcludePrivateChatsFromSharedMemory ? " (excluding private chat writes)" : "")}");
         if (plan.Fallbacks.Count > 0)
             sb.Append($"\nFallbacks: {string.Join(", ", plan.Fallbacks.Select(f => $"{f.Provider}/{f.Model}"))}");
+        if (plan.EscalationModel is { } esc)
+            sb.Append($"\nEscalation model: {esc.Provider}/{esc.Model}");
         if (plan.ModelRouting is { Enabled: true })
             sb.Append("\nModel routing: verification-gated escalation enabled");
         if (plan.IsCreate && !string.IsNullOrEmpty(plan.Soul))
@@ -656,6 +676,31 @@ public sealed class AdminManageAgentTool : ITool
             var m = item.TryGetProperty("model", out var me) && me.ValueKind == JsonValueKind.String ? me.GetString() ?? "" : "";
             fallbacks.Add(new ProviderChoice(p, m));
         }
+        return true;
+    }
+
+    private static bool TryReadEscalationModel(JsonElement root, ProviderChoice? fallback, out ProviderChoice? escalationModel, out string? error)
+    {
+        error = null;
+        if (!root.TryGetProperty("escalation_model", out var el))
+        {
+            escalationModel = fallback;
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.Null)
+        {
+            escalationModel = null;
+            return true;
+        }
+        if (el.ValueKind != JsonValueKind.Object)
+        {
+            escalationModel = null;
+            error = "Parameter \"escalation_model\" must be an object with \"provider\" and \"model\", or null.";
+            return false;
+        }
+        var p = el.TryGetProperty("provider", out var pe) && pe.ValueKind == JsonValueKind.String ? pe.GetString() ?? "" : "";
+        var m = el.TryGetProperty("model", out var me) && me.ValueKind == JsonValueKind.String ? me.GetString() ?? "" : "";
+        escalationModel = new ProviderChoice(p, m);
         return true;
     }
 

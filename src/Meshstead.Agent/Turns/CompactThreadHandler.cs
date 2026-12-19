@@ -119,9 +119,10 @@ public static class CompactThreadHandler
         var (record, ctx, trigger, primary, org, names, agentNames, _) = loaded;
         // The entry of the agent's chain the turn runs on, clamped to the chain as ProviderChain.Pick does: the step that asked for this summary
         // sized its prompt for it, so the window, the summarizer that defaults to the agent's own model, and the usage are all that entry's.
-        var entry = record.ProviderEntry < primary.Chain.Count ? record.ProviderEntry : 0;
-        var agent = primary.On(entry);
-        var hasNext = entry + 1 < primary.Chain.Count;
+        var effectiveBase = record.Escalated ? primary.AsEscalated() : primary;
+        var entry = record.ProviderEntry < effectiveBase.Chain.Count ? record.ProviderEntry : 0;
+        var agent = effectiveBase.On(entry);
+        var hasNext = entry + 1 < effectiveBase.Chain.Count;
         var summaryId = SummaryIdFor(cmd.TurnId, cmd.Step);
         await using (var q = store.QuerySession())
         {

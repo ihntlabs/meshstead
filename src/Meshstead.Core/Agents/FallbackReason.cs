@@ -26,6 +26,8 @@ public enum FallbackReason
     ContextOverflow,
     /// <summary>The System-One decision classifier routed a complex task directly to a stronger fallback model.</summary>
     ClassifiedComplex,
+    /// <summary>A person explicitly retried the turn with the agent's escalation model.</summary>
+    ManualEscalation = 10,
 }
 
 public static class FallbackReasons
@@ -36,7 +38,8 @@ public static class FallbackReasons
         or FallbackReason.DoomLoop
         or FallbackReason.VerificationFailed
         or FallbackReason.ContextOverflow
-        or FallbackReason.ClassifiedComplex;
+        or FallbackReason.ClassifiedComplex
+        or FallbackReason.ManualEscalation;
 
     /// <summary>True when <paramref name="reason"/> reflects friction or failure on the previous model (used for skill-review signals and handoff notes).</summary>
     public static bool IsFrictionEscalation(this FallbackReason reason) => reason is

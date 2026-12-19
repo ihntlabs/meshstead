@@ -91,7 +91,29 @@ public sealed record DecisionClassifierPolicy(
     double ConfidenceThreshold,
     bool TriageOptionalTurns,
     bool RouteModelComplexity,
-    bool GateBackgroundLearners);
+    bool GateBackgroundLearners,
+    bool AutoAdjustReasoningEffort = true);
+
+/// <summary>
+/// Bounded per-org audit record for a single System-One decision classifier invocation (contains zero prompt content).
+/// <see cref="Fault"/> stays typed as <see cref="DecisionFault"/>? (never a string) to satisfy admin answer hygiene guards.
+/// </summary>
+public sealed class DecisionLogRecord
+{
+    public const int MaxPerOrg = 200;
+
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string Purpose { get; set; } = "";
+    public string Provider { get; set; } = "";
+    public string Model { get; set; } = "";
+    public bool Succeeded { get; set; }
+    public DecisionFault? Fault { get; set; }
+    public string? Verdict { get; set; }
+    public double? Confidence { get; set; }
+    public long LatencyMs { get; set; }
+}
 
 /// <summary>Resolved credentials and endpoint for one System-One classification call.</summary>
 public sealed record DecisionAccess(string Kind, string BaseUrl, string ApiKey, string Model, int TimeoutMs)

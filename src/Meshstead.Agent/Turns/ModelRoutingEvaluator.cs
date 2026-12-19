@@ -10,11 +10,13 @@ public sealed record RoutingDecision(
     int TargetEntry,
     ProviderChoice From,
     FallbackReason Reason,
-    string? Detail = null);
+    string? Detail = null,
+    bool Escalated = false);
 
 /// <summary>
 /// Pure domain evaluator for local-first verification-gated model routing.
-/// Decides when a turn should escalate along <see cref="AgentDefinition.Chain"/> without mutating <see cref="ProviderSkips"/>,
+/// Decides when a turn should escalate to <see cref="AgentDefinition.EscalationModel"/> (projected via
+/// <see cref="AgentDefinition.AsEscalated"/> at chain index 0) without mutating <see cref="ProviderSkips"/>,
 /// and builds strictly harness-authored handoff guidance for the escalated model's prompt tail.
 /// </summary>
 public static class ModelRoutingEvaluator
@@ -35,15 +37,15 @@ public static class ModelRoutingEvaluator
         TurnRecord record,
         ProviderSkips skips)
     {
-        if (record.ProviderEntry != 0)
+        if (record.Escalated || record.ProviderEntry != 0)
             return null;
         if (!primary.EffectiveModelRouting.Allows(FallbackReason.HighEffort))
             return null;
         if (record.ReasoningEffort != ReasoningEffort.High)
             return null;
-        if (ProviderChain.PickNextAvailable(primary, 0, skips) is not { } target)
+        if (primary.EscalationModel is not { } esc || skips.Skipped(esc.Provider, esc.Model) is not null)
             return null;
-        return new RoutingDecision(target, primary.Chain[0], FallbackReason.HighEffort);
+        return new RoutingDecision(0, primary.Chain[0], FallbackReason.HighEffort, Escalated: true);
     }
 
     public static RoutingDecision? EvaluateComplexTask(
@@ -51,28 +53,32 @@ public static class ModelRoutingEvaluator
         TurnRecord record,
         ProviderSkips skips)
     {
-        if (record.ProviderEntry != 0)
+        if (record.Escalated || record.ProviderEntry != 0)
             return null;
         if (!primary.EffectiveModelRouting.Allows(FallbackReason.ClassifiedComplex))
             return null;
-        if (ProviderChain.PickNextAvailable(primary, 0, skips) is not { } target)
+        if (primary.EscalationModel is not { } esc || skips.Skipped(esc.Provider, esc.Model) is not null)
             return null;
-        return new RoutingDecision(target, primary.Chain[0], FallbackReason.ClassifiedComplex);
+        return new RoutingDecision(0, primary.Chain[0], FallbackReason.ClassifiedComplex, Escalated: true);
     }
 
     public static RoutingDecision? EvaluateDoomLoop(
         AgentDefinition primary,
         int currentEntry,
         DoomLoopVerdict verdict,
-        ProviderSkips skips)
+        ProviderSkips skips,
+        bool alreadyEscalated = false)
     {
+        if (alreadyEscalated)
+            return null;
         if (verdict.Action != DoomLoopAction.CircuitBreak)
             return null;
         if (!primary.EffectiveModelRouting.Allows(FallbackReason.DoomLoop))
             return null;
-        if (ProviderChain.PickNextAvailable(primary, currentEntry, skips) is not { } target)
+        if (primary.EscalationModel is not { } esc || skips.Skipped(esc.Provider, esc.Model) is not null)
             return null;
-        return new RoutingDecision(target, primary.Chain[currentEntry], FallbackReason.DoomLoop, verdict.FailureReason);
+        var from = currentEntry >= 0 && currentEntry < primary.Chain.Count ? primary.Chain[currentEntry] : primary.Chain[0];
+        return new RoutingDecision(0, from, FallbackReason.DoomLoop, verdict.FailureReason, Escalated: true);
     }
 
     public static RoutingDecision? EvaluateVerificationFailure(
@@ -86,9 +92,11 @@ public static class ModelRoutingEvaluator
         IReadOnlyList<ToolDefinition> offeredTools,
         ProviderSkips skips)
     {
+        if (record.Escalated)
+            return null;
         if (!primary.EffectiveModelRouting.Allows(FallbackReason.VerificationFailed))
             return null;
-        if (ProviderChain.PickNextAvailable(primary, currentEntry, skips) is not { } target)
+        if (primary.EscalationModel is not { } esc || skips.Skipped(esc.Provider, esc.Model) is not null)
             return null;
         if (!PreCompletionVerifier.HasVerificationHeadroom(record, currentStep, settings, now, primary.DisplayName))
             return null;
@@ -97,22 +105,27 @@ public static class ModelRoutingEvaluator
         if (PreCompletionVerifier.DetectFailureForEscalation(stepsSinceSwitch, currentTurnSteps, offeredTools, record.VerificationNudged) is not { } failure)
             return null;
 
-        return new RoutingDecision(target, primary.Chain[currentEntry], FallbackReason.VerificationFailed, failure.Summary);
+        var from = currentEntry >= 0 && currentEntry < primary.Chain.Count ? primary.Chain[currentEntry] : primary.Chain[0];
+        return new RoutingDecision(0, from, FallbackReason.VerificationFailed, failure.Summary, Escalated: true);
     }
 
     public static RoutingDecision? EvaluateContextOverflow(
         AgentDefinition primary,
         int currentEntry,
         bool alreadyCompacted,
-        ProviderSkips skips)
+        ProviderSkips skips,
+        bool alreadyEscalated = false)
     {
+        if (alreadyEscalated)
+            return null;
         if (!alreadyCompacted)
             return null;
         if (!primary.EffectiveModelRouting.Allows(FallbackReason.ContextOverflow))
             return null;
-        if (ProviderChain.PickNextAvailable(primary, currentEntry, skips) is not { } target)
+        if (primary.EscalationModel is not { } esc || skips.Skipped(esc.Provider, esc.Model) is not null)
             return null;
-        return new RoutingDecision(target, primary.Chain[currentEntry], FallbackReason.ContextOverflow);
+        var from = currentEntry >= 0 && currentEntry < primary.Chain.Count ? primary.Chain[currentEntry] : primary.Chain[0];
+        return new RoutingDecision(0, from, FallbackReason.ContextOverflow, Escalated: true);
     }
 
     /// <summary>
@@ -125,7 +138,7 @@ public static class ModelRoutingEvaluator
         IReadOnlyList<ToolDefinition> offeredTools,
         IReadOnlyList<string>? declaredVerifyCommands = null)
     {
-        if (record.ProviderEntry <= 0 || record.LatestSwitchReason is not { } reason || !reason.IsFrictionEscalation())
+        if ((!record.Escalated && record.ProviderEntry <= 0) || record.LatestSwitchReason is not { } reason || !reason.IsFrictionEscalation())
             return null;
 
         var note = reason switch

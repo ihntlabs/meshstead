@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using Marten;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -34,7 +36,8 @@ public sealed class DecisionClassifierService(
             Math.Clamp(setting.ConfidenceThreshold, DecisionClassifierSetting.MinConfidenceThreshold, DecisionClassifierSetting.MaxConfidenceThreshold),
             setting.TriageOptionalTurns,
             setting.RouteModelComplexity,
-            setting.GateBackgroundLearners);
+            setting.GateBackgroundLearners,
+            setting.AutoAdjustReasoningEffort);
     }
 
     public async Task<DecisionResult> ClassifyAsync(Guid orgId, DecisionRequest request, CancellationToken ct)
@@ -48,20 +51,37 @@ public sealed class DecisionClassifierService(
         if (setting is null || !DecisionClassifierSetting.IsValidKind(setting.Kind))
             return DecisionResult.NotConfigured();
 
+        var providerLabel = setting.Kind == DecisionClassifierSetting.GeminiProvider
+            ? setting.ProviderName ?? setting.Kind
+            : setting.Kind;
+        var modelLabel = string.IsNullOrWhiteSpace(setting.Model)
+            ? DecisionClassifierSetting.DefaultModelFor(setting.Kind)
+            : setting.Model;
+        var sw = Stopwatch.StartNew();
+
         var scrubbed = await DecisionInputScrubber.ScrubAsync(request.Input, request.UncutTexts, secrets, ct);
         if (scrubbed is null)
         {
-            logger.LogInformation("Decision classifier skipped for org {OrgId} ({Purpose}): input was empty or contained held secrets.", orgId, request.Purpose);
-            return DecisionResult.Failed(DecisionFault.ScrubbedSecret, diagnostic: "Input could not be scrubbed safely.");
+            var scrubbedResult = DecisionResult.Failed(DecisionFault.ScrubbedSecret, diagnostic: "Input could not be scrubbed safely.", latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: modelLabel);
+            await TryLogDecisionAsync(orgId, providerLabel, modelLabel, request.Purpose, scrubbedResult, sw.ElapsedMilliseconds);
+            return scrubbedResult;
         }
 
         var access = await ResolveAccessAsync(setting, ct);
         if (access is null)
-            return DecisionResult.Failed(DecisionFault.KeyRefused, diagnostic: "Decision classifier credentials are unavailable.");
+        {
+            var refusedResult = DecisionResult.Failed(DecisionFault.KeyRefused, diagnostic: "Decision classifier credentials are unavailable.", latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: modelLabel);
+            await TryLogDecisionAsync(orgId, providerLabel, modelLabel, request.Purpose, refusedResult, sw.ElapsedMilliseconds);
+            return refusedResult;
+        }
 
         var provider = providers.FirstOrDefault(p => p.Handles(setting.Kind));
         if (provider is null)
-            return DecisionResult.Failed(DecisionFault.BadRequest, diagnostic: $"No decision provider handles '{setting.Kind}'.");
+        {
+            var badReqResult = DecisionResult.Failed(DecisionFault.BadRequest, diagnostic: $"No decision provider handles '{setting.Kind}'.", latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: access.Model);
+            await TryLogDecisionAsync(orgId, providerLabel, access.Model, request.Purpose, badReqResult, sw.ElapsedMilliseconds);
+            return badReqResult;
+        }
 
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(access.TimeoutMs), clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -74,7 +94,9 @@ public sealed class DecisionClassifierService(
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
             logger.LogWarning("Decision classifier timed out after {TimeoutMs}ms for org {OrgId} ({Purpose}).", access.TimeoutMs, orgId, request.Purpose);
-            return DecisionResult.Failed(DecisionFault.Timeout, diagnostic: "Decision classifier timed out.", provider: setting.Kind, model: access.Model);
+            var timeoutResult = DecisionResult.Failed(DecisionFault.Timeout, diagnostic: "Decision classifier timed out.", latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: access.Model);
+            await TryLogDecisionAsync(orgId, providerLabel, access.Model, request.Purpose, timeoutResult, sw.ElapsedMilliseconds);
+            return timeoutResult;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -83,8 +105,13 @@ public sealed class DecisionClassifierService(
         catch (Exception e)
         {
             logger.LogWarning("Decision classifier call failed for org {OrgId} ({Purpose}): {Error}", orgId, request.Purpose, e.GetType().Name);
-            return DecisionResult.Failed(DecisionFault.Down, diagnostic: e.GetType().Name, provider: setting.Kind, model: access.Model);
+            var downResult = DecisionResult.Failed(DecisionFault.Down, diagnostic: e.GetType().Name, latencyMs: sw.ElapsedMilliseconds, provider: providerLabel, model: access.Model);
+            await TryLogDecisionAsync(orgId, providerLabel, access.Model, request.Purpose, downResult, sw.ElapsedMilliseconds);
+            return downResult;
         }
+
+        var latencyMs = result.LatencyMs > 0 ? result.LatencyMs : sw.ElapsedMilliseconds;
+        await TryLogDecisionAsync(orgId, providerLabel, result.Model ?? access.Model, request.Purpose, result, latencyMs);
 
         if (result.Succeeded && result.InputTokens is > 0)
         {
@@ -153,6 +180,65 @@ public sealed class DecisionClassifierService(
         catch (Exception e)
         {
             logger.LogDebug("Could not record decision classifier usage for org {OrgId}: {Error}", orgId, e.GetType().Name);
+        }
+    }
+
+    internal static (string? Verdict, double? Confidence) SummarizeVerdict(DecisionResult result)
+    {
+        if (!result.Succeeded || result.Answers.Count == 0)
+            return (null, null);
+
+        var first = result.Answers.OrderBy(kv => kv.Key, StringComparer.Ordinal).First().Value;
+        string? verdict = first.Choice is { Length: > 0 } choice
+            ? choice
+            : first.Noul is { } noul
+                ? (noul >= 0.5 ? $"yes ({noul.ToString("0.00", CultureInfo.InvariantCulture)})" : $"no ({noul.ToString("0.00", CultureInfo.InvariantCulture)})")
+                : first.Score is { } score
+                    ? score.ToString("0.00", CultureInfo.InvariantCulture)
+                    : null;
+        return (verdict, first.Confidence);
+    }
+
+    private async Task TryLogDecisionAsync(Guid orgId, string provider, string model, string purpose, DecisionResult result, long latencyMs)
+    {
+        var (verdict, confidence) = SummarizeVerdict(result);
+        logger.LogInformation(
+            "Decision classifier {Purpose} for org {OrgId} via {Provider}/{Model}: succeeded={Succeeded}, fault={Fault}, verdict={Verdict}, confidence={Confidence}, latencyMs={LatencyMs}.",
+            purpose, orgId, provider, model, result.Succeeded, result.Fault, verdict, confidence, latencyMs);
+
+        try
+        {
+            await using var session = store.LightweightSession();
+            // Prune rows beyond (MaxPerOrg - 1) before SaveChanges so the newly stored row keeps total <= MaxPerOrg.
+            var staleIds = await session.Query<DecisionLogRecord>()
+                .Where(r => r.OrgId == orgId)
+                .OrderByDescending(r => r.At)
+                .ThenByDescending(r => r.Id)
+                .Skip(DecisionLogRecord.MaxPerOrg - 1)
+                .Select(r => r.Id)
+                .ToListAsync();
+            foreach (var staleId in staleIds)
+                session.Delete<DecisionLogRecord>(staleId);
+
+            session.Store(new DecisionLogRecord
+            {
+                Id = Guid.NewGuid(),
+                OrgId = orgId,
+                At = clock.GetUtcNow(),
+                Purpose = purpose,
+                Provider = provider,
+                Model = model,
+                Succeeded = result.Succeeded,
+                Fault = result.Fault,
+                Verdict = verdict,
+                Confidence = confidence,
+                LatencyMs = latencyMs,
+            });
+            await session.SaveChangesAsync();
+        }
+        catch (Exception e)
+        {
+            logger.LogDebug("Could not persist decision log record for org {OrgId}: {Error}", orgId, e.GetType().Name);
         }
     }
 }

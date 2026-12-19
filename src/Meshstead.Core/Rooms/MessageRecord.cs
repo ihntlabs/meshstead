@@ -34,6 +34,9 @@ public sealed class MessageRecord
     /// <summary>For an agent's reply that a backup answered: the line that says so (<see cref="MessagePosted.Fallback"/>); null otherwise.</summary>
     public string? Fallback { get; set; }
 
+    /// <summary>Optional quiet routing note (e.g. auto-selected reasoning effort) attached to an agent reply.</summary>
+    public string? RoutingNote { get; set; }
+
     /// <summary>Multimodal attachments uploaded with this message; null when none.</summary>
     public List<MessageAttachment>? Attachments { get; set; }
 

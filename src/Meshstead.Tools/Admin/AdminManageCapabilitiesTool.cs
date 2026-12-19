@@ -77,7 +77,8 @@ public sealed class AdminManageCapabilitiesTool : ITool
             "timeout_ms": { "type": "integer", "description": "For decision_classifier: timeout in milliseconds (250-10000)." },
             "confidence_threshold": { "type": "number", "description": "For decision_classifier: confidence threshold (0.50-0.99)." },
             "triage_optional_turns": { "type": "boolean", "description": "For decision_classifier: triage shared-room optional turns." },
-            "route_model_complexity": { "type": "boolean", "description": "For decision_classifier: route upfront task complexity and auto-effort." },
+            "route_model_complexity": { "type": "boolean", "description": "For decision_classifier: route upfront task complexity to the agent's escalation model." },
+            "auto_adjust_reasoning_effort": { "type": "boolean", "description": "For decision_classifier: auto-select reasoning effort (Low/Medium/High) when unset." },
             "gate_background_learners": { "type": "boolean", "description": "For decision_classifier: gate MemoryLearner and SkillReviewer no-op runs." }
           }
         }
@@ -99,7 +100,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
     private sealed record ImageGenPlan(string Kind, string? Provider, string? Model, string? DefaultSize, string? DefaultQuality);
     private sealed record DecisionClassifierPlan(
         string Kind, string? Provider, string? Model, int? TimeoutMs, double? ConfidenceThreshold,
-        bool? TriageOptionalTurns, bool? RouteModelComplexity, bool? GateBackgroundLearners);
+        bool? TriageOptionalTurns, bool? RouteModelComplexity, bool? AutoAdjustReasoningEffort, bool? GateBackgroundLearners);
     private sealed record PluginPlan(PluginInfo Plugin, bool Enabled);
     private sealed record ChannelPlan(string ChannelId, string? AgentId, Guid ConfigId, bool Enabled, ChannelConfig Existing);
 
@@ -301,6 +302,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 if (dp.ConfidenceThreshold is { } ctVal) setting.ConfidenceThreshold = ctVal;
                 if (dp.TriageOptionalTurns is { } tot) setting.TriageOptionalTurns = tot;
                 if (dp.RouteModelComplexity is { } rmc) setting.RouteModelComplexity = rmc;
+                if (dp.AutoAdjustReasoningEffort is { } aare) setting.AutoAdjustReasoningEffort = aare;
                 if (dp.GateBackgroundLearners is { } gbl) setting.GateBackgroundLearners = gbl;
                 setting.UpdatedAt = now;
                 setting.UpdatedBy = p.Admin.Id;
@@ -317,6 +319,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                     confidence_threshold = setting.ConfidenceThreshold,
                     triage_optional_turns = setting.TriageOptionalTurns,
                     route_model_complexity = setting.RouteModelComplexity,
+                    auto_adjust_reasoning_effort = setting.AutoAdjustReasoningEffort,
                     gate_background_learners = setting.GateBackgroundLearners,
                 }, AdminToolHelpers.JsonOptions), vis);
             }
@@ -517,6 +520,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 if (!AdminToolHelpers.TryGetOptionalInt(root, "timeout_ms", out _, out var timeoutMs, out err)) return (null, err);
                 if (!AdminToolHelpers.TryGetOptionalBool(root, "triage_optional_turns", out _, out var triageOptional, out err)) return (null, err);
                 if (!AdminToolHelpers.TryGetOptionalBool(root, "route_model_complexity", out _, out var routeComplexity, out err)) return (null, err);
+                if (!AdminToolHelpers.TryGetOptionalBool(root, "auto_adjust_reasoning_effort", out _, out var autoAdjustEffort, out err)) return (null, err);
                 if (!AdminToolHelpers.TryGetOptionalBool(root, "gate_background_learners", out _, out var gateLearners, out err)) return (null, err);
 
                 double? confidence = null;
@@ -547,7 +551,7 @@ public sealed class AdminManageCapabilitiesTool : ITool
                 }
 
                 return (new ValidatedPlan(target, admin!, DecisionClassifier: new DecisionClassifierPlan(
-                    kind, provider?.Trim(), model?.Trim(), timeoutMs, confidence, triageOptional, routeComplexity, gateLearners)), null);
+                    kind, provider?.Trim(), model?.Trim(), timeoutMs, confidence, triageOptional, routeComplexity, autoAdjustEffort, gateLearners)), null);
             }
 
             case "plugin":

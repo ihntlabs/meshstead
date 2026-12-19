@@ -23,10 +23,10 @@ public static class ProviderMoves
     /// Moves the turn's step to <paramref name="toEntry"/> under the same optimistic guard on <paramref name="heldEntry"/>.
     /// </summary>
     public static Task<bool> MoveToAsync(TurnWriter writer, Guid threadId, Guid turnId, int step, bool compacted, int toEntry, int heldEntry,
-        ProviderChoice from, FallbackReason why, DateTimeOffset now, Func<TurnRecord?, bool> live, CancellationToken ct) =>
+        ProviderChoice from, FallbackReason why, DateTimeOffset now, Func<TurnRecord?, bool> live, CancellationToken ct, bool escalated = false) =>
         writer.WriteAsync(threadId, turnId, r => live(r) && r!.ProviderEntry == heldEntry, async w =>
         {
-            w.Stream.AppendOne(new TurnProviderSwitched(turnId, step, toEntry, from.Provider, from.Model, why, now));
+            w.Stream.AppendOne(new TurnProviderSwitched(turnId, step, toEntry, from.Provider, from.Model, why, now, Escalated: escalated));
             await w.Outbox.PublishAsync(new DecideNext(threadId, turnId, step, 0, compacted));
         }, ct);
 }

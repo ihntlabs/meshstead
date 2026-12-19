@@ -52,7 +52,8 @@ public sealed record MessagePosted(
     List<MessageAttachment>? Attachments = null,
     Guid? BoardCardId = null,
     Guid? ActsFor = null,
-    int AgentHop = 0) : IMessageEvent;
+    int AgentHop = 0,
+    string? RoutingNote = null) : IMessageEvent;
 
 /// <summary>The person who wrote a message edited its text.</summary>
 public sealed record MessageEdited(
@@ -122,7 +123,8 @@ public interface ITurnEvent
 /// which was a person's message.
 /// </summary>
 public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false,
-    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null, int AgentHop = 0, ReasoningEffort? ReasoningEffort = null) : ITurnEvent;
+    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null, int AgentHop = 0, ReasoningEffort? ReasoningEffort = null,
+    bool Escalated = false, string? SwitchFromProvider = null, string? SwitchFromModel = null) : ITurnEvent;
 
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything
@@ -132,7 +134,7 @@ public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid T
 /// written before resumes waited in line has no such field, and reads as a start.
 /// </summary>
 public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At,
-    bool Resume = false, bool WaitForAgentIdle = false, ReasoningEffort? ReasoningEffort = null) : ITurnEvent;
+    bool Resume = false, bool WaitForAgentIdle = false, ReasoningEffort? ReasoningEffort = null, bool ForceEscalate = false) : ITurnEvent;
 
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;
