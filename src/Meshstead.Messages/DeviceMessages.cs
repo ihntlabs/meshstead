@@ -38,3 +38,29 @@ public sealed record UserDeviceRevoked(Guid OrgId, Guid PersonId, Guid DeviceId)
 {
     public const string Queue = WorkspaceNetworkTurnedOff.Queue;
 }
+
+/// <summary>
+/// Emitted in the same transaction that turns off <c>Organization.AllowDirectNodeWorkspaces</c>,
+/// unbinding all <c>NodeDirect</c> workspaces for the organization while preserving <c>NodeWorktree</c> bindings.
+/// </summary>
+[MessageIdentity("meshstead.devices.org-direct-node-workspaces-disabled.v1")]
+public sealed record OrgDirectNodeWorkspacesDisabled(Guid OrgId)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}
+
+/// <summary>
+/// Emitted when a node-backed workspace binding is removed or replaced so tracked background processes
+/// (and any <c>NodeWorktree</c> checkout, never <c>NodeDirect</c> host files) are cleaned up asynchronously.
+/// </summary>
+[MessageIdentity("meshstead.workspaces.cleanup-node-workspace.v1")]
+public sealed record CleanupNodeWorkspace(
+    Guid OrgId,
+    Guid OwnerPersonId,
+    Guid DeviceId,
+    string WorkspaceKey,
+    int PreviousKind,
+    string RootAlias)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}

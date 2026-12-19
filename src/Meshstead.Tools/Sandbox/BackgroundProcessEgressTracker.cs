@@ -129,7 +129,11 @@ public sealed class BackgroundProcessEgressTracker(
             }
             try
             {
-                var logs = await sandbox.GetProcessAsync(key.WorkspaceKey, key.ProcessId, tailLines: 1, ct);
+                ProcessLogsResult? logs;
+                using (Meshstead.WorkspaceBindings.WorkspaceExecutionContext.PushBackgroundProcessPoll())
+                {
+                    logs = await sandbox.GetProcessAsync(key.WorkspaceKey, key.ProcessId, tailLines: 1, ct);
+                }
                 if (logs is null || logs.Process.Status != BackgroundProcessStatuses.Running)
                 {
                     await ReleaseAsync(key.WorkspaceKey, key.ProcessId);

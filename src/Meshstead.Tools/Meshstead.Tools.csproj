@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.Core\Meshstead.Core.csproj" />
     <ProjectReference Include="..\Meshstead.Messages\Meshstead.Messages.csproj" />
+    <ProjectReference Include="..\Meshstead.NodeProtocol\Meshstead.NodeProtocol.csproj" />
     <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
   </ItemGroup>
   <ItemGroup>

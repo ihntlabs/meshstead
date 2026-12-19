@@ -61,6 +61,12 @@ public sealed class Organization
     public bool AllowLanBridges { get; set; } = true;
 
     /// <summary>
+    /// Whether members may bind personal workspaces directly (unsandboxed) to a local folder on a paired <c>meshstead-node</c> device.
+    /// Defaults to <c>true</c> (zero-config out of the box); admins can disable direct host access while keeping <c>node_worktree</c> enabled.
+    /// </summary>
+    public bool AllowDirectNodeWorkspaces { get; set; } = true;
+
+    /// <summary>
     /// Optional org-wide provider and model override for quiet-thread background skill reviews.
     /// Null uses each agent's own provider chain.
     /// </summary>

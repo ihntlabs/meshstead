@@ -372,6 +372,10 @@ public sealed class SubagentToolRunner(
         ToolResult? result;
         try
         {
+            using var wsScope = Meshstead.WorkspaceBindings.WorkspaceExecutionContext.PushTurn(
+                request.Context,
+                callScope.ParentSubagentRunId ?? request.SubagentRunId,
+                Math.Max(1, request.DelegationDepth));
             result = await tool.InvokeAsync(scrubbedCall, request.Context, services, linkedToken).WaitAsync(linkedToken);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

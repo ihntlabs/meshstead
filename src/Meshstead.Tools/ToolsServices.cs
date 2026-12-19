@@ -16,6 +16,7 @@ using Meshstead.Tools.Subagents;
 using Meshstead.Tools.Vault;
 using Meshstead.Turns;
 using Meshstead.Vault;
+using Meshstead.WorkspaceBindings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -315,10 +316,13 @@ public static class ToolsServices
         services.AddSingleton<ISandboxShape>(sp => new SandboxShape(sp.GetRequiredService<ISandboxClient>().StatusAsync, sp.GetRequiredService<TimeProvider>()));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
-            services.AddSingleton<ISandboxClient>(sp => new SandboxClient(
-                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>(), sp.GetService<ILogger<MachineHeaderHandler>>()),
-                sp.GetRequiredService<IOptions<SandboxOptions>>(),
-                sp.GetRequiredService<TimeProvider>()));
+            services.AddSingleton<ISandboxClient>(sp => new RoutingSandboxClient(
+                new SandboxClient(
+                    NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>(), sp.GetService<ILogger<MachineHeaderHandler>>()),
+                    sp.GetRequiredService<IOptions<SandboxOptions>>(),
+                    sp.GetRequiredService<TimeProvider>()),
+                sp.GetRequiredService<INodeBridge>(),
+                BuildWorkspaceBindingLookup(sp)));
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
             services.AddSingleton<ITool, TerminalTool>();
             services.AddSingleton<ITool, ExecuteCodeTool>();
@@ -337,11 +341,27 @@ public static class ToolsServices
         }
         else
         {
-            services.AddSingleton<ISandboxClient, NoSandboxClient>();
+            services.AddSingleton<ISandboxClient>(sp => new RoutingSandboxClient(
+                new NoSandboxClient(),
+                sp.GetRequiredService<INodeBridge>(),
+                BuildWorkspaceBindingLookup(sp)));
             services.AddSingleton<IWorkspaceInstructionReader, NoWorkspaceInstructionReader>();
         }
 
         return services;
+    }
+
+    private static Func<string, CancellationToken, Task<WorkspaceBinding?>> BuildWorkspaceBindingLookup(IServiceProvider sp)
+    {
+        var store = sp.GetService<Marten.IDocumentStore>();
+        if (store is null)
+            return static (_, _) => Task.FromResult<WorkspaceBinding?>(null);
+
+        return async (workspaceKey, ct) =>
+        {
+            await using var query = store.QuerySession();
+            return await new WorkspaceBindingStore(query).GetByWorkspaceKeyAsync(workspaceKey, ct);
+        };
     }
 
     /// <summary>
