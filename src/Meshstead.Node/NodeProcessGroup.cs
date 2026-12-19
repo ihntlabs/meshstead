@@ -115,6 +115,85 @@ public sealed partial class NodeProcessGroup : IDisposable
         return new NodeProcessGroup(process, pgid, nint.Zero);
     }
 
+    /// <summary>
+    /// Starts an executable directly (no shell wrapper) inside an OS process group with strict environment isolation.
+    /// </summary>
+    public static NodeProcessGroup StartExecutable(
+        string executable,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string> cleanEnvironment,
+        bool keepStdinOpen = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+
+        var psi = new ProcessStartInfo
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        var usedSetsid = false;
+        if (OperatingSystem.IsWindows())
+        {
+            psi.FileName = executable;
+            foreach (var arg in args)
+                psi.ArgumentList.Add(arg);
+        }
+        else
+        {
+            var setsid = ResolveSetsid();
+            if (setsid is not null)
+            {
+                usedSetsid = true;
+                psi.FileName = setsid;
+                psi.ArgumentList.Add(executable);
+            }
+            else
+            {
+                psi.FileName = executable;
+            }
+            foreach (var arg in args)
+                psi.ArgumentList.Add(arg);
+        }
+
+        // Strict Wall-3 environment isolation: clear inherited process env and populate ONLY filtered vars.
+        psi.Environment.Clear();
+        foreach (var (key, value) in cleanEnvironment)
+            psi.Environment[key] = value;
+
+        var process = new Process { StartInfo = psi };
+        if (!process.Start())
+        {
+            process.Dispose();
+            throw new InvalidOperationException($"Failed to start child process '{executable}'.");
+        }
+
+        if (!keepStdinOpen)
+        {
+            try { process.StandardInput.Close(); } catch { }
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var jobHandle = AttachWindowsJobObject(process);
+            return new NodeProcessGroup(process, 0, jobHandle);
+        }
+
+        var pid = process.Id;
+        var selfPgid = UnixGetPgid(0);
+        if (!usedSetsid)
+            _ = UnixSetPgid(pid, pid);
+        var actualPgid = UnixGetPgid(pid);
+        var pgid = actualPgid > 0 && actualPgid != selfPgid ? actualPgid : 0;
+        return new NodeProcessGroup(process, pgid, nint.Zero);
+    }
+
     /// <summary>Kills the entire child process group (idempotent).</summary>
     public void Kill()
     {

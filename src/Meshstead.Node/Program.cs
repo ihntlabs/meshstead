@@ -37,6 +37,7 @@ public static class Program
             "bridge" => await BridgeAsync(storage, rest).ConfigureAwait(false),
             "cua" => await CuaAsync(storage, rest).ConfigureAwait(false),
             "mcp" => await McpAsync(storage, rest).ConfigureAwait(false),
+            "agent" => await AgentAsync(storage, rest).ConfigureAwait(false),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
             "service" => Service(storage, rest),
             _ => Unknown(command),
@@ -72,6 +73,8 @@ public static class Program
                   Verify cua-driver MCP health (`doctor`) or immediately revoke any active CUA desktop control lease (`revoke`).
               mcp <list|presets|add|remove|set-posture|doctor|revoke>
                   Configure, diagnose (e.g. Blender Doctor), and manage local application MCP servers.
+              agent <add|remove|list|doctor>
+                  Configure and diagnose bridged external ACP CLI agents (claude-code, hermes, codex, gemini-cli, opencode, copilot, custom).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
               service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge>] [--print-only]
@@ -300,6 +303,18 @@ public static class Program
         CuaDriverMcpClient? cuaDriver = null;
         NodeMcpManager? mcpManager = null;
         NodeWorkspaceExecutor? workspaceExecutor = null;
+        NodeAcpRunner? acpRunner = null;
+
+        Action<NodeApprovalPrompt> printLocalApproval = prompt =>
+        {
+            Console.WriteLine();
+            Console.WriteLine($"[APPROVAL REQUIRED] id={prompt.ApprovalId} tool={prompt.Tool} agent={prompt.AgentName ?? "agent"}");
+            Console.WriteLine($"  {prompt.Summary}");
+            if (!string.IsNullOrWhiteSpace(prompt.Detail))
+                Console.WriteLine($"  {prompt.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
+            Console.WriteLine($"  Approve with: meshstead-node approve {prompt.ApprovalId}");
+            Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
+        };
 
         if (policy.Profile == NodeDeviceProfile.LanBridge)
         {
@@ -321,11 +336,19 @@ public static class Program
             workspaceExecutor = new NodeWorkspaceExecutor(
                 policyHolder,
                 ownToken: credentials.Token);
+            acpRunner = new NodeAcpRunner(
+                policyHolder,
+                workspaceExecutor: workspaceExecutor,
+                approvals: approvals,
+                deviceName: credentials.DeviceName,
+                ownToken: credentials.Token,
+                onLocalPrompt: printLocalApproval);
             await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         await using var _cuaDispose = cuaDriver;
         await using var _mcpDispose = mcpManager;
+        await using var _acpDispose = acpRunner;
         await using var _wsDispose = workspaceExecutor;
         await using var _bridgeDispose = lanBridgeRunner;
         var executor = new NodeFileToolExecutor(
@@ -333,16 +356,7 @@ public static class Program
             approvals,
             credentials.DeviceName,
             credentials.Token,
-            prompt =>
-            {
-                Console.WriteLine();
-                Console.WriteLine($"[APPROVAL REQUIRED] id={prompt.ApprovalId} tool={prompt.Tool} agent={prompt.AgentName ?? "agent"}");
-                Console.WriteLine($"  {prompt.Summary}");
-                if (!string.IsNullOrWhiteSpace(prompt.Detail))
-                    Console.WriteLine($"  {prompt.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
-                Console.WriteLine($"  Approve with: meshstead-node approve {prompt.ApprovalId}");
-                Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
-            },
+            printLocalApproval,
             cuaLeaseManager: cuaLeaseManager,
             cuaDriver: cuaDriver,
             mcpLeaseManager: mcpLeaseManager,
@@ -357,7 +371,8 @@ public static class Program
             mcpLeaseManager: mcpLeaseManager,
             mcpManager: mcpManager,
             lanBridgeRunner: lanBridgeRunner,
-            workspaceExecutor: workspaceExecutor);
+            workspaceExecutor: workspaceExecutor,
+            acpRunner: acpRunner);
 
         using var policyWatcher = StartPolicyWatcher(storage, policyHolder, client, cts.Token);
 
@@ -442,6 +457,198 @@ public static class Program
             {
                 Console.WriteLine($"  root {root.Alias,-16} [invalid] {err}");
             }
+        }
+        Console.WriteLine($"ACP Agents: {policy.AcpAgents.Count}");
+        foreach (var ag in policy.AcpAgents)
+            Console.WriteLine($"  agent {ag.Slug,-18} [{ag.Preset}] {ag.DisplayName}{(ag.DefaultRootAlias is null ? "" : $" (root={ag.DefaultRootAlias})")}");
+    }
+
+    internal static async Task<int> AgentAsync(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node agent <add|remove|list|doctor>");
+            return 2;
+        }
+
+        var sub = args[0].ToLowerInvariant();
+        var rest = args[1..];
+        var current = storage.LoadPolicyConfig(out var loadErr);
+        if (loadErr is not null)
+        {
+            Console.Error.WriteLine(loadErr);
+            return 1;
+        }
+
+        switch (sub)
+        {
+            case "list":
+                if (current.AcpAgents.Count == 0)
+                {
+                    Console.WriteLine("No bridged ACP agents configured. Add one with: meshstead-node agent add claude-code");
+                    return 0;
+                }
+                foreach (var ag in current.AcpAgents)
+                {
+                    var cmdDesc = NodeAcpPresets.TryResolveCommand(ag, out var c, out var a, out _)
+                        ? $"{c} {string.Join(' ', a)}".Trim()
+                        : "(invalid)";
+                    Console.WriteLine($"{ag.Slug,-21} {ag.DisplayName,-18} preset={ag.Preset,-11} root={ag.DefaultRootAlias ?? "-"} ({cmdDesc})");
+                }
+                return 0;
+
+            case "add":
+            {
+                string? target = null;
+                string? presetOverride = null;
+                string? displayName = null;
+                string? rootAlias = null;
+                string? customCommand = null;
+                var customArgs = new List<string>();
+
+                for (var i = 0; i < rest.Length; i++)
+                {
+                    var arg = rest[i];
+                    if (arg == "--preset" && i + 1 < rest.Length) presetOverride = rest[++i];
+                    else if (arg == "--name" && i + 1 < rest.Length) displayName = rest[++i];
+                    else if (arg == "--root" && i + 1 < rest.Length) rootAlias = rest[++i];
+                    else if (arg == "--command" && i + 1 < rest.Length) customCommand = rest[++i];
+                    else if (arg == "--arg" && i + 1 < rest.Length) customArgs.Add(rest[++i]);
+                    else if (!arg.StartsWith('-') && target is null) target = arg;
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{arg}'.");
+                        return 2;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(target))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node agent add <preset|slug> [--preset <kind>] [--name \"<Display Name>\"] [--root <rootAlias>] [--command <exe> --arg <v>...]");
+                    return 2;
+                }
+
+                if (!NodeAcpSlug.TryNormalize(target, out var slug))
+                {
+                    Console.Error.WriteLine($"Invalid agent slug '{target}'. Expected lowercase letters, digits, and hyphens (1..{NodeAcpSlug.MaxLength} chars).");
+                    return 2;
+                }
+
+                var presetKind = !string.IsNullOrWhiteSpace(presetOverride)
+                    ? presetOverride.Trim().ToLowerInvariant()
+                    : (NodeAcpPresets.Find(slug)?.Kind ?? (!string.IsNullOrWhiteSpace(customCommand) ? NodeAcpPresetKind.Custom : ""));
+
+                var preset = NodeAcpPresets.Find(presetKind);
+                if (preset is null)
+                {
+                    Console.Error.WriteLine($"Unknown ACP preset '{presetKind}'. Valid presets: {string.Join(", ", NodeAcpPresets.All.Select(p => p.Kind))}.");
+                    return 2;
+                }
+
+                if (string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) && string.IsNullOrWhiteSpace(customCommand))
+                {
+                    Console.Error.WriteLine("Custom ACP agents require --command <exe>.");
+                    return 2;
+                }
+
+                if (!string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(customCommand))
+                {
+                    Console.Error.WriteLine("--command/--arg are only valid with --preset custom.");
+                    return 2;
+                }
+
+                string? normalizedRoot = null;
+                if (!string.IsNullOrWhiteSpace(rootAlias))
+                {
+                    if (!NodeWorkspaceAlias.TryNormalize(rootAlias, out var nr))
+                    {
+                        Console.Error.WriteLine($"Invalid workspace root alias '{rootAlias}'.");
+                        return 2;
+                    }
+                    if (!current.WorkspaceRoots.Any(r => string.Equals(r.Alias, nr, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Console.Error.WriteLine($"Workspace root alias '{nr}' is not configured. Add it first with: meshstead-node policy add-root {nr} <path>");
+                        return 2;
+                    }
+                    normalizedRoot = nr;
+                }
+
+                var existingIdx = current.AcpAgents.FindIndex(a => string.Equals(a.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                if (existingIdx < 0 && current.AcpAgents.Count >= NodeLimits.MaxAcpAgents)
+                {
+                    Console.Error.WriteLine($"Maximum of {NodeLimits.MaxAcpAgents} ACP agents reached.");
+                    return 2;
+                }
+
+                var entry = new LocalAcpAgentConfig(
+                    slug,
+                    preset.Kind,
+                    string.IsNullOrWhiteSpace(displayName) ? preset.DisplayName : displayName.Trim(),
+                    normalizedRoot,
+                    string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) ? customCommand!.Trim() : null,
+                    string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) ? customArgs : null);
+
+                if (existingIdx >= 0)
+                    current.AcpAgents[existingIdx] = entry;
+                else
+                    current.AcpAgents.Add(entry);
+
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Configured ACP agent '{entry.Slug}' ({entry.Preset}, display='{entry.DisplayName}'{(entry.DefaultRootAlias is null ? "" : $", root={entry.DefaultRootAlias}")}).");
+                return 0;
+            }
+
+            case "remove":
+            {
+                if (rest.Length == 0)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node agent remove <slug>");
+                    return 2;
+                }
+                var slug = rest[0].Trim();
+                var removed = current.AcpAgents.RemoveAll(a => string.Equals(a.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                if (removed == 0)
+                {
+                    Console.Error.WriteLine($"ACP agent '{slug}' was not found.");
+                    return 1;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Removed ACP agent '{slug}'.");
+                return 0;
+            }
+
+            case "doctor":
+            {
+                var policy = storage.LoadImmutablePolicy(out var warn);
+                if (warn is not null)
+                    Console.Error.WriteLine($"WARNING: {warn}");
+
+                var targets = rest.Length == 0
+                    ? policy.AcpAgents.ToList()
+                    : policy.AcpAgents.Where(a => string.Equals(a.Slug, rest[0].Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+                if (targets.Count == 0)
+                {
+                    Console.Error.WriteLine(rest.Length == 0
+                        ? "No ACP agents configured."
+                        : $"ACP agent '{rest[0]}' was not found.");
+                    return 1;
+                }
+
+                var allHealthy = true;
+                foreach (var agent in targets)
+                {
+                    var report = await NodeAcpDoctor.RunAsync(agent, policy).ConfigureAwait(false);
+                    if (!report.Healthy)
+                        allHealthy = false;
+                    Console.WriteLine($"  [{report.Slug}] ({report.Preset}): {(report.Healthy ? "OK" : "ERROR")} — {report.Message}");
+                }
+                return allHealthy ? 0 : 1;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown agent subcommand '{sub}'. Expected add, remove, list, or doctor.");
+                return 2;
         }
     }
 
