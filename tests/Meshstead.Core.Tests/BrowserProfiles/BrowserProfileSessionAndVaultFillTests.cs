@@ -26,10 +26,16 @@ public class BrowserProfileSessionAndVaultFillTests
             payload.ShouldNotContain("user-data-dir");
         }
 
-        hydrateArgs.ShouldContain("__meshsteadHydratedRev");
-        hydrateArgs.ShouldContain("addCookies");
-        hydrateArgs.ShouldContain("addInitScript");
-        hydrateArgs.ShouldContain("localStorage");
+        using var hydrateDoc = JsonDocument.Parse(hydrateArgs);
+        var hydrateCode = hydrateDoc.RootElement.GetProperty("code").GetString()!;
+        hydrateCode.ShouldContain("__meshsteadHydratedRev");
+        hydrateCode.ShouldContain("__meshstead_ls_hydrated_");
+        hydrateCode.ShouldContain("sessionStorage.getItem(guardKey)");
+        hydrateCode.ShouldContain("sessionStorage.setItem(guardKey, '1')");
+        hydrateCode.ShouldContain("{ rev, map: originMap }");
+        hydrateCode.ShouldContain("addCookies");
+        hydrateCode.ShouldContain("addInitScript");
+        hydrateCode.ShouldContain("localStorage");
         snapshotArgs.ShouldContain("storageState");
         clearArgs.ShouldContain("clearCookies");
     }
@@ -135,6 +141,22 @@ public class BrowserProfileSessionAndVaultFillTests
         code.ShouldContain("one-time-code");
         code.ShouldContain("api[_-]?key");
         code.ShouldContain("totp|2fa");
+        code.ShouldContain("url: window.location.href");
+
+        // maskedFields must increment AFTER deduplication so change+blur on one field counts once.
+        var fillSecretIdx = code.IndexOf("if (kind === 'fill_secret')", StringComparison.Ordinal);
+        var dedupReturnIdx = code.IndexOf("prev.kind === 'fill_secret'", fillSecretIdx, StringComparison.Ordinal);
+        var maskedIncIdx = code.IndexOf("rec.maskedFields += 1;", fillSecretIdx, StringComparison.Ordinal);
+        fillSecretIdx.ShouldBeGreaterThan(0);
+        dedupReturnIdx.ShouldBeGreaterThan(fillSecretIdx);
+        maskedIncIdx.ShouldBeGreaterThan(dedupReturnIdx);
+
+        // Emit url: window.location.href for every DOM step (fill_secret, select, fill, click, submit).
+        code.ShouldContain("kind: 'fill_secret', url, origin");
+        code.ShouldContain("kind: 'select', url, origin");
+        code.ShouldContain("kind: 'fill', url, origin");
+        System.Text.RegularExpressions.Regex.IsMatch(code, @"kind:\s*'click',\s*url:\s*window\.location\.href").ShouldBeTrue();
+        System.Text.RegularExpressions.Regex.IsMatch(code, @"kind:\s*'submit',\s*url:\s*window\.location\.href").ShouldBeTrue();
 
         var sensitiveCheckIdx = code.IndexOf("if (isSensitive(el))", StringComparison.Ordinal);
         var readValueIdx = code.IndexOf("el.value", StringComparison.Ordinal);
@@ -184,6 +206,21 @@ public class BrowserProfileSessionAndVaultFillTests
         state.Active.ShouldBeTrue();
         state.StepCount.ShouldBe(3);
         state.MaskedFieldCount.ShouldBe(1);
+
+        // Fresh room with null numeric fields must not throw InvalidOperationException.
+        var emptyState = BrowserWorkflowRecorder.ParseRecordingState(
+            """{"ok":true,"active":false,"stepCount":null,"maskedFields":null,"startedAt":null}""",
+            defaultActive: false);
+        emptyState.Active.ShouldBeFalse();
+        emptyState.StepCount.ShouldBe(0);
+        emptyState.MaskedFieldCount.ShouldBe(0);
+        emptyState.StartedAtMs.ShouldBeNull();
+
+        var nullDrain = BrowserWorkflowRecorder.ParseDrainResult(
+            """{"ok":true,"active":false,"maskedFields":null,"steps":[{"kind":"click","selector":"#ok","atMs":null}]}""");
+        nullDrain.Succeeded.ShouldBeTrue();
+        nullDrain.MaskedFieldCount.ShouldBe(0);
+        nullDrain.Steps.Single().AtMs.ShouldBe(0L);
     }
 
     [Fact]

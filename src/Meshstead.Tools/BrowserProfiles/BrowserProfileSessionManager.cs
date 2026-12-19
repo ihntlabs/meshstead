@@ -238,10 +238,13 @@ public sealed class BrowserProfileSessionManager(
                     originMap[o.origin] = o.localStorage;
                   }
                 }
-                const applyStorage = (map) => {
+                const applyStorage = ({ rev: r, map }) => {
                   try {
                     const entries = map[window.location.origin];
                     if (!Array.isArray(entries)) return;
+                    const guardKey = `__meshstead_ls_hydrated_${r}__`;
+                    if (window.sessionStorage.getItem(guardKey) === '1') return;
+                    window.sessionStorage.setItem(guardKey, '1');
                     for (const item of entries) {
                       if (item && typeof item.name === 'string' && typeof item.value === 'string') {
                         window.localStorage.setItem(item.name, item.value);
@@ -249,9 +252,9 @@ public sealed class BrowserProfileSessionManager(
                     }
                   } catch {}
                 };
-                await ctx.addInitScript(applyStorage, originMap);
+                await ctx.addInitScript(applyStorage, { rev, map: originMap });
                 for (const p of ctx.pages()) {
-                  try { await p.evaluate(applyStorage, originMap); } catch {}
+                  try { await p.evaluate(applyStorage, { rev, map: originMap }); } catch {}
                 }
               }
               ctx.__meshsteadHydratedRev = rev;
@@ -478,8 +481,8 @@ public sealed class BrowserProfileSessionManager(
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return (false, 0, 0);
             var already = root.TryGetProperty("already", out var aEl) && aEl.ValueKind == JsonValueKind.True;
-            var cookies = root.TryGetProperty("cookies", out var cEl) && cEl.TryGetInt32(out var c) ? c : 0;
-            var origins = root.TryGetProperty("origins", out var oEl) && oEl.TryGetInt32(out var o) ? o : 0;
+            var cookies = root.TryGetProperty("cookies", out var cEl) && cEl.ValueKind == JsonValueKind.Number && cEl.TryGetInt32(out var c) ? c : 0;
+            var origins = root.TryGetProperty("origins", out var oEl) && oEl.ValueKind == JsonValueKind.Number && oEl.TryGetInt32(out var o) ? o : 0;
             return (already, cookies, origins);
         }
         catch (JsonException)

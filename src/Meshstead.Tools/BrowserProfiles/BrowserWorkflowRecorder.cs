@@ -192,14 +192,15 @@ public sealed partial class BrowserWorkflowRecorder(
                 const atMs = typeof payload.atMs === 'number' ? payload.atMs : Date.now();
 
                 if (kind === 'fill_secret') {
-                  rec.maskedFields += 1;
                   if (rec.steps.length > 0) {
                     const prev = rec.steps[rec.steps.length - 1];
                     if (prev.kind === 'fill_secret' && prev.origin === origin && prev.selector === selector) {
                       prev.atMs = atMs;
+                      if (url) prev.url = url;
                       return;
                     }
                   }
+                  rec.maskedFields += 1;
                   if (rec.steps.length >= maxSteps) return;
                   rec.steps.push({ kind: 'fill_secret', url, origin, selector, label, value: null, atMs });
                   return;
@@ -328,16 +329,17 @@ public sealed partial class BrowserWorkflowRecorder(
                   if (!el || !el.tagName) return;
                   const tag = el.tagName.toLowerCase();
                   const origin = window.location.origin;
+                  const url = window.location.href;
                   const selector = selectorFor(el);
                   const label = labelFor(el);
                   if (tag === 'select') {
                     if (isSensitive(el)) {
-                      emit({ kind: 'fill_secret', origin, selector, label, value: null, atMs: Date.now() });
+                      emit({ kind: 'fill_secret', url, origin, selector, label, value: null, atMs: Date.now() });
                       return;
                     }
                     const opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
                     const val = opt ? (opt.value || opt.text || '') : '';
-                    emit({ kind: 'select', origin, selector, label, value: String(val).slice(0, {{MaxValueChars}}), atMs: Date.now() });
+                    emit({ kind: 'select', url, origin, selector, label, value: String(val).slice(0, {{MaxValueChars}}), atMs: Date.now() });
                     return;
                   }
                   if (tag === 'input' || tag === 'textarea') {
@@ -345,10 +347,10 @@ public sealed partial class BrowserWorkflowRecorder(
                     if (type === 'submit' || type === 'button' || type === 'checkbox' || type === 'radio') return;
                     if (isSensitive(el)) {
                       // Never read el.value on sensitive fields.
-                      emit({ kind: 'fill_secret', origin, selector, label, value: null, atMs: Date.now() });
+                      emit({ kind: 'fill_secret', url, origin, selector, label, value: null, atMs: Date.now() });
                       return;
                     }
-                    emit({ kind: 'fill', origin, selector, label, value: String(el.value || '').slice(0, {{MaxValueChars}}), atMs: Date.now() });
+                    emit({ kind: 'fill', url, origin, selector, label, value: String(el.value || '').slice(0, {{MaxValueChars}}), atMs: Date.now() });
                   }
                 };
 
@@ -359,6 +361,7 @@ public sealed partial class BrowserWorkflowRecorder(
                   if (!target) return;
                   emit({
                     kind: 'click',
+                    url: window.location.href,
                     origin: window.location.origin,
                     selector: selectorFor(target),
                     label: labelFor(target),
@@ -371,6 +374,7 @@ public sealed partial class BrowserWorkflowRecorder(
                   if (!form) return;
                   emit({
                     kind: 'submit',
+                    url: window.location.href,
                     origin: window.location.origin,
                     selector: selectorFor(form),
                     label: labelFor(form),
@@ -460,7 +464,7 @@ public sealed partial class BrowserWorkflowRecorder(
                 return new BrowserRecordingDrainResult(false, [], 0, err);
             }
 
-            var maskedFields = root.TryGetProperty("maskedFields", out var mEl) && mEl.TryGetInt32(out var mf)
+            var maskedFields = root.TryGetProperty("maskedFields", out var mEl) && mEl.ValueKind == JsonValueKind.Number && mEl.TryGetInt32(out var mf)
                 ? Math.Max(0, mf)
                 : 0;
 
@@ -495,7 +499,7 @@ public sealed partial class BrowserWorkflowRecorder(
                         value = rawVal is { Length: > MaxValueChars } ? rawVal[..MaxValueChars] : rawVal;
                     }
 
-                    var atMs = item.TryGetProperty("atMs", out var aEl) && aEl.TryGetInt64(out var ts) ? ts : 0L;
+                    var atMs = item.TryGetProperty("atMs", out var aEl) && aEl.ValueKind == JsonValueKind.Number && aEl.TryGetInt64(out var ts) ? ts : 0L;
                     steps.Add(new RecordedBrowserStep(kind, url, selector, label, value, atMs));
                 }
             }
@@ -523,9 +527,9 @@ public sealed partial class BrowserWorkflowRecorder(
             var active = root.TryGetProperty("active", out var aEl) && aEl.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? aEl.GetBoolean()
                 : defaultActive;
-            var stepCount = root.TryGetProperty("stepCount", out var sEl) && sEl.TryGetInt32(out var sc) ? Math.Max(0, sc) : 0;
-            var masked = root.TryGetProperty("maskedFields", out var mEl) && mEl.TryGetInt32(out var mf) ? Math.Max(0, mf) : 0;
-            long? startedAt = root.TryGetProperty("startedAt", out var stEl) && stEl.TryGetInt64(out var sa) ? sa : null;
+            var stepCount = root.TryGetProperty("stepCount", out var sEl) && sEl.ValueKind == JsonValueKind.Number && sEl.TryGetInt32(out var sc) ? Math.Max(0, sc) : 0;
+            var masked = root.TryGetProperty("maskedFields", out var mEl) && mEl.ValueKind == JsonValueKind.Number && mEl.TryGetInt32(out var mf) ? Math.Max(0, mf) : 0;
+            long? startedAt = root.TryGetProperty("startedAt", out var stEl) && stEl.ValueKind == JsonValueKind.Number && stEl.TryGetInt64(out var sa) ? sa : null;
             return new BrowserRecordingState(active, stepCount, masked, startedAt);
         }
         catch (JsonException)
