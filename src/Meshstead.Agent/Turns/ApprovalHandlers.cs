@@ -166,11 +166,60 @@ public static class Approvals
             if (decision.Granted && thread.StopReason(record) is { } stop)
                 decision = ApprovalDecision.Decline(null, stop, RefusalFor(stop));
             // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
-            var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, org, ct) : null;
-            if (decision.Granted && context is null)
+            var isAcpPermission = string.Equals(pending.Target, AcpApprovals.Target, StringComparison.Ordinal);
+            var context = decision.Granted && !isAcpPermission && room is not null ? await ContextAsync(session, record, room, org, ct) : null;
+            if (decision.Granted && !isAcpPermission && context is null)
             {
                 // Fail closed: a grant is only ever sent with a context the room still supports.
                 outcome = outcome with { Answer = ApprovalAnswer.CannotRun };
+                return;
+            }
+
+            if (isAcpPermission)
+            {
+                // ACP dual-surface permission cards never publish ExecuteTool or DecideNext: meshstead-node resumes the stdio agent directly.
+                if (decision.Granted)
+                {
+                    var key = decision.Mode switch
+                    {
+                        ApprovalMode.Turn => pending.TurnLabel is null ? null : pending.TurnKey,
+                        ApprovalMode.Always => pending.StandingKey,
+                        _ => null,
+                    };
+                    if (decision.Mode != ApprovalMode.Once && key is null)
+                    {
+                        outcome = outcome with { Answer = ApprovalAnswer.CannotWiden };
+                        return;
+                    }
+                    if (decision.Mode == ApprovalMode.Always && decision.By != pending.Owner)
+                    {
+                        outcome = outcome with { Answer = ApprovalAnswer.Forbidden };
+                        return;
+                    }
+                    var modeString = decision.Mode switch
+                    {
+                        ApprovalMode.Turn => ApprovalModes.Turn,
+                        ApprovalMode.Always => ApprovalModes.Always,
+                        _ => ApprovalModes.Once,
+                    };
+                    var forTurn = modeString == ApprovalModes.Turn;
+                    w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, true, decision.By,
+                        decision.By is { } by && by != pending.Owner ? pending.Owner : null, "granted", now,
+                        CallsEndBy: null, Mode: modeString, Rule: null,
+                        AllowTool: forTurn ? pending.Tool : null,
+                        AllowTarget: forTurn ? pending.Target : null,
+                        AllowKey: forTurn ? pending.TurnKey : null));
+                    w.Stream.AppendOne(DeclinedResult(thread, record, pending.Step, callId, ToolOutcome.Succeeded,
+                        "Approved for external ACP agent.", now));
+                }
+                else
+                {
+                    w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, false, decision.By,
+                        decision.By is { } by && by != pending.Owner ? pending.Owner : null, decision.Reason, now));
+                    w.Stream.AppendOne(DeclinedResult(thread, record, pending.Step, callId, DeclinedOutcome(decision.Reason),
+                        decision.Content, now));
+                }
+                outcome = outcome with { Decision = decision };
                 return;
             }
 
@@ -654,7 +703,8 @@ public static class ResumeTurnHandler
 public static class ExpireApprovalHandler
 {
     public static async Task Handle(ExpireApproval cmd, IDocumentStore store, TurnWriter writer, ITurnNotifier notifier,
-        TurnSettings settings, TimeProvider clock, ILogger<ExpireApproval> logger, CancellationToken ct)
+        TurnSettings settings, TimeProvider clock, ILogger<ExpireApproval> logger, CancellationToken ct,
+        IAcpPermissionCoordinator? acpPermissions = null)
     {
         var outcome = await Approvals.DecideAsync(writer, settings, clock, cmd.ThreadId, cmd.TurnId, cmd.CallId, async scene =>
         {
@@ -677,6 +727,17 @@ public static class ExpireApprovalHandler
         {
             logger.LogInformation("Approval of call {CallId} of turn {TurnId} needs no {Reason}; leaving it.", cmd.CallId, cmd.TurnId, cmd.Reason);
             return;
+        }
+        if (acpPermissions is not null && string.Equals(outcome.Approval?.Target, AcpApprovals.Target, StringComparison.Ordinal))
+        {
+            try
+            {
+                await acpPermissions.NotifyServerDecisionAsync(cmd.TurnId, cmd.CallId, false, "deny", ct);
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning(e, "Failed to notify ACP permission coordinator for expired call {CallId} of turn {TurnId}.", cmd.CallId, cmd.TurnId);
+            }
         }
         await Approvals.AnnounceAsync(outcome, store, notifier, logger);
     }

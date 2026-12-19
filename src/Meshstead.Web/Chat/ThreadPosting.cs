@@ -107,7 +107,7 @@ public static class ThreadPosting
         await batch.Execute(ct);
         var callerGroupIds = (await groupsRead).ToHashSet();
         return (await agentsRead)
-            .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
+            .Where(a => GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroupIds))
             .Select(a => a.Id)
             .ToHashSet(StringComparer.Ordinal);
     }

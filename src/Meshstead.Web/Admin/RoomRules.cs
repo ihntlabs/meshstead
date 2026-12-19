@@ -54,7 +54,7 @@ internal static class RoomRules
         if (restricted.Count == 0) return null;
 
         var callerGroups = await CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
-        if (restricted.Any(a => !GroupAccess.CanAccessAgent(a, caller.Role, callerGroups)))
+        if (restricted.Any(a => !GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroups)))
             return (403, "You do not have group access to one or more of the selected agents.");
         return null;
     }

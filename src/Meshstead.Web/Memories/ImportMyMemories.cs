@@ -139,7 +139,7 @@ internal static class MemoryImportValidation
                 return Refusals.BadRequest("Choose an agent or select all agents.");
             if (!activeAgents.TryGetValue(agentId, out var agent))
                 return Refusals.BadRequest("Selected agent does not exist in this organization.");
-            if (!GroupAccess.CanAccessAgent(agent, caller.Role, callerGroupIds))
+            if (!GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, callerGroupIds))
                 return Refusals.Forbidden();
         }
 

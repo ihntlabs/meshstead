@@ -28,7 +28,7 @@ public static class PrivateRoomEndpoint
         if (caller.Role != OrgRole.Admin && definition.GroupIds.Count > 0)
         {
             var callerGroups = await Meshstead.Web.Admin.RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
-            if (!GroupAccess.CanAccessAgent(definition, caller.Role, callerGroups))
+            if (!GroupAccess.CanAccessAgent(definition, caller.Id, caller.Role, callerGroups))
                 return (Refusals.NotFound(), null, null);
         }
         return (WolverineContinue.NoProblems, definition, await roomRead);

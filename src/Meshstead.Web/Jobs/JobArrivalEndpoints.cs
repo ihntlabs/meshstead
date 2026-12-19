@@ -53,7 +53,7 @@ public static class CreateArrivalJobEndpoint
         var groups = await session.Query<OrgGroup>()
             .Where(g => g.OrgId == caller.OrgId && g.Members.Contains(caller.Id))
             .ToListAsync(ct);
-        if (!GroupAccess.CanAccessAgent(agent, caller.Role, groups.Select(g => g.Id).ToHashSet()))
+        if (!GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, groups.Select(g => g.Id).ToHashSet()))
             return (Refusals.BadRequest("You don't have access to that agent."), null, null, null);
         if (!AgentId.TryParse(agent.Id, out var agentId))
             return (Refusals.BadRequest("That agent id is invalid."), null, null, null);

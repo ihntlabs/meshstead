@@ -61,7 +61,7 @@ public static class CreateJobEndpoint
             .Where(g => g.OrgId == caller.OrgId && g.Members.Contains(caller.Id))
             .ToListAsync(ct);
         var groupIds = groups.Select(g => g.Id).ToHashSet();
-        if (!GroupAccess.CanAccessAgent(agent, caller.Role, groupIds))
+        if (!GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, groupIds))
             return (Refusals.BadRequest("You don't have access to that agent."), null);
 
         if (!AgentId.TryParse(agent.Id, out var agentId))

@@ -360,6 +360,8 @@ public sealed class DelegateTaskTool : ITool
             : await q.LoadAsync<AgentDefinition>(targetAgentId.Value, ct);
         if (targetAgent is null || targetAgent.OrgId != ctx.Org.Value)
             return (null, $"No agent named \"{targetAgentId.Value}\" exists in this organization.");
+        if (targetAgent.IsPersonalExternal)
+            return (null, "Personal bridged device agents cannot be invoked as subagents.");
 
         var parentSubRun = parentSubRunId is { } parentSubId
             ? await q.LoadAsync<SubagentRun>(parentSubId, ct)
