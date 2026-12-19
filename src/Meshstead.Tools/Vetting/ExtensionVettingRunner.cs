@@ -79,14 +79,14 @@ public sealed class ExtensionVettingRunner(
 
     /// <summary>
     /// Self-contained Python 3 driver executed in isolated mode (<c>python3 -I -P -u -c</c>) inside <c>s-&lt;guid&gt;</c>.
-    /// Builds a clean child environment (never leaks parent env), enforces path-traversal rejection under <c>/tmp/vet/skill</c>,
+    /// Builds a clean child environment (never leaks parent env), enforces path-traversal rejection under a per-run <c>tempfile.mkdtemp</c> root,
     /// caps stdout/stderr bytes per probe, syntax-checks and runs <c>--help</c> on skill scripts, and performs one-shot
     /// JSON-RPC <c>initialize</c> → <c>tools/list</c> on <c>stdio</c> MCP servers.
     /// </summary>
     internal const string VettingDriverScript = """
-import base64, collections, json, os, queue, shutil, signal, subprocess, sys, threading, time, urllib.parse
+import base64, collections, json, os, queue, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.parse
 
-VET_ROOT = "/tmp/vet"
+VET_ROOT = ""
 ZW_BYTES = (b"\xe2\x80\x8b", b"\xe2\x80\x8c", b"\xe2\x80\x8d", b"\xef\xbb\xbf", b"\xe2\x81\xa0")
 
 def emit(obj, result_token):
@@ -207,7 +207,7 @@ def kill_group(proc):
     except Exception:
         pass
 
-def run_capped(argv, env, timeout_s, max_bytes, exact_needles, ci_needles, cwd=VET_ROOT):
+def run_capped(argv, env, timeout_s, max_bytes, exact_needles, ci_needles, cwd=None):
     timed_out = False
     out_chunks = []
     err_chunks = []
@@ -221,7 +221,7 @@ def run_capped(argv, env, timeout_s, max_bytes, exact_needles, ci_needles, cwd=V
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
-            cwd=cwd,
+            cwd=cwd or VET_ROOT,
             start_new_session=True,
         )
     except Exception as exc:
@@ -512,8 +512,8 @@ def main():
         emit({"ok": False, "error": f"Invalid vetting payload: {exc}"}, result_token)
         return 0
 
-    if os.path.exists(VET_ROOT):
-        shutil.rmtree(VET_ROOT, ignore_errors=True)
+    global VET_ROOT
+    VET_ROOT = tempfile.mkdtemp(prefix="meshstead-vet-")
     os.makedirs(os.path.join(VET_ROOT, "skill"), mode=0o700, exist_ok=True)
 
     total_s = float(spec.get("totalTimeoutSeconds") or 12)
