@@ -60,6 +60,16 @@ public sealed record OrgExternalNodeAgentsDisabled(Guid OrgId)
 }
 
 /// <summary>
+/// Emitted in the same transaction that turns off <c>Organization.AllowWorkspaceHosts</c>,
+/// disconnecting headless <c>WorkspaceHost</c> sockets and archiving org-shared <c>wh-*</c> ACP agents.
+/// </summary>
+[MessageIdentity("meshstead.devices.org-workspace-hosts-disabled.v1")]
+public sealed record OrgWorkspaceHostsDisabled(Guid OrgId)
+{
+    public const string Queue = WorkspaceNetworkTurnedOff.Queue;
+}
+
+/// <summary>
 /// Emitted when a node-backed workspace binding is removed or replaced so tracked background processes
 /// (and any <c>NodeWorktree</c> checkout, never <c>NodeDirect</c> host files) are cleaned up asynchronously.
 /// </summary>

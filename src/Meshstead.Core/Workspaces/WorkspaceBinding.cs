@@ -2,7 +2,7 @@ using Marten.Schema;
 
 namespace Meshstead.WorkspaceBindings;
 
-/// <summary>Execution target backing a personal workspace key (<c>p-{personId}-{agentId}</c>).</summary>
+/// <summary>Execution target backing a personal (<c>p-{personId}-{agentId}</c>) or shared-room (<c>r-{roomId}</c>) workspace key.</summary>
 public enum WorkspaceTargetKind
 {
     ManagedSandbox = 0,
@@ -18,8 +18,9 @@ public enum GitCheckpointMode
 }
 
 /// <summary>
-/// Durable binding routing a personal workspace key (<c>p-{personId}-{agentId}</c>)
-/// to a paired <c>meshstead-node</c> companion device instead of <c>ManagedSandbox</c>.
+/// Durable binding routing a personal workspace key (<c>p-{personId}-{agentId}</c>) to a paired personal
+/// <c>meshstead-node</c> device, or a shared-room workspace key (<c>r-{roomId}</c>) to a headless
+/// <c>WorkspaceHost</c> node, instead of <c>ManagedSandbox</c>.
 /// Absence of a row means the workspace runs in <see cref="WorkspaceTargetKind.ManagedSandbox"/>.
 /// </summary>
 public sealed class WorkspaceBinding
@@ -29,6 +30,8 @@ public sealed class WorkspaceBinding
     public string WorkspaceKey { get; set; } = "";
     public WorkspaceTargetKind TargetKind { get; set; }
     public Guid OwnerPersonId { get; set; }
+    /// <summary>Populated for shared-room (<c>r-*</c>) bindings; <c>null</c> for personal (<c>p-*</c>) bindings.</summary>
+    public Guid? RoomId { get; set; }
     public Guid DeviceId { get; set; }
     public string RootAlias { get; set; } = "";
     public string? WorktreeBranch { get; set; }

@@ -225,6 +225,7 @@ public static class ToolsServices
         services.AddSingleton<CodeModeToolPolicy>();
         services.AddSingleton<CodeModeResultSanitizer>();
         services.AddSingleton<CodeModeBroker>();
+        services.AddSingleton<ILoopbackMcpToolExecutor, LoopbackMcpToolExecutor>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])
             && !string.IsNullOrWhiteSpace(config[$"{EgressOptions.Section}:{nameof(EgressOptions.Token)}"]))

@@ -196,13 +196,60 @@ public sealed class RoutingSandboxClientTests
         await client.StatusAsync(CancellationToken.None);
         await client.RunAsync(WorkspaceKey.ForScratch(Guid.NewGuid()), new RunRequest("echo hi", null, 30), CancellationToken.None);
         await client.RunAsync(WorkspaceKey.ForMcp(Org, "playwright"), new RunRequest("echo hi", null, 30), CancellationToken.None);
-        await client.RunAsync(WorkspaceKey.ForRoom(Room), new RunRequest("echo hi", null, 30), CancellationToken.None);
-        await client.RunAsync(WorkspaceKey.ForRoom(Room, "codex"), new RunRequest("echo hi", null, 30), CancellationToken.None);
         await client.RunAsync("not-a-valid-key", new RunRequest("echo hi", null, 30), CancellationToken.None);
 
         lookups.ShouldBe(0);
         bridge.WorkspaceCalls.ShouldBeEmpty();
-        inner.Calls.Count.ShouldBe(6);
+        inner.Calls.Count.ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task SharedRoomBinding_LooksUpAndRoutesToNodeBridge_WhileUnboundDelegatesToInner()
+    {
+        var inner = new RecordingSandboxClient();
+        var sharedKey = WorkspaceKey.ForRoom(Room);
+        var hostDevice = Guid.NewGuid();
+        var bridge = new RecordingNodeBridge(req =>
+        {
+            req.WorkspaceKey.ShouldBe(sharedKey);
+            req.DeviceId.ShouldBe(hostDevice);
+            req.Tool.ShouldBe(NodeWorkspaceToolNames.Run);
+            var payload = JsonSerializer.Serialize(new WsRunReply(0, "host-out", "", false, false, false), NodeProtocolJsonContext.Default.WsRunReply);
+            return new NodeWorkspaceCallResult(true, payload);
+        });
+
+        WorkspaceBinding? current = null;
+        var lookups = new List<string>();
+        var client = new RoutingSandboxClient(inner, bridge, (key, _) =>
+        {
+            lookups.Add(key);
+            return Task.FromResult(current);
+        });
+
+        // Unbound r-* looks up and falls back to Inner.
+        var unbound = await client.RunAsync(sharedKey, new RunRequest("echo hi", null, 30), CancellationToken.None);
+        unbound.Stdout.ShouldBe("inner-out");
+        lookups.ShouldBe([sharedKey]);
+        bridge.WorkspaceCalls.ShouldBeEmpty();
+
+        // Bound r-* routes through INodeBridge.InvokeWorkspaceAsync.
+        current = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Org,
+            WorkspaceKey = sharedKey,
+            RoomId = Room,
+            OwnerPersonId = Owner,
+            DeviceId = hostDevice,
+            TargetKind = WorkspaceTargetKind.NodeWorktree,
+            RootAlias = "team-repo",
+            WorktreeBranch = "meshstead/team",
+        };
+        using var _ = WorkspaceExecutionContext.PushTurn(SampleTurn(), parentSubagentRunId: null, delegationDepth: 0);
+        var bound = await client.RunAsync(sharedKey, new RunRequest("echo hi", null, 30), CancellationToken.None);
+        bound.Stdout.ShouldBe("host-out");
+        lookups.Count.ShouldBe(2);
+        bridge.WorkspaceCalls.Count.ShouldBe(1);
     }
 
     [Fact]

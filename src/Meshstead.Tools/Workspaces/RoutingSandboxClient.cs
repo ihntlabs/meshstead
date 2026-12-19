@@ -9,8 +9,9 @@ namespace Meshstead.WorkspaceBindings;
 
 /// <summary>
 /// Decorates an <see cref="ISandboxClient"/> to route bound personal workspaces (<c>p-{personId}-{agentId}</c>)
-/// to a paired <c>meshstead-node</c> companion device via <see cref="INodeBridge.InvokeWorkspaceAsync"/>.
-/// Unbound keys, scratch (<c>s-*</c>), MCP (<c>m-*</c>), shared-room (<c>r-*</c>) keys, and <see cref="StatusAsync"/>
+/// and bound shared-room workspaces (<c>r-{roomId}</c>) to a paired <c>meshstead-node</c> device via
+/// <see cref="INodeBridge.InvokeWorkspaceAsync"/>.
+/// Unbound keys, scratch (<c>s-*</c>), MCP (<c>m-*</c>), invalid keys, and <see cref="StatusAsync"/>
 /// bypass directly to <see cref="Inner"/> with zero database lookups.
 /// </summary>
 public sealed class RoutingSandboxClient(
@@ -559,7 +560,7 @@ public sealed class RoutingSandboxClient(
         if (!WorkspaceKey.IsValid(workspace)
             || WorkspaceKey.IsScratch(workspace)
             || WorkspaceKey.IsMcp(workspace)
-            || WorkspaceKey.PersonOf(workspace) is null)
+            || (WorkspaceKey.PersonOf(workspace) is null && WorkspaceKey.RoomOf(workspace) is null))
         {
             return null;
         }
