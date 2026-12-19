@@ -199,8 +199,10 @@ public class AdvisorAndSubagentTierTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var turn = (await q.LoadAsync<TurnRecord>(turnStarted.TurnId)).ShouldNotBeNull();
             turn.AdvisorInterjected.ShouldBeTrue();
-            turn.LastAdvisorGuidance.ShouldBe("Stop echoing the same text and inspect the input.");
+            turn.LastAdvisorGuidance.ShouldBeNull();
         }
+        events.OfType<TurnStepDecided>().Single(e => e.AdvisorInterjected)
+            .AdvisorGuidance.ShouldBe("Stop echoing the same text and inspect the input.");
 
         // Verify primary received the advisor guidance note BEFORE escalating on circuit break.
         f.Model.Calls.Any(c => !IsAdvisorPrompt(c) && c.TailText().Contains("## Advisor guidance\nStop echoing the same text")).ShouldBeTrue();
@@ -268,6 +270,73 @@ public class AdvisorAndSubagentTierTests(MeshsteadFixture f) : IAsyncLifetime
         switched.Reason.ShouldBe(FallbackReason.VerificationFailed);
         switched.Escalated.ShouldBeTrue();
         f.Model.CreatedFor.Last().ShouldBe(("fake", esc));
+    }
+
+    [Fact]
+    public async Task harness_verification_advisor_works_in_advisor_only_mode_and_clears_after_passing_check()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["write_file", "terminal"]);
+        var commandAttempt = 0;
+        f.Sandbox.BeforeCommand = (_, _) => Task.CompletedTask;
+        f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(
+            ++commandAttempt == 1 ? 1 : 0, "", "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
+
+        var primary = $"local-{Guid.NewGuid():N}";
+        var esc = $"esc-{Guid.NewGuid():N}";
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var agent = (await session.LoadAsync<AgentDefinition>("jules")).ShouldNotBeNull();
+            agent.Provider = "fake";
+            agent.Model = primary;
+            agent.EscalationModel = new ProviderChoice("fake", esc);
+            agent.ModelRouting = new ModelRoutingPolicy
+            {
+                Enabled = true,
+                EscalateOnHighEffort = false,
+                EscalateOnDoomLoop = false,
+                EscalateOnVerificationFailure = false,
+                EscalateOnContextOverflow = false,
+                EscalateOnComplexTask = false,
+                UseAdvisorBeforeEscalation = true,
+            };
+            session.Store(agent);
+            await session.SaveChangesAsync();
+        }
+
+        var advisorCalls = 0;
+        var modelSteps = new Queue<FakeStep>(
+        [
+            new FakeStep(Calls: [new FakeCall("w1", "write_file", """{"path":"src/App.cs","content":"class App {}"}""")]),
+            new FakeStep(Calls: [new FakeCall("t1", "terminal", """{"command":"dotnet test"}""")]),
+            new FakeStep("attempting to finish after failed test"),
+            new FakeStep(Calls: [new FakeCall("t2", "terminal", """{"command":"dotnet test"}""")]),
+            new FakeStep("all green and verified"),
+        ]);
+
+        f.Model.ChooseStep = (msgs, _) =>
+        {
+            if (IsAdvisorPrompt(msgs))
+            {
+                advisorCalls++;
+                return new FakeStep("Fix the failing test and re-run dotnet test.");
+            }
+            return modelSteps.Count > 0 ? modelSteps.Dequeue() : new FakeStep("fallback");
+        };
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "implement and verify App");
+
+        advisorCalls.ShouldBe(1);
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<TurnProviderSwitched>().ShouldBeEmpty();
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+
+        var primaryPrompts = f.Model.Calls.Where(c => !IsAdvisorPrompt(c)).ToList();
+        primaryPrompts.Count.ShouldBe(5);
+        // Step 4 (follow-up after Site B interjection) MUST receive the advisor guidance.
+        primaryPrompts[3].TailText().ShouldContain("## Advisor guidance\nFix the failing test and re-run dotnet test.");
+        // Step 5 (final completion after passing exit 0) MUST NOT still contain stale advisor guidance.
+        primaryPrompts[4].TailText().ShouldNotContain("## Advisor guidance");
     }
 
     [Fact]

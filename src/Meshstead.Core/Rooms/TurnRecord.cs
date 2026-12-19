@@ -188,7 +188,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 if (d.AdvisorInterjected)
                 {
                     snapshot.AdvisorInterjected = true;
-                    if (!string.IsNullOrWhiteSpace(d.AdvisorGuidance))
+                    if (d.VerificationNudge && !string.IsNullOrWhiteSpace(d.AdvisorGuidance))
                         snapshot.LastAdvisorGuidance = d.AdvisorGuidance;
                 }
                 AddUsage(snapshot, d.Usage);

@@ -277,6 +277,21 @@ public class AdvisorServiceTests
         record.VerificationNudged.ShouldBeTrue();
         record.AdvisorInterjected.ShouldBeTrue();
         record.LastAdvisorGuidance.ShouldBe("Run dotnet test before finalizing.");
+
+        // Site A (doom-loop interjection, VerificationNudge = false) must NOT leak guidance into LastAdvisorGuidance.
+        var siteAEvt = new TurnStepDecided(
+            TurnId, 1, Guid.NewGuid(), "builder", null, [], null, FixedNow,
+            VerificationNudge: false,
+            AdvisorInterjected: true,
+            AdvisorGuidance: "Stop repeating the failing tool call.");
+        var siteARecord = proj.Evolve(
+            new TurnRecord { Id = TurnId, ThreadId = ThreadId },
+            TurnId,
+            new JasperFx.Events.Event<TurnStepDecided>(siteAEvt) { StreamId = ThreadId });
+
+        siteARecord.VerificationNudged.ShouldBeFalse();
+        siteARecord.AdvisorInterjected.ShouldBeTrue();
+        siteARecord.LastAdvisorGuidance.ShouldBeNull();
     }
 
     [Fact]

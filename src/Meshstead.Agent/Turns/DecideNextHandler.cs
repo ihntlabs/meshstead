@@ -898,8 +898,12 @@ public static class DecideNextHandler
             var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged && !suppressNudgeForEscalation
                 ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered, declaredVerifyCommands)
                 : null;
+            var verificationStillUnsettled = verificationNudgeNote is not null
+                || PreCompletionVerifier.DetectFailureForEscalation(
+                    stepsForCurrentProvider, currentTurnSteps, offered, record.VerificationNudged) is not null;
             if (!atLimit && !optional && !isEscalated && !advisorInterjectedThisStep
-                && record.VerificationNudged && !string.IsNullOrWhiteSpace(record.LastAdvisorGuidance)
+                && record.VerificationNudged && verificationStillUnsettled
+                && !string.IsNullOrWhiteSpace(record.LastAdvisorGuidance)
                 && !suppressNudgeForEscalation)
             {
                 var guidanceBlock = AdvisorInterjectionHelper.FormatPromptNote(record.LastAdvisorGuidance);
@@ -1303,11 +1307,11 @@ public static class DecideNextHandler
                 ? null
                 : PreCompletionVerifier.DetectFailureForEscalation(
                     ModelRoutingEvaluator.StepsSinceSwitch(currentTurnSteps, record), currentTurnSteps, offered, record.VerificationNudged);
-            var wouldEscalateVerification = !verifyVerdict.ShouldNudge
-                && verifyFailure is not null
-                && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, record, cmd.Step, settings, now, currentTurnSteps, offered, skips) is not null;
+            var shouldInterjectVerificationFailure = !verifyVerdict.ShouldNudge
+                && !record.VerificationNudged
+                && verifyFailure is not null;
 
-            if (verifyVerdict.ShouldNudge || wouldEscalateVerification)
+            if (verifyVerdict.ShouldNudge || shouldInterjectVerificationFailure)
             {
                 siteBAdvisorInterjected = true;
                 try
