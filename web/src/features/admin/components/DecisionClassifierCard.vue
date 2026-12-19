@@ -16,6 +16,12 @@ import { Input } from '@/shared/ui/input'
 import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
+import RecentDecisionsPanel from './RecentDecisionsPanel.vue'
+import {
+  DECISION_KIND_LABELS as KIND_LABELS,
+  DECISION_NOTICE as NOTICE,
+  DEFAULT_DECISION_MODELS as DEFAULT_MODELS,
+} from '../lib/decisionClassifier'
 import {
   getDecisionClassifier,
   listProviderSettings,
@@ -24,24 +30,6 @@ import {
   type DecisionClassifierKind,
   type DecisionClassifierTestView,
 } from '../api'
-
-const DEFAULT_MODELS: Record<Exclude<DecisionClassifierKind, 'off'>, string> = {
-  'gemini-provider': 'gemini-decision-2',
-  gemini: 'gemini-decision-2',
-  jev: 'jev-latest',
-}
-
-const KIND_LABELS: Record<Exclude<DecisionClassifierKind, 'off'>, string> = {
-  'gemini-provider': 'Gemini provider (reuse key)',
-  gemini: 'Google Gemini Decisions API',
-  jev: 'TypeSafe AI Jev',
-}
-
-const NOTICE: Record<Exclude<DecisionClassifierKind, 'off'>, string> = {
-  'gemini-provider': 'Sends short, secret-scrubbed message excerpts to Google Gemini Decisions API using the selected provider key.',
-  gemini: 'Sends short, secret-scrubbed message excerpts to Google Gemini Decisions API.',
-  jev: 'Sends short, secret-scrubbed message excerpts to TypeSafe AI Jev.',
-}
 
 const queryClient = useQueryClient()
 const setting = useQuery({ queryKey: keys.decisionClassifier.setting(), queryFn: getDecisionClassifier })
@@ -56,6 +44,7 @@ const providerId = useId()
 const keyId = useId()
 const triageId = useId()
 const routeId = useId()
+const effortId = useId()
 const gateId = useId()
 const modelId = useId()
 const urlId = useId()
@@ -73,6 +62,7 @@ const timeoutMs = ref(1500)
 const confidenceThreshold = ref(0.75)
 const triageOptionalTurns = ref(true)
 const routeModelComplexity = ref(true)
+const autoAdjustReasoningEffort = ref(true)
 const gateBackgroundLearners = ref(true)
 const testing = ref(false)
 const testResult = ref<DecisionClassifierTestView | null>(null)
@@ -89,6 +79,7 @@ function follow() {
   confidenceThreshold.value = v.confidenceThreshold || 0.75
   triageOptionalTurns.value = v.triageOptionalTurns
   routeModelComplexity.value = v.routeModelComplexity
+  autoAdjustReasoningEffort.value = v.autoAdjustReasoningEffort !== false
   gateBackgroundLearners.value = v.gateBackgroundLearners
   apiKey.value = ''
 }
@@ -108,6 +99,7 @@ const summaryLine = computed(() => {
   const sites = [
     v.triageOptionalTurns ? 'triage' : null,
     v.routeModelComplexity ? 'routing' : null,
+    v.autoAdjustReasoningEffort ? 'effort' : null,
     v.gateBackgroundLearners ? 'learners' : null,
   ].filter(Boolean)
   return [source, v.model || DEFAULT_MODELS[v.kind], sites.length ? sites.join(', ') : 'no sites active'].filter(Boolean).join(' · ')
@@ -179,6 +171,7 @@ const save = useMutation({
       confidenceThreshold: Number(confidenceThreshold.value) || 0.75,
       triageOptionalTurns: triageOptionalTurns.value,
       routeModelComplexity: routeModelComplexity.value,
+      autoAdjustReasoningEffort: autoAdjustReasoningEffort.value,
       gateBackgroundLearners: gateBackgroundLearners.value,
     }),
   onMutate: clearFeedback,
@@ -262,7 +255,7 @@ async function runTest() {
       </div>
     </CardHeader>
 
-    <CardContent v-if="loadError || setting.isPending.value || expanded" :class="expanded && !loadError && !setting.isPending.value ? 'border-t pt-5' : 'pt-0'">
+    <CardContent v-if="loadError || setting.isPending.value || expanded || view" :class="expanded && !loadError && !setting.isPending.value ? 'space-y-5 border-t pt-5' : 'space-y-4 pt-0'">
       <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
       <div v-else-if="setting.isPending.value" class="flex flex-col gap-3" aria-busy="true">
         <Skeleton class="h-10 w-full rounded-lg" />
@@ -317,8 +310,15 @@ async function runTest() {
               <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
                 <Checkbox :id="routeId" v-model="routeModelComplexity" data-classifier-routing class="mt-0.5" />
                 <span class="flex min-w-0 flex-col gap-0.5">
-                  <span class="text-sm font-medium text-foreground">Complexity and reasoning routing</span>
-                  <span class="text-xs leading-normal text-muted-foreground">Pick reasoning effort automatically and escalate complex tasks to a fallback model.</span>
+                  <span class="text-sm font-medium text-foreground">Complexity escalation</span>
+                  <span class="text-xs leading-normal text-muted-foreground">Escalate complex tasks to each agent's configured escalation model.</span>
+                </span>
+              </label>
+              <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+                <Checkbox :id="effortId" v-model="autoAdjustReasoningEffort" data-classifier-effort class="mt-0.5" />
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <span class="text-sm font-medium text-foreground">Auto-adjust reasoning effort</span>
+                  <span class="text-xs leading-normal text-muted-foreground">Pick reasoning depth automatically; keeps Anthropic warm prompt caches pinned.</span>
                 </span>
               </label>
               <label class="flex min-h-12 cursor-pointer items-start gap-3 py-3">
@@ -383,6 +383,7 @@ async function runTest() {
           </div>
         </FieldGroup>
       </form>
+      <RecentDecisionsPanel v-if="view && !loadError && !setting.isPending.value" />
     </CardContent>
   </Card>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
+import { ArrowUpRight, Check, Copy, Pencil, Plus, Share2, SmilePlus, Square, Trash2, Volume2 } from '@lucide/vue'
 import { onClickOutside, onKeyStroke, useClipboard } from '@vueuse/core'
 import { defineAsyncComponent, ref, useTemplateRef } from 'vue'
 import { cn } from '@/shared/lib/utils'
@@ -16,6 +16,9 @@ const props = defineProps<{
   canDelete?: boolean
   canShare?: boolean
   canListen?: boolean
+  canEscalate?: boolean
+  escalationLabel?: string | null
+  escalating?: boolean
   ttsLoading?: boolean
   ttsPlaying?: boolean
   copyText?: string
@@ -27,6 +30,7 @@ const emit = defineEmits<{
   delete: []
   share: []
   toggleListen: []
+  escalate: []
 }>()
 
 const menuOpen = defineModel<boolean>('menuOpen', { default: false })
@@ -77,7 +81,7 @@ onKeyStroke('Escape', () => {
 <template>
   <div
     ref="reactionContainerEl"
-    :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || menuOpen || pickerOpen || copied) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
+    :class="cn('relative flex flex-wrap items-center gap-1 px-1 transition-opacity', mine && 'justify-end', (confirmingDelete || ttsPlaying || ttsLoading || escalating || menuOpen || pickerOpen || copied) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100')"
   >
     <Button
       v-if="canReact && !confirmingDelete"
@@ -169,6 +173,11 @@ onKeyStroke('Escape', () => {
       <Square v-else-if="ttsPlaying" class="size-3 fill-current" />
       <Volume2 v-else class="size-3" />
       {{ ttsPlaying ? 'Stop' : 'Listen' }}
+    </Button>
+    <Button v-if="canEscalate && !confirmingDelete" type="button" variant="ghost" size="sm" data-escalate-turn class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" :disabled="escalating" @click="emit('escalate')">
+      <Spinner v-if="escalating" class="size-3" />
+      <ArrowUpRight v-else class="size-3" />
+      {{ escalating ? 'Retrying…' : `Retry with ${escalationLabel || 'stronger model'}` }}
     </Button>
     <Button v-if="canShare" type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:px-3" @click="emit('share')">
       <Share2 class="size-3" />

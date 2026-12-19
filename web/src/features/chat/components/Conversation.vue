@@ -283,6 +283,30 @@ const replyToAgentMap = computed(() => {
   return map
 })
 
+const escalationByMessageId = computed(() => {
+  const map = new Map<string, { label: string | null }>()
+  if (chat.currentRoom?.archivedAt) return map
+  const meId = session.me?.personId
+  if (!meId) return map
+  const isPrivate = chat.currentRoom?.kind === 'Private'
+  const byId = new Map<string, ChatMessage>()
+  for (const m of chat.messages) byId.set(m.messageId, m)
+  const agentById = new Map(chat.agents.map((a) => [a.id, a]))
+  for (const m of chat.messages) {
+    if (m.authorKind !== 'Agent' || !m.turnId || m.job || (m.agentHop ?? 0) > 0) continue
+    if (m.fallback?.startsWith('Escalated to ')) continue
+    const agent = agentById.get(m.authorId)
+    if (!agent?.hasEscalationModel && !agent?.escalationModel?.model) continue
+    const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
+    const isOriginalSpeaker = parent
+      ? parent.authorKind === 'Person' && parent.authorId === meId
+      : isPrivate
+    if (!isOriginalSpeaker) continue
+    map.set(m.messageId, { label: agent.escalationModelLabel || agent.escalationModel?.model || null })
+  }
+  return map
+})
+
 const starters = computed(() => starterPrompts(chat.currentRoom))
 const isAdminEmptyPrivate = computed(
   () =>
@@ -565,6 +589,10 @@ async function onToggleReaction(messageId: string, emoji: string) {
   }
 }
 
+async function onEscalateTurn(turnId: string) {
+  await chat.escalateTurn(turnId)
+}
+
 const stoppingProcessId = ref<string | null>(null)
 async function onStopProcess(processId: string) {
   const tid = chat.currentThreadId
@@ -656,7 +684,7 @@ watch(
           <div
             v-for="row in historicalRows"
             :key="row.key"
-            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId)] : [row]"
+            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), Boolean(escalationByMessageId.get(row.item.message.messageId)), escalationByMessageId.get(row.item.message.messageId)?.label ?? null, Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))] : [row]"
             :class="row.kind === 'day' ? 'day-line' : row.kind === 'item' ? 'row' : undefined"
             :role="row.kind === 'day' ? 'separator' : undefined"
             :data-continues="row.kind === 'item' && row.continues ? '' : undefined"
@@ -674,6 +702,9 @@ watch(
                 :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
                 :can-delete="!chat.currentRoom?.archivedAt && (session.me?.role === 'Admin' || (row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId))"
                 :can-react="!chat.currentRoom?.archivedAt"
+                :can-escalate="Boolean(escalationByMessageId.get(row.item.message.messageId))"
+                :escalation-label="escalationByMessageId.get(row.item.message.messageId)?.label ?? null"
+                :escalating="Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))"
                 :my-person-id="session.me?.personId ?? null"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
@@ -684,6 +715,7 @@ watch(
                 @edit="onEditMessage"
                 @delete="onDeleteMessage"
                 @toggle-reaction="onToggleReaction"
+                @escalate="onEscalateTurn"
               />
               <VaultRequestCard
                 v-else-if="row.item.kind === 'vault'"

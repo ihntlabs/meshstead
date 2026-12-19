@@ -140,4 +140,42 @@ describe('MessageView', () => {
     vi.advanceTimersByTime(1500)
     expect(copyBtn.text()).toBe('Copy')
   })
+
+  it('shows routingNote quietly alongside fallback line', () => {
+    const w = mount(MessageView, {
+      props: {
+        message: {
+          ...msg('Here is the answer.', 'Agent'),
+          fallback: 'Answered with backup: rate limit.',
+          routingNote: 'Reasoning effort: high (auto).',
+        },
+      },
+    })
+    expect(w.get('[data-fallback]').text()).toBe('Answered with backup: rate limit.')
+    expect(w.get('[data-routing-note]').text()).toBe('Reasoning effort: high (auto).')
+  })
+
+  it('renders Retry with stronger model action and emits escalate with turnId', async () => {
+    const w = mount(MessageView, {
+      props: {
+        message: { ...msg('Draft answer', 'Agent'), turnId: 'turn-42' },
+        canEscalate: true,
+        escalationLabel: 'claude-sonnet-4-6',
+      },
+    })
+    const btn = w.get('[data-escalate-turn]')
+    expect(btn.text()).toContain('Retry with claude-sonnet-4-6')
+    await btn.trigger('click')
+    expect(w.emitted('escalate')).toEqual([['turn-42']])
+
+    const generic = mount(MessageView, {
+      props: {
+        message: { ...msg('Draft answer', 'Agent'), turnId: 'turn-42' },
+        canEscalate: true,
+        escalating: true,
+      },
+    })
+    expect(generic.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
+    expect(generic.get('[data-escalate-turn]').text()).toContain('Retrying…')
+  })
 })

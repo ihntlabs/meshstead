@@ -38,6 +38,7 @@ const {
   notOffered,
   maxBackups,
   backupModelMissing,
+  escalationModelMissing,
   modelRoutingInvalid,
   addBackup,
   commandSecondsInvalid,
@@ -209,7 +210,7 @@ function turnOffAllTools() {
 
             <details
               data-agent-advanced-runtime
-              :open="commandSecondsInvalid || backupModelMissing || modelRoutingInvalid ? true : undefined"
+              :open="commandSecondsInvalid || backupModelMissing || escalationModelMissing || modelRoutingInvalid ? true : undefined"
               class="rounded-xl border border-border/80 bg-muted/20 px-4 py-3"
             >
               <summary class="cursor-pointer select-none text-sm font-semibold text-foreground">
@@ -260,10 +261,13 @@ function turnOffAllTools() {
 
                 <AgentModelRoutingSection
                   v-model:fallbacks="form.fallbacks"
+                  v-model:escalation-provider="form.escalationProvider"
+                  v-model:escalation-model="form.escalationModel"
                   v-model:model-routing="form.modelRouting"
                   :providers="providers"
                   :max-backups="maxBackups"
                   :routing-invalid="modelRoutingInvalid"
+                  :escalation-model-missing="escalationModelMissing"
                   @add-backup="addBackup"
                 />
 
@@ -339,7 +343,7 @@ function turnOffAllTools() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard class="pointer-coarse:min-h-11" :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || escalationModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
     <ConfirmDialog
