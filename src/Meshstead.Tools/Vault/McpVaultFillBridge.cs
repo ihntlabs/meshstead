@@ -17,7 +17,8 @@ public sealed record VaultFillExecutionRequest(
     IReadOnlyList<VaultFillField> Fields,
     string? SubmitSelector,
     string? ExpectedUrl,
-    string? WorkspaceKey = null);
+    string? WorkspaceKey = null,
+    McpServer? BuiltInServerOverride = null);
 
 public sealed record VaultFillExecutionResult(bool Succeeded, string Content);
 
@@ -67,7 +68,7 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
         {
             if (string.IsNullOrWhiteSpace(request.McpServerSlug) || string.Equals(slug, DefaultServerSlug, StringComparison.Ordinal))
             {
-                server = BrowserTool.BuiltInServer(request.Org);
+                server = request.BuiltInServerOverride ?? BrowserTool.BuiltInServer(request.Org);
                 workspaceOverride = request.WorkspaceKey;
             }
             else

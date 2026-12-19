@@ -137,8 +137,8 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         """;
 
     private const string IntegrationsBody =
-        $"""
-        _Bundled skill version: {Version}_
+        $$"""
+        _Bundled skill version: {{Version}}_
 
         Use this guide whenever a user or admin asks how to connect GitHub, an AI provider, email/calendar, messaging channel, MCP server, Home Assistant, website login, or SSH host. Never ask anyone to paste API keys, tokens, or passwords into chat.
 
@@ -187,10 +187,12 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
         - For cloud-hosted Meshstead instances reaching a LAN-only Home Assistant without port forwarding, admins can pair a headless **Home / Org LAN Bridge** (`meshstead-node --profile lan-bridge`, Docker, or Home Assistant Add-on) under **Settings → Integrations & Credentials → LAN Bridges**.
         - Sensitive domains (`lock`, `alarm_control_panel`, `cover`, `valve`, `siren`, `script`, `automation`, etc.) always require explicit approval before executing.
 
-        ## Browser Vault (`request_credentials` + `vault_fill`)
+        ## Browser Vault & Durable Scoped Profiles (`request_credentials`, `vault_fill`, `save_profile`, `clear_profile`)
         - When an agent needs to sign into a website in the built-in `browser`, call `request_credentials` in a private 1:1 chat to prompt with an encrypted browser card.
         - Saved site credentials are origin-locked (`scheme+host+port`) and injected blindly by `vault_fill`, so passwords never enter chat or model context.
-        - For interactive logins, 2FA, or CAPTCHAs, call `browser(action: "share_screen")` so the user can take control directly.
+        - Saved `UserSecret` login/token entries with exact pinned `AllowedHosts` (wildcards are rejected) can also be blind-filled directly via `vault_fill(vault_ref: "<SECRET_NAME>", url: "...", selectors: { ... })` in private 1:1 chats, and in private scheduled jobs when pre-authorized in `job.Secrets`.
+        - In private 1:1 chats or single-owner private scheduled jobs (never shared rooms or direct chats), call `browser(action: "save_profile")` to seal the live browser session in memory (encrypted at rest via `SecretBox`, zero cookie files on disk) and `browser(action: "clear_profile")` to wipe it.
+        - For interactive logins, 2FA, or CAPTCHAs, call `browser(action: "share_screen")` so the user can take control directly or record a scrubbed workflow draft into a reusable skill.
 
         ## SSH & Workspace Network Egress
         - By default, workspace commands can reach public internet hosts on HTTPS `:443` only (plus workspace `localhost`). Private/LAN hosts and non-443 ports (such as SSH `:22` or databases) require admin allowlisting under **Settings → Workspace & Network → Network rules** or via `network_allow_endpoints`.

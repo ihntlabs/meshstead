@@ -185,6 +185,9 @@ public static class ToolsServices
         services.AddScoped<Meshstead.Secrets.UserSecretStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();
         services.AddScoped<VaultRequestStore>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileStore>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileSessionManager>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserWorkflowRecorder>();
         services.TryAddScoped<IVaultBrowserBridge, McpVaultFillBridge>();
         services.AddSingleton<ITool, RequestCredentialsTool>();
         services.AddSingleton<ITool, VaultFillTool>();
