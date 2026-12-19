@@ -423,11 +423,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
             var policy = PolicyOfLocked(c);
-            if (host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase)
-                && ((kind == EgressKind.Http && (port == CodeModeLimits.VirtualPort || port == EgressDecision.HttpsPort))
-                    || (kind == EgressKind.Connect && port == CodeModeLimits.VirtualPort)))
+            if (host.Equals(CodeModeLimits.VirtualHost, StringComparison.OrdinalIgnoreCase))
             {
-                var cmVerdict = IsCut(c) ? CutAnswer(c) : DecideCodeModeLocked(c, maxOpen);
+                var cmVerdict = IsCut(c) ? CutAnswer(c) : DecideCodeModeLocked(c, kind, port, maxOpen);
                 if (cmVerdict is not null)
                 {
                     // Code Mode is internal loopback RPC; never pollute external NetworkLine / NetworkUse / approval cards.
@@ -621,13 +619,16 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         LogRecord(window.Key, record);
     }
 
-    private static EgressAnswer? DecideCodeModeLocked(EgressConnection c, int maxOpen)
+    private static EgressAnswer? DecideCodeModeLocked(EgressConnection c, EgressKind kind, int port, int maxOpen)
     {
         var key = c.Key;
         if (string.IsNullOrEmpty(key) || key[0] is not ('p' or 'r') || WorkspaceKey.IsScratch(key) || WorkspaceKey.IsMcp(key))
             return EgressAnswer.No(EgressRefusal.Off);
         if (c.Ask!.CarriesKey) return EgressAnswer.No(EgressRefusal.CarriesKey);
         if (c.Ask.OverRate) return EgressAnswer.No(EgressRefusal.TooFast);
+        if (!((kind == EgressKind.Http && (port == CodeModeLimits.VirtualPort || port == EgressDecision.HttpsPort))
+                || (kind == EgressKind.Connect && port == CodeModeLimits.VirtualPort)))
+            return EgressAnswer.No(EgressRefusal.Port, port);
         if (c.Ask.OpenNow >= maxOpen) return EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
         // Works even when policy.OrgOn == false (local in-process core RPC, never external egress).
         return OpenWindowsOf(c).Any(w => w.CodeModeLocked is { IsLive: true })

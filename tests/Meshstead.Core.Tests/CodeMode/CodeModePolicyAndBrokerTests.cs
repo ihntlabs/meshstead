@@ -388,12 +388,40 @@ public sealed class CodeModePolicyAndBrokerTests
 
             using (var conn443 = windows.Register(RoomKey))
             {
-                conn443.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, EgressDecision.HttpsPort, overRate: false, maxOpen: 64)!
-                    .Refused.ShouldBe(EgressRefusal.Off);
+                var verdict443 = conn443.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, EgressDecision.HttpsPort, overRate: false, maxOpen: 64)!;
+                verdict443.Refused.ShouldBe(EgressRefusal.Port);
+                verdict443.Figure.ShouldBe(EgressDecision.HttpsPort);
                 conn443.CodeModeAdmitted.ShouldBeFalse();
+                win.Record.IsEmpty.ShouldBeTrue();
             }
         }
         lease.IsLive.ShouldBeFalse();
+
+        // OrgOn == true (both restricted allowlist and open modes): CONNECT :443 MUST NOT fall through to
+        // external EgressDecision.Decide / RefuseLocked (no bogus approval cards, no external DNS dial, empty Record).
+        var restrictedWindows = new EgressWindows(new FixedPolicy(EgressPolicy.Restricted(new HashSet<string> { "example.com" })));
+        var restrictedLease = CodeModeLease.Mint(RoomKey, ctx, allowed, DateTimeOffset.UtcNow.AddMinutes(5));
+        using (var win = await restrictedWindows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: restrictedLease))
+        {
+            using var conn443 = restrictedWindows.Register(RoomKey);
+            var verdict = conn443.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, EgressDecision.HttpsPort, overRate: false, maxOpen: 64)!;
+            verdict.Refused.ShouldBe(EgressRefusal.Port);
+            verdict.Figure.ShouldBe(EgressDecision.HttpsPort);
+            conn443.CodeModeAdmitted.ShouldBeFalse();
+            win.Record.IsEmpty.ShouldBeTrue();
+        }
+
+        var openWindows = new EgressWindows(new FixedPolicy(new EgressPolicy(OrgOn: true)));
+        var openLease = CodeModeLease.Mint(RoomKey, ctx, allowed, DateTimeOffset.UtcNow.AddMinutes(5));
+        using (var win = await openWindows.OpenAsync(RoomKey, Org, SharedRoom, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), null, CancellationToken.None, codeMode: openLease))
+        {
+            using var conn443 = openWindows.Register(RoomKey);
+            var verdict = conn443.Admit(EgressKind.Connect, CodeModeLimits.VirtualHost, EgressDecision.HttpsPort, overRate: false, maxOpen: 64)!;
+            verdict.Refused.ShouldBe(EgressRefusal.Port);
+            verdict.Figure.ShouldBe(EgressDecision.HttpsPort);
+            conn443.CodeModeAdmitted.ShouldBeFalse();
+            win.Record.IsEmpty.ShouldBeTrue();
+        }
 
         // Scratch s- and MCP m- keys are hard refused on CONNECT :80.
         using (var sConn = windows.Register(ScratchKey))
