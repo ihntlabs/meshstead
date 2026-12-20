@@ -112,6 +112,12 @@ async function runTest(t: AdminSshTargetView) {
     testingId.value = null
   }
 }
+
+defineExpose({
+  openCreate: () => {
+    if (allowSshWorkspaces.value) createOpen.value = true
+  },
+})
 </script>
 
 <template>
@@ -122,8 +128,8 @@ async function runTest(t: AdminSshTargetView) {
           <Terminal class="size-5" />
         </span>
         <div class="min-w-0 space-y-0.5">
-          <h2 id="ssh-targets-title" class="font-serif text-base font-semibold text-card-foreground">SSH Targets</h2>
-          <p class="text-sm leading-snug text-muted-foreground">Agentless remote servers accessed over SSH with pinned host fingerprints and memory-only keys.</p>
+          <h2 id="ssh-targets-title" class="font-serif text-base font-semibold text-card-foreground">SSH Servers</h2>
+          <p class="text-sm leading-snug text-muted-foreground">Agentless remote VMs, LXCs, or servers over OpenSSH with pinned host keys.</p>
         </div>
       </div>
 

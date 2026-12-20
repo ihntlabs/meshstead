@@ -117,8 +117,10 @@ describe('A2A peer agents in AgentsPage', () => {
     expect(wrapper.get('#agent-provider').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-archive-agent]').attributes('disabled')).toBeUndefined()
 
-    // Open Add A2A peer dialog -> Discover -> Preview skills -> Save
-    await wrapper.get('[data-open-add-a2a-peer]').trigger('click')
+    // Open Add agent chooser -> Remote A2A peer -> Discover -> Preview skills -> Save
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    await wrapper.get('[data-choose-agent-a2a]').trigger('click')
     await flush()
 
     await wrapper.get('[data-a2a-url]').setValue('https://ops-peer.example.com')
@@ -153,5 +155,47 @@ describe('A2A peer agents in AgentsPage', () => {
     await flush()
     await flush()
     expect(calls).toContain('PUT /api/admin/a2a-agents/research-peer')
+  })
+
+  it('Add agent chooser supports Bridged CLI presets and Native agent selection', async () => {
+    stubApi({
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/jobs/inbox/unread': { status: 200, body: { count: 0 } },
+      'GET /api/skills/unread': { status: 200, body: { byAgent: {}, total: 0 } },
+      'GET /api/agents': { status: 200, body: [] },
+      'GET /api/admin/providers': { status: 200, body: ['openai'] },
+      'GET /api/admin/tools': { status: 200, body: [] },
+      'GET /api/admin/sandbox': {
+        status: 200,
+        body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null }, machine: null, isolation: null, isolationReason: null, machines: null },
+      },
+      'GET /api/admin/soul-templates': { status: 200, body: [] },
+      'GET /api/groups': { status: 200, body: [] },
+      'GET /api/knowledge/collections': { status: 200, body: [] },
+    })
+
+    const wrapper = mount(AgentsPage, {
+      global: {
+        plugins: [createPinia(), makeRouter(), queryPlugin(testQueryClient())],
+        stubs: {
+          ...dialogStubs,
+          RouterLink: { props: ['to'], template: '<a :href="String(to)"><slot /></a>' },
+        },
+      },
+    })
+    mounted = wrapper
+    for (let i = 0; i < 6; i++) await flush()
+
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    await wrapper.get('[data-choose-agent-bridged]').trigger('click')
+    await flush()
+
+    expect(wrapper.get('[data-bridged-cli-command]').text()).toBe('meshstead-node agent add claude-code')
+    await wrapper.get('[data-cli-preset="hermes"]').trigger('click')
+    expect(wrapper.get('[data-bridged-cli-command]').text()).toBe('meshstead-node agent add hermes')
+    expect(wrapper.get('[data-bridged-link-devices]').attributes('href')).toBe('/settings/devices')
+    expect(wrapper.get('[data-bridged-link-hosts]').attributes('href')).toBe('/admin/infrastructure?tab=hosts')
   })
 })

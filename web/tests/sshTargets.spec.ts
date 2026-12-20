@@ -2,8 +2,8 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import ExternalHostsTab from '@/features/admin/pages/ExternalHostsTab.vue'
 import InfrastructureSafetyPage from '@/features/admin/pages/InfrastructureSafetyPage.vue'
-import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import CredentialsPage from '@/features/settings/pages/CredentialsPage.vue'
 import DevicesPage from '@/features/settings/pages/DevicesPage.vue'
 import type { AdminSshTargetView, PersonalSshTargetView } from '@/shared/api/sshTargetsApi'
@@ -131,7 +131,7 @@ describe('SSH targets UI & tab guards', () => {
       'GET /api/admin/ssh-targets': { status: 200, body: { allowSshWorkspaces: true, allowPersonalSshWorkspaces: true, targets: [] } },
     })
     const infraTabs = infra.wrapper.findAll('[role="tab"]').map((t) => t.text().trim())
-    expect(infraTabs).toEqual(['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'])
+    expect(infraTabs).toEqual(['Sandbox', 'Hosts & bridges', 'Network rules', 'Approvals'])
     infra.wrapper.unmount()
 
     const creds = await mountWithRoutes(CredentialsPage, {
@@ -141,12 +141,12 @@ describe('SSH targets UI & tab guards', () => {
     expect(credsTabs).toEqual(['Secrets', 'API keys', 'Browser profiles'])
   })
 
-  it('renders admin SSH targets in SandboxPage and supports TOFU probe, create, test, and remove', async () => {
+  it('renders admin SSH targets in ExternalHostsTab and supports TOFU probe, create, test, and remove', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 
-    const { wrapper, fetchMock, calls } = await mountWithRoutes(SandboxPage, {
-      'GET /api/admin/sandbox': { status: 200, body: sandboxResponse },
+    const { wrapper, fetchMock, calls } = await mountWithRoutes(ExternalHostsTab, {
+      'GET /api/admin/bridges': { status: 200, body: { allowLanBridges: true, bridges: [] } },
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/admin/ssh-targets': {
         status: 200,

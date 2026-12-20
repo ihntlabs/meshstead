@@ -95,16 +95,20 @@ describe('LanBridgesTab', () => {
     expect(wrapper.text()).toContain('Home')
     expect(wrapper.text()).toContain('Zigbee2MQTT (4 tools)')
 
-    const genBtn = wrapper.findAll('button').find((b) => b.text().includes('Generate pairing code'))!
-    await genBtn.trigger('click')
+    const pairBtn = wrapper.get('[data-open-pair-lan-bridge]')
+    await pairBtn.trigger('click')
+    await flush()
+
+    const genBtn = document.querySelector<HTMLButtonElement>('[data-generate-lan-bridge-code]')!
+    genBtn.click()
     await flush()
     await flush()
 
-    expect(wrapper.text()).toContain('MSN-1234-ABCD')
-    expect(wrapper.text()).toContain('ghcr.io/meshstead/meshstead-node:latest')
+    expect(document.body.textContent).toContain('MSN-1234-ABCD')
+    expect(document.body.textContent).toContain('ghcr.io/meshstead/meshstead-node:latest')
 
-    const disableBtn = wrapper.findAll('button').find((b) => b.text().includes('Disable all bridges'))!
-    await disableBtn.trigger('click')
+    const toggleBtn = wrapper.get('[data-lan-bridges-toggle]')
+    await toggleBtn.trigger('click')
     await flush()
 
     expect(calls).toContain('PUT /api/admin/lan-bridges')

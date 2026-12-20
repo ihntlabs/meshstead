@@ -220,6 +220,10 @@ const personalSshMutation = useMutation({
             Allows members to connect their own remote servers over SSH inside private 1-on-1 chats (requiring public hosts or admin-approved network rules).
           </FieldDescription>
         </Field>
+        <p class="pt-1 text-xs text-muted-foreground">
+          Organization-wide Workspace Host, SSH Server, and LAN Bridge toggles live in
+          <RouterLink to="/admin/infrastructure?tab=hosts" class="font-medium text-primary hover:underline">Infrastructure &amp; Safety → Hosts &amp; bridges</RouterLink>.
+        </p>
       </div>
     </CardContent>
   </Card>

@@ -149,7 +149,7 @@ const settingsDestinations: JumpItem[] = [
   // Infrastructure & Safety (Admin)
   { id: 'admin:infrastructure:sandbox', group: 'Settings', label: 'Sandbox', subtitle: 'Infrastructure & Safety', keywords: 'containers docker podman', adminOnly: true, to: '/admin/infrastructure?tab=sandbox' },
   { id: 'admin:infrastructure:network', group: 'Settings', label: 'Network rules', subtitle: 'Infrastructure & Safety', keywords: 'allowlist firewall domains', adminOnly: true, to: '/admin/infrastructure?tab=network' },
-  { id: 'admin:infrastructure:lan-bridges', group: 'Settings', label: 'LAN bridges', subtitle: 'Infrastructure & Safety', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/admin/infrastructure?tab=lan-bridges' },
+  { id: 'admin:infrastructure:lan-bridges', group: 'Settings', label: 'Hosts & bridges', subtitle: 'Infrastructure & Safety', keywords: 'hosts workspace host ssh server lan bridge home assistant ha mcp iot', adminOnly: true, to: '/admin/infrastructure?tab=hosts' },
   { id: 'admin:infrastructure:approvals', group: 'Settings', label: 'Organization approvals', subtitle: 'Infrastructure & Safety', keywords: 'org standing approvals safety', adminOnly: true, to: '/admin/infrastructure?tab=approvals' },
 ].map((dest): JumpItem => {
   const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }

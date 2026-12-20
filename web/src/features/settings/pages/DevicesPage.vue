@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
+import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Terminal, Trash2 } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
-import { computed, shallowRef, useId } from 'vue'
+import { computed, shallowRef, useId, useTemplateRef } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
+import ConnectionChooserDialog, { type ConnectionChoice } from '@/shared/components/ConnectionChooserDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -44,6 +45,37 @@ const {
 
 const renameInputId = useId()
 const showPairPanel = shallowRef(false)
+const connectChooserOpen = shallowRef(false)
+const personalSshRef = useTemplateRef<InstanceType<typeof PersonalSshTargetsPanel>>('personalSshRef')
+const machineChoices = computed<ConnectionChoice[]>(() => [
+  {
+    id: 'personal-node',
+    title: 'Pair workstation (meshstead-node)',
+    badge: 'Recommended',
+    subtitle: 'Install on your laptop or WSL for Git worktree / direct workspaces, bridged CLI agents (Claude Code, Hermes, Codex), and optional desktop tools.',
+    icon: Laptop,
+    disabled: !allowPersonalDevices.value,
+    disabledReason: 'Personal companion devices are disabled by your organization administrator.',
+    testId: 'choose-personal-node',
+  },
+  {
+    id: 'personal-ssh',
+    title: 'Personal SSH server (ssh://)',
+    badge: 'No daemon',
+    subtitle: 'Connect a remote VM or server over OpenSSH with a pinned host fingerprint and memory-only key.',
+    icon: Terminal,
+    testId: 'choose-personal-ssh',
+  },
+])
+
+function handleChooseMachine(id: string) {
+  if (id === 'personal-node') {
+    showPairPanel.value = true
+  } else if (id === 'personal-ssh') {
+    personalSshRef.value?.openCreate()
+  }
+}
+
 const ROOT_SETUP_SNIPPET = [
   'meshstead-node policy set-posture dev-toolchain',
   'meshstead-node policy add-root myrepo ~/src/myrepo',
@@ -84,8 +116,23 @@ function postureSummary(d: UserDeviceView): string {
 <template>
   <AdminPage
     title="Devices"
-    description="Pair your own laptop or workstation with meshstead-node for local files, shell, screenshots, or optional desktop control inside your private 1-on-1 chats."
+    description="Connect your own machines for private 1-on-1 chats — pair a laptop or WSL workstation for local workspaces, CLI agents, and desktop tools, or add an agentless personal SSH server."
   >
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3.5 shadow-soft sm:px-5">
+      <p class="min-w-0 flex-1 text-sm text-muted-foreground">
+        Need a local workstation or a remote SSH server for your private 1-on-1 chats?
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        data-open-connect-machine
+        class="shrink-0 pointer-coarse:min-h-11"
+        @click="connectChooserOpen = true"
+      >
+        <Plus class="size-3.5" aria-hidden="true" />
+        Connect machine
+      </Button>
+    </div>
     <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       {{ loadError }}
     </p>
@@ -147,9 +194,21 @@ function postureSummary(d: UserDeviceView): string {
             <EmptyMedia variant="icon"><Laptop /></EmptyMedia>
             <EmptyTitle>No paired devices yet</EmptyTitle>
             <EmptyDescription>
-              Install <code class="font-mono text-xs">meshstead-node</code> and generate a pairing command below to connect your laptop or workstation. Until a device is online, device tools stay hidden from your agents.
+              Install <code class="font-mono text-xs">meshstead-node</code> on your laptop or WSL to run local workspaces, bridged CLI agents, or optional desktop tools.
             </EmptyDescription>
           </EmptyHeader>
+          <Button
+            v-if="!pairPanelVisible"
+            type="button"
+            size="sm"
+            data-empty-pair-workstation
+            class="mt-2 pointer-coarse:min-h-11"
+            :disabled="!allowPersonalDevices"
+            @click="showPairPanel = true"
+          >
+            <Plus class="size-3.5" aria-hidden="true" />
+            Pair workstation
+          </Button>
         </Empty>
 
         <ul v-else data-devices-list class="divide-y rounded-xl border bg-card">
@@ -281,7 +340,15 @@ function postureSummary(d: UserDeviceView): string {
       @copy-command="copyCommand"
     />
 
-    <PersonalSshTargetsPanel />
+    <PersonalSshTargetsPanel ref="personalSshRef" />
+
+    <ConnectionChooserDialog
+      v-model:open="connectChooserOpen"
+      title="Connect a personal machine"
+      description="Both options stay private to your own 1-on-1 chats."
+      :options="machineChoices"
+      @select="handleChooseMachine"
+    />
 
     <Dialog :open="editingDevice !== null" @update:open="(open) => { if (!open) editingDevice = null }">
       <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
