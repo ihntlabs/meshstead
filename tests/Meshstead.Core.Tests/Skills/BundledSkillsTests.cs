@@ -35,19 +35,30 @@ public class BundledSkillsTests
         var guide = new MeshsteadBundledSkills().All.Single(s => s.Name == MeshsteadBundledSkills.GuideName);
 
         // Settings & Admin menu map
-        guide.Body.ShouldContain("Account & Channels");
-        guide.Body.ShouldContain("Jobs");
-        guide.Body.ShouldContain("Knowledge, Memory & Skills");
-        guide.Body.ShouldContain("Integrations & Credentials");
+        guide.Body.ShouldContain("Account & Security");
+        guide.Body.ShouldContain("Connected Accounts");
+        guide.Body.ShouldContain("Secrets & API Keys");
+        guide.Body.ShouldContain("Devices");
+        guide.Body.ShouldContain("Memory & Skills");
+        guide.Body.ShouldContain("Jobs & Safety");
+        guide.Body.ShouldContain("Organization & Access");
+        guide.Body.ShouldContain("Members & Rooms");
+        guide.Body.ShouldContain("Agents & Models");
+        guide.Body.ShouldContain("Integrations & Bots");
         guide.Body.ShouldContain("OAuth apps");
         guide.Body.ShouldContain("Webhooks");
-        guide.Body.ShouldContain("LAN Bridges");
+        guide.Body.ShouldContain("Infrastructure & Safety");
+        guide.Body.ShouldContain("Hosts & bridges");
         guide.Body.ShouldContain("device_mcp_*");
         guide.Body.ShouldContain("--profile lan-bridge");
-        guide.Body.ShouldContain("Workspace & Network");
-        guide.Body.ShouldContain("Safety & Approvals");
-        guide.Body.ShouldContain("Members & Rooms");
-        guide.Body.ShouldContain("Agents, Models & Usage");
+        guide.Body.ShouldContain("--profile workspace-host");
+        guide.Body.ShouldContain("How External Connections Work (3 Questions)");
+        guide.Body.ShouldContain("Bridged CLI (ACP)");
+        guide.Body.ShouldContain("Remote A2A Peer");
+        guide.Body.ShouldContain("SSH Server");
+        guide.Body.ShouldContain("Loopback MCP");
+        guide.Body.ShouldContain("dev-toolchain");
+        guide.Body.ShouldContain("agent add");
         guide.Body.ShouldContain("Providers");
         guide.Body.ShouldContain("Capabilities");
         guide.Body.ShouldContain("Usage");
@@ -62,7 +73,8 @@ public class BundledSkillsTests
         guide.Body.ShouldContain("AllowMemberYolo");
         guide.Body.ShouldContain("danger:delete-all");
         guide.Body.ShouldContain("danger:force-push");
-        guide.Body.ShouldContain("Reasoning Effort");
+        guide.Body.ShouldContain("EscalationModel");
+        guide.Body.ShouldContain("ask_advisor");
         guide.Body.ShouldContain("scratchpad");
         guide.Body.ShouldContain("render_card");
         guide.Body.ShouldContain("knowledge_search");
@@ -106,7 +118,7 @@ public class BundledSkillsTests
         integrations.Body.ShouldContain("imap.fastmail.com:993");
         integrations.Body.ShouldContain("smtp.fastmail.com:465");
         integrations.Body.ShouldContain("https://caldav.fastmail.com/");
-        integrations.Body.ShouldContain("Integrations & Credentials → Mail & Calendar");
+        integrations.Body.ShouldContain("Connected Accounts → Mail & Calendar");
         integrations.Body.ShouldContain("request_mail_calendar_config");
 
         // Channels, MCP, Home Assistant, Browser Vault, SSH
@@ -134,6 +146,14 @@ public class BundledSkillsTests
         integrations.Body.ShouldContain("gh run");
         integrations.Body.ShouldContain("admin_inspect_harness");
         integrations.Body.ShouldContain("oauthApps");
+
+        // External Workspaces, SSH Servers, Bridged CLI (ACP) & A2A Peers
+        integrations.Body.ShouldContain("Personal SSH servers");
+        integrations.Body.ShouldContain("Org SSH servers");
+        integrations.Body.ShouldContain("Hosts & bridges");
+        integrations.Body.ShouldContain("Bridged CLI (ACP)");
+        integrations.Body.ShouldContain("Remote A2A Peer");
+        integrations.Body.ShouldContain("/.well-known/agent-card.json");
     }
 
     [Fact]
