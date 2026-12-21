@@ -370,7 +370,7 @@ function switchToSandboxNow() {
         Manage devices &amp; roots
       </RouterLink>
       <p v-else class="text-muted-foreground">
-        Configure workspace hosts in <RouterLink to="/admin/infrastructure" class="font-medium text-primary hover:underline" @click="emit('close')">Admin → Sandbox</RouterLink>.
+        Configure workspace hosts in <RouterLink to="/admin/infrastructure?tab=hosts" class="font-medium text-primary hover:underline" @click="emit('close')">Admin → Hosts &amp; bridges</RouterLink>.
       </p>
     </div>
 

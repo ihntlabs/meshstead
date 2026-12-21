@@ -146,7 +146,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     const forbiddenAdminCopy = [
       'Organization bots',
       'Plugins & MCP',
-      'LAN bridges',
+      'Hosts & bridges',
       'OAuth apps',
       'Webhooks',
       'External memory',
@@ -173,7 +173,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
       { component: PeopleRoomsPage, path: '/admin/people', expectedTabs: ['Members', 'Groups', 'Rooms'] },
       { component: AgentsModelsUsagePage, path: '/admin/agents', expectedTabs: ['Agents', 'Providers', 'Capabilities', 'Usage'] },
       { component: AdminIntegrationsPage, path: '/admin/integrations', expectedTabs: ['Plugins & MCP', 'Messaging bots', 'OAuth apps', 'Webhooks'] },
-      { component: InfrastructureSafetyPage, path: '/admin/infrastructure', expectedTabs: ['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'] },
+      { component: InfrastructureSafetyPage, path: '/admin/infrastructure', expectedTabs: ['Sandbox', 'Hosts & bridges', 'Network rules', 'Approvals'] },
     ]
 
     for (const page of adminPages) {
@@ -242,7 +242,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
       { from: '/settings/integrations?tab=plugins&status=saved', expectedPath: '/admin/integrations', expectedQuery: { tab: 'plugins', status: 'saved' } },
       { from: '/settings/integrations?tab=oauth&connected=google', expectedPath: '/admin/integrations', expectedQuery: { tab: 'oauth', connected: 'google' } },
       { from: '/settings/integrations?tab=webhooks&status=ok', expectedPath: '/admin/integrations', expectedQuery: { tab: 'webhooks', status: 'ok' } },
-      { from: '/settings/integrations?tab=lan-bridges&status=ok', expectedPath: '/admin/infrastructure', expectedQuery: { tab: 'lan-bridges', status: 'ok' } },
+      { from: '/settings/integrations?tab=lan-bridges&status=ok', expectedPath: '/admin/infrastructure', expectedQuery: { tab: 'hosts', status: 'ok' } },
       // Moved tab from /settings/memory
       { from: '/settings/memory?tab=external-memory&error=timeout', expectedPath: '/admin/agents', expectedQuery: { tab: 'capabilities', error: 'timeout' } },
       // Superseded /settings/workspace and /settings/safety

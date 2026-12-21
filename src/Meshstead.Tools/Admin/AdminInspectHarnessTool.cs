@@ -5,6 +5,7 @@ using Meshstead.Boards;
 using Meshstead.Channels;
 using Meshstead.Connections;
 using Meshstead.Decisions;
+using Meshstead.Devices;
 using Meshstead.ImageGen;
 using Meshstead.Knowledge;
 using Meshstead.Memories;
@@ -14,6 +15,7 @@ using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Tools.Mcp;
 using Meshstead.Voice;
+using Meshstead.WorkspaceBindings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -40,7 +42,7 @@ public sealed class AdminInspectHarnessTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, channels, plugins, boards, OAuth apps, external memory, and MCP servers) without secrets. Admin-only.",
+        "Inspect the organization's Meshstead configuration (people, groups, rooms, agents, knowledge, providers, capabilities, channels, plugins, boards, OAuth apps, external memory, MCP servers, external governance, workspace hosts, LAN bridges, and SSH servers) without secrets. Admin-only.",
         Schema,
         ToolEffect.Read,
         ToolLimits.Ordinary,
@@ -78,6 +80,8 @@ public sealed class AdminInspectHarnessTool : ITool
         var channelsRead = batch.Query<ChannelConfig>().Where(c => c.OrgId == orgId).ToList();
         var boardsRead = batch.Query<WorkBoard>().Where(b => b.OrgId == orgId).ToList();
         var oauthRead = batch.Load<OAuthClientsConfig>(orgId);
+        var workspaceHostsRead = UserDeviceStore.ListActiveWorkspaceHostsForOrg(batch, orgId);
+        var lanBridgesRead = UserDeviceStore.ListActiveLanBridgesForOrg(batch, orgId);
         await batch.Execute(ct);
 
         var people = (await peopleRead)
@@ -120,11 +124,15 @@ public sealed class AdminInspectHarnessTool : ITool
             .ToList();
 
         var agents = (await agentsRead)
+            .Where(a => a.OwnerPersonId is null || a.OwnerPersonId == ctx.Speaker.Value)
             .OrderBy(a => a.Id, StringComparer.Ordinal)
             .Select(a => new
             {
                 id = a.Id,
                 displayName = a.DisplayName,
+                runtime = a.Runtime.ToString(),
+                archived = a.ArchivedAt is not null,
+                isPersonalExternal = a.IsPersonalExternal,
                 provider = a.Provider,
                 model = a.Model,
                 fallbacks = a.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
@@ -134,6 +142,26 @@ public sealed class AdminInspectHarnessTool : ITool
                 excludePrivateWritesFromShared = a.ExcludePrivateChatsFromSharedMemory,
                 groupIds = a.GroupIds,
                 knowledgeCollectionIds = a.KnowledgeCollectionIds,
+                externalAcp = a.External is { } ext
+                    ? new
+                    {
+                        deviceId = ext.DeviceId,
+                        slug = ext.AcpAgentSlug,
+                        preset = ext.PresetKind,
+                        enableLoopbackMcp = ext.EnableLoopbackMcp,
+                    }
+                    : null,
+                a2a = a.A2a is { } a2a
+                    ? new
+                    {
+                        baseUrl = a2a.BaseUrl,
+                        streamingSupported = a2a.CachedStreamingSupported,
+                        allowInternalNetwork = a2a.AllowInternalNetwork,
+                        allowSelfHost = a2a.AllowSelfHost,
+                        hasAuthToken = a2a.SecretBlobId is not null,
+                        skillCount = a2a.CachedSkills.Count,
+                    }
+                    : null,
             })
             .ToList();
 
@@ -342,6 +370,66 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
+        var externalGovernance = new
+        {
+            allowPersonalDevices = org?.AllowPersonalDevices ?? true,
+            allowDirectNodeWorkspaces = org?.AllowDirectNodeWorkspaces ?? true,
+            allowExternalNodeAgents = org?.AllowExternalNodeAgents ?? true,
+            allowWorkspaceHosts = org?.AllowWorkspaceHosts ?? true,
+            allowLanBridges = org?.AllowLanBridges ?? true,
+            allowSshWorkspaces = org?.AllowSshWorkspaces ?? true,
+            allowPersonalSshWorkspaces = org?.AllowPersonalSshWorkspaces ?? true,
+        };
+
+        var workspaceHosts = (await workspaceHostsRead)
+            .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(d => new
+            {
+                id = d.Id,
+                name = d.Name,
+                os = d.Os,
+                arch = d.Arch,
+                clientVersion = d.ClientVersion,
+                lastSeenAt = d.LastSeenAt,
+                scope = d.HostScope,
+            })
+            .ToList();
+
+        var lanBridges = (await lanBridgesRead)
+            .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(d => new
+            {
+                id = d.Id,
+                name = d.Name,
+                os = d.Os,
+                arch = d.Arch,
+                clientVersion = d.ClientVersion,
+                lastSeenAt = d.LastSeenAt,
+                scope = d.BridgeScope,
+            })
+            .ToList();
+
+        var sshStore = services.GetService<SshWorkspaceTargetStore>();
+        var sshTargets = sshStore is null
+            ? []
+            : (await sshStore.ListOrgSharedAsync(orgId, ct))
+                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(t => new
+                {
+                    id = t.Id,
+                    name = t.Name,
+                    host = t.Host,
+                    port = t.Port,
+                    username = t.Username,
+                    rootPath = t.RootPath,
+                    pinnedHostKeyFingerprint = t.PinnedHostKeyFingerprint,
+                    isInternalHost = t.IsInternalHost,
+                    allowSelfHost = t.AllowSelfHost,
+                    lastVerifiedAt = t.LastVerifiedAt,
+                    scope = t.HostScope,
+                })
+                .ToList();
+
         var payload = new
         {
             people,
@@ -358,6 +446,10 @@ public sealed class AdminInspectHarnessTool : ITool
             externalMemory,
             mcpServers,
             networkDestinations,
+            externalGovernance,
+            workspaceHosts,
+            lanBridges,
+            sshTargets,
         };
 
         return ToolResult.Ok(JsonSerializer.Serialize(payload, JsonOptions), vis);

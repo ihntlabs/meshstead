@@ -83,6 +83,12 @@ async function confirmRevoke() {
     // Error toast is handled by useWorkspaceHosts.
   }
 }
+
+defineExpose({
+  openCreate: () => {
+    if (allowWorkspaceHosts.value) pairOpen.value = true
+  },
+})
 </script>
 
 <template>

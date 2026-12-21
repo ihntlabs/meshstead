@@ -252,7 +252,9 @@ describe('AgentsPage containers', () => {
   it('a_new_agent_has_no_checkbox', async () => {
     const { wrapper } = await mountContainers(false)
 
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
 
     expect(wrapper.find('#agent-containers').exists()).toBe(false)
@@ -602,7 +604,9 @@ describe('AgentsPage', () => {
 
   it('a_model_typed_before_the_providers_arrive_is_kept', async () => {
     const { wrapper, release } = await mountToolsPage({ deferProviders: true })
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     await wrapper.get('input#agent-model').setValue('typed-early')
 
@@ -617,7 +621,9 @@ describe('AgentsPage', () => {
     fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     )
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     await wrapper.get('input#agent-id').setValue('ada')
     await wrapper.get('input#agent-model').setValue('deepseek-flash')
@@ -935,7 +941,9 @@ describe('AgentsPage', () => {
     fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     )
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
     await wrapper.get('input#agent-id').setValue('ada')

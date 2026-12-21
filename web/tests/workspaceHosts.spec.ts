@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { AdminWorkspaceHostView } from '@/features/admin/workspaceHostsApi'
+import ExternalHostsTab from '@/features/admin/pages/ExternalHostsTab.vue'
 import InfrastructureSafetyPage from '@/features/admin/pages/InfrastructureSafetyPage.vue'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { useSession } from '@/features/auth/store'
@@ -55,10 +56,10 @@ const healthySandbox = {
 
 const mounted: VueWrapper[] = []
 
-function mountSandbox(routes: Record<string, Route>) {
+function mountExternalHosts(routes: Record<string, Route>) {
   const stub = stubApi({
-    'GET /api/admin/sandbox': { status: 200, body: healthySandbox },
-    'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
+    'GET /api/admin/bridges': { status: 200, body: { allowLanBridges: true, bridges: [] } },
+    'GET /api/admin/ssh-targets': { status: 200, body: { allowSshWorkspaces: true, allowPersonalSshWorkspaces: true, targets: [] } },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/rooms': {
@@ -94,7 +95,7 @@ function mountSandbox(routes: Record<string, Route>) {
   })
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(SandboxPage, {
+  const wrapper = mount(ExternalHostsTab, {
     global: { plugins: [pinia, queryPlugin(testQueryClient())] },
     attachTo: document.body,
   })
@@ -102,7 +103,7 @@ function mountSandbox(routes: Record<string, Route>) {
   return { wrapper, ...stub }
 }
 
-describe('WorkspaceHostsPanel on SandboxPage', () => {
+describe('WorkspaceHostsPanel on ExternalHostsTab', () => {
   afterEach(() => {
     while (mounted.length) mounted.pop()?.unmount()
     document.body.innerHTML = ''
@@ -139,10 +140,34 @@ describe('WorkspaceHostsPanel on SandboxPage', () => {
 
     expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual([
       'Sandbox',
+      'Hosts & bridges',
       'Network rules',
-      'LAN bridges',
       'Approvals',
     ])
+  })
+
+  it('keeps SandboxPage focused on Sandbox and links to Hosts & bridges', async () => {
+    stubApi({
+      'GET /api/admin/sandbox': { status: 200, body: healthySandbox },
+      'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(SandboxPage, {
+      global: {
+        plugins: [pinia, queryPlugin(testQueryClient())],
+        stubs: { RouterLink: { props: ['to'], template: '<a :href="String(to)"><slot /></a>' } },
+      },
+    })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.find('[data-workspace-hosts-panel]').exists()).toBe(false)
+    expect(wrapper.find('[data-ssh-targets-panel]').exists()).toBe(false)
+    expect(wrapper.get('[data-hosts-callout]').text()).toContain('Hosts & bridges')
   })
 
   it('renders paired workspace hosts, toggles kill-switch, and pairs a new host', async () => {
@@ -159,7 +184,7 @@ describe('WorkspaceHostsPanel on SandboxPage', () => {
         acpAgents: [],
       }),
     ]
-    const { wrapper, fetchMock } = mountSandbox({
+    const { wrapper, fetchMock } = mountExternalHosts({
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts } },
       'PUT /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: false } },
       'POST /api/admin/workspace-hosts/pair-codes': {
@@ -212,7 +237,7 @@ describe('WorkspaceHostsPanel on SandboxPage', () => {
   })
 
   it('edits host scope, toggles pause, and revokes via ConfirmDialog', async () => {
-    const { wrapper, fetchMock } = mountSandbox({
+    const { wrapper, fetchMock } = mountExternalHosts({
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [makeHost()] } },
       'PUT /api/admin/workspace-hosts/h1/scope': {
         status: 200,
@@ -264,7 +289,7 @@ describe('WorkspaceHostsPanel on SandboxPage', () => {
   })
 
   it('shows disabled banner when allowWorkspaceHosts is false and empty state when enabled with 0 hosts', async () => {
-    const off = mountSandbox({
+    const off = mountExternalHosts({
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: false, hosts: [] } },
     })
     for (let i = 0; i < 4; i++) await flush()
@@ -272,7 +297,7 @@ describe('WorkspaceHostsPanel on SandboxPage', () => {
     expect((off.wrapper.get('[data-open-pair-workspace-host]').element as HTMLButtonElement).disabled).toBe(true)
     off.wrapper.unmount()
 
-    const empty = mountSandbox({
+    const empty = mountExternalHosts({
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     })
     for (let i = 0; i < 4; i++) await flush()

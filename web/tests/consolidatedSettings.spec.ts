@@ -160,7 +160,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/network': { status: 200, body: [] },
       'GET /api/admin/standing-approvals': { status: 200, body: [] },
     })
-    expect(infra.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'])
+    expect(infra.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sandbox', 'Hosts & bridges', 'Network rules', 'Approvals'])
     expect(infra.wrapper.text()).toContain('Connected.')
 
     await infra.wrapper.get('[data-tab="network"]').trigger('click')

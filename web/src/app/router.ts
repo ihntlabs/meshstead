@@ -50,7 +50,7 @@ const LEGACY_TAB_REDIRECTS: Record<string, Record<string, { path: string; tab?: 
     plugins: { path: '/admin/integrations', tab: 'plugins' },
     oauth: { path: '/admin/integrations', tab: 'oauth' },
     webhooks: { path: '/admin/integrations', tab: 'webhooks' },
-    'lan-bridges': { path: '/admin/infrastructure', tab: 'lan-bridges' },
+    'lan-bridges': { path: '/admin/infrastructure', tab: 'hosts' },
   },
   '/settings/memory': {
     'external-memory': { path: '/admin/agents', tab: 'capabilities' },
@@ -135,7 +135,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/audit', redirect: (to) => redirectWithQuery(to, '/admin/org', 'audit'), meta: { admin: true } },
       { path: '/admin/usage', redirect: (to) => redirectWithQuery(to, '/admin/agents', 'usage'), meta: { admin: true } },
       { path: '/admin/sandbox', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'sandbox'), meta: { admin: true } },
-      { path: '/admin/lan-bridges', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'lan-bridges'), meta: { admin: true } },
+      { path: '/admin/lan-bridges', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'hosts'), meta: { admin: true } },
       { path: '/admin/webhooks', redirect: (to) => redirectWithQuery(to, '/admin/integrations', 'webhooks'), meta: { admin: true } },
       { path: '/admin/network', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'network'), meta: { admin: true } },
       { path: '/admin/approvals', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'approvals'), meta: { admin: true } },

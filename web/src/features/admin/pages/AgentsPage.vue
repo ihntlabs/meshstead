@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Globe, Plus } from '@lucide/vue'
+import { Plus } from '@lucide/vue'
 import { shallowRef } from 'vue'
 import { nouns } from '@/shared/nouns'
 import { cn } from '@/shared/lib/utils'
@@ -16,6 +16,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Textarea } from '@/shared/ui/textarea'
 import A2aPeerDialog from '../components/A2aPeerDialog.vue'
+import AddAgentChooserDialog from '../components/AddAgentChooserDialog.vue'
 import AdminPage from '../components/AdminPage.vue'
 import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import AgentKnowledgePicker from '../components/AgentKnowledgePicker.vue'
@@ -69,6 +70,7 @@ const {
   save,
 } = useAgents()
 
+const addAgentChooserOpen = shallowRef(false)
 const a2aDialogOpen = shallowRef(false)
 const a2aDialogAgent = shallowRef<typeof editingAgent.value>(null)
 
@@ -103,14 +105,11 @@ function openEditA2a() {
         <SpeakerAvatar :name="agent.displayName" agent size="sm" />
         {{ agent.displayName }}
         <Badge v-if="agent.runtime === 'ExternalA2a'" variant="secondary" data-a2a-peer-badge class="text-[0.6875rem]">A2A Peer</Badge>
+        <Badge v-else-if="agent.runtime === 'ExternalAcp'" variant="secondary" data-acp-agent-badge class="text-[0.6875rem]">CLI · ACP</Badge>
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" :disabled="busy" @click="startNew">
+      <Button type="button" variant="outline" data-open-add-agent class="h-11 pointer-coarse:min-h-11" :disabled="busy" @click="addAgentChooserOpen = true">
         <Plus data-icon="inline-start" />
-        New agent
-      </Button>
-      <Button type="button" variant="outline" data-open-add-a2a-peer class="h-11 pointer-coarse:min-h-11" :disabled="busy" @click="openAddA2a">
-        <Globe data-icon="inline-start" />
-        Add A2A peer
+        Add agent
       </Button>
     </div>
 
@@ -368,5 +367,6 @@ function openEditA2a() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <AddAgentChooserDialog v-model:open="addAgentChooserOpen" @select-native="startNew" @select-a2a="openAddA2a" />
   </AdminPage>
 </template>

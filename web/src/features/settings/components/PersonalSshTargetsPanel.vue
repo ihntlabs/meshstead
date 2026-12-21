@@ -75,15 +75,21 @@ async function runTest(t: PersonalSshTargetView) {
     testingId.value = null
   }
 }
+
+defineExpose({
+  openCreate: () => {
+    if (allowSsh.value) createOpen.value = true
+  },
+})
 </script>
 
 <template>
   <Card data-personal-ssh-targets-panel>
     <CardHeader class="flex flex-row flex-wrap items-center justify-between gap-2">
       <div class="space-y-1">
-        <CardTitle>Personal SSH targets</CardTitle>
+        <CardTitle>Personal SSH servers</CardTitle>
         <CardDescription>
-          Connect your own remote servers over SSH for private 1-on-1 chats with pinned host fingerprints and memory-only keys.
+          Agentless remote Linux or macOS servers over OpenSSH for private 1-on-1 workspaces.
         </CardDescription>
       </div>
       <Button
