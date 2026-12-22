@@ -58,6 +58,7 @@ public class MyProfileTests(MeshsteadFixture f) : IAsyncLifetime
         });
         var me = (await meRes.ReadAsJsonAsync<MeResponse>()).ShouldNotBeNull();
         me.DisplayName.ShouldBe("Amanda J.");
+        me.AppVersion.ShouldNotBeNullOrWhiteSpace();
 
         // Admin's profile is untouched, and blank optional fields normalize to null.
         var adminProfileRes = await f.Host.Scenario(s =>

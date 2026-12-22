@@ -7,4 +7,5 @@ public sealed record MeResponse(
     string DisplayName,
     OrgRole Role,
     string OrgName,
-    IReadOnlyList<string>? EnabledPlugins = null);
+    IReadOnlyList<string>? EnabledPlugins = null,
+    string? AppVersion = null);

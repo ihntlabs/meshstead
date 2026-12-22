@@ -607,21 +607,6 @@
   .check:checked::after { scale: 1; }
   .check:disabled { opacity: 0.5; cursor: not-allowed; }
 
-  /* Toasts: a small card in the theme's own colours; the icon alone carries the kind. */
-  .meshstead-toast[data-sonner-toast] {
-    gap: 0.625rem;
-    padding: 0.8125rem 1rem;
-    border-radius: var(--radius-2xl);
-    box-shadow: var(--elevation-2);
-    font-family: var(--font-body);
-    font-size: 0.9375rem;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-  .meshstead-toast[data-type="success"] [data-icon] { color: var(--primary); }
-  .meshstead-toast[data-type="error"] [data-icon] { color: var(--destructive); }
-  .meshstead-toast[data-type="info"] [data-icon] { color: var(--notice-strong); }
-  .meshstead-toast [data-icon] svg { width: 1.125rem; height: 1.125rem; }
 
   /* Phone pages slide in the direction of travel (set on <html> by the router; see app/router.ts). */
   @media (max-width: 1023.98px) {
@@ -882,3 +867,43 @@
   .hljs-type, .hljs-class .hljs-title, .hljs-title.class_ { color: var(--code-type); }
   .hljs-meta, .hljs-variable, .hljs-tag, .hljs-subst { color: var(--code-meta); }
 }
+
+/* Toasts: unlayered so Meshstead's semantic tokens beat vue-sonner/style.css (which is unlayered). */
+.meshstead-toast[data-sonner-toast][data-styled='true'] {
+  gap: 0.625rem;
+  padding: 0.8125rem 1rem;
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--elevation-2);
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+[data-sonner-toaster] .meshstead-toast[data-sonner-toast][data-styled='true'] [data-description] {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+[data-sonner-toaster] .meshstead-toast[data-sonner-toast][data-styled='true'] [data-button] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-radius: var(--radius-lg);
+  padding: 0 0.75rem;
+  height: 2rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+[data-sonner-toaster] .meshstead-toast[data-sonner-toast][data-styled='true'] [data-cancel] {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border-radius: var(--radius-lg);
+  padding: 0 0.75rem;
+  height: 2rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.meshstead-toast[data-sonner-toast][data-type="success"] [data-icon] { color: var(--primary); }
+.meshstead-toast[data-sonner-toast][data-type="error"] [data-icon] { color: var(--destructive); }
+.meshstead-toast[data-sonner-toast][data-type="info"] [data-icon] { color: var(--notice-strong); }
+.meshstead-toast[data-sonner-toast] [data-icon] svg { width: 1.125rem; height: 1.125rem; }
