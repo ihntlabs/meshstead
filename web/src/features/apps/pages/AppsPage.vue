@@ -22,6 +22,7 @@ import AppRunnerView from '../components/AppRunnerView.vue'
 import { useApps } from '../composables/useApps'
 import type { AppFilter, AppScopeKind, UpdateAppInput } from '../types'
 
+const AppEditDialog = defineAsyncComponent(() => import('../components/AppEditDialog.vue'))
 const AppSettingsDialog = defineAsyncComponent(() => import('../components/AppSettingsDialog.vue'))
 
 const {
@@ -48,6 +49,8 @@ const {
 } = useApps()
 
 const builderDialogOpen = ref(false)
+const editDialogOpen = ref(false)
+const editBusy = ref(false)
 const settingsOpen = ref(false)
 const pendingSettingsAppId = ref<string | null>(null)
 
@@ -93,6 +96,18 @@ async function handleLaunch(payload: {
 }) {
   const ok = await launchBuilderChat(payload)
   if (ok) builderDialogOpen.value = false
+}
+
+async function handleEditSubmit(payload: { changeNote: string; agentId: string }) {
+  const target = detailQuery.data.value
+  if (!target || editBusy.value) return
+  editBusy.value = true
+  try {
+    const ok = await openEditInChat(target, payload)
+    if (ok) editDialogOpen.value = false
+  } finally {
+    editBusy.value = false
+  }
 }
 
 function handleSaveSettings(input: UpdateAppInput) {
@@ -160,6 +175,7 @@ function handleDelete() {
           @back="backToGallery"
           @reload="() => { detailQuery.refetch(); bundleQuery.refetch() }"
           @settings="openSettingsForRunner"
+          @open-edit-dialog="editDialogOpen = true"
           @edit-in-chat="(prompt) => openEditInChat(detailQuery.data.value!, prompt)"
         />
       </template>
@@ -285,6 +301,15 @@ function handleDelete() {
           />
         </DialogContent>
       </Dialog>
+
+      <AppEditDialog
+        v-if="editDialogOpen"
+        v-model:open="editDialogOpen"
+        :app="detailQuery.data.value ?? null"
+        :agents="availableAgents"
+        :busy="editBusy"
+        @submit="handleEditSubmit"
+      />
 
       <AppSettingsDialog
         v-if="settingsOpen"

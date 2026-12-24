@@ -77,7 +77,7 @@ describe('appSdkShim & builderPrompt', () => {
     expect(css).not.toContain('display:none')
   })
 
-  it('includes 5 realistic starters, Tier 2 APIs, limits, and hard boundaries in builder prompt', () => {
+  it('includes 5 realistic starters, scope hint, and concise human drafts without boilerplate walls', () => {
     expect(APP_STARTER_TEMPLATES).toHaveLength(5)
     expect(APP_STARTER_TEMPLATES.map((t) => t.label)).toEqual([
       'Garden Tracker',
@@ -95,39 +95,42 @@ describe('appSdkShim & builderPrompt', () => {
     const prompt = buildAppBuilderPrompt({
       idea: 'Track backyard tomato yields',
       scopeKind: 'Group',
+      groupIds: ['group-home'],
       groupNames: ['Household'],
     })
 
-    expect(prompt).toContain('Track backyard tomato yields')
-    expect(prompt).toContain('Group (Household)')
-    expect(prompt).toContain('5 MiB')
-    expect(prompt).toContain("connect-src 'none'")
-    expect(prompt).toContain('window.meshstead.db')
-    expect(prompt).toContain('window.meshstead.files')
-    expect(prompt).toContain('window.meshstead.lists')
-    expect(prompt).toContain('window.meshstead.storage')
-    expect(prompt).toContain('no custom backend server process')
-    expect(prompt).toContain('no public unauthenticated websites')
-    expect(prompt).toContain('enterprise CRMs or ERPs')
-    expect(prompt).toContain('tool_search("app")')
-    expect(prompt).toContain('app_publish')
+    expect(prompt.split('\n')).toHaveLength(2)
+    expect(prompt).toBe(
+      'Build a Meshstead App for me (share with: Group (Household (groupId: group-home))): Track backyard tomato yields\n'
+      + 'Use tool_search("app") to load the Meshstead App tools and check the runtime limits before starting.',
+    )
+    expect(prompt).not.toContain('connect-src')
     expect(prompt).not.toContain('—')
 
-    const editPrompt = buildAppEditPrompt({
+    const editBlank = buildAppEditPrompt({
       id: 'a1',
       name: 'Garden Tracker',
       slug: 'garden-tracker',
       currentVersion: 2,
       sourceWorkspacePath: 'apps/garden-tracker/index.html',
     })
-    expect(editPrompt).toContain('Garden Tracker')
-    expect(editPrompt).toContain('apps/garden-tracker/index.html')
-    expect(editPrompt).toContain('window.meshstead.db')
-    expect(editPrompt).toContain('window.meshstead.files')
-    expect(editPrompt).toContain('window.meshstead.lists')
-    expect(editPrompt).toContain('enterprise CRMs or ERPs')
-    expect(editPrompt).toContain('tool_search("app")')
-    expect(editPrompt).not.toContain('—')
+    expect(editBlank).toBe(
+      'I want to update my Meshstead App "Garden Tracker" (slug: garden-tracker). Use tool_search("app") to inspect it first.',
+    )
+
+    const editWithNote = buildAppEditPrompt(
+      {
+        id: 'a1',
+        name: 'Garden Tracker',
+        slug: 'garden-tracker',
+        currentVersion: 2,
+        sourceWorkspacePath: 'apps/garden-tracker/index.html',
+      },
+      'Move saved data to SQLite',
+    )
+    expect(editWithNote).toBe(
+      'Update my Meshstead App "Garden Tracker" (slug: garden-tracker): Move saved data to SQLite. Use tool_search("app") to inspect and republish it.',
+    )
   })
 
   it('evicts oldest entries and enforces byte caps in createBoundedDataUrlCache', () => {

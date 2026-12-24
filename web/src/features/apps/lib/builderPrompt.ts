@@ -54,6 +54,12 @@ export const APP_STARTER_TEMPLATES: readonly AppStarterTemplate[] = [
   },
 ]
 
+export const APP_EDIT_QUICK_CHIPS: readonly string[] = [
+  'Fix a mobile layout issue',
+  'Add a filter or summary view',
+  'Move saved data to SQLite',
+]
+
 export interface BuildAppPromptInput {
   idea: string
   scopeKind: AppScopeKind
@@ -80,57 +86,30 @@ function formatTargetScope(
 }
 
 /**
- * Generates the seeded chat prompt for building and publishing a persistent Meshstead App.
- * Explicitly states sandbox, storage, and bundling limits so agents stay inside supported scope.
+ * Generates a concise chat draft for building a Meshstead App.
+ * Agents load full runtime limits and API contracts from tool_search("app").
  */
 export function buildAppBuilderPrompt({ idea, scopeKind, groupIds = [], groupNames = [] }: BuildAppPromptInput): string {
   const trimmedIdea = idea.trim()
   const targetScope = formatTargetScope(scopeKind, groupIds, groupNames)
 
   return [
-    'Build and publish a Meshstead App for me.',
-    '',
-    `Goal: ${trimmedIdea}`,
-    `Sharing scope: ${targetScope}`,
-    '',
-    'Environment and built-in APIs:',
-    '- Single self-contained HTML file or multi-file workspace project (e.g. my-app/index.html with relative CSS, JS, and PNG/JPEG/GIF/WebP assets). app_publish inlines local assets up to a 5 MiB final bundle (max 32 assets).',
-    '- Offline sandbox (connect-src \'none\'): no external CDNs, external fonts, or network fetch() calls.',
-    '- Per-app SQLite database via window.meshstead.db: query(sql, params?) and exec(sql, params?), up to 50 MiB, parameterized queries only. Use this for structured records, filters, and logs.',
-    '- Per-app file and photo storage via window.meshstead.files: list(), upload(fileOrObj), getDataUrl(fileId), delete(fileId). Up to 5 MiB per file, 50 files and 50 MiB per app (PNG, JPEG, GIF, WebP, PDF, plain text, CSV, JSON; SVG is blocked).',
-    '- Meshstead Shared Lists bridge via window.meshstead.lists: list(), addItem(listId, text), addItems(listId, texts) up to 25 items per call (30 writes/min).',
-    '- Key-value settings store via window.meshstead.storage: get, set, delete, list (up to 200 keys x 64 KiB each).',
-    '- Use Meshstead theme CSS variables (--color-background-primary, --color-background-secondary, --color-text-primary, --color-text-secondary, --color-border-primary, --color-background-inverse, --font-sans, --font-mono, --border-radius-md) and listen to window.meshstead.onThemeChange for light/dark updates.',
-    '',
-    'Scope check:',
-    'Meshstead Apps run inside an offline iframe (connect-src \'none\'). They have no custom backend server process, no public unauthenticated websites, and are not enterprise CRMs or ERPs. If this request crosses those limits, tell me before writing code and propose a focused mini-app subset or a standalone project.',
-    '',
-    'Workflow:',
-    '1. Call tool_search("app") to load the Meshstead App tools.',
-    '2. Build a clean, mobile-friendly single-file or multi-file workspace app using window.meshstead.db, .files, .lists, or .storage as needed, with clear empty and error states.',
-    '3. Publish the finished app with app_publish using the requested sharing scope above, then share the app link.',
+    `Build a Meshstead App for me (share with: ${targetScope}): ${trimmedIdea}`,
+    'Use tool_search("app") to load the Meshstead App tools and check the runtime limits before starting.',
   ].join('\n')
 }
 
-export function buildAppEditPrompt(app: {
-  name: string
-  slug: string
-  id: string
-  currentVersion: number
-  sourceWorkspacePath?: string | null
-}): string {
-  const sourceLine = app.sourceWorkspacePath?.trim()
-    ? `Source workspace: ${app.sourceWorkspacePath.trim()} (edit these files in place and pass this path to app_publish).`
-    : 'No source workspace path is recorded for this app. Check app_list or recreate it in a workspace folder before republishing.'
-
-  return [
-    `Update my Meshstead App "${app.name}" (slug: ${app.slug}, current version: v${app.currentVersion}).`,
-    sourceLine,
-    '',
-    'Environment limits: single HTML file or multi-file workspace project bundled by app_publish (<= 5 MiB final bundle, max 32 local assets), offline connect-src \'none\' iframe with no external CDNs or fetch() calls.',
-    'Available APIs: window.meshstead.db (SQLite, 50 MiB), window.meshstead.files (photos/files, 5 MiB each / 50 MiB total, no SVG), window.meshstead.lists (Shared Lists bridge), and window.meshstead.storage (JSON KV, 200 keys x 64 KiB).',
-    'Hard boundaries: no custom backend server process, no public unauthenticated websites, and no enterprise CRMs or ERPs.',
-    '',
-    'Call tool_search("app") to load the app tools, inspect the current app, and ask what changes I want before publishing the next version.',
-  ].join('\n')
+/**
+ * Generates a concise chat draft for updating an existing Meshstead App.
+ * Agents discover source workspace paths and limits via tool_search("app") / app_list.
+ */
+export function buildAppEditPrompt(
+  app: { name: string; slug: string; id: string; currentVersion: number; sourceWorkspacePath?: string | null },
+  changeNote?: string,
+): string {
+  const note = changeNote?.trim()
+  if (note) {
+    return `Update my Meshstead App "${app.name}" (slug: ${app.slug}): ${note}. Use tool_search("app") to inspect and republish it.`
+  }
+  return `I want to update my Meshstead App "${app.name}" (slug: ${app.slug}). Use tool_search("app") to inspect it first.`
 }
