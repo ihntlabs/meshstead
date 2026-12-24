@@ -82,6 +82,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/channels/slack"] = Audience.AdminPolicy,
         ["PUT /api/admin/channels/slack"] = Audience.AdminPolicy,
         ["PUT /api/admin/channels/slack/agents/{agentId}"] = Audience.AdminPolicy,
+        ["GET /api/admin/channels/bridges"] = Audience.AdminPolicy,
+        ["POST /api/admin/channels/bridges"] = Audience.AdminPolicy,
+        ["PUT /api/admin/channels/bridges/{slug}"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/channels/bridges/{slug}"] = Audience.AdminPolicy,
+        ["POST /api/admin/channels/bridges/{slug}/rotate-secret"] = Audience.AdminPolicy,
+        ["POST /api/admin/channels/bridges/{slug}/test"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}/chatgpt-sign-in/{signInId}"] = Audience.AdminPolicy,
         ["POST /api/admin/providers/{name}/chatgpt-sign-in"] = Audience.AdminPolicy,
@@ -319,6 +325,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         // Org-scoped inbound webhooks
         ["POST /api/webhooks/{slug}"] = Audience.Anonymous,
+        ["POST /api/channels/bridges/{slug}/inbound"] = Audience.Anonymous,
         ["GET /api/webhooks"] = Audience.Member,
         ["GET /api/admin/webhooks"] = Audience.AdminPolicy,
         ["POST /api/admin/webhooks"] = Audience.AdminPolicy,

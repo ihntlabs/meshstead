@@ -353,7 +353,10 @@ builder.Services.AddSingleton<ISlackSocketClient, SlackSocketClient>();
 builder.Services.AddSingleton<SlackChannel>();
 builder.Services.AddSingleton<IMessagingChannel>(sp => sp.GetRequiredService<SlackChannel>());
 builder.Services.AddSingleton<IDeliveryChannel>(sp => sp.GetRequiredService<SlackChannel>());
+builder.Services.AddSingleton<Meshstead.Web.Channels.Bridges.IBridgeHttpSender>(sp =>
+    new Meshstead.Web.Channels.Bridges.GuardedBridgeHttpSender(sp.GetRequiredService<Meshstead.Tools.GuardFloor>()));
 builder.Services.AddSingleton<ChannelDirectory>();
+builder.Services.AddHostedService<Meshstead.Web.Channels.Bridges.BridgeDirectoryWarmupService>();
 builder.Services.AddSingleton<ChannelSecretStore>();
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ChannelSecretStore>());
 builder.Services.AddSingleton<IChannelInboundSink, ChannelInboundProcessor>();
@@ -712,6 +715,11 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt).UseOptimisticConcurrency(true);
         // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
+        opts.Schema.For<ChannelBridgeConfig>()
+            .UniqueIndex(UniqueIndexType.Computed, ChannelBridgeConfig.UniqueIndex, c => c.OrgId, c => c.Slug)
+            .Index(c => c.OrgId)
+            .Index(c => c.Slug)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
         opts.Schema.For<ChannelLinkCode>().Index(c => c.PersonId).UseOptimisticConcurrency(true);
         // Personal companion devices (meshstead-node): looked up by token hash on NodeDevice auth and listed by person/org.
@@ -773,6 +781,7 @@ builder.Services.AddMarten(sp =>
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
+            [ChannelBridgeConfig.UniqueIndex] = ("A channel bridge with this slug was saved at the same moment.", "a channel bridge slug"),
             [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
             [Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex] = ("A workspace binding for this workspace was saved at the same moment.", "a workspace binding"),
             [Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex] = ("An external agent session for this thread was saved at the same moment.", "an external agent session"),

@@ -167,6 +167,10 @@ public sealed class ChannelTurnNotifier(
             if (!ctx.Audience.Contains(new PersonId(account.PersonId)))
                 continue;
 
+            // bridge-v1 does not define streaming token draft events.
+            if (ChannelBridgeRules.IsBridgeChannelId(account.ChannelId))
+                continue;
+
             var channel = channels.Find(account.ChannelId);
             if (channel is null)
                 continue;

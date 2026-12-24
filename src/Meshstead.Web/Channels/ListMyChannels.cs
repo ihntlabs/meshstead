@@ -47,6 +47,10 @@ public static class ListMyChannelsEndpoint
         var configsTask = batch.Query<ChannelConfig>()
             .Where(c => c.OrgId == caller.OrgId && c.Enabled)
             .ToList();
+        var bridgesTask = batch.Query<ChannelBridgeConfig>()
+            .Where(b => b.OrgId == caller.OrgId && b.Enabled)
+            .OrderBy(b => b.DisplayName)
+            .ToList();
         var accountsTask = batch.Query<ChannelAccount>()
             .Where(a => a.OrgId == caller.OrgId && a.PersonId == caller.Id)
             .ToList();
@@ -57,6 +61,7 @@ public static class ListMyChannelsEndpoint
         await batch.Execute(ct);
 
         var configs = await configsTask;
+        var bridges = await bridgesTask;
         var accounts = (await accountsTask).ToDictionary(a => a.ChannelId, StringComparer.Ordinal);
         var agents = (await agentsTask).ToDictionary(a => a.Id, StringComparer.Ordinal);
 
@@ -68,7 +73,7 @@ public static class ListMyChannelsEndpoint
         var roomMap = rooms.Where(r => !r.Gone && r.People.Contains(caller.Id)).ToDictionary(r => r.Id);
         var threadMap = threads.Where(t => !t.Closed).ToDictionary(t => t.Id);
 
-        return channels.All.Select(ch =>
+        var result = channels.All.Select(ch =>
         {
             var channelConfigs = configs.Where(c => c.ChannelId == ch.ChannelId && !string.IsNullOrEmpty(c.ProtectedSecret)).ToList();
             var orgCfg = channelConfigs.FirstOrDefault(c => string.IsNullOrEmpty(c.AgentId));
@@ -125,5 +130,36 @@ public static class ListMyChannelsEndpoint
                 agentBots,
                 inviteUrl);
         }).ToList();
+
+        foreach (var bridge in bridges)
+        {
+            accounts.TryGetValue(bridge.ChannelId, out var acct);
+
+            string? activeRoomName = null;
+            if (acct?.ActiveRoomId is { } rid && roomMap.TryGetValue(rid, out var activeRoom))
+                activeRoomName = activeRoom.Name;
+
+            string? activeThreadTitle = null;
+            if (acct?.ActiveThreadId is { } tid && threadMap.TryGetValue(tid, out var activeThread))
+                activeThreadTitle = activeThread.Title;
+
+            result.Add(new MyChannelView(
+                bridge.ChannelId,
+                bridge.DisplayName,
+                !string.IsNullOrEmpty(bridge.ProtectedSigningSecret),
+                null,
+                bridge.SupportsThreads,
+                acct is not null,
+                acct?.DeliveryEnabled ?? false,
+                acct?.ExternalDisplay,
+                acct?.LinkedAt,
+                acct?.LastDeliveredAt,
+                acct?.ActiveAgentId,
+                activeRoomName,
+                activeThreadTitle,
+                []));
+        }
+
+        return result;
     }
 }

@@ -327,4 +327,64 @@ describe('ChannelsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/slack')
   })
+
+  it('lists_enabled_custom_bridge_for_link_code_generation_and_unlink', async () => {
+    const bridgeChannel = {
+      channelId: 'bridge:matrix',
+      displayName: 'Matrix',
+      configured: true,
+      botHandle: null,
+      threadedMode: false,
+      linked: false,
+      deliveryEnabled: false,
+      externalDisplay: null,
+      linkedAt: null,
+      lastDeliveredAt: null,
+      activeAgentId: null,
+      activeRoomName: null,
+      activeThreadTitle: null,
+      agentBots: [],
+    }
+
+    const { wrapper, calls } = await mountPage({
+      'GET /api/me/channels': { status: 200, body: [bridgeChannel] },
+      'POST /api/me/channels/bridge%3Amatrix/link-code': {
+        status: 200,
+        body: { code: 'MATX-1234-5678', deepLinkUrl: '', expiresAt: '2030-11-27T12:10:00Z' },
+      },
+    })
+
+    expect(wrapper.get('[data-channel-tab="bridge:matrix"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-generic-channel-bridge-badge]').text()).toBe('Custom bridge')
+
+    await wrapper.get('[data-generic-channel-link-button]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/me/channels/bridge%3Amatrix/link-code')
+    expect(wrapper.get('[data-generic-channel-link-code]').text()).toContain('MATX-1234-5678')
+    expect(wrapper.find('[data-generic-copy-link-code]').exists()).toBe(true)
+
+    const linkedPage = await mountPage({
+      'GET /api/me/channels': {
+        status: 200,
+        body: [{
+          ...bridgeChannel,
+          linked: true,
+          deliveryEnabled: true,
+          externalDisplay: '@alice:example.com',
+          linkedAt: '2030-11-27T12:00:00Z',
+        }],
+      },
+      'DELETE /api/me/channels/bridge%3Amatrix': { status: 204 },
+    })
+
+    expect(linkedPage.wrapper.get('[data-channel-panel="bridge:matrix"]').text()).toContain('@alice:example.com')
+    await linkedPage.wrapper.get('[data-generic-channel-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).not.toContain('DELETE /api/me/channels/bridge%3Amatrix')
+    const confirmBridge = document.body.querySelector('[data-testid="confirm-unlink-channel"]') as HTMLButtonElement
+    expect(confirmBridge).toBeTruthy()
+    confirmBridge.click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('DELETE /api/me/channels/bridge%3Amatrix')
+  })
 })

@@ -69,6 +69,8 @@ export const keys = {
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
     /** The org's Slack bot status, for Integrations & Bots → Messaging bots. */
     adminSlack: () => ['channels', 'admin', 'slack'] as const,
+    /** The org's custom HTTP channel bridges, for Integrations & Bots → Messaging bots. */
+    adminBridges: () => ['channels', 'admin', 'bridges'] as const,
   },
   apiKeys: {
     /** Every personal API key query. */

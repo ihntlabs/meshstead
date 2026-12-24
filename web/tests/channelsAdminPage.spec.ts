@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChannelsAdminPage from '@/features/admin/pages/ChannelsAdminPage.vue'
-import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+import { flush, openedMenu, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
 const mounted: VueWrapper[] = []
 
@@ -57,6 +57,7 @@ async function mountAdminChannels(extra: Record<string, Route> = {}) {
         ],
       },
     },
+    'GET /api/admin/channels/bridges': { status: 200, body: [] },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': {
@@ -235,5 +236,170 @@ describe('ChannelsAdminPage', () => {
     await body.get('[data-agent-bot-dialog] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/slack/agents/bill')
+  })
+
+  it('creates_a_matrix_bridge_from_preset_reveals_secret_copies_inbound_url_tests_rotates_and_removes', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+
+    const createdBridge = {
+      slug: 'matrix',
+      channelId: 'bridge:matrix',
+      displayName: 'Matrix',
+      preset: 'matrix' as const,
+      outboundUrl: 'https://matrix.example.com/meshstead/outbound',
+      enabled: true,
+      allowPrivateNetwork: false,
+      supportsEdits: true,
+      supportsButtons: false,
+      supportsThreads: true,
+      supportsTyping: true,
+      supportsFiles: true,
+      signingSecretSet: true,
+      signingSecretLast4: '9xyz',
+      inboundWebhookPath: '/api/channels/bridges/matrix/inbound',
+      inboundWebhookUrl: null,
+      linkedCount: 1,
+      updatedAt: '2026-12-23T22:30:00Z',
+    }
+    let bridgeList = [] as typeof createdBridge[]
+
+    const { wrapper, calls, fetchMock } = await mountAdminChannels({
+      'POST /api/admin/channels/bridges': {
+        status: 201,
+        body: { bridge: createdBridge, signingSecret: 'whsec_test_matrix_secret_9xyz' },
+      },
+      'PUT /api/admin/channels/bridges/matrix': {
+        status: 200,
+        body: { ...createdBridge, allowPrivateNetwork: true, supportsButtons: true },
+      },
+      'POST /api/admin/channels/bridges/matrix/test': {
+        status: 200,
+        body: { ok: true, statusCode: 200, latencyMs: 42, error: null },
+      },
+      'POST /api/admin/channels/bridges/matrix/rotate-secret': {
+        status: 200,
+        body: { bridge: { ...createdBridge, signingSecretLast4: '4rot' }, signingSecret: 'whsec_rotated_4rot' },
+      },
+      'DELETE /api/admin/channels/bridges/matrix': { status: 204 },
+    })
+
+    const baseImpl = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
+      if (key === 'GET /api/admin/channels/bridges') {
+        calls.push(key)
+        return new Response(JSON.stringify(bridgeList), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (key === 'POST /api/admin/channels/bridges') {
+        bridgeList = [createdBridge]
+      } else if (key === 'PUT /api/admin/channels/bridges/matrix') {
+        bridgeList = [{ ...createdBridge, allowPrivateNetwork: true, supportsButtons: true }]
+      } else if (key === 'DELETE /api/admin/channels/bridges/matrix') {
+        bridgeList = []
+      }
+      return baseImpl(input, init)
+    })
+
+    const body = new DOMWrapper(document.body)
+
+    // Open "+ Add bridge" menu and verify all 5 presets
+    const menu = await openedMenu(() => wrapper.get('[data-add-bridge]').trigger('click'))
+    for (const preset of ['matrix', 'signal', 'whatsapp', 'teams', 'custom']) {
+      expect(menu.querySelector(`[data-add-bridge-preset="${preset}"]`)).not.toBeNull()
+    }
+    ;(menu.querySelector('[data-add-bridge-preset="matrix"]') as HTMLElement).click()
+    for (let i = 0; i < 3; i++) await flush()
+
+    // Form has <= 6 primary fields, advanced options collapsed by default
+    expect(body.find('[data-bridge-dialog]').exists()).toBe(true)
+    expect((body.get('[data-bridge-display-name]').element as HTMLInputElement).value).toBe('Matrix')
+    expect((body.get('[data-bridge-slug]').element as HTMLInputElement).value).toBe('matrix')
+    expect(body.get('[data-bridge-slug]').attributes('autocorrect')).toBe('off')
+    expect(body.get('[data-bridge-slug]').attributes('autocapitalize')).toBe('off')
+    expect(body.get('[data-bridge-slug]').attributes('spellcheck')).toBe('false')
+    expect(body.get('[data-bridge-outbound-url]').attributes('autocorrect')).toBe('off')
+    expect(body.get('[data-bridge-outbound-url]').attributes('type')).toBe('url')
+    expect(body.get('[data-bridge-advanced]').attributes('open')).toBeUndefined()
+
+    await body.get('[data-bridge-outbound-url]').setValue('https://matrix.example.com/meshstead/outbound')
+    await body.get('[data-bridge-dialog] form').trigger('submit')
+    for (let i = 0; i < 6; i++) await flush()
+
+    expect(calls).toContain('POST /api/admin/channels/bridges')
+    const postCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/api/admin/channels/bridges') && c[1]?.method === 'POST')
+    const sent = JSON.parse(String(postCall?.[1]?.body))
+    expect(sent).toMatchObject({
+      slug: 'matrix',
+      preset: 'matrix',
+      displayName: 'Matrix',
+      outboundUrl: 'https://matrix.example.com/meshstead/outbound',
+      enabled: true,
+      allowPrivateNetwork: false,
+      supportsEdits: true,
+      supportsButtons: false,
+      supportsThreads: true,
+      supportsTyping: true,
+      supportsFiles: true,
+    })
+
+    // Rail selects the new bridge and panel shows one-time secret + copyable inbound URL
+    expect(wrapper.get('[data-channel-tab="bridge:matrix"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-bridge-secret-banner]').text()).toContain('whsec_test_matrix_secret_9xyz')
+    expect((wrapper.get('[data-bridge-inbound-url]').element as HTMLInputElement).value)
+      .toContain('/api/channels/bridges/matrix/inbound')
+
+    await wrapper.get('[data-bridge-copy-inbound]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-bridge-copy-secret]').exists()).toBe(true)
+
+    // Test bridge ping diagnostic
+    await wrapper.get('[data-bridge-test]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/admin/channels/bridges/matrix/test')
+    expect(wrapper.get('[data-bridge-test-result]').text()).toContain('42ms')
+    expect(wrapper.get('[data-bridge-test-result]').text()).toContain('HTTP 200')
+
+    // Rotate secret via ConfirmDialog
+    await wrapper.get('[data-bridge-rotate]').trigger('click')
+    await flush()
+    expect(calls).not.toContain('POST /api/admin/channels/bridges/matrix/rotate-secret')
+    ;(document.body.querySelector('[data-testid="confirm-rotate-bridge-secret"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 5; i++) await flush()
+    expect(calls).toContain('POST /api/admin/channels/bridges/matrix/rotate-secret')
+    expect(wrapper.get('[data-bridge-revealed-secret]').text()).toContain('whsec_rotated_4rot')
+
+    // Edit bridge and save
+    await wrapper.get('[data-bridge-edit]').trigger('click')
+    for (let i = 0; i < 3; i++) await flush()
+    await body.get('[data-bridge-dialog] form').trigger('submit')
+    for (let i = 0; i < 5; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/bridges/matrix')
+
+    // Remove bridge via ConfirmDialog
+    await wrapper.get('[data-bridge-remove]').trigger('click')
+    await flush()
+    expect(calls).not.toContain('DELETE /api/admin/channels/bridges/matrix')
+    ;(document.body.querySelector('[data-testid="confirm-remove-bridge"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 6; i++) await flush()
+    expect(calls).toContain('DELETE /api/admin/channels/bridges/matrix')
+  })
+
+  it('shows_validation_error_for_invalid_bridge_slug_or_url', async () => {
+    const { wrapper, calls } = await mountAdminChannels()
+    const body = new DOMWrapper(document.body)
+
+    const menu = await openedMenu(() => wrapper.get('[data-add-bridge]').trigger('click'))
+    ;(menu.querySelector('[data-add-bridge-preset="custom"]') as HTMLElement).click()
+    for (let i = 0; i < 3; i++) await flush()
+
+    await body.get('[data-bridge-slug]').setValue('INVALID SLUG!')
+    await body.get('[data-bridge-outbound-url]').setValue('ftp://nope.example.com')
+    await body.get('[data-bridge-dialog] form').trigger('submit')
+    await flush()
+
+    expect(calls).not.toContain('POST /api/admin/channels/bridges')
+    expect(body.get('[data-bridge-form-error]').text()).toContain('Slug must be')
   })
 })
