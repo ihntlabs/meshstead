@@ -193,4 +193,31 @@ public sealed class AppSqliteTests : IDisposable
         res.RowCount.ShouldBeLessThan(8);
         res.RowCount.ShouldBeGreaterThan(0);
     }
+
+    [Fact]
+    public async Task numbered_placeholders_work_and_unbound_parameters_fail_as_validation()
+    {
+        var appId = Guid.NewGuid();
+        await _service.ExecAsync(appId, "CREATE TABLE beds (id INTEGER PRIMARY KEY, name TEXT, zone TEXT)");
+        await _service.ExecAsync(appId, "INSERT INTO beds (name, zone) VALUES (?1, ?2)", Params("North", "Sun"));
+
+        var found = await _service.QueryAsync(
+            appId,
+            "SELECT name FROM beds WHERE name = ?1 OR zone = ?1",
+            Params("North"));
+        found.RowCount.ShouldBe(1);
+        found.Rows[0]["name"].ShouldBe("North");
+
+        var missingPos = await Should.ThrowAsync<AppSqlException>(() =>
+            _service.QueryAsync(appId, "SELECT ?"));
+        missingPos.IsValidation.ShouldBeTrue();
+
+        var missingNum = await Should.ThrowAsync<AppSqlException>(() =>
+            _service.QueryAsync(appId, "SELECT ?2", Params("only-one")));
+        missingNum.IsValidation.ShouldBeTrue();
+
+        var unboundNamed = await Should.ThrowAsync<AppSqlException>(() =>
+            _service.QueryAsync(appId, "SELECT :missing"));
+        unboundNamed.IsValidation.ShouldBeTrue();
+    }
 }

@@ -136,16 +136,34 @@ public sealed class AppGetBundleTool : ITool
 
         string slice;
         bool truncated;
+        int? nextOffset;
         if (offset >= totalChars)
         {
             slice = "";
             truncated = false;
+            nextOffset = null;
         }
         else
         {
-            var take = Math.Min(maxChars, totalChars - offset);
-            slice = fullHtml.Substring(offset, take);
-            truncated = offset + take < totalChars;
+            if (offset > 0 && char.IsLowSurrogate(fullHtml[offset]))
+                offset++;
+
+            if (offset >= totalChars)
+            {
+                slice = "";
+                truncated = false;
+                nextOffset = null;
+            }
+            else
+            {
+                var take = Math.Min(maxChars, totalChars - offset);
+                if (take > 1 && offset + take < totalChars && char.IsHighSurrogate(fullHtml[offset + take - 1]))
+                    take--;
+
+                slice = fullHtml.Substring(offset, take);
+                truncated = offset + take < totalChars;
+                nextOffset = truncated ? offset + take : null;
+            }
         }
 
         return ToolResult.Ok(JsonSerializer.Serialize(new
@@ -157,6 +175,7 @@ public sealed class AppGetBundleTool : ITool
             total_chars = totalChars,
             offset,
             truncated,
+            next_offset = nextOffset,
             html = slice,
         }, AppToolHelpers.JsonOptions), vis);
     }

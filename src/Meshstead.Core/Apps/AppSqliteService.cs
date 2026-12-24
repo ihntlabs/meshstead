@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Artifacts;
@@ -196,6 +197,10 @@ public sealed class AppSqliteService
             {
                 throw MapSqliteException(ex, timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout);
             }
+            catch (InvalidOperationException ex)
+            {
+                throw new AppSqlException($"SQL parameter error: {ex.Message}", isValidation: true, inner: ex);
+            }
             finally
             {
                 raw.sqlite3_set_authorizer(handle, (delegate_authorizer?)null, null);
@@ -269,6 +274,10 @@ public sealed class AppSqliteService
             catch (SqliteException ex)
             {
                 throw MapSqliteException(ex, timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new AppSqlException($"SQL parameter error: {ex.Message}", isValidation: true, inner: ex);
             }
             finally
             {
@@ -387,10 +396,11 @@ public sealed class AppSqliteService
 
     private static string RewritePositionalParameters(string sql, IReadOnlyList<JsonElement>? parameters)
     {
-        if (parameters is not { Count: > 0 } || !sql.Contains('?'))
+        if (!sql.Contains('?'))
             return sql;
 
-        var sb = new StringBuilder(sql.Length + parameters.Count * 10);
+        var paramCount = parameters?.Count ?? 0;
+        var sb = new StringBuilder(sql.Length + paramCount * 10);
         var paramIndex = 0;
 
         for (var i = 0; i < sql.Length; i++)
@@ -465,8 +475,34 @@ public sealed class AppSqliteService
                 continue;
             }
 
-            if (ch == '?' && paramIndex < parameters.Count)
+            if (ch == '?')
             {
+                if (i + 1 < sql.Length && char.IsAsciiDigit(sql[i + 1]))
+                {
+                    var numStart = i + 1;
+                    var numEnd = numStart;
+                    while (numEnd < sql.Length && char.IsAsciiDigit(sql[numEnd]))
+                        numEnd++;
+                    i = numEnd - 1;
+                    if (!int.TryParse(sql.AsSpan(numStart, numEnd - numStart), NumberStyles.None, CultureInfo.InvariantCulture, out var num)
+                        || num < 1
+                        || num > paramCount)
+                    {
+                        throw new AppSqlException(
+                            $"SQL placeholder ?{sql.AsSpan(numStart, numEnd - numStart)} has no matching parameter (received {paramCount}).",
+                            isValidation: true);
+                    }
+                    sb.Append("$__mesh_p").Append(num - 1);
+                    continue;
+                }
+
+                if (paramIndex >= paramCount)
+                {
+                    throw new AppSqlException(
+                        $"SQL placeholder ? at position {paramIndex + 1} has no matching parameter (received {paramCount}).",
+                        isValidation: true);
+                }
+
                 sb.Append("$__mesh_p").Append(paramIndex++);
                 continue;
             }
