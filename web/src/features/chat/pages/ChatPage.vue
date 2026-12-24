@@ -389,11 +389,13 @@ const subtitle = computed(() => {
                 :is-private-room="true"
               />
             </div>
-            <PromptCachePill
-              v-if="chat.currentThread?.promptCache?.length"
-              :entries="chat.currentThread.promptCache"
-              :agent-name="chat.agentName"
-            />
+            <div class="hidden @[40rem]:contents">
+              <PromptCachePill
+                v-if="chat.currentThread?.promptCache?.length"
+                :entries="chat.currentThread.promptCache"
+                :agent-name="chat.agentName"
+              />
+            </div>
             <span
               v-if="sharedMemoryAgents.length"
               data-shared-memory-pill
@@ -450,7 +452,7 @@ const subtitle = computed(() => {
             v-if="chat.currentRoom"
             variant="ghost"
             size="icon"
-            class="hidden shrink-0 rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Lists"
             data-open-lists
             @click="router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
@@ -461,7 +463,7 @@ const subtitle = computed(() => {
             v-if="isSharedRoom && chat.currentRoom"
             :variant="effectiveMembersOpen ? 'secondary' : 'ghost'"
             size="sm"
-            class="hidden h-9 shrink-0 gap-1.5 rounded-pill px-2.5 md:inline-flex"
+            class="hidden h-9 shrink-0 gap-1.5 rounded-pill px-2.5 @[38rem]:inline-flex"
             aria-label="Members"
             data-open-members
             :aria-expanded="effectiveMembersOpen"
@@ -474,7 +476,7 @@ const subtitle = computed(() => {
             v-if="activeThreadId && roomAgents.length"
             :variant="screenOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="hidden shrink-0 rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Agent screen"
             data-open-screen
             :aria-expanded="screenOpen"
@@ -486,7 +488,7 @@ const subtitle = computed(() => {
             v-if="activeThreadId"
             :variant="filesOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="hidden shrink-0 rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Files"
             :aria-expanded="filesOpen"
             @click="toggleFilesPanel"

@@ -24,7 +24,7 @@ const {
 } = useResizablePanel({
   storageKey: 'meshstead.previewPanelWidth',
   minWidth: 320,
-  defaultWidth: 544,
+  defaultWidth: 480,
   maxRatio: 0.75,
   panelRef: asideRef,
 })
@@ -92,7 +92,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
     v-show="open"
     ref="asideRef"
     :style="clampedWidth !== null ? { width: `${clampedWidth}px` } : undefined"
-    class="relative flex w-[28rem] shrink-0 flex-col border-l bg-background lg:w-[34rem] xl:w-[40rem]"
+    class="relative flex w-[28rem] shrink-0 flex-col border-l bg-background lg:w-[30rem] xl:w-[32rem]"
     aria-label="Workspace preview"
     data-preview-panel
   >

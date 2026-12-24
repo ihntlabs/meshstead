@@ -25,15 +25,19 @@ This document covers Meshstead's runtime architecture, isolation boundaries, and
    - Agents never execute commands directly on the host or access Postgres, LLM API keys, or `core` internal state.
    - **MicroVM tier** *(default on Linux `x86_64` when `/dev/kvm` is usable via `Sandbox:Backend=auto`)*: Cloud Hypervisor per-workspace kernel isolation (`deploy/compose.microvm.yaml`).
    - **Container tier** *(explicit default in `compose.quickstart.yaml`, and automatic fallback anywhere `/dev/kvm` is unavailable)*: isolated per-workspace directories inside the `sandbox` container with hardlink checkpoints and loopback port preview.
+   - **Paired `meshstead-node` (`--clone` / worktree / direct):** Opt-in local device workspaces with strict symlink/containment enforcement; `meshstead-node run --clone` creates isolated local Git clones under `~/.local/share/meshstead-node/clones/` so the user's live working tree stays untouched.
 
 3. **Credential Custody Wall (`core`):**
    - Platform LLM provider keys, Git Smart-HTTP tokens, and per-user Vault secrets stay inside `core` and are never exposed into shared workspaces.
+   - Host-bound `meshstead_sec_*` placeholders and OAuth connections refresh lazily on demand (`ConnectionTokenRefresher`) behind `SecretHttpBroker`, `GitHttpBroker`, and `ConnectionAccess` after host-pinning checks pass.
 
 ---
 
 ## Channel Adapter Boundary
 
 Messaging channel adapters (`Meshstead.Channels.Telegram`, `Meshstead.Channels.Discord`, `Meshstead.Channels.Slack`) live in isolated `Meshstead.Channels.*` projects that reference **only** `Meshstead.Abstractions` (enforced by `ChannelBoundaryTests`). Only `Meshstead.Web` references and wires channel adapters into inbound processing and delivery routing.
+
+Out-of-process community platforms (Matrix, Signal, WhatsApp, Microsoft Teams, custom HTTP) connect via the HMAC-SHA256 signed `bridge-v1` protocol documented in [docs/channel-bridge-protocol.md](channel-bridge-protocol.md) with org-scoped `ChannelDirectory` isolation and shared `/link` / Wall-1 routing.
 
 ---
 
