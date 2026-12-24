@@ -33,6 +33,7 @@ const emit = defineEmits<{
   back: []
   reload: []
   settings: []
+  openEditDialog: []
   editInChat: [prompt?: string]
 }>()
 
@@ -153,7 +154,7 @@ function handleReload() {
           size="sm"
           class="min-h-9 pointer-coarse:min-h-11"
           data-app-edit-chat
-          @click="emit('editInChat')"
+          @click="emit('openEditDialog')"
         >
           <MessageSquarePlus class="mr-1.5 size-4" aria-hidden="true" />
           <span class="hidden sm:inline">Edit with agent</span>

@@ -538,6 +538,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/state"), 404);
             await ExpectProblemAsync(org.Outsider, s => s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{id}/state/count"), 404);
             await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}/state/count"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { sql = "SELECT 1" }).ToUrl($"/api/apps/{id}/db/query"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { sql = "SELECT 1" }).ToUrl($"/api/apps/{id}/db/exec"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/files"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { fileName = "a.txt", dataBase64 = "aGk=" }).ToUrl($"/api/apps/{id}/files"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/files/{Guid.NewGuid()}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}/files/{Guid.NewGuid()}"), 404);
         }
 
         // Non-owner member can read Org app, cannot manage it (403 fixed problem body).

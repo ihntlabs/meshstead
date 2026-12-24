@@ -1,20 +1,15 @@
+import { VUE_QUERY_CLIENT } from '@tanstack/vue-query'
 import { useEventListener, useMutationObserver } from '@vueuse/core'
-import { type MaybeRefOrGetter, onBeforeUnmount, type Ref, toValue } from 'vue'
+import { inject, type MaybeRefOrGetter, onBeforeUnmount, type Ref, toValue } from 'vue'
 import { toast } from 'vue-sonner'
 import { readHostStyleVariables, readHostTheme } from '@/features/chat/components/mcp-apps/hostStyles'
 import { ApiError } from '@/shared/api/client'
-import { deleteAppStateEntry, getAppState, putAppStateEntry } from '../api'
-import {
-  APP_STATE_KEY_RE,
-  MAX_APP_STATE_VALUE_BYTES,
-  MESHSTEAD_APP_CHANNEL,
-} from '../lib/appSdkShim'
+import { createAppBridgeHandlers } from '../lib/appBridgeHandlers'
+import { MESHSTEAD_APP_CHANNEL } from '../lib/appSdkShim'
 
 const MAX_IN_FLIGHT_REQUESTS = 16
 const MAX_TOAST_LENGTH = 240
 const MAX_PROMPT_LENGTH = 2000
-
-const textEncoder = new TextEncoder()
 
 interface BridgeRequestMessage {
   channel: string
@@ -44,35 +39,10 @@ function isBridgeMessage(value: unknown): value is BridgeRequestMessage | Bridge
   return false
 }
 
-function validateStorageKey(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  return APP_STATE_KEY_RE.test(raw) ? raw : null
-}
-
-function validateJsonValue(value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
-  if (value === undefined) {
-    return { ok: false, error: 'Value cannot be undefined.' }
-  }
-  let serialized: string
-  try {
-    serialized = JSON.stringify(value)
-  } catch {
-    return { ok: false, error: 'Value must be JSON-serializable.' }
-  }
-  if (serialized === undefined) {
-    return { ok: false, error: 'Value must be JSON-serializable.' }
-  }
-  const bytes = textEncoder.encode(serialized).byteLength
-  if (bytes > MAX_APP_STATE_VALUE_BYTES) {
-    return { ok: false, error: `Value exceeds ${MAX_APP_STATE_VALUE_BYTES} bytes.` }
-  }
-  return { ok: true, value: JSON.parse(serialized) }
-}
-
 function errorMessageOf(err: unknown): string {
   if (err instanceof ApiError) return err.message
   if (err instanceof Error && err.message) return err.message
-  return 'Storage request failed.'
+  return 'Request failed.'
 }
 
 export interface UseAppBridgeOptions {
@@ -89,8 +59,12 @@ export interface UseAppBridgeOptions {
 export function useAppBridge(options: UseAppBridgeOptions) {
   let disposed = false
   let inFlight = 0
-  let cacheLoaded = false
-  let stateCache: Record<string, unknown> = {}
+  const queryClient = inject(VUE_QUERY_CLIENT, null)
+
+  const handlers = createAppBridgeHandlers({
+    queryClient,
+    onStateMutated: options.onStateMutated,
+  })
 
   function postToGuest(message: Record<string, unknown>) {
     if (disposed) return
@@ -109,20 +83,6 @@ export function useAppBridge(options: UseAppBridgeOptions) {
     }
   }
 
-  function hydrateState(entries: Record<string, unknown>) {
-    stateCache = { ...entries }
-    cacheLoaded = true
-  }
-
-  async function ensureState(appId: string): Promise<Record<string, unknown>> {
-    if (!cacheLoaded) {
-      const res = await getAppState(appId)
-      stateCache = { ...(res.entries ?? {}) }
-      cacheLoaded = true
-    }
-    return stateCache
-  }
-
   async function handleRequest(msg: BridgeRequestMessage) {
     const appId = toValue(options.appId)
     if (!appId) {
@@ -130,67 +90,16 @@ export function useAppBridge(options: UseAppBridgeOptions) {
       return
     }
     if (inFlight >= MAX_IN_FLIGHT_REQUESTS) {
-      sendResponse(msg.id, false, 'Too many concurrent storage requests.')
+      sendResponse(msg.id, false, 'Too many concurrent requests.')
       return
     }
 
     const payload = isRecord(msg.payload) ? msg.payload : {}
     inFlight += 1
     try {
-      switch (msg.action) {
-        case 'storage.get': {
-          const key = validateStorageKey(payload.key)
-          if (!key) {
-            sendResponse(msg.id, false, 'Invalid storage key.')
-            return
-          }
-          const entries = await ensureState(appId)
-          sendResponse(msg.id, true, Object.prototype.hasOwnProperty.call(entries, key) ? entries[key] : null)
-          return
-        }
-        case 'storage.list': {
-          const res = await getAppState(appId)
-          hydrateState(res.entries ?? {})
-          sendResponse(msg.id, true, { ...stateCache })
-          return
-        }
-        case 'storage.set': {
-          const key = validateStorageKey(payload.key)
-          if (!key) {
-            sendResponse(msg.id, false, 'Invalid storage key.')
-            return
-          }
-          const validated = validateJsonValue(payload.value)
-          if (!validated.ok) {
-            sendResponse(msg.id, false, validated.error)
-            return
-          }
-          await putAppStateEntry(appId, key, validated.value)
-          stateCache = { ...stateCache, [key]: validated.value }
-          cacheLoaded = true
-          options.onStateMutated?.({ ...stateCache })
-          sendResponse(msg.id, true, null)
-          return
-        }
-        case 'storage.delete': {
-          const key = validateStorageKey(payload.key)
-          if (!key) {
-            sendResponse(msg.id, false, 'Invalid storage key.')
-            return
-          }
-          await deleteAppStateEntry(appId, key)
-          const next = { ...stateCache }
-          delete next[key]
-          stateCache = next
-          cacheLoaded = true
-          options.onStateMutated?.({ ...stateCache })
-          sendResponse(msg.id, true, null)
-          return
-        }
-        default: {
-          sendResponse(msg.id, false, `Unsupported action: ${msg.action}`)
-        }
-      }
+      const outcome = await handlers.handle(appId, msg.action, payload)
+      if (outcome.ok) sendResponse(msg.id, true, outcome.result)
+      else sendResponse(msg.id, false, outcome.error)
     } catch (err) {
       sendResponse(msg.id, false, errorMessageOf(err))
     } finally {
@@ -252,20 +161,16 @@ export function useAppBridge(options: UseAppBridgeOptions) {
 
   function reset(entries?: Record<string, unknown>) {
     inFlight = 0
-    if (entries) {
-      hydrateState(entries)
-    } else {
-      stateCache = {}
-      cacheLoaded = false
-    }
+    handlers.reset(entries)
   }
 
   onBeforeUnmount(() => {
     disposed = true
+    handlers.clearCaches()
   })
 
   return {
-    hydrateState,
+    hydrateState: handlers.hydrateState,
     pushTheme,
     reset,
   }

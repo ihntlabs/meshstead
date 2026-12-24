@@ -69,6 +69,25 @@ public sealed record AppStateView(IReadOnlyDictionary<string, JsonElement> Entri
 
 public sealed record AppStateEntryView(string Key, JsonElement Value, DateTimeOffset UpdatedAt);
 
+public sealed record AppFileView(
+    Guid Id,
+    string FileName,
+    string ContentType,
+    long SizeBytes,
+    string Sha256,
+    Guid UploadedBy,
+    DateTimeOffset CreatedAt)
+{
+    public static AppFileView Of(AppFileDocument doc) => new(
+        doc.Id,
+        doc.FileName,
+        doc.ContentType,
+        doc.SizeBytes,
+        doc.Sha256,
+        doc.UploadedBy,
+        doc.CreatedAt);
+}
+
 public static class AppViewMapper
 {
     public sealed record LoadedApp(

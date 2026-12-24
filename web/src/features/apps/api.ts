@@ -1,10 +1,14 @@
-import { api } from '@/shared/api/client'
+import { api, ApiError } from '@/shared/api/client'
 import type {
   AppBundleResponse,
+  AppDbExecResponse,
+  AppDbQueryResponse,
   AppDetailView,
+  AppFileView,
   AppStateResponse,
   AppSummaryView,
   UpdateAppInput,
+  UploadAppFileInput,
 } from './types'
 
 export function listApps(): Promise<AppSummaryView[]> {
@@ -52,6 +56,60 @@ export function putAppStateEntry(appId: string, key: string, value: unknown): Pr
 
 export function deleteAppStateEntry(appId: string, key: string): Promise<void> {
   return api<void>(`/api/apps/${encodeURIComponent(appId)}/state/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function queryAppDb(appId: string, sql: string, params: unknown[] = []): Promise<AppDbQueryResponse> {
+  return api<AppDbQueryResponse>(`/api/apps/${encodeURIComponent(appId)}/db/query`, {
+    method: 'POST',
+    body: { sql, params },
+  })
+}
+
+export function execAppDb(appId: string, sql: string, params: unknown[] = []): Promise<AppDbExecResponse> {
+  return api<AppDbExecResponse>(`/api/apps/${encodeURIComponent(appId)}/db/exec`, {
+    method: 'POST',
+    body: { sql, params },
+  })
+}
+
+export function listAppFiles(appId: string): Promise<AppFileView[]> {
+  return api<AppFileView[]>(`/api/apps/${encodeURIComponent(appId)}/files`)
+}
+
+export function uploadAppFile(appId: string, input: UploadAppFileInput): Promise<AppFileView> {
+  return api<AppFileView>(`/api/apps/${encodeURIComponent(appId)}/files`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export async function getAppFileBlob(appId: string, fileId: string): Promise<Blob> {
+  const response = await fetch(
+    `/api/apps/${encodeURIComponent(appId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+    },
+  )
+  if (!response.ok) {
+    let message = response.statusText || `Request failed (${response.status})`
+    let title: string | undefined
+    try {
+      const problem = (await response.json()) as { title?: string; detail?: string }
+      title = problem.title
+      message = problem.detail || problem.title || message
+    } catch {
+      // no JSON body
+    }
+    throw new ApiError(response.status, message, title)
+  }
+  return response.blob()
+}
+
+export function deleteAppFile(appId: string, fileId: string): Promise<void> {
+  return api<void>(`/api/apps/${encodeURIComponent(appId)}/files/${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
   })
 }

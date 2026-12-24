@@ -164,6 +164,8 @@ builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
 builder.Services.AddScoped<Meshstead.Apps.AppStore>();
+builder.Services.AddSingleton<Meshstead.Apps.AppSqliteService>();
+builder.Services.AddSingleton<Meshstead.Web.Apps.AppFileUploadService>();
 builder.Services.AddScoped<ThreadActivityReader>();
 // Skills, read only through here (SkillReach decides what a conversation may use).
 builder.Services.AddScoped<SkillStore>();
@@ -683,6 +685,9 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Apps.AppStateDocument>()
             .Index(d => d.AppId)
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Apps.AppStore.StateKeyUniqueIndex, d => d.AppId, d => d.Key)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Apps.AppFileDocument>()
+            .Index(d => d.AppId)
             .UseOptimisticConcurrency(true);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm

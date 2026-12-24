@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Check, Copy, ExternalLink, Loader2, Send } from '@lucide/vue'
+import { ArrowRight, Check, Copy, ExternalLink, Loader2, Send } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
-import { onBeforeUnmount, ref } from 'vue'
+import { inject, onBeforeUnmount, ref } from 'vue'
+import { routerKey } from 'vue-router'
+import { isInternalSpaPath } from '@/shared/lib/markdown'
 import { Button, buttonVariants } from '@/shared/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/shared/ui/tooltip'
 import { cn } from '@/shared/lib/utils'
@@ -17,6 +19,7 @@ const emit = defineEmits<{
   actionPrompt: [text: string, autoSend: boolean]
 }>()
 
+const router = inject(routerKey, null)
 const { copy } = useClipboard({ legacy: true })
 const copiedIndex = ref<number | null>(null)
 const pendingIndex = ref<number | null>(null)
@@ -45,6 +48,21 @@ function handleSendPrompt(index: number, prompt: string) {
       pendingIndex.value = null
       pendingTimer = null
     }, 1000)
+  }
+}
+
+function handleInternalLinkClick(e: MouseEvent, url: string) {
+  if (
+    e.button === 0
+    && !e.metaKey
+    && !e.ctrlKey
+    && !e.shiftKey
+    && !e.altKey
+    && isInternalSpaPath(url)
+    && router
+  ) {
+    e.preventDefault()
+    void router.push(url)
   }
 }
 
@@ -90,6 +108,18 @@ async function handleCopy(index: number, text: string) {
             <span class="break-words">{{ untrusted ? `Prefills composer: ${action.prompt}` : action.prompt }}</span>
           </TooltipContent>
         </Tooltip>
+
+        <a
+          v-else-if="action.type === 'open_url' && isInternalSpaPath(action.url)"
+          :href="action.url"
+          :data-internal-href="action.url"
+          data-card-action="open_url"
+          :class="cn(buttonVariants({ variant: variantFor(action.style), size: 'sm' }), 'pointer-coarse:min-h-11')"
+          @click="handleInternalLinkClick($event, action.url)"
+        >
+          <span>{{ action.label }}</span>
+          <ArrowRight class="size-3.5" />
+        </a>
 
         <a
           v-else-if="action.type === 'open_url' && isSafeCardUrl(action.url)"

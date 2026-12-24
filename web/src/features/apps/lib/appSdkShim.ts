@@ -7,6 +7,12 @@ export const MESHSTEAD_APP_CSP =
 export const MESHSTEAD_APP_CHANNEL = 'meshstead-app-v1'
 export const APP_STATE_KEY_RE = /^[a-zA-Z0-9._:-]{1,64}$/
 export const MAX_APP_STATE_VALUE_BYTES = 65_536
+export const MAX_APP_DB_SQL_LENGTH = 16_384
+export const MAX_APP_DB_PARAMS = 64
+export const MAX_APP_FILE_BYTES = 5 * 1024 * 1024
+export const MAX_APP_LIST_BATCH = 25
+export const MAX_APP_LIST_TEXT_LENGTH = 500
+export const MAX_APP_LIST_WRITES_PER_MIN = 30
 
 const LEADING_DOCTYPE_RE = /^\uFEFF?\s*(?:<!doctype\s+html(?:\s+[^>]*)?>)?/i
 const CSS_VAR_NAME_RE = /^--[a-zA-Z0-9-]+$/
@@ -52,6 +58,7 @@ function buildSdkBootstrapScript(init: AppSrcdocInit): string {
     theme: init.theme,
     user: init.user,
     initialState: init.initialState,
+    maxFileBytes: MAX_APP_FILE_BYTES,
   })
 
   return `(function(){
@@ -77,10 +84,24 @@ return new Promise(function(resolve,reject){
 var id='r'+(++seq);
 var timer=setTimeout(function(){
 pending.delete(id);
-reject(new Error('Storage request timed out.'));
+reject(new Error('App request timed out.'));
 },15000);
 pending.set(id,{resolve:resolve,reject:reject,timer:timer});
 parent.postMessage({channel:cfg.channel,type:'request',id:id,action:action,payload:body||{}},'*');
+});
+}
+function readBlobAsBase64(blob){
+return new Promise(function(resolve,reject){
+if(blob.size<=0){reject(new Error('File cannot be empty.'));return;}
+if(blob.size>cfg.maxFileBytes){reject(new Error('File exceeds '+cfg.maxFileBytes+' bytes.'));return;}
+var reader=new FileReader();
+reader.onload=function(){
+var res=String(reader.result||'');
+var comma=res.indexOf(',');
+resolve(comma>=0?res.slice(comma+1):res);
+};
+reader.onerror=function(){reject(new Error('Could not read file.'));};
+reader.readAsDataURL(blob);
 });
 }
 window.addEventListener('message',function(ev){
@@ -150,6 +171,55 @@ return sendRequest('storage.list',{}).then(function(entries){
 localState=Object.assign({},entries||{});
 return Object.assign({},localState);
 });
+}
+}),
+db:Object.freeze({
+query:function(sql,params){
+return sendRequest('db.query',{sql:String(sql||''),params:Array.isArray(params)?params:[]});
+},
+exec:function(sql,params){
+return sendRequest('db.exec',{sql:String(sql||''),params:Array.isArray(params)?params:[]});
+}
+}),
+files:Object.freeze({
+list:function(){
+return sendRequest('files.list',{});
+},
+upload:function(fileOrObj){
+if(typeof Blob!=='undefined'&&fileOrObj instanceof Blob){
+return readBlobAsBase64(fileOrObj).then(function(dataBase64){
+return sendRequest('files.upload',{
+fileName:typeof fileOrObj.name==='string'&&fileOrObj.name?fileOrObj.name:'file',
+contentType:fileOrObj.type||undefined,
+dataBase64:dataBase64
+});
+});
+}
+if(fileOrObj&&typeof fileOrObj==='object'&&typeof fileOrObj.dataBase64==='string'){
+return sendRequest('files.upload',{
+fileName:String(fileOrObj.fileName||'file'),
+contentType:fileOrObj.contentType?String(fileOrObj.contentType):undefined,
+dataBase64:fileOrObj.dataBase64
+});
+}
+return Promise.reject(new Error('Pass a File, Blob, or { fileName, dataBase64 } object.'));
+},
+getDataUrl:function(fileId){
+return sendRequest('files.getDataUrl',{fileId:String(fileId||'')});
+},
+delete:function(fileId){
+return sendRequest('files.delete',{fileId:String(fileId||'')});
+}
+}),
+lists:Object.freeze({
+list:function(){
+return sendRequest('lists.list',{});
+},
+addItem:function(listId,text){
+return sendRequest('lists.addItem',{listId:String(listId||''),text:String(text||'')});
+},
+addItems:function(listId,texts){
+return sendRequest('lists.addItems',{listId:String(listId||''),texts:Array.isArray(texts)?texts.map(String):[]});
 }
 }),
 toast:function(message,kind){

@@ -2,12 +2,18 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Apps;
 using Meshstead.Artifacts;
+using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Apps;
+using Meshstead.Turns;
+using Meshstead.UiCards;
+using Meshstead.Web.Admin;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 
@@ -114,6 +120,7 @@ public class AppToolsIntegrationTests(MeshsteadFixture f) : IAsyncLifetime
         var clock = new FixedClock(now);
         var sandbox = new FakeSandboxClient();
         var files = f.Host.Services.GetRequiredService<IArtifactFileStore>();
+        var sqlite = f.Host.Services.GetRequiredService<AppSqliteService>();
 
         var sc = new ServiceCollection();
         sc.AddLogging();
@@ -121,6 +128,8 @@ public class AppToolsIntegrationTests(MeshsteadFixture f) : IAsyncLifetime
         sc.AddSingleton(f.Host.DocumentStore());
         sc.AddSingleton<IOrgSnapshotSource>(_ => new FreshOrgSnapshotSource(f.Host.DocumentStore()));
         sc.AddSingleton(files);
+        sc.AddSingleton(new ArtifactSettings());
+        sc.AddSingleton(sqlite);
         sc.AddSingleton(sandbox.Create());
         if (secrets.Length > 0)
             sc.AddSingleton<IKnownSecrets>(new FakeKnownSecrets(secrets));
@@ -190,7 +199,35 @@ public class AppToolsIntegrationTests(MeshsteadFixture f) : IAsyncLifetime
 
         await using var q1 = f.Query();
         var app = await q1.Query<MeshsteadApp>().Where(a => a.OrgId == w.OrgId.Value && a.Slug == "garden-planner").SingleAsync();
-        res1.Content.ShouldContain($"/apps/{app.Id}");
+        res1.Content.ShouldContain($"[Garden Planner](/apps/{app.Id})");
+
+        // Launch card output emitted and accepted by ToolOutputChecks.
+        var cardOut = res1.Outputs.OfType<UiCardOutput>().ShouldHaveSingleItem();
+        cardOut.Untrusted.ShouldBeFalse();
+        var parsedCard = UiCardPartData.TryParse(cardOut.Json);
+        parsedCard.ShouldNotBeNull();
+        parsedCard.CardKey.ShouldBe("app-publish:garden-planner");
+        parsedCard.Title.ShouldBe("Published Garden Planner");
+        parsedCard.Badge.ShouldBe("v1");
+        parsedCard.Tone.ShouldBe("success");
+        parsedCard.Blocks.OfType<UiCardKeyValueBlock>().ShouldHaveSingleItem().Items
+            .Select(i => i.Label).ShouldBe(["Slug", "Sharing", "Bundle"]);
+        var openAction = parsedCard.Actions!.OfType<UiCardOpenUrlAction>().ShouldHaveSingleItem();
+        openAction.Label.ShouldBe("Open App");
+        openAction.Url.ShouldBe($"/apps/{app.Id}");
+        openAction.Style.ShouldBe("primary");
+
+        var turnCtx = Ctx(w, w.Owner);
+        var execCmd = new ExecuteTool(turnCtx.Thread.Value, turnCtx.Turn.Value, 1,
+            new ToolCall("c1", AppPublishTool.Name, "{}"), TurnContextWire.From(turnCtx), DateTimeOffset.UtcNow.AddMinutes(1));
+        var checkRes = await ToolOutputChecks.CheckAsync(
+            res1.Outputs,
+            execCmd,
+            tool.Definition,
+            w.Services,
+            (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal)),
+            CancellationToken.None);
+        checkRes.Parts.ShouldHaveSingleItem().Kind.ShouldBe(TurnPartKinds.UiCard);
 
         await using (var stream = await w.Files.OpenReadAsync(app.Id, app.CurrentArtifactId, CancellationToken.None))
         {
@@ -440,5 +477,305 @@ public class AppToolsIntegrationTests(MeshsteadFixture f) : IAsyncLifetime
         deleted.Outcome.ShouldBe(ToolOutcome.Succeeded);
         using (var doc = JsonDocument.Parse(deleted.Content))
             doc.RootElement.GetProperty("deleted").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task app_publish_inlines_multi_file_workspace_and_app_list_exposes_source_workspace_path()
+    {
+        var w = await SeedAsync();
+        var publish = new AppPublishTool(w.Clock);
+        var list = new AppListTool();
+        var tinyPng = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+
+        var files = new Dictionary<string, byte[]>
+        {
+            ["garden-app/index.html"] = Encoding.UTF8.GetBytes("""
+                <!doctype html>
+                <html><head><link href="./style.css" rel="stylesheet"></head>
+                <body><img src="./logo.png" alt="Logo"><script type="module" src="./app.js"></script></body></html>
+                """),
+            ["garden-app/style.css"] = Encoding.UTF8.GetBytes("body { margin: 0; }"),
+            ["garden-app/app.js"] = Encoding.UTF8.GetBytes("export const x = '$& $1'; console.log('</script>');"),
+            ["garden-app/logo.png"] = tinyPng,
+        };
+
+        w.Sandbox.OnExport = (_, path, _) =>
+            files.TryGetValue(path, out var bytes)
+                ? new SandboxExport(new MemoryStream(bytes), bytes.Length, NoopDisposable.Instance)
+                : null;
+
+        var res = await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new
+            {
+                name = "Garden Multi",
+                scope = "personal",
+                path = "garden-app/index.html",
+            }),
+            Ctx(w, w.Owner),
+            w.Services,
+            CancellationToken.None);
+
+        res.Outcome.ShouldBe(ToolOutcome.Succeeded, res.Content);
+        res.Content.ShouldContain("3 asset(s) inlined");
+
+        await using var q = f.Query();
+        var app = await q.Query<MeshsteadApp>().Where(a => a.OrgId == w.OrgId.Value && a.Slug == "garden-multi").SingleAsync();
+        app.SourceWorkspacePath.ShouldBe("garden-app/index.html");
+
+        await using (var stream = await w.Files.OpenReadAsync(app.Id, app.CurrentArtifactId, CancellationToken.None))
+        {
+            stream.ShouldNotBeNull();
+            using var sr = new StreamReader(stream, Encoding.UTF8);
+            var storedHtml = await sr.ReadToEndAsync();
+            storedHtml.ShouldContain("<style>body { margin: 0; }</style>");
+            storedHtml.ShouldContain("<script type=\"module\">export const x = '$& $1'; console.log('<\\/script>');</script>");
+            storedHtml.ShouldContain("data:image/png;base64,");
+        }
+
+        var listed = await list.InvokeAsync(Call(AppListTool.Name, new { }), Ctx(w, w.Owner), w.Services, CancellationToken.None);
+        using var doc = JsonDocument.Parse(listed.Content);
+        var entry = doc.RootElement.GetProperty("apps").EnumerateArray().Single(e => e.GetProperty("slug").GetString() == "garden-multi");
+        entry.GetProperty("source_workspace_path").GetString().ShouldBe("garden-app/index.html");
+    }
+
+    [Fact]
+    public async Task app_sql_exec_and_query_enforce_visibility_secrets_and_scheduled_writes()
+    {
+        const string secret = "sk-sqlite-secret-do-not-store-12345";
+        var w = await SeedAsync(secret);
+        var publish = new AppPublishTool(w.Clock);
+        var exec = new AppSqlExecTool();
+        var query = new AppSqlQueryTool();
+        var html = "<!doctype html><html><body>db app</body></html>";
+
+        (await publish.InvokeAsync(Call(AppPublishTool.Name, new { name = "Personal DB", scope = "personal", html }), Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await publish.InvokeAsync(Call(AppPublishTool.Name, new { name = "Org DB", scope = "everyone", html }), Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Outsider cannot exec or query Personal DB.
+        (await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "personal-db", sql = "CREATE TABLE t (id INTEGER PRIMARY KEY)" }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+        (await query.InvokeAsync(
+            Call(AppSqlQueryTool.Name, new { app = "personal-db", sql = "SELECT 1" }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Secret refusal in SQL and in params.
+        (await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "org-db", sql = $"CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('{secret}')" }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+        (await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "org-db", sql = "INSERT INTO notes VALUES (?)", @params = new[] { secret } }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Create table + insert from scheduled Arrival Job on Org DB.
+        var ddl = await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new
+            {
+                app = "org-db",
+                sql = "CREATE TABLE crops (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, note TEXT); INSERT INTO crops (name, note) VALUES (?, ?);",
+                @params = new object?[] { "Tomato", null },
+            }),
+            Ctx(w, w.Owner, initiatedBy: [new Initiator(InitiatorKind.Job, Guid.NewGuid().ToString())]),
+            w.Services,
+            CancellationToken.None);
+        ddl.Outcome.ShouldBe(ToolOutcome.Succeeded, ddl.Content);
+        using (var doc = JsonDocument.Parse(ddl.Content))
+        {
+            doc.RootElement.GetProperty("rowsAffected").GetInt32().ShouldBe(1);
+            doc.RootElement.GetProperty("lastInsertRowId").GetInt64().ShouldBe(1);
+        }
+
+        // Read-only query returns columns, rows (preserving SQL NULL), rowCount, truncated.
+        var select = await query.InvokeAsync(
+            Call(AppSqlQueryTool.Name, new { app = "org-db", sql = "SELECT id, name, note FROM crops WHERE name = ?", @params = new[] { "Tomato" } }),
+            Ctx(w, w.Outsider),
+            w.Services,
+            CancellationToken.None);
+        select.Outcome.ShouldBe(ToolOutcome.Succeeded, select.Content);
+        using (var doc = JsonDocument.Parse(select.Content))
+        {
+            doc.RootElement.GetProperty("slug").GetString().ShouldBe("org-db");
+            doc.RootElement.GetProperty("rowCount").GetInt32().ShouldBe(1);
+            doc.RootElement.GetProperty("truncated").GetBoolean().ShouldBeFalse();
+            var cols = doc.RootElement.GetProperty("columns").EnumerateArray().Select(c => c.GetString()).ToList();
+            cols.ShouldBe(["id", "name", "note"]);
+            var row = doc.RootElement.GetProperty("rows")[0];
+            row.GetProperty("name").GetString().ShouldBe("Tomato");
+            row.GetProperty("note").ValueKind.ShouldBe(JsonValueKind.Null);
+        }
+
+        // app_sql_query refuses writes.
+        (await query.InvokeAsync(
+            Call(AppSqlQueryTool.Name, new { app = "org-db", sql = "DELETE FROM crops" }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+    }
+
+    [Fact]
+    public async Task apps_tools_upgrade_v2_handles_v0_and_v1_orgs_without_overwriting_admin_removals()
+    {
+        OnboardingQuickstartEndpoint.StarterToolset.ShouldContain(AppToolNames.SqlQuery);
+        OnboardingQuickstartEndpoint.StarterToolset.ShouldContain(AppToolNames.SqlExec);
+        OnboardingQuickstartEndpoint.StarterToolset.ShouldContain(AppToolNames.GetBundle);
+
+        var store = f.Host.DocumentStore();
+        var orgV0 = Guid.NewGuid();
+        var orgV1 = Guid.NewGuid();
+
+        await using (var s = store.LightweightSession())
+        {
+            s.Store(new Organization { Id = orgV0, Name = "V0 Org", AppsToolsVersion = 0 });
+            s.Store(new Organization { Id = orgV1, Name = "V1 Org", AppsToolsVersion = 1 });
+
+            s.Store(new AgentDefinition { Id = "v0-writer", OrgId = orgV0, DisplayName = "W", Provider = "p", Model = "m", Runtime = AgentRuntimeKind.Native, Tools = ["write_file"] });
+            s.Store(new AgentDefinition { Id = "v0-plain", OrgId = orgV0, DisplayName = "P", Provider = "p", Model = "m", Runtime = AgentRuntimeKind.Native, Tools = ["current_time"] });
+            s.Store(new AgentDefinition { Id = "v1-has-apps", OrgId = orgV1, DisplayName = "H", Provider = "p", Model = "m", Runtime = AgentRuntimeKind.Native, Tools = [AppToolNames.Publish, AppToolNames.List] });
+            s.Store(new AgentDefinition { Id = "v1-removed-apps", OrgId = orgV1, DisplayName = "R", Provider = "p", Model = "m", Runtime = AgentRuntimeKind.Native, Tools = ["write_file", RenderCardTool.Name] });
+            await s.SaveChangesAsync();
+        }
+
+        var updated = await AppsToolsUpgrade.RunAsync(store, CancellationToken.None);
+        updated.ShouldBe(2);
+
+        await using (var q = store.QuerySession())
+        {
+            (await q.LoadAsync<Organization>(orgV0))!.AppsToolsVersion.ShouldBe(AppsToolsUpgrade.CurrentVersion);
+            (await q.LoadAsync<Organization>(orgV1))!.AppsToolsVersion.ShouldBe(AppsToolsUpgrade.CurrentVersion);
+
+            var v0Writer = (await q.LoadAsync<AgentDefinition>("v0-writer"))!;
+            v0Writer.Tools.ShouldContain(AppToolNames.Publish);
+            v0Writer.Tools.ShouldContain(AppToolNames.List);
+            v0Writer.Tools.ShouldContain(AppToolNames.ReadState);
+            v0Writer.Tools.ShouldContain(AppToolNames.WriteState);
+            v0Writer.Tools.ShouldContain(AppToolNames.SqlQuery);
+            v0Writer.Tools.ShouldContain(AppToolNames.SqlExec);
+            v0Writer.Tools.ShouldContain(AppToolNames.GetBundle);
+
+            var v0Plain = (await q.LoadAsync<AgentDefinition>("v0-plain"))!;
+            v0Plain.Tools.ShouldNotContain(AppToolNames.SqlQuery);
+            v0Plain.Tools.ShouldNotContain(AppToolNames.GetBundle);
+
+            var v1HasApps = (await q.LoadAsync<AgentDefinition>("v1-has-apps"))!;
+            v1HasApps.Tools.ShouldContain(AppToolNames.SqlQuery);
+            v1HasApps.Tools.ShouldContain(AppToolNames.SqlExec);
+            v1HasApps.Tools.ShouldContain(AppToolNames.GetBundle);
+            v1HasApps.Tools.ShouldNotContain(AppToolNames.ReadState);
+            v1HasApps.Tools.ShouldNotContain(AppToolNames.WriteState);
+
+            var v1RemovedApps = (await q.LoadAsync<AgentDefinition>("v1-removed-apps"))!;
+            v1RemovedApps.Tools.ShouldNotContain(AppToolNames.Publish);
+            v1RemovedApps.Tools.ShouldNotContain(AppToolNames.SqlQuery);
+            v1RemovedApps.Tools.ShouldNotContain(AppToolNames.SqlExec);
+            v1RemovedApps.Tools.ShouldNotContain(AppToolNames.GetBundle);
+        }
+
+        // Idempotent second run.
+        (await AppsToolsUpgrade.RunAsync(store, CancellationToken.None)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task app_get_bundle_allows_second_agent_in_new_room_to_inspect_and_republish_v2()
+    {
+        var w = await SeedAsync();
+        var publish = new AppPublishTool(w.Clock);
+        var getBundle = new AppGetBundleTool();
+        var v1Html = "<!doctype html><html><body><h1>Original v1</h1></body></html>";
+
+        // Original agent publishes personal app in room 1.
+        (await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new { name = "Handoff App", scope = "personal", html = v1Html }),
+            Ctx(w, w.Owner, room: w.PrivateRoom),
+            w.Services,
+            CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Outsider cannot read personal app bundle.
+        (await getBundle.InvokeAsync(
+            Call(AppGetBundleTool.Name, new { app = "handoff-app" }),
+            Ctx(w, w.Outsider, room: new RoomId(Guid.NewGuid())),
+            w.Services,
+            CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Second agent in a new room reads paged slice then full v1 HTML.
+        var newRoomCtx = new TurnContext(
+            w.OrgId,
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            w.Owner,
+            new HashSet<PersonId> { w.Owner },
+            new AgentId("successor"),
+            null,
+            [new Initiator(InitiatorKind.Person, w.Owner.ToString())],
+            new TurnId(Guid.NewGuid()));
+
+        var sliceRes = await getBundle.InvokeAsync(
+            Call(AppGetBundleTool.Name, new { app = "handoff-app", offset = 0, maxChars = 15 }),
+            newRoomCtx,
+            w.Services,
+            CancellationToken.None);
+        sliceRes.Outcome.ShouldBe(ToolOutcome.Succeeded, sliceRes.Content);
+        using (var doc = JsonDocument.Parse(sliceRes.Content))
+        {
+            doc.RootElement.GetProperty("version").GetInt32().ShouldBe(1);
+            doc.RootElement.GetProperty("total_chars").GetInt32().ShouldBe(v1Html.Length);
+            doc.RootElement.GetProperty("offset").GetInt32().ShouldBe(0);
+            doc.RootElement.GetProperty("truncated").GetBoolean().ShouldBeTrue();
+            doc.RootElement.GetProperty("html").GetString().ShouldBe(v1Html[..15]);
+        }
+
+        var fullRes = await getBundle.InvokeAsync(
+            Call(AppGetBundleTool.Name, new { app = "handoff-app" }),
+            newRoomCtx,
+            w.Services,
+            CancellationToken.None);
+        fullRes.Outcome.ShouldBe(ToolOutcome.Succeeded, fullRes.Content);
+        string fetchedHtml;
+        using (var doc = JsonDocument.Parse(fullRes.Content))
+        {
+            doc.RootElement.GetProperty("truncated").GetBoolean().ShouldBeFalse();
+            fetchedHtml = doc.RootElement.GetProperty("html").GetString()!;
+            fetchedHtml.ShouldBe(v1Html);
+        }
+
+        // Second agent edits and republishes v2.
+        var v2Html = fetchedHtml.Replace("Original v1", "Updated v2", StringComparison.Ordinal);
+        var v2Res = await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new
+            {
+                name = "Handoff App",
+                slug = "handoff-app",
+                scope = "personal",
+                summary = "Picked up by successor agent",
+                html = v2Html,
+            }),
+            newRoomCtx,
+            w.Services,
+            CancellationToken.None);
+        v2Res.Outcome.ShouldBe(ToolOutcome.Succeeded, v2Res.Content);
+        v2Res.Content.ShouldContain("v2");
+
+        // Explicit version=1 still returns original HTML while default returns v2.
+        var oldRes = await getBundle.InvokeAsync(
+            Call(AppGetBundleTool.Name, new { app = "handoff-app", version = 1 }),
+            newRoomCtx,
+            w.Services,
+            CancellationToken.None);
+        oldRes.Outcome.ShouldBe(ToolOutcome.Succeeded, oldRes.Content);
+        using (var doc = JsonDocument.Parse(oldRes.Content))
+        {
+            doc.RootElement.GetProperty("version").GetInt32().ShouldBe(1);
+            doc.RootElement.GetProperty("html").GetString().ShouldBe(v1Html);
+        }
+
+        var latestRes = await getBundle.InvokeAsync(
+            Call(AppGetBundleTool.Name, new { app = "handoff-app" }),
+            newRoomCtx,
+            w.Services,
+            CancellationToken.None);
+        latestRes.Outcome.ShouldBe(ToolOutcome.Succeeded, latestRes.Content);
+        using (var doc = JsonDocument.Parse(latestRes.Content))
+        {
+            doc.RootElement.GetProperty("version").GetInt32().ShouldBe(2);
+            doc.RootElement.GetProperty("html").GetString().ShouldBe(v2Html);
+        }
     }
 }

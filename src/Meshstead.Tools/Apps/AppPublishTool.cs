@@ -8,14 +8,15 @@ using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Tools.Mcp;
+using Meshstead.UiCards;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools.Apps;
 
 /// <summary>
-/// <c>app_publish</c>: publishes or updates a self-contained single-file HTML Meshstead App from inline HTML
-/// or a workspace file exported through <see cref="ISandboxClient"/>.
+/// <c>app_publish</c>: publishes or updates a self-contained Meshstead App from inline HTML
+/// or a multi-file workspace project exported and inlined through <see cref="ISandboxClient"/>.
 /// </summary>
 public sealed class AppPublishTool(TimeProvider clock) : ITool
 {
@@ -23,13 +24,15 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
     public const int MaxSummaryLength = 200;
 
     private const string ToolDescription =
-        "Publish or update a Meshstead App from a single self-contained HTML file (<= 2 MiB, inline CSS/JS only). "
-        + "Runtime envelope: sandboxed offline iframe (connect-src 'none'; no external CDNs, fonts, scripts, or fetch) "
-        + "with a small shared JSON key-value store (window.meshstead.storage, max 200 keys × 64 KiB; no SQL or custom server). "
-        + "Good fit: focused trackers, planners, calculators, checklists, and status dashboards (optionally refreshed by scheduled jobs via app_write_state). "
-        + "Not a fit — do not propose building CRMs, ERPs, multi-table relational apps, custom auth/public sites, live external-API clients, "
-        + "or anything needing a backend server; tell the user clearly and suggest a focused mini-app or standalone project instead. "
-        + "Provide either path (workspace file) or html (inline HTML string).";
+        "Publish/update a Meshstead App (<= 5 MiB; pass path or html). Via path, relative <link rel=stylesheet>, <script src> (module ok), and raster <img src> inline (<= 32 assets). "
+        + "Offline iframe (connect-src 'none'; no CDNs/fetch/fonts). "
+        + "Async SDK: window.meshstead.db.query(sql,params?)->{columns,rows:[{col:val}],rowCount,truncated}, db.exec(sql,params?)->{rowsAffected,lastInsertRowId} (50 MiB SQLite); "
+        + "files.{list,upload,getDataUrl,delete} (50 MiB, no SVG: list()->[{id,fileName,contentType,sizeBytes}], upload(File)->file, getDataUrl(id)->dataUrl); "
+        + "lists.{list,addItem,addItems} (list()->[{id,name,totalCount,doneCount}], addItem(listId,text)); "
+        + "storage.{get,set,delete,list} (200x64 KiB); toast(msg,kind); openChat(prompt); user; "
+        + "onThemeChange(cb) + --color-background-primary, --color-text-primary, --color-background-inverse, --color-border-primary. "
+        + "Tools: app_sql_query, app_sql_exec, app_write_state, app_get_bundle. "
+        + "Not a fit: CRMs, ERPs, public websites, custom auth, or backend servers; use a standalone project.";
 
     private const string Schema =
         """{"type":"object","required":["name","scope"],"properties":{"name":{"type":"string","maxLength":80,"description":"Display name for the app."},"slug":{"type":"string","maxLength":48,"description":"Optional lowercase slug (2–48 chars of a-z, 0-9, '-'). Derived from name if omitted; reused slug updates the existing app."},"description":{"type":"string","maxLength":300,"description":"Optional short description of what the app does."},"icon":{"type":"string","description":"Optional icon name (e.g. layout-grid, sprout, wallet, calendar, gauge, check-square, bar-chart, wrench, sparkles, home, book-open, heart)."},"scope":{"type":"string","enum":["personal","group","everyone"],"description":"Who can open and use the app: personal (owner only), group (selected org groups), or everyone (whole org)."},"groupIds":{"type":"array","items":{"type":"string"},"description":"Required when scope is 'group': org group GUIDs."},"summary":{"type":"string","maxLength":200,"description":"Optional version note describing what changed."},"path":{"type":"string","description":"Workspace file path containing the self-contained HTML bundle. Mutually exclusive with html."},"html":{"type":"string","description":"Inline self-contained HTML bundle string. Mutually exclusive with path."}}}""";
@@ -108,12 +111,23 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
         }
 
         string? rawHtml;
+        var inlinedAssets = 0;
         if (args.WorkspacePath is not null)
         {
             var (exportedHtml, exportError) = await ExportHtmlFromWorkspaceAsync(args.WorkspacePath, ctx, services, ct);
             if (exportError is not null)
                 return ToolResult.Fail(exportError, defaultVis);
-            rawHtml = exportedHtml;
+
+            var inlined = await AppWorkspaceInliner.InlineAsync(
+                exportedHtml!,
+                args.WorkspacePath,
+                (assetPath, token) => ExportAssetBytesAsync(assetPath, ctx, services, token),
+                ct);
+            if (!inlined.IsValid)
+                return ToolResult.Fail(inlined.Error ?? "Could not inline workspace assets.", defaultVis);
+
+            rawHtml = inlined.Html;
+            inlinedAssets = inlined.InlinedAssetCount;
         }
         else
         {
@@ -262,11 +276,115 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
         var scrubNote = validated.SecretsScrubbed > 0
             ? string.Create(CultureInfo.InvariantCulture, $" ({validated.SecretsScrubbed} secret value(s) scrubbed)")
             : "";
+        var assetNote = inlinedAssets > 0
+            ? string.Create(CultureInfo.InvariantCulture, $" ({inlinedAssets} asset(s) inlined)")
+            : "";
         var message = string.Create(
             CultureInfo.InvariantCulture,
-            $"Published \"{savedApp.Name}\" (id: {savedApp.Id}, slug: {savedApp.Slug}, v{savedApp.CurrentVersion}, scope: {scopeLabel}) at {url}{scrubNote}.");
+            $"Published [{savedApp.Name}]({url}) (id: {savedApp.Id}, slug: {savedApp.Slug}, v{savedApp.CurrentVersion}, scope: {scopeLabel}){assetNote}{scrubNote}.");
 
-        return ToolResult.Ok(message, AppToolHelpers.AppVisibility(savedApp, ctx));
+        var sharingLabel = savedApp.ScopeKind switch
+        {
+            AppScopeKind.Personal => "Personal (only you)",
+            AppScopeKind.Group => "Group",
+            AppScopeKind.Org => "Everyone",
+            _ => scopeLabel,
+        };
+        var bundleLabel = FormatBytes(savedApp.BundleBytes);
+        var subtitle = string.IsNullOrWhiteSpace(savedApp.Description)
+            ? null
+            : savedApp.Description.Length <= UiCardPartData.MaxSubtitleChars
+                ? savedApp.Description
+                : savedApp.Description[..(UiCardPartData.MaxSubtitleChars - 1)] + "…";
+        var launchCard = new UiCardPartData(
+            Title: $"Published {savedApp.Name}",
+            Subtitle: subtitle,
+            Tone: "success",
+            Badge: $"v{savedApp.CurrentVersion}",
+            Blocks:
+            [
+                new UiCardKeyValueBlock(
+                [
+                    new UiCardKeyValueItem("Slug", savedApp.Slug, Mono: true),
+                    new UiCardKeyValueItem("Sharing", sharingLabel),
+                    new UiCardKeyValueItem("Bundle", bundleLabel, Mono: true),
+                ]),
+            ],
+            Actions:
+            [
+                new UiCardOpenUrlAction("Open App", url, "primary"),
+            ],
+            Footer: null,
+            Untrusted: false,
+            CardKey: $"app-publish:{savedApp.Slug}");
+
+        return new ToolResult(
+            ToolOutcome.Succeeded,
+            message,
+            AppToolHelpers.AppVisibility(savedApp, ctx))
+        {
+            Outputs = [new UiCardOutput(launchCard.ToJson(), Untrusted: false)],
+        };
+    }
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.0} MiB"),
+        >= 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KiB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes} B"),
+    };
+
+    private static async Task<AppWorkspaceReadResult> ExportAssetBytesAsync(
+        string workspacePath,
+        TurnContext ctx,
+        IServiceProvider services,
+        CancellationToken ct)
+    {
+        var workspace = Workspaces.For(ctx);
+        SandboxExport? export;
+        try
+        {
+            export = await services.GetRequiredService<ISandboxClient>()
+                .ExportAsync(workspace.Key, Workspaces.ResolvePath(ctx, workspacePath), AppBundleLimits.MaxBundleBytes, ct);
+        }
+        catch (SandboxUnavailableException ex) when (ex.Message.EndsWith(ExportProblems.TooLarge, StringComparison.Ordinal))
+        {
+            return AppWorkspaceReadResult.Fail($"Asset '{workspacePath}' exceeds the {AppBundleLimits.MaxBundleBytes / (1024 * 1024)} MiB limit.");
+        }
+        catch (SandboxUnavailableException ex)
+        {
+            return AppWorkspaceReadResult.Fail(ex.Message);
+        }
+
+        if (export is null)
+            return AppWorkspaceReadResult.NotFound();
+
+        await using (export)
+        {
+            if (export.Size > AppBundleLimits.MaxBundleBytes)
+                return AppWorkspaceReadResult.Fail($"Asset '{workspacePath}' exceeds the {AppBundleLimits.MaxBundleBytes / (1024 * 1024)} MiB limit.");
+
+            try
+            {
+                await using var exact = new ExactLengthStream(export.Content, export.Size);
+                using var buffer = new MemoryStream(export.Size > 0 ? (int)Math.Min(export.Size, AppBundleLimits.MaxBundleBytes) : 0);
+                var chunk = new byte[16 * 1024];
+                long total = 0;
+                int read;
+                while ((read = await exact.ReadAsync(chunk, ct)) > 0)
+                {
+                    total += read;
+                    if (total > AppBundleLimits.MaxBundleBytes)
+                        return AppWorkspaceReadResult.Fail($"Asset '{workspacePath}' exceeds the {AppBundleLimits.MaxBundleBytes / (1024 * 1024)} MiB limit.");
+                    buffer.Write(chunk, 0, read);
+                }
+                return AppWorkspaceReadResult.Found(buffer.ToArray());
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return AppWorkspaceReadResult.Fail($"Could not read asset from '{workspacePath}'.");
+            }
+        }
     }
 
     private static async Task<(string? Html, string? Error)> ExportHtmlFromWorkspaceAsync(
