@@ -137,6 +137,14 @@ artifactSettings.S3.KeyPrefix = artifactS3Section["KeyPrefix"] is not null
 artifactSettings.S3.ForcePathStyle = artifactS3Section.GetValue("ForcePathStyle", artifactSettings.S3.ForcePathStyle);
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
+var appStorageSettings = new Meshstead.Apps.AppStorageSettings();
+var appStorageSection = builder.Configuration.GetSection(Meshstead.Apps.AppStorageSettings.Section);
+appStorageSettings.MaxDatabaseBytes = appStorageSection.GetValue("MaxDatabaseBytes", appStorageSettings.MaxDatabaseBytes);
+appStorageSettings.MaxFileBytes = appStorageSection.GetValue("MaxFileBytes", appStorageSettings.MaxFileBytes);
+appStorageSettings.MaxFilesPerApp = appStorageSection.GetValue("MaxFilesPerApp", appStorageSettings.MaxFilesPerApp);
+appStorageSettings.MaxTotalFileBytesPerApp = appStorageSection.GetValue("MaxTotalFileBytesPerApp", appStorageSettings.MaxTotalFileBytesPerApp);
+appStorageSettings.Validate();
+builder.Services.AddSingleton(appStorageSettings);
 if (artifactSettings.IsS3Configured)
 {
     builder.Services.AddHttpClient("s3-artifacts")

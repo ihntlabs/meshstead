@@ -25,13 +25,14 @@ public static class AppFileValidator
     public static AppFileValidationResult Validate(
         ReadOnlySpan<byte> bytes,
         string? fileName = null,
-        string? declaredContentType = null)
+        string? declaredContentType = null,
+        int maxFileBytes = AppStorageSettings.DefaultMaxFileBytes)
     {
         if (bytes.IsEmpty)
             return AppFileValidationResult.Fail("Uploaded file is empty.");
 
-        if (bytes.Length > AppFileDocument.MaxFileBytes)
-            return AppFileValidationResult.Fail($"Uploaded file exceeds the {AppFileDocument.MaxFileBytes / (1024 * 1024)} MiB limit.");
+        if (bytes.Length > maxFileBytes)
+            return AppFileValidationResult.Fail($"Uploaded file exceeds the {AppStorageSettings.FormatBytes(maxFileBytes)} limit.");
 
         var imageMime = DetectImageMime(bytes);
         if (imageMime is not null)

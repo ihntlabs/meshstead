@@ -397,6 +397,8 @@ export const keys = {
     root: () => ['apps'] as const,
     /** All apps visible to the signed-in person. */
     all: () => ['apps'] as const,
+    /** Configured server storage limits for apps. */
+    limits: () => ['apps', 'limits'] as const,
     /** Detail and version metadata for one app. */
     one: (id: string) => ['apps', id] as const,
     /** Immutable HTML bundle for one app version. */

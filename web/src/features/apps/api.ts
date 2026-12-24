@@ -6,10 +6,15 @@ import type {
   AppDetailView,
   AppFileView,
   AppStateResponse,
+  AppStorageLimitsView,
   AppSummaryView,
   UpdateAppInput,
   UploadAppFileInput,
 } from './types'
+
+export function getAppLimits(): Promise<AppStorageLimitsView> {
+  return api<AppStorageLimitsView>('/api/apps/limits')
+}
 
 export function listApps(): Promise<AppSummaryView[]> {
   return api<AppSummaryView[]>('/api/apps')

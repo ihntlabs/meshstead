@@ -11,11 +11,12 @@ import {
   deleteApp,
   getApp,
   getAppBundle,
+  getAppLimits,
   listApps,
   rollbackAppVersion,
   updateApp,
 } from '../api'
-import { buildAppBuilderPrompt, buildAppEditPrompt } from '../lib/builderPrompt'
+import { buildAppBuilderPrompt, buildAppEditPrompt, DEFAULT_APP_STORAGE_LIMITS } from '../lib/builderPrompt'
 import type { AppDetailView, AppFilter, AppScopeKind, UpdateAppInput } from '../types'
 
 export interface LaunchBuilderInput {
@@ -57,6 +58,12 @@ export function useApps() {
     queryFn: listApps,
   })
 
+  const limitsQuery = useQuery({
+    queryKey: keys.apps.limits(),
+    queryFn: getAppLimits,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+
   const groupsQuery = useQuery({
     queryKey: keys.groups.all(),
     queryFn: listGroups,
@@ -77,6 +84,7 @@ export function useApps() {
   })
 
   const allApps = computed(() => appsQuery.data.value ?? [])
+  const storageLimits = computed(() => limitsQuery.data.value ?? DEFAULT_APP_STORAGE_LIMITS)
   const groups = computed(() => groupsQuery.data.value ?? [])
 
   const availableAgents = computed(() =>
@@ -210,10 +218,12 @@ export function useApps() {
 
   return {
     appsQuery,
+    limitsQuery,
     groupsQuery,
     detailQuery,
     bundleQuery,
     allApps,
+    storageLimits,
     filteredApps,
     filterCounts,
     groups,

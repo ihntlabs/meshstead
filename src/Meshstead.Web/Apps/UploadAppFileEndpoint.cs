@@ -9,8 +9,6 @@ public sealed record UploadAppFileRequest(string FileName, string? ContentType, 
 
 public static class UploadAppFileEndpoint
 {
-    private const int MaxBase64Length = ((AppFileDocument.MaxFileBytes + 2) / 3) * 4 + 4;
-
     public static async Task<(ProblemDetails, MeshsteadApp?)> LoadAsync(
         Guid appId,
         [NotBody] Person caller,
@@ -27,26 +25,27 @@ public static class UploadAppFileEndpoint
         return (WolverineContinue.NoProblems, app);
     }
 
-    public static ProblemDetails Validate(UploadAppFileRequest? cmd)
+    public static ProblemDetails Validate(UploadAppFileRequest? cmd, AppStorageSettings settings)
     {
         if (cmd is null || string.IsNullOrWhiteSpace(cmd.DataBase64))
             return Refusals.BadRequest("File data (dataBase64) is required.");
 
-        if (cmd.DataBase64.Length > MaxBase64Length)
-            return Refusals.BadRequest($"Uploaded file exceeds the {AppFileDocument.MaxFileBytes / (1024 * 1024)} MiB limit.");
+        if (cmd.DataBase64.Length > settings.MaxBase64FileLength)
+            return Refusals.BadRequest($"Uploaded file exceeds the {AppStorageSettings.FormatBytes(settings.MaxFileBytes)} limit.");
 
         return WolverineContinue.NoProblems;
     }
 
     // Idiom deviation: delegates atomic quota-checked blob + metadata persistence to AppFileUploadService
-    // (backed by IDocumentStore + per-app semaphore) so concurrent uploads never exceed 50 files / 50 MiB,
-    // without calling SaveChangesAsync on an injected IDocumentSession.
+    // (backed by IDocumentStore + per-app semaphore) so concurrent uploads never exceed the configured
+    // AppStorageSettings limits, without calling SaveChangesAsync on an injected IDocumentSession.
     [WolverinePost("/api/apps/{appId:guid}/files")]
-    [RequestSizeLimit(8 * 1024 * 1024)]
+    [RequestSizeLimit(AppStorageSettings.MaxUploadRequestBodyBytes)]
     public static async Task<IResult> Post(
         UploadAppFileRequest cmd,
         [NotBody] Person caller,
         [NotBody] MeshsteadApp app,
+        AppStorageSettings settings,
         AppFileUploadService uploads,
         CancellationToken ct)
     {
@@ -61,7 +60,7 @@ public static class UploadAppFileEndpoint
         }
 
         var sanitizedName = AppFileDocument.SanitizeFileName(cmd.FileName);
-        var sniff = AppFileValidator.Validate(bytes, sanitizedName, cmd.ContentType);
+        var sniff = AppFileValidator.Validate(bytes, sanitizedName, cmd.ContentType, settings.MaxFileBytes);
         if (!sniff.IsValid)
             return TypedResults.Problem(Refusals.BadRequest(sniff.Error!));
 

@@ -9,7 +9,7 @@ export const APP_STATE_KEY_RE = /^[a-zA-Z0-9._:-]{1,64}$/
 export const MAX_APP_STATE_VALUE_BYTES = 65_536
 export const MAX_APP_DB_SQL_LENGTH = 16_384
 export const MAX_APP_DB_PARAMS = 64
-export const MAX_APP_FILE_BYTES = 5 * 1024 * 1024
+export const MAX_APP_FILE_BYTES = 15 * 1024 * 1024
 export const MAX_APP_LIST_BATCH = 25
 export const MAX_APP_LIST_TEXT_LENGTH = 500
 export const MAX_APP_LIST_WRITES_PER_MIN = 30
@@ -30,6 +30,7 @@ export interface AppSrcdocInit {
   styleVars: Record<string, string>
   user: AppSdkUser
   initialState: Record<string, unknown>
+  maxFileBytes?: number
 }
 
 export function safeJsonForScript(value: unknown): string {
@@ -58,7 +59,7 @@ function buildSdkBootstrapScript(init: AppSrcdocInit): string {
     theme: init.theme,
     user: init.user,
     initialState: init.initialState,
-    maxFileBytes: MAX_APP_FILE_BYTES,
+    maxFileBytes: init.maxFileBytes ?? MAX_APP_FILE_BYTES,
   })
 
   return `(function(){

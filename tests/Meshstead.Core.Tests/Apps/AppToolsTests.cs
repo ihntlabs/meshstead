@@ -89,7 +89,8 @@ public class AppToolsTests
         desc.ShouldContain("32 assets");
         desc.ShouldContain("connect-src 'none'");
         desc.ShouldContain("window.meshstead.db");
-        desc.ShouldContain("50 MiB SQLite");
+        desc.ShouldContain("256 MiB SQLite");
+        desc.ShouldContain("500 MiB/250 files, <= 15 MiB/file");
         desc.ShouldContain("files.{list,upload,getDataUrl,delete}");
         desc.ShouldContain("no SVG");
         desc.ShouldContain("lists.{list,addItem,addItems}");
@@ -103,6 +104,21 @@ public class AppToolsTests
         desc.ShouldContain("app_sql_exec");
         desc.ShouldContain("app_write_state");
         desc.ShouldContain("app_get_bundle");
+
+        var custom = new AppStorageSettings
+        {
+            MaxDatabaseBytes = 1024L * 1024 * 1024,
+            MaxFileBytes = 25 * 1024 * 1024,
+            MaxFilesPerApp = 400,
+            MaxTotalFileBytesPerApp = 2L * 1024 * 1024 * 1024,
+        };
+        var customPublishDesc = new AppPublishTool(new FixedClock(Now), custom).Definition.Description;
+        customPublishDesc.Length.ShouldBeLessThanOrEqualTo(ToolRegistry.MaxDescriptionChars);
+        customPublishDesc.ShouldContain("1 GiB SQLite");
+        customPublishDesc.ShouldContain("2 GiB/400 files, <= 25 MiB/file");
+
+        var customExecDesc = new AppSqlExecTool(custom).Definition.Description;
+        customExecDesc.ShouldContain("1 GiB limit");
         desc.ShouldContain("CRM");
         desc.ShouldContain("ERP");
         desc.ShouldContain("public websites");

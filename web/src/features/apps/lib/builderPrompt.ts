@@ -1,7 +1,34 @@
-import type { AppIconName, AppScopeKind } from '../types'
+import type { AppIconName, AppScopeKind, AppStorageLimitsView } from '../types'
 
-export const APP_BUILDER_SCOPE_HINT =
-  'Built for trackers, planners, calculators, and status dashboards with SQLite (50 MiB), photos and files (50 MiB), and Shared Lists access. Apps run offline in a sandbox with no custom backend server process, public website hosting, or external CDN calls.'
+export const DEFAULT_APP_STORAGE_LIMITS: AppStorageLimitsView = {
+  maxDatabaseBytes: 256 * 1024 * 1024,
+  maxFileBytes: 15 * 1024 * 1024,
+  maxFilesPerApp: 250,
+  maxTotalFileBytesPerApp: 500 * 1024 * 1024,
+}
+
+export function formatStorageBytes(bytes: number): string {
+  const gib = 1024 * 1024 * 1024
+  const mib = 1024 * 1024
+  const kib = 1024
+  const fmt = (unit: number, suffix: string) => {
+    const val = bytes / unit
+    return bytes % unit === 0 ? `${val} ${suffix}` : `${Number(val.toFixed(1))} ${suffix}`
+  }
+  if (bytes >= gib) return fmt(gib, 'GiB')
+  if (bytes >= mib) return fmt(mib, 'MiB')
+  if (bytes >= kib) return fmt(kib, 'KiB')
+  return `${bytes} B`
+}
+
+export function formatAppBuilderScopeHint(limits?: AppStorageLimitsView | null): string {
+  const active = limits ?? DEFAULT_APP_STORAGE_LIMITS
+  const db = formatStorageBytes(active.maxDatabaseBytes)
+  const files = formatStorageBytes(active.maxTotalFileBytesPerApp)
+  return `Built for trackers, planners, calculators, and status dashboards with SQLite (${db}), photos and files (${files}), and Shared Lists access. Apps run offline in a sandbox with no custom backend server process, public website hosting, or external CDN calls.`
+}
+
+export const APP_BUILDER_SCOPE_HINT = formatAppBuilderScopeHint(DEFAULT_APP_STORAGE_LIMITS)
 
 export interface AppStarterTemplate {
   id: string

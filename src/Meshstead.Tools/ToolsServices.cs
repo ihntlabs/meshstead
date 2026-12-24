@@ -317,6 +317,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardDispatchTool>();
 
         // Meshstead Apps (self-contained HTML/multi-file apps + KV state store + isolated per-app SQLite).
+        services.TryAddSingleton<Meshstead.Apps.AppStorageSettings>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppPublishTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppListTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppReadStateTool>();

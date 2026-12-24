@@ -164,6 +164,15 @@ describe('AppsPage', () => {
   it('shows the featured builder hero when no apps exist and seeds chat with limits + anti-CRM check', async () => {
     stubApi({
       'GET /api/apps': { status: 200, body: [] },
+      'GET /api/apps/limits': {
+        status: 200,
+        body: {
+          maxDatabaseBytes: 512 * 1024 * 1024,
+          maxFileBytes: 20 * 1024 * 1024,
+          maxFilesPerApp: 400,
+          maxTotalFileBytesPerApp: 1024 * 1024 * 1024,
+        },
+      },
       'GET /api/groups': { status: 200, body: GROUPS },
     })
 
@@ -174,6 +183,8 @@ describe('AppsPage', () => {
     expect(scrollWrap.classes()).toContain('overflow-y-auto')
     expect(scrollWrap.classes()).toContain('overscroll-y-contain')
     expect(wrapper.text()).toContain('Build a Meshstead App with an agent')
+    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('SQLite (512 MiB)')
+    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('photos and files (1 GiB)')
     expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no custom backend server process')
     expect(wrapper.findAll('[data-starter-chip]')).toHaveLength(5)
 
