@@ -27,6 +27,7 @@ public static class ToolGroups
     public const string Mail = "Mail";
     public const string Calendar = "Calendar";
     public const string Boards = "Boards";
+    public const string Apps = "Apps";
     public const string Vault = "Vault";
     public const string Orchestration = "Orchestration";
     public const string Basics = "Basics";
