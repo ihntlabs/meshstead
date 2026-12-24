@@ -59,4 +59,16 @@ public sealed class AppStore(IQuerySession session)
     public async Task<int> CountStateAsync(Guid appId, CancellationToken ct) =>
         await session.Query<AppStateDocument>()
             .CountAsync(d => d.AppId == appId, ct);
+
+    public async Task<IReadOnlyList<AppFileDocument>> ListFilesAsync(Guid appId, CancellationToken ct) =>
+        await session.Query<AppFileDocument>()
+            .Where(d => d.AppId == appId)
+            .OrderByDescending(d => d.CreatedAt)
+            .ToListAsync(ct);
+
+    public async Task<AppFileDocument?> GetFileAsync(Guid appId, Guid fileId, CancellationToken ct)
+    {
+        var doc = await session.LoadAsync<AppFileDocument>(fileId, ct);
+        return doc is not null && doc.AppId == appId ? doc : null;
+    }
 }

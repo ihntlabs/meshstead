@@ -309,4 +309,179 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
     }
+
+    [Fact]
+    public async Task sqlite_db_endpoints_enforce_access_isolation_and_read_only_query()
+    {
+        var w = await SeedAsync();
+
+        // Query before any exec returns empty result without creating data.db
+        var emptyRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "SELECT 1 AS n" }).ToUrl($"/api/apps/{w.OrgAppId}/db/query");
+            s.StatusCodeShouldBe(200);
+        });
+        using var emptyDoc = JsonDocument.Parse(emptyRes.ReadAsText());
+        emptyDoc.RootElement.GetProperty("rowCount").GetInt32().ShouldBe(0);
+
+        // Exec creates schema & inserts parameterized row
+        var execRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new
+            {
+                sql = "CREATE TABLE meals (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO meals (title) VALUES (?);",
+                @params = new[] { "Tacos" },
+            }).ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(200);
+        });
+        using var execDoc = JsonDocument.Parse(execRes.ReadAsText());
+        execDoc.RootElement.GetProperty("rowsAffected").GetInt32().ShouldBe(1);
+        execDoc.RootElement.GetProperty("lastInsertRowId").GetInt64().ShouldBe(1);
+
+        // Query reads back row
+        var queryRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new { sql = "SELECT title FROM meals WHERE id = ?", @params = new[] { 1 } })
+                .ToUrl($"/api/apps/{w.OrgAppId}/db/query");
+            s.StatusCodeShouldBe(200);
+        });
+        using var queryDoc = JsonDocument.Parse(queryRes.ReadAsText());
+        queryDoc.RootElement.GetProperty("rows")[0].GetProperty("title").GetString().ShouldBe("Tacos");
+
+        // Write attempted via /db/query is blocked (400)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new { sql = "DELETE FROM meals" }).ToUrl($"/api/apps/{w.OrgAppId}/db/query");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Personal app DB is invisible to admin (404)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new { sql = "SELECT 1" }).ToUrl($"/api/apps/{w.PersonalAppId}/db/query");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // Cleanup via DeleteAppBundlesHandler removes sqlite database
+        var sqlite = f.Host.Services.GetRequiredService<AppSqliteService>();
+        File.Exists(sqlite.GetDatabasePath(w.OrgAppId)).ShouldBeTrue();
+        await f.Host.InvokeAsync(new DeleteAppBundles(w.OrgAppId));
+        File.Exists(sqlite.GetDatabasePath(w.OrgAppId)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task app_files_endpoints_sniff_bytes_set_sandbox_headers_enforce_quotas_and_cleanup_on_delete()
+    {
+        var w = await SeedAsync();
+
+        // PNG magic bytes uploaded even with wrong declared content type -> stored as image/png
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00 };
+        var uploadRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new
+            {
+                fileName = "../../garden/photo.bin",
+                contentType = "application/octet-stream",
+                dataBase64 = Convert.ToBase64String(pngBytes),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(201);
+        });
+        using var uploadDoc = JsonDocument.Parse(uploadRes.ReadAsText());
+        var fileId = uploadDoc.RootElement.GetProperty("id").GetGuid();
+        uploadDoc.RootElement.GetProperty("fileName").GetString().ShouldBe("photo.bin");
+        uploadDoc.RootElement.GetProperty("contentType").GetString().ShouldBe("image/png");
+
+        // SVG rejected even disguised as image/png -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new
+            {
+                fileName = "evil.png",
+                contentType = "image/png",
+                dataBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("<svg onload='alert(1)'></svg>")),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // List returns uploaded file
+        var listRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Get.Url($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(200);
+        });
+        using var listDoc = JsonDocument.Parse(listRes.ReadAsText());
+        listDoc.RootElement.GetArrayLength().ShouldBe(1);
+
+        // GET streams bytes with strict sandboxed headers
+        var getRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Get.Url($"/api/apps/{w.OrgAppId}/files/{fileId}");
+            s.StatusCodeShouldBe(200);
+        });
+        getRes.Context.Response.Headers.XContentTypeOptions.ToString().ShouldBe("nosniff");
+        getRes.Context.Response.Headers.CacheControl.ToString().ShouldBe("private, no-store");
+        getRes.Context.Response.Headers["Cross-Origin-Resource-Policy"].ToString().ShouldBe("same-origin");
+        getRes.Context.Response.Headers.ContentSecurityPolicy.ToString().ShouldBe("sandbox; default-src 'none'");
+        getRes.Context.Response.Headers.ContentDisposition.ToString().ShouldStartWith("attachment");
+        getRes.Context.Response.ContentType.ShouldBe("image/png");
+
+        // Delete app cascades deletion of AppFileDocument rows
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Delete.Url($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using var q = f.Query();
+        (await q.Query<AppFileDocument>().CountAsync(d => d.AppId == w.OrgAppId)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task app_file_upload_enforces_max_files_per_app_cap()
+    {
+        var w = await SeedAsync();
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var now = DateTimeOffset.UtcNow;
+            for (var i = 0; i < AppFileDocument.MaxFilesPerApp; i++)
+            {
+                s.Store(new AppFileDocument
+                {
+                    Id = Guid.NewGuid(),
+                    OrgId = w.OrgId,
+                    AppId = w.OrgAppId,
+                    ArtifactId = ArtifactIds.New(),
+                    FileName = $"f{i}.txt",
+                    ContentType = "text/plain",
+                    SizeBytes = 10,
+                    Sha256 = "abc",
+                    UploadedBy = w.Owner,
+                    CreatedAt = now,
+                });
+            }
+            await s.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new
+            {
+                fileName = "overflow.txt",
+                dataBase64 = Convert.ToBase64String("hi"u8),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(409);
+        });
+    }
 }

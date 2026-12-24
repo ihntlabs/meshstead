@@ -14,7 +14,7 @@ public enum AppScopeKind
 /// <summary>Size and retention caps for self-contained Meshstead App HTML bundles.</summary>
 public static class AppBundleLimits
 {
-    public const int MaxBundleBytes = 2 * 1024 * 1024;
+    public const int MaxBundleBytes = 5 * 1024 * 1024;
     public const int MaxVersionsKept = 10;
 }
 
@@ -133,4 +133,60 @@ public sealed partial class AppStateDocument
 
     public static bool IsValidKey(string? key) =>
         !string.IsNullOrEmpty(key) && KeyRegex().IsMatch(key);
+}
+
+/// <summary>Metadata for one uploaded photo or file belonging to a <see cref="MeshsteadApp"/>.</summary>
+public sealed class AppFileDocument
+{
+    public const int MaxFileNameLength = 120;
+    public const int MaxFileBytes = 5 * 1024 * 1024;
+    public const int MaxFilesPerApp = 50;
+    public const long MaxTotalFileBytesPerApp = 50L * 1024 * 1024;
+
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+    public Guid AppId { get; set; }
+    public string ArtifactId { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "";
+    public long SizeBytes { get; set; }
+    public string Sha256 { get; set; } = "";
+    public Guid UploadedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>Returns a clean basename at most <see cref="MaxFileNameLength"/> characters long.</summary>
+    public static string SanitizeFileName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "file";
+
+        // Drop any directory prefix using either separator style.
+        var lastSlash = raw.LastIndexOfAny(['/', '\\']);
+        var leaf = lastSlash >= 0 ? raw[(lastSlash + 1)..] : raw;
+
+        Span<char> buf = stackalloc char[Math.Min(leaf.Length, MaxFileNameLength * 2)];
+        var len = 0;
+        foreach (var ch in leaf)
+        {
+            if (len >= buf.Length) break;
+            if (char.IsControl(ch) || ch is < ' ' or '\x7F' || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF'
+                || ch is '\u202A' or '\u202B' or '\u202C' or '\u202D' or '\u202E' or '\u2066' or '\u2067' or '\u2068' or '\u2069')
+                continue;
+
+            buf[len++] = ch is ':' or '*' or '?' or '"' or '<' or '>' or '|' or ';' ? '_' : ch;
+        }
+
+        var cleaned = new string(buf[..len]).Trim().Trim('.');
+        if (cleaned.Length == 0 || cleaned is "." or "..") return "file";
+
+        if (cleaned.Length <= MaxFileNameLength) return cleaned;
+
+        var ext = Path.GetExtension(cleaned);
+        if (ext.Length is > 0 and <= 16)
+        {
+            var stemBudget = MaxFileNameLength - ext.Length;
+            return cleaned[..stemBudget].TrimEnd('.', ' ') + ext;
+        }
+
+        return cleaned[..MaxFileNameLength].TrimEnd('.', ' ');
+    }
 }

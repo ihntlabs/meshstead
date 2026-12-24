@@ -607,6 +607,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/apps/{appId:guid}/state"] = Audience.InlineGate,
         ["PUT /api/apps/{appId:guid}/state/{key}"] = Audience.InlineGate,
         ["DELETE /api/apps/{appId:guid}/state/{key}"] = Audience.InlineGate,
+        ["POST /api/apps/{appId:guid}/db/query"] = Audience.InlineGate,
+        ["POST /api/apps/{appId:guid}/db/exec"] = Audience.InlineGate,
+        ["GET /api/apps/{appId:guid}/files"] = Audience.InlineGate,
+        ["POST /api/apps/{appId:guid}/files"] = Audience.InlineGate,
+        ["GET /api/apps/{appId:guid}/files/{fileId:guid}"] = Audience.InlineGate,
+        ["DELETE /api/apps/{appId:guid}/files/{fileId:guid}"] = Audience.InlineGate,
     };
 
     /// <summary>One route as the app maps it, and the audience its metadata gives it (null for an authorization this test does not know).</summary>

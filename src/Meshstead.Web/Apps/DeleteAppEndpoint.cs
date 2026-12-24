@@ -36,6 +36,7 @@ public static class DeleteAppEndpoint
         IDocumentSession session)
     {
         session.DeleteWhere<AppStateDocument>(d => d.AppId == app.Id);
+        session.DeleteWhere<AppFileDocument>(d => d.AppId == app.Id);
         OutgoingMessages messages = [new DeleteAppBundles(app.Id)];
         return (Storage.Delete(app), messages);
     }
