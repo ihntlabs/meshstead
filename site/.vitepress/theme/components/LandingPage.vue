@@ -65,7 +65,7 @@ const pillars = [
     icon: Users,
     title: 'Multi-user spaces & mini-apps',
     description:
-      'Share one server across a household or small team. Keep 1-on-1 chats private, share rooms and Kanban boards, or publish focused HTML mini-apps with shared data to a group or everyone.',
+      'Share one server across a household or small team. Keep 1-on-1 chats private, share rooms and Kanban boards, or publish SQLite-backed mini-apps with photos and shared data to a group or everyone.',
     href: '/guide/spaces-and-privacy',
     linkLabel: 'Spaces & privacy',
   },
