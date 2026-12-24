@@ -25,10 +25,8 @@ public sealed partial class SessionSearchTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search past conversation messages across chats visible to this conversation's audience. Returns matching "
-        + "messages with room, thread title, author, timestamp, and surrounding context. Never searches off-the-record "
-        + "messages, deleted chats, or chats outside this audience.",
-        """{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":200,"description":"Search words or \"quoted phrases\". All terms must match a message."},"room":{"type":"string","enum":["all","current"],"description":"Search all visible chats ('all', default) or only this room ('current')."},"thread_id":{"type":"string","description":"Optional thread UUID to search inside one specific visible chat."},"role":{"type":"string","enum":["all","person","agent"],"description":"Filter matches by sender kind ('all', 'person', or 'agent')."},"after":{"type":"string","description":"Only return messages on or after this ISO-8601 date/time."},"before":{"type":"string","description":"Only return messages on or before this ISO-8601 date/time."},"include_current":{"type":"boolean","description":"Include the current chat when thread_id is omitted (default false)."},"context":{"type":"integer","minimum":0,"maximum":2,"description":"Visible surrounding messages before and after each match (0-2, default 1)."},"limit":{"type":"integer","minimum":1,"maximum":20,"description":"Maximum number of matches to return (1-20, default 8)."}},"required":["query"],"additionalProperties":false}""",
+        "Search past visible messages (excludes off-the-record/deleted/inaccessible chats).",
+        """{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":200},"room":{"type":"string","enum":["all","current"]},"thread_id":{"type":"string"},"role":{"type":"string","enum":["all","person","agent"]},"after":{"type":"string"},"before":{"type":"string"},"include_current":{"type":"boolean"},"context":{"type":"integer","minimum":0,"maximum":2},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false}""",
         ToolEffect.Read,
         MemoryToolset.Timeout,
         Group: ToolGroups.Memory);

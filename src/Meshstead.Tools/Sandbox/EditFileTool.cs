@@ -18,10 +18,8 @@ public sealed class EditFileTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Edits part of a text file in this conversation's workspace using exact search and replace. "
-        + "Provide \"old_text\" matching a unique section of the file (or set \"replace_all\": true) and \"new_text\" to replace it with. "
-        + "Fails with clear diagnostics without changing the file if \"old_text\" is not found or matches multiple locations.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as src/app.ts."},"old_text":{"type":"string","description":"Exact text to find in the file."},"new_text":{"type":"string","description":"Replacement text (may be empty to delete old_text)."},"replace_all":{"type":"boolean","description":"Replace all occurrences instead of requiring a unique match. Defaults to false."}},"required":["path","old_text","new_text"]}""",
+        "Exact search-and-replace edit in a workspace text file (unique match unless replace_all=true).",
+        """{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_text","new_text"]}""",
         ToolEffect.Write,
         FileRun.WriteTimeout,
         Group: ToolGroups.Workspace);

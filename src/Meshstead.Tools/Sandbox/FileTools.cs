@@ -96,10 +96,8 @@ public sealed class ReadFileTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Reads a text file in this conversation's workspace (the same files as the terminal's). Give its path from the "
-        + "workspace's top folder. The answer is the file's lines, and when that is not the whole file, a last line says which "
-        + "lines these are and how many there are. Read the next page with start_line.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"start_line":{"type":"integer","minimum":1,"description":"The first line to read. Leave it out to start at the top."},"max_lines":{"type":"integer","minimum":1,"maximum":2000,"description":"How many lines to read. 400 when left out."}},"required":["path"]}""",
+        "Read lines from a workspace text file (default 400 lines).",
+        """{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"max_lines":{"type":"integer","minimum":1,"maximum":2000}},"required":["path"]}""",
         ToolEffect.Read,
         FileRun.Timeout, Group: ToolGroups.Workspace);
 
@@ -221,10 +219,8 @@ public sealed class WriteFileTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Writes a text file in this conversation's workspace (the same files as the terminal's), replacing the whole file "
-        + "if it is there already. Give its path from the workspace's top folder; folders on the way are made. To change "
-        + "part of a file, read it first and write all of it back.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"content":{"type":"string","description":"The whole text of the file, at most 1,000,000 bytes."}},"required":["path","content"]}""",
+        "Write/replace a workspace text file (max 1 MB; creates parent folders).",
+        """{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}""",
         ToolEffect.Write,
         FileRun.WriteTimeout, Group: ToolGroups.Workspace);
 
@@ -319,9 +315,8 @@ public sealed class ListFilesTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Lists what a folder holds in this conversation's workspace (the same files as the terminal's), one line each: "
-        + "folders first, ending in a slash, then files with their size in bytes. Leave out the path to list the top folder.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"The folder's path, such as notes. Leave it out for the top folder."}}}""",
+        "List folders and files in a workspace directory (default root).",
+        """{"type":"object","properties":{"path":{"type":"string"}}}""",
         ToolEffect.Read,
         FileRun.Timeout, Group: ToolGroups.Workspace);
 

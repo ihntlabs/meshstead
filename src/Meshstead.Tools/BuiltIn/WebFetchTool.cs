@@ -132,9 +132,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Reads a public web page and returns its text (HTML is reduced to plain text; at most 2 MB is read). " +
-        "Give a full http:// or https:// address. Addresses on the local network are refused.",
-        """{"type":"object","properties":{"url":{"type":"string","description":"The full address of the page, starting with http:// or https://."}},"required":["url"]}""",
+        "Fetch a public http(s) page as plain text (max 2 MB; LAN refused).",
+        """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
         ToolEffect.Read,
         TimeSpan.FromSeconds(30),
         Group: ToolGroups.Web);

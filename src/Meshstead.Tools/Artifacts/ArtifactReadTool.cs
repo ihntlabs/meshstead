@@ -31,13 +31,11 @@ public sealed class ArtifactReadTool : ITool
     public const string NotHere = "There is no artifact with that id here.";
 
     private const string Schema =
-        """{"type":"object","properties":{"id":{"type":"string","description":"The artifact's id, as a cut result names it."},"offset":{"type":"integer","minimum":0,"description":"Where to start, in characters. Leave it out to start at the beginning."}},"required":["id"]}""";
+        """{"type":"object","properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0}},"required":["id"]}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Reads part of an artifact, such as a tool result that was too long to show whole. Give the id the cut result names. "
-        + $"Each read returns up to {PageChars.ToString("N0", CultureInfo.InvariantCulture)} characters, then [characters a–b of n]: "
-        + "to read on, call again with offset b.",
+        $"Read a truncated tool-output artifact by id ({PageChars.ToString("N0", CultureInfo.InvariantCulture)} chars/page; pass offset to continue).",
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(10), Group: ToolGroups.Basics);

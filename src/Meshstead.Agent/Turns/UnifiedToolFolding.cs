@@ -49,6 +49,9 @@ public static class UnifiedToolFolding
         if (foldableBuiltIn.Count == 0 && mcpTicked.Count == 0)
             return false;
 
+        if (settings.FoldSpecialtyBuiltInsByDefault && foldableBuiltIn.Count > 0)
+            return true;
+
         if (McpToolFolding.ShouldFold(mcpTicked, windowTokens, settings))
             return true;
 

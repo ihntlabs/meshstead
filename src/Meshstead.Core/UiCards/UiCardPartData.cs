@@ -21,9 +21,11 @@ public sealed record UiCardPartData(
     IReadOnlyList<UiCardBlock> Blocks,
     IReadOnlyList<UiCardAction>? Actions,
     string? Footer,
-    bool Untrusted)
+    bool Untrusted,
+    string? CardKey = null)
 {
     public const int MaxJsonBytes = 16_384;
+    public const int MaxCardKeyChars = 64;
     public const int MaxTitleChars = 120;
     public const int MaxSubtitleChars = 200;
     public const int MaxBadgeChars = 40;
@@ -125,6 +127,9 @@ public sealed record UiCardPartData(
                 return false;
             }
 
+            if (!TryReadOptionalString(root, "cardKey", MaxCardKeyChars, out var cardKey, out error))
+                return false;
+
             if (!TryReadRequiredString(root, "title", MaxTitleChars, out var title, out error))
                 return false;
 
@@ -206,7 +211,7 @@ public sealed record UiCardPartData(
                 }
             }
 
-            var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted);
+            var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted, cardKey);
             if (Encoding.UTF8.GetByteCount(candidate.ToJson()) > MaxJsonBytes)
             {
                 error = $"Serialized card exceeds the {MaxJsonBytes} byte limit.";
@@ -240,9 +245,10 @@ public sealed record UiCardPartData(
         string? badge = null,
         IReadOnlyList<UiCardAction>? actions = null,
         string? footer = null,
-        bool untrusted = false)
+        bool untrusted = false,
+        string? cardKey = null)
     {
-        var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted);
+        var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted, cardKey);
         return TryValidate(candidate, out data, out error);
     }
 
@@ -408,7 +414,8 @@ public sealed record UiCardPartData(
             scrubbedBlocks,
             scrubbedActions,
             CleanOptional(Footer, MaxFooterChars),
-            Untrusted);
+            Untrusted,
+            CleanOptional(CardKey, MaxCardKeyChars));
     }
 
     /// <summary>Deterministic plain-text summary for LLM recall, history readers, and external chat channels.</summary>
