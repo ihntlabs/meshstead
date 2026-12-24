@@ -393,6 +393,8 @@
 
 .ms-compare-card {
   gap: 0.9rem;
+  min-width: 0;
+  max-width: 100%;
   padding: 1.75rem;
   border-radius: var(--ms-radius-lg);
 }
@@ -430,6 +432,7 @@
 
 .ms-compare-cmd {
   display: block;
+  max-width: 100%;
   overflow-x: auto;
   padding: 0.75rem 0.95rem;
   border: 1px solid var(--vp-c-divider);
@@ -439,6 +442,11 @@
   font-size: 0.8rem;
   color: var(--vp-c-text-1);
   white-space: nowrap;
+}
+
+.ms-compare-list code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ms-compare-cta {
