@@ -19,8 +19,9 @@ import type { McpAppPartData } from './mcp-apps/types'
  * The files a turn shared, drawn under its answer. A well-formed version 1 file or preview part draws by its
  * display kind; anything else is the part's own summary (the versioning fallback).
  */
-const props = withDefaults(defineProps<{ threadId: string; parts: TurnPart[]; previewEnabled?: boolean }>(), {
+const props = withDefaults(defineProps<{ threadId: string; parts: TurnPart[]; previewEnabled?: boolean; supersededCardIds?: ReadonlySet<string> }>(), {
   previewEnabled: false,
+  supersededCardIds: undefined,
 })
 
 const emit = defineEmits<{ openPreview: [target: PreviewTarget, newTab: boolean]; actionPrompt: [text: string, autoSend: boolean] }>()
@@ -101,7 +102,7 @@ function fileSize(bytes: number): string {
 type Item =
   | { key: string; view: 'summary'; summary: string }
   | { key: string; view: 'preview'; data: PreviewPartData }
-  | { key: string; view: 'ui-card'; data: UiCardPartData }
+  | { key: string; view: 'ui-card'; data: UiCardPartData; superseded: boolean }
   | { key: string; view: 'mcp-app'; partId: string; data: McpAppPartData }
   | { key: string; view: FilePartData['display']; data: FilePartData }
 
@@ -119,20 +120,37 @@ const citations = computed<KnowledgeCitationPartData[]>(() => {
   return result
 })
 
-const items = computed<Item[]>(() =>
-  props.parts
-    .filter((p) => !citationData(p))
-    .map((p) => {
-      const card = parseUiCardPart(p)
-      if (card) return { key: p.part.partId, view: 'ui-card' as const, data: card }
-      const app = parseMcpAppPart(p)
-      if (app) return { key: p.part.partId, view: 'mcp-app' as const, partId: p.part.partId, data: app }
-      const pv = previewData(p)
-      if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
-      const data = fileData(p)
-      return data ? { key: p.part.partId, view: data.display, data } : { key: p.part.partId, view: 'summary' as const, summary: p.part.summary }
-    }),
-)
+const items = computed<Item[]>(() => {
+  const nonCitation = props.parts.filter((p) => !citationData(p))
+  const parsedCards: (UiCardPartData | null)[] = []
+  const latestIndexByCardKey = new Map<string, number>()
+
+  for (let i = 0; i < nonCitation.length; i++) {
+    const card = parseUiCardPart(nonCitation[i]!)
+    parsedCards.push(card)
+    if (card?.cardKey) latestIndexByCardKey.set(card.cardKey, i)
+  }
+
+  return nonCitation.map((p, i) => {
+    const card = parsedCards[i]
+    if (card) {
+      const supersededLocally = Boolean(card.cardKey && latestIndexByCardKey.get(card.cardKey) !== i)
+      const supersededGlobally = Boolean(props.supersededCardIds?.has(p.part.partId))
+      return {
+        key: p.part.partId,
+        view: 'ui-card' as const,
+        data: card,
+        superseded: supersededLocally || supersededGlobally,
+      }
+    }
+    const app = parseMcpAppPart(p)
+    if (app) return { key: p.part.partId, view: 'mcp-app' as const, partId: p.part.partId, data: app }
+    const pv = previewData(p)
+    if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
+    const data = fileData(p)
+    return data ? { key: p.part.partId, view: data.display, data } : { key: p.part.partId, view: 'summary' as const, summary: p.part.summary }
+  })
+})
 
 const citationModalOpen = ref(false)
 const citationDoc = ref<KnowledgeDocumentDetail | null>(null)
@@ -227,17 +245,28 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
             v-if="previewEnabled && item.data.port === 6080 && item.data.path.startsWith('/vnc.html')"
             variant="outline"
             size="sm"
+            class="pointer-coarse:min-h-11"
             data-open-screen-card
             @click="openPreviewCard(item.data, false)"
           >
             Agent screen
           </Button>
-          <Button v-else-if="previewEnabled" variant="outline" size="sm" data-open-preview @click="openPreviewCard(item.data, false)">Preview</Button>
+          <Button
+            v-else-if="previewEnabled"
+            variant="default"
+            size="sm"
+            class="pointer-coarse:min-h-11 font-medium"
+            data-open-preview
+            @click="openPreviewCard(item.data, false)"
+          >
+            <Globe class="size-3.5" />
+            <span>Live Preview</span>
+          </Button>
           <Button
             v-if="previewEnabled"
             variant="ghost"
             size="icon"
-            class="size-8"
+            class="size-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             aria-label="Open preview in new tab"
             data-open-preview-tab
             @click="openPreviewCard(item.data, true)"
@@ -250,6 +279,7 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
       <UiCardPart
         v-else-if="item.view === 'ui-card'"
         :data="item.data"
+        :superseded="item.superseded"
         @action-prompt="(text, autoSend) => emit('actionPrompt', text, autoSend)"
       />
       <McpAppPart

@@ -45,7 +45,7 @@ const groups = computed(() =>
       :title="group.tooltip"
       :disabled="!canReact"
       :class="cn(
-        'inline-flex h-6 pointer-coarse:h-8 items-center gap-1 rounded-pill border px-2 pointer-coarse:px-2.5 text-xs transition-colors',
+        'inline-flex h-6 pointer-coarse:min-h-11 items-center gap-1 rounded-pill border px-2 pointer-coarse:px-3 text-xs transition-colors',
         group.reactedByMe
           ? 'border-primary/50 bg-primary/10 font-medium text-foreground'
           : 'border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -62,7 +62,7 @@ const groups = computed(() =>
       data-reaction-add
       aria-label="Add reaction"
       title="Add reaction"
-      class="inline-flex size-6 pointer-coarse:size-8 items-center justify-center rounded-pill border border-border bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      class="inline-flex size-6 pointer-coarse:size-11 items-center justify-center rounded-pill border border-border bg-muted/40 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       @click="emit('openPicker')"
     >
       <Plus class="size-3.5" />

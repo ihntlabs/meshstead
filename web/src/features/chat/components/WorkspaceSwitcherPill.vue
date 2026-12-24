@@ -142,7 +142,7 @@ function handleSave(input: PutRoomWorkspaceBindingInput) {
         data-workspace-switcher-pill
         :data-workspace-target="binding.targetKind"
         :class="[
-          'inline-flex min-h-8 max-w-[7.5rem] shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
+          'inline-flex min-h-8 max-w-[6.25rem] shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11',
           pillClasses,
         ]"
         :aria-label="`Workspace: ${pillLabel}`"

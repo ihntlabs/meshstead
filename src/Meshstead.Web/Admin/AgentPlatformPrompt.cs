@@ -2,16 +2,24 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
+using Meshstead.Devices;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Skills;
+using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-/// <summary>What every agent is told about the system it runs in, assembled for one agent: the blocks, the name line, the tail note's shape, and the rule an agent is told on a turn it may pass.</summary>
-public sealed record PlatformPromptView(string NameLine, IReadOnlyList<PromptBlock> Blocks, string TailExample, string ListeningExample);
+/// <summary>What every agent is told about the system it runs in, assembled for one agent: the blocks, the name line, the tail note's shape, the rule an agent is told on a turn it may pass, and the estimated baseline token budget.</summary>
+public sealed record PlatformPromptView(
+    string NameLine,
+    IReadOnlyList<PromptBlock> Blocks,
+    string TailExample,
+    string ListeningExample,
+    HarnessTokenBudget? Budget = null);
 
 public static class AgentPlatformPromptEndpoint
 {
@@ -42,18 +50,32 @@ public static class AgentPlatformPromptEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/agents/{id}/platform-prompt")]
     public static async Task<PlatformPromptView> Get(
-        [NotBody] AgentDefinition agent, [NotBody] Organization? org, ISandboxShape shape, CancellationToken ct)
+        [NotBody] AgentDefinition agent, [NotBody] Organization? org, ISandboxShape shape, IToolCatalog catalog, CompactionSettings compaction, CancellationToken ct)
     {
         var orgName = org?.Name ?? "";
+        var nameLine = PromptBuilder.NameLine(agent, orgName);
         IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0, machineContainers: agent.MachineContainers,
             microVmContainers: await shape.MicroVmContainersAsync(ct));
         // The skills block lists the conversation's skills, so the admin view shows its sentences with a placeholder line.
         if (agent.Tools.Contains(SkillTools.View))
             blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];
+
+        // Exclude dormant conditional per-turn groups (paired devices, mail, calendar) to match DecideNextHandler's fresh-room baseline.
+        var baselineToolDefs = catalog.For(agent.Tools)
+            .Where(t => !string.Equals(t.Group, ToolGroups.Device, StringComparison.OrdinalIgnoreCase)
+                && !NodeAccess.IsDeviceToolName(t.Name)
+                && !string.Equals(t.Group, ToolGroups.Mail, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(t.Group, ToolGroups.Calendar, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var toolSearchDef = catalog.For([McpToolSearch.ToolName]).FirstOrDefault();
+        var fold = UnifiedToolFolding.Fold(baselineToolDefs, [], [], [], compaction.AssumedWindow, compaction, toolSearchTool: toolSearchDef);
+        var budget = HarnessBudget.Compute(nameLine, blocks, fold.OfferedTools, fold.DeferredBuiltInCount);
+
         return new PlatformPromptView(
-            PromptBuilder.NameLine(agent, orgName),
+            nameLine,
             blocks,
             ThisTurnExample + "\n" + PromptBuilder.AnchorExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
-            PromptBuilder.ListeningExample);
+            PromptBuilder.ListeningExample,
+            budget);
     }
 }

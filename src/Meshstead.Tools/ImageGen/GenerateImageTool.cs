@@ -30,11 +30,10 @@ public sealed class GenerateImageTool(
     public static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(65);
 
     private const string Description =
-        "Generates an image from a text description using the organization's configured image generation service and attaches it inline in the chat. " +
-        "Use a clear, detailed visual prompt. The prompt is sent to the image generation service.";
+        "Generate an image from a text prompt and attach it in chat.";
 
     private const string Schema =
-        """{"type":"object","properties":{"prompt":{"type":"string","description":"Detailed description of the image to generate."},"size":{"type":"string","enum":["auto","1024x1024","1536x1024","1024x1536"],"description":"Image dimensions (defaults to org setting)."},"quality":{"type":"string","enum":["auto","low","medium","high"],"description":"Image quality (defaults to org setting)."},"title":{"type":"string","description":"Optional short filename or title for the image."}},"required":["prompt"]}""";
+        """{"type":"object","properties":{"prompt":{"type":"string"},"size":{"type":"string","enum":["auto","1024x1024","1536x1024","1024x1536"]},"quality":{"type":"string","enum":["auto","low","medium","high"]},"title":{"type":"string"}},"required":["prompt"]}""";
 
     private const string NoPrompt = "generate_image needs a prompt describing the image to generate.";
     private const string TooLong = "generate_image won't send a prompt over 4,000 characters.";

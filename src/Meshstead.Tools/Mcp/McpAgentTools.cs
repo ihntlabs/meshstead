@@ -212,27 +212,11 @@ public sealed class McpSearchRegistryTool : ITool
 {
     public const string Name = "mcp_search_registry";
 
-    private const string Schema = """
-        {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "Keywords or server name to search for (leave empty to browse featured entries)."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 25,
-              "description": "Maximum number of results to return (1–25, default 10)."
-            }
-          }
-        }
-        """;
+    private const string Schema = """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":25}}}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search the built-in MCP catalog and official MCP Registry for servers you can register with mcp_register_server.",
+        "Search built-in catalog and MCP Registry for servers.",
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(15),
@@ -265,76 +249,11 @@ public sealed class McpRegisterServerTool : ITool
 {
     public const string Name = "mcp_register_server";
 
-    private const string Schema = """
-        {
-          "type": "object",
-          "required": ["name"],
-          "properties": {
-            "name": {
-              "type": "string",
-              "description": "Display name for the MCP server."
-            },
-            "slug": {
-              "type": "string",
-              "description": "Optional short tool-prefix identifier (2–20 lowercase letters, digits, underscores). Derived from name if omitted."
-            },
-            "transport": {
-              "type": "string",
-              "enum": ["http", "stdio"],
-              "description": "Transport type: http (remote MCP URL) or stdio (command run inside an isolated sandbox). Defaults to http."
-            },
-            "trust": {
-              "type": "string",
-              "enum": ["trusted", "untrusted"],
-              "description": "Trust policy: trusted (follow tool read/write hints) or untrusted (require per-call human approval for every tool, including reads). Defaults to trusted."
-            },
-            "url": {
-              "type": "string",
-              "description": "HTTP/HTTPS endpoint URL (required when transport is http)."
-            },
-            "auth_kind": {
-              "type": "string",
-              "enum": ["none", "bearer", "header"],
-              "description": "HTTP auth mode (default none)."
-            },
-            "auth_header_name": {
-              "type": "string",
-              "description": "Custom HTTP header name when auth_kind is header."
-            },
-            "secret_name": {
-              "type": "string",
-              "description": "Name of an existing secret saved in Settings → Secrets for bearer/header auth. Never pass raw tokens."
-            },
-            "command": {
-              "type": "string",
-              "description": "Command executable inside the sandbox, e.g. npx or uvx (required when transport is stdio)."
-            },
-            "args": {
-              "type": "array",
-              "items": { "type": "string" },
-              "description": "Command arguments for stdio transport."
-            },
-            "plain_env": {
-              "type": "object",
-              "additionalProperties": { "type": "string" },
-              "description": "Non-secret config env vars for stdio transport (e.g. SQLITE_PATH, PORT). Never pass tokens or passwords here."
-            },
-            "env_secret_map": {
-              "type": "object",
-              "additionalProperties": { "type": "string" },
-              "description": "Map of uppercase ENV_VAR_NAME to an existing secret name in Settings → Secrets for stdio transport. Never pass raw tokens."
-            },
-            "enabled": {
-              "type": "boolean",
-              "description": "Whether the server is enabled after registration (default true)."
-            }
-          }
-        }
-        """;
+    private const string Schema = """{"type":"object","required":["name"],"properties":{"name":{"type":"string"},"slug":{"type":"string"},"transport":{"type":"string","enum":["http","stdio"]},"trust":{"type":"string","enum":["trusted","untrusted"]},"url":{"type":"string"},"auth_kind":{"type":"string","enum":["none","bearer","header"]},"auth_header_name":{"type":"string"},"secret_name":{"type":"string"},"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"plain_env":{"type":"object","additionalProperties":{"type":"string"}},"env_secret_map":{"type":"object","additionalProperties":{"type":"string"}},"enabled":{"type":"boolean"}}}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Register or update an org MCP server (http or sandboxed stdio) and discover its tools. Admin approval required; pass saved secret names only, never raw tokens.",
+        "Register/update org MCP server (approval; secret names only).",
         Schema,
         ToolEffect.Destructive,
         ToolLimits.Ordinary,
@@ -705,31 +624,11 @@ public sealed class McpEnableToolsTool : ITool
 {
     public const string Name = "mcp_enable_tools";
 
-    private const string Schema = """
-        {
-          "type": "object",
-          "required": ["server_slug"],
-          "properties": {
-            "server_slug": {
-              "type": "string",
-              "description": "Slug of the registered MCP server whose tools should be enabled."
-            },
-            "tool_names": {
-              "type": "array",
-              "items": { "type": "string" },
-              "description": "Optional list of specific tool names (either full mcp_<slug>_<tool> names or remote tool names). Omit or leave empty to enable all discovered tools from the server."
-            },
-            "agent_id": {
-              "type": "string",
-              "description": "Optional agent ID to grant the tools to; defaults to the current agent."
-            }
-          }
-        }
-        """;
+    private const string Schema = """{"type":"object","required":["server_slug"],"properties":{"server_slug":{"type":"string"},"tool_names":{"type":"array","items":{"type":"string"}},"agent_id":{"type":"string"}}}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Enable tools from a registered MCP server on this agent (or another org agent) so they are available on the next step. Admin approval required.",
+        "Enable tools from a registered MCP server on an agent. Admin approval required.",
         Schema,
         ToolEffect.Destructive,
         TimeSpan.FromSeconds(30),

@@ -168,6 +168,11 @@ describe('UiCardPart', () => {
     expect(sendBtn.attributes('data-variant')).toBe('default')
     await sendBtn.trigger('click')
     expect(trusted.emitted('actionPrompt')).toEqual([['Check logs for v2.4.0', true]])
+    expect(sendBtn.attributes('disabled')).toBeDefined()
+    expect(sendBtn.attributes('aria-busy')).toBe('true')
+    vi.advanceTimersByTime(1100)
+    await flush()
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
 
     const openLink = trusted.get('a[data-card-action="open_url"]')
     expect(openLink.attributes('href')).toBe('https://status.example.com/v2.4.0')
@@ -230,5 +235,57 @@ describe('UiCardPart', () => {
 
     await w.get('[data-card-action="send_prompt"]').trigger('click')
     expect(w.emitted('actionPrompt')).toEqual([['Check logs for v2.4.0', true]])
+  })
+
+  it('parses optional cardKey strictly and rejects invalid values', () => {
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: '  deploy-status  ' }))?.cardKey).toBe('deploy-status')
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: '   ' }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'a'.repeat(65) }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'bad\u202Ekey' }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'bad\x00key' }))?.cardKey).toBeUndefined()
+  })
+
+  it('supersedes earlier ui-card parts with the same cardKey locally and via supersededCardIds', async () => {
+    const v1: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Build v1', cardKey: 'ci-build' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Build v1', cardKey: 'ci-build' })).part,
+        partId: 'uc-v1',
+      },
+    }
+    const v2: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Build v2', cardKey: 'ci-build' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Build v2', cardKey: 'ci-build' })).part,
+        partId: 'uc-v2',
+      },
+    }
+    const external: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Old External Card', cardKey: 'ext' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Old External Card', cardKey: 'ext' })).part,
+        partId: 'uc-ext-old',
+      },
+    }
+
+    const w = mount(TurnFiles, {
+      props: {
+        threadId: 't1',
+        parts: [v1, v2, external],
+        supersededCardIds: new Set(['uc-ext-old']),
+      },
+    })
+    await flush()
+
+    const active = w.findAll('[data-ui-card]')
+    expect(active).toHaveLength(1)
+    expect(active[0]!.text()).toContain('Build v2')
+    expect(active[0]!.attributes('data-card-key')).toBe('ci-build')
+
+    const superseded = w.findAll('[data-ui-card-superseded]')
+    expect(superseded).toHaveLength(2)
+    expect(superseded[0]!.text()).toContain('Build v1')
+    expect(superseded[0]!.text()).toContain('Superseded')
+    expect(superseded[1]!.text()).toContain('Old External Card')
   })
 })

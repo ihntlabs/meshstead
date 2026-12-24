@@ -19,36 +19,12 @@ public sealed class ToolSearchTool : ITool
 {
     public const string Name = McpToolSearch.ToolName;
 
-    private static readonly string Schema = $$"""
-        {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "Keywords, tool name, or capability to search for (leave empty or '*' to browse available deferred tools)."
-            },
-            "group": {
-              "type": "string",
-              "description": "Optional built-in tool group (e.g. Admin, Boards, Lists, Vault, Jobs, Knowledge, Home Assistant) or MCP server slug to narrow results."
-            },
-            "server": {
-              "type": "string",
-              "description": "Optional MCP server slug or name (or built-in group) to narrow results."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": {{McpToolSearch.MaxLimit}},
-              "description": "Maximum number of matching tools to return (1–{{McpToolSearch.MaxLimit}}, default {{McpToolSearch.DefaultLimit}})."
-            }
-          },
-          "additionalProperties": false
-        }
-        """;
+    private static readonly string Schema =
+        $$$"""{"type":"object","properties":{"query":{"type":"string"},"group":{"type":"string"},"server":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":{{{McpToolSearch.MaxLimit}}}}},"additionalProperties":false}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Search and unlock DEFERRED specialty built-in and MCP tools enabled for this agent by keyword, group, or server name. Only deferred tools appear here; active core/workspace/memory/skills/web/mail/device_* tools are already declared directly in your tool list. Returns full schemas and makes matched tools callable on the next step.",
+        "Search/unlock deferred specialty and MCP tools ('*' to browse).",
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(10),

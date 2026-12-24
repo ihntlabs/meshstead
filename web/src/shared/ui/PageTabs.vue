@@ -53,7 +53,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
   <div
     role="tablist"
     :aria-label="label ?? 'Sections'"
-    class="flex flex-wrap gap-1.5 rounded-2xl border bg-muted/40 p-1.5"
+    class="flex flex-nowrap gap-1.5 overflow-x-auto rounded-2xl border bg-muted/40 p-1.5 sm:flex-wrap sm:overflow-x-visible"
   >
     <button
       v-for="(tab, index) in tabs"
@@ -65,7 +65,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
       :aria-selected="modelValue === tab.id"
       :tabindex="modelValue === tab.id || (!hasActiveTab && index === 0) ? 0 : -1"
       :class="cn(
-        'inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+        'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11',
         modelValue === tab.id
           ? 'bg-background text-foreground shadow-soft'
           : 'text-muted-foreground hover:text-foreground',

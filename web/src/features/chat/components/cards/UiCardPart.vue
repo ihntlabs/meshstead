@@ -7,6 +7,7 @@ import UiCardBlock from './UiCardBlock.vue'
 
 const props = defineProps<{
   data: UiCardPartData
+  superseded?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -45,8 +46,32 @@ const badgeClass = computed(() => {
 </script>
 
 <template>
+  <details
+    v-if="superseded"
+    data-ui-card-superseded
+    :data-card-key="data.cardKey || undefined"
+    class="rounded-xl border border-border/70 bg-muted/40 text-muted-foreground"
+  >
+    <summary class="flex cursor-pointer select-none items-center justify-between gap-2 px-3 py-2 text-xs pointer-coarse:min-h-11">
+      <span class="min-w-0 truncate font-medium">{{ data.title }}</span>
+      <span class="shrink-0 rounded-pill border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+        Superseded
+      </span>
+    </summary>
+    <div class="flex flex-col gap-2 border-t border-border/60 p-3 opacity-80">
+      <p v-if="data.subtitle" class="text-xs text-muted-foreground break-words">{{ data.subtitle }}</p>
+      <div v-if="data.blocks.length" class="flex flex-col gap-2">
+        <UiCardBlock v-for="(block, idx) in data.blocks" :key="idx" :block="block" />
+      </div>
+      <footer v-if="data.footer" class="border-t border-border/60 pt-2 text-xs text-muted-foreground break-words">
+        {{ data.footer }}
+      </footer>
+    </div>
+  </details>
   <section
+    v-else
     data-ui-card
+    :data-card-key="data.cardKey || undefined"
     :data-tone="data.tone ?? 'default'"
     :class="cn('flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 text-card-foreground shadow-xs', accentBorderClass)"
   >

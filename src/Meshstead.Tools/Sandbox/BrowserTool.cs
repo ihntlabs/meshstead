@@ -46,41 +46,8 @@ public sealed class BrowserTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Controls the built-in Chromium browser inside your workspace desktop (DISPLAY=:99). Use `navigate` to open a URL, " +
-        "`snapshot` to inspect interactive element refs, `click`/`type`/`fill_form`/`press_key`/`select_option` to interact, " +
-        "`screenshot` to capture and automatically attach a PNG in chat, `share_screen` to open and share your live desktop screen in chat so the user can watch or take control, " +
-        "and `save_profile`/`clear_profile` in private 1:1 chats or private scheduled jobs to persist or wipe an encrypted durable browser session.",
-        """
-        {
-          "type": "object",
-          "properties": {
-            "action": {
-              "type": "string",
-              "enum": ["navigate", "snapshot", "screenshot", "share_screen", "click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "tabs", "navigate_back", "evaluate", "run_code", "save_profile", "clear_profile", "close"],
-              "description": "Browser action to perform."
-            },
-            "url": { "type": "string", "description": "URL for navigate." },
-            "ref": { "type": "string", "description": "Target element ref from snapshot." },
-            "element": { "type": "string", "description": "Human-readable element description for click/type/hover/select_option." },
-            "text": { "type": "string", "description": "Text to type or wait_for." },
-            "submit": { "type": "boolean", "description": "Whether to press Enter after typing." },
-            "fields": { "type": "array", "description": "Form fields array for fill_form." },
-            "key": { "type": "string", "description": "Key name for press_key (e.g. Enter, Tab, Escape)." },
-            "values": { "type": "array", "items": { "type": "string" }, "description": "Option values for select_option." },
-            "time": { "type": "number", "description": "Seconds to wait for wait_for." },
-            "text_gone": { "type": "string", "description": "Text to wait until gone for wait_for." },
-            "full_page": { "type": "boolean", "description": "Capture full scrollable page for screenshot." },
-            "code": { "type": "string", "description": "Playwright JS async function for run_code." },
-            "function": { "type": "string", "description": "JS function for evaluate." },
-            "tab_action": { "type": "string", "enum": ["list", "new", "close", "select"], "description": "Action for tabs." },
-            "index": { "type": "integer", "description": "Zero-based tab index for tabs." },
-            "title": { "type": "string", "description": "Short label for share_screen (e.g. 'Live Desktop Screen')." },
-            "interactive": { "type": "boolean", "description": "For share_screen: set true when asking the user to take control (login/CAPTCHA)." },
-            "args": { "type": "object", "description": "Optional raw Playwright MCP arguments object." }
-          },
-          "required": ["action"]
-        }
-        """,
+        "Chromium on DISPLAY=:99. Screenshots attach; share_screen shares desktop; save/clear_profile persist private sessions.",
+        """{"type":"object","properties":{"action":{"type":"string","enum":["navigate","snapshot","screenshot","share_screen","click","type","fill_form","press_key","select_option","hover","wait_for","tabs","navigate_back","evaluate","run_code","save_profile","clear_profile","close"]},"url":{"type":"string"},"ref":{"type":"string"},"element":{"type":"string"},"text":{"type":"string"},"submit":{"type":"boolean"},"fields":{"type":"array"},"key":{"type":"string"},"values":{"type":"array","items":{"type":"string"}},"time":{"type":"number"},"text_gone":{"type":"string"},"full_page":{"type":"boolean"},"code":{"type":"string"},"function":{"type":"string"},"tab_action":{"type":"string","enum":["list","new","close","select"]},"index":{"type":"integer"},"title":{"type":"string"},"interactive":{"type":"boolean"},"args":{"type":"object"}},"required":["action"]}""",
         ToolEffect.Write,
         ToolLimits.Ordinary,
         Group: ToolGroups.Workspace);

@@ -152,6 +152,8 @@ public class AdminAnswerTests
             "The heading of one of the product's own prompt blocks (PlatformPrompt.For), a sentence of the build with placeholders, not a person's content."),
         new("PromptBlock", "Text", ["GET /api/agents/{id}/platform-prompt"],
             "The text of one of the product's own prompt blocks (PlatformPrompt.For), sentences of the build with placeholders, not a person's content."),
+        new("PromptBlockBudget", "Title", ["GET /api/agents/{id}/platform-prompt"],
+            "The heading of one of the product's own prompt blocks in the token budget breakdown (HarnessBudget.Compute), a constant of the build, not a person's content."),
         new("GroupView", "Name", ["POST /api/admin/groups"],
             "The display name of an organization group created by an admin: team configuration, not chat or job content."),
         new("GroupView", "Description", ["POST /api/admin/groups"],

@@ -195,6 +195,16 @@ function parseAction(raw: unknown): UiCardAction | null {
   }
 }
 
+const MAX_CARD_KEY_CHARS = 64
+
+function asOptionalCardKey(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_CARD_KEY_CHARS) return undefined
+  if (hasControlChars(trimmed) || stripInvisible(trimmed) !== trimmed) return undefined
+  return trimmed
+}
+
 /** Parses a `ui-card` v1 TurnPart strictly; returns null for unknown versions or malformed payloads. */
 export function parseUiCardPart(part: TurnPart): UiCardPartData | null {
   const inner = part.part
@@ -226,6 +236,7 @@ export function parseUiCardPart(part: TurnPart): UiCardPartData | null {
     subtitle: asOptionalString(d.subtitle),
     tone: asTone(d.tone),
     badge: asOptionalString(d.badge),
+    cardKey: asOptionalCardKey(d.cardKey),
     blocks,
     actions,
     footer: asOptionalString(d.footer),

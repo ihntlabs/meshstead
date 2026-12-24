@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, ExternalLink, Send } from '@lucide/vue'
+import { Check, Copy, ExternalLink, Loader2, Send } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { onBeforeUnmount, ref } from 'vue'
 import { Button, buttonVariants } from '@/shared/ui/button'
@@ -19,10 +19,13 @@ const emit = defineEmits<{
 
 const { copy } = useClipboard({ legacy: true })
 const copiedIndex = ref<number | null>(null)
+const pendingIndex = ref<number | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
+let pendingTimer: ReturnType<typeof setTimeout> | null = null
 
 onBeforeUnmount(() => {
   if (copiedTimer) clearTimeout(copiedTimer)
+  if (pendingTimer) clearTimeout(pendingTimer)
 })
 
 function variantFor(style?: UiCardActionStyle): 'default' | 'secondary' | 'outline' | 'destructive' {
@@ -32,8 +35,17 @@ function variantFor(style?: UiCardActionStyle): 'default' | 'secondary' | 'outli
   return 'outline'
 }
 
-function handleSendPrompt(prompt: string) {
+function handleSendPrompt(index: number, prompt: string) {
+  if (pendingIndex.value === index) return
   emit('actionPrompt', prompt, !props.untrusted)
+  if (!props.untrusted) {
+    pendingIndex.value = index
+    if (pendingTimer) clearTimeout(pendingTimer)
+    pendingTimer = setTimeout(() => {
+      pendingIndex.value = null
+      pendingTimer = null
+    }, 1000)
+  }
 }
 
 async function handleCopy(index: number, text: string) {
@@ -60,12 +72,17 @@ async function handleCopy(index: number, text: string) {
             <Button
               type="button"
               size="sm"
+              class="pointer-coarse:min-h-11"
               :variant="variantFor(action.style)"
               :title="action.prompt"
+              :disabled="pendingIndex === idx"
+              :aria-busy="pendingIndex === idx ? 'true' : undefined"
+              :data-pending="pendingIndex === idx ? 'true' : undefined"
               data-card-action="send_prompt"
-              @click="handleSendPrompt(action.prompt)"
+              @click="handleSendPrompt(idx, action.prompt)"
             >
-              <Send class="size-3.5" />
+              <Loader2 v-if="pendingIndex === idx" class="size-3.5 animate-spin" />
+              <Send v-else class="size-3.5" />
               <span>{{ action.label }}</span>
             </Button>
           </TooltipTrigger>
@@ -80,7 +97,7 @@ async function handleCopy(index: number, text: string) {
           target="_blank"
           rel="noopener noreferrer"
           data-card-action="open_url"
-          :class="cn(buttonVariants({ variant: variantFor(action.style), size: 'sm' }))"
+          :class="cn(buttonVariants({ variant: variantFor(action.style), size: 'sm' }), 'pointer-coarse:min-h-11')"
         >
           <span>{{ action.label }}</span>
           <ExternalLink class="size-3.5" />
@@ -90,6 +107,7 @@ async function handleCopy(index: number, text: string) {
           v-else-if="action.type === 'copy'"
           type="button"
           size="sm"
+          class="pointer-coarse:min-h-11"
           :variant="variantFor(action.style)"
           data-card-action="copy"
           @click="handleCopy(idx, action.text)"

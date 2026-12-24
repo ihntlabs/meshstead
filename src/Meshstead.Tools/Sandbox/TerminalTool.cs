@@ -14,16 +14,8 @@ public sealed class TerminalTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Runs a shell command (bash) in this conversation's workspace: a Linux machine whose files are kept from one "
-        + "conversation to the next. A private conversation has its own workspace; a shared room shares one. The answer "
-        + "starts with the exit code and, when the command was stopped, why (it timed out, or ran out of memory), or says "
-        + "there is no exit code and why (it never started, or the sandbox lost track of it); "
-        + "its next line is the server's Network line (what the command connected to, and what was refused), "
-        + "written before anything the command printed, so a Network line further down is the command's own output; "
-        + "then its output, then anything it wrote to stderr. "
-        + "If a command is refused for a LAN host or non-443 port (such as SSH :22 or a database :5432), or an admin asks to allow hosts, call network_allow_endpoints to propose them for approval. "
-        + "Commands that could destroy work are put to a person first.",
-        """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this command only."}},"required":["command"]}""",
+        "Run bash in workspace (returns exit code, Network line, output). Approval on destructive commands.",
+        """{"type":"object","properties":{"command":{"type":"string"},"timeout_seconds":{"type":"integer","minimum":1},"secrets":{"type":"array","items":{"type":"string"}}},"required":["command"]}""",
         ToolEffect.Write,
         CommandRun.Timeout, Group: ToolGroups.Workspace);
 

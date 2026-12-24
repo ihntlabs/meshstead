@@ -15,70 +15,12 @@ public sealed class ScratchpadTool : ITool
 {
     public const string Name = TurnScratchpad.ToolName;
 
-    private static readonly string Schema = $$"""
-        {
-          "type": "object",
-          "properties": {
-            "action": {
-              "type": "string",
-              "enum": ["read", "set", "append", "clear", "set_tasks", "add_task", "update_task", "remove_task", "clear_tasks"],
-              "description": "Operation: 'set' replaces notes and/or tasks, 'append' adds to notes, 'read' returns current notes and checklist, 'clear' empties both; 'set_tasks' replaces the structured checklist, 'add_task' appends task(s), 'update_task' updates a task's status or title by id, 'remove_task' removes a task by id, 'clear_tasks' clears only checklist tasks. Defaults to 'set' when notes or tasks is given, 'update_task' when id + status/title is given, 'add_task' when title is given, else 'read'."
-            },
-            "notes": {
-              "type": "string",
-              "maxLength": {{TurnScratchpad.MaxChars}},
-              "description": "Free-form working notes for 'set' or 'append'."
-            },
-            "tasks": {
-              "type": "array",
-              "maxItems": {{TurnScratchpad.MaxTasks}},
-              "description": "Structured checklist items for 'set', 'set_tasks', or 'add_task'.",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "maxLength": {{TurnScratchpad.MaxTaskIdChars}},
-                    "description": "Optional short unique task id (auto-assigned if omitted)."
-                  },
-                  "title": {
-                    "type": "string",
-                    "maxLength": {{TurnScratchpad.MaxTaskTitleChars}},
-                    "description": "Short task description shown live to the user."
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": ["pending", "in_progress", "done"],
-                    "description": "Task progress state (defaults to 'pending')."
-                  }
-                },
-                "required": ["title"],
-                "additionalProperties": false
-              }
-            },
-            "id": {
-              "type": "string",
-              "maxLength": {{TurnScratchpad.MaxTaskIdChars}},
-              "description": "Task id for 'update_task', 'remove_task', or optional explicit id for 'add_task'."
-            },
-            "title": {
-              "type": "string",
-              "maxLength": {{TurnScratchpad.MaxTaskTitleChars}},
-              "description": "Task title for 'add_task' or 'update_task'."
-            },
-            "status": {
-              "type": "string",
-              "enum": ["pending", "in_progress", "done"],
-              "description": "Task status for 'add_task' or 'update_task'."
-            }
-          },
-          "additionalProperties": false
-        }
-        """;
+    private static readonly string Schema =
+        $$$"""{"type":"object","properties":{"action":{"type":"string","enum":["read","set","append","clear","set_tasks","add_task","update_task","remove_task","clear_tasks"]},"notes":{"type":"string","maxLength":{{{TurnScratchpad.MaxChars}}}},"tasks":{"type":"array","maxItems":{{{TurnScratchpad.MaxTasks}}},"items":{"type":"object","properties":{"id":{"type":"string","maxLength":{{{TurnScratchpad.MaxTaskIdChars}}}},"title":{"type":"string","maxLength":{{{TurnScratchpad.MaxTaskTitleChars}}}},"status":{"type":"string","enum":["pending","in_progress","done"]}},"required":["title"],"additionalProperties":false}},"id":{"type":"string","maxLength":{{{TurnScratchpad.MaxTaskIdChars}}}},"title":{"type":"string","maxLength":{{{TurnScratchpad.MaxTaskTitleChars}}}},"status":{"type":"string","enum":["pending","in_progress","done"]}},"additionalProperties":false}""";
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Keep temporary working notes and a live structured task checklist for this turn (read, set, append, clear, set_tasks, add_task, update_task, remove_task, clear_tasks). Structured tasks render as a live progress card for the user and survive thread compaction; notes stay pinned across tool-output pruning without saving to long-term memory.",
+        "Turn working notes and live task checklist (survives pruning/compaction).",
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(10),

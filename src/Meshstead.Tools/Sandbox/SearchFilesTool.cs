@@ -25,11 +25,8 @@ public sealed class SearchFilesTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Searches files in this conversation's workspace using ripgrep/grep/glob with line numbers and bounded output. "
-        + "Provide \"pattern\" to search file contents (regex by default, or \"literal\": true for fixed text), "
-        + "or \"glob\" (such as \"*.cs\") without \"pattern\" to list matching file paths. "
-        + "Optionally scope to a subfolder or file with \"path\".",
-        """{"type":"object","properties":{"pattern":{"type":"string","description":"Text or regex pattern to search for in file contents."},"path":{"type":"string","description":"Folder or file path to search in, relative to the workspace root. Defaults to '.'."},"glob":{"type":"string","description":"File glob filter, such as '*.cs' or 'src/**/*.ts'."},"case_sensitive":{"type":"boolean","description":"Whether content search is case-sensitive. Defaults to true."},"literal":{"type":"boolean","description":"Treat pattern as literal fixed text instead of regex. Defaults to false."},"max_results":{"type":"integer","minimum":1,"maximum":500,"description":"Maximum matches to return. Defaults to 100."}}}""",
+        "Search workspace file contents (pattern, regex/literal) or paths (glob).",
+        """{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"case_sensitive":{"type":"boolean"},"literal":{"type":"boolean"},"max_results":{"type":"integer","minimum":1,"maximum":500}}}""",
         ToolEffect.Read,
         FileRun.Timeout,
         Group: ToolGroups.Workspace);

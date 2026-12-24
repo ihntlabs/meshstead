@@ -47,9 +47,8 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
 {
 
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
-        "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
-        + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
-        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
+        "Save one lasting fact/preference (no secrets or ephemeral notes).",
+        """{"type":"object","properties":{"text":{"type":"string","maxLength":500}},"required":["text"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
@@ -138,8 +137,8 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
 public sealed class MemorySearchTool : ITool
 {
     public ToolDefinition Definition { get; } = new(MemoryTools.Search,
-        "Search what was remembered for this conversation's person or room (notes saved explicitly and facts learned from chats). Leave query empty for the newest.",
-        """{"type":"object","properties":{"query":{"type":"string","maxLength":200,"description":"Words to look for."}},"additionalProperties":false}""",
+        "Search saved/learned memories for this chat (empty query = newest).",
+        """{"type":"object","properties":{"query":{"type":"string","maxLength":200}},"additionalProperties":false}""",
         ToolEffect.Read, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
@@ -227,8 +226,8 @@ public sealed class MemorySearchTool : ITool
 public sealed class MemoryForgetTool(TimeProvider clock) : ITool
 {
     public ToolDefinition Definition { get; } = new(MemoryTools.Forget,
-        "Forget one memory, by the id memory_search shows.",
-        """{"type":"object","properties":{"id":{"type":"string","description":"The memory's id."}},"required":["id"],"additionalProperties":false}""",
+        "Forget one memory by id.",
+        """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
