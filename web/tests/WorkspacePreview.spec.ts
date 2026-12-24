@@ -172,14 +172,14 @@ describe('Workspace live preview UI', () => {
     const handle = wrapper.get('[data-preview-resize-handle]')
     const pointer = (type: string, init: MouseEventInit = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
 
-    // Drag left by 100px (default fallback width 544 -> 644px); iframe disables pointer events while dragging.
+    // Drag left by 100px (default fallback width 480 -> 580px); iframe disables pointer events while dragging.
     handle.element.dispatchEvent(pointer('pointerdown', { clientX: 800, button: 0 }))
     await flushPromises()
     expect(wrapper.get('[data-preview-iframe]').classes()).toContain('pointer-events-none')
 
     window.dispatchEvent(pointer('pointermove', { clientX: 700 }))
     await flushPromises()
-    expect((panel.element as HTMLElement).style.width).toBe('644px')
+    expect((panel.element as HTMLElement).style.width).toBe('580px')
 
     // Clamp to max width (75% of 1200 = 900px) and min width (320px).
     window.dispatchEvent(pointer('pointermove', { clientX: 100 }))

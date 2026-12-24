@@ -34,7 +34,7 @@ const emit = defineEmits<{
         type="button"
         variant="ghost"
         size="icon"
-        class="relative shrink-0 rounded-pill md:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-10"
+        class="relative shrink-0 rounded-pill @[38rem]:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-10"
         aria-label="Room tools"
         data-mobile-room-tools
       >

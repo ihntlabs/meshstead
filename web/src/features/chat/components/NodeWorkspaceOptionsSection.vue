@@ -70,12 +70,12 @@ const directWarningText = computed(() =>
         </SelectTrigger>
         <SelectContent>
           <SelectItem v-for="r in availableRoots" :key="r.alias" :value="r.alias">
-            {{ r.alias }} · {{ r.displayLeaf }}
+            {{ r.displayLeaf && r.displayLeaf !== r.alias ? `${r.alias} · ${r.displayLeaf}` : r.alias }}
           </SelectItem>
         </SelectContent>
       </Select>
       <p v-else-if="selectedRoot" class="font-mono text-xs text-foreground">
-        {{ selectedRoot.alias }} · {{ selectedRoot.displayLeaf }}
+        {{ selectedRoot.displayLeaf && selectedRoot.displayLeaf !== selectedRoot.alias ? `${selectedRoot.alias} · ${selectedRoot.displayLeaf}` : selectedRoot.alias }}
       </p>
     </div>
 
