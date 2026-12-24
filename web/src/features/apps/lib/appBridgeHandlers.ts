@@ -26,7 +26,7 @@ import {
 } from './appSdkShim'
 
 export const MAX_DATA_URL_CACHE_ENTRIES = 16
-export const MAX_DATA_URL_CACHE_BYTES = 25 * 1024 * 1024
+export const MAX_DATA_URL_CACHE_BYTES = 64 * 1024 * 1024
 
 const MAX_FILE_NAME_LENGTH = 120
 const LIST_WRITE_WINDOW_MS = 60_000
@@ -98,6 +98,7 @@ function estimateBase64Bytes(base64: string): number {
 
 function validateFileUpload(
   payload: Record<string, unknown>,
+  maxFileBytes = MAX_APP_FILE_BYTES,
 ): { ok: true; input: UploadAppFileInput } | { ok: false; error: string } {
   const rawName = typeof payload.fileName === 'string' ? payload.fileName.trim() : ''
   if (!rawName || rawName.length > MAX_FILE_NAME_LENGTH) {
@@ -105,14 +106,14 @@ function validateFileUpload(
   }
   const rawBase64 = typeof payload.dataBase64 === 'string' ? payload.dataBase64.trim() : ''
   if (!rawBase64) return { ok: false, error: 'File content is required.' }
-  const maxBase64Len = Math.ceil(MAX_APP_FILE_BYTES / 3) * 4 + 4
+  const maxBase64Len = Math.ceil(maxFileBytes / 3) * 4 + 4
   if (rawBase64.length > maxBase64Len) {
-    return { ok: false, error: `File exceeds ${MAX_APP_FILE_BYTES} bytes.` }
+    return { ok: false, error: `File exceeds ${maxFileBytes} bytes.` }
   }
   const decodedBytes = estimateBase64Bytes(rawBase64)
   if (decodedBytes <= 0) return { ok: false, error: 'Invalid base64 file data.' }
-  if (decodedBytes > MAX_APP_FILE_BYTES) {
-    return { ok: false, error: `File exceeds ${MAX_APP_FILE_BYTES} bytes.` }
+  if (decodedBytes > maxFileBytes) {
+    return { ok: false, error: `File exceeds ${maxFileBytes} bytes.` }
   }
   const contentType = typeof payload.contentType === 'string' && payload.contentType.trim()
     ? payload.contentType.trim()
@@ -203,6 +204,7 @@ export interface AppBridgeHandlerContext {
   queryClient: QueryClient | null
   onStateMutated?: (entries: Record<string, unknown>) => void
   dataUrlCache?: BoundedDataUrlCache
+  getMaxFileBytes?: () => number
 }
 
 export interface AppBridgeHandlers {
@@ -324,7 +326,7 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
         return { ok: true, result: files }
       }
       case 'files.upload': {
-        const validated = validateFileUpload(payload)
+        const validated = validateFileUpload(payload, ctx.getMaxFileBytes?.() ?? MAX_APP_FILE_BYTES)
         if (!validated.ok) return { ok: false, error: validated.error }
         const file = await uploadAppFile(appId, validated.input)
         return { ok: true, result: file }

@@ -220,4 +220,42 @@ public sealed class AppSqliteTests : IDisposable
             _service.QueryAsync(appId, "SELECT :missing"));
         unboundNamed.IsValidation.ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task custom_database_limit_is_enforced_with_formatted_error()
+    {
+        var limited = new AppSqliteService(
+            new ArtifactSettings { Root = _root },
+            new AppStorageSettings { MaxDatabaseBytes = 1 * 1024 * 1024 });
+        var appId = Guid.NewGuid();
+        await limited.ExecAsync(appId, "CREATE TABLE big (id INTEGER PRIMARY KEY, body TEXT)");
+        var chunk = new string('x', 200_000);
+
+        var ex = await Should.ThrowAsync<AppSqlException>(async () =>
+        {
+            for (var i = 0; i < 10; i++)
+                await limited.ExecAsync(appId, "INSERT INTO big (body) VALUES (?)", Params(chunk));
+        });
+        ex.Message.ShouldContain("1 MiB");
+    }
+
+    [Fact]
+    public void app_storage_settings_formats_bytes_and_validates_bounds()
+    {
+        AppStorageSettings.FormatBytes(512).ShouldBe("512 B");
+        AppStorageSettings.FormatBytes(64 * 1024).ShouldBe("64 KiB");
+        AppStorageSettings.FormatBytes(256L * 1024 * 1024).ShouldBe("256 MiB");
+        AppStorageSettings.FormatBytes(2L * 1024 * 1024 * 1024).ShouldBe("2 GiB");
+
+        Should.NotThrow(() => new AppStorageSettings().Validate());
+        Should.Throw<InvalidOperationException>(() => new AppStorageSettings { MaxDatabaseBytes = 512 }.Validate())
+            .Message.ShouldContain(nameof(AppStorageSettings.MaxDatabaseBytes));
+        Should.Throw<InvalidOperationException>(() => new AppStorageSettings { MaxFileBytes = 1024 }.Validate())
+            .Message.ShouldContain(nameof(AppStorageSettings.MaxFileBytes));
+        Should.Throw<InvalidOperationException>(() => new AppStorageSettings { MaxFilesPerApp = 0 }.Validate())
+            .Message.ShouldContain(nameof(AppStorageSettings.MaxFilesPerApp));
+        Should.Throw<InvalidOperationException>(() =>
+            new AppStorageSettings { MaxFileBytes = 10 * 1024 * 1024, MaxTotalFileBytesPerApp = 5 * 1024 * 1024 }.Validate())
+            .Message.ShouldContain(nameof(AppStorageSettings.MaxTotalFileBytesPerApp));
+    }
 }

@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import { readHostStyleVariables, readHostTheme } from '@/features/chat/components/mcp-apps/hostStyles'
 import { ApiError } from '@/shared/api/client'
 import { createAppBridgeHandlers } from '../lib/appBridgeHandlers'
-import { MESHSTEAD_APP_CHANNEL } from '../lib/appSdkShim'
+import { MAX_APP_FILE_BYTES, MESHSTEAD_APP_CHANNEL } from '../lib/appSdkShim'
 
 const MAX_IN_FLIGHT_REQUESTS = 16
 const MAX_TOAST_LENGTH = 240
@@ -48,6 +48,7 @@ function errorMessageOf(err: unknown): string {
 export interface UseAppBridgeOptions {
   iframeRef: Readonly<Ref<HTMLIFrameElement | null>>
   appId: MaybeRefOrGetter<string>
+  maxFileBytes?: MaybeRefOrGetter<number>
   onOpenChat: (prompt: string) => void
   onStateMutated?: (entries: Record<string, unknown>) => void
 }
@@ -64,6 +65,7 @@ export function useAppBridge(options: UseAppBridgeOptions) {
   const handlers = createAppBridgeHandlers({
     queryClient,
     onStateMutated: options.onStateMutated,
+    getMaxFileBytes: () => toValue(options.maxFileBytes) ?? MAX_APP_FILE_BYTES,
   })
 
   function postToGuest(message: Record<string, unknown>) {

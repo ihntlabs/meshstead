@@ -3,7 +3,7 @@ import { defineComponent, shallowRef } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import { useAppBridge } from '@/features/apps/composables/useAppBridge'
-import { createBoundedDataUrlCache } from '@/features/apps/lib/appBridgeHandlers'
+import { createAppBridgeHandlers, createBoundedDataUrlCache } from '@/features/apps/lib/appBridgeHandlers'
 import {
   buildAppSrcdoc,
   buildHostVarsCss,
@@ -86,11 +86,21 @@ describe('appSdkShim & builderPrompt', () => {
       'Homelab Status',
       'Reading & Habit Log',
     ])
-    expect(APP_BUILDER_SCOPE_HINT).toContain('SQLite (50 MiB)')
-    expect(APP_BUILDER_SCOPE_HINT).toContain('photos and files (50 MiB)')
+    expect(APP_BUILDER_SCOPE_HINT).toContain('SQLite (256 MiB)')
+    expect(APP_BUILDER_SCOPE_HINT).toContain('photos and files (500 MiB)')
     expect(APP_BUILDER_SCOPE_HINT).toContain('Shared Lists')
     expect(APP_BUILDER_SCOPE_HINT).toContain('no custom backend server process')
     expect(APP_BUILDER_SCOPE_HINT).not.toContain('—')
+
+    const customSrcdoc = buildAppSrcdoc('<h1>Hi</h1>', {
+      appId: 'a1',
+      theme: 'light',
+      styleVars: {},
+      user: { personId: 'p1', displayName: 'Alice', role: 'Member' },
+      initialState: {},
+      maxFileBytes: 20 * 1024 * 1024,
+    })
+    expect(customSrcdoc).toContain('"maxFileBytes":20971520')
 
     const prompt = buildAppBuilderPrompt({
       idea: 'Track backyard tomato yields',
@@ -153,6 +163,18 @@ describe('appSdkShim & builderPrompt', () => {
     expect(cache.stats().entries).toBe(1)
     cache.clear()
     expect(cache.stats()).toEqual({ entries: 0, bytes: 0 })
+  })
+
+  it('enforces custom getMaxFileBytes in createAppBridgeHandlers', async () => {
+    const handlers = createAppBridgeHandlers({
+      queryClient: null,
+      getMaxFileBytes: () => 4,
+    })
+    const tooBig = await handlers.handle('app-1', 'files.upload', {
+      fileName: 'big.txt',
+      dataBase64: btoa('hello'),
+    })
+    expect(tooBig).toEqual({ ok: false, error: 'File exceeds 4 bytes.' })
   })
 })
 

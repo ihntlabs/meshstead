@@ -19,14 +19,15 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import { getAppState } from '../api'
 import { useAppBridge } from '../composables/useAppBridge'
 import { resolveAppIcon, scopeLabel } from '../lib/appIcons'
-import { buildAppSrcdoc } from '../lib/appSdkShim'
-import type { AppBundleResponse, AppDetailView } from '../types'
+import { buildAppSrcdoc, MAX_APP_FILE_BYTES } from '../lib/appSdkShim'
+import type { AppBundleResponse, AppDetailView, AppStorageLimitsView } from '../types'
 
 const props = defineProps<{
   app: AppDetailView
   bundle?: AppBundleResponse | null
   bundleLoading?: boolean
   bundleError?: unknown
+  limits?: AppStorageLimitsView
 }>()
 
 const emit = defineEmits<{
@@ -48,6 +49,7 @@ const reloadTick = ref(0)
 const { hydrateState, reset } = useAppBridge({
   iframeRef: iframeEl,
   appId: () => props.app.id,
+  maxFileBytes: () => props.limits?.maxFileBytes ?? MAX_APP_FILE_BYTES,
   onOpenChat: (prompt) => emit('editInChat', prompt),
 })
 
@@ -89,6 +91,7 @@ const srcdoc = computed(() => {
       role: session.me?.role ?? 'Member',
     },
     initialState: stateEntries.value,
+    maxFileBytes: props.limits?.maxFileBytes ?? MAX_APP_FILE_BYTES,
   })
 })
 

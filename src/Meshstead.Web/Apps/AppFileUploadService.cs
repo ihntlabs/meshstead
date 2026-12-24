@@ -15,12 +15,13 @@ public sealed record AppFileUploadOutcome(AppFileView? File, ProblemDetails? Err
 
 /// <summary>
 /// Singleton upload coordinator backed by <see cref="IDocumentStore"/> and a per-app semaphore so concurrent
-/// uploads can never exceed <see cref="AppFileDocument.MaxFilesPerApp"/> or
-/// <see cref="AppFileDocument.MaxTotalFileBytesPerApp"/>. Cleans up orphaned blobs if persistence fails.
+/// uploads can never exceed <see cref="AppStorageSettings.MaxFilesPerApp"/> or
+/// <see cref="AppStorageSettings.MaxTotalFileBytesPerApp"/>. Cleans up orphaned blobs if persistence fails.
 /// </summary>
 public sealed class AppFileUploadService(
     IDocumentStore store,
     IArtifactFileStore files,
+    AppStorageSettings settings,
     TimeProvider clock)
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
@@ -43,25 +44,25 @@ public sealed class AppFileUploadService(
                 .Select(d => d.SizeBytes)
                 .ToListAsync(ct);
 
-            if (existing.Count >= AppFileDocument.MaxFilesPerApp)
+            if (existing.Count >= settings.MaxFilesPerApp)
                 return AppFileUploadOutcome.Fail(Refusals.Conflict(
-                    $"This app has reached the maximum of {AppFileDocument.MaxFilesPerApp} stored files."));
+                    $"This app has reached the maximum of {settings.MaxFilesPerApp} stored files."));
 
             var currentTotal = existing.Sum();
-            if (currentTotal + bytes.Length > AppFileDocument.MaxTotalFileBytesPerApp)
+            if (currentTotal + bytes.Length > settings.MaxTotalFileBytesPerApp)
                 return AppFileUploadOutcome.Fail(Refusals.Conflict(
-                    $"This upload exceeds the app's {AppFileDocument.MaxTotalFileBytesPerApp / (1024 * 1024)} MiB total file storage limit."));
+                    $"This upload exceeds the app's {AppStorageSettings.FormatBytes(settings.MaxTotalFileBytesPerApp)} total file storage limit."));
 
             var artifactId = ArtifactIds.New();
             StoredFile? stored;
             await using (var ms = new MemoryStream(bytes, writable: false))
             {
-                stored = await files.WriteAsync(app.Id, artifactId, ms, AppFileDocument.MaxFileBytes, ct);
+                stored = await files.WriteAsync(app.Id, artifactId, ms, settings.MaxFileBytes, ct);
             }
 
             if (stored is null)
                 return AppFileUploadOutcome.Fail(Refusals.BadRequest(
-                    $"Uploaded file exceeds the {AppFileDocument.MaxFileBytes / (1024 * 1024)} MiB limit."));
+                    $"Uploaded file exceeds the {AppStorageSettings.FormatBytes(settings.MaxFileBytes)} limit."));
 
             var doc = new AppFileDocument
             {

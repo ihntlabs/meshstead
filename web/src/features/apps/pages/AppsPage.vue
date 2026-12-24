@@ -30,6 +30,7 @@ const {
   detailQuery,
   bundleQuery,
   allApps,
+  storageLimits,
   filteredApps,
   filterCounts,
   groups,
@@ -172,6 +173,7 @@ function handleDelete() {
           :bundle="bundleQuery.data.value"
           :bundle-loading="bundleQuery.isPending.value"
           :bundle-error="bundleQuery.error.value"
+          :limits="storageLimits"
           @back="backToGallery"
           @reload="() => { detailQuery.refetch(); bundleQuery.refetch() }"
           @settings="openSettingsForRunner"
@@ -219,6 +221,7 @@ function handleDelete() {
           <AppBuilderHero
             :agents="availableAgents"
             :groups="groups"
+            :limits="storageLimits"
             :busy="launchBusy"
             :error="launchError"
             @launch="handleLaunch"
@@ -295,6 +298,7 @@ function handleDelete() {
             compact
             :agents="availableAgents"
             :groups="groups"
+            :limits="storageLimits"
             :busy="launchBusy"
             :error="launchError"
             @launch="handleLaunch"

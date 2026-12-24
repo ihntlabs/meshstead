@@ -139,9 +139,6 @@ public sealed partial class AppStateDocument
 public sealed class AppFileDocument
 {
     public const int MaxFileNameLength = 120;
-    public const int MaxFileBytes = 5 * 1024 * 1024;
-    public const int MaxFilesPerApp = 50;
-    public const long MaxTotalFileBytesPerApp = 50L * 1024 * 1024;
 
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }

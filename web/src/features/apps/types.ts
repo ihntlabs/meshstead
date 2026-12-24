@@ -109,3 +109,10 @@ export interface AppBridgeSharedList {
   totalCount: number
   doneCount: number
 }
+
+export interface AppStorageLimitsView {
+  maxDatabaseBytes: number
+  maxFileBytes: number
+  maxFilesPerApp: number
+  maxTotalFileBytesPerApp: number
+}

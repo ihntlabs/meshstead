@@ -336,6 +336,12 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         artifacts.MaxAttachmentsPerMessage = artifactDefaults.MaxAttachmentsPerMessage;
         artifacts.MaxPromptAttachmentBytes = artifactDefaults.MaxPromptAttachmentBytes;
         artifacts.MaxPromptAttachments = artifactDefaults.MaxPromptAttachments;
+        var appStorage = Host.Services.GetRequiredService<Meshstead.Apps.AppStorageSettings>();
+        var appStorageDefaults = new Meshstead.Apps.AppStorageSettings();
+        appStorage.MaxDatabaseBytes = appStorageDefaults.MaxDatabaseBytes;
+        appStorage.MaxFileBytes = appStorageDefaults.MaxFileBytes;
+        appStorage.MaxFilesPerApp = appStorageDefaults.MaxFilesPerApp;
+        appStorage.MaxTotalFileBytesPerApp = appStorageDefaults.MaxTotalFileBytesPerApp;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;

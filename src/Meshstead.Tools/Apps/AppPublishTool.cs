@@ -18,32 +18,46 @@ namespace Meshstead.Tools.Apps;
 /// <c>app_publish</c>: publishes or updates a self-contained Meshstead App from inline HTML
 /// or a multi-file workspace project exported and inlined through <see cref="ISandboxClient"/>.
 /// </summary>
-public sealed class AppPublishTool(TimeProvider clock) : ITool
+public sealed class AppPublishTool : ITool
 {
     public const string Name = AppToolNames.Publish;
     public const int MaxSummaryLength = 200;
 
-    private const string ToolDescription =
-        "Publish/update a Meshstead App (<= 5 MiB; pass path or html). Via path, relative <link rel=stylesheet>, <script src> (module ok), and raster <img src> inline (<= 32 assets). "
-        + "Offline iframe (connect-src 'none'; no CDNs/fetch/fonts). "
-        + "Async SDK: window.meshstead.db.query(sql,params?)->{columns,rows:[{col:val}],rowCount,truncated}, db.exec(sql,params?)->{rowsAffected,lastInsertRowId} (50 MiB SQLite); "
-        + "files.{list,upload,getDataUrl,delete} (50 MiB, no SVG: list()->[{id,fileName,contentType,sizeBytes}], upload(File)->file, getDataUrl(id)->dataUrl); "
-        + "lists.{list,addItem,addItems} (list()->[{id,name,totalCount,doneCount}], addItem(listId,text)); "
-        + "storage.{get,set,delete,list} (200x64 KiB); toast(msg,kind); openChat(prompt); user; "
-        + "onThemeChange(cb) + --color-background-primary, --color-text-primary, --color-background-inverse, --color-border-primary. "
-        + "Tools: app_sql_query, app_sql_exec, app_write_state, app_get_bundle. "
-        + "Not a fit: CRMs, ERPs, public websites, custom auth, or backend servers; use a standalone project.";
+    private static string BuildToolDescription(AppStorageSettings limits)
+    {
+        var dbLimit = AppStorageSettings.FormatBytes(limits.MaxDatabaseBytes);
+        var filesTotal = AppStorageSettings.FormatBytes(limits.MaxTotalFileBytesPerApp);
+        var fileEach = AppStorageSettings.FormatBytes(limits.MaxFileBytes);
+        return
+            "Publish/update a Meshstead App (<= 5 MiB; pass path or html). Path inlines relative <link rel=stylesheet>, <script src> (module ok), and raster <img src> (<= 32 assets). "
+            + "Offline iframe (connect-src 'none'; no CDNs/fetch). "
+            + $"Async SDK: window.meshstead.db.query(sql,params?)->{{columns,rows:[{{col:val}}],rowCount,truncated}}, db.exec(sql,params?)->{{rowsAffected,lastInsertRowId}} ({dbLimit} SQLite); "
+            + $"files.{{list,upload,getDataUrl,delete}} ({filesTotal}/{limits.MaxFilesPerApp} files, <= {fileEach}/file, no SVG: list()->[{{id,fileName,contentType,sizeBytes}}], upload(File), getDataUrl(id)); "
+            + "lists.{list,addItem,addItems} (list()->[{id,name,totalCount,doneCount}], addItem(listId,text)); "
+            + "storage.{get,set,delete,list} (200x64 KiB); toast(msg,kind); openChat(prompt); user; "
+            + "onThemeChange(cb) + --color-background-primary, --color-text-primary, --color-background-inverse, --color-border-primary. "
+            + "Tools: app_sql_query, app_sql_exec, app_write_state, app_get_bundle. "
+            + "Not for CRMs, ERPs, public websites, or backend servers; use a standalone project.";
+    }
 
     private const string Schema =
         """{"type":"object","required":["name","scope"],"properties":{"name":{"type":"string","maxLength":80,"description":"Display name for the app."},"slug":{"type":"string","maxLength":48,"description":"Optional lowercase slug (2–48 chars of a-z, 0-9, '-'). Derived from name if omitted; reused slug updates the existing app."},"description":{"type":"string","maxLength":300,"description":"Optional short description of what the app does."},"icon":{"type":"string","description":"Optional icon name (e.g. layout-grid, sprout, wallet, calendar, gauge, check-square, bar-chart, wrench, sparkles, home, book-open, heart)."},"scope":{"type":"string","enum":["personal","group","everyone"],"description":"Who can open and use the app: personal (owner only), group (selected org groups), or everyone (whole org)."},"groupIds":{"type":"array","items":{"type":"string"},"description":"Required when scope is 'group': org group GUIDs."},"summary":{"type":"string","maxLength":200,"description":"Optional version note describing what changed."},"path":{"type":"string","description":"Workspace file path containing the self-contained HTML bundle. Mutually exclusive with html."},"html":{"type":"string","description":"Inline self-contained HTML bundle string. Mutually exclusive with path."}}}""";
 
-    public ToolDefinition Definition { get; } = new(
-        Name,
-        ToolDescription,
-        Schema,
-        ToolEffect.Write,
-        ToolLimits.Ordinary,
-        Group: ToolGroups.Apps);
+    private readonly TimeProvider _clock;
+
+    public AppPublishTool(TimeProvider clock, AppStorageSettings? storageSettings = null)
+    {
+        _clock = clock;
+        Definition = new(
+            Name,
+            BuildToolDescription(storageSettings ?? new AppStorageSettings()),
+            Schema,
+            ToolEffect.Write,
+            ToolLimits.Ordinary,
+            Group: ToolGroups.Apps);
+    }
+
+    public ToolDefinition Definition { get; }
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);
@@ -201,7 +215,7 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
                 }
             }
 
-            var now = clock.GetUtcNow();
+            var now = _clock.GetUtcNow();
             var isCreate = existing is null;
             var app = existing ?? new MeshsteadApp
             {

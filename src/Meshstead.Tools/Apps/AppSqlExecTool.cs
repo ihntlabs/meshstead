@@ -11,7 +11,7 @@ namespace Meshstead.Tools.Apps;
 /// isolated database (<c>window.meshstead.db</c>). Allowed in interactive turns and scheduled Arrival Jobs,
 /// with fail-closed secret hygiene checking across both SQL text and bound parameters.
 /// </summary>
-public sealed class AppSqlExecTool : ITool
+public sealed class AppSqlExecTool(AppStorageSettings? storageSettings = null) : ITool
 {
     public const string Name = AppToolNames.SqlExec;
 
@@ -20,7 +20,7 @@ public sealed class AppSqlExecTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Run transactional SQLite DDL/DML against a visible Meshstead App's isolated database (window.meshstead.db; 50 MiB limit). Works in interactive turns and scheduled jobs.",
+        $"Run transactional SQLite DDL/DML against a visible Meshstead App's isolated database (window.meshstead.db; {AppStorageSettings.FormatBytes((storageSettings ?? new AppStorageSettings()).MaxDatabaseBytes)} limit). Works in interactive turns and scheduled jobs.",
         Schema,
         ToolEffect.Write,
         AppToolHelpers.StateTimeout,

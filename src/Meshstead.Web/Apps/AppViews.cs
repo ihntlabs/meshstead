@@ -88,6 +88,19 @@ public sealed record AppFileView(
         doc.CreatedAt);
 }
 
+public sealed record AppStorageLimitsView(
+    long MaxDatabaseBytes,
+    int MaxFileBytes,
+    int MaxFilesPerApp,
+    long MaxTotalFileBytesPerApp)
+{
+    public static AppStorageLimitsView Of(AppStorageSettings s) => new(
+        s.MaxDatabaseBytes,
+        s.MaxFileBytes,
+        s.MaxFilesPerApp,
+        s.MaxTotalFileBytesPerApp);
+}
+
 public static class AppViewMapper
 {
     public sealed record LoadedApp(

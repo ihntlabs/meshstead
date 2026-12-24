@@ -284,7 +284,7 @@ public static partial class AppWorkspaceInliner
                 if (asset.Bytes is null)
                     return AppWorkspaceInlineResult.Fail($"Referenced image '{src}' was not found at '{resolvedPath}'.");
 
-                var validation = AppFileValidator.Validate(asset.Bytes, resolvedPath);
+                var validation = AppFileValidator.Validate(asset.Bytes, resolvedPath, maxFileBytes: AppBundleLimits.MaxBundleBytes);
                 if (!validation.IsValid || validation.ContentType is null || !AllowedImageMimes.Contains(validation.ContentType))
                 {
                     var reason = validation.Error ?? $"Unsupported image type '{validation.ContentType}'.";

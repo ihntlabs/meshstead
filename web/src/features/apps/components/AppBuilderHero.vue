@@ -17,19 +17,21 @@ import {
 import { Textarea } from '@/shared/ui/textarea'
 import { resolveAppIcon } from '../lib/appIcons'
 import {
-  APP_BUILDER_SCOPE_HINT,
   APP_STARTER_TEMPLATES,
   type AppStarterTemplate,
+  formatAppBuilderScopeHint,
 } from '../lib/builderPrompt'
-import type { AppScopeKind } from '../types'
+import type { AppScopeKind, AppStorageLimitsView } from '../types'
 
 const props = withDefaults(defineProps<{
   agents: AgentSummary[]
   groups: OrgGroup[]
+  limits?: AppStorageLimitsView
   busy?: boolean
   error?: string | null
   compact?: boolean
 }>(), {
+  limits: undefined,
   busy: false,
   error: null,
   compact: false,
@@ -67,6 +69,8 @@ const scopeOptions = [
   { value: 'Group' as const, label: 'Group', icon: Users },
   { value: 'Org' as const, label: 'Everyone', icon: Globe },
 ]
+
+const scopeHint = computed(() => formatAppBuilderScopeHint(props.limits))
 
 const singleAgent = computed(() => (props.agents.length === 1 ? props.agents[0]! : null))
 
@@ -157,7 +161,7 @@ function handleSubmit() {
           data-builder-idea
         />
         <p :id="hintId" class="text-xs leading-relaxed text-muted-foreground" data-builder-scope-hint>
-          {{ APP_BUILDER_SCOPE_HINT }}
+          {{ scopeHint }}
         </p>
       </div>
 

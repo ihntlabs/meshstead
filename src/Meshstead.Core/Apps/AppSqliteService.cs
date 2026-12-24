@@ -42,11 +42,14 @@ public sealed class AppSqliteService
     public const int MaxParams = 64;
     public const int MaxRows = 1_000;
     public const int MaxResultBytes = 1 * 1024 * 1024;
-    public const int MaxPageCount = 12_800; // 12,800 * 4,096 B = 50 MiB
     public const int MaxValueLengthBytes = 4 * 1024 * 1024;
     public const int MaxCompoundSelect = 16;
     public const int ProgressHandlerInstructions = 10_000;
     public static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly AppStorageSettings _storage;
+
+    public int MaxPageCount => _storage.MaxDatabasePages;
 
     private const UnixFileMode OwnerOnlyFolder = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -97,8 +100,9 @@ public sealed class AppSqliteService
     private readonly string _baseDir;
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
 
-    public AppSqliteService(ArtifactSettings artifactSettings)
+    public AppSqliteService(ArtifactSettings artifactSettings, AppStorageSettings? appStorage = null)
     {
+        _storage = appStorage ?? new AppStorageSettings();
         var root = artifactSettings.Root is { Length: > 0 } configured
             ? Path.GetFullPath(configured)
             : throw new InvalidOperationException($"{ArtifactSettings.Section}:{nameof(ArtifactSettings.Root)} is not set.");
@@ -339,7 +343,7 @@ public sealed class AppSqliteService
         raw.sqlite3_limit(handle, raw.SQLITE_LIMIT_COMPOUND_SELECT, MaxCompoundSelect);
     }
 
-    private static void ApplyWritePragmas(SqliteConnection conn)
+    private void ApplyWritePragmas(SqliteConnection conn)
     {
         using var pragma = conn.CreateCommand();
         pragma.CommandText = $"""
@@ -551,13 +555,13 @@ public sealed class AppSqliteService
         };
     }
 
-    private static AppSqlException MapSqliteException(SqliteException ex, bool timedOut)
+    private AppSqlException MapSqliteException(SqliteException ex, bool timedOut)
     {
         if (timedOut || ex.SqliteErrorCode == raw.SQLITE_INTERRUPT)
             return new AppSqlException("SQL operation timed out after 2 seconds.", isTimeout: true, inner: ex);
 
         if (ex.SqliteErrorCode == raw.SQLITE_FULL)
-            return new AppSqlException("App database has reached its 50 MiB storage limit.", inner: ex);
+            return new AppSqlException($"App database has reached its {AppStorageSettings.FormatBytes(_storage.MaxDatabaseBytes)} storage limit.", inner: ex);
 
         if (ex.SqliteErrorCode == raw.SQLITE_TOOBIG)
             return new AppSqlException("SQL value or statement exceeds size limits.", inner: ex);

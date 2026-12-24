@@ -61,7 +61,9 @@ public sealed class AppFileValidatorTests
     public void rejects_empty_oversized_invalid_utf8_and_binary_payloads()
     {
         AppFileValidator.Validate([], "empty.txt").IsValid.ShouldBeFalse();
-        AppFileValidator.Validate(new byte[AppFileDocument.MaxFileBytes + 1], "big.png").IsValid.ShouldBeFalse();
+        AppFileValidator.Validate(new byte[AppStorageSettings.DefaultMaxFileBytes + 1], "big.png").IsValid.ShouldBeFalse();
+        AppFileValidator.Validate(new byte[129], "custom.txt", "text/plain", maxFileBytes: 128).IsValid.ShouldBeFalse();
+        AppFileValidator.Validate(Enumerable.Repeat((byte)'a', 128).ToArray(), "custom.txt", "text/plain", maxFileBytes: 128).IsValid.ShouldBeTrue();
         AppFileValidator.Validate("hello\0world"u8, "nul.txt").IsValid.ShouldBeFalse();
         AppFileValidator.Validate([0xFF, 0xFE, 0xFD], "bad.bin").IsValid.ShouldBeFalse();
         AppFileValidator.Validate("MZ\x90\x00\x03\x00"u8, "evil.exe", "image/png").IsValid.ShouldBeFalse();

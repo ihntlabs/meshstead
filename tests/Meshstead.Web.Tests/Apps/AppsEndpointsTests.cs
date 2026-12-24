@@ -447,14 +447,30 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task app_file_upload_enforces_max_files_per_app_cap()
+    public async Task app_file_upload_enforces_configured_file_count_and_total_byte_caps()
     {
         var w = await SeedAsync();
+        var limits = f.Host.Services.GetRequiredService<AppStorageSettings>();
+        limits.MaxFilesPerApp = 5;
+        limits.MaxFileBytes = 64;
+        limits.MaxTotalFileBytesPerApp = 200;
+
+        // Per-file limit enforced (65 > 64 -> 400)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new
+            {
+                fileName = "too-big.txt",
+                dataBase64 = Convert.ToBase64String(new byte[65]),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(400);
+        });
 
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             var now = DateTimeOffset.UtcNow;
-            for (var i = 0; i < AppFileDocument.MaxFilesPerApp; i++)
+            for (var i = 0; i < 5; i++)
             {
                 s.Store(new AppFileDocument
                 {
@@ -483,5 +499,42 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
             }).ToUrl($"/api/apps/{w.OrgAppId}/files");
             s.StatusCodeShouldBe(409);
         });
+
+        // Increase file count cap and verify total byte cap (50 + 50 = 100 <= 200, then +110 > 200 -> 409)
+        limits.MaxFilesPerApp = 10;
+        limits.MaxFileBytes = 150;
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new
+            {
+                fileName = "fits.txt",
+                dataBase64 = Convert.ToBase64String(Enumerable.Repeat((byte)'a', 50).ToArray()),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(201);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new
+            {
+                fileName = "over-total.txt",
+                dataBase64 = Convert.ToBase64String(Enumerable.Repeat((byte)'b', 110).ToArray()),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // /api/apps/limits reflects live configured limits
+        var limitsRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Get.Url("/api/apps/limits");
+            s.StatusCodeShouldBe(200);
+        });
+        using var limitsDoc = JsonDocument.Parse(limitsRes.ReadAsText());
+        limitsDoc.RootElement.GetProperty("maxFilesPerApp").GetInt32().ShouldBe(10);
+        limitsDoc.RootElement.GetProperty("maxFileBytes").GetInt32().ShouldBe(150);
+        limitsDoc.RootElement.GetProperty("maxTotalFileBytesPerApp").GetInt64().ShouldBe(200);
     }
 }
