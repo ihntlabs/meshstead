@@ -15,7 +15,7 @@ public sealed class AppListTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "List Meshstead Apps usable in this conversation (id, slug, name, description, icon, scope, version, and /apps/<id> URL).",
+        "List Meshstead Apps usable in this conversation (id, slug, name, description, icon, scope, version, source_workspace_path, and /apps/<id> URL).",
         """{"type":"object","properties":{}}""",
         ToolEffect.Read,
         AppToolHelpers.StateTimeout,
@@ -48,6 +48,7 @@ public sealed class AppListTool : ITool
                 scope = AppToolHelpers.ScopeToString(a.ScopeKind),
                 version = a.CurrentVersion,
                 can_manage = AppAccess.CanManage(a, ctx.Speaker, org),
+                source_workspace_path = a.SourceWorkspacePath,
                 url = AppToolHelpers.AppUrl(a.Id),
                 updated_at = a.UpdatedAt,
             })

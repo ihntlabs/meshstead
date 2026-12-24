@@ -316,11 +316,14 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardCommentTool>();
         services.AddSingleton<ITool, CardDispatchTool>();
 
-        // Meshstead Apps (self-contained single-file HTML apps + shared KV state store).
+        // Meshstead Apps (self-contained HTML/multi-file apps + KV state store + isolated per-app SQLite).
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppPublishTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppListTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppReadStateTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Apps.AppWriteStateTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppSqlQueryTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppSqlExecTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppGetBundleTool>();
 
         // Local companion device tools (meshstead-node): dormant/hidden until private room + online non-paused paired device.
         services.TryAddSingleton<INodeBridge>(NullNodeBridge.Instance);

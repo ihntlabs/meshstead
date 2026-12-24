@@ -147,7 +147,9 @@ public static class ToolOutputChecks
                 continue;
             }
             if (output is UiCardOutput uiCard
-                && (tool.Name == RenderCardTool.Name || tool.Name.StartsWith("mcp_", StringComparison.Ordinal)))
+                && (tool.Name == RenderCardTool.Name
+                    || tool.Name == Apps.AppPublishTool.Name
+                    || tool.Name.StartsWith("mcp_", StringComparison.Ordinal)))
             {
                 if (uiCardCount >= MaxUiCardsPerCall)
                 {
