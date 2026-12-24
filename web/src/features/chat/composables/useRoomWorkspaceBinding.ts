@@ -11,6 +11,9 @@ function toastForBinding(updated: RoomWorkspaceBindingView): string {
     return `Switched to SSH · ${updated.sshTargetName ?? 'remote host'}.`
   }
   const prefix = updated.isSharedRoom ? 'Host' : 'WSL'
+  if (updated.targetKind === 'node_clone') {
+    return `Switched to Local Git Clone · ${updated.deviceName ?? (updated.isSharedRoom ? 'host' : 'device')}.`
+  }
   if (updated.targetKind === 'node_worktree') {
     return `Switched to ${prefix} Worktree · ${updated.deviceName ?? (updated.isSharedRoom ? 'host' : 'device')}.`
   }

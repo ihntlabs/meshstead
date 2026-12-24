@@ -301,7 +301,7 @@ public sealed class NodeBridge(
                             ErrorMessage: "Workspace host cleanup is not permitted with mixed execution contexts.");
                     }
 
-                    if (request.Tool is not (NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove))
+                    if (request.Tool is not (NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove or NodeWorkspaceToolNames.CloneRemove))
                     {
                         return new NodeWorkspaceCallResult(
                             Ok: false,
@@ -775,7 +775,7 @@ public sealed class NodeBridge(
                 return WorkspaceHostAccess.RoomNotAllowedRefusal;
             }
 
-            if (request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove)
+            if (request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove or NodeWorkspaceToolNames.CloneRemove)
                 return "Workspace lifecycle cleanup tools cannot run directly inside an agent turn.";
 
             return null;
@@ -837,7 +837,7 @@ public sealed class NodeBridge(
             if (!NodeAccess.IsEligibleTurn(turn, room, owner, org, request.ParentSubagentRunId, request.DelegationDepth, device))
                 return NodeAccess.PrivateRoomOnlyRefusal;
 
-            if (request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove)
+            if (request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove or NodeWorkspaceToolNames.CloneRemove)
                 return "Workspace lifecycle cleanup tools cannot run directly inside an agent turn.";
 
             return null;
@@ -874,7 +874,7 @@ public sealed class NodeBridge(
 
         if (request.IsLifecycleCleanup)
         {
-            return request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove
+            return request.Tool is NodeWorkspaceToolNames.ProcessStopWorkspace or NodeWorkspaceToolNames.WorktreeRemove or NodeWorkspaceToolNames.CloneRemove
                 ? null
                 : "Lifecycle cleanup is restricted to ws_process_stop_workspace and ws_worktree_remove.";
         }
