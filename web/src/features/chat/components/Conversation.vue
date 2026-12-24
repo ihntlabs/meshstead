@@ -19,6 +19,7 @@ import { getAdminOnboarding } from '@/features/admin/api'
 import { adminStarterPrompts, starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChatDrafts } from '../composables/useChatDrafts'
+import { useConversationScroll } from '../composables/useConversationScroll'
 import { useChat } from '../store'
 import AdminConfigRequestCard from './AdminConfigRequestCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
@@ -122,6 +123,7 @@ const voiceCall = useVoiceConversation({
   onError: (msg) => toast.error(msg),
 })
 const scroller = useTemplateRef<HTMLElement>('scroller')
+const scrollContent = useTemplateRef<HTMLElement>('scrollContent')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 
 function scrollToSubagentRun(runId: string) {
@@ -475,6 +477,7 @@ watch(
 )
 
 async function onLoadOlder() {
+  unpin()
   const el = scroller.value
   const prevHeight = el?.scrollHeight ?? 0
   const prevTop = el?.scrollTop ?? 0
@@ -552,18 +555,6 @@ watch(
   { immediate: true },
 )
 
-/** Follow the conversation only when the reader is already near the bottom. */
-function nearBottom() {
-  const el = scroller.value
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 160
-}
-const away = ref(false)
-function onScroll() {
-  away.value = !nearBottom()
-}
-function jumpToLatest() {
-  scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
-}
 function targetPersonName(personId: string): string | undefined {
   return chat.people.find((p) => p.id === personId)?.displayName
 }
@@ -636,21 +627,21 @@ async function onStopProcess(processId: string) {
   }
 }
 
-watch(
-  [
-    () => chat.historicalTimeline.length,
-    () => chat.liveTimeline.length,
-    () => (chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0),
-    () => chat.currentThreadId,
+const { away, onScroll, jumpToLatest, unpin } = useConversationScroll({
+  scroller,
+  content: scrollContent,
+  threadId: () => chat.currentThreadId,
+  loadingThread: () => chat.loadingThread,
+  loadingOlder: () => chat.loadingOlder,
+  hasPendingTarget,
+  contentSignals: () => [
+    historicalRows.value.length,
+    chat.liveTimeline.length,
+    chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0,
+    chat.backgroundProcesses.length,
+    chat.subagentRuns.length,
   ],
-  async ([, , , nextThread], old) => {
-    const threadChanged = old !== undefined && old[3] !== nextThread
-    const follow = threadChanged || nearBottom()
-    await nextTick()
-    if (follow && scroller.value && !hasPendingTarget()) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
-    onScroll()
-  },
-)
+})
 
 /** The thread's checkpoints were re-read (a turn ended or was measured): the page refreshes the files panel's badges. */
 watch(
@@ -661,10 +652,11 @@ watch(
 
 <template>
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
-      <SubagentWorktreeHud :runs="chat.subagentRuns" @focus-run="scrollToSubagentRun" />
-      <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
-      <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-3 py-6 sm:px-8 sm:py-8">
+    <div ref="scroller" data-conversation-scroller class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+      <div ref="scrollContent" class="flex min-h-full flex-col">
+        <SubagentWorktreeHud :runs="chat.subagentRuns" @focus-run="scrollToSubagentRun" />
+        <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
+        <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex w-full max-w-[46rem] flex-1 flex-col px-3 py-6 sm:px-8 sm:py-8">
         <div v-if="chat.loadingThread" class="flex flex-col gap-6" aria-busy="true" aria-label="Loading the conversation">
           <div class="flex flex-col items-end gap-2">
             <Skeleton class="h-3 w-14" />
@@ -858,6 +850,7 @@ watch(
           </section>
         </template>
         <slot name="end" />
+        </div>
       </div>
     </div>
     <div class="relative bg-gradient-to-t from-background from-70% to-background/0">
@@ -1008,7 +1001,7 @@ watch(
 
 .thread-in { animation: thread-in var(--motion-base) var(--ease-settle) both; }
 @keyframes thread-in {
-  from { opacity: 0; translate: 0 0.375rem; }
+  from { opacity: 0; }
 }
 
 .jump-enter-active, .jump-leave-active { transition: opacity var(--motion-quick) ease, translate var(--motion-base) var(--ease-settle); }

@@ -307,4 +307,121 @@ describe('Conversation', () => {
       wrapper.unmount()
     }
   })
+
+  it('snaps_to_bottom_when_loadingThread_finishes_even_if_messages_arrived_while_loading', async () => {
+    const { pinia, chat } = withStore([])
+    chat.currentThreadId = 't1'
+    chat.loadingThread = true
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    try {
+      const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+      let height = 240
+      Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+      Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+      Object.defineProperty(scrollerEl, 'scrollTop', { value: 0, writable: true, configurable: true })
+      const scrollSpy = vi.fn((opts?: ScrollToOptions) => {
+        if (opts && typeof opts.top === 'number') scrollerEl.scrollTop = opts.top
+      })
+      scrollerEl.scrollTo = scrollSpy as unknown as typeof scrollerEl.scrollTo
+
+      chat.currentThreadId = 't2'
+      chat.messages = [
+        { messageId: 'm1', threadId: 't2', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'First', at: '2026-11-10T12:00:00Z', turnId: null },
+        { messageId: 'm2', threadId: 't2', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Reply', at: '2026-11-10T12:00:05Z', turnId: 'u1' },
+      ]
+      await flush()
+      expect(scrollSpy).not.toHaveBeenCalled()
+
+      height = 1400
+      chat.loadingThread = false
+      await flush()
+      expect(scrollSpy).toHaveBeenCalledWith({ top: 1400, behavior: 'auto' })
+      expect(scrollerEl.scrollTop).toBe(1400)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps_pinned_to_bottom_on_post_load_resize_until_user_scrolls_up', async () => {
+    const observers: ResizeObserverCallback[] = []
+    const origRO = globalThis.ResizeObserver
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    try {
+      const { pinia } = withStore([])
+      const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+      try {
+        const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+        let height = 1200
+        Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+        Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+        Object.defineProperty(scrollerEl, 'scrollTop', { value: 800, writable: true, configurable: true })
+        const scrollSpy = vi.fn((opts?: ScrollToOptions) => {
+          if (opts && typeof opts.top === 'number') scrollerEl.scrollTop = opts.top
+        })
+        scrollerEl.scrollTo = scrollSpy as unknown as typeof scrollerEl.scrollTo
+
+        height = 1520
+        for (const cb of observers) cb([], {} as ResizeObserver)
+        expect(scrollSpy).toHaveBeenCalledWith({ top: 1520, behavior: 'auto' })
+
+        scrollSpy.mockClear()
+        scrollerEl.scrollTop = 100
+        await wrapper.get('.overflow-y-auto').trigger('scroll')
+
+        height = 1800
+        for (const cb of observers) cb([], {} as ResizeObserver)
+        expect(scrollSpy).not.toHaveBeenCalled()
+      } finally {
+        wrapper.unmount()
+      }
+    } finally {
+      vi.stubGlobal('ResizeObserver', origRO)
+    }
+  })
+
+  it('jumpToLatest_hides_button_immediately_and_finishes_on_scrollend', async () => {
+    const { pinia } = withStore([])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    try {
+      const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+      let height = 1600
+      Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+      Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+      Object.defineProperty(scrollerEl, 'scrollTop', { value: 100, writable: true, configurable: true })
+      const scrollSpy = vi.fn()
+      scrollerEl.scrollTo = scrollSpy
+
+      await wrapper.get('.overflow-y-auto').trigger('scroll')
+      const jumpBtn = wrapper.get('button[aria-label="Jump to the latest message"]')
+      await jumpBtn.trigger('click')
+      await flush()
+
+      expect(scrollSpy).toHaveBeenCalledWith({ top: 1600, behavior: 'smooth' })
+      expect(wrapper.find('button[aria-label="Jump to the latest message"]').exists()).toBe(false)
+
+      // Intermediate smooth-scroll progress stays hidden.
+      scrollerEl.scrollTop = 500
+      await wrapper.get('.overflow-y-auto').trigger('scroll')
+      expect(wrapper.find('button[aria-label="Jump to the latest message"]').exists()).toBe(false)
+
+      // If height grew while scrolling smoothly, scrollend tops off to the true bottom.
+      height = 1750
+      scrollerEl.scrollTop = 1200
+      scrollerEl.dispatchEvent(new Event('scrollend'))
+      await flush()
+      expect(scrollSpy).toHaveBeenLastCalledWith({ top: 1750, behavior: 'auto' })
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

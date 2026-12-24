@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ChevronsUpDown, Kanban, ListChecks, LogOut, Settings } from '@lucide/vue'
+import { Check, ChevronsUpDown, Copy, Kanban, ListChecks, LogOut, Settings } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -38,6 +39,8 @@ const router = useRouter()
 const hello = computed(() =>
   session.me?.displayName ? `${greeting()}, ${session.me.displayName}` : greeting(),
 )
+const { copy: copyVersionText, copied: versionCopied } = useClipboard({ legacy: true, copiedDuring: 1500 })
+const appVersionLabel = computed(() => (session.me?.appVersion ? `Meshstead ${session.me.appVersion}` : null))
 
 async function openAgent(agentId: string) {
   const roomId = await chat.openPrivateRoom(agentId)
@@ -129,6 +132,19 @@ async function signOut() {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      <button
+        v-if="appVersionLabel"
+        type="button"
+        data-app-version
+        class="mt-0.5 flex min-h-7 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left font-mono text-[0.7rem] text-muted-foreground tabular-nums transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-10"
+        :aria-label="versionCopied ? 'Copied Meshstead version' : `Copy ${appVersionLabel}`"
+        :title="`${appVersionLabel} — click to copy`"
+        @click="copyVersionText(appVersionLabel)"
+      >
+        <span class="truncate">{{ versionCopied ? 'Copied version' : appVersionLabel }}</span>
+        <Check v-if="versionCopied" class="size-3 shrink-0 text-primary" aria-hidden="true" />
+        <Copy v-else class="size-3 shrink-0 opacity-60 pointer-coarse:opacity-100" aria-hidden="true" />
+      </button>
     </div>
   </div>
 </template>

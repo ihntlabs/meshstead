@@ -10,16 +10,18 @@ import {
   XIcon,
 } from '@lucide/vue'
 import { reactiveOmit } from '@vueuse/core'
+import { resolvedColorMode } from '@/shared/lib/theme'
 import { cn } from '@/shared/lib/utils'
 import { Toaster as Sonner } from 'vue-sonner'
 
 const props = defineProps<ToasterProps>()
-const delegatedProps = reactiveOmit(props, 'class', 'toastOptions')
+const delegatedProps = reactiveOmit(props, 'class', 'toastOptions', 'theme')
 </script>
 
 <template>
   <Sonner
     :class="cn('toaster group', props.class)"
+    :theme="props.theme ?? resolvedColorMode"
     :style="{
       '--normal-bg': 'var(--popover)',
       '--normal-text': 'var(--popover-foreground)',
@@ -29,6 +31,7 @@ const delegatedProps = reactiveOmit(props, 'class', 'toastOptions')
       '--gray3': 'var(--border)',
       '--gray4': 'var(--border)',
       '--gray5': 'var(--border)',
+      '--gray11': 'var(--muted-foreground)',
       '--gray12': 'var(--popover-foreground)',
     }"
     :toast-options="props.toastOptions ?? {
