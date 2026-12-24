@@ -168,3 +168,33 @@ public static class ChannelBridgeSignature
         hmac.GetHashAndReset(destination);
     }
 }
+
+/// <summary>
+/// Encodes the owning organization id alongside the raw bridge signing secret in outbound
+/// <see cref="IMessagingChannel"/> calls so singleton <c>ChannelDirectory</c> adapters stay strictly
+/// org-isolated without changing the <see cref="IMessagingChannel"/> interface.
+/// </summary>
+public static class ChannelBridgeSecretEnvelope
+{
+    private const string Prefix = "msbr1:";
+
+    public static string Pack(Guid orgId, string rawSecret) => $"{Prefix}{orgId:N}:{rawSecret}";
+
+    public static bool TryUnpack(string? packed, out Guid orgId, out string rawSecret)
+    {
+        orgId = Guid.Empty;
+        rawSecret = "";
+        if (string.IsNullOrEmpty(packed) || !packed.StartsWith(Prefix, StringComparison.Ordinal))
+            return false;
+
+        var rest = packed[Prefix.Length..];
+        if (rest.Length < 34 || rest[32] != ':')
+            return false;
+
+        if (!Guid.TryParseExact(rest[..32], "N", out orgId))
+            return false;
+
+        rawSecret = rest[33..];
+        return rawSecret.Length > 0;
+    }
+}

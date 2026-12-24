@@ -25,8 +25,8 @@ public static class ChannelBridgePresets
         Normalize(preset) switch
         {
             Matrix => new(SupportsEdits: true, SupportsButtons: false, SupportsThreads: true, SupportsTyping: true, SupportsFiles: true),
-            Signal => new(SupportsEdits: true, SupportsButtons: false, SupportsThreads: false, SupportsTyping: true, SupportsFiles: true),
-            WhatsApp => new(SupportsEdits: false, SupportsButtons: true, SupportsThreads: false, SupportsTyping: true, SupportsFiles: true),
+            Signal => new(SupportsEdits: false, SupportsButtons: false, SupportsThreads: false, SupportsTyping: true, SupportsFiles: true),
+            WhatsApp => new(SupportsEdits: false, SupportsButtons: true, SupportsThreads: false, SupportsTyping: false, SupportsFiles: true),
             Teams => new(SupportsEdits: true, SupportsButtons: true, SupportsThreads: true, SupportsTyping: true, SupportsFiles: true),
             _ => new(SupportsEdits: true, SupportsButtons: true, SupportsThreads: true, SupportsTyping: true, SupportsFiles: false),
         };

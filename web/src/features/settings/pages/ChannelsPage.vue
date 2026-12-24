@@ -249,7 +249,7 @@ function formatDate(iso: string | null) {
             </p>
             <template v-else-if="selectedChannel.linked">
               <p class="font-medium text-foreground">
-                Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}<span v-if="selectedChannel.botHandle" class="font-normal text-muted-foreground"> · via @{{ selectedChannel.botHandle }}</span>.
+                Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}<span v-if="selectedChannel.botHandle" class="font-normal text-muted-foreground"> · via {{ selectedChannel.botHandle.startsWith('@') ? selectedChannel.botHandle : `@${selectedChannel.botHandle}` }}</span>.
               </p>
               <div class="flex flex-wrap gap-2">
                 <Button
@@ -287,7 +287,7 @@ function formatDate(iso: string | null) {
             <template v-else>
               <p>
                 Generate a one-time link code and send it to
-                <span v-if="selectedChannel.botHandle" class="font-mono text-foreground">@{{ selectedChannel.botHandle }}</span>
+                <span v-if="selectedChannel.botHandle" class="font-mono text-foreground">{{ selectedChannel.botHandle.startsWith('@') ? selectedChannel.botHandle : `@${selectedChannel.botHandle}` }}</span>
                 <span v-else>the {{ selectedChannel.displayName }} bot</span>
                 to connect your account.
               </p>
@@ -316,7 +316,7 @@ function formatDate(iso: string | null) {
                 </div>
                 <p class="text-xs text-muted-foreground">
                   Send <span class="font-mono">/link {{ linkCodes[selectedChannel.channelId]!.code }}</span> to
-                  <span v-if="selectedChannel.botHandle" class="font-mono">@{{ selectedChannel.botHandle }}</span><span v-else>the bot</span>
+                  <span v-if="selectedChannel.botHandle" class="font-mono">{{ selectedChannel.botHandle.startsWith('@') ? selectedChannel.botHandle : `@${selectedChannel.botHandle}` }}</span><span v-else>the bot</span>
                   in {{ selectedChannel.displayName }}.
                 </p>
                 <div v-if="linkCodes[selectedChannel.channelId]!.deepLinkUrl" class="flex flex-wrap gap-2 pt-1">

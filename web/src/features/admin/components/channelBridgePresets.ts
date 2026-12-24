@@ -36,7 +36,7 @@ export const CHANNEL_BRIDGE_PRESETS: ChannelBridgePresetMeta[] = [
     label: 'Signal',
     defaultSlug: 'signal',
     defaultDisplayName: 'Signal',
-    outboundUrlPlaceholder: 'http://signal-bridge:8080/meshstead/outbound',
+    outboundUrlPlaceholder: 'https://signal-bridge.example.com/meshstead/outbound',
     description: 'Bridge Signal DMs through a local signal-cli or HTTP bridge daemon.',
     supportsEdits: false,
     supportsButtons: false,

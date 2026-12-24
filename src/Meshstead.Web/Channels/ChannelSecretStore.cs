@@ -71,7 +71,9 @@ public sealed class ChannelSecretStore(IDocumentStore store, ISecretProtector pr
         if (ChannelBridgeRules.TryParseChannelId(channelId, out var slug))
         {
             var bridge = await TryResolveBridgeAsync(orgId, slug, ct);
-            return bridge is { } hit ? (ToSyntheticChannelConfig(hit.Config), hit.Secret) : null;
+            return bridge is { } hit
+                ? (ToSyntheticChannelConfig(hit.Config), ChannelBridgeSecretEnvelope.Pack(hit.Config.OrgId, hit.Secret))
+                : null;
         }
 
         await using var q = store.QuerySession();
@@ -132,7 +134,7 @@ public sealed class ChannelSecretStore(IDocumentStore store, ISecretProtector pr
         if (ChannelBridgeRules.TryParseChannelId(channelId, out var slug))
         {
             var bridges = await ListActiveBridgesBySlugAsync(slug, ct);
-            return [.. bridges.Select(b => (ToSyntheticChannelConfig(b.Config), b.Secret))];
+            return [.. bridges.Select(b => (ToSyntheticChannelConfig(b.Config), ChannelBridgeSecretEnvelope.Pack(b.Config.OrgId, b.Secret)))];
         }
 
         await using var q = store.QuerySession();

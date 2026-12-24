@@ -28,6 +28,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
     };
 
     private readonly Func<CancellationToken, Task<ChannelBridgeConfig?>> _resolveConfig;
+    private readonly Func<Guid, CancellationToken, Task<ChannelBridgeConfig?>>? _resolveOrgConfig;
     private readonly IBridgeHttpSender _sender;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
@@ -45,6 +46,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
         ChannelId = config.ChannelId;
         DisplayName = string.IsNullOrWhiteSpace(config.DisplayName) ? config.Slug : config.DisplayName;
         _resolveConfig = _ => Task.FromResult<ChannelBridgeConfig?>(config);
+        _resolveOrgConfig = null;
         _sender = sender;
         _clock = clock;
         _logger = logger;
@@ -61,14 +63,56 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
         ChannelId = channelId;
         DisplayName = displayName;
         _resolveConfig = resolveConfig;
+        _resolveOrgConfig = null;
         _sender = sender;
         _clock = clock;
         _logger = logger;
     }
 
+    private HttpBridgeChannelAdapter(
+        string channelId,
+        string displayName,
+        Func<Guid, CancellationToken, Task<ChannelBridgeConfig?>> resolveOrgConfig,
+        IBridgeHttpSender sender,
+        TimeProvider clock,
+        ILogger logger)
+    {
+        ChannelId = channelId;
+        DisplayName = displayName;
+        _resolveConfig = _ => Task.FromResult<ChannelBridgeConfig?>(null);
+        _resolveOrgConfig = resolveOrgConfig;
+        _sender = sender;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    internal static HttpBridgeChannelAdapter CreateOrgScoped(
+        string channelId,
+        string slug,
+        Func<Guid, CancellationToken, Task<ChannelBridgeConfig?>> resolveOrgConfig,
+        IBridgeHttpSender sender,
+        TimeProvider clock,
+        ILogger logger) =>
+        new(channelId, $"Bridge ({slug})", resolveOrgConfig, sender, clock, logger);
+
+    private async Task<(ChannelBridgeConfig? Config, string RawSecret)> ResolveConfigAndSecretAsync(string secret, CancellationToken ct)
+    {
+        if (_resolveOrgConfig is not null)
+        {
+            if (ChannelBridgeSecretEnvelope.TryUnpack(secret, out var orgId, out var rawSecret))
+                return (await _resolveOrgConfig(orgId, ct), rawSecret);
+
+            // Fail closed: never guess an org when an org-scoped adapter receives an unpacked secret.
+            return (null, secret);
+        }
+
+        var unpacked = ChannelBridgeSecretEnvelope.TryUnpack(secret, out _, out var raw) ? raw : secret;
+        return (await _resolveConfig(ct), unpacked);
+    }
+
     public async Task<ChannelOutboundResult> SendAsync(string secret, ChannelOutboundMessage message, CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null || !cfg.Enabled)
             return new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, Reason: "Bridge is disabled or missing.");
 
@@ -103,12 +147,12 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
             OmitUrl: message.OmitUrl,
             Timestamp: _clock.GetUtcNow());
 
-        return await SendEnvelopeAsync(cfg, secret, payload, ct);
+        return await SendEnvelopeAsync(cfg, rawSecret, payload, ct);
     }
 
     public async Task UpdateAsync(string secret, ChannelMessageUpdate update, CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null || !cfg.Enabled || !cfg.SupportsEdits)
             return;
 
@@ -124,7 +168,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
 
         try
         {
-            await SendEnvelopeAsync(cfg, secret, payload, ct);
+            await SendEnvelopeAsync(cfg, rawSecret, payload, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -134,7 +178,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
 
     public async Task AnswerInteractionAsync(string secret, string interactionId, string? text, CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null || !cfg.Enabled)
             return;
 
@@ -148,7 +192,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
 
         try
         {
-            await SendEnvelopeAsync(cfg, secret, payload, ct);
+            await SendEnvelopeAsync(cfg, rawSecret, payload, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -158,7 +202,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
 
     public async Task SendTypingAsync(string secret, string externalSpaceId, string? externalThreadId, CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null || !cfg.Enabled || !cfg.SupportsTyping)
             return;
 
@@ -172,7 +216,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
 
         try
         {
-            await SendEnvelopeAsync(cfg, secret, payload, ct);
+            await SendEnvelopeAsync(cfg, rawSecret, payload, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -197,7 +241,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
         string? externalThreadId,
         CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null || !cfg.Enabled)
             return new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, Reason: "Bridge is disabled or missing.");
 
@@ -228,13 +272,13 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
                 Convert.ToBase64String(contentBytes)),
             Timestamp: _clock.GetUtcNow());
 
-        return await SendEnvelopeAsync(cfg, secret, payload, ct);
+        return await SendEnvelopeAsync(cfg, rawSecret, payload, ct);
     }
 
     /// <summary>Sends a signed <c>event: "ping"</c> payload to the bridge outbound URL and reports diagnostic latency.</summary>
     public async Task<BridgePingResult> PingAsync(string secret, CancellationToken ct)
     {
-        var cfg = await _resolveConfig(ct);
+        var (cfg, rawSecret) = await ResolveConfigAndSecretAsync(secret, ct);
         if (cfg is null)
             return new BridgePingResult(false, null, 0, "Bridge configuration not found.");
 
@@ -249,7 +293,7 @@ public sealed class HttpBridgeChannelAdapter : IMessagingChannel
             Timestamp: _clock.GetUtcNow());
 
         var rawBody = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        var signature = ChannelBridgeSignature.Sign(secret, rawBody, _clock.GetUtcNow());
+        var signature = ChannelBridgeSignature.Sign(rawSecret, rawBody, _clock.GetUtcNow());
 
         try
         {

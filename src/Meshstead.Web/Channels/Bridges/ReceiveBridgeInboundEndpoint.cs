@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Meshstead.Channels;
 using Meshstead.Web.Auth;
@@ -69,6 +72,9 @@ public static class ReceiveBridgeInboundEndpoint
         if (matched is null)
             return Results.Unauthorized();
 
+        if (!BridgeInboundGuard.TryAcquireRateLimit(matched.Id, now))
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+
         channels.UpsertBridge(matched);
 
         JsonDocument doc;
@@ -131,6 +137,9 @@ public static class ReceiveBridgeInboundEndpoint
                         ExternalThreadId: GetString(root, "externalThreadId"),
                         Attachments: attachments);
 
+                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, sigHeader, rawBody, now))
+                        return TypedResults.Ok(new BridgeInboundResponse(true, "message", matched.ChannelId));
+
                     await inboundSink.HandleMessageAsync(msg, ct);
                     return TypedResults.Ok(new BridgeInboundResponse(true, "message", matched.ChannelId));
                 }
@@ -164,6 +173,9 @@ public static class ReceiveBridgeInboundEndpoint
                         receivedAt,
                         TargetAgentId: null,
                         ExternalThreadId: GetString(root, "externalThreadId"));
+
+                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, sigHeader, rawBody, now))
+                        return TypedResults.Ok(new BridgeInboundResponse(true, "action", matched.ChannelId));
 
                     await inboundSink.HandleActionAsync(action, ct);
                     return TypedResults.Ok(new BridgeInboundResponse(true, "action", matched.ChannelId));
@@ -247,5 +259,76 @@ public static class ReceiveBridgeInboundEndpoint
             ms.Write(buffer, 0, read);
         }
         return (false, ms.ToArray());
+    }
+}
+
+internal static class BridgeInboundGuard
+{
+    private const int MaxRequestsPerMinutePerBridge = 60;
+    private static readonly TimeSpan ReplayTtl = TimeSpan.FromSeconds(ChannelBridgeRules.MaxSkewSeconds);
+
+    private static readonly ConcurrentDictionary<Guid, RateBucket> RateBuckets = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> SeenReplays = new(StringComparer.Ordinal);
+
+    private sealed class RateBucket
+    {
+        public readonly Lock Gate = new();
+        public long WindowMinute;
+        public int Count;
+    }
+
+    public static bool TryAcquireRateLimit(Guid bridgeId, DateTimeOffset now)
+    {
+        var minute = now.ToUnixTimeSeconds() / 60;
+        var bucket = RateBuckets.GetOrAdd(bridgeId, _ => new RateBucket());
+        lock (bucket.Gate)
+        {
+            if (bucket.WindowMinute != minute)
+            {
+                bucket.WindowMinute = minute;
+                bucket.Count = 0;
+            }
+
+            if (bucket.Count >= MaxRequestsPerMinutePerBridge)
+                return false;
+
+            bucket.Count++;
+            return true;
+        }
+    }
+
+    public static bool TryRecordReplay(Guid bridgeId, string? sigHeader, ReadOnlySpan<byte> rawBody, DateTimeOffset now)
+    {
+        if (SeenReplays.Count > 1024)
+        {
+            foreach (var kv in SeenReplays)
+            {
+                if (kv.Value <= now)
+                    SeenReplays.TryRemove(kv.Key, out _);
+            }
+        }
+
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        sha.AppendData(Encoding.UTF8.GetBytes(sigHeader ?? ""));
+        sha.AppendData(":"u8);
+        sha.AppendData(rawBody);
+        var digest = Convert.ToHexStringLower(sha.GetHashAndReset());
+        var key = $"{bridgeId:N}:{digest}";
+
+        while (true)
+        {
+            if (SeenReplays.TryGetValue(key, out var expiresAt))
+            {
+                if (expiresAt > now)
+                    return false;
+
+                if (SeenReplays.TryUpdate(key, now + ReplayTtl, expiresAt))
+                    return true;
+            }
+            else if (SeenReplays.TryAdd(key, now + ReplayTtl))
+            {
+                return true;
+            }
+        }
     }
 }

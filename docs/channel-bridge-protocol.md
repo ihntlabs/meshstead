@@ -42,7 +42,8 @@ header        = `t=${timestamp},v1=${v1}`
 2. Reject the request if `|nowUnixSeconds - t| > 300` (**±300 second** replay window).
 3. Recompute the expected HMAC-SHA256 digest over `"{t}.{rawBody}"`.
 4. Compare the received and expected digests in constant time (`crypto.timingSafeEqual` in Node.js, `CryptographicOperations.FixedTimeEquals` in .NET).
-5. Secrets are sealed at rest, redacted from logs/`ToString()`, and shown only once after creation or rotation.
+5. Non-`ping` inbound deliveries are also deduplicated over the `±300` second replay window and rate-limited per bridge (`60` requests/minute).
+6. Secrets are sealed at rest, redacted from logs/`ToString()`, and shown only once after creation or rotation.
 
 ## 2. Inbound Requests (Bridge → Meshstead)
 
@@ -54,7 +55,7 @@ POST <origin>/api/channels/bridges/<slug>/inbound
 
 - **Maximum body size:** `256 KiB` (`262,144` bytes). Larger bodies are rejected with `413 Payload Too Large`.
 - **Slug format:** `^[a-z0-9][a-z0-9-]{1,31}$`.
-- **Authentication:** Anonymous at the HTTP layer, strictly authenticated by `X-Meshstead-Signature`.
+- **Authentication:** Anonymous at the HTTP layer, strictly authenticated by `X-Meshstead-Signature`. Unknown or disabled bridge slugs return a uniform `401 Unauthorized` (after a constant-time dummy verification) so bridge slugs cannot be enumerated.
 
 ### Event: `message`
 
@@ -64,14 +65,20 @@ Forwards a user message or slash command (including `/link <code>`, `/agents`, `
 {
   "event": "message",
   "externalUserId": "user-123",
-  "externalDisplay": "@alice:example.com",
+  "externalUserDisplay": "@alice:example.com",
   "externalSpaceId": "!room:example.com",
+  "isDirectMessage": true,
   "externalMessageId": "$event-id-1",
+  "replyToExternalMessageId": "$prev-event-id",
   "externalThreadId": "$root-event-id",
   "text": "Summarize the latest CI failure",
-  "timestamp": "2026-12-23T22:30:00Z"
+  "receivedAt": "2026-12-23T22:30:00Z",
+  "attachments": []
 }
 ```
+
+- `isDirectMessage` defaults to `true` when omitted. Set `isDirectMessage: false` for shared group/channel rooms so Meshstead applies shared-room handling cleanly.
+- `externalSpaceId` defaults to `externalUserId` when omitted.
 
 ### Event: `action`
 
@@ -80,14 +87,13 @@ Forwards an interactive button click (such as **Approve** / **Deny** on a tool a
 ```json
 {
   "event": "action",
+  "interactionId": "interaction-456",
   "externalUserId": "user-123",
-  "externalDisplay": "@alice:example.com",
   "externalSpaceId": "!room:example.com",
   "externalMessageId": "$approval-msg-1",
   "externalThreadId": "$root-event-id",
-  "callbackData": "ap:g:<opaque-token>",
-  "actionId": "interaction-456",
-  "timestamp": "2026-12-23T22:30:05Z"
+  "actionData": "ap:g:<opaque-token>",
+  "receivedAt": "2026-12-23T22:30:05Z"
 }
 ```
 
@@ -95,11 +101,11 @@ Forwards an interactive button click (such as **Approve** / **Deny** on a tool a
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` / `204 No Content` | Accepted and processed |
+| `200 OK` | Accepted and processed (or deduplicated replay within the ±300s window) |
 | `400 Bad Request` | Malformed JSON or missing required fields |
-| `401 Unauthorized` | Missing, invalid, or expired `X-Meshstead-Signature` |
-| `404 Not Found` | Unknown or disabled bridge slug |
+| `401 Unauthorized` | Missing, invalid, or expired `X-Meshstead-Signature`, or unknown/disabled bridge slug |
 | `413 Payload Too Large` | Request body exceeded `256 KiB` |
+| `429 Too Many Requests` | Per-bridge or IP rate limit exceeded |
 
 ## 3. Outbound Requests (Meshstead → Bridge)
 
@@ -107,19 +113,47 @@ Meshstead sends signed `POST` requests to the bridge's configured **Outbound URL
 
 ### Event: `send`
 
-Delivers a new message (and optional action buttons when `supportsButtons` is enabled).
+Delivers a new message (with optional action buttons when `supportsButtons` is enabled, or plain-text action instructions when `supportsButtons` is `false`).
 
 ```json
 {
+  "protocol": "bridge-v1",
+  "event": "send",
+  "channelId": "bridge:matrix",
+  "deliveryId": "2d8e4b64-0d2d-4f6a-9a14-31a8a440f0f8",
+  "externalSpaceId": "!room:example.com",
+  "title": "Meshstead",
+  "body": "Here is the summary of the latest CI run.",
+  "url": "https://meshstead.example.com/rooms/...",
+  "actions": [
+    { "label": "Approve", "data": "ap:g:<opaque-token>" },
+    { "label": "Deny", "data": "ap:d:<opaque-token>" }
+  ],
+  "replyToExternalMessageId": "$event-id-1",
+  "externalThreadId": "$root-event-id",
+  "omitHeader": false,
+  "omitUrl": false,
+  "timestamp": "2026-12-23T22:30:02Z"
+}
+```
+
+When sending a file (`supportsFiles: true`), Meshstead emits `event: "send"` with a `file` object:
+
+```json
+{
+  "protocol": "bridge-v1",
   "event": "send",
   "channelId": "bridge:matrix",
   "externalSpaceId": "!room:example.com",
+  "replyToExternalMessageId": "$event-id-1",
   "externalThreadId": "$root-event-id",
-  "text": "Here is the summary of the latest CI run.",
-  "buttons": [
-    { "label": "Approve", "callbackData": "ap:g:<opaque-token>" },
-    { "label": "Deny", "callbackData": "ap:d:<opaque-token>" }
-  ]
+  "file": {
+    "fileName": "report.pdf",
+    "contentType": "application/pdf",
+    "caption": "CI summary",
+    "contentBase64": "<base64-bytes>"
+  },
+  "timestamp": "2026-12-23T22:30:03Z"
 }
 ```
 
@@ -127,16 +161,18 @@ Return `200 OK` with `{ "externalMessageId": "<platform-message-id>" }` so Meshs
 
 ### Event: `update`
 
-Replaces the text (and optional buttons) of an earlier message sent by Meshstead.
+Replaces the text (and optionally clears buttons) of an earlier message sent by Meshstead.
 
 ```json
 {
+  "protocol": "bridge-v1",
   "event": "update",
   "channelId": "bridge:matrix",
   "externalSpaceId": "!room:example.com",
   "externalMessageId": "$bot-msg-99",
   "text": "Approved by @alice. Running command…",
-  "buttons": []
+  "clearActions": true,
+  "timestamp": "2026-12-23T22:30:06Z"
 }
 ```
 
@@ -146,10 +182,12 @@ Best-effort typing indicator while an agent is generating a response.
 
 ```json
 {
+  "protocol": "bridge-v1",
   "event": "typing",
   "channelId": "bridge:matrix",
   "externalSpaceId": "!room:example.com",
-  "externalThreadId": "$root-event-id"
+  "externalThreadId": "$root-event-id",
+  "timestamp": "2026-12-23T22:30:01Z"
 }
 ```
 
@@ -159,10 +197,12 @@ Acknowledges an inbound `action` interaction so the bridge can dismiss a spinner
 
 ```json
 {
+  "protocol": "bridge-v1",
   "event": "action_ack",
   "channelId": "bridge:matrix",
-  "actionId": "interaction-456",
-  "text": "Approval recorded."
+  "interactionId": "interaction-456",
+  "text": "Approval recorded.",
+  "timestamp": "2026-12-23T22:30:05Z"
 }
 ```
 
@@ -172,6 +212,7 @@ Sent when an admin clicks **Test bridge** (`POST /api/admin/channels/bridges/{sl
 
 ```json
 {
+  "protocol": "bridge-v1",
   "event": "ping",
   "channelId": "bridge:matrix",
   "timestamp": "2026-12-23T22:31:00Z"
@@ -252,8 +293,21 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-export async function forwardToMeshstead(payload: Record<string, unknown>): Promise<Response> {
-  const rawBody = JSON.stringify(payload)
+export async function forwardMessageToMeshstead(
+  externalUserId: string,
+  externalMessageId: string,
+  text: string,
+  externalSpaceId = externalUserId,
+): Promise<Response> {
+  const rawBody = JSON.stringify({
+    event: 'message',
+    externalUserId,
+    externalSpaceId,
+    externalMessageId,
+    text,
+    isDirectMessage: true,
+    receivedAt: new Date().toISOString(),
+  })
   return fetch(MESHSTEAD_INBOUND_URL, {
     method: 'POST',
     headers: {
@@ -275,14 +329,20 @@ const server = createServer(async (req, res) => {
     res.writeHead(401).end('Invalid signature')
     return
   }
-  const event = JSON.parse(rawBody) as { event: string; externalSpaceId?: string; text?: string }
-  switch (event.event) {
+  const payload = JSON.parse(rawBody) as {
+    event: string
+    externalSpaceId?: string
+    title?: string
+    body?: string
+    file?: { fileName: string }
+  }
+  switch (payload.event) {
     case 'ping':
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
       return
     case 'send':
       // Replace with your platform's send-message SDK call
-      console.log(`[bridge] send -> ${event.externalSpaceId}: ${event.text}`)
+      console.log(`[bridge] send -> ${payload.externalSpaceId}: ${payload.file ? payload.file.fileName : payload.body}`)
       res.writeHead(200, { 'Content-Type': 'application/json' })
         .end(JSON.stringify({ externalMessageId: `msg-${Date.now()}` }))
       return
