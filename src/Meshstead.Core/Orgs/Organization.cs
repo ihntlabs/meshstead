@@ -44,6 +44,9 @@ public sealed class Organization
     /// <summary>Migration marker for <c>PluginOptInUpgrade</c> (<c>1</c> once opt-in state is initialized).</summary>
     public int PluginsOptInVersion { get; set; }
 
+    /// <summary>Migration marker for <c>AppsToolsUpgrade</c> (<c>1</c> once built-in agents have <c>app_*</c> tools backfilled).</summary>
+    public int AppsToolsVersion { get; set; }
+
     /// <summary>Legacy opt-out list retained only for idempotent startup migration of pre-opt-in orgs.</summary>
     public List<string>? DisabledPlugins { get; set; }
     public DateTimeOffset? OnboardingDismissedAt { get; set; }

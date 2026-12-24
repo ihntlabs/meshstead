@@ -163,6 +163,7 @@ builder.Services.AddSingleton(backupSettings);
 builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
+builder.Services.AddScoped<Meshstead.Apps.AppStore>();
 builder.Services.AddScoped<ThreadActivityReader>();
 // Skills, read only through here (SkillReach decides what a conversation may use).
 builder.Services.AddScoped<SkillStore>();
@@ -675,6 +676,15 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.DocumentId)
             .FullTextIndex(c => c.DocumentTitle, c => c.HeadingPath, c => c.Text);
 
+        opts.Schema.For<Meshstead.Apps.MeshsteadApp>()
+            .Index(a => a.OrgId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Apps.AppStore.SlugUniqueIndex, a => a.OrgId, a => a.Slug)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Apps.AppStateDocument>()
+            .Index(d => d.AppId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Apps.AppStore.StateKeyUniqueIndex, d => d.AppId, d => d.Key)
+            .UseOptimisticConcurrency(true);
+
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
         // (checked when it was added). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
@@ -779,6 +789,8 @@ builder.Services.AddMarten(sp =>
             [Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex] = ("An account with this label was saved at the same moment.", "a mail/calendar account label"),
             [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
+            [Meshstead.Apps.AppStore.SlugUniqueIndex] = ("An app with this slug was created at the same moment.", "an app slug"),
+            [Meshstead.Apps.AppStore.StateKeyUniqueIndex] = ("This app state key was created at the same moment.", "an app state key"),
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
             [ChannelBridgeConfig.UniqueIndex] = ("A channel bridge with this slug was saved at the same moment.", "a channel bridge slug"),
@@ -797,6 +809,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .InitializeWith<GeminiProviderUpgradeInitialData>()
     .InitializeWith<PluginOptInUpgradeInitialData>()
+    .InitializeWith<AppsToolsUpgradeInitialData>()
     .InitializeWith<AgentEscalationUpgrade>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();

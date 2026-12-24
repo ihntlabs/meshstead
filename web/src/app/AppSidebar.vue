@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronsUpDown, Copy, Kanban, ListChecks, LogOut, Settings } from '@lucide/vue'
+import { Check, ChevronsUpDown, Copy, Kanban, LayoutGrid, ListChecks, LogOut, Settings } from '@lucide/vue'
 import { useClipboard } from '@vueuse/core'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -93,6 +93,15 @@ async function signOut() {
           >
             <ListChecks class="size-4 shrink-0" aria-hidden="true" />
             <span class="truncate">Lists</span>
+          </button>
+          <button
+            type="button"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
+            :class="route?.path?.startsWith('/apps') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
+            @click="router.push('/apps')"
+          >
+            <LayoutGrid class="size-4 shrink-0" aria-hidden="true" />
+            <span class="truncate">Apps</span>
           </button>
         </div>
         <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" @open-person="openPerson" />

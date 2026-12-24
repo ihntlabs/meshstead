@@ -79,6 +79,7 @@ public static class McpToolSearch
         "Admin",
         "MCP Management",
         ToolGroups.Boards,
+        ToolGroups.Apps,
         ToolGroups.Lists,
         ToolGroups.Vault,
         ToolGroups.Jobs,

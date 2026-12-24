@@ -469,4 +469,80 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         tracked.Sent.MessagesOf<RoomArchived>().ShouldBeEmpty();
         tracked.Sent.MessagesOf<EngagementChanged>().ShouldBeEmpty();
     }
+
+    [Fact]
+    public async Task apps_routes_refuse_with_fixed_problem_bodies()
+    {
+        var org = await OrgAsync();
+        var missingAppId = Guid.NewGuid();
+        var orgAppId = Guid.NewGuid();
+        var personalAppId = Guid.NewGuid();
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var orgInfo = await s.LoadAsync<Person>(org.Owner);
+            var now = DateTimeOffset.UtcNow;
+            s.Store(new Meshstead.Apps.MeshsteadApp
+            {
+                Id = orgAppId,
+                OrgId = orgInfo!.OrgId,
+                Slug = "org-tracker",
+                Name = "Org Tracker",
+                ScopeKind = Meshstead.Apps.AppScopeKind.Org,
+                OwnerPersonId = org.Owner,
+                CurrentVersion = 1,
+                CurrentArtifactId = Meshstead.Artifacts.ArtifactIds.New(),
+                BundleBytes = 10,
+                BundleSha256 = "abc",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+            s.Store(new Meshstead.Apps.MeshsteadApp
+            {
+                Id = personalAppId,
+                OrgId = orgInfo.OrgId,
+                Slug = "private-tracker",
+                Name = "Private Tracker",
+                ScopeKind = Meshstead.Apps.AppScopeKind.Personal,
+                OwnerPersonId = org.Owner,
+                CurrentVersion = 1,
+                CurrentArtifactId = Meshstead.Artifacts.ArtifactIds.New(),
+                BundleBytes = 10,
+                BundleSha256 = "def",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        async Task ExpectProblemAsync(Guid caller, Action<Alba.Scenario> req, int status)
+        {
+            var res = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(caller);
+                req(s);
+                s.StatusCodeShouldBe(status);
+            });
+            (await res.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(status));
+            res.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        }
+
+        // Unseen personal app and missing app both return identical 404 problem bodies.
+        foreach (var id in new[] { missingAppId, personalAppId })
+        {
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/bundle"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Put.Json(new { name = "x", scopeKind = "Org" }).ToUrl($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { version = 1 }).ToUrl($"/api/apps/{id}/rollback"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/state"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{id}/state/count"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}/state/count"), 404);
+        }
+
+        // Non-owner member can read Org app, cannot manage it (403 fixed problem body).
+        await ExpectProblemAsync(org.Member, s => s.Put.Json(new { name = "", scopeKind = "Org" }).ToUrl($"/api/apps/{orgAppId}"), 403);
+        await ExpectProblemAsync(org.Member, s => s.Post.Json(new { version = 0 }).ToUrl($"/api/apps/{orgAppId}/rollback"), 403);
+        await ExpectProblemAsync(org.Member, s => s.Delete.Url($"/api/apps/{orgAppId}"), 403);
+    }
 }
