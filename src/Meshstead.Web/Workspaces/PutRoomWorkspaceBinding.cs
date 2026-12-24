@@ -123,7 +123,7 @@ public static class PutRoomWorkspaceBindingEndpoint
         NodeConnectionRegistry registry)
     {
         if (cmd is null || !WorkspaceBindingViews.TryParseTargetKind(cmd.TargetKind, out var targetKind))
-            return Refusals.BadRequest("targetKind must be 'managed_sandbox', 'node_worktree', 'node_direct', or 'ssh_host'.");
+            return Refusals.BadRequest("targetKind must be 'managed_sandbox', 'node_clone', 'node_worktree', 'node_direct', or 'ssh_host'.");
 
         if (!WorkspaceBindingViews.TryParseCheckpointMode(cmd.GitCheckpointMode, out _))
             return Refusals.BadRequest("gitCheckpointMode must be 'off' or 'git_stash'.");
@@ -197,6 +197,18 @@ public static class PutRoomWorkspaceBindingEndpoint
         var root = snapshot.WorkspaceRoots.FirstOrDefault(r => string.Equals(r.Alias, alias, StringComparison.Ordinal));
         if (root is null)
             return Refusals.BadRequest($"Device '{device.Name}' does not advertise workspace root '{alias}'.");
+
+        if (snapshot.CloneOnly && targetKind != WorkspaceTargetKind.NodeClone)
+            return Refusals.BadRequest($"Device '{device.Name}' is running in --clone isolation mode; only 'node_clone' bindings are permitted.");
+
+        if (targetKind == WorkspaceTargetKind.NodeClone)
+        {
+            if (!snapshot.AllowGitClones)
+                return Refusals.BadRequest($"Device '{device.Name}' has Git clones disabled in policy.json.");
+
+            if (!root.IsGitRepo)
+                return Refusals.BadRequest($"Workspace root '{alias}' is not a Git repository.");
+        }
 
         if (targetKind == WorkspaceTargetKind.NodeWorktree)
         {
@@ -323,8 +335,11 @@ public static class PutRoomWorkspaceBindingEndpoint
 
         NodeWorkspaceAlias.TryNormalize(cmd.RootAlias, out var alias);
         string? branch = null;
-        if (targetKind == WorkspaceTargetKind.NodeWorktree && !string.IsNullOrWhiteSpace(cmd.WorktreeBranch))
+        if (targetKind is WorkspaceTargetKind.NodeWorktree or WorkspaceTargetKind.NodeClone
+            && !string.IsNullOrWhiteSpace(cmd.WorktreeBranch))
+        {
             branch = SubagentWorktreeManager.SanitizeBranchName(cmd.WorktreeBranch, Guid.Empty);
+        }
 
         var incoming = new WorkspaceBinding
         {

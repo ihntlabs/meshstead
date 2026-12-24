@@ -17,7 +17,9 @@ public sealed record NodeConnectionSnapshot(
     NodeWorkspacePosture WorkspacePosture,
     bool AllowGitWorktrees,
     IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
-    IReadOnlyList<NodeAdvertisedAgent>? AcpAgents = null);
+    IReadOnlyList<NodeAdvertisedAgent>? AcpAgents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>Live or recently-disconnected org-scoped headless <see cref="NodeDeviceKind.WorkspaceHost"/> node summary.</summary>
 public sealed record WorkspaceHostOverlay(
@@ -36,7 +38,9 @@ public sealed record WorkspaceHostOverlay(
     string? Arch = null,
     string? ClientVersion = null,
     DateTimeOffset? ConnectedAt = null,
-    DateTimeOffset? DisconnectedAt = null);
+    DateTimeOffset? DisconnectedAt = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
@@ -81,6 +85,8 @@ public sealed class NodeConnectionRegistry
         public int AllowedRootCount { get; set; }
         public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
         public bool AllowGitWorktrees { get; set; } = true;
+        public bool AllowGitClones { get; set; } = true;
+        public bool CloneOnly { get; set; }
         public IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots { get; set; } = [];
         public IReadOnlyList<NodeAdvertisedAgent> AcpAgents { get; set; } = [];
         public IReadOnlyList<Meshstead.Devices.NodeBridgeServiceInfo>? BridgeServices { get; set; }
@@ -233,6 +239,8 @@ public sealed class NodeConnectionRegistry
                     ? hello.WorkspacePosture
                     : NodeWorkspacePosture.Scrubbed;
                 state.AllowGitWorktrees = hello.AllowGitWorktrees;
+                state.AllowGitClones = hello.AllowGitClones;
+                state.CloneOnly = hello.CloneOnly;
                 state.WorkspaceRoots = SanitizeAdvertisedWorkspaceRoots(hello.WorkspaceRoots);
                 state.AcpAgents = SanitizeAdvertisedAcpAgents(hello.Agents);
             }
@@ -240,6 +248,8 @@ public sealed class NodeConnectionRegistry
             {
                 state.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
                 state.AllowGitWorktrees = false;
+                state.AllowGitClones = false;
+                state.CloneOnly = false;
                 state.WorkspaceRoots = [];
                 state.AcpAgents = [];
             }
@@ -489,7 +499,9 @@ public sealed class NodeConnectionRegistry
                 s.WorkspacePosture,
                 s.AllowGitWorktrees,
                 s.WorkspaceRoots,
-                s.AcpAgents);
+                s.AcpAgents,
+                s.AllowGitClones,
+                s.CloneOnly);
         }
     }
 
@@ -513,7 +525,9 @@ public sealed class NodeConnectionRegistry
                 s.WorkspacePosture,
                 s.AllowGitWorktrees,
                 s.WorkspaceRoots,
-                s.AcpAgents);
+                s.AcpAgents,
+                s.AllowGitClones,
+                s.CloneOnly);
         }
     }
 
@@ -542,7 +556,9 @@ public sealed class NodeConnectionRegistry
                 s.Arch,
                 s.ClientVersion,
                 s.ConnectedAt,
-                s.DisconnectedAt);
+                s.DisconnectedAt,
+                s.AllowGitClones,
+                s.CloneOnly);
         }
     }
 

@@ -25,6 +25,7 @@ public enum WsTargetMode
 {
     Direct = 0,
     Worktree = 1,
+    Clone = 2,
 }
 
 /// <summary>Git checkpoint mode requested on mutating workspace calls.</summary>
@@ -85,6 +86,7 @@ public static class NodeWorkspaceToolNames
     public const string ProcessKill = "ws_process_kill";
     public const string ProcessStopWorkspace = "ws_process_stop_workspace";
     public const string WorktreeRemove = "ws_worktree_remove";
+    public const string CloneRemove = "ws_clone_remove";
     public const string GitCheckpoint = "ws_git_checkpoint";
 
     public static readonly string[] All =
@@ -104,6 +106,7 @@ public static class NodeWorkspaceToolNames
         ProcessKill,
         ProcessStopWorkspace,
         WorktreeRemove,
+        CloneRemove,
         GitCheckpoint,
     ];
 
@@ -123,6 +126,7 @@ public static class NodeWorkspaceToolNames
         ProcessKill or
         ProcessStopWorkspace or
         WorktreeRemove or
+        CloneRemove or
         GitCheckpoint;
 }
 
@@ -297,6 +301,10 @@ public sealed record WsProcessStopWorkspaceReply(int StoppedCount);
 public sealed record WsWorktreeRemoveArgs(string WorkspaceKey, string RootAlias);
 
 public sealed record WsWorktreeRemoveReply(bool Removed);
+
+public sealed record WsCloneRemoveArgs(string WorkspaceKey, string RootAlias);
+
+public sealed record WsCloneRemoveReply(bool Removed);
 
 public sealed record WsGitCheckpointArgs(
     string WorkspaceKey,

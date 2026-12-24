@@ -58,7 +58,9 @@ public sealed record AdminWorkspaceHostView(
     bool AllowGitWorktrees,
     WorkspaceHostScopeView Scope,
     IReadOnlyList<AdminWorkspaceHostRootView> WorkspaceRoots,
-    IReadOnlyList<AdminWorkspaceHostAcpAgentView> AcpAgents);
+    IReadOnlyList<AdminWorkspaceHostAcpAgentView> AcpAgents,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 public sealed record AdminWorkspaceHostsResponse(
     bool AllowWorkspaceHosts,
@@ -118,7 +120,9 @@ public static class ListAdminWorkspaceHostsEndpoint
                 live?.AllowGitWorktrees ?? false,
                 WorkspaceHostScopeView.From(d.HostScope),
                 roots,
-                acpAgents);
+                acpAgents,
+                live?.AllowGitClones ?? false,
+                live?.CloneOnly ?? false);
         }).ToList();
 
         return new AdminWorkspaceHostsResponse(allowWorkspaceHosts, rows);

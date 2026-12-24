@@ -131,7 +131,9 @@ public sealed record NodePosture(
     int BridgeServiceCount = 0,
     NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
     NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
-    bool AllowGitWorktrees = true);
+    bool AllowGitWorktrees = true,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>Initial handshake payload sent by <c>meshstead-node</c> after SignalR handshake completes.</summary>
 public sealed record NodeHello(
@@ -148,7 +150,9 @@ public sealed record NodeHello(
     NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
     bool AllowGitWorktrees = true,
     IReadOnlyList<NodeAdvertisedWorkspaceRoot>? WorkspaceRoots = null,
-    IReadOnlyList<NodeAdvertisedAgent>? Agents = null);
+    IReadOnlyList<NodeAdvertisedAgent>? Agents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>Tool invocation dispatched from <c>NodeHub</c> to the paired device.</summary>
 public sealed record NodeToolRequest(
@@ -273,6 +277,8 @@ public sealed class NodePolicyConfig
     public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
     public List<NodeWorkspaceRootConfig> WorkspaceRoots { get; set; } = [];
     public bool AllowGitWorktrees { get; set; } = true;
+    public bool AllowGitClones { get; set; } = true;
+    public bool CloneOnly { get; set; } = false;
     public bool AllowSshAuthSock { get; set; } = false;
     public List<LocalAcpAgentConfig> AcpAgents { get; set; } = [];
 }
