@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ExternalLink, MessageSquare } from '@lucide/vue'
+import { Check, Copy, ExternalLink, MessageSquare } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useClipboard } from '@vueuse/core'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -177,6 +178,17 @@ const channelBusy = computed(
     || unlinkMutation.isPending.value,
 )
 
+const { copy: copyGenericCode, copied: genericCodeCopied, text: genericCopiedText } = useClipboard({ copiedDuring: 2000, legacy: true })
+
+async function copyLinkCodeValue(code: string) {
+  try {
+    await copyGenericCode(code)
+    toast.success('Copied link code to clipboard.')
+  } catch {
+    toast.error('Could not copy link code to clipboard.')
+  }
+}
+
 function formatDate(iso: string | null) {
   if (!iso) return 'Never'
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -220,7 +232,12 @@ function formatDate(iso: string | null) {
                 <MessageSquare class="size-4" />
                 <span>{{ selectedChannel.displayName }}</span>
               </CardTitle>
-              <Badge v-if="selectedChannel.linked" variant="secondary">Linked</Badge>
+              <div class="flex flex-wrap items-center gap-2">
+                <Badge v-if="selectedChannel.channelId.startsWith('bridge:')" variant="outline" data-generic-channel-bridge-badge>
+                  Custom bridge
+                </Badge>
+                <Badge v-if="selectedChannel.linked" variant="secondary">Linked</Badge>
+              </div>
             </div>
             <CardDescription>
               Connect {{ selectedChannel.displayName }} to chat with agents and receive updates.
@@ -238,6 +255,7 @@ function formatDate(iso: string | null) {
                 <Button
                   type="button"
                   variant="outline"
+                  class="pointer-coarse:min-h-11"
                   data-generic-channel-delivery-toggle
                   :disabled="channelBusy"
                   @click="deliveryToggleMutation.mutate({ channelId: selectedChannel.channelId, enabled: !selectedChannel.deliveryEnabled })"
@@ -247,6 +265,7 @@ function formatDate(iso: string | null) {
                 <Button
                   type="button"
                   variant="outline"
+                  class="pointer-coarse:min-h-11"
                   data-generic-channel-test
                   :disabled="channelBusy"
                   @click="channelTestMutation.mutate(selectedChannel.channelId)"
@@ -256,6 +275,7 @@ function formatDate(iso: string | null) {
                 <Button
                   type="button"
                   variant="outline"
+                  class="pointer-coarse:min-h-11"
                   data-generic-channel-unlink
                   :disabled="channelBusy"
                   @click="confirmingUnlinkChannel = selectedChannel.channelId"
@@ -277,7 +297,21 @@ function formatDate(iso: string | null) {
                 class="flex flex-col gap-2 rounded-xl border bg-muted/40 p-3.5 text-sm text-foreground"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="font-mono text-base font-semibold tracking-wider">{{ linkCodes[selectedChannel.channelId]!.code }}</span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-base font-semibold tracking-wider">{{ linkCodes[selectedChannel.channelId]!.code }}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="pointer-coarse:min-h-11"
+                      data-generic-copy-link-code
+                      @click="copyLinkCodeValue(linkCodes[selectedChannel.channelId]!.code)"
+                    >
+                      <Check v-if="genericCodeCopied && genericCopiedText === linkCodes[selectedChannel.channelId]!.code" class="size-3.5" aria-hidden="true" />
+                      <Copy v-else class="size-3.5" aria-hidden="true" />
+                      <span>{{ genericCodeCopied && genericCopiedText === linkCodes[selectedChannel.channelId]!.code ? 'Copied' : 'Copy code' }}</span>
+                    </Button>
+                  </div>
                   <span class="text-xs text-muted-foreground">Expires {{ formatDate(linkCodes[selectedChannel.channelId]!.expiresAt) }}</span>
                 </div>
                 <p class="text-xs text-muted-foreground">
@@ -292,6 +326,7 @@ function formatDate(iso: string | null) {
                     target="_blank"
                     rel="noopener noreferrer"
                     size="sm"
+                    class="pointer-coarse:min-h-11"
                     data-generic-channel-deep-link
                   >
                     <ExternalLink class="size-3.5" />
@@ -302,6 +337,7 @@ function formatDate(iso: string | null) {
               <div class="flex flex-wrap gap-2">
                 <Button
                   type="button"
+                  class="pointer-coarse:min-h-11"
                   data-generic-channel-link-button
                   :disabled="channelBusy"
                   @click="linkMutation.mutate(selectedChannel.channelId)"

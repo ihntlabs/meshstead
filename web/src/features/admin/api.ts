@@ -577,6 +577,83 @@ export const saveAdminAgentSlackChannel = (
 export const deleteAdminAgentSlackChannel = (agentId: string) =>
   api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })
 
+export type ChannelBridgePreset = 'matrix' | 'signal' | 'whatsapp' | 'teams' | 'custom'
+
+export type ChannelBridgeAdminView = {
+  slug: string
+  channelId: string
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+  signingSecretSet: boolean
+  signingSecretLast4: string | null
+  inboundWebhookPath: string
+  inboundWebhookUrl: string | null
+  linkedCount: number
+  updatedAt: string | null
+}
+
+export type CreateChannelBridgeInput = {
+  slug: string
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  signingSecret?: string | null
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+}
+
+export type UpdateChannelBridgeInput = {
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  signingSecret?: string | null
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+}
+
+export type ChannelBridgeSecretResult = {
+  bridge: ChannelBridgeAdminView
+  signingSecret: string
+}
+
+export type ChannelBridgeTestResult = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  error: string | null
+}
+
+export const listAdminChannelBridges = () =>
+  api<ChannelBridgeAdminView[]>('/api/admin/channels/bridges')
+export const createAdminChannelBridge = (input: CreateChannelBridgeInput) =>
+  api<ChannelBridgeSecretResult>('/api/admin/channels/bridges', { method: 'POST', body: input })
+export const updateAdminChannelBridge = (slug: string, input: UpdateChannelBridgeInput) =>
+  api<ChannelBridgeAdminView>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}`, { method: 'PUT', body: input })
+export const deleteAdminChannelBridge = (slug: string) =>
+  api(`/api/admin/channels/bridges/${encodeURIComponent(slug)}`, { method: 'DELETE' })
+export const rotateAdminChannelBridgeSecret = (slug: string) =>
+  api<ChannelBridgeSecretResult>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}/rotate-secret`, { method: 'POST' })
+export const testAdminChannelBridge = (slug: string) =>
+  api<ChannelBridgeTestResult>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}/test`, { method: 'POST' })
+
 export type SystemEmailView = {
   enabled: boolean
   host: string
