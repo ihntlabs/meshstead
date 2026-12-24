@@ -17,7 +17,8 @@ public class ChannelBridgeEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task admin_crud_and_secret_rotation_register_known_secrets_and_never_echo_after_create()
     {
-        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var setup = await f.SetupOrgAsync("Admin");
+        var admin = setup.PersonId;
         var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
 
         // Member is refused
@@ -95,6 +96,21 @@ public class ChannelBridgeEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         rotatedKnown.ShouldContain(rotated.SigningSecret);
         rotatedKnown.ShouldNotContain(created.SigningSecret);
 
+        await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
+        var adminOrgId = (await q.LoadAsync<Meshstead.Orgs.Person>(admin))!.OrgId;
+
+        var resolvedBot = await f.Host.Services.GetRequiredService<ChannelSecretStore>().TryResolveBotForDeliveryAsync(
+            adminOrgId,
+            "bridge:matrix",
+            new ChannelAccount { OrgId = adminOrgId, PersonId = admin, ChannelId = "bridge:matrix" },
+            agentId: null,
+            isPrivateRoom: true,
+            CancellationToken.None);
+        resolvedBot.ShouldNotBeNull();
+        ChannelBridgeSecretEnvelope.TryUnpack(resolvedBot.Value.Secret, out var resolvedOrgId, out var rawResolvedSecret).ShouldBeTrue();
+        resolvedOrgId.ShouldBe(adminOrgId);
+        rawResolvedSecret.ShouldBe(rotated.SigningSecret);
+
         // Delete removes bridge from directory and list
         await f.Host.Scenario(s =>
         {
@@ -108,7 +124,8 @@ public class ChannelBridgeEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task inbound_endpoint_enforces_hmac_replay_size_cap_and_links_user()
     {
-        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var setup = await f.SetupOrgAsync("Admin");
+        var admin = setup.PersonId;
 
         var created = await (await f.Host.Scenario(s =>
         {

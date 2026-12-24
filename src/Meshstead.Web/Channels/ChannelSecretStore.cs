@@ -110,7 +110,9 @@ public sealed class ChannelSecretStore(IDocumentStore store, ISecretProtector pr
         if (ChannelBridgeRules.TryParseChannelId(channelId, out var slug))
         {
             var bridge = await TryResolveBridgeAsync(orgId, slug, ct);
-            return bridge is { } hit ? (ToSyntheticChannelConfig(hit.Config), hit.Secret, false) : null;
+            return bridge is { } hit
+                ? (ToSyntheticChannelConfig(hit.Config), ChannelBridgeSecretEnvelope.Pack(hit.Config.OrgId, hit.Secret), false)
+                : null;
         }
 
         if (isPrivateRoom
