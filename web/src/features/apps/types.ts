@@ -72,3 +72,40 @@ export interface UpdateAppInput {
 export interface AppStateResponse {
   entries: Record<string, unknown>
 }
+
+export interface AppDbQueryResponse {
+  columns: string[]
+  rows: Record<string, unknown>[]
+  rowCount: number
+  truncated: boolean
+}
+
+export interface AppDbExecResponse {
+  rowsAffected: number
+  lastInsertRowId: number
+}
+
+export interface AppFileView {
+  id: string
+  fileName: string
+  contentType: string
+  sizeBytes: number
+  sha256: string
+  uploadedBy: string
+  createdAt: string
+}
+
+export interface UploadAppFileInput {
+  fileName: string
+  contentType?: string
+  dataBase64: string
+}
+
+export interface AppBridgeSharedList {
+  id: string
+  name: string
+  scopeKind: 'person' | 'room'
+  roomName: string | null
+  totalCount: number
+  doneCount: number
+}

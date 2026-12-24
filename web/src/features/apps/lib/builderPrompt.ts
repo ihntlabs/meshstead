@@ -1,7 +1,7 @@
 import type { AppIconName, AppScopeKind } from '../types'
 
 export const APP_BUILDER_SCOPE_HINT =
-  'Built for focused trackers, planners, calculators, and status dashboards saved in a small shared data store (no external backend or CDN calls).'
+  'Built for trackers, planners, calculators, and status dashboards with SQLite (50 MiB), photos and files (50 MiB), and Shared Lists access. Apps run offline in a sandbox with no custom backend server process, public website hosting, or external CDN calls.'
 
 export interface AppStarterTemplate {
   id: string
@@ -16,25 +16,25 @@ export const APP_STARTER_TEMPLATES: readonly AppStarterTemplate[] = [
     id: 'garden-tracker',
     label: 'Garden Tracker',
     icon: 'sprout',
-    description: 'Planting dates, watering cadence, and harvest logs.',
+    description: 'SQLite planting logs, watering schedules, and bed photos.',
     prompt:
-      'Build a Garden Tracker where I can add beds or plants with planting date, watering interval, next due date, and quick harvest weight notes. Show what needs water today and a simple seasonal harvest total.',
+      'Build a Garden Tracker stored in SQLite (window.meshstead.db) where I can add beds and plants with planting date, watering interval, next due date, and harvest weight notes. Attach bed or crop photos using window.meshstead.files, and show what needs water today plus seasonal harvest totals.',
   },
   {
     id: 'household-budget',
     label: 'Household Budget',
     icon: 'wallet',
-    description: 'Monthly categories, expenses, and savings targets.',
+    description: 'Monthly SQLite ledger, category targets, and receipt uploads.',
     prompt:
-      'Build a Household Budget tracker with monthly spending categories, quick expense entry, category progress bars, and a savings target summary. Include a month selector so prior months stay saved.',
+      'Build a Household Budget tracker backed by SQLite (window.meshstead.db) with monthly spending categories, quick expense entry, category progress bars, and savings targets. Let me attach receipt photos or PDFs with window.meshstead.files and switch between prior months.',
   },
   {
     id: 'meal-planner',
     label: 'Weekly Meal Planner',
     icon: 'calendar',
-    description: 'Seven-day meal grid with an auto-compiled grocery list.',
+    description: 'Seven-day meal grid that sends groceries to Shared Lists.',
     prompt:
-      'Build a Weekly Meal Planner with a Monday to Sunday grid for breakfast, lunch, and dinner, a list of favorite recipes with ingredients, and a button to build a checkable grocery list from the week.',
+      'Build a Weekly Meal Planner with a Monday to Sunday grid for breakfast, lunch, and dinner, favorite recipes stored in window.meshstead.db, and a button to send needed ingredients straight to a Meshstead Shared List via window.meshstead.lists.',
   },
   {
     id: 'homelab-status',
@@ -52,6 +52,12 @@ export const APP_STARTER_TEMPLATES: readonly AppStarterTemplate[] = [
     prompt:
       'Build a Reading & Habit Log with a shelf for books (want to read, reading, finished, rating, short note) plus a daily habit check-in grid that shows current streaks and yearly totals.',
   },
+]
+
+export const APP_EDIT_QUICK_CHIPS: readonly string[] = [
+  'Fix a mobile layout issue',
+  'Add a filter or summary view',
+  'Move saved data to SQLite',
 ]
 
 export interface BuildAppPromptInput {
@@ -80,42 +86,30 @@ function formatTargetScope(
 }
 
 /**
- * Generates the seeded chat prompt for building and publishing a persistent Meshstead App.
- * Explicitly states sandbox and storage limits so agents stay inside supported scope.
+ * Generates a concise chat draft for building a Meshstead App.
+ * Agents load full runtime limits and API contracts from tool_search("app").
  */
 export function buildAppBuilderPrompt({ idea, scopeKind, groupIds = [], groupNames = [] }: BuildAppPromptInput): string {
   const trimmedIdea = idea.trim()
   const targetScope = formatTargetScope(scopeKind, groupIds, groupNames)
 
   return [
-    'Build and publish a Meshstead App for me.',
-    '',
-    `Goal: ${trimmedIdea}`,
-    `Sharing scope: ${targetScope}`,
-    '',
-    'Environment and scope limits:',
-    '- Single self-contained HTML file (<= 2 MiB) with inline CSS and JavaScript only.',
-    '- No external CDNs, external fonts, or network fetch() calls (connect-src \'none\').',
-    '- Shared JSON key-value persistence only via window.meshstead.storage (get, set, delete, list), up to 200 keys x 64 KiB each. No SQL database, server routes, or custom backend.',
-    '- Use Meshstead theme CSS variables (--color-background-primary, --color-background-secondary, --color-text-primary, --color-text-secondary, --color-border-primary, --color-background-inverse, --font-sans, --font-mono, --border-radius-md) and listen to window.meshstead.onThemeChange for light/dark updates.',
-    '',
-    'Scope check:',
-    'Meshstead Apps are built for focused trackers, planners, calculators, and status dashboards. They are not CRMs, ERPs, multi-table relational business apps, or public websites. If this idea goes beyond those limits, tell me upfront before writing code and propose either a focused mini-app subset or a standalone project.',
-    '',
-    'Workflow:',
-    '1. Call tool_search("app") to load the Meshstead App tools.',
-    '2. Build clean, mobile-friendly HTML/CSS/JS that saves all state in window.meshstead.storage and handles empty/error states.',
-    '3. Publish the finished app with app_publish using the requested sharing scope above, then share the link.',
+    `Build a Meshstead App for me (share with: ${targetScope}): ${trimmedIdea}`,
+    'Use tool_search("app") to load the Meshstead App tools and check the runtime limits before starting.',
   ].join('\n')
 }
 
-export function buildAppEditPrompt(app: { name: string; slug: string; id: string; currentVersion: number }): string {
-  return [
-    `Update my Meshstead App "${app.name}" (slug: ${app.slug}, current version: v${app.currentVersion}).`,
-    '',
-    'Remember the environment limits: single self-contained HTML file (<= 2 MiB), inline CSS/JS only, no external CDNs or fetch() calls (connect-src \'none\'), and window.meshstead.storage JSON key-value persistence (up to 200 keys x 64 KiB; no SQL or custom backend).',
-    'Meshstead Apps are for focused trackers, planners, calculators, and status dashboards, not CRMs, ERPs, or multi-table business backends.',
-    '',
-    'Call tool_search("app") to load the app tools, inspect the current app, and ask what changes I want before publishing the next version.',
-  ].join('\n')
+/**
+ * Generates a concise chat draft for updating an existing Meshstead App.
+ * Agents discover source workspace paths and limits via tool_search("app") / app_list.
+ */
+export function buildAppEditPrompt(
+  app: { name: string; slug: string; id: string; currentVersion: number; sourceWorkspacePath?: string | null },
+  changeNote?: string,
+): string {
+  const note = changeNote?.trim()
+  if (note) {
+    return `Update my Meshstead App "${app.name}" (slug: ${app.slug}): ${note}. Use tool_search("app") to inspect and republish it.`
+  }
+  return `I want to update my Meshstead App "${app.name}" (slug: ${app.slug}). Use tool_search("app") to inspect it first.`
 }

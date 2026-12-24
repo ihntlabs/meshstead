@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { AlertCircle, AlertTriangle, CheckCircle2, Circle, Clock, Info } from '@lucide/vue'
-import { computed } from 'vue'
-import { renderMarkdown } from '@/shared/lib/markdown'
+import { computed, inject } from 'vue'
+import { routerKey } from 'vue-router'
+import { isInternalSpaPath, renderMarkdown } from '@/shared/lib/markdown'
 import { cn } from '@/shared/lib/utils'
 import type { UiCardBlock, UiCardTone } from './types'
 
@@ -9,9 +10,30 @@ const props = defineProps<{
   block: UiCardBlock
 }>()
 
+const router = inject(routerKey, null)
+
 const renderedMarkdown = computed(() =>
   props.block.type === 'text' ? renderMarkdown(props.block.markdown) : '',
 )
+
+function onProseClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const internalLink = target?.closest<HTMLAnchorElement>('a[data-internal-href]')
+  if (
+    internalLink
+    && e.button === 0
+    && !e.metaKey
+    && !e.ctrlKey
+    && !e.shiftKey
+    && !e.altKey
+  ) {
+    const href = internalLink.dataset.internalHref
+    if (href && isInternalSpaPath(href)) {
+      e.preventDefault()
+      void router?.push(href)
+    }
+  }
+}
 
 function toneTextClass(tone?: UiCardTone): string {
   switch (tone) {
@@ -153,5 +175,5 @@ function calloutClass(tone?: UiCardTone): string {
 
   <!-- Sanitized via renderMarkdown (markdown-it with html:false + DOMPurify). -->
   <!-- eslint-disable-next-line vue/no-v-html -->
-  <div v-else-if="block.type === 'text'" data-card-block="text" class="message-prose text-sm text-card-foreground" v-html="renderedMarkdown" />
+  <div v-else-if="block.type === 'text'" data-card-block="text" class="message-prose text-sm text-card-foreground" @click="onProseClick" v-html="renderedMarkdown" />
 </template>

@@ -179,22 +179,32 @@ export function useApps() {
     }
   }
 
-  async function openEditInChat(app: AppDetailView, prompt?: string) {
+  async function openEditInChat(
+    app: AppDetailView,
+    options?: string | { changeNote?: string; agentId?: string },
+  ) {
+    const requestedAgentId = typeof options === 'object' ? options?.agentId : undefined
     const preferredAgent =
-      (app.sourceAgentId && availableAgents.value.some((a) => a.id === app.sourceAgentId)
-        ? app.sourceAgentId
-        : availableAgents.value[0]?.id) ?? null
+      (requestedAgentId && availableAgents.value.some((a) => a.id === requestedAgentId)
+        ? requestedAgentId
+        : app.sourceAgentId && availableAgents.value.some((a) => a.id === app.sourceAgentId)
+          ? app.sourceAgentId
+          : availableAgents.value[0]?.id) ?? null
     if (!preferredAgent) {
       toast.error('No agent is available to open this app in chat.')
-      return
+      return false
     }
     try {
-      const text = prompt?.trim() || buildAppEditPrompt(app)
+      const text = typeof options === 'string'
+        ? options.trim() || buildAppEditPrompt(app)
+        : buildAppEditPrompt(app, options?.changeNote)
       const roomId = await chat.openPrivateRoom(preferredAgent)
       setPendingDraft(roomId, text)
       await router.push(`/rooms/${encodeURIComponent(roomId)}/new`)
+      return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not open chat.')
+      return false
     }
   }
 

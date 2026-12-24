@@ -170,8 +170,11 @@ describe('AppsPage', () => {
     const { wrapper, router, chat } = await mountApps()
 
     expect(wrapper.find('[data-app-builder-hero]').exists()).toBe(true)
+    const scrollWrap = wrapper.get('[data-apps-scroll-container]')
+    expect(scrollWrap.classes()).toContain('overflow-y-auto')
+    expect(scrollWrap.classes()).toContain('overscroll-y-contain')
     expect(wrapper.text()).toContain('Build a Meshstead App with an agent')
-    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no external backend or CDN calls')
+    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no custom backend server process')
     expect(wrapper.findAll('[data-starter-chip]')).toHaveLength(5)
 
     await wrapper.get('[data-starter-chip="garden-tracker"]').trigger('click')
@@ -184,11 +187,12 @@ describe('AppsPage', () => {
     expect(chat.openPrivateRoom).toHaveBeenCalledWith('agent-1')
     expect(router.currentRoute.value.path).toBe('/rooms/room-private-1/new')
     const draft = takePendingDraft('room-private-1')
+    expect(draft?.split('\n')).toHaveLength(2)
+    expect(draft).toContain('Build a Meshstead App for me (share with: Personal (Just me)):')
     expect(draft).toContain('Garden Tracker')
-    expect(draft).toContain("connect-src 'none'")
-    expect(draft).toContain('window.meshstead.storage')
-    expect(draft).toContain('not CRMs, ERPs')
-    expect(draft).toContain('app_publish')
+    expect(draft).toContain('tool_search("app")')
+    expect(draft).not.toContain("connect-src 'none'")
+    expect(draft).not.toContain('enterprise CRMs or ERPs')
 
     wrapper.unmount()
   })
@@ -232,6 +236,7 @@ describe('AppsPage', () => {
     })
 
     const { wrapper } = await mountApps('/apps/app-garden')
+    expect(wrapper.find('[data-apps-scroll-container]').exists()).toBe(false)
     const iframe = wrapper.get('[data-app-iframe]')
 
     expect(iframe.attributes('sandbox')).toBe('allow-scripts')
@@ -317,6 +322,43 @@ describe('AppsPage', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/api/apps/app-garden', expect.objectContaining({ method: 'DELETE' }))
     expect(router.currentRoute.value.path).toBe('/apps')
+
+    wrapper.unmount()
+  })
+
+  it('opens AppEditDialog from Edit with agent and seeds a concise human edit draft', async () => {
+    stubApi({
+      'GET /api/apps': { status: 200, body: SAMPLE_APPS },
+      'GET /api/groups': { status: 200, body: GROUPS },
+      'GET /api/apps/app-garden': { status: 200, body: GARDEN_DETAIL },
+      'GET /api/apps/app-garden/bundle': {
+        status: 200,
+        body: { html: '<h1>Garden</h1>', version: 2, sha256: 'abc123' },
+      },
+      'GET /api/apps/app-garden/state': { status: 200, body: { entries: {} } },
+    })
+
+    const { wrapper, router, chat } = await mountApps('/apps/app-garden')
+
+    await wrapper.get('[data-app-edit-chat]').trigger('click')
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-app-edit-dialog]')).not.toBeNull()
+    })
+
+    expect(document.body.textContent).toContain('What would you like to change in Garden Tracker?')
+    expect(document.body.querySelectorAll('[data-edit-chip]')).toHaveLength(3)
+
+    ;(document.body.querySelector('[data-edit-chip="Move saved data to SQLite"]') as HTMLButtonElement).click()
+    await flushPromises()
+    ;(document.body.querySelector('[data-edit-submit]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(chat.openPrivateRoom).toHaveBeenCalledWith('agent-1')
+    expect(router.currentRoute.value.path).toBe('/rooms/room-private-1/new')
+    const draft = takePendingDraft('room-private-1')
+    expect(draft).toBe(
+      'Update my Meshstead App "Garden Tracker" (slug: garden-tracker): Move saved data to SQLite. Use tool_search("app") to inspect and republish it.',
+    )
 
     wrapper.unmount()
   })

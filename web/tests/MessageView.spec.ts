@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import MessageView from '@/features/chat/components/MessageView.vue'
 import type { ChatMessage } from '@/features/chat/types'
 import { flush } from './helpers'
@@ -177,5 +178,35 @@ describe('MessageView', () => {
     })
     expect(generic.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
     expect(generic.get('[data-escalate-turn]').text()).toContain('Retrying…')
+  })
+
+  it('navigates allowlisted internal SPA links with router.push on unmodified left click only', async () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/apps/:id', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/')
+    await router.isReady()
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const w = mount(MessageView, {
+      props: { message: msg(`Published [Garden Tracker](/apps/${appUuid}) and also /apps/${appUuid}`, 'Agent') },
+      global: { plugins: [router] },
+    })
+
+    const links = w.findAll('a[data-internal-href]')
+    expect(links).toHaveLength(2)
+    expect(links[0]!.attributes('target')).toBeUndefined()
+    expect(links[1]!.attributes('target')).toBeUndefined()
+
+    await links[0]!.trigger('click', { button: 0, ctrlKey: true })
+    expect(pushSpy).not.toHaveBeenCalled()
+
+    await links[0]!.trigger('click', { button: 0 })
+    expect(pushSpy).toHaveBeenCalledWith(`/apps/${appUuid}`)
   })
 })

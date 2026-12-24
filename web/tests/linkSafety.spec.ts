@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { renderMarkdown } from '@/shared/lib/markdown'
+import { isInternalSpaPath, renderMarkdown } from '@/shared/lib/markdown'
 
 /** Render, then parse, so tests look at the DOM a reader would get. */
 function dom(markdown: string) {
@@ -56,6 +56,80 @@ describe('links in rendered output', () => {
   it('link_text_naming_the_same_host_or_plain_words_shows_no_host', () => {
     for (const md of ['[https://docs.example/a](https://docs.example/b)', 'https://docs.example/a', '[the docs](https://docs.example/)', '[www.docs.example](https://docs.example/)']) {
       expect(dom(md).querySelector('.md-link-host'), md).toBeNull()
+    }
+  })
+
+  it('allowlisted_internal_spa_paths_render_as_in_app_links_without_target_blank', () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
+    const roomUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const threadUuid = '11111111-2222-4333-8444-555555555555'
+
+    const allowed = [
+      '/apps',
+      '/boards',
+      '/lists',
+      `/apps/${appUuid}`,
+      `/boards/${appUuid}`,
+      `/lists/${appUuid}`,
+      `/rooms/${roomUuid}`,
+      `/rooms/${roomUuid}/threads/${threadUuid}`,
+    ]
+    for (const href of allowed) {
+      expect(isInternalSpaPath(href), href).toBe(true)
+      const a = dom(`[open](${href})`).querySelector('a')
+      expect(a?.getAttribute('href'), href).toBe(href)
+      expect(a?.getAttribute('data-internal-href'), href).toBe(href)
+      expect(a?.getAttribute('target'), href).toBeNull()
+      expect(a?.getAttribute('rel'), href).toBeNull()
+    }
+
+    const rejected = [
+      '/admin/people',
+      '/admin/apps',
+      '//evil.example/apps/12345678-1234-4123-8123-123456789abc',
+      `/apps/${appUuid}?x=1`,
+      `/apps/${appUuid}#top`,
+      `/apps/${appUuid}\\evil`,
+      `/apps/%2f${appUuid}`,
+      `/apps/../admin`,
+      `/apps/${appUuid}@evil`,
+      `/rooms/${roomUuid}/settings`,
+      '/rooms',
+    ]
+    for (const href of rejected) {
+      expect(isInternalSpaPath(href), href).toBe(false)
+      expect(dom(`[open](${href})`).querySelector('a'), href).toBeNull()
+    }
+  })
+
+  it('auto_linkifies_bare_uuid_internal_paths_without_partial_matches_or_code_blocks', () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
+    const roomUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const threadUuid = '11111111-2222-4333-8444-555555555555'
+
+    const d = dom(`Open /apps/${appUuid}. Also (/rooms/${roomUuid}/threads/${threadUuid}) and /lists/${appUuid}!`)
+    const links = [...d.querySelectorAll('a')].map((a) => ({
+      href: a.getAttribute('href'),
+      internal: a.getAttribute('data-internal-href'),
+      target: a.getAttribute('target'),
+    }))
+    expect(links).toEqual([
+      { href: `/apps/${appUuid}`, internal: `/apps/${appUuid}`, target: null },
+      { href: `/rooms/${roomUuid}/threads/${threadUuid}`, internal: `/rooms/${roomUuid}/threads/${threadUuid}`, target: null },
+      { href: `/lists/${appUuid}`, internal: `/lists/${appUuid}`, target: null },
+    ])
+
+    // Does not linkify inside code, pre, external/http URLs, or /api/ prefixes.
+    for (const md of [
+      `\`/apps/${appUuid}\``,
+      `\`\`\`\n/apps/${appUuid}\n\`\`\``,
+      `http://x.example/apps/${appUuid}`,
+      `See /api/apps/${appUuid}`,
+      `Check /apps/${appUuid}/extra`,
+      `Check /apps/${appUuid}?foo=1`,
+      'Browse /apps to see all apps.',
+    ]) {
+      expect(dom(md).querySelector('a'), md).toBeNull()
     }
   })
 })
