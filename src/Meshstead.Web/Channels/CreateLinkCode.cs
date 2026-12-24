@@ -20,6 +20,18 @@ public static class CreateLinkCodeEndpoint
         ChannelDirectory channels,
         CancellationToken ct)
     {
+        if (ChannelBridgeRules.TryParseChannelId(channelId, out var bridgeSlug))
+        {
+            var bridge = await session.Query<ChannelBridgeConfig>()
+                .FirstOrDefaultAsync(b => b.OrgId == caller.OrgId && b.Slug == bridgeSlug, ct);
+            if (bridge is null)
+                return (Refusals.NotFound(), null);
+            if (!bridge.Enabled || string.IsNullOrEmpty(bridge.ProtectedSigningSecret))
+                return (Refusals.Conflict("This channel bridge is not enabled for your organization yet."), null);
+
+            return (WolverineContinue.NoProblems, ChannelSecretStore.ToSyntheticChannelConfig(bridge));
+        }
+
         if (!channels.Has(channelId))
             return (Refusals.NotFound(), null);
 

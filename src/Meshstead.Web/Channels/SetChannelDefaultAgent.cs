@@ -20,7 +20,7 @@ public static class SetChannelDefaultAgentEndpoint
         ChannelDirectory channels,
         CancellationToken ct)
     {
-        if (!channels.Has(channelId))
+        if (!channels.Has(channelId) && !ChannelBridgeRules.IsBridgeChannelId(channelId))
             return (Refusals.NotFound(), null);
 
         var account = await session.Query<ChannelAccount>()
