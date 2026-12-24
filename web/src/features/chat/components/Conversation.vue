@@ -39,6 +39,7 @@ import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
 import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
 import TypingBubble from './TypingBubble.vue'
+import { parseUiCardPart } from './cards/parseUiCard'
 import TurnChecklist from './TurnChecklist.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
@@ -268,6 +269,35 @@ const remembered = useQuery(
 
 const historicalRows = computed(() => interleaveRemembered(groupTimeline(chat.historicalTimeline), remembered.data.value ?? []))
 const liveRows = computed(() => groupTimeline(chat.liveTimeline))
+
+/** Tracks ui-card partIds superseded by a later card sharing the same non-empty `cardKey` across the thread. */
+const supersededCardPartIds = computed(() => {
+  const latestByKey = new Map<string, string>()
+  const superseded = new Set<string>()
+  const visit = (timeline: typeof chat.historicalTimeline) => {
+    for (const item of timeline) {
+      if (item.kind !== 'files') continue
+      for (const p of item.parts) {
+        const card = parseUiCardPart(p)
+        if (!card?.cardKey) continue
+        const prev = latestByKey.get(card.cardKey)
+        if (prev && prev !== p.part.partId) superseded.add(prev)
+        latestByKey.set(card.cardKey, p.part.partId)
+      }
+    }
+  }
+  visit(chat.historicalTimeline)
+  visit(chat.liveTimeline)
+  return superseded
+})
+
+function supersededMemoKey(parts: { part: { partId: string } }[]): string {
+  let key = ''
+  for (const p of parts) {
+    if (supersededCardPartIds.value.has(p.part.partId)) key += `${p.part.partId},`
+  }
+  return key
+}
 
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 const onAdminConfigSubmit = (id: string, payload: AdminConfigSubmitPayload) => chat.submitAdminConfigRequest(id, payload)
@@ -704,7 +734,7 @@ watch(
           <div
             v-for="row in historicalRows"
             :key="row.key"
-            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), Boolean(escalationByMessageId.get(row.item.message.messageId)), escalationByMessageId.get(row.item.message.messageId)?.label ?? null, Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))] : [row]"
+            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), Boolean(escalationByMessageId.get(row.item.message.messageId)), escalationByMessageId.get(row.item.message.messageId)?.label ?? null, Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))] : row.kind === 'item' && row.item.kind === 'files' ? [row, previewEnabled, supersededMemoKey(row.item.parts)] : [row]"
             :class="row.kind === 'day' ? 'day-line' : row.kind === 'item' ? 'row' : undefined"
             :role="row.kind === 'day' ? 'separator' : undefined"
             :data-continues="row.kind === 'item' && row.continues ? '' : undefined"
@@ -785,6 +815,7 @@ watch(
                 :thread-id="chat.currentThreadId ?? ''"
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
+                :superseded-card-ids="supersededCardPartIds"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
                 @action-prompt="onTurnActionPrompt"
               />
@@ -819,6 +850,7 @@ watch(
                 :thread-id="chat.currentThreadId ?? ''"
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
+                :superseded-card-ids="supersededCardPartIds"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
                 @action-prompt="onTurnActionPrompt"
               />

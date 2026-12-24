@@ -86,8 +86,29 @@ export const listSoulTemplates = () => api<SoulTemplate[]>('/api/admin/soul-temp
 
 /** One part of the prompt every agent gets before the persona. */
 export type PromptBlock = { key: string; title: string; text: string }
+/** Estimated token footprint for one platform prompt block. */
+export type PromptBlockBudget = { key: string; title: string; chars: number; estimatedTokens: number }
+/** Deterministic baseline harness token budget summary for an agent's first turn. */
+export type HarnessTokenBudget = {
+  systemPromptChars: number
+  systemPromptTokens: number
+  skillsIndexChars: number
+  skillsIndexTokens: number
+  eagerToolCount: number
+  foldedToolCount: number
+  eagerToolSchemaChars: number
+  eagerToolSchemaTokens: number
+  totalBaselineTokens: number
+  blocks: PromptBlockBudget[]
+}
 /** What every agent is told about the system it runs in, assembled for one agent. */
-export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string; listeningExample: string }
+export type PlatformPromptView = {
+  nameLine: string
+  blocks: PromptBlock[]
+  tailExample: string
+  listeningExample: string
+  budget?: HarnessTokenBudget | null
+}
 export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
 
 export type WorkspaceNetworkMode = 'full' | 'allowlist' | 'off'

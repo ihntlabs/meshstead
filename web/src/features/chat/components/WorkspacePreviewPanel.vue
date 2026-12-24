@@ -8,7 +8,7 @@ import * as chatApi from '../api'
 import { useResizablePanel } from '../composables/useResizablePanel'
 import type { PreviewTarget } from '../types'
 
-const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null; stopping?: boolean }>()
+const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null; stopping?: boolean; refreshKey?: number }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ close: []; openTab: [target: PreviewTarget]; stop: [] }>()
 
@@ -62,7 +62,7 @@ async function loadUrl() {
 }
 
 watch(
-  [open, () => props.threadId, () => props.target],
+  [open, () => props.threadId, () => props.target, () => props.refreshKey],
   ([isOpen]) => {
     if (!isOpen) {
       generation++
@@ -157,21 +157,29 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   </aside>
 
   <Sheet v-else v-model:open="open">
-    <SheetContent side="right" class="flex flex-col p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
-      <div class="flex items-center gap-2 border-b px-4 py-3 pr-12">
+    <SheetContent
+      side="bottom"
+      :show-close-button="false"
+      class="flex h-[88dvh] max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0"
+      data-preview-sheet
+    >
+      <div class="flex items-center gap-1.5 border-b px-3 py-2.5">
         <Globe class="size-4 shrink-0 text-primary" />
         <div class="flex min-w-0 flex-1 items-baseline gap-2">
           <SheetTitle class="truncate font-serif text-base font-semibold">{{ target?.title ?? 'Preview' }}</SheetTitle>
           <span v-if="target" class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">:{{ target.port }}</span>
         </div>
-        <Button v-if="target" variant="ghost" size="icon" class="rounded-pill text-muted-foreground hover:text-destructive" :disabled="stopping" aria-label="Stop preview server" data-preview-stop @click="emit('stop')">
+        <Button v-if="target" variant="ghost" size="icon" class="rounded-pill text-muted-foreground hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11" :disabled="stopping" aria-label="Stop preview server" data-preview-stop @click="emit('stop')">
           <Square class="size-4 fill-current" />
         </Button>
-        <Button variant="ghost" size="icon" class="rounded-pill" aria-label="Refresh preview" @click="loadUrl">
+        <Button variant="ghost" size="icon" class="rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Refresh preview" data-preview-refresh @click="loadUrl">
           <RefreshCw class="size-4" />
         </Button>
-        <Button v-if="target" variant="ghost" size="icon" class="rounded-pill" aria-label="Open preview in new tab" @click="emit('openTab', target)">
+        <Button v-if="target" variant="ghost" size="icon" class="rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Open preview in new tab" data-preview-new-tab @click="emit('openTab', target)">
           <ExternalLink class="size-4" />
+        </Button>
+        <Button variant="ghost" size="icon" class="rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label="Close preview" data-preview-close @click="close">
+          <X />
         </Button>
       </div>
       <SheetDescription class="sr-only">Live web preview of a server running inside the workspace.</SheetDescription>

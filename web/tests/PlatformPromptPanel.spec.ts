@@ -99,4 +99,57 @@ describe('PlatformPromptPanel', () => {
     for (const block of view.blocks) expect(wrapper.text()).toContain(block.title)
     expect(wrapper.findAll('input, textarea, [contenteditable]')).toHaveLength(0)
   })
+
+  it('omits_the_budget_strip_gracefully_when_budget_is_absent', async () => {
+    const { wrapper } = mountPanel()
+    for (let i = 0; i < 3; i++) await flush()
+
+    expect(wrapper.find('[data-harness-budget]').exists()).toBe(false)
+    expect(wrapper.find('[data-harness-budget-summary-pill]').exists()).toBe(false)
+    expect(wrapper.find('[data-block-tokens]').exists()).toBe(false)
+  })
+
+  it('renders_the_harness_token_budget_strip_and_per_block_badges', async () => {
+    const withBudget = {
+      ...view,
+      budget: {
+        systemPromptChars: 4800,
+        systemPromptTokens: 1200,
+        skillsIndexChars: 400,
+        skillsIndexTokens: 100,
+        eagerToolCount: 12,
+        foldedToolCount: 28,
+        eagerToolSchemaChars: 8400,
+        eagerToolSchemaTokens: 2100,
+        totalBaselineTokens: 3400,
+        blocks: [
+          { key: 'core', title: 'The core of it', chars: 2000, estimatedTokens: 500 },
+          { key: 'tools', title: 'The tools', chars: 1600, estimatedTokens: 400 },
+        ],
+      },
+    }
+    stubApi({ 'GET /api/agents/jules/platform-prompt': { status: 200, body: withBudget } })
+    const wrapper = mount(PlatformPromptPanel, {
+      props: { agentId: 'jules' },
+      attachTo: document.body,
+      global: { plugins: [queryPlugin(testQueryClient())] },
+    })
+    for (let i = 0; i < 3; i++) await flush()
+
+    const strip = wrapper.get('[data-harness-budget]')
+    expect(strip.text()).toContain('System prompt')
+    expect(strip.text()).toContain('Eager tools (12 eager / 28 folded)')
+    expect(strip.text()).toContain('Skills index')
+    expect(strip.text()).toContain('Total baseline')
+    expect(wrapper.get('[data-budget-system]').text()).toBe('~1,200 tok')
+    expect(wrapper.get('[data-budget-tools]').text()).toBe('~2,100 tok')
+    expect(wrapper.get('[data-budget-skills]').text()).toBe('~100 tok')
+    expect(wrapper.get('[data-budget-total]').text()).toBe('~3,400 tok')
+    expect(wrapper.get('[data-budget-total]').classes()).toContain('text-status-success')
+    expect(wrapper.get('[data-harness-budget-summary-pill]').text()).toBe('~3,400 tok baseline')
+
+    const blockBadges = wrapper.findAll('[data-block-tokens]').map((el) => el.text())
+    expect(blockBadges).toEqual(['~500 tok', '~400 tok'])
+    expect(wrapper.findAll('input, textarea, [contenteditable]')).toHaveLength(0)
+  })
 })
