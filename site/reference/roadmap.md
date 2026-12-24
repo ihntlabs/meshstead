@@ -25,7 +25,7 @@ Meshstead `v0.1.0` ships a complete self-hosted multi-user agent platform with t
 - Native **Telegram**, **Discord**, and **Slack** bots with live hot-reload, plus HMAC-SHA256 signed **`bridge-v1`** HTTP bridges (Matrix, Signal, WhatsApp, Teams, custom).
 - Opt-in first-party modules (`home_assistant`, `github`, `mail_calendar` with `DefaultEnabled = false`), Portable Extension Packs (`linear`, `notion`, `playwright`, `context7`), capability disclosure, sandboxed dry-run vetting, `ui-card` v1 with `cardKey` updates, and SEP-1865 `mcp-app` v1 widgets.
 - Host-bound `meshstead_sec_*` placeholder injection, interactive egress approvals, and lazy single-flight OAuth token auto-refresh (`ConnectionTokenRefresher`).
-- Kanban work boards (`CardWorkflowSaga`), Shared Lists, Persistent Meshstead Apps (`/apps`, Private/Group/Everyone sharing, sandboxed `srcdoc` runner, `window.meshstead.storage` KV store, `app_publish`/`app_write_state` tools), Jobs Inbox, inbound HMAC webhooks, and optional system/transactional email.
+- Kanban work boards (`CardWorkflowSaga`), Shared Lists, Persistent Meshstead Apps (`/apps`, Private/Group/Everyone sharing, `5 MiB` multi-file bundling, isolated `50 MiB` per-app SQLite DB, `50 MiB` file/photo storage, Shared Lists bridge, clickable launch cards, `app_publish`/`app_sql_*`/`app_get_bundle` tools), Jobs Inbox, inbound HMAC webhooks, and optional system/transactional email.
 
 ## Planned next
 

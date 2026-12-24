@@ -32,7 +32,7 @@ Mix cloud providers (such as Anthropic, OpenAI, and Google Gemini) with local se
 
 ## Persistent Meshstead Apps
 
-Open the **Apps** dashboard (`/apps`) to build and share focused mini-apps with an agent, such as household trackers, planners, calculators, and status dashboards. Published apps run as single self-contained HTML files (`<= 2 MiB`) inside an offline sandboxed iframe with a small shared JSON key-value store (`200` keys up to `64 KiB` each), and can be shared with just yourself, a group, or everyone on the server. They are built for lightweight tools rather than custom backends, CRMs, or multi-table relational apps.
+Open the **Apps** dashboard (`/apps`) to build and share focused mini-apps with an agent, such as household trackers, planners, calculators, and status dashboards. Agents can develop multi-file HTML, CSS, and JavaScript projects in a workspace and bundle them (`<= 5 MiB`) into an offline sandboxed iframe (`connect-src 'none'`). Each app gets an isolated SQLite database (`50 MiB`), photo and file storage (`50 MiB`), a JSON key-value store, and read/add access to your Shared Lists, with sharing scoped to just yourself, a group, or everyone on the server. Apps are built for local-first trackers and dashboards rather than custom server backends, public unauthenticated websites, or enterprise CRMs.
 
 ## Next steps
 
