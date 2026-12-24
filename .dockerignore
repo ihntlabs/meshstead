@@ -14,3 +14,4 @@ web/playwright-report
 src/Meshstead.Web/wwwroot
 src/Meshstead.Web/Internal/Generated
 node-app
+site

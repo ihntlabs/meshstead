@@ -123,6 +123,10 @@ run_frontend() {
 
   echo "==> [node-app 4/4] Build"
   pnpm -C node-app build
+
+  echo "==> [docs-site 1/1] Build (VitePress)"
+  pnpm -C site install --frozen-lockfile
+  VITEPRESS_BASE=/ pnpm -C site build
 }
 
 if [[ "$RUN_BACKEND" -eq 1 ]]; then
