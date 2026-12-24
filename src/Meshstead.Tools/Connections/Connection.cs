@@ -39,8 +39,26 @@ public sealed class Connection
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset ConnectedAt { get; set; }
 
+    /// <summary>Optional sealed refresh-token blob id, bound with <see cref="BindRefresh"/> (distinct from <see cref="Bind"/>).</summary>
+    public Guid? RefreshTokenBlobId { get; set; }
+
+    /// <summary>When the current access token expires, if reported by the provider.</summary>
+    public DateTimeOffset? AccessTokenExpiresAt { get; set; }
+
+    /// <summary>True when a token refresh failed and the person must reconnect this account.</summary>
+    public bool ReconnectRequired { get; set; }
+
+    /// <summary>Concise sanitized summary of the most recent refresh failure (never contains secrets or stack traces).</summary>
+    public string? LastRefreshError { get; set; }
+
+    /// <summary>When the access token was last successfully refreshed.</summary>
+    public DateTimeOffset? LastRefreshedAt { get; set; }
+
     /// <summary>What this connection's secret is sealed to, built from the record as it stands now.</summary>
     internal SecretBinding Bind() => new(OrgId, Owner, Id, Kind, Account, Origins, CommitName, CommitEmail);
+
+    /// <summary>What this connection's refresh token is sealed to, distinct from <see cref="Bind"/> so blobs cannot be swapped.</summary>
+    internal SecretBinding BindRefresh() => new(OrgId, Owner, Id, Kind + ":refresh", Account, Origins, CommitName, CommitEmail);
 }
 
 /// <summary>

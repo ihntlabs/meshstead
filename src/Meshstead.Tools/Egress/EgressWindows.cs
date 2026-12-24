@@ -748,6 +748,20 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         }
     }
 
+    internal IReadOnlyList<SecretInjectionEntry> MatchedEphemeralSecretEntries(
+        EgressConnection c,
+        string pathAndQuery,
+        IReadOnlyList<KeyValuePair<string, string>> headers,
+        string? bodyText)
+    {
+        lock (_gate)
+        {
+            if (IsCut(c)) return [];
+            var entries = CollectSecretEntriesLocked(c);
+            return SecretPlaceholderSubstitution.FindMatchedEphemeralEntries(pathAndQuery, headers, bodyText, entries);
+        }
+    }
+
     internal bool TryBuildSubstitutedSecretRequest(
         EgressConnection c,
         string admittedHost,
@@ -758,7 +772,8 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         ReadOnlyMemory<byte> trailingBytes,
         out HttpRequestMessage? request,
         out Uri? upstreamUri,
-        out bool hostMismatch)
+        out bool hostMismatch,
+        IReadOnlyDictionary<string, string>? resolvedSecrets = null)
     {
         lock (_gate)
         {
@@ -770,7 +785,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (entries.Count == 0) return false;
             return SecretPlaceholderSubstitution.TryBuildUpstreamRequest(
                 admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
-                entries, out request, out upstreamUri, out hostMismatch);
+                entries, out request, out upstreamUri, out hostMismatch, resolvedSecrets);
         }
     }
 
@@ -1243,6 +1258,12 @@ public sealed class EgressConnection : IDisposable
         string? bodyText) =>
         _owner.ValidateSecretPlaceholders(this, admittedHost, pathAndQuery, headers, bodyText);
 
+    internal IReadOnlyList<SecretInjectionEntry> MatchedEphemeralSecretEntries(
+        string pathAndQuery,
+        IReadOnlyList<KeyValuePair<string, string>> headers,
+        string? bodyText) =>
+        _owner.MatchedEphemeralSecretEntries(this, pathAndQuery, headers, bodyText);
+
     internal bool TryBuildSubstitutedSecretRequest(
         string admittedHost,
         ParsedSecretRequestHead parsed,
@@ -1252,10 +1273,11 @@ public sealed class EgressConnection : IDisposable
         ReadOnlyMemory<byte> trailingBytes,
         out HttpRequestMessage? request,
         out Uri? upstreamUri,
-        out bool hostMismatch) =>
+        out bool hostMismatch,
+        IReadOnlyDictionary<string, string>? resolvedSecrets = null) =>
         _owner.TryBuildSubstitutedSecretRequest(
             this, admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
-            out request, out upstreamUri, out hostMismatch);
+            out request, out upstreamUri, out hostMismatch, resolvedSecrets);
 
     internal bool IsUnattendedGuarded() => _owner.IsUnattendedGuarded(this);
 

@@ -421,6 +421,9 @@ builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeS
     })
     .RemoveAllLoggers();
 builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
+builder.Services.AddSingleton<Meshstead.Secrets.EphemeralSecretRefresher>();
+builder.Services.AddSingleton<Meshstead.Connections.IConnectionOAuthRefresher, Meshstead.Web.OAuth.OAuthCodeExchangerAdapter>();
+builder.Services.AddSingleton<Meshstead.Connections.ConnectionTokenRefresher>();
 builder.Services.Configure<Meshstead.Knowledge.KnowledgeSyncOptions>(
     builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Knowledge.KnowledgeSourceKnownSecrets>();
