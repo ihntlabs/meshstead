@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
+using Meshstead.Devices;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Skills;
@@ -59,9 +60,15 @@ public static class AgentPlatformPromptEndpoint
         if (agent.Tools.Contains(SkillTools.View))
             blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];
 
-        var agentToolDefs = catalog.For(agent.Tools);
+        // Exclude dormant conditional per-turn groups (paired devices, mail, calendar) to match DecideNextHandler's fresh-room baseline.
+        var baselineToolDefs = catalog.For(agent.Tools)
+            .Where(t => !string.Equals(t.Group, ToolGroups.Device, StringComparison.OrdinalIgnoreCase)
+                && !NodeAccess.IsDeviceToolName(t.Name)
+                && !string.Equals(t.Group, ToolGroups.Mail, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(t.Group, ToolGroups.Calendar, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         var toolSearchDef = catalog.For([McpToolSearch.ToolName]).FirstOrDefault();
-        var fold = UnifiedToolFolding.Fold(agentToolDefs, [], [], [], compaction.AssumedWindow, compaction, toolSearchTool: toolSearchDef);
+        var fold = UnifiedToolFolding.Fold(baselineToolDefs, [], [], [], compaction.AssumedWindow, compaction, toolSearchTool: toolSearchDef);
         var budget = HarnessBudget.Compute(nameLine, blocks, fold.OfferedTools, fold.DeferredBuiltInCount);
 
         return new PlatformPromptView(

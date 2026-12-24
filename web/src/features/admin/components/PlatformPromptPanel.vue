@@ -55,27 +55,27 @@ function formatTokens(tokens: number): string {
         class="grid grid-cols-2 gap-2 rounded-lg border border-border bg-card p-3 sm:grid-cols-4"
         aria-label="Harness token budget"
       >
-        <div class="min-w-0">
+        <div class="flex min-w-0 flex-col justify-between">
           <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">System prompt</p>
           <p data-budget-system class="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
             {{ formatTokens(budget.systemPromptTokens) }}
           </p>
         </div>
-        <div class="min-w-0">
+        <div class="flex min-w-0 flex-col justify-between">
           <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Eager tools ({{ budget.eagerToolCount }} eager / {{ budget.foldedToolCount }} folded)
+            Tools ({{ budget.eagerToolCount }} / {{ budget.foldedToolCount }} folded)
           </p>
           <p data-budget-tools class="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
             {{ formatTokens(budget.eagerToolSchemaTokens) }}
           </p>
         </div>
-        <div class="min-w-0">
+        <div class="flex min-w-0 flex-col justify-between">
           <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Skills index</p>
           <p data-budget-skills class="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
             {{ formatTokens(budget.skillsIndexTokens) }}
           </p>
         </div>
-        <div class="min-w-0">
+        <div class="flex min-w-0 flex-col justify-between">
           <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Total baseline</p>
           <p data-budget-total :class="['mt-0.5 font-mono text-sm font-semibold tabular-nums', totalToneClass]">
             {{ formatTokens(budget.totalBaselineTokens) }}

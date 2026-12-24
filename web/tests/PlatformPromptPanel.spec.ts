@@ -138,7 +138,7 @@ describe('PlatformPromptPanel', () => {
 
     const strip = wrapper.get('[data-harness-budget]')
     expect(strip.text()).toContain('System prompt')
-    expect(strip.text()).toContain('Eager tools (12 eager / 28 folded)')
+    expect(strip.text()).toContain('Tools (12 / 28 folded)')
     expect(strip.text()).toContain('Skills index')
     expect(strip.text()).toContain('Total baseline')
     expect(wrapper.get('[data-budget-system]').text()).toBe('~1,200 tok')

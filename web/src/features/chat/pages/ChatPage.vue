@@ -56,6 +56,8 @@ const isMainStream = computed(() =>
   && !composingNew.value
   && (!threadId.value || threadId.value === chat.currentRoom?.mainThreadId),
 )
+const rightPanelOpen = computed(() => filesOpen.value || previewOpen.value || screenOpen.value)
+const showDockedThreads = computed(() => wide.value && !isDirectRoom.value && (extraWide.value || !rightPanelOpen.value))
 const activeThreadId = computed(() => threadId.value ?? chat.currentThreadId)
 const sideThreads = computed(() => chat.threads.filter((t) => !t.isMain && t.id !== chat.currentRoom?.mainThreadId))
 const conversationEl = useTemplateRef<InstanceType<typeof Conversation>>('conversationEl')
@@ -322,7 +324,7 @@ const subtitle = computed(() => {
     <div v-else class="flex min-h-0 flex-1">
       <!-- Threads in this room -->
       <section
-        v-if="(wide && !isDirectRoom) || depth === 1"
+        v-if="showDockedThreads || depth === 1"
         class="page-in flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
         aria-label="Threads"
       >
@@ -402,7 +404,7 @@ const subtitle = computed(() => {
             </span>
           </div>
           <Button
-            v-if="!wide && isSharedRoom"
+            v-if="!showDockedThreads && isSharedRoom"
             variant="ghost"
             size="icon"
             class="relative hidden shrink-0 rounded-pill sm:inline-flex"
@@ -426,7 +428,7 @@ const subtitle = computed(() => {
             <Search />
           </Button>
           <ChatMobileToolsMenu
-            :show-threads="!wide && isSharedRoom"
+            :show-threads="!showDockedThreads && isSharedRoom"
             :thread-count="sideThreads.length"
             :show-search="true"
             :show-lists="Boolean(chat.currentRoom)"
@@ -531,7 +533,7 @@ const subtitle = computed(() => {
         </Conversation>
       </section>
 
-      <Sheet v-if="!wide && isSharedRoom" v-model:open="threadsSheetOpen">
+      <Sheet v-if="!showDockedThreads && isSharedRoom" v-model:open="threadsSheetOpen">
         <SheetContent side="right" class="flex w-80 max-w-[90vw] flex-col p-0">
           <SheetHeader class="flex flex-row items-center justify-between gap-2 border-b px-4 py-3 pr-12">
             <SheetTitle class="min-w-0 truncate">{{ chat.currentRoom?.name }} threads</SheetTitle>
