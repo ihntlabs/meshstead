@@ -35,3 +35,8 @@ node-app/src-tauri/target/
 node-app/src-tauri/gen/
 node-app/src-tauri/binaries/*
 !node-app/src-tauri/binaries/.gitkeep
+
+# Docs & landing site (VitePress)
+site/.vitepress/cache/
+site/.vitepress/dist/
+site/node_modules/
