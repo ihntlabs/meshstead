@@ -596,6 +596,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/knowledge/collections/{id}/documents/chunks"] = Audience.InlineGate,
         ["POST /api/knowledge/collections/{id}/documents/reembed"] = Audience.InlineGate,
         ["POST /api/knowledge/collections/{id}/clip-url"] = Audience.InlineGate,
+
+        // Meshstead Apps (fail-closed Wall-1 scope checks in loader/body).
+        ["GET /api/apps"] = Audience.Member,
+        ["GET /api/apps/{appId:guid}"] = Audience.InlineGate,
+        ["GET /api/apps/{appId:guid}/bundle"] = Audience.InlineGate,
+        ["PUT /api/apps/{appId:guid}"] = Audience.InlineGate,
+        ["POST /api/apps/{appId:guid}/rollback"] = Audience.InlineGate,
+        ["DELETE /api/apps/{appId:guid}"] = Audience.InlineGate,
+        ["GET /api/apps/{appId:guid}/state"] = Audience.InlineGate,
+        ["PUT /api/apps/{appId:guid}/state/{key}"] = Audience.InlineGate,
+        ["DELETE /api/apps/{appId:guid}/state/{key}"] = Audience.InlineGate,
     };
 
     /// <summary>One route as the app maps it, and the audience its metadata gives it (null for an authorization this test does not know).</summary>

@@ -1,0 +1,312 @@
+using System.Text;
+using System.Text.Json;
+using Marten;
+using Meshstead.Apps;
+using Meshstead.Artifacts;
+using Meshstead.Messages.Apps;
+using Meshstead.Orgs;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Wolverine;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Apps;
+
+[Collection("meshstead")]
+public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private sealed record SeededWorld(
+        Guid OrgId,
+        Guid Admin,
+        Guid Owner,
+        Guid MemberInGroup,
+        Guid Outsider,
+        Guid GroupId,
+        Guid PersonalAppId,
+        Guid GroupAppId,
+        Guid OrgAppId,
+        string V1ArtifactId,
+        string V2ArtifactId);
+
+    private async Task<SeededWorld> SeedAsync()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var owner = (await f.AddPersonAsync(admin, "Owner")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var outsider = (await f.AddPersonAsync(admin, "Outsider")).PersonId;
+
+        Guid orgId;
+        var groupId = Guid.NewGuid();
+        var personalId = Guid.NewGuid();
+        var groupAppId = Guid.NewGuid();
+        var orgAppId = Guid.NewGuid();
+        var v1Artifact = ArtifactIds.New();
+        var v2Artifact = ArtifactIds.New();
+        var now = DateTimeOffset.UtcNow;
+
+        var files = f.Host.Services.GetRequiredService<IArtifactFileStore>();
+        var v1Bytes = Encoding.UTF8.GetBytes("<!doctype html><html><body>v1</body></html>");
+        var v2Bytes = Encoding.UTF8.GetBytes("<!doctype html><html><body>v2</body></html>");
+        var v1Stored = (await files.WriteAsync(orgAppId, v1Artifact, new MemoryStream(v1Bytes), AppBundleLimits.MaxBundleBytes, CancellationToken.None))!;
+        var v2Stored = (await files.WriteAsync(orgAppId, v2Artifact, new MemoryStream(v2Bytes), AppBundleLimits.MaxBundleBytes, CancellationToken.None))!;
+        var personalArtifact = ArtifactIds.New();
+        var personalStored = (await files.WriteAsync(personalId, personalArtifact, new MemoryStream(v1Bytes), AppBundleLimits.MaxBundleBytes, CancellationToken.None))!;
+
+        await using var s = f.Host.DocumentStore().LightweightSession();
+        orgId = (await s.LoadAsync<Person>(admin))!.OrgId;
+
+        s.Store(new OrgGroup
+        {
+            Id = groupId,
+            OrgId = orgId,
+            Name = "Garden Crew",
+            Slug = "garden-crew",
+            Members = [owner, member],
+            CreatedAt = now,
+            UpdatedAt = now,
+        });
+
+        s.Store(new MeshsteadApp
+        {
+            Id = personalId,
+            OrgId = orgId,
+            Slug = "my-notes",
+            Name = "My Notes",
+            Description = "Private notes",
+            Icon = "book-open",
+            ScopeKind = AppScopeKind.Personal,
+            OwnerPersonId = owner,
+            CurrentVersion = 1,
+            CurrentArtifactId = personalArtifact,
+            BundleBytes = personalStored.Size,
+            BundleSha256 = personalStored.Sha256,
+            Versions = [new AppVersionRecord { Version = 1, ArtifactId = personalArtifact, BundleBytes = personalStored.Size, BundleSha256 = personalStored.Sha256, PublishedByPersonId = owner, PublishedAt = now }],
+            CreatedAt = now,
+            UpdatedAt = now,
+        });
+
+        s.Store(new MeshsteadApp
+        {
+            Id = groupAppId,
+            OrgId = orgId,
+            Slug = "garden-tracker",
+            Name = "Garden Tracker",
+            ScopeKind = AppScopeKind.Group,
+            OwnerPersonId = owner,
+            GroupIds = [groupId],
+            CurrentVersion = 1,
+            CurrentArtifactId = ArtifactIds.New(),
+            BundleBytes = v1Stored.Size,
+            BundleSha256 = v1Stored.Sha256,
+            Versions = [],
+            CreatedAt = now,
+            UpdatedAt = now,
+        });
+
+        s.Store(new MeshsteadApp
+        {
+            Id = orgAppId,
+            OrgId = orgId,
+            Slug = "homelab-status",
+            Name = "Homelab Status",
+            Description = "Status board",
+            Icon = "gauge",
+            ScopeKind = AppScopeKind.Org,
+            OwnerPersonId = owner,
+            CurrentVersion = 2,
+            CurrentArtifactId = v2Artifact,
+            BundleBytes = v2Stored.Size,
+            BundleSha256 = v2Stored.Sha256,
+            Versions =
+            [
+                new AppVersionRecord { Version = 1, ArtifactId = v1Artifact, BundleBytes = v1Stored.Size, BundleSha256 = v1Stored.Sha256, ChangeNote = "Initial", PublishedByPersonId = owner, PublishedAt = now.AddMinutes(-10) },
+                new AppVersionRecord { Version = 2, ArtifactId = v2Artifact, BundleBytes = v2Stored.Size, BundleSha256 = v2Stored.Sha256, ChangeNote = "Add gauges", PublishedByPersonId = owner, PublishedAt = now },
+            ],
+            CreatedAt = now.AddMinutes(-10),
+            UpdatedAt = now,
+        });
+
+        await s.SaveChangesAsync();
+        return new SeededWorld(orgId, admin, owner, member, outsider, groupId, personalId, groupAppId, orgAppId, v1Artifact, v2Artifact);
+    }
+
+    [Fact]
+    public async Task list_get_and_bundle_respect_visibility_and_headers()
+    {
+        var w = await SeedAsync();
+
+        var ownerList = await f.Host.Scenario(s => { s.AsPerson(w.Owner); s.Get.Url("/api/apps"); s.StatusCodeShouldBe(200); });
+        using var ownerDoc = JsonDocument.Parse(ownerList.ReadAsText());
+        ownerDoc.RootElement.GetArrayLength().ShouldBe(3);
+
+        var outsiderList = await f.Host.Scenario(s => { s.AsPerson(w.Outsider); s.Get.Url("/api/apps"); s.StatusCodeShouldBe(200); });
+        using var outsiderDoc = JsonDocument.Parse(outsiderList.ReadAsText());
+        outsiderDoc.RootElement.GetArrayLength().ShouldBe(1);
+        outsiderDoc.RootElement[0].GetProperty("id").GetGuid().ShouldBe(w.OrgAppId);
+        outsiderDoc.RootElement[0].GetProperty("canManage").GetBoolean().ShouldBeFalse();
+
+        // Admin cannot see owner's Personal app
+        await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Get.Url($"/api/apps/{w.PersonalAppId}"); s.StatusCodeShouldBe(404); });
+
+        // Group member sees group app + org app
+        var memberList = await f.Host.Scenario(s => { s.AsPerson(w.MemberInGroup); s.Get.Url("/api/apps"); s.StatusCodeShouldBe(200); });
+        using var memberDoc = JsonDocument.Parse(memberList.ReadAsText());
+        memberDoc.RootElement.GetArrayLength().ShouldBe(2);
+
+        // Bundle endpoint sets strict headers and returns HTML + version + sha256
+        var bundleRes = await f.Host.Scenario(s => { s.AsPerson(w.Outsider); s.Get.Url($"/api/apps/{w.OrgAppId}/bundle"); s.StatusCodeShouldBe(200); });
+        bundleRes.Context.Response.Headers.CacheControl.ToString().ShouldBe("private, no-store");
+        bundleRes.Context.Response.Headers.XContentTypeOptions.ToString().ShouldBe("nosniff");
+        using var bundleDoc = JsonDocument.Parse(bundleRes.ReadAsText());
+        bundleDoc.RootElement.GetProperty("html").GetString()!.ShouldContain("v2");
+        bundleDoc.RootElement.GetProperty("version").GetInt32().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task update_rollback_and_delete_work_and_cascade_bundle_cleanup()
+    {
+        var w = await SeedAsync();
+
+        // Non-owner member cannot update Org app
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Put.Json(new { name = "Hacked", description = "", icon = "wrench", scopeKind = "Org", groupIds = Array.Empty<Guid>() })
+                .ToUrl($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Owner updates Org app metadata & scope to Group
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { name = "Homelab v2", description = "Updated", icon = "sparkles", scopeKind = "Group", groupIds = new[] { w.GroupId } })
+                .ToUrl($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using var updatedDoc = JsonDocument.Parse(updated.ReadAsText());
+        updatedDoc.RootElement.GetProperty("name").GetString().ShouldBe("Homelab v2");
+        updatedDoc.RootElement.GetProperty("scopeKind").GetString().ShouldBe("Group");
+        updatedDoc.RootElement.GetProperty("groupNames")[0].GetString().ShouldBe("Garden Crew");
+
+        // Rollback to v1 creates v3 pointing to v1 HTML
+        var rolled = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new { version = 1 }).ToUrl($"/api/apps/{w.OrgAppId}/rollback");
+            s.StatusCodeShouldBe(200);
+        });
+        using var rolledDoc = JsonDocument.Parse(rolled.ReadAsText());
+        rolledDoc.RootElement.GetProperty("currentVersion").GetInt32().ShouldBe(3);
+
+        var bundleAfter = await f.Host.Scenario(s => { s.AsPerson(w.Owner); s.Get.Url($"/api/apps/{w.OrgAppId}/bundle"); s.StatusCodeShouldBe(200); });
+        using var bundleAfterDoc = JsonDocument.Parse(bundleAfter.ReadAsText());
+        bundleAfterDoc.RootElement.GetProperty("html").GetString()!.ShouldContain("v1");
+        bundleAfterDoc.RootElement.GetProperty("version").GetInt32().ShouldBe(3);
+
+        // Seed state document then delete app -> removes app, state docs, and dispatches DeleteAppBundles
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { value = new { count = 7 } }).ToUrl($"/api/apps/{w.OrgAppId}/state/counter");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(w.Owner);
+                    s.Delete.Url($"/api/apps/{w.OrgAppId}");
+                    s.StatusCodeShouldBe(204);
+                })));
+
+        tracked.Sent.MessagesOf<DeleteAppBundles>().ShouldContain(m => m.AppId == w.OrgAppId);
+
+        await using var q = f.Query();
+        (await q.LoadAsync<MeshsteadApp>(w.OrgAppId)).ShouldBeNull();
+        (await q.Query<AppStateDocument>().CountAsync(d => d.AppId == w.OrgAppId)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task state_kv_validates_key_size_and_key_cap()
+    {
+        var w = await SeedAsync();
+
+        // Any reader (outsider on Org app) can write & read state
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Put.Json(new { value = new { items = new[] { "tomato", "basil" } } }).ToUrl($"/api/apps/{w.OrgAppId}/state/plants");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var stateRes = await f.Host.Scenario(s => { s.AsPerson(w.Owner); s.Get.Url($"/api/apps/{w.OrgAppId}/state"); s.StatusCodeShouldBe(200); });
+        using var stateDoc = JsonDocument.Parse(stateRes.ReadAsText());
+        stateDoc.RootElement.GetProperty("entries").GetProperty("plants").GetProperty("items")[0].GetString().ShouldBe("tomato");
+
+        // Invalid key -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{w.OrgAppId}/state/bad%20key");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Oversized value (> 64 KiB) -> 400
+        var huge = new string('x', AppStateDocument.MaxValueBytes + 10);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { value = huge }).ToUrl($"/api/apps/{w.OrgAppId}/state/big");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Fill up to MaxKeysPerApp (already have 1 key: "plants")
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var now = DateTimeOffset.UtcNow;
+            for (var i = 1; i < AppStateDocument.MaxKeysPerApp; i++)
+            {
+                s.Store(new AppStateDocument
+                {
+                    Id = Guid.NewGuid(),
+                    OrgId = w.OrgId,
+                    AppId = w.OrgAppId,
+                    Key = $"k_{i}",
+                    ValueJson = "1",
+                    UpdatedBy = w.Owner,
+                    UpdatedAt = now,
+                });
+            }
+            await s.SaveChangesAsync();
+        }
+
+        // Updating existing key still succeeds at cap
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { value = 42 }).ToUrl($"/api/apps/{w.OrgAppId}/state/plants");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // Adding 201st key -> 409 Conflict
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{w.OrgAppId}/state/overflow");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Delete existing key -> 204
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Delete.Url($"/api/apps/{w.OrgAppId}/state/plants");
+            s.StatusCodeShouldBe(204);
+        });
+    }
+}
