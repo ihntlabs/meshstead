@@ -120,7 +120,7 @@ function handleSubmit() {
         Build a Meshstead App with an agent
       </h2>
       <p class="max-w-2xl text-sm text-muted-foreground">
-        Describe a small tool you want to keep around. Your agent builds it as a single offline page and saves its data right inside Meshstead so you can reopen or share it later.
+        Describe a tool you want to keep around. Your agent builds an offline app with SQLite, file storage, and Shared Lists access, saved inside Meshstead so you can reopen or share it later.
       </p>
     </div>
 

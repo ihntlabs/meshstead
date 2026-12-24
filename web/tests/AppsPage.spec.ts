@@ -171,7 +171,7 @@ describe('AppsPage', () => {
 
     expect(wrapper.find('[data-app-builder-hero]').exists()).toBe(true)
     expect(wrapper.text()).toContain('Build a Meshstead App with an agent')
-    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no external backend or CDN calls')
+    expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no custom backend server process')
     expect(wrapper.findAll('[data-starter-chip]')).toHaveLength(5)
 
     await wrapper.get('[data-starter-chip="garden-tracker"]').trigger('click')
@@ -186,8 +186,11 @@ describe('AppsPage', () => {
     const draft = takePendingDraft('room-private-1')
     expect(draft).toContain('Garden Tracker')
     expect(draft).toContain("connect-src 'none'")
+    expect(draft).toContain('window.meshstead.db')
+    expect(draft).toContain('window.meshstead.files')
+    expect(draft).toContain('window.meshstead.lists')
     expect(draft).toContain('window.meshstead.storage')
-    expect(draft).toContain('not CRMs, ERPs')
+    expect(draft).toContain('enterprise CRMs or ERPs')
     expect(draft).toContain('app_publish')
 
     wrapper.unmount()
