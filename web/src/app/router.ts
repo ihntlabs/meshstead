@@ -11,6 +11,7 @@ import { useSession } from '@/features/auth/store'
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
 const BoardsPage = () => import('@/features/boards/pages/BoardsPage.vue')
 const ListsPage = () => import('@/features/lists/pages/ListsPage.vue')
+const AppsPage = () => import('@/features/apps/pages/AppsPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -84,6 +85,8 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/lists', name: 'lists', component: ListsPage, meta: { title: 'Lists' } },
       { path: '/lists/:listId', name: 'list-detail', component: ListsPage, meta: { title: 'Lists' } },
+      { path: '/apps', name: 'apps', component: AppsPage, meta: { title: 'Apps' } },
+      { path: '/apps/:appId', name: 'app-detail', component: AppsPage, meta: { title: 'Apps' } },
 
       // Personal settings (6 pages, zero admin tabs)
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
