@@ -16,7 +16,8 @@ public static class AppAccess
         return app.ScopeKind switch
         {
             AppScopeKind.Personal => app.OwnerPersonId == person.Value,
-            AppScopeKind.Group => role == OrgRole.Admin
+            AppScopeKind.Group => app.OwnerPersonId == person.Value
+                || role == OrgRole.Admin
                 || app.GroupIds.Any(gid => IsInGroup(person, gid, org)),
             AppScopeKind.Org => true,
             _ => false,

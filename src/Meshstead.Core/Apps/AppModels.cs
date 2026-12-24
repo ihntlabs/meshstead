@@ -27,7 +27,7 @@ public sealed class AppVersionRecord
     public string BundleSha256 { get; set; } = "";
     public string? ChangeNote { get; set; }
     public Guid PublishedByPersonId { get; set; }
-    public Guid? PublishedByAgentId { get; set; }
+    public string? PublishedByAgentId { get; set; }
     public DateTimeOffset PublishedAt { get; set; }
 }
 
@@ -66,7 +66,7 @@ public sealed partial class MeshsteadApp
     public Guid OwnerPersonId { get; set; }
     public List<Guid> GroupIds { get; set; } = [];
     public Guid? SourceRoomId { get; set; }
-    public Guid? SourceAgentId { get; set; }
+    public string? SourceAgentId { get; set; }
     public string? SourceWorkspacePath { get; set; }
     public int CurrentVersion { get; set; }
     public string CurrentArtifactId { get; set; } = "";

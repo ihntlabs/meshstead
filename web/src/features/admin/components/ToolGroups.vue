@@ -14,7 +14,7 @@ import type { ToolInfo } from '../api'
 const props = defineProps<{ tools: ToolInfo[] }>()
 const on = defineModel<string[]>({ required: true })
 
-const order = ['Workspace', 'Device', 'Web', 'Media', 'Memory', 'Skills', 'Jobs', 'Lists', 'Basics']
+const order = ['Workspace', 'Device', 'Web', 'Media', 'Memory', 'Skills', 'Jobs', 'Lists', 'Apps', 'Basics']
 const rank = (group: string) => (group === 'Other' ? order.length + 1 : order.includes(group) ? order.indexOf(group) : order.length)
 
 const groups = computed(() => {

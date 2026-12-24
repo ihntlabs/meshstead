@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Apps;
 using Meshstead.Orgs;
+using Meshstead.Secrets;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -59,6 +60,34 @@ public sealed class AppWriteStateTool(TimeProvider clock) : ITool
             valueBytes = Encoding.UTF8.GetByteCount(valueJson);
             if (valueBytes > AppStateDocument.MaxValueBytes)
                 return ToolResult.Fail($"State value exceeds the {AppStateDocument.MaxValueBytes / 1024} KiB limit.", defaultVis);
+
+            HeldSecrets held;
+            try
+            {
+                var listed = new List<string>();
+                foreach (var source in services.GetServices<IKnownSecrets>())
+                {
+                    var items = await source.ListAsync(ct);
+                    listed.AddRange(source.ForContent(items));
+                }
+                held = HeldSecrets.Of(listed);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return ToolResult.Fail("Unable to verify secret hygiene before writing app state.", defaultVis);
+            }
+
+            SecretForms.ScrubContent(valueJson, held, out var secretHits);
+            if (secretHits > 0)
+            {
+                return ToolResult.Fail(
+                    "Refused: state value contains a protected secret and cannot be stored in app state.",
+                    defaultVis);
+            }
         }
 
         var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);

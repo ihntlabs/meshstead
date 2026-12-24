@@ -28,7 +28,7 @@ public sealed record AppVersionView(
     string BundleSha256,
     string? ChangeNote,
     Guid PublishedByPersonId,
-    Guid? PublishedByAgentId,
+    string? PublishedByAgentId,
     DateTimeOffset PublishedAt)
 {
     public static AppVersionView Of(AppVersionRecord v) => new(
@@ -57,7 +57,7 @@ public sealed record AppDetailView(
     string BundleSha256,
     bool CanManage,
     Guid? SourceRoomId,
-    Guid? SourceAgentId,
+    string? SourceAgentId,
     string? SourceWorkspacePath,
     IReadOnlyList<AppVersionView> Versions,
     DateTimeOffset CreatedAt,

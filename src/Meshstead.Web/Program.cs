@@ -809,6 +809,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .InitializeWith<GeminiProviderUpgradeInitialData>()
     .InitializeWith<PluginOptInUpgradeInitialData>()
+    .InitializeWith<AppsToolsUpgradeInitialData>()
     .InitializeWith<AgentEscalationUpgrade>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();

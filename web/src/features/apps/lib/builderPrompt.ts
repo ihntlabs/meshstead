@@ -57,12 +57,24 @@ export const APP_STARTER_TEMPLATES: readonly AppStarterTemplate[] = [
 export interface BuildAppPromptInput {
   idea: string
   scopeKind: AppScopeKind
+  groupIds?: readonly string[]
   groupNames?: readonly string[]
 }
 
-function formatTargetScope(scopeKind: AppScopeKind, groupNames: readonly string[]): string {
+function formatTargetScope(
+  scopeKind: AppScopeKind,
+  groupIds: readonly string[],
+  groupNames: readonly string[],
+): string {
   if (scopeKind === 'Personal') return 'Personal (Just me)'
   if (scopeKind === 'Org') return 'Org (Everyone)'
+  if (groupIds.length > 0) {
+    const labels = groupIds.map((id, idx) => {
+      const name = groupNames[idx]
+      return name && name !== id ? `${name} (groupId: ${id})` : `groupId: ${id}`
+    })
+    return `Group (${labels.join(', ')})`
+  }
   if (groupNames.length > 0) return `Group (${groupNames.join(', ')})`
   return 'Group'
 }
@@ -71,9 +83,9 @@ function formatTargetScope(scopeKind: AppScopeKind, groupNames: readonly string[
  * Generates the seeded chat prompt for building and publishing a persistent Meshstead App.
  * Explicitly states sandbox and storage limits so agents stay inside supported scope.
  */
-export function buildAppBuilderPrompt({ idea, scopeKind, groupNames = [] }: BuildAppPromptInput): string {
+export function buildAppBuilderPrompt({ idea, scopeKind, groupIds = [], groupNames = [] }: BuildAppPromptInput): string {
   const trimmedIdea = idea.trim()
-  const targetScope = formatTargetScope(scopeKind, groupNames)
+  const targetScope = formatTargetScope(scopeKind, groupIds, groupNames)
 
   return [
     'Build and publish a Meshstead App for me.',

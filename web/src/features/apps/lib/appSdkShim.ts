@@ -2,7 +2,7 @@ import { escapeHtmlAttribute } from '@/features/chat/components/mcp-apps/csp'
 import type { HostThemeMode } from '@/features/chat/components/mcp-apps/hostStyles'
 
 export const MESHSTEAD_APP_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; object-src 'none'"
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
 
 export const MESHSTEAD_APP_CHANNEL = 'meshstead-app-v1'
 export const APP_STATE_KEY_RE = /^[a-zA-Z0-9._:-]{1,64}$/

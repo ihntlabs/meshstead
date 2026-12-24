@@ -62,18 +62,24 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
         var db = services.GetRequiredService<IDocumentStore>();
         var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
 
+        List<Guid> resolvedGroupIds = [];
         await using (var query = db.QuerySession())
         {
             if (args.ScopeKind == AppScopeKind.Group)
             {
-                if (args.GroupIds.Count == 0)
+                if (args.RawGroupRefs.Count == 0)
                     return ToolResult.Fail("Parameter \"groupIds\" is required when scope is \"group\".", defaultVis);
 
-                if (await AgentValidation.CheckGroupsAsync(query, ctx.Org.Value, args.GroupIds, ct) is { } groupError)
+                var (ids, resolveError) = await ResolveGroupRefsAsync(query, ctx.Org.Value, args.RawGroupRefs, ct);
+                if (resolveError is not null)
+                    return ToolResult.Fail(resolveError, defaultVis);
+                resolvedGroupIds = ids;
+
+                if (await AgentValidation.CheckGroupsAsync(query, ctx.Org.Value, resolvedGroupIds, ct) is { } groupError)
                     return ToolResult.Fail(groupError, defaultVis);
             }
 
-            if (!AppAccess.CanSetScope(args.ScopeKind, args.GroupIds, ctx.Speaker, org))
+            if (!AppAccess.CanSetScope(args.ScopeKind, resolvedGroupIds, ctx.Speaker, org))
             {
                 return ToolResult.Fail(
                     args.ScopeKind == AppScopeKind.Group
@@ -202,9 +208,11 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
             else if (isCreate)
                 app.Icon = MeshsteadApp.DefaultIcon;
 
+            var agentSlug = string.IsNullOrWhiteSpace(ctx.Agent.Value) ? null : ctx.Agent.Value;
             app.ScopeKind = args.ScopeKind;
-            app.GroupIds = args.ScopeKind == AppScopeKind.Group ? [.. args.GroupIds] : [];
+            app.GroupIds = args.ScopeKind == AppScopeKind.Group ? [.. resolvedGroupIds] : [];
             app.SourceRoomId = ctx.Room.Value;
+            app.SourceAgentId = agentSlug;
             app.SourceWorkspacePath = args.WorkspacePath;
             app.CurrentVersion = nextVersion;
             app.CurrentArtifactId = artifactId;
@@ -220,6 +228,7 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
                 BundleSha256 = stored.Sha256,
                 ChangeNote = args.Summary,
                 PublishedByPersonId = ctx.Speaker.Value,
+                PublishedByAgentId = agentSlug,
                 PublishedAt = now,
             });
 
@@ -323,10 +332,48 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
         string? Description,
         string? Icon,
         AppScopeKind ScopeKind,
-        List<Guid> GroupIds,
+        List<string> RawGroupRefs,
         string? Summary,
         string? WorkspacePath,
         string? InlineHtml);
+
+    private static async Task<(List<Guid> GroupIds, string? Error)> ResolveGroupRefsAsync(
+        IQuerySession query,
+        Guid orgId,
+        IReadOnlyList<string> rawRefs,
+        CancellationToken ct)
+    {
+        var ids = new List<Guid>(rawRefs.Count);
+        IReadOnlyList<OrgGroup>? orgGroups = null;
+
+        foreach (var rawRef in rawRefs)
+        {
+            if (Guid.TryParse(rawRef, out var gid) && gid != Guid.Empty)
+            {
+                ids.Add(gid);
+                continue;
+            }
+
+            orgGroups ??= await query.Query<OrgGroup>()
+                .Where(g => g.OrgId == orgId)
+                .ToListAsync(ct);
+
+            var trimmed = rawRef.Trim();
+            var matches = orgGroups
+                .Where(g => string.Equals(g.Name, trimmed, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(g.Slug, trimmed, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (matches.Count == 0)
+                return ([], $"No group matching '{rawRef}' was found in this organization.");
+            if (matches.Count > 1)
+                return ([], $"Group reference '{rawRef}' is ambiguous; pass the group GUID instead.");
+
+            ids.Add(matches[0].Id);
+        }
+
+        return ([.. ids.Distinct()], null);
+    }
 
     private static bool TryParseArguments(string json, out PublishArgs args, out string? error)
     {
@@ -378,17 +425,11 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
 
         if (!McpManagementHelpers.TryGetOptionalStringList(root, "groupIds", out var rawGroupIds, out error))
             return false;
-        var groupIds = new List<Guid>(rawGroupIds.Count);
-        foreach (var rawGid in rawGroupIds)
-        {
-            if (!Guid.TryParse(rawGid, out var gid) || gid == Guid.Empty)
-            {
-                error = $"Invalid group GUID '{rawGid}' in \"groupIds\".";
-                return false;
-            }
-            groupIds.Add(gid);
-        }
-        groupIds = [.. groupIds.Distinct()];
+        var rawGroupRefs = rawGroupIds
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         if (!McpManagementHelpers.TryGetOptionalString(root, "summary", out var summary, out error))
             return false;
@@ -432,7 +473,7 @@ public sealed class AppPublishTool(TimeProvider clock) : ITool
             normalizedPath = file;
         }
 
-        args = new PublishArgs(name, slug, description, icon, scopeKind, groupIds, summary, normalizedPath, inlineHtml);
+        args = new PublishArgs(name, slug, description, icon, scopeKind, rawGroupRefs, summary, normalizedPath, inlineHtml);
         return true;
     }
 

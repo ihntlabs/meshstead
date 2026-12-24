@@ -231,4 +231,16 @@ public class AppAccessTests
         versions.Count.ShouldBe(AppBundleLimits.MaxVersionsKept);
         versions.Select(v => v.Version).ShouldBe([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     }
+
+    [Fact]
+    public void owner_can_read_group_app_even_if_removed_from_group()
+    {
+        var org = BuildOrg();
+        var missingGroupId = Guid.NewGuid();
+        var app = MakeApp(AppScopeKind.Group, groups: [missingGroupId]);
+
+        AppAccess.CanRead(app, Owner, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, Owner, org).ShouldBeTrue();
+        AppAccess.CanRead(app, Outsider, org).ShouldBeFalse();
+    }
 }

@@ -80,7 +80,7 @@ export function useApps() {
   const groups = computed(() => groupsQuery.data.value ?? [])
 
   const availableAgents = computed(() =>
-    chat.agents.filter((a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal)),
+    chat.agents.filter((a) => (a.runtime ?? 'Native') === 'Native'),
   )
 
   const filterCounts = computed(() => {
@@ -164,6 +164,7 @@ export function useApps() {
       const prompt = buildAppBuilderPrompt({
         idea: input.idea,
         scopeKind: input.scopeKind,
+        groupIds: input.groupIds,
         groupNames,
       })
       const roomId = await chat.openPrivateRoom(input.agentId)

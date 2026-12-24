@@ -48,9 +48,6 @@ const { hydrateState, reset } = useAppBridge({
   iframeRef: iframeEl,
   appId: () => props.app.id,
   onOpenChat: (prompt) => emit('editInChat', prompt),
-  onStateMutated: (entries) => {
-    stateEntries.value = entries
-  },
 })
 
 watch(
