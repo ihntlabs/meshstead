@@ -23,12 +23,12 @@ cd deploy && docker compose up -d
 
 Common flags:
 
-- `--url https://<address>` — explicit public URL (`Meshstead__PublicUrl`). Only `http://localhost` may use plain HTTP.
-- `--domain <name>` — enables `compose.https.yaml` with Caddy on ports 80/443 and sets `Meshstead__Proxy__KnownProxies__0` to Caddy's fixed IP (`172.30.80.2`).
-- `--preview-domain <name>` — dedicated single-host domain for live workspace previews through Caddy (`Caddyfile.preview`, requires `--domain`).
-- `--engine docker|podman` — choose container engine explicitly.
-- `--from <folder>` — supply `cloud-hypervisor` and `vmlinux` from a local directory (`deploy/vm/fetch.sh`).
-- `--no-build` — generate `.env`, keys, and directories without building images.
+- `--url https://<address>`: explicit public URL (`Meshstead__PublicUrl`). Only `http://localhost` may use plain HTTP.
+- `--domain <name>`: enables `compose.https.yaml` with Caddy on ports 80/443 and sets `Meshstead__Proxy__KnownProxies__0` to Caddy's fixed IP (`172.30.80.2`).
+- `--preview-domain <name>`: dedicated single-host domain for live workspace previews through Caddy (`Caddyfile.preview`, requires `--domain`).
+- `--engine docker|podman`: choose container engine explicitly.
+- `--from <folder>`: supply `cloud-hypervisor` and `vmlinux` from a local directory (`deploy/vm/fetch.sh`).
+- `--no-build`: generate `.env`, keys, and directories without building images.
 
 First-run verification:
 
@@ -72,7 +72,7 @@ sudo deploy/keys.sh init      # generates /etc/meshstead/keys/kek (0400, uid 165
 docker compose --project-directory deploy restart core
 ```
 
-Store the printed 14-group recovery key in a password manager — never alongside backups. On a new host:
+Store the printed 14-group recovery key in a password manager, never alongside backups. On a new host:
 
 ```bash
 sudo deploy/keys.sh restore   # reads recovery key from stdin; --replace keeps old kek as kek.replaced

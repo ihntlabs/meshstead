@@ -69,7 +69,7 @@ Supports `--backend`, `--frontend`, and `--no-restore`.
 
 ## Testing conventions (Bobcat specs)
 
-Web tests (`tests/Meshstead.Web.Tests`) boot the real host once per run with Alba against real PostgreSQL (`pgvector`). Only external edges (`FakeChatClient`, `TestSearch`, `TestWebFetch`, `FakeSandbox`, `TestClock`) are replaced — nothing mocks Wolverine or Marten.
+Web tests (`tests/Meshstead.Web.Tests`) boot the real host once per run with Alba against real PostgreSQL (`pgvector`). Only external edges (`FakeChatClient`, `TestSearch`, `TestWebFetch`, `FakeSandbox`, `TestClock`) are replaced; nothing mocks Wolverine or Marten.
 
 New behaviour tests are written as **Bobcat** specifications (`[BobcatFeature]`, `[BobcatSpec]`, Given / When / Then comments) deriving from `MeshsteadSpec`. See `docs/testing.md` in the repository for the full reviewer checklist and trap mitigations.
 

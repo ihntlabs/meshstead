@@ -7,7 +7,7 @@ export default defineConfig({
   base,
   title: 'Meshstead',
   description:
-    'An open-source, self-hosted home for AI agents with real multi-user privacy and three structural security walls.',
+    'Self-hosted home for AI agents with multi-user accounts, isolated sandboxes, and credential custody.',
   cleanUrls: true,
   lastUpdated: true,
   ignoreDeadLinks: false,
@@ -16,13 +16,13 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}meshstead.svg` }],
     ['meta', { name: 'theme-color', content: '#2e6b4e' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'Meshstead — A self-hosted home for AI agents' }],
+    ['meta', { property: 'og:title', content: 'Meshstead: Self-hosted home for AI agents' }],
     [
       'meta',
       {
         property: 'og:description',
         content:
-          'Open-source, multi-user AI agent platform with isolated workspaces, credential custody, and native messaging bridges.',
+          'Multi-user, self-hosted AI agent server with isolated workspaces, credential custody, and messaging bridges.',
       },
     ],
     ['meta', { property: 'og:image', content: `${base}screenshots/hero-chat-preview-garden-light.png` }],
@@ -45,7 +45,7 @@ export default defineConfig({
           text: 'Getting Started',
           items: [
             { text: 'What is Meshstead?', link: '/guide/what-is-meshstead' },
-            { text: 'Quickstart (60s)', link: '/guide/quickstart' },
+            { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'Spaces & Privacy', link: '/guide/spaces-and-privacy' },
           ],
         },

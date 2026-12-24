@@ -1,40 +1,38 @@
 # What is Meshstead?
 
-Meshstead is an open-source, self-hosted, multi-user home for AI agents. It is built for **households, families, and small teams** who want everyone to have their own account, private 1-on-1 agent chats, and shared rooms — without giving up privacy boundaries, credential custody, or workspace isolation.
+Meshstead is a self-hosted, multi-user server for AI agents. It gives households and small teams private 1-on-1 agent chats alongside shared rooms, while keeping user permissions, command execution, and API credentials in separate boundaries.
 
 ![Meshstead chat room with live workspace preview](/screenshots/hero-chat-preview-garden-light.png)
 
-## Who Meshstead is for
+## Who runs it
 
-- **Households & families** running one server for multiple people with private personal chats, shared lists, calendars, and optional Home Assistant control.
-- **Small engineering & creative teams** coordinating people and specialist agents across Kanban work boards, isolated Git workspaces, and live previews.
-- **Self-hosters who care about real boundaries** — keeping LLM keys, OAuth tokens, and Vault secrets out of agent sandboxes and enforcing access rules in code instead of prompts.
+- **Households and families:** One server with separate logins, private 1-on-1 chats, shared lists, calendars, and optional Home Assistant control.
+- **Small engineering and creative teams:** Shared rooms, Kanban work boards, isolated Git workspaces, and live web previews.
+- **Self-hosters:** API keys, OAuth tokens, and Vault secrets stay inside the core server, out of reach of agent sandboxes and prompt instructions.
 
-## Core ideas
+## Three security walls
 
-### Three structural security walls
+Prompt instructions break. Meshstead enforces user boundaries, command isolation, and secret custody in code and separate processes:
 
-Rather than relying on system prompts to keep data safe, Meshstead separates concerns across three structural walls:
+1. **Identity and scope (`core`):** Per-person WebAuthn passkeys, passwords, or OIDC/SSO; private 1-on-1 rooms separate from shared rooms; audience-scoped memory and search; and per-person approval authority for sensitive actions.
+2. **Execution isolation (`sandbox` and `meshstead-node`):** Agents never run commands on the host OS or inside `core`. Use Cloud Hypervisor KVM microVMs on Linux `x86_64`, container workspaces everywhere else, or isolated local Git clones with `meshstead-node run --clone`.
+3. **Credential custody (`core`):** Provider keys, Vault secrets, Git credentials, and OAuth refresh tokens stay inside `core`. Sandboxed commands receive placeholder tokens that get swapped in only on approved outbound HTTPS hosts.
 
-1. **Identity & Scope (`core`)** — Per-person WebAuthn passkeys, passwords, or OIDC/SSO; private 1-on-1 rooms vs. shared rooms; audience-scoped memory and `session_search`; and per-person `ApprovalAuthority`.
-2. **Execution Isolation (`sandbox` & `meshstead-node`)** — Agents never execute commands on the host OS or inside `core`. Use Cloud Hypervisor KVM microVMs on Linux `x86_64`, isolated container workspaces everywhere else, or isolated local Git clones with `meshstead-node run --clone`.
-3. **Credential Custody (`core`)** — Provider keys, Vault secrets, Git Smart-HTTP/SSH credentials, and lazy-refreshing OAuth tokens stay inside `core`. Commands receive opaque `meshstead_sec_*` placeholders injected strictly on pinned outbound hosts.
+See [Security Model](/deploy/security) and [Architecture](/reference/architecture) for implementation details.
 
-Learn more in the [Security Model](/deploy/security) and [Architecture](/reference/architecture) guides.
+## Quickstart locally, harden for the internet
 
-### Zero-config start, hardened ceiling
+Meshstead starts with one Docker Compose command and no `.env` file (`deploy/compose.quickstart.yaml`), using container workspaces on any host where Docker runs.
 
-Meshstead starts in 60 seconds with one Docker Compose command and no `.env` file (`deploy/compose.quickstart.yaml`), using container workspaces and sensible defaults on Linux, macOS (Apple Silicon & Intel), Windows (WSL2), ARM64, and non-KVM VPSes.
+When you are ready to expose Meshstead on the public internet, [`deploy/setup.sh`](/deploy/hardened) configures Caddy HTTPS, external host key custody (`/etc/meshstead/keys/kek`), nightly backups, and optional Cloud Hypervisor KVM microVMs.
 
-When you are ready to put Meshstead on the public internet, [`deploy/setup.sh`](/deploy/hardened) layers on automatic Caddy HTTPS, external host key custody (`/etc/meshstead/keys/kek`), nightly backups, and optional Cloud Hypervisor KVM microVMs.
+## Bring any model
 
-### Slim harness, bring-any-model
-
-The `v0.1.0` agent harness trims the platform prompt (`PlatformPrompt`) to `<= 1,500` tokens and starter agent baselines to `<= 4,500` tokens, folding large toolsets behind deferred `tool_search`. You can mix cloud models (Anthropic, OpenAI, Google Gemini, OpenRouter, DeepSeek, Groq, Mistral, xAI) with local models (Ollama, LM Studio) and enable [local-first verification-gated routing](/guide/models-and-routing).
+Mix cloud providers (such as Anthropic, OpenAI, and Google Gemini) with local servers (Ollama, LM Studio, or any OpenAI-compatible endpoint). You can run routine turns on a fast local model first and escalate to a larger model only when checks fail. See [Models & Routing](/guide/models-and-routing).
 
 ## Next steps
 
-- [Quickstart in 60 seconds](/guide/quickstart) — launch Meshstead locally and open your setup link.
-- [Spaces & Privacy](/guide/spaces-and-privacy) — how private chats, shared rooms, boards, and memories are scoped.
-- [Workspaces & Sandbox](/guide/workspaces) — container, microVM, local `--clone`, and SSH execution targets.
-- [Messaging Channels](/guide/channels) and [Channel Bridges (`bridge-v1`)](/guide/channel-bridges) — chat from anywhere.
+- [Quickstart](/guide/quickstart): launch Meshstead locally and open your setup link.
+- [Spaces & Privacy](/guide/spaces-and-privacy): how private chats, shared rooms, boards, and memories are scoped.
+- [Workspaces & Sandbox](/guide/workspaces): container, microVM, local `--clone`, and SSH execution targets.
+- [Messaging Channels](/guide/channels) and [Channel Bridges (`bridge-v1`)](/guide/channel-bridges): connect Telegram, Discord, Slack, or custom HTTP bridges.

@@ -1,6 +1,6 @@
 # Channel Bridges (`bridge-v1`)
 
-Custom Channel Bridges let you connect messaging platforms that are not built in — such as **Matrix**, **Signal**, **WhatsApp**, **Microsoft Teams**, or internal chat systems — over a small, HMAC-SHA256 signed HTTP protocol (`bridge-v1`).
+Custom Channel Bridges let you connect messaging platforms that are not built in (such as Matrix, Signal, WhatsApp, Microsoft Teams, or internal chat systems) over an HMAC-SHA256 signed HTTP protocol (`bridge-v1`).
 
 ![Admin Integrations and Bots showing a configured Matrix Home bridge-v1 bridge](/screenshots/admin-integrations-bridges-garden-dark.png)
 
@@ -97,11 +97,11 @@ Set `isDirectMessage: false` for group/channel rooms so Meshstead applies shared
 
 Meshstead sends signed `POST` requests to your bridge's configured **Outbound URL**:
 
-- **`send`** — delivers text (with optional `actions` buttons) or a `file` object (`fileName`, `contentType`, `caption`, `contentBase64`). Return `{ "externalMessageId": "<id>" }` so Meshstead can correlate edits.
-- **`update`** — replaces the text (and optionally `clearActions: true`) of a previously sent message.
-- **`typing`** — best-effort typing indicator.
-- **`action_ack`** — promptly acknowledges an inbound `action` interaction (to clear spinners/toasts).
-- **`ping`** — sent when an admin clicks **Test bridge**; return any `2xx` response.
+- **`send`:** delivers text (with optional `actions` buttons) or a `file` object (`fileName`, `contentType`, `caption`, `contentBase64`). Return `{ "externalMessageId": "<id>" }` so Meshstead can correlate edits.
+- **`update`:** replaces the text (and optionally `clearActions: true`) of a previously sent message.
+- **`typing`:** best-effort typing indicator.
+- **`action_ack`:** promptly acknowledges an inbound `action` interaction (to clear spinners/toasts).
+- **`ping`:** sent when an admin clicks **Test bridge**; return any `2xx` response.
 
 Example `send` payload:
 
@@ -138,7 +138,7 @@ When `supportsButtons` is `false`, interactive approvals automatically fall back
 
 ## 5. SSRF & private/LAN opt-in
 
-By default (`allowPrivateNetwork: false`), outbound URLs must resolve to public `http://` or `https://` addresses — loopback, RFC 1918 private, link-local, and cloud metadata IPs are blocked, and redirects are disabled.
+By default (`allowPrivateNetwork: false`), outbound URLs must resolve to public `http://` or `https://` addresses. Loopback, RFC 1918 private, link-local, and cloud metadata IPs are blocked, and redirects are disabled.
 
 For bridges running on your own Docker/Podman network or LAN (such as `http://matrix-bridge.lan:8088/meshstead`), explicitly enable **Allow private/LAN outbound URL** under **Advanced options**.
 

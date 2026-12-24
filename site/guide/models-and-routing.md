@@ -1,16 +1,16 @@
 # Models & Local-First Routing
 
-Meshstead works with cloud APIs, subscription sign-ins, and local OpenAI-compatible servers — and lets you run turns on a fast local model first before escalating only when needed.
+Meshstead works with cloud APIs, subscription sign-ins, and local OpenAI-compatible servers. You can run routine turns on a fast local model first and escalate to a larger model only when needed.
 
 ## Supported providers
 
-- **Anthropic** — including 4-breakpoint prompt caching and tiered cache TTL tracking (interactive 1h system+tools / 5m messages vs. background 5m tiers on `api.anthropic.com`).
-- **OpenAI / ChatGPT** — API keys or account sign-in.
-- **Google Gemini** — native `Google.GenAI` SDK (`v1beta`) with `ThoughtSignature` round-tripping and per-generation thinking effort.
-- **OpenRouter, DeepSeek, Groq, Mistral, xAI** — drop-in cloud providers with `Retry-After` handling.
-- **Local models (Ollama, LM Studio, keyless `openai-compatible`)** — SSRF-guarded automatic model discovery during Day-0 Quick Start and in **Admin → Agents & Models**.
-- **Voice TTS / STT** — OpenAI-compatible `/v1/audio/*` endpoints and channel voice note transcription/replies.
-- **OpenAI-compatible `/v1/*` API** — issue strictly scoped personal API keys under **Settings → Secrets & API Keys**.
+- **Anthropic:** includes 4-breakpoint prompt caching and tiered cache TTL tracking (interactive 1h system+tools / 5m messages vs. background 5m tiers on `api.anthropic.com`).
+- **OpenAI / ChatGPT:** API keys or account sign-in.
+- **Google Gemini:** native `Google.GenAI` SDK (`v1beta`) with `ThoughtSignature` round-tripping and per-generation thinking effort.
+- **OpenRouter, DeepSeek, Groq, Mistral, xAI:** drop-in cloud providers with `Retry-After` handling.
+- **Local models (Ollama, LM Studio, keyless `openai-compatible`):** SSRF-guarded automatic model discovery during Day-0 Quick Start and in **Admin → Agents & Models**.
+- **Voice TTS / STT:** OpenAI-compatible `/v1/audio/*` endpoints and channel voice note transcription/replies.
+- **OpenAI-compatible `/v1/*` API:** issue scoped personal API keys under **Settings → Secrets & API Keys**.
 
 ## Reasoning effort & prompt caching
 
@@ -26,16 +26,16 @@ Homelab and privacy-first setups often want a local model (such as Ollama or LM 
 
 Enable an opt-in per-agent **`ModelRoutingPolicy`** (`ModelRoutingEvaluator`) to configure:
 
-- **Dedicated escalation model slot** — decoupled from ordinary provider fallback chains, so a single escalated turn never poisons `ProviderSkips` for subsequent turns.
+- **Dedicated escalation model slot:** decoupled from ordinary provider fallback chains, so a single escalated turn never poisons `ProviderSkips` for subsequent turns.
 - **Automatic single-turn escalation triggers:**
   - `ReasoningEffort.High` requested for the turn
   - `DoomLoopDetector` circuit-break triggered
   - `PreCompletionVerifier` detects unverified or failing checks
   - Post-compaction `ContextOverflow`
   - Optional System-One classifier complexity flag (`FallbackReason.ClassifiedComplex`)
-- **One-click in-chat escalate/retry** — manually re-run any finished turn on your escalation model directly from the chat UI.
-- **Advisor consultation (`ask_advisor`)** — let a primary model consult a stronger read-only advisor model mid-turn, or enable `useAdvisorBeforeEscalation` to interject advisor guidance before escalating.
-- **Subagent `model_tier`** — pass a per-call tier when delegating subagents via `delegate_task`.
+- **One-click in-chat escalate/retry:** manually re-run any finished turn on your escalation model directly from the chat UI.
+- **Advisor consultation (`ask_advisor`):** let a primary model consult a stronger read-only advisor model mid-turn, or enable `useAdvisorBeforeEscalation` to interject advisor guidance before escalating.
+- **Subagent `model_tier`:** pass a per-call tier when delegating subagents via `delegate_task`.
 
 ## Opt-in System-One decision classifier (`IDecisionClassifier`)
 
@@ -50,7 +50,7 @@ Enabled uses:
 - Upfront complexity & auto-effort routing (`FallbackReason.ClassifiedComplex`, always bypassed on `OffRecord` threads)
 - Quiet-thread gating so `MemoryLearner` and `SkillReviewer` skip no-op background passes
 
-All inputs pass through the fail-closed `DecisionInputScrubber` before leaving `core`. Security Walls 1–3 **never** depend on the classifier — they remain strictly deterministic in code.
+All inputs pass through the fail-closed `DecisionInputScrubber` before leaving `core`. Security Walls 1 to 3 **never** depend on the classifier; they remain deterministic in code.
 
 ## Harness token budget
 
