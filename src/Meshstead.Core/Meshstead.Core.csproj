@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Cronos" />
     <PackageReference Include="Marten" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="PdfLexer" />
     <PackageReference Include="YamlDotNet" />
   </ItemGroup>
