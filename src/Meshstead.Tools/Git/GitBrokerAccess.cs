@@ -27,7 +27,8 @@ public sealed class GitBrokerAccess(
     ConnectionStore connections,
     ILogger<GitBrokerAccess> log,
     IDocumentStore? store = null,
-    IPluginCatalog? plugins = null) : IGitBrokerAccess
+    IPluginCatalog? plugins = null,
+    ConnectionTokenRefresher? refresher = null) : IGitBrokerAccess
 {
     public async Task<IReadOnlyList<GitTransportOption>> ResolveAsync(TurnContext ctx, CancellationToken ct)
     {
@@ -63,10 +64,18 @@ public sealed class GitBrokerAccess(
                 // Only the API hosts the connection recorded: one made before a host was the kind's signs nothing there.
                 var signed = provider.ApiHosts.Where(h => connection.Origins.Contains($"https://{h}:443", StringComparer.Ordinal)).ToList();
                 // A record whose secret no longer opens fails closed for this provider only: the id, no lease and no identity.
-                options.Add(secret is { } s
-                    ? Option(provider, connection.Id, new GitConnectionLease(provider, connection.Id, connection.Account, s), signed,
-                        connection.CommitName, connection.CommitEmail, guardrail)
-                    : Option(provider, connection.Id, null, signed, guardrail: guardrail));
+                GitConnectionLease? lease = null;
+                if (secret is { } s)
+                {
+                    var ephemeral = refresher is not null && (connection.RefreshTokenBlobId is not null || connection.AccessTokenExpiresAt is not null || connection.ReconnectRequired)
+                        ? refresher.CreateSource(connection, s)
+                        : null;
+                    lease = new GitConnectionLease(provider, connection.Id, connection.Account, s, ephemeral);
+                }
+                options.Add(Option(provider, connection.Id, lease, signed,
+                    lease is not null ? connection.CommitName : null,
+                    lease is not null ? connection.CommitEmail : null,
+                    guardrail));
             }
             return options;
         }

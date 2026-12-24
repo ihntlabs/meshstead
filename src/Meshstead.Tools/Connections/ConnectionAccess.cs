@@ -21,7 +21,8 @@ public sealed class ConnectionAccess(
     IEnumerable<IConnectionKind> kinds,
     IConnectionTransport transport,
     IPluginCatalog? plugins = null,
-    IDocumentStore? documentStore = null) : IConnectionAccess
+    IDocumentStore? documentStore = null,
+    ConnectionTokenRefresher? refresher = null) : IConnectionAccess
 {
     /// <summary>How long one request of a connection may take.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
@@ -52,7 +53,22 @@ public sealed class ConnectionAccess(
         var connection = await store.FindAsync(ctx.Org, ctx.Speaker, k.Id, ct);
         if (connection is null) return Refused($"You haven't connected {k.DisplayName}. {ConnectIt}");
         var unreadable = $"Your {k.DisplayName} connection can't be read any more. {ConnectIt}";
-        if (await store.SecretOfAsync(connection, ct) is not { } secret) return Refused(unreadable);
+        string secret;
+        if (refresher is not null && (connection.RefreshTokenBlobId is not null || connection.AccessTokenExpiresAt is not null || connection.ReconnectRequired))
+        {
+            var resolved = await refresher.CreateSource(connection).ResolveAsync(ct);
+            if (!resolved.Succeeded || resolved.Secret is not { } refreshed)
+                return Refused(resolved.Error ?? $"Your {k.DisplayName} connection expired and could not be refreshed. {ConnectIt}");
+            secret = refreshed.Value;
+        }
+        else if (await store.SecretOfAsync(connection, ct) is { } storedSecret)
+        {
+            secret = storedSecret;
+        }
+        else
+        {
+            return Refused(unreadable);
+        }
 
         var origins = new List<Origin>();
         var listed = new List<ApprovedDestination>();

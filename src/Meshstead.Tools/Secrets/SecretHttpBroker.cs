@@ -562,7 +562,7 @@ public sealed class SecretHttpBroker(IGitUpstreamTransport transport, TimeProvid
         return true;
     }
 
-    private static async Task WriteUtf8RefusalAsync(Stream workspace, string status, string sentence, CancellationToken ct)
+    internal static async Task WriteUtf8RefusalAsync(Stream workspace, string status, string sentence, CancellationToken ct)
     {
         var body = Encoding.UTF8.GetBytes(sentence + "\n");
         var head = Encoding.ASCII.GetBytes(

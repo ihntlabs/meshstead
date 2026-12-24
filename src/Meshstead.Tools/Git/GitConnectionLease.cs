@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using Meshstead.Connections;
+using Meshstead.Secrets;
 
 namespace Meshstead.Tools.Git;
 
@@ -15,12 +16,21 @@ public sealed class GitConnectionLease : IDisposable
 {
     private string? _secret;
 
-    internal GitConnectionLease(IGitConnectionKind provider, Guid connectionId, string account, string secret)
+    internal GitConnectionLease(IGitConnectionKind provider, Guid connectionId, string account, string secret, IEphemeralSecretSource? ephemeralSource = null)
     {
         Provider = provider;
         ConnectionId = connectionId;
         Account = account;
         _secret = secret;
+        EphemeralSource = ephemeralSource;
+    }
+
+    internal IEphemeralSecretSource? EphemeralSource { get; }
+
+    internal void UpdateSecret(string refreshedSecret)
+    {
+        if (_secret is not null && !string.IsNullOrEmpty(refreshedSecret))
+            _secret = refreshedSecret;
     }
 
     /// <summary>The provider this credential is for; the broker admits this provider's host only.</summary>

@@ -54,6 +54,9 @@ public sealed class Connection
     /// <summary>When the access token was last successfully refreshed.</summary>
     public DateTimeOffset? LastRefreshedAt { get; set; }
 
+    [Marten.Schema.Version, System.Text.Json.Serialization.JsonIgnore]
+    public Guid Version { get; set; }
+
     /// <summary>What this connection's secret is sealed to, built from the record as it stands now.</summary>
     internal SecretBinding Bind() => new(OrgId, Owner, Id, Kind, Account, Origins, CommitName, CommitEmail);
 

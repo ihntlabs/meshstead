@@ -237,9 +237,16 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
         session.Insert(newAccessBlob);
         if (newRefreshBlob is not null)
             session.Insert(newRefreshBlob);
-        session.Store(existing);
-        await session.SaveChangesAsync(ct);
-        return existing;
+        session.Update(existing);
+        try
+        {
+            await session.SaveChangesAsync(ct);
+            return existing;
+        }
+        catch (Exception ex) when (ex is JasperFx.ConcurrencyException or Marten.Exceptions.NonExistentDocumentException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Marks an existing connection as requiring reconnect with a concise sanitized error message.</summary>
@@ -252,8 +259,14 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
 
         existing.ReconnectRequired = true;
         existing.LastRefreshError = SanitizeRefreshError(error);
-        session.Store(existing);
-        await session.SaveChangesAsync(ct);
+        session.Update(existing);
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is JasperFx.ConcurrencyException or Marten.Exceptions.NonExistentDocumentException)
+        {
+        }
     }
 
     internal static string SanitizeRefreshError(string? error)

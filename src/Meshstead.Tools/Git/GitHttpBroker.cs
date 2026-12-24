@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 
 namespace Meshstead.Tools.Git;
 
@@ -208,6 +209,19 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                         responded = true;
                         return;
                     }
+                }
+                if (admitted.Lease?.EphemeralSource is { } ephemeralSource)
+                {
+                    var refreshResult = await ephemeralSource.ResolveAsync(bound.Token);
+                    if (!refreshResult.Succeeded || refreshResult.Secret is null)
+                    {
+                        RecordRefusal(connection, EgressRefusal.SecretRefreshFailed);
+                        await SecretHttpBroker.WriteUtf8RefusalAsync(io, BadGateway, EgressWire.Says(EgressRefusal.SecretRefreshFailed), stopping);
+                        responded = true;
+                        end = connection.End ?? EgressEnd.Closed;
+                        return;
+                    }
+                    admitted.Lease.UpdateSecret(refreshResult.Secret.Value);
                 }
                 io.GoLive();
                 using var client = NewClient(transport.Create());
