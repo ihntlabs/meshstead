@@ -1,7 +1,7 @@
 ---
 layout: page
-title: Meshstead — A self-hosted home for AI agents
-description: An open-source, self-hosted, multi-user AI agent platform with isolated workspaces, credential custody, and native messaging bridges.
+title: "Meshstead: Self-hosted home for AI agents"
+description: Open-source, self-hosted home for AI agents with multi-user accounts, isolated workspaces, credential custody, and messaging bridges.
 footer: false
 ---
 

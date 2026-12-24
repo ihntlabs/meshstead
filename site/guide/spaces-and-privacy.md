@@ -1,14 +1,14 @@
 # Spaces & Privacy
 
-Meshstead is designed from the ground up for **more than one person** sharing a single self-hosted server. Every room, memory, knowledge entry, approval card, and scheduled job carries explicit audience scoping enforced in `core`.
+Meshstead is built for **more than one person** sharing a single self-hosted server. Every room, memory, knowledge entry, approval card, and scheduled job carries explicit audience scoping enforced in `core`.
 
 ## Accounts & authentication
 
-- **WebAuthn passkeys** — enroll, list, rename, and revoke multiple passkeys while signed in.
-- **Passwords** — per-IP rate limiting and optional password removal once a passkey is enrolled.
-- **OIDC / SSO** — connect Entra ID, Okta, Google, Authentik, or Pocket ID, with optional SSO-only mode.
-- **Active sessions & break-glass recovery** — inspect and revoke other sessions from **Account & Security**, or generate a one-time `recovery-invite` via the CLI if locked out.
-- **Deactivation enforcement** — deactivating a person immediately blocks access across external channels, notifications, scheduled jobs, and active SignalR sessions.
+- **WebAuthn passkeys:** enroll, list, rename, and revoke multiple passkeys while signed in.
+- **Passwords:** per-IP rate limiting and optional password removal once a passkey is enrolled.
+- **OIDC / SSO:** connect Entra ID, Okta, Google, Authentik, or Pocket ID, with optional SSO-only mode.
+- **Active sessions & break-glass recovery:** inspect and revoke other sessions from **Account & Security**, or generate a one-time `recovery-invite` via the CLI if locked out.
+- **Deactivation enforcement:** deactivating a person immediately blocks access across external channels, notifications, scheduled jobs, and active SignalR sessions.
 
 ## Private 1-on-1 rooms vs. shared rooms
 
@@ -26,7 +26,7 @@ Meshstead is designed from the ground up for **more than one person** sharing a 
 Sensitive actions (shell commands, credentialed HTTP calls, destructive MCP tools, sensitive Home Assistant domains) pause behind an inline **approval card** with clear **Approve once** and **Deny** actions.
 
 - **Per-person `ApprovalAuthority`** tracks who is authorized to approve actions in a given room or job.
-- **Unattended guard floor** blocks Git pushes to default/protected branches, PR merges, releases, and repo-write API calls inside scheduled jobs, Kanban dispatches, and inbound webhooks by default — even when a job enables YOLO mode — unless explicitly opted in.
+- **Unattended guard floor:** blocks Git pushes to default/protected branches, PR merges, releases, and repo-write API calls inside scheduled jobs, Kanban dispatches, and inbound webhooks by default, even when a job enables YOLO mode, unless explicitly opted in.
 - **Scoped YOLO mode** lets authorized members grant temporary turn-scoped coverage (`TurnKey`) with subagent cover and a live coverage popover, never bypassing hard floors like sensitive Home Assistant domains (`lock`, `alarm_control_panel`, `cover`, `valve`, `siren`, `shell_command`, etc.).
 
 ## Work boards & shared lists

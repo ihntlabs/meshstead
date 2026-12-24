@@ -1,6 +1,6 @@
 # Workspaces & Sandbox
 
-Every Meshstead agent runs commands, edits files, and previews web apps inside an isolated workspace — never directly on the host OS or inside `core`.
+Every Meshstead agent runs commands, edits files, and previews web apps inside an isolated workspace, never directly on the host OS or inside `core`.
 
 ## Execution tiers
 
@@ -16,10 +16,10 @@ Every Meshstead agent runs commands, edits files, and previews web apps inside a
 
 ## Built-in developer workflow
 
-- **Automatic checkpoints & undo/redo** — sandbox workspaces capture checkpoints per turn so you can inspect diffs or roll back cleanly.
-- **Persistent background processes** — agents can start dev servers, tests, and watchers without blocking the conversation.
-- **Nested `AGENTS.md` discovery** — workspace instructions automatically layer from repository root down to subdirectories.
-- **Structured UI cards (`ui-card` v1) & live previews** — dev servers detected inside a workspace automatically expose a `WorkspacePreviewPanel` on desktop and a `44px` **Live Preview** button on mobile.
+- **Automatic checkpoints and undo/redo:** sandbox workspaces capture checkpoints per turn so you can inspect diffs or roll back cleanly.
+- **Persistent background processes:** agents can start dev servers, tests, and watchers without blocking the conversation.
+- **Nested `AGENTS.md` discovery:** workspace instructions layer from repository root down to subdirectories.
+- **Structured UI cards (`ui-card` v1) and live previews:** dev servers detected inside a workspace expose a `WorkspacePreviewPanel` on desktop and a **Live Preview** button on mobile.
   - Quickstart previews serve at `http://*.preview.localhost:8080`.
   - Production deployments can configure a dedicated `--preview-domain` via `deploy/setup.sh` (`Caddyfile.preview`).
 
@@ -27,18 +27,18 @@ Every Meshstead agent runs commands, edits files, and previews web apps inside a
 
 Workspaces never hold raw Vault tokens, LLM API keys, or Git credentials:
 
-- **Egress floor** — loopback, link-local, cloud metadata, container bridge subnets, and `MESHSTEAD_HOST_ADDRESSES` are blocked by default.
-- **3-tier allow-list & interactive approvals** — when a command tries to reach a blocked host, Meshstead shows an inline chat card with **Allow once (15m)**, **Allow for workspace**, or **Deny**. Revoke grants anytime under **Admin → Infrastructure & Safety**.
-- **Host-bound placeholders (`meshstead_sec_*`)** — Vault and OAuth credentials are exposed to sandboxed commands as opaque placeholders. `core`'s `SecretHttpBroker` and `GitHttpBroker` inject the real credential exclusively on HTTPS requests matching pinned host(s), refusing cross-host redirects or mismatches (`SecretHostMismatch`).
-- **Lazy OAuth auto-refresh** — expired OAuth tokens refresh once on demand via `ConnectionTokenRefresher` *after* host-pinning checks pass. If a refresh token is revoked, the UI prompts **Reconnect required**.
+- **Egress floor:** loopback, link-local, cloud metadata, container bridge subnets, and `MESHSTEAD_HOST_ADDRESSES` are blocked by default.
+- **3-tier allow-list and interactive approvals:** when a command tries to reach a blocked host, Meshstead shows an inline chat card with **Allow once (15m)**, **Allow for workspace**, or **Deny**. Revoke grants anytime under **Admin → Infrastructure & Safety**.
+- **Host-bound placeholders (`meshstead_sec_*`):** Vault and OAuth credentials are exposed to sandboxed commands as opaque placeholders. `core`'s `SecretHttpBroker` and `GitHttpBroker` inject the real credential only on HTTPS requests matching pinned host(s), refusing cross-host redirects or mismatches (`SecretHostMismatch`).
+- **Lazy OAuth auto-refresh:** expired OAuth tokens refresh once on demand via `ConnectionTokenRefresher` *after* host-pinning checks pass. If a refresh token is revoked, the UI prompts **Reconnect required**.
 
 ## Built-in Chromium browser & Record-to-Skill
 
 Meshstead includes a sandboxed Playwright Chromium browser with live screen streaming:
 
-- **Durable scoped browser profiles (opt-in)** — keep authenticated sessions in private 1-on-1 rooms and private scheduled jobs only (shared rooms are hard-denied). Browser contexts hydrate strictly in memory — zero cookies are written to `/workspace` or `/tmp` — and seal at rest with AES-256-GCM (`SecretBox`).
-- **Direct `vault_fill`** — fill saved credentials without printing passwords into tool outputs or LLM context.
-- **Record-to-Skill** — capture multi-page browser walkthroughs with in-DOM secret masking and fail-closed `IKnownSecrets` scrubbing into editable `agentskills.io` skill drafts.
+- **Durable scoped browser profiles (opt-in):** keep authenticated sessions in private 1-on-1 rooms and private scheduled jobs only (shared rooms are hard-denied). Browser contexts hydrate in memory so zero cookies are written to `/workspace` or `/tmp`, and seal at rest with AES-256-GCM (`SecretBox`).
+- **Direct `vault_fill`:** fill saved credentials without printing passwords into tool outputs or LLM context.
+- **Record-to-Skill:** capture multi-page browser walkthroughs with in-DOM secret masking and fail-closed `IKnownSecrets` scrubbing into editable `agentskills.io` skill drafts.
 
 ## Programmatic Tool Calling (Code Mode)
 

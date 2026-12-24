@@ -25,14 +25,14 @@ Meshstead `v0.1.0` ships a complete self-hosted multi-user agent platform with t
 - Native **Telegram**, **Discord**, and **Slack** bots with live hot-reload, plus HMAC-SHA256 signed **`bridge-v1`** HTTP bridges (Matrix, Signal, WhatsApp, Teams, custom).
 - Opt-in first-party modules (`home_assistant`, `github`, `mail_calendar` with `DefaultEnabled = false`), Portable Extension Packs (`linear`, `notion`, `playwright`, `context7`), capability disclosure, sandboxed dry-run vetting, `ui-card` v1 with `cardKey` updates, and SEP-1865 `mcp-app` v1 widgets.
 - Host-bound `meshstead_sec_*` placeholder injection, interactive egress approvals, and lazy single-flight OAuth token auto-refresh (`ConnectionTokenRefresher`).
-- Kanban work boards (`CardWorkflowSaga`), Shared Lists, Jobs Inbox, inbound HMAC webhooks, and optional system/transactional email.
+- Kanban work boards (`CardWorkflowSaga`), Shared Lists, Persistent Meshstead Apps (`/apps`, Private/Group/Everyone sharing, sandboxed `srcdoc` runner, `window.meshstead.storage` KV store, `app_publish`/`app_write_state` tools), Jobs Inbox, inbound HMAC webhooks, and optional system/transactional email.
 
 ## Planned next
 
-- **Mid-task private OTP & Vault links on external channels** — single-user handoff links on Telegram, Discord, and Slack when an agent hits 2FA or a login wall so codes never enter transcripts or LLM context.
-- **Native Microsoft Teams adapter** — dedicated Teams integration with per-channel tool scoping.
-- **More SaaS OAuth integrations** — additional per-person connections via `IOAuthConnectionKind` / MCP (Notion, Linear, Atlassian, Figma).
-- **Pluggable external sandbox drivers (`ISandboxRunner`)** — minimal driver contract alongside adapters for Kubernetes, Daytona, Modal, E2B, and opt-in Docker Sandboxes (`sbx`).
-- **`ARM64` Cloud Hypervisor microVMs** — extend zero-account KVM microVMs to Linux `ARM64` (Raspberry Pi 5, ARM VPSes, Apple Silicon Linux VMs).
-- **Multi-node scaling** — external message broker and SignalR backplane beyond single-instance `DurabilityMode.Solo`, paired with optional S3-compatible artifact storage.
-- **Managed system email & verified-email policy** — optional platform SMTP fallback (`Meshstead:SystemEmail:*`) and opt-in `RequireVerifiedEmail` toggle for hosted deployments.
+- **Mid-task private OTP and Vault links on external channels:** single-user handoff links on Telegram, Discord, and Slack when an agent hits 2FA or a login wall so codes never enter transcripts or LLM context.
+- **Native Microsoft Teams adapter:** dedicated Teams integration with per-channel tool scoping.
+- **More SaaS OAuth integrations:** additional per-person connections via `IOAuthConnectionKind` / MCP (Notion, Linear, Atlassian, Figma).
+- **Pluggable external sandbox drivers (`ISandboxRunner`):** minimal driver contract alongside adapters for Kubernetes, Daytona, Modal, E2B, and opt-in Docker Sandboxes (`sbx`).
+- **`ARM64` Cloud Hypervisor microVMs:** extend zero-account KVM microVMs to Linux `ARM64` (Raspberry Pi 5, ARM VPSes, Apple Silicon Linux VMs).
+- **Multi-node scaling:** external message broker and SignalR backplane beyond single-instance `DurabilityMode.Solo`, paired with optional S3-compatible artifact storage.
+- **Managed system email and verified-email policy:** optional platform SMTP fallback (`Meshstead:SystemEmail:*`) and opt-in `RequireVerifiedEmail` toggle for hosted deployments.

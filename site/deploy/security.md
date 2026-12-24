@@ -1,10 +1,10 @@
 # Security Model
 
-Meshstead treats prompt injection, compromised workspace packages, and curious room members as expected realities — not edge cases to wish away in a system prompt. Security is enforced structurally across **three walls** in separate code paths, processes, and storage boundaries.
+Meshstead treats prompt injection, compromised workspace packages, and curious room members as expected conditions rather than edge cases. Security boundaries are enforced across **three walls** in separate code paths, processes, and storage boundaries.
 
 ![Mobile approval card in Garden Dark theme](/screenshots/mobile-chat-approval-garden-dark.png)
 
-## Wall 1 — Identity & Scope (`core`)
+## Wall 1: Identity & Scope (`core`)
 
 Enforced on every endpoint, SignalR hub, tool invocation, and background job:
 
@@ -14,7 +14,7 @@ Enforced on every endpoint, SignalR hub, tool invocation, and background job:
 - **Hard-blocked private-room-only tools:** Paired `meshstead-node` tools (`device_*`), local MCP apps (`device_mcp_*`), and durable browser profiles are hard-blocked from shared rooms, unattended jobs, board cards, webhooks, and `delegate_task` subagents.
 - **Isolated auth schemes:** Device tokens (`msn_...`) use `NodeDevice` auth and cannot access `/api/*` or `/hubs/chat`. Deactivating a person immediately blocks channels, notifications, jobs, and active SignalR sessions.
 
-## Wall 2 — Execution Isolation (`sandbox` & `meshstead-node`)
+## Wall 2: Execution Isolation (`sandbox` & `meshstead-node`)
 
 Agent commands never run inside `core` or with host credentials:
 
@@ -22,9 +22,9 @@ Agent commands never run inside `core` or with host credentials:
 - **Container tier (`deploy/compose.quickstart.yaml` / fallback):** Unprivileged `sandbox` container running with `cap_drop: [ALL]`, `no-new-privileges:true`, and `read_only: true`, isolating each workspace directory with hardlink checkpoints.
 - **`meshstead-node --clone`:** Clones local Git repositories (`git clone --no-hardlinks --local`) into `~/.local/share/meshstead-node/clones/<slug>` and hard-refuses direct folder or worktree access, keeping your live working tree untouched.
 - **Local `policy.json`:** `0600` inside a `0700` directory on the user's machine (fails closed to `Off` if permissions are loosened). Defaults: `files: Ask`, `shell: Off`, `screen: Off`, `cua: Off`. Credential stores (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, OS keychains), dotfiles (`.env*`, `.netrc`), and persistence hooks (`.git/hooks/**`, shell rc files, `systemd`/`LaunchAgents`) are hard-denied.
-- **Unattended guard floor:** Scheduled jobs, Kanban dispatches, and webhook runs block pushes to default/protected branches, PR merges, releases, and repo-write API calls by default — even with YOLO mode enabled — unless explicitly opted in.
+- **Unattended guard floor:** Scheduled jobs, Kanban dispatches, and webhook runs block pushes to default/protected branches, PR merges, releases, and repo-write API calls by default (even with YOLO mode enabled) unless explicitly opted in.
 
-## Wall 3 — Credential Custody (`core`)
+## Wall 3: Credential Custody (`core`)
 
 Secrets never enter agent workspaces, tool arguments, or LLM context:
 

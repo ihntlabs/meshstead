@@ -1,12 +1,12 @@
-# Quickstart (60 Seconds, Zero Config)
+# Quickstart
 
-Run Meshstead out of the box on **Linux, Windows (WSL2), macOS (Apple Silicon & Intel), ARM64, and non-KVM VPSes** with no `.env` file or host configuration required.
+Run Meshstead locally with Docker Compose. No `.env` file or host configuration is required.
 
 ## 1. Clone and start
 
 <QuickstartCopyBar />
 
-Clone the repository first, then run the Compose stack:
+Clone the repository and start the Compose stack:
 
 ```bash
 git clone https://github.com/jeffcj/meshstead.git && cd meshstead
@@ -43,7 +43,7 @@ docker compose -f deploy/compose.quickstart.yaml exec core dotnet Meshstead.Web.
 Inside the setup flow:
 
 1. Name your organization and create your admin account (WebAuthn passkey or password).
-2. In **Quick Start**, let Meshstead auto-detect a local **Ollama** or **LM Studio** instance, or paste a cloud provider API key (Anthropic, OpenAI, Google Gemini, OpenRouter, DeepSeek, Groq, Mistral, or xAI).
+2. In **Quick Start**, let Meshstead detect a local **Ollama** or **LM Studio** server, or paste a cloud provider API key (Anthropic, OpenAI, Google Gemini, OpenRouter, and others).
 3. Start chatting in your private 1-on-1 room, or invite household/team members from **Admin → Members & Rooms**.
 
 ## What `compose.quickstart.yaml` sets up automatically
@@ -69,11 +69,11 @@ All ports and image tags in `deploy/compose.quickstart.yaml` have safe defaults 
 MESHSTEAD_PORT=8088 docker compose -f deploy/compose.quickstart.yaml up -d
 ```
 
-- `MESHSTEAD_PORT` — host port mapped to `core:8080` (default `8080`).
-- `MESHSTEAD_PUBLIC_URL` — explicit public URL (non-localhost URLs still enforce `https://`).
-- `MESHSTEAD_PREVIEW_URL` — custom preview origin when not using `*.preview.localhost`.
-- `MESHSTEAD_SANDBOX_CONTAINER_CPUS` / `MESHSTEAD_SANDBOX_CONTAINER_MEMORY` — resource limits for the `sandbox` container (defaults `2` CPUs, `2g`).
-- `MESHSTEAD_SANDBOX_MACHINE_MB` — per-workspace memory budget in MB (default `2048`).
+- `MESHSTEAD_PORT`: host port mapped to `core:8080` (default `8080`).
+- `MESHSTEAD_PUBLIC_URL`: explicit public URL (non-localhost URLs still enforce `https://`).
+- `MESHSTEAD_PREVIEW_URL`: custom preview origin when not using `*.preview.localhost`.
+- `MESHSTEAD_SANDBOX_CONTAINER_CPUS` / `MESHSTEAD_SANDBOX_CONTAINER_MEMORY`: resource limits for the `sandbox` container (defaults `2` CPUs, `2g`).
+- `MESHSTEAD_SANDBOX_MACHINE_MB`: per-workspace memory budget in MB (default `2048`).
 
 ## Next steps
 

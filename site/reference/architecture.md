@@ -45,7 +45,7 @@ Meshstead is built as an idiomatic **.NET 10** backend using **Wolverine** and *
 - **Event-sourced conversation streams:** `ConversationThread` writes use exclusive stream locking (`FetchForExclusiveWriting<ConversationThread>`) to guarantee consistent turn ordering.
 - **Durable orchestration:** Kanban board cards run via Wolverine `CardWorkflowSaga` sagas; scheduled and webhook-triggered jobs persist through Wolverine's PostgreSQL-backed durability agent.
 - **Read-path separation:** `[WolverineGet]` endpoints inject `IQuerySession` (never write sessions), verified by `ReadPathTests`.
-- **Single-instance runtime:** Runs in `DurabilityMode.Solo` for crisp self-hoster ergonomics (zero external RabbitMQ/Redis required).
+- **Single-instance runtime:** Runs in `DurabilityMode.Solo` so self-hosters do not need external RabbitMQ or Redis.
 
 ## Quickstart auto-configuration
 

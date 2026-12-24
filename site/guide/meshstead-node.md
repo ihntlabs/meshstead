@@ -8,9 +8,9 @@ If you never pair a device, zero extra containers, env vars, or proxy rules are 
 
 ## Security model (three walls)
 
-1. **Wall 1 — Private 1-on-1 rooms only (server-enforced):** `device_*` tools are offered and executable strictly inside your own `RoomKind.Private` room. Shared rooms, unattended jobs, board cards, webhooks, and `delegate_task` subagents are hard-blocked. Device tokens (`msn_...`) use an isolated `NodeDevice` auth scheme that cannot access `/api/*` or `/hubs/chat`.
-2. **Wall 2 — Local `policy.json` (device-enforced):** Your machine owns `~/.config/meshstead-node/policy.json` (`0600` in a `0700` dir; `%APPDATA%\meshstead-node\policy.json` on Windows). Loosened Unix permissions fail closed to `Off`. Defaults: **`files: Ask`**, **`shell: Off`**, **`screen: Off`**, **`cua: Off`**.
-3. **Wall 3 — Clean env & secret scrubbing:** `device_exec` uses a minimal env allowlist (plus explicit `allowedEnv` entries), never accepts server Vault `secrets` parameters, and scrubs outputs before leaving your device.
+1. **Wall 1: Private 1-on-1 rooms only (server-enforced):** `device_*` tools are offered and executable only inside your own `RoomKind.Private` room. Shared rooms, unattended jobs, board cards, webhooks, and `delegate_task` subagents are hard-blocked. Device tokens (`msn_...`) use an isolated `NodeDevice` auth scheme that cannot access `/api/*` or `/hubs/chat`.
+2. **Wall 2: Local `policy.json` (device-enforced):** Your machine owns `~/.config/meshstead-node/policy.json` (`0600` in a `0700` dir; `%APPDATA%\meshstead-node\policy.json` on Windows). Loosened Unix permissions fail closed to `Off`. Defaults: **`files: Ask`**, **`shell: Off`**, **`screen: Off`**, **`cua: Off`**.
+3. **Wall 3: Clean env and secret scrubbing:** `device_exec` uses a minimal env allowlist (plus explicit `allowedEnv` entries), never accepts server Vault `secrets` parameters, and scrubs outputs before leaving your device.
 
 ## Install
 
@@ -92,7 +92,7 @@ meshstead-node approve <approval-id> --deny
 
 ## Desktop CUA & Local App MCP Co-Creation
 
-- **`device_cua` (`cua-driver` MCP):** Opt-in window-level desktop control with Set-of-Marks vision feedback, `delivery_mode: "background"` default (avoids stealing focus), time-boxed leases (1–15 min, instant `meshstead-node cua revoke` or chat **Pause** kill-switch), and hard-blocked password managers / OS auth prompts.
+- **`device_cua` (`cua-driver` MCP):** Opt-in window-level desktop control with Set-of-Marks vision feedback, `delivery_mode: "background"` default (avoids stealing focus), time-boxed leases (1 to 15 min, instant `meshstead-node cua revoke` or chat **Pause** kill-switch), and hard-blocked password managers / OS auth prompts.
 - **Local App MCP presets:** Host local `stdio` or loopback HTTP MCP servers (`blender`, `godot`, `unity`, `freecad`, `ableton`, or custom) projected as `device_mcp_<slug>_<tool>` inside private 1-on-1 chats:
 
 ```bash

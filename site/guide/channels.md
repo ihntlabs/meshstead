@@ -1,6 +1,6 @@
 # Messaging Channels
 
-Meshstead meets you wherever you already chat, while keeping every message tied to your account's Wall-1 privacy and approval boundaries.
+Connect the chat apps you already use while keeping every message tied to your account's Wall-1 privacy and approval boundaries.
 
 ## Built-in channels
 
