@@ -170,6 +170,9 @@ describe('AppsPage', () => {
     const { wrapper, router, chat } = await mountApps()
 
     expect(wrapper.find('[data-app-builder-hero]').exists()).toBe(true)
+    const scrollWrap = wrapper.get('[data-apps-scroll-container]')
+    expect(scrollWrap.classes()).toContain('overflow-y-auto')
+    expect(scrollWrap.classes()).toContain('overscroll-y-contain')
     expect(wrapper.text()).toContain('Build a Meshstead App with an agent')
     expect(wrapper.get('[data-builder-scope-hint]').text()).toContain('no custom backend server process')
     expect(wrapper.findAll('[data-starter-chip]')).toHaveLength(5)
@@ -235,6 +238,7 @@ describe('AppsPage', () => {
     })
 
     const { wrapper } = await mountApps('/apps/app-garden')
+    expect(wrapper.find('[data-apps-scroll-container]').exists()).toBe(false)
     const iframe = wrapper.get('[data-app-iframe]')
 
     expect(iframe.attributes('sandbox')).toBe('allow-scripts')

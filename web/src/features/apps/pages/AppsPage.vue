@@ -128,7 +128,17 @@ function handleDelete() {
 
 <template>
   <AppShell>
-    <div class="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4 sm:px-6 sm:pb-6 lg:pt-6">
+    <div
+      :class="selectedAppId
+        ? 'mx-auto flex h-full min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4 sm:px-6 sm:pb-6 lg:pt-6'
+        : 'h-full min-h-0 flex-1 overflow-y-auto overscroll-y-contain'"
+      :data-apps-scroll-container="!selectedAppId ? '' : undefined"
+    >
+      <div
+        :class="selectedAppId
+          ? 'flex h-full min-h-0 flex-1 flex-col gap-4'
+          : 'mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-8 lg:pt-6'"
+      >
       <template v-if="selectedAppId">
         <Skeleton v-if="detailQuery.isPending.value" class="min-h-[28rem] flex-1 rounded-2xl" />
         <Alert v-else-if="detailQuery.isError.value" variant="destructive" data-app-detail-error>
@@ -189,7 +199,7 @@ function handleDelete() {
           </AlertDescription>
         </Alert>
 
-        <div v-else-if="allApps.length === 0" class="flex flex-1 flex-col justify-center py-4">
+        <div v-else-if="allApps.length === 0" class="py-2">
           <AppBuilderHero
             :agents="availableAgents"
             :groups="groups"
@@ -289,6 +299,7 @@ function handleDelete() {
         @rollback="handleRollback"
         @delete="handleDelete"
       />
+      </div>
     </div>
   </AppShell>
 </template>
