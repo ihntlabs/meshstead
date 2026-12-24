@@ -392,6 +392,16 @@ export const keys = {
     /** Full detail and items for one list. */
     detail: (listId: string) => ['lists', 'detail', listId] as const,
   },
+  apps: {
+    /** Every Meshstead Apps query. */
+    root: () => ['apps'] as const,
+    /** All apps visible to the signed-in person. */
+    all: () => ['apps'] as const,
+    /** Detail and version metadata for one app. */
+    one: (id: string) => ['apps', id] as const,
+    /** Immutable HTML bundle for one app version. */
+    bundle: (id: string, version: number) => ['apps', id, 'bundle', version] as const,
+  },
   oauthClients: {
     /** Every OAuth app configuration & availability query. */
     root: () => ['oauth-clients'] as const,
