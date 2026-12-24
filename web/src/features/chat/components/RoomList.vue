@@ -110,7 +110,7 @@ const itemClass = (active: boolean) =>
   )
 
 const sectionHeaderClass =
-  'flex min-h-9 w-full items-center gap-1.5 rounded-xl px-2.5 text-left text-[0.8125rem] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'
+  'flex min-h-9 w-full items-center gap-1.5 rounded-xl px-2.5 text-left text-[0.8125rem] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11'
 </script>
 
 <template>
@@ -125,7 +125,7 @@ const sectionHeaderClass =
     <button
       type="button"
       data-quick-jump
-      class="flex min-h-9 w-full items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"
+      class="flex min-h-9 w-full items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
       @click="openQuickJump"
     >
       <Search class="size-3.5 shrink-0" aria-hidden="true" />

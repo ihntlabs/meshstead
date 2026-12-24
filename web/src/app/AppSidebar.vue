@@ -78,7 +78,7 @@ async function signOut() {
         <div class="mb-3 flex flex-col gap-0.5 px-1">
           <button
             type="button"
-            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
             :class="route?.path?.startsWith('/boards') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
             @click="router.push('/boards')"
           >
@@ -87,7 +87,7 @@ async function signOut() {
           </button>
           <button
             type="button"
-            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
             :class="route?.path?.startsWith('/lists') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
             @click="router.push('/lists')"
           >
@@ -136,7 +136,7 @@ async function signOut() {
         v-if="appVersionLabel"
         type="button"
         data-app-version
-        class="mt-0.5 flex min-h-7 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left font-mono text-[0.7rem] text-muted-foreground tabular-nums transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-10"
+        class="mt-0.5 flex min-h-7 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left font-mono text-[0.7rem] text-muted-foreground tabular-nums transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
         :aria-label="versionCopied ? 'Copied Meshstead version' : `Copy ${appVersionLabel}`"
         :title="`${appVersionLabel} — click to copy`"
         @click="copyVersionText(appVersionLabel)"

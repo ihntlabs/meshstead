@@ -295,7 +295,7 @@ function onKeydown(e: KeyboardEvent) {
           @paste="onPaste"
         />
       </div>
-      <div class="flex items-center justify-between gap-2 pt-0.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <div class="flex items-center gap-0.5" data-composer-toolbar>
           <input
             ref="fileInputEl"
@@ -310,7 +310,7 @@ function onKeydown(e: KeyboardEvent) {
             type="button"
             variant="ghost"
             size="icon-sm"
-            class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
+            class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-10"
             :disabled="disabled || attachments.length >= maxAttachments"
             aria-label="Attach files"
             title="Attach files"
@@ -324,7 +324,7 @@ function onKeydown(e: KeyboardEvent) {
             size="icon-sm"
             data-emoji-button
             :class="[
-              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground',
+              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-10',
               emojiPickerOpen && 'bg-muted text-foreground',
             ]"
             :disabled="disabled"
@@ -340,7 +340,7 @@ function onKeydown(e: KeyboardEvent) {
             variant="ghost"
             size="icon-sm"
             :class="[
-              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground',
+              'shrink-0 rounded-pill text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-10',
               gifPickerOpen && 'bg-muted text-foreground',
             ]"
             :disabled="disabled"
@@ -357,7 +357,7 @@ function onKeydown(e: KeyboardEvent) {
             size="icon-sm"
             data-voice-mic
             :class="[
-              'shrink-0 rounded-pill',
+              'shrink-0 rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-10',
               recording ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
             ]"
             :disabled="disabled || transcribing"
@@ -376,7 +376,7 @@ function onKeydown(e: KeyboardEvent) {
             size="icon-sm"
             data-voice-call-toggle
             :class="[
-              'shrink-0 rounded-pill',
+              'shrink-0 rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-10',
               voiceCallActive ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
             ]"
             :disabled="disabled"
@@ -394,7 +394,7 @@ function onKeydown(e: KeyboardEvent) {
             v-model="reasoningEffort"
             :disabled="disabled"
           />
-          <Button type="submit" size="icon-sm" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
+          <Button type="submit" size="icon-sm" class="send rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
             <Spinner v-if="busy" />
             <ArrowUp v-else class="send-arrow" />
           </Button>

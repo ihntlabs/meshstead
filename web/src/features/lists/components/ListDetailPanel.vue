@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ArrowLeft, Pencil, Plus, Trash2, X } from '@lucide/vue'
+import { ArrowLeft, Check, Pencil, Plus, Trash2, X } from '@lucide/vue'
 import { computed, shallowRef, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
-import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import type { SharedListDetail, SharedListItem } from '../api'
 
@@ -92,13 +91,13 @@ function saveEditItem(item: SharedListItem) {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col gap-4">
-    <header class="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
+    <header class="flex flex-col gap-3 border-b border-border pb-3 sm:flex-row sm:items-start sm:justify-between">
+      <div class="flex min-w-0 items-start gap-2 sm:flex-1">
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          class="min-h-10 min-w-10 shrink-0 md:hidden"
+          class="min-h-10 min-w-10 shrink-0 md:hidden pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label="Back to lists"
           @click="emit('back')"
         >
@@ -107,11 +106,11 @@ function saveEditItem(item: SharedListItem) {
         <div class="min-w-0 flex-1">
           <form v-if="renaming" class="flex items-center gap-2" @submit.prevent="saveRename">
             <Input v-model="renameDraft" maxlength="100" class="h-9 max-w-sm" aria-label="List name" />
-            <Button type="submit" size="sm" variant="default">Save</Button>
-            <Button type="button" size="sm" variant="ghost" @click="renaming = false">Cancel</Button>
+            <Button type="submit" size="sm" variant="default" class="pointer-coarse:min-h-11">Save</Button>
+            <Button type="button" size="sm" variant="ghost" class="pointer-coarse:min-h-11" @click="renaming = false">Cancel</Button>
           </form>
           <div v-else class="flex flex-wrap items-center gap-2">
-            <h2 class="truncate text-lg font-semibold">{{ list.name }}</h2>
+            <h2 class="min-w-0 break-words text-lg leading-snug font-semibold sm:truncate">{{ list.name }}</h2>
             <Badge variant="secondary">{{ list.scopeKind === 'room' ? list.roomName ?? 'Room' : 'Personal' }}</Badge>
             <Badge v-if="list.roomArchived" variant="outline">Archived</Badge>
             <Button
@@ -119,7 +118,7 @@ function saveEditItem(item: SharedListItem) {
               type="button"
               variant="ghost"
               size="icon"
-              class="size-8"
+              class="size-8 shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               aria-label="Rename list"
               @click="startRename"
             >
@@ -132,13 +131,13 @@ function saveEditItem(item: SharedListItem) {
         </div>
       </div>
 
-      <div v-if="!readOnly" class="flex flex-wrap items-center gap-2">
+      <div v-if="!readOnly" class="flex flex-wrap items-center gap-2 sm:shrink-0">
         <Button
           v-if="doneCount > 0"
           type="button"
           variant="outline"
           size="sm"
-          class="min-h-9"
+          class="min-h-9 pointer-coarse:min-h-11"
           :disabled="busy"
           @click="emit('clearCompleted')"
         >
@@ -148,7 +147,7 @@ function saveEditItem(item: SharedListItem) {
           type="button"
           variant="outline"
           size="sm"
-          class="min-h-9 text-destructive hover:text-destructive"
+          class="min-h-9 text-destructive hover:text-destructive pointer-coarse:min-h-11"
           :disabled="busy"
           @click="confirmDeleteOpen = true"
         >
@@ -170,7 +169,7 @@ function saveEditItem(item: SharedListItem) {
         :placeholder="atCapacity ? 'List is full (200 items max)' : 'Add an item…'"
         aria-label="New list item"
       />
-      <Button type="submit" :disabled="busy || atCapacity || !newItemText.trim()" class="min-h-10 shrink-0">
+      <Button type="submit" :disabled="busy || atCapacity || !newItemText.trim()" class="min-h-10 shrink-0 pointer-coarse:min-h-11">
         <Plus class="mr-1 size-4" />
         Add
       </Button>
@@ -184,15 +183,25 @@ function saveEditItem(item: SharedListItem) {
       <li
         v-for="item in list.items"
         :key="item.id"
-        class="group flex min-h-12 items-center gap-3 px-3 py-2"
+        class="group flex min-h-12 items-center gap-2 px-2 py-1.5 sm:gap-3 sm:px-3 sm:py-2"
       >
-        <Checkbox
-          :model-value="item.done"
+        <button
+          type="button"
+          role="checkbox"
+          :aria-checked="item.done"
           :aria-label="item.done ? `Mark ${item.text} not done` : `Mark ${item.text} done`"
           :disabled="readOnly"
-          class="size-5 shrink-0"
-          @update:model-value="() => emit('toggleItem', item)"
-        />
+          class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          @click="!readOnly && emit('toggleItem', item)"
+        >
+          <span
+            class="flex size-5 items-center justify-center rounded-sm border transition-colors"
+            :class="item.done ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-card dark:bg-input/30'"
+            aria-hidden="true"
+          >
+            <Check v-if="item.done" class="size-4" />
+          </span>
+        </button>
 
         <form v-if="editingItemId === item.id" class="flex min-w-0 flex-1 items-center gap-2" @submit.prevent="saveEditItem(item)">
           <Input v-model="editingItemText" maxlength="500" class="h-8 flex-1" aria-label="Edit item text" />
@@ -216,7 +225,7 @@ function saveEditItem(item: SharedListItem) {
             type="button"
             variant="ghost"
             size="icon"
-            class="size-9"
+            class="size-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             :aria-label="`Edit ${item.text}`"
             @click="startEditItem(item)"
           >
@@ -226,7 +235,7 @@ function saveEditItem(item: SharedListItem) {
             type="button"
             variant="ghost"
             size="icon"
-            class="size-9 text-destructive hover:text-destructive"
+            class="size-9 text-destructive hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11"
             :aria-label="`Delete ${item.text}`"
             @click="emit('deleteItem', item)"
           >
