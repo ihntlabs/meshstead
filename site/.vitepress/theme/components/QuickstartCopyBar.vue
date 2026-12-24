@@ -43,23 +43,35 @@ watch(copyError, (hasError) => {
   onWatcherCleanup(() => window.clearTimeout(timer))
 })
 
+function execCommandCopy(text: string): boolean {
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  try {
+    return document.execCommand('copy')
+  } finally {
+    document.body.removeChild(textarea)
+  }
+}
+
 async function copyCommand() {
   const text = activeCommand.value
   try {
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text)
-    } else {
-      const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.setAttribute('readonly', '')
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.appendChild(textarea)
-      textarea.select()
-      const ok = document.execCommand('copy')
-      document.body.removeChild(textarea)
-      if (!ok) throw new Error('Copy command failed')
+      try {
+        await navigator.clipboard.writeText(text)
+        copyError.value = false
+        copied.value = true
+        return
+      } catch {
+        // Fall through to execCommand when Clipboard API permission is denied (e.g. headless / HTTP).
+      }
     }
+    if (!execCommandCopy(text)) throw new Error('Copy command failed')
     copyError.value = false
     copied.value = true
   } catch {

@@ -64,7 +64,7 @@ What `--clone` guarantees:
 ```bash
 meshstead-node policy show
 meshstead-node policy set-files allow-in-roots
-meshstead-node policy add-root ~/src/my-project
+meshstead-node policy add-root my-project ~/src/my-project
 meshstead-node policy set-shell ask
 meshstead-node policy set-screen ask      # opt-in device_screenshot
 meshstead-node policy set-cua lease       # opt-in device_cua (1-15m window)
