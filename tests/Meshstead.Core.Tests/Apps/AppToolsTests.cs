@@ -2,6 +2,7 @@ using System.Text.Json;
 using Meshstead.Apps;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
+using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Apps;
 using Microsoft.Extensions.Configuration;
@@ -53,6 +54,9 @@ public class AppToolsTests
         toolTypes.ShouldContain(typeof(AppListTool));
         toolTypes.ShouldContain(typeof(AppReadStateTool));
         toolTypes.ShouldContain(typeof(AppWriteStateTool));
+        toolTypes.ShouldContain(typeof(AppSqlQueryTool));
+        toolTypes.ShouldContain(typeof(AppSqlExecTool));
+        toolTypes.ShouldContain(typeof(AppGetBundleTool));
 
         ToolGroups.Apps.ShouldBe("Apps");
         McpToolSearch.SpecialtyBuiltInGroups.ShouldContain(ToolGroups.Apps);
@@ -62,10 +66,17 @@ public class AppToolsTests
         new AppPublishTool(clock).Definition.Effect.ShouldBe(ToolEffect.Write);
         new AppListTool().Definition.Group.ShouldBe(ToolGroups.Apps);
         new AppListTool().Definition.Effect.ShouldBe(ToolEffect.Read);
+        new AppListTool().Definition.Description.ShouldContain("source_workspace_path");
         new AppReadStateTool().Definition.Group.ShouldBe(ToolGroups.Apps);
         new AppReadStateTool().Definition.Effect.ShouldBe(ToolEffect.Read);
         new AppWriteStateTool(clock).Definition.Group.ShouldBe(ToolGroups.Apps);
         new AppWriteStateTool(clock).Definition.Effect.ShouldBe(ToolEffect.Write);
+        new AppSqlQueryTool().Definition.Group.ShouldBe(ToolGroups.Apps);
+        new AppSqlQueryTool().Definition.Effect.ShouldBe(ToolEffect.Read);
+        new AppSqlExecTool().Definition.Group.ShouldBe(ToolGroups.Apps);
+        new AppSqlExecTool().Definition.Effect.ShouldBe(ToolEffect.Write);
+        new AppGetBundleTool().Definition.Group.ShouldBe(ToolGroups.Apps);
+        new AppGetBundleTool().Definition.Effect.ShouldBe(ToolEffect.Read);
     }
 
     [Fact]
@@ -73,19 +84,106 @@ public class AppToolsTests
     {
         var desc = new AppPublishTool(new FixedClock(Now)).Definition.Description;
 
-        desc.ShouldContain("2 MiB");
-        desc.ShouldContain("inline CSS/JS");
+        desc.Length.ShouldBeLessThanOrEqualTo(ToolRegistry.MaxDescriptionChars);
+        desc.ShouldContain("5 MiB");
+        desc.ShouldContain("32 assets");
         desc.ShouldContain("connect-src 'none'");
-        desc.ShouldContain("no external CDNs");
-        desc.ShouldContain("window.meshstead.storage");
-        desc.ShouldContain("200 keys");
-        desc.ShouldContain("64 KiB");
-        desc.ShouldContain("no SQL");
+        desc.ShouldContain("window.meshstead.db");
+        desc.ShouldContain("50 MiB SQLite");
+        desc.ShouldContain("files.{list,upload,getDataUrl,delete}");
+        desc.ShouldContain("no SVG");
+        desc.ShouldContain("lists.{list,addItem,addItems}");
+        desc.ShouldContain("storage");
+        desc.ShouldContain("onThemeChange");
+        desc.ShouldContain("--color-background-primary");
+        desc.ShouldContain("--color-text-primary");
+        desc.ShouldContain("--color-background-inverse");
+        desc.ShouldContain("--color-border-primary");
+        desc.ShouldContain("app_sql_query");
+        desc.ShouldContain("app_sql_exec");
         desc.ShouldContain("app_write_state");
+        desc.ShouldContain("app_get_bundle");
         desc.ShouldContain("CRM");
         desc.ShouldContain("ERP");
-        desc.ShouldContain("backend server");
+        desc.ShouldContain("public websites");
+        desc.ShouldContain("backend servers");
         desc.ShouldContain("standalone project");
+    }
+
+    private sealed class StaticSecrets(params string[] values) : IKnownSecrets
+    {
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(values);
+    }
+
+    private sealed class ThrowingSecrets : IKnownSecrets
+    {
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => throw new InvalidOperationException("vault down");
+    }
+
+    [Fact]
+    public async Task sql_tools_validate_arguments_and_exec_fails_closed_on_secrets()
+    {
+        var secret = "sk-test-secret-for-sql-exec-999999";
+        var services = new ServiceCollection()
+            .AddSingleton<IKnownSecrets>(new StaticSecrets(secret))
+            .BuildServiceProvider();
+        var query = new AppSqlQueryTool();
+        var exec = new AppSqlExecTool();
+
+        // Missing or empty sql.
+        (await query.InvokeAsync(
+            Call(AppSqlQueryTool.Name, new { app = "my-app", sql = "  " }),
+            Ctx(), services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Non-array params.
+        (await query.InvokeAsync(
+            Call(AppSqlQueryTool.Name, new { app = "my-app", sql = "SELECT 1", @params = "bad" }),
+            Ctx(), services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Too many params.
+        (await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "my-app", sql = "SELECT 1", @params = Enumerable.Range(0, AppSqliteService.MaxParams + 1).ToArray() }),
+            Ctx(), services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Failed);
+
+        // Secret inside sql text refused before touching DB.
+        var secretInSql = await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "my-app", sql = $"INSERT INTO notes VALUES ('{secret}')" }),
+            Ctx(), services, CancellationToken.None);
+        secretInSql.Outcome.ShouldBe(ToolOutcome.Failed);
+        secretInSql.Content.ShouldContain("secret");
+
+        // Secret inside params refused before touching DB.
+        var secretInParams = await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "my-app", sql = "INSERT INTO notes VALUES (?)", @params = new[] { secret } }),
+            Ctx(), services, CancellationToken.None);
+        secretInParams.Outcome.ShouldBe(ToolOutcome.Failed);
+        secretInParams.Content.ShouldContain("secret");
+
+        // Secret store failure fails closed.
+        var brokenServices = new ServiceCollection()
+            .AddSingleton<IKnownSecrets>(new ThrowingSecrets())
+            .BuildServiceProvider();
+        var unavailable = await exec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "my-app", sql = "INSERT INTO notes VALUES ('ok')" }),
+            Ctx(), brokenServices, CancellationToken.None);
+        unavailable.Outcome.ShouldBe(ToolOutcome.Failed);
+        unavailable.Content.ShouldContain("secret hygiene");
+    }
+
+    [Fact]
+    public async Task app_get_bundle_validates_arguments_before_touching_storage()
+    {
+        var services = new ServiceCollection().BuildServiceProvider();
+        var tool = new AppGetBundleTool();
+
+        (await tool.InvokeAsync(Call(AppGetBundleTool.Name, new { }), Ctx(), services, CancellationToken.None))
+            .Outcome.ShouldBe(ToolOutcome.Failed);
+        (await tool.InvokeAsync(Call(AppGetBundleTool.Name, new { app = "my-app", version = 0 }), Ctx(), services, CancellationToken.None))
+            .Outcome.ShouldBe(ToolOutcome.Failed);
+        (await tool.InvokeAsync(Call(AppGetBundleTool.Name, new { app = "my-app", offset = -1 }), Ctx(), services, CancellationToken.None))
+            .Outcome.ShouldBe(ToolOutcome.Failed);
+        (await tool.InvokeAsync(Call(AppGetBundleTool.Name, new { app = "my-app", maxChars = AppGetBundleTool.MaxAllowedChars + 1 }), Ctx(), services, CancellationToken.None))
+            .Outcome.ShouldBe(ToolOutcome.Failed);
     }
 
     [Fact]

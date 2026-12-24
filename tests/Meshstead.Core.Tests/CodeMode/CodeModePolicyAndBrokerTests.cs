@@ -252,6 +252,36 @@ public sealed class CodeModePolicyAndBrokerTests
     }
 
     [Fact]
+    public void Policy_allows_read_only_app_tools_and_blocks_mutating_app_tools()
+    {
+        var policy = new CodeModeToolPolicy();
+        var appTools = new[]
+        {
+            "app_list", "app_read_state", "app_sql_query", "app_get_bundle",
+            "app_publish", "app_write_state", "app_sql_exec",
+        };
+        var lease = CodeModeLease.Mint(RoomKey, MakeContext(), appTools.ToFrozenSet(StringComparer.Ordinal),
+            DateTimeOffset.UtcNow.AddMinutes(5));
+        var org = MakeOrgDoc();
+
+        policy.EvaluateBuiltIn("app_list", new StubTool("app_list", ToolEffect.Read, ToolGroups.Apps), lease, org)
+            .Allowed.ShouldBeTrue();
+        policy.EvaluateBuiltIn("app_read_state", new StubTool("app_read_state", ToolEffect.Read, ToolGroups.Apps), lease, org)
+            .Allowed.ShouldBeTrue();
+        policy.EvaluateBuiltIn("app_sql_query", new StubTool("app_sql_query", ToolEffect.Read, ToolGroups.Apps), lease, org)
+            .Allowed.ShouldBeTrue();
+        policy.EvaluateBuiltIn("app_get_bundle", new StubTool("app_get_bundle", ToolEffect.Read, ToolGroups.Apps), lease, org)
+            .Allowed.ShouldBeTrue();
+
+        policy.EvaluateBuiltIn("app_publish", new StubTool("app_publish", ToolEffect.Write, ToolGroups.Apps), lease, org)
+            .ErrorCode.ShouldBe(CodeModeToolPolicy.MutatingTool);
+        policy.EvaluateBuiltIn("app_write_state", new StubTool("app_write_state", ToolEffect.Write, ToolGroups.Apps), lease, org)
+            .ErrorCode.ShouldBe(CodeModeToolPolicy.MutatingTool);
+        policy.EvaluateBuiltIn("app_sql_exec", new StubTool("app_sql_exec", ToolEffect.Write, ToolGroups.Apps), lease, org)
+            .ErrorCode.ShouldBe(CodeModeToolPolicy.MutatingTool);
+    }
+
+    [Fact]
     public void Policy_enforces_trusted_read_model_visible_enabled_for_mcp()
     {
         var policy = new CodeModeToolPolicy();

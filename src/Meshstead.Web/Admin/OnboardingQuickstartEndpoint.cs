@@ -120,6 +120,9 @@ public static class OnboardingQuickstartEndpoint
         AppToolNames.List,
         AppToolNames.ReadState,
         AppToolNames.WriteState,
+        AppToolNames.SqlQuery,
+        AppToolNames.SqlExec,
+        AppToolNames.GetBundle,
         JobTools.List,
         JobTools.Manage,
         // Boards & cards
