@@ -245,7 +245,12 @@ public static class RunExternalAgentTurnHandler
         if (bindingMatches)
         {
             boundRootAlias = binding!.RootAlias;
-            boundMode = binding.TargetKind == WorkspaceTargetKind.NodeWorktree ? 1 : 0;
+            boundMode = binding.TargetKind switch
+            {
+                WorkspaceTargetKind.NodeWorktree => 1, // WsTargetMode.Worktree
+                WorkspaceTargetKind.NodeClone => 2,    // WsTargetMode.Clone
+                _ => 0,                                // WsTargetMode.Direct
+            };
             worktreeBranch = binding.WorktreeBranch;
             workspaceKey = binding.WorkspaceKey;
         }

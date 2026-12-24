@@ -36,6 +36,7 @@ watch(
 )
 
 const isConnected = computed(() => Boolean(props.card.account))
+const reconnectRequired = computed(() => props.card.reconnectRequired === true)
 const showForm = computed(() => !isConnected.value || editingCredentials.value || Boolean(props.error))
 
 const addressModel = computed({
@@ -50,9 +51,20 @@ const secretModel = computed({
 
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const connectedDate = computed(() => (props.card.connectedAt ? day.format(new Date(props.card.connectedAt)) : ''))
+const expiresLabel = computed(() =>
+  props.card.accessTokenExpiresAt ? new Date(props.card.accessTokenExpiresAt).toLocaleString() : '',
+)
 const submitLabel = computed(() =>
   props.card.account ? (props.card.addressLabel ? 'Update' : 'Replace token') : 'Connect',
 )
+
+function handleReconnect() {
+  if (props.card.oauth?.available) {
+    emit('oauthConnect', props.card.oauth.scopeOptions[0]?.id ?? null)
+    return
+  }
+  editingCredentials.value = true
+}
 </script>
 
 <template>
@@ -65,17 +77,39 @@ const submitLabel = computed(() =>
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
-          <Badge v-if="isConnected" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
+          <Badge
+            v-if="reconnectRequired"
+            variant="outline"
+            data-reconnect-required
+            class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+          >
+            Reconnect required
+          </Badge>
+          <Badge v-else-if="isConnected" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
             Connected
           </Badge>
         </div>
         <div v-if="card.account" class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted-foreground">
-          <p data-connected>Connected as {{ card.account }} since {{ connectedDate }}</p>
+          <p data-connected>
+            Connected as {{ card.account }} since {{ connectedDate }}
+            <span v-if="expiresLabel"> · Token expires {{ expiresLabel }}</span>
+          </p>
           <p v-if="card.address" data-address class="font-mono text-xs">{{ card.address }}</p>
         </div>
       </div>
 
       <div v-if="isConnected" class="flex shrink-0 flex-wrap items-center gap-2">
+        <Button
+          v-if="reconnectRequired"
+          type="button"
+          size="sm"
+          data-reconnect-action
+          class="min-h-9 pointer-coarse:min-h-11"
+          :disabled="busy"
+          @click="handleReconnect"
+        >
+          Reconnect
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -101,6 +135,15 @@ const submitLabel = computed(() =>
         </Button>
       </div>
     </div>
+
+    <p
+      v-if="reconnectRequired && card.lastRefreshError"
+      data-refresh-error
+      role="status"
+      class="rounded-xl border border-status-warning/40 bg-status-warning/10 px-3.5 py-2.5 text-sm text-status-warning"
+    >
+      {{ card.lastRefreshError }}
+    </p>
 
     <p v-if="error" data-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm font-semibold text-destructive">{{ error }}</p>
 

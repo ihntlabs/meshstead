@@ -388,6 +388,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
             WorkspacePosture = _policyConfig.WorkspacePosture,
             WorkspaceRoots = [.. _policyConfig.WorkspaceRoots],
             AllowGitWorktrees = _policyConfig.AllowGitWorktrees,
+            AllowGitClones = _policyConfig.AllowGitClones,
+            CloneOnly = _policyConfig.CloneOnly,
             AllowSshAuthSock = _policyConfig.AllowSshAuthSock,
             AcpAgents = [.. _policyConfig.AcpAgents],
         };
@@ -609,6 +611,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         WorkspacePosture = src.WorkspacePosture,
         WorkspaceRoots = [.. src.WorkspaceRoots],
         AllowGitWorktrees = src.AllowGitWorktrees,
+        AllowGitClones = src.AllowGitClones,
+        CloneOnly = src.CloneOnly,
         AllowSshAuthSock = src.AllowSshAuthSock,
         AcpAgents = [.. src.AcpAgents],
     };

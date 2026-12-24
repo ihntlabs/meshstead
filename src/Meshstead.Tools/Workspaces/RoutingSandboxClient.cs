@@ -593,19 +593,33 @@ public sealed class RoutingSandboxClient(
             EnsureOk(stopResult);
         }
 
-        // [P0] NEVER delete host files on NodeDirect. Only remove isolated git worktrees.
-        if (binding.TargetKind != WorkspaceTargetKind.NodeWorktree)
+        // [P0] NEVER delete host files on NodeDirect. Only remove isolated git worktrees or git clones.
+        if (binding.TargetKind == WorkspaceTargetKind.NodeWorktree)
+        {
+            var removeArgs = new WsWorktreeRemoveArgs(binding.WorkspaceKey, binding.RootAlias);
+            var removeResult = await InvokeAsync(
+                binding,
+                NodeWorkspaceToolNames.WorktreeRemove,
+                JsonSerializer.Serialize(removeArgs, NodeProtocolJsonContext.Default.WsWorktreeRemoveArgs),
+                ct);
+
+            if (!removeResult.Ok && !IsOfflineOrPaused(removeResult.ErrorCode))
+                EnsureOk(removeResult);
             return;
+        }
 
-        var removeArgs = new WsWorktreeRemoveArgs(binding.WorkspaceKey, binding.RootAlias);
-        var removeResult = await InvokeAsync(
-            binding,
-            NodeWorkspaceToolNames.WorktreeRemove,
-            JsonSerializer.Serialize(removeArgs, NodeProtocolJsonContext.Default.WsWorktreeRemoveArgs),
-            ct);
+        if (binding.TargetKind == WorkspaceTargetKind.NodeClone)
+        {
+            var removeArgs = new WsCloneRemoveArgs(binding.WorkspaceKey, binding.RootAlias);
+            var removeResult = await InvokeAsync(
+                binding,
+                NodeWorkspaceToolNames.CloneRemove,
+                JsonSerializer.Serialize(removeArgs, NodeProtocolJsonContext.Default.WsCloneRemoveArgs),
+                ct);
 
-        if (!removeResult.Ok && !IsOfflineOrPaused(removeResult.ErrorCode))
-            EnsureOk(removeResult);
+            if (!removeResult.Ok && !IsOfflineOrPaused(removeResult.ErrorCode))
+                EnsureOk(removeResult);
+        }
     }
 
     public async Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
@@ -834,8 +848,12 @@ public sealed class RoutingSandboxClient(
         };
     }
 
-    private static WsTargetMode ToMode(WorkspaceTargetKind kind) =>
-        kind == WorkspaceTargetKind.NodeWorktree ? WsTargetMode.Worktree : WsTargetMode.Direct;
+    private static WsTargetMode ToMode(WorkspaceTargetKind kind) => kind switch
+    {
+        WorkspaceTargetKind.NodeWorktree => WsTargetMode.Worktree,
+        WorkspaceTargetKind.NodeClone => WsTargetMode.Clone,
+        _ => WsTargetMode.Direct,
+    };
 
     private static WsGitCheckpointMode ResolveCheckpointMode(WorkspaceBinding binding, string? checkpointId) =>
         !string.IsNullOrWhiteSpace(checkpointId) && binding.GitCheckpointMode == GitCheckpointMode.GitStash

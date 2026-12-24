@@ -168,7 +168,9 @@ public sealed class SignalRNodeClient
                 WorkspacePosture: NodeWorkspacePosture.Scrubbed,
                 AllowGitWorktrees: false,
                 WorkspaceRoots: [],
-                Agents: []));
+                Agents: [],
+                AllowGitClones: false,
+                CloneOnly: false));
         }
 
         if (_policy.Profile == NodeDeviceProfile.WorkspaceHost)
@@ -187,7 +189,9 @@ public sealed class SignalRNodeClient
                 WorkspacePosture: _policy.WorkspacePosture,
                 AllowGitWorktrees: _policy.AllowGitWorktrees,
                 WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots(),
-                Agents: _policy.GetAdvertisedAgents()));
+                Agents: _policy.GetAdvertisedAgents(),
+                AllowGitClones: _policy.AllowGitClones,
+                CloneOnly: _policy.CloneOnly));
         }
 
         return NodeMcpPayloadCapper.CapHello(new NodeHello(
@@ -203,7 +207,9 @@ public sealed class SignalRNodeClient
             WorkspacePosture: _policy.WorkspacePosture,
             AllowGitWorktrees: _policy.AllowGitWorktrees,
             WorkspaceRoots: _policy.GetAdvertisedWorkspaceRoots(),
-            Agents: _policy.GetAdvertisedAgents()));
+            Agents: _policy.GetAdvertisedAgents(),
+            AllowGitClones: _policy.AllowGitClones,
+            CloneOnly: _policy.CloneOnly));
     }
 
     public NodeDaemonStatus GetStatus(int pendingApprovals) => new(

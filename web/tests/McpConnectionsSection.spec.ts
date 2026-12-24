@@ -122,4 +122,36 @@ describe('McpConnectionsSection', () => {
     await flush()
     expect(router.currentRoute.value.query.oauth_connected).toBeUndefined()
   })
+
+  it('shows_reconnect_required_badge_and_last_refresh_error', async () => {
+    const { wrapper } = await mountSection({
+      'GET /api/me/mcp/oauth': {
+        status: 200,
+        body: [
+          {
+            slug: 'slack',
+            name: 'Slack',
+            url: 'https://mcp.slack.com/mcp',
+            ready: true,
+            connected: true,
+            connectedAt: '2026-12-10T10:00:00Z',
+            accessTokenExpiresAt: '2026-12-10T11:00:00Z',
+            hasRefreshToken: true,
+            grantedScopes: 'read',
+            needsReconnect: true,
+            reconnectRequired: true,
+            lastRefreshError: 'Grant revoked by provider.',
+          },
+        ],
+      },
+    })
+
+    const badge = wrapper.get('[data-reconnect-required]')
+    expect(badge.text()).toBe('Reconnect required')
+    expect(badge.classes()).toEqual(
+      expect.arrayContaining(['bg-status-warning/15', 'text-status-warning', 'border-status-warning/40']),
+    )
+    expect(wrapper.get('[data-refresh-error]').text()).toBe('Grant revoked by provider.')
+    expect(wrapper.get('[data-mcp-oauth-connect="slack"]').classes()).toContain('pointer-coarse:min-h-11')
+  })
 })

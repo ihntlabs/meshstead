@@ -9,6 +9,7 @@ public enum WorkspaceTargetKind
     NodeWorktree = 1,
     NodeDirect = 2,
     SshHost = 3,
+    NodeClone = 4,
 }
 
 /// <summary>Optional Git checkpoint strategy used on mutating node workspace calls.</summary>

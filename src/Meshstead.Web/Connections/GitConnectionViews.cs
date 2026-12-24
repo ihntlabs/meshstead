@@ -25,12 +25,20 @@ public sealed record ConnectionOAuthView(bool Available, IReadOnlyList<OAuthScop
 public sealed record GitConnectionView(
     Guid? Id, string Kind, string DisplayName, string SecretLabel, string SecretHelp,
     string? HelpUrl, string? Account, DateTimeOffset? ConnectedAt,
-    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null)
+    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReconnectRequired = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? AccessTokenExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasRefreshToken = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null)
 {
     /// <summary>The card for <paramref name="kind"/>: <paramref name="connection"/>'s state where the caller has connected one.</summary>
     public static GitConnectionView Of(IGitConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
         connection?.Id, kind.Id, kind.DisplayName, kind.SecretLabel, kind.SecretHelp, kind.HelpUrl,
-        connection?.Account, connection?.ConnectedAt, oauth);
+        connection?.Account, connection?.ConnectedAt, oauth,
+        connection?.ReconnectRequired ?? false,
+        connection?.AccessTokenExpiresAt,
+        connection?.RefreshTokenBlobId is not null,
+        connection?.LastRefreshError);
 }
 
 /// <summary>

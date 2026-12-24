@@ -81,6 +81,7 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
                 NodeWorkspaceToolNames.ProcessKill => ExecuteProcessKill(request),
                 NodeWorkspaceToolNames.ProcessStopWorkspace => ExecuteProcessStopWorkspace(request),
                 NodeWorkspaceToolNames.WorktreeRemove => await ExecuteWorktreeRemoveAsync(request, ct).ConfigureAwait(false),
+                NodeWorkspaceToolNames.CloneRemove => await ExecuteCloneRemoveAsync(request, ct).ConfigureAwait(false),
                 NodeWorkspaceToolNames.GitCheckpoint => await ExecuteGitCheckpointAsync(request, ct).ConfigureAwait(false),
                 _ => Error(request.CallKey, NodeToolErrorCode.InvalidArgs, $"Unknown workspace tool '{request.Tool}'."),
             };
@@ -1071,6 +1072,9 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
         if (!TryDeserialize(request.ArgumentsJson, NodeProtocolJsonContext.Default.WsWorktreeRemoveArgs, out var args) || args is null)
             return Error(request.CallKey, NodeToolErrorCode.InvalidArgs, "Invalid ws_worktree_remove arguments.");
 
+        if (Policy.CloneOnly)
+            return Error(request.CallKey, NodeToolErrorCode.PolicyOff, "This node is running in --clone isolation mode; worktree removal is disabled.");
+
         StopWorkspaceProcesses(args.WorkspaceKey);
 
         if (!Policy.TryResolveWorkspaceRoot(args.RootAlias, out var canonicalRoot, out var isGitRepo, out var rootErr))
@@ -1112,6 +1116,53 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
                 await RunGitAsync(canonicalRoot, ["worktree", "prune"], ct).ConfigureAwait(false);
 
             return OkJson(request.CallKey, new WsWorktreeRemoveReply(Removed: true), NodeProtocolJsonContext.Default.WsWorktreeRemoveReply);
+        }
+        finally
+        {
+            _worktreeLock.Release();
+        }
+    }
+
+    private async Task<NodeToolResponse> ExecuteCloneRemoveAsync(NodeToolRequest request, CancellationToken ct)
+    {
+        if (!TryDeserialize(request.ArgumentsJson, NodeProtocolJsonContext.Default.WsCloneRemoveArgs, out var args) || args is null)
+            return Error(request.CallKey, NodeToolErrorCode.InvalidArgs, "Invalid ws_clone_remove arguments.");
+
+        StopWorkspaceProcesses(args.WorkspaceKey);
+
+        if (string.IsNullOrWhiteSpace(args.WorkspaceKey) || !NodeWorkspaceAlias.TryNormalize(args.RootAlias, out var normalizedAlias))
+            return Error(request.CallKey, NodeToolErrorCode.InvalidArgs, "Valid workspaceKey and rootAlias are required.");
+
+        var cloneBase = NodePolicy.CanonicalizePath(NodeClonePaths.ResolveClonesRootPath(Policy.HomeDir), Policy.HomeDir);
+        var slug = NodeClonePaths.BuildCloneSlug(normalizedAlias, args.WorkspaceKey);
+        var rawCloneDir = Path.Combine(cloneBase, slug);
+
+        if (IsDirectorySymlink(rawCloneDir))
+            return Error(request.CallKey, NodeToolErrorCode.PathDenied, "Refusing to remove symlinked clone directory.");
+
+        var cloneDir = NodePolicy.CanonicalizePath(rawCloneDir, Policy.HomeDir);
+        if (!NodePolicy.IsPathStrictlyWithinPrefix(cloneDir, cloneBase)
+            || Policy.IsPathInProtectedWorkspaceLocation(cloneDir))
+        {
+            return Error(request.CallKey, NodeToolErrorCode.PathDenied, "Refusing to remove path outside ~/.local/share/meshstead-node/clones/.");
+        }
+
+        await _worktreeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!Directory.Exists(cloneDir))
+                return OkJson(request.CallKey, new WsCloneRemoveReply(Removed: false), NodeProtocolJsonContext.Default.WsCloneRemoveReply);
+
+            var reCanonical = NodePolicy.CanonicalizePath(rawCloneDir, Policy.HomeDir);
+            if (!NodePolicy.IsPathStrictlyWithinPrefix(reCanonical, cloneBase)
+                || Policy.IsPathInProtectedWorkspaceLocation(reCanonical)
+                || IsDirectorySymlink(rawCloneDir))
+            {
+                return Error(request.CallKey, NodeToolErrorCode.PathDenied, "Refusing to remove path outside ~/.local/share/meshstead-node/clones/.");
+            }
+
+            Directory.Delete(reCanonical, recursive: true);
+            return OkJson(request.CallKey, new WsCloneRemoveReply(Removed: true), NodeProtocolJsonContext.Default.WsCloneRemoveReply);
         }
         finally
         {
@@ -1225,6 +1276,9 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(workspaceKey))
             return new TargetResolution(false, "", "", false, NodeToolErrorCode.InvalidArgs, "WorkspaceKey is required.");
 
+        if (Policy.CloneOnly && mode != WsTargetMode.Clone)
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.PolicyOff, "This node is running in --clone isolation mode; direct and worktree workspace access is refused.");
+
         if (!Policy.TryResolveWorkspaceRoot(rootAlias, out var canonicalRoot, out var isGitRepo, out var rootErr))
             return new TargetResolution(false, "", "", false, NodeToolErrorCode.PathDenied, rootErr);
 
@@ -1233,6 +1287,9 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
 
         if (mode == WsTargetMode.Direct)
             return new TargetResolution(true, canonicalRoot, canonicalRoot, isGitRepo, NodeToolErrorCode.None, null);
+
+        if (mode == WsTargetMode.Clone)
+            return await ResolveCloneTargetAsync(workspaceKey, rootAlias, canonicalRoot, isGitRepo, worktreeBranch, ct).ConfigureAwait(false);
 
         // Worktree mode
         if (!Policy.AllowGitWorktrees)
@@ -1273,6 +1330,64 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
             var resolved = NodePolicy.CanonicalizePath(canonicalWorktreeDir, Policy.HomeDir);
             if (!NodePolicy.IsPathStrictlyWithinPrefix(resolved, worktreeBase))
                 return new TargetResolution(false, "", "", true, NodeToolErrorCode.PathDenied, "Created worktree path escaped .meshstead/worktrees/.");
+
+            return new TargetResolution(true, resolved, canonicalRoot, true, NodeToolErrorCode.None, null);
+        }
+        finally
+        {
+            _worktreeLock.Release();
+        }
+    }
+
+    private async Task<TargetResolution> ResolveCloneTargetAsync(
+        string workspaceKey,
+        string rootAlias,
+        string canonicalRoot,
+        bool isGitRepo,
+        string? worktreeBranch,
+        CancellationToken ct)
+    {
+        if (!Policy.AllowGitClones)
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.PolicyOff, "Git clone workspaces are disabled by local policy.");
+
+        if (!isGitRepo)
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.InvalidArgs, $"Workspace root alias '{rootAlias}' is not a Git repository.");
+
+        var cloneBase = NodePolicy.CanonicalizePath(NodeClonePaths.ResolveClonesRootPath(Policy.HomeDir), Policy.HomeDir);
+        var slug = NodeClonePaths.BuildCloneSlug(rootAlias, workspaceKey);
+        var rawCloneDir = Path.Combine(cloneBase, slug);
+        if (IsDirectorySymlink(rawCloneDir))
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.PathDenied, "Clone path cannot be a symbolic link.");
+
+        var canonicalCloneDir = NodePolicy.CanonicalizePath(rawCloneDir, Policy.HomeDir);
+        if (!NodePolicy.IsPathStrictlyWithinPrefix(canonicalCloneDir, cloneBase))
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.PathDenied, "Clone path escapes ~/.local/share/meshstead-node/clones/.");
+
+        if (Policy.IsPathInProtectedWorkspaceLocation(canonicalCloneDir))
+            return new TargetResolution(false, "", "", false, NodeToolErrorCode.PathDenied, "Clone path resolves to a protected directory.");
+
+        if (HasGitMarker(canonicalCloneDir))
+            return new TargetResolution(true, canonicalCloneDir, canonicalRoot, true, NodeToolErrorCode.None, null);
+
+        await _worktreeLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (HasGitMarker(canonicalCloneDir))
+                return new TargetResolution(true, canonicalCloneDir, canonicalRoot, true, NodeToolErrorCode.None, null);
+
+            Directory.CreateDirectory(cloneBase);
+            var branch = NodeClonePaths.BuildBranchName(worktreeBranch, workspaceKey);
+            var cloneRes = await RunGitAsync(cloneBase, ["clone", "--no-hardlinks", "--local", "--", canonicalRoot, canonicalCloneDir], ct).ConfigureAwait(false);
+            if (cloneRes.ExitCode != 0)
+                return new TargetResolution(false, "", "", true, NodeToolErrorCode.ProcessFailed, $"git clone failed: {Scrub(cloneRes.Stderr.Trim())}");
+
+            var resolved = NodePolicy.CanonicalizePath(rawCloneDir, Policy.HomeDir);
+            if (!NodePolicy.IsPathStrictlyWithinPrefix(resolved, cloneBase) || Policy.IsPathInProtectedWorkspaceLocation(resolved))
+                return new TargetResolution(false, "", "", true, NodeToolErrorCode.PathDenied, "Created clone path escaped ~/.local/share/meshstead-node/clones/.");
+
+            var checkoutRes = await RunGitAsync(resolved, ["checkout", "-B", branch], ct).ConfigureAwait(false);
+            if (checkoutRes.ExitCode != 0)
+                return new TargetResolution(false, "", "", true, NodeToolErrorCode.ProcessFailed, $"git checkout -B failed: {Scrub(checkoutRes.Stderr.Trim())}");
 
             return new TargetResolution(true, resolved, canonicalRoot, true, NodeToolErrorCode.None, null);
         }
@@ -1433,6 +1548,18 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
     private static bool HasGitMarker(string dir) =>
         Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"));
 
+    private static bool IsDirectorySymlink(string path)
+    {
+        try
+        {
+            return new DirectoryInfo(path).LinkTarget is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string BuildSafeWorktreeSlug(string workspaceKey)
     {
         var sb = new StringBuilder(Math.Min(workspaceKey.Length, 48));
@@ -1450,26 +1577,8 @@ public sealed class NodeWorkspaceExecutor : IAsyncDisposable
         return $"{stem}-{hash}";
     }
 
-    private static string SanitizeBranchName(string? rawBranch, string workspaceKey)
-    {
-        if (!string.IsNullOrWhiteSpace(rawBranch))
-        {
-            var cleaned = rawBranch.Trim();
-            var sb = new StringBuilder(cleaned.Length);
-            foreach (var ch in cleaned)
-            {
-                if (ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_' or '/' or '.')
-                    sb.Append(ch);
-            }
-            var candidate = sb.ToString().Trim('/', '.', '-');
-            while (candidate.Contains("..", StringComparison.Ordinal))
-                candidate = candidate.Replace("..", ".", StringComparison.Ordinal);
-            if (candidate.Length > 0 && candidate.Length <= 80 && !candidate.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
-                return candidate;
-        }
-
-        return "meshstead/ws-" + ShortHashHex(workspaceKey);
-    }
+    private static string SanitizeBranchName(string? rawBranch, string workspaceKey) =>
+        NodeClonePaths.BuildBranchName(rawBranch, workspaceKey);
 
     private static string SanitizeCheckpointId(string raw)
     {

@@ -599,4 +599,62 @@ public sealed class RoutingSandboxClientTests
         (withoutManaged is not (NoSandboxClient or RoutingSandboxClient { HasManagedSandbox: false })).ShouldBeFalse();
         (withManaged is not (NoSandboxClient or RoutingSandboxClient { HasManagedSandbox: false })).ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task NodeClone_RoutesToCloneMode_AndDeleteInvokesCloneRemove()
+    {
+        var inner = new RecordingSandboxClient();
+        var bridge = new RecordingNodeBridge(req => req.Tool switch
+        {
+            NodeWorkspaceToolNames.ReadFile => new NodeWorkspaceCallResult(
+                true, JsonSerializer.Serialize(new WsReadFileReply(true, "hello clone", 11, false, false), NodeProtocolJsonContext.Default.WsReadFileReply)),
+            NodeWorkspaceToolNames.ProcessStopWorkspace => new NodeWorkspaceCallResult(
+                true, JsonSerializer.Serialize(new WsProcessStopWorkspaceReply(0), NodeProtocolJsonContext.Default.WsProcessStopWorkspaceReply)),
+            NodeWorkspaceToolNames.CloneRemove => new NodeWorkspaceCallResult(
+                true, JsonSerializer.Serialize(new WsCloneRemoveReply(true), NodeProtocolJsonContext.Default.WsCloneRemoveReply)),
+            _ => throw new ShouldAssertException($"Unexpected tool: {req.Tool}"),
+        });
+
+        var cloneBinding = new WorkspaceBinding
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Org,
+            WorkspaceKey = PersonalKey,
+            TargetKind = WorkspaceTargetKind.NodeClone,
+            OwnerPersonId = Owner,
+            DeviceId = Device,
+            RootAlias = "demo",
+            WorktreeBranch = "meshstead/clone-test",
+            GitCheckpointMode = GitCheckpointMode.Off,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        };
+
+        var client = new RoutingSandboxClient(inner, bridge, (_, _) => Task.FromResult<WorkspaceBinding?>(cloneBinding));
+        using (WorkspaceExecutionContext.PushTurn(SampleTurn()))
+        {
+            var file = await client.ReadFileAsync(PersonalKey, "README.md", CancellationToken.None);
+            file!.Text.ShouldBe("hello clone");
+
+            var readReq = bridge.WorkspaceCalls[0];
+            readReq.Tool.ShouldBe(NodeWorkspaceToolNames.ReadFile);
+            readReq.RequireDirectAllowed.ShouldBeFalse();
+            var readArgs = JsonSerializer.Deserialize(readReq.ArgumentsJson, NodeProtocolJsonContext.Default.WsReadFileArgs)!;
+            readArgs.Mode.ShouldBe(WsTargetMode.Clone);
+            readArgs.RootAlias.ShouldBe("demo");
+            readArgs.WorktreeBranch.ShouldBe("meshstead/clone-test");
+        }
+
+        bridge.WorkspaceCalls.Clear();
+        await client.DeleteWorkspaceAsync(PersonalKey, CancellationToken.None);
+        bridge.WorkspaceCalls.Select(c => c.Tool).ShouldBe([
+            NodeWorkspaceToolNames.ProcessStopWorkspace,
+            NodeWorkspaceToolNames.CloneRemove,
+        ]);
+        var removeArgs = JsonSerializer.Deserialize(
+            bridge.WorkspaceCalls[1].ArgumentsJson,
+            NodeProtocolJsonContext.Default.WsCloneRemoveArgs)!;
+        removeArgs.WorkspaceKey.ShouldBe(PersonalKey);
+        removeArgs.RootAlias.ShouldBe("demo");
+    }
 }

@@ -108,6 +108,8 @@ public sealed class NodePolicy
     private readonly NodeWorkspacePosture _workspacePosture;
     private readonly IReadOnlyList<NodeWorkspaceRootConfig> _workspaceRoots;
     private readonly bool _allowGitWorktrees;
+    private readonly bool _allowGitClones;
+    private readonly bool _cloneOnly;
     private readonly bool _allowSshAuthSock;
     private readonly IReadOnlyList<LocalAcpAgentConfig> _acpAgents;
     private readonly IReadOnlyList<string> _alwaysProtectedNodeConfigPrefixes;
@@ -137,6 +139,8 @@ public sealed class NodePolicy
         NodeWorkspacePosture workspacePosture,
         IReadOnlyList<NodeWorkspaceRootConfig> workspaceRoots,
         bool allowGitWorktrees,
+        bool allowGitClones,
+        bool cloneOnly,
         bool allowSshAuthSock,
         IReadOnlyList<LocalAcpAgentConfig> acpAgents,
         IReadOnlyList<string> alwaysProtectedNodeConfigPrefixes,
@@ -165,6 +169,8 @@ public sealed class NodePolicy
         _workspacePosture = workspacePosture;
         _workspaceRoots = workspaceRoots;
         _allowGitWorktrees = allowGitWorktrees;
+        _allowGitClones = allowGitClones;
+        _cloneOnly = cloneOnly;
         _allowSshAuthSock = allowSshAuthSock;
         _acpAgents = acpAgents;
         _alwaysProtectedNodeConfigPrefixes = alwaysProtectedNodeConfigPrefixes;
@@ -191,6 +197,8 @@ public sealed class NodePolicy
     public NodeWorkspacePosture WorkspacePosture => _workspacePosture;
     public IReadOnlyList<NodeWorkspaceRootConfig> WorkspaceRoots => _workspaceRoots;
     public bool AllowGitWorktrees => _allowGitWorktrees;
+    public bool AllowGitClones => _allowGitClones;
+    public bool CloneOnly => _cloneOnly;
     public bool AllowSshAuthSock => _allowSshAuthSock;
     public IReadOnlyList<LocalAcpAgentConfig> AcpAgents => _acpAgents;
 
@@ -218,7 +226,9 @@ public sealed class NodePolicy
             bridgeServiceCount,
             _profile,
             _workspacePosture,
-            _allowGitWorktrees);
+            _allowGitWorktrees,
+            _allowGitClones,
+            _cloneOnly);
     }
 
     /// <summary>Creates a fail-closed policy (files Off, shell Off, screen Off, cua Off).</summary>
@@ -652,6 +662,8 @@ public sealed class NodePolicy
         var lanBridge = isLanBridge ? NormalizeLanBridge(config.LanBridge) : null;
         var workspacePosture = isLanBridge ? NodeWorkspacePosture.Scrubbed : config.WorkspacePosture;
         var allowGitWorktrees = !isLanBridge && config.AllowGitWorktrees;
+        var allowGitClones = !isLanBridge && config.AllowGitClones;
+        var cloneOnly = !isLanBridge && config.CloneOnly;
         var allowSshAuthSock = !isLanBridge && config.AllowSshAuthSock;
         var workspaceRoots = isLanBridge ? [] : NormalizeWorkspaceRoots(config.WorkspaceRoots);
         var acpAgents = isLanBridge ? [] : NormalizeAcpAgents(config.AcpAgents);
@@ -683,6 +695,8 @@ public sealed class NodePolicy
             workspacePosture,
             workspaceRoots,
             allowGitWorktrees,
+            allowGitClones,
+            cloneOnly,
             allowSshAuthSock,
             acpAgents,
             alwaysProtectedNodeConfig,

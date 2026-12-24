@@ -61,8 +61,9 @@ public static class Program
                   Exchange a one-time pairing code and save credentials (OS keychain or 0600 fallback).
               unpair
                   Remove locally stored credentials from the OS keychain and credentials.json.
-              run [--home <config-dir>] [--profile <personal|lan-bridge|workspace-host>] [--ui-bridge]
+              run [--home <config-dir>] [--profile <personal|lan-bridge|workspace-host>] [--clone] [--ui-bridge]
                   Connect outbound to /hubs/node and serve local device_*, workspace, ACP, or LAN bridge tools under policy.json.
+                  Pass --clone (or MESHSTEAD_NODE_CLONE_ONLY=1) to isolate all workspaces into local git clones under ~/.local/share/meshstead-node/clones/.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
               policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false] | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <alias> <path> | remove-root <alias|path> | list-roots | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
@@ -214,6 +215,7 @@ public static class Program
     private static async Task<int> RunAsync(NodeStorage storage, string[] args)
     {
         var uiBridge = false;
+        var forceCloneOnly = IsTruthyEnv(Environment.GetEnvironmentVariable("MESHSTEAD_NODE_CLONE_ONLY"));
         NodeDeviceProfile? requestedProfile = null;
         if (Environment.GetEnvironmentVariable("MESHSTEAD_NODE_PROFILE") is { Length: > 0 } envProf
             && TryParseProfile(envProf, out var parsedEnvProf))
@@ -235,6 +237,10 @@ public static class Program
                     return 2;
                 }
                 requestedProfile = p;
+            }
+            else if (args[i] == "--clone")
+            {
+                forceCloneOnly = true;
             }
             else if (args[i] == "--ui-bridge")
             {
@@ -314,6 +320,26 @@ public static class Program
             var cfg = storage.LoadPolicyConfig(out _);
             cfg.Profile = NodeDeviceProfile.WorkspaceHost;
             policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+        }
+
+        if (forceCloneOnly && policy.Profile != NodeDeviceProfile.LanBridge)
+        {
+            if (!policy.CloneOnly && policyWarn is null)
+            {
+                var cfg = storage.LoadPolicyConfig(out _);
+                if (requestedProfile == NodeDeviceProfile.WorkspaceHost)
+                    cfg.Profile = NodeDeviceProfile.WorkspaceHost;
+                cfg.CloneOnly = true;
+                policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+            }
+
+            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Isolation posture: --clone (CloneOnly=true, AllowGitClones={policy.AllowGitClones}). Direct and worktree workspace accesses are hard-refused.");
+            if (!policy.AllowGitClones)
+                Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] WARNING: --clone is active but allowGitClones=false in policy.json; all workspace calls will be refused.");
+        }
+        else if (policy.CloneOnly)
+        {
+            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Isolation posture: --clone (CloneOnly=true, AllowGitClones={policy.AllowGitClones}). Direct and worktree workspace accesses are hard-refused.");
         }
 
         using var cts = new CancellationTokenSource();
@@ -420,7 +446,7 @@ public static class Program
             workspaceExecutor: workspaceExecutor,
             acpRunner: acpRunner);
 
-        using var policyWatcher = StartPolicyWatcher(storage, policyHolder, client, cts.Token);
+        using var policyWatcher = StartPolicyWatcher(storage, policyHolder, client, forceCloneOnly, cts.Token);
 
         await using var control = new LocalControlServer(
             storage.ControlSocketPath,
@@ -493,7 +519,7 @@ public static class Program
 
     private static void PrintWorkspaceStatus(NodePolicy policy)
     {
-        Console.WriteLine($"Workspace: posture={policy.WorkspacePosture}, worktrees={policy.AllowGitWorktrees}, sshSock={policy.AllowSshAuthSock}, roots={policy.WorkspaceRoots.Count}");
+        Console.WriteLine($"Workspace: posture={policy.WorkspacePosture}, clones={policy.AllowGitClones}, cloneOnly={policy.CloneOnly}, worktrees={policy.AllowGitWorktrees}, sshSock={policy.AllowSshAuthSock}, roots={policy.WorkspaceRoots.Count}");
         foreach (var root in policy.WorkspaceRoots)
         {
             if (NodePolicy.TryValidateWorkspaceRoot(root.Path, policy.ConfigDir, policy.HomeDir, out var canonical, out var isGit, out var err))
@@ -704,6 +730,7 @@ public static class Program
         NodeStorage storage,
         NodePolicyHolder policyHolder,
         SignalRNodeClient client,
+        bool forceCloneOnly,
         CancellationToken ct)
     {
         try
@@ -733,6 +760,13 @@ public static class Program
                         {
                             Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Policy reload warning: {warn}");
                             return;
+                        }
+
+                        if (forceCloneOnly && next.Profile != NodeDeviceProfile.LanBridge && !next.CloneOnly)
+                        {
+                            var reloadCfg = storage.LoadPolicyConfig(out string? _);
+                            reloadCfg.CloneOnly = true;
+                            next = NodePolicy.Create(reloadCfg, storage.HomeDir, storage.ConfigDir);
                         }
 
                         policyHolder.Update(next);
@@ -1547,6 +1581,11 @@ public static class Program
                 return 2;
         }
     }
+
+    internal static bool IsTruthyEnv(string? raw) =>
+        raw?.Trim() is { Length: > 0 } value
+        && (string.Equals(value, "1", StringComparison.Ordinal)
+            || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
 
     internal static bool TryParseProfile(string value, out NodeDeviceProfile profile)
     {

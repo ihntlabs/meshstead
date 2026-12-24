@@ -129,6 +129,8 @@ namespace Meshstead.NodeProtocol;
 [JsonSerializable(typeof(WsProcessStopWorkspaceReply))]
 [JsonSerializable(typeof(WsWorktreeRemoveArgs))]
 [JsonSerializable(typeof(WsWorktreeRemoveReply))]
+[JsonSerializable(typeof(WsCloneRemoveArgs))]
+[JsonSerializable(typeof(WsCloneRemoveReply))]
 [JsonSerializable(typeof(WsGitCheckpointArgs))]
 [JsonSerializable(typeof(WsGitCheckpointReply))]
 [JsonSerializable(typeof(LocalAcpAgentConfig))]

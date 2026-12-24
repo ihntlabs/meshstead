@@ -30,7 +30,11 @@ public sealed record ServiceConnectionView(
     string? Address,
     string? Account,
     DateTimeOffset? ConnectedAt,
-    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null)
+    [property: JsonPropertyName("oauth"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConnectionOAuthView? OAuth = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReconnectRequired = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? AccessTokenExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasRefreshToken = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null)
 {
     /// <summary>Builds the card view for <paramref name="kind"/> and optional <paramref name="connection"/>.</summary>
     public static ServiceConnectionView Of(IConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
@@ -45,7 +49,11 @@ public sealed record ServiceConnectionView(
         kind.Hosts.Count == 0 ? connection?.Origins.FirstOrDefault() : null,
         connection?.Account,
         connection?.ConnectedAt,
-        oauth);
+        oauth,
+        connection?.ReconnectRequired ?? false,
+        connection?.AccessTokenExpiresAt,
+        connection?.RefreshTokenBlobId is not null,
+        connection?.LastRefreshError);
 }
 
 /// <summary>

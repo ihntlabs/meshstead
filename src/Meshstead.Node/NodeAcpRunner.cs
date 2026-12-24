@@ -481,8 +481,8 @@ public sealed class NodeAcpRunner : IAsyncDisposable
                 return res;
             }
 
-            if (args.BoundMode == WsTargetMode.Worktree)
-                return (false, "", NodeToolErrorCode.PolicyOff, "Worktree resolution requires NodeWorkspaceExecutor.");
+            if (args.BoundMode is WsTargetMode.Worktree or WsTargetMode.Clone || policy.CloneOnly)
+                return (false, "", NodeToolErrorCode.PolicyOff, "Isolated workspace resolution requires NodeWorkspaceExecutor.");
 
             if (!policy.TryResolveWorkspaceRoot(args.BoundRootAlias, out var boundDir, out _, out var boundErr))
                 return (false, "", NodeToolErrorCode.PathDenied, boundErr);
@@ -495,10 +495,14 @@ public sealed class NodeAcpRunner : IAsyncDisposable
         {
             if (_workspaceExecutor is not null)
             {
+                var defaultMode = policy.CloneOnly ? WsTargetMode.Clone : WsTargetMode.Direct;
                 var res = await _workspaceExecutor.ResolveTargetDirectoryAsync(
-                    workspaceKey, agentConfig.DefaultRootAlias, WsTargetMode.Direct, null, ct).ConfigureAwait(false);
+                    workspaceKey, agentConfig.DefaultRootAlias, defaultMode, null, ct).ConfigureAwait(false);
                 return res;
             }
+
+            if (policy.CloneOnly)
+                return (false, "", NodeToolErrorCode.PolicyOff, "Isolated clone resolution requires NodeWorkspaceExecutor.");
 
             if (!policy.TryResolveWorkspaceRoot(agentConfig.DefaultRootAlias, out var defaultDir, out _, out var defaultErr))
                 return (false, "", NodeToolErrorCode.PathDenied, defaultErr);

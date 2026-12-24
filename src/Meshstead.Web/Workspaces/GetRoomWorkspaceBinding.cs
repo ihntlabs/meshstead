@@ -19,7 +19,9 @@ public sealed record EligibleWorkspaceDeviceView(
     bool Paused,
     string WorkspacePosture,
     bool AllowGitWorktrees,
-    IReadOnlyList<AdvertisedWorkspaceRootView> Roots);
+    IReadOnlyList<AdvertisedWorkspaceRootView> Roots,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 public sealed record EligibleSshTargetView(
     Guid Id,
@@ -53,12 +55,15 @@ public sealed record RoomWorkspaceBindingView(
     string? SshDisplayHost = null,
     bool AllowSshWorkspaces = true,
     bool AllowPersonalSshWorkspaces = true,
-    IReadOnlyList<EligibleSshTargetView>? EligibleSshTargets = null);
+    IReadOnlyList<EligibleSshTargetView>? EligibleSshTargets = null,
+    string? CloneBranch = null,
+    string? CloneFetchCommand = null);
 
 internal static class WorkspaceBindingViews
 {
     public static string ToTargetKindWire(WorkspaceTargetKind kind) => kind switch
     {
+        WorkspaceTargetKind.NodeClone => "node_clone",
         WorkspaceTargetKind.NodeWorktree => "node_worktree",
         WorkspaceTargetKind.NodeDirect => "node_direct",
         WorkspaceTargetKind.SshHost => "ssh_host",
@@ -71,6 +76,9 @@ internal static class WorkspaceBindingViews
         {
             case "managed_sandbox":
                 kind = WorkspaceTargetKind.ManagedSandbox;
+                return true;
+            case "node_clone":
+                kind = WorkspaceTargetKind.NodeClone;
                 return true;
             case "node_worktree":
                 kind = WorkspaceTargetKind.NodeWorktree;
@@ -157,7 +165,9 @@ internal static class WorkspaceBindingViews
                 registry.IsPaused(d.Id),
                 (snapshot?.WorkspacePosture ?? NodeWorkspacePosture.Scrubbed).ToString(),
                 snapshot?.AllowGitWorktrees ?? (isSharedRoom ? false : true),
-                roots));
+                roots,
+                snapshot?.AllowGitClones ?? (isSharedRoom ? false : true),
+                snapshot?.CloneOnly ?? false));
         }
 
         return result;
@@ -269,6 +279,15 @@ internal static class WorkspaceBindingViews
         var advertisedRoot = snapshot?.WorkspaceRoots
             .FirstOrDefault(r => string.Equals(r.Alias, binding.RootAlias, StringComparison.Ordinal));
 
+        string? cloneBranch = null;
+        string? cloneFetchCommand = null;
+        if (binding.TargetKind == WorkspaceTargetKind.NodeClone)
+        {
+            var slug = NodeClonePaths.BuildCloneSlug(binding.RootAlias, binding.WorkspaceKey);
+            cloneBranch = NodeClonePaths.BuildBranchName(binding.WorktreeBranch, binding.WorkspaceKey);
+            cloneFetchCommand = NodeClonePaths.BuildFetchCommand(slug, cloneBranch);
+        }
+
         return new RoomWorkspaceBindingView(
             workspaceKey,
             ToTargetKindWire(binding.TargetKind),
@@ -292,7 +311,9 @@ internal static class WorkspaceBindingViews
             SshDisplayHost: null,
             AllowSshWorkspaces: allowSshWorkspaces,
             AllowPersonalSshWorkspaces: allowPersonalSshWorkspaces,
-            EligibleSshTargets: eligibleSsh);
+            EligibleSshTargets: eligibleSsh,
+            CloneBranch: cloneBranch,
+            CloneFetchCommand: cloneFetchCommand);
     }
 }
 

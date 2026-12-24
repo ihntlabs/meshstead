@@ -378,7 +378,8 @@ public static class OrgDirectNodeWorkspacesDisabledHandler
 
 /// <summary>
 /// Best-effort asynchronous cleanup for an unbound or replaced node workspace: stops tracked background
-/// processes and, solely for <see cref="WorkspaceTargetKind.NodeWorktree"/>, removes the managed worktree.
+/// processes and, solely for <see cref="WorkspaceTargetKind.NodeWorktree"/> or <see cref="WorkspaceTargetKind.NodeClone"/>,
+/// removes the managed worktree or isolated clone.
 /// Never deletes host files for <see cref="WorkspaceTargetKind.NodeDirect"/>.
 /// </summary>
 public static class CleanupNodeWorkspaceHandler
@@ -391,6 +392,7 @@ public static class CleanupNodeWorkspaceHandler
     {
         var logger = loggerFactory.CreateLogger("Meshstead.Web.Devices.CleanupNodeWorkspace");
         var isWorktree = m.PreviousKind == (int)WorkspaceTargetKind.NodeWorktree;
+        var isClone = m.PreviousKind == (int)WorkspaceTargetKind.NodeClone;
 
         var stopArgs = JsonSerializer.Serialize(
             new WsProcessStopWorkspaceArgs(m.WorkspaceKey),
@@ -417,8 +419,38 @@ public static class CleanupNodeWorkspaceHandler
                 stopResult.ErrorMessage);
         }
 
-        if (!isWorktree || string.IsNullOrWhiteSpace(m.RootAlias))
+        if (string.IsNullOrWhiteSpace(m.RootAlias) || (!isWorktree && !isClone))
             return;
+
+        if (isClone)
+        {
+            var cloneRemoveArgs = JsonSerializer.Serialize(
+                new WsCloneRemoveArgs(m.WorkspaceKey, m.RootAlias),
+                NodeProtocolJsonContext.Default.WsCloneRemoveArgs);
+            var cloneRemoveResult = await bridge.InvokeWorkspaceAsync(
+                new NodeWorkspaceCallRequest(
+                    m.OrgId,
+                    m.OwnerPersonId,
+                    m.DeviceId,
+                    m.WorkspaceKey,
+                    RequireDirectAllowed: false,
+                    Tool: NodeWorkspaceToolNames.CloneRemove,
+                    ArgumentsJson: cloneRemoveArgs,
+                    IsLifecycleCleanup: true),
+                ct);
+
+            if (!cloneRemoveResult.Ok)
+            {
+                logger.LogDebug(
+                    "Best-effort ws_clone_remove skipped for device {DeviceId}, workspace {WorkspaceKey}, root {RootAlias}: {Code} {Message}",
+                    m.DeviceId,
+                    m.WorkspaceKey,
+                    m.RootAlias,
+                    cloneRemoveResult.ErrorCode,
+                    cloneRemoveResult.ErrorMessage);
+            }
+            return;
+        }
 
         var removeArgs = JsonSerializer.Serialize(
             new WsWorktreeRemoveArgs(m.WorkspaceKey, m.RootAlias),

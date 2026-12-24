@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertTriangle, Box, GitBranch, Terminal } from '@lucide/vue'
+import { AlertTriangle, Box, GitBranch, ShieldCheck, Terminal } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, shallowRef } from 'vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover'
@@ -27,7 +27,7 @@ const pillClasses = computed(() => {
   if (kind === 'node_direct') {
     return 'border-status-warning/40 bg-status-warning/15 text-status-warning hover:bg-status-warning/20'
   }
-  if (kind === 'node_worktree' || kind === 'ssh_host') {
+  if (kind === 'node_clone' || kind === 'node_worktree' || kind === 'ssh_host') {
     return 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/15'
   }
   return 'border-border bg-muted text-muted-foreground hover:bg-muted/80'
@@ -37,6 +37,10 @@ const deviceSuffix = computed(() => {
   const b = binding.value
   if (!b || b.targetKind === 'managed_sandbox') return ''
   if (b.targetKind === 'ssh_host') return b.sshTargetName ? ` · ${b.sshTargetName}` : ''
+  if (b.targetKind === 'node_clone') {
+    const label = b.rootAlias || b.deviceName
+    return label ? ` · ${label}` : ''
+  }
   return b.deviceName ? ` · ${b.deviceName}` : ''
 })
 
@@ -46,6 +50,7 @@ const isReadOnly = computed(() => binding.value?.canManageBinding === false)
 const shortDesktopPrefix = computed(() => {
   const kind = binding.value?.targetKind ?? 'managed_sandbox'
   if (kind === 'ssh_host') return 'SSH'
+  if (kind === 'node_clone') return 'Clone'
   const prefix = isShared.value ? 'Host' : 'WSL'
   if (kind === 'node_direct') return `${prefix} Direct`
   if (kind === 'node_worktree') return `${prefix} Worktree`
@@ -57,6 +62,7 @@ const pillLabel = computed(() => `${shortDesktopPrefix.value}${deviceSuffix.valu
 const shortLabel = computed(() => {
   const kind = binding.value?.targetKind ?? 'managed_sandbox'
   if (kind === 'ssh_host') return 'SSH'
+  if (kind === 'node_clone') return 'Clone'
   if (kind === 'node_direct') return isShared.value ? 'Host Direct' : 'WSL Direct'
   if (kind === 'node_worktree') return 'Worktree'
   return 'Sandbox'
@@ -108,10 +114,11 @@ function handleSave(input: PutRoomWorkspaceBindingInput) {
             aria-hidden="true"
           />
           <AlertTriangle v-if="binding.targetKind === 'node_direct'" class="size-3.5 shrink-0" aria-hidden="true" />
+          <ShieldCheck v-else-if="binding.targetKind === 'node_clone'" class="size-3.5 shrink-0" aria-hidden="true" />
           <GitBranch v-else-if="binding.targetKind === 'node_worktree'" class="size-3.5 shrink-0" aria-hidden="true" />
           <Terminal v-else-if="binding.targetKind === 'ssh_host'" class="size-3.5 shrink-0" aria-hidden="true" />
           <Box v-else class="size-3.5 shrink-0" aria-hidden="true" />
-          <span class="truncate">{{ shortDesktopPrefix }}<span v-if="deviceSuffix" :class="binding.targetKind === 'ssh_host' ? 'inline' : 'hidden 2xl:inline'">{{ deviceSuffix }}</span></span>
+          <span class="truncate">{{ shortDesktopPrefix }}<span v-if="deviceSuffix" :class="binding.targetKind === 'ssh_host' || binding.targetKind === 'node_clone' ? 'inline' : 'hidden 2xl:inline'">{{ deviceSuffix }}</span></span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" class="w-80 max-w-[calc(100vw-2rem)] p-3.5">
@@ -155,6 +162,7 @@ function handleSave(input: PutRoomWorkspaceBindingInput) {
           aria-hidden="true"
         />
         <AlertTriangle v-if="binding.targetKind === 'node_direct'" class="size-3.5 shrink-0" aria-hidden="true" />
+        <ShieldCheck v-else-if="binding.targetKind === 'node_clone'" class="size-3.5 shrink-0" aria-hidden="true" />
         <GitBranch v-else-if="binding.targetKind === 'node_worktree'" class="size-3.5 shrink-0" aria-hidden="true" />
         <Terminal v-else-if="binding.targetKind === 'ssh_host'" class="size-3.5 shrink-0" aria-hidden="true" />
         <Box v-else class="size-3.5 shrink-0" aria-hidden="true" />

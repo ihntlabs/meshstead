@@ -49,7 +49,9 @@ public sealed record UserDeviceView(
     string WorkspacePosture = "Scrubbed",
     bool AllowGitWorktrees = true,
     IReadOnlyList<AdvertisedWorkspaceRootView>? WorkspaceRoots = null,
-    IReadOnlyList<AdvertisedAcpAgentView>? AcpAgents = null);
+    IReadOnlyList<AdvertisedAcpAgentView>? AcpAgents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -116,7 +118,9 @@ public static class ListMyDevicesEndpoint
                         a.DisplayName,
                         ExternalAgentIds.ForPersonalNode(d.Id, a.Slug),
                         a.DefaultRootAlias))
-                    .ToList());
+                    .ToList(),
+                ws?.AllowGitClones ?? true,
+                ws?.CloneOnly ?? false);
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

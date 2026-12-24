@@ -421,6 +421,9 @@ builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeS
     })
     .RemoveAllLoggers();
 builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
+builder.Services.AddSingleton<Meshstead.Secrets.EphemeralSecretRefresher>();
+builder.Services.AddSingleton<Meshstead.Connections.IConnectionOAuthRefresher, Meshstead.Web.OAuth.OAuthCodeExchangerAdapter>();
+builder.Services.AddSingleton<Meshstead.Connections.ConnectionTokenRefresher>();
 builder.Services.Configure<Meshstead.Knowledge.KnowledgeSyncOptions>(
     builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Knowledge.KnowledgeSourceKnownSecrets>();
@@ -509,7 +512,8 @@ builder.Services.AddMarten(sp =>
         // tell this violation from any other. Found and listed by org and owner, both on this index. The blob has no
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
-            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
         opts.Schema.For<Meshstead.Vault.VaultRequest>()
