@@ -100,6 +100,18 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
     startingOAuthKind.value = null
   }
 }
+
+function handleReconnect(card: GitConnectionView) {
+  if (card.oauth?.available) {
+    void handleOAuthConnect(card, card.oauth.scopeOptions[0]?.id ?? null)
+    return
+  }
+  editingKinds[card.kind] = true
+}
+
+function expiresLabel(iso: string | null | undefined): string {
+  return iso ? new Date(iso).toLocaleString() : ''
+}
 </script>
 
 <template>
@@ -119,16 +131,36 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
           <div class="flex min-w-0 flex-1 flex-col gap-1">
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="font-serif text-lg font-semibold tracking-[-0.01em]">{{ card.displayName }}</h3>
-              <Badge v-if="card.account" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
+              <Badge
+                v-if="card.reconnectRequired === true"
+                variant="outline"
+                data-reconnect-required
+                class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+              >
+                Reconnect required
+              </Badge>
+              <Badge v-else-if="card.account" variant="outline" class="border-status-success/40 bg-status-success/10 text-status-success">
                 Connected
               </Badge>
             </div>
             <p v-if="card.account" data-connected class="text-sm text-muted-foreground">
               Connected as {{ card.account }} since {{ card.connectedAt ? date(card.connectedAt) : '' }}
+              <span v-if="card.accessTokenExpiresAt"> · Token expires {{ expiresLabel(card.accessTokenExpiresAt) }}</span>
             </p>
           </div>
 
           <div v-if="card.account" class="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              v-if="card.reconnectRequired === true"
+              type="button"
+              size="sm"
+              data-reconnect-action
+              class="min-h-9 pointer-coarse:min-h-11"
+              :disabled="busy || startingOAuthKind !== null"
+              @click="handleReconnect(card)"
+            >
+              Reconnect
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -154,6 +186,15 @@ async function handleOAuthConnect(card: GitConnectionView, scopePreset: string |
             </Button>
           </div>
         </div>
+
+        <p
+          v-if="card.reconnectRequired === true && card.lastRefreshError"
+          data-refresh-error
+          role="status"
+          class="rounded-xl border border-status-warning/40 bg-status-warning/10 px-3.5 py-2.5 text-sm text-status-warning"
+        >
+          {{ card.lastRefreshError }}
+        </p>
 
         <p v-if="card.account" data-lfs class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
           Git LFS is refused while this connection is active, rather than silently falling back to anonymous access.

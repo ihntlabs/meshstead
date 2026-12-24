@@ -633,7 +633,7 @@ export type MessageAlertEvent = {
   notify: boolean
 }
 
-export type WorkspaceTargetKind = 'managed_sandbox' | 'node_worktree' | 'node_direct' | 'ssh_host'
+export type WorkspaceTargetKind = 'managed_sandbox' | 'node_clone' | 'node_worktree' | 'node_direct' | 'ssh_host'
 export type GitCheckpointMode = 'off' | 'git_stash'
 export type NodeWorkspacePosture = 'Scrubbed' | 'DevToolchain' | 'Unconfined'
 
@@ -650,6 +650,8 @@ export type EligibleWorkspaceDeviceView = {
   paused: boolean
   workspacePosture: NodeWorkspacePosture
   allowGitWorktrees: boolean
+  allowGitClones?: boolean
+  cloneOnly?: boolean
   roots: AdvertisedWorkspaceRootView[]
 }
 
@@ -674,6 +676,8 @@ export type RoomWorkspaceBindingView = {
   rootAlias: string | null
   displayLeaf: string | null
   worktreeBranch: string | null
+  cloneBranch?: string | null
+  cloneFetchCommand?: string | null
   gitCheckpointMode: GitCheckpointMode
   allowPersonalDevices: boolean
   allowDirectNodeWorkspaces: boolean

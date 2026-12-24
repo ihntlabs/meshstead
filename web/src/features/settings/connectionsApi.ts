@@ -25,6 +25,10 @@ export type GitConnectionView = {
   account: string | null
   connectedAt: string | null
   oauth?: ConnectionOAuthView | null
+  reconnectRequired?: boolean
+  lastRefreshError?: string | null
+  accessTokenExpiresAt?: string | null
+  hasRefreshToken?: boolean
 }
 
 /**
@@ -43,6 +47,10 @@ export type ServiceConnectionView = {
   account: string | null
   connectedAt: string | null
   oauth?: ConnectionOAuthView | null
+  reconnectRequired?: boolean
+  lastRefreshError?: string | null
+  accessTokenExpiresAt?: string | null
+  hasRefreshToken?: boolean
 }
 
 /** The caller's Git provider cards, one per registered kind. */

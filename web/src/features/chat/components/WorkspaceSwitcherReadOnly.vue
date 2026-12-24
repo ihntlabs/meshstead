@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { AlertTriangle, Box, GitBranch, Terminal } from '@lucide/vue'
+import { AlertTriangle, Box, GitBranch, ShieldCheck, Terminal } from '@lucide/vue'
 import { computed } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import type { RoomWorkspaceBindingView } from '../types'
+import CloneFetchSnippet from './CloneFetchSnippet.vue'
 
 const props = defineProps<{
   binding: RoomWorkspaceBindingView
@@ -15,6 +16,7 @@ const emit = defineEmits<{
 
 const targetLabel = computed(() => {
   if (props.binding.targetKind === 'ssh_host') return 'SSH Remote Host'
+  if (props.binding.targetKind === 'node_clone') return 'Local Git Clone'
   if (props.binding.targetKind === 'node_worktree') return 'Host Worktree'
   if (props.binding.targetKind === 'node_direct') return 'Host Direct'
   return 'Managed Sandbox'
@@ -32,6 +34,7 @@ const hostStatus = computed(() => {
     <div class="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
       <div class="flex flex-wrap items-center gap-1.5">
         <AlertTriangle v-if="binding.targetKind === 'node_direct'" class="size-4 shrink-0 text-status-warning" aria-hidden="true" />
+        <ShieldCheck v-else-if="binding.targetKind === 'node_clone'" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         <GitBranch v-else-if="binding.targetKind === 'node_worktree'" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         <Terminal v-else-if="binding.targetKind === 'ssh_host'" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         <Box v-else class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -68,6 +71,12 @@ const hostStatus = computed(() => {
       </dl>
       <p v-else class="text-xs text-muted-foreground">Isolated server container with snapshot undo.</p>
     </div>
+
+    <CloneFetchSnippet
+      v-if="binding.targetKind === 'node_clone' && (binding.cloneBranch || binding.cloneFetchCommand)"
+      :branch="binding.cloneBranch"
+      :fetch-command="binding.cloneFetchCommand"
+    />
 
     <p
       v-if="binding.targetKind === 'node_direct'"

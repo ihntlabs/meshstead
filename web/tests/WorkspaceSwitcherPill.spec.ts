@@ -562,4 +562,152 @@ describe('WorkspaceSwitcherPill', () => {
       sshTargetId: 'ssh-1',
     })
   })
+
+  it('orders targets Sandbox -> Local Git Clone -> Worktree -> Direct -> SSH and switches to node_clone', async () => {
+    const sshTarget = {
+      id: 'ssh-1',
+      name: 'appsvr2',
+      host: 'appsvr2.lan',
+      port: 22,
+      username: 'deploy',
+      rootPath: '/srv/app',
+      verified: true,
+    }
+    const base = makeBinding({
+      allowSshWorkspaces: true,
+      allowPersonalSshWorkspaces: true,
+      eligibleSshTargets: [sshTarget],
+    })
+    const cloned = makeBinding({
+      targetKind: 'node_clone',
+      deviceId: 'd1',
+      deviceName: 'WSL Rig',
+      deviceOnline: true,
+      rootAlias: 'meshstead',
+      displayLeaf: 'meshstead',
+      cloneBranch: 'meshstead/p-p1-a1',
+      cloneFetchCommand: 'git fetch ~/.local/share/meshstead-node/clones/meshstead-p-p1-a1 meshstead/p-p1-a1',
+    })
+
+    const { wrapper, fetchMock } = await mountPill(
+      { roomId: 'r1', isPrivateRoom: true },
+      {
+        'GET /api/rooms/r1/workspace-binding': { status: 200, body: base },
+        'PUT /api/rooms/r1/workspace-binding': { status: 200, body: cloned },
+      },
+    )
+
+    const optionOrder = wrapper.findAll('[data-target-option]').map((el) => el.attributes('data-target-option'))
+    expect(optionOrder).toEqual(['managed_sandbox', 'node_clone', 'node_worktree', 'node_direct', 'ssh_host'])
+    expect(wrapper.text()).toContain('Local Git Clone')
+    expect(wrapper.text()).toContain('Untouched working tree')
+
+    await wrapper.get('[data-target-option="node_clone"]').trigger('click')
+    await flush()
+    await wrapper.get('[data-apply-workspace-binding]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/rooms/r1/workspace-binding') && init?.method === 'PUT',
+    )
+    expect(put).toBeDefined()
+    expect(JSON.parse(String(put![1]!.body))).toEqual({
+      targetKind: 'node_clone',
+      deviceId: 'd1',
+      rootAlias: 'meshstead',
+      gitCheckpointMode: 'off',
+    })
+
+    const pill = wrapper.get('[data-workspace-switcher-pill]')
+    expect(pill.attributes('data-workspace-target')).toBe('node_clone')
+    expect(pill.text()).toContain('Clone · meshstead')
+    expect(pill.classes()).toEqual(expect.arrayContaining(['border-primary/30', 'bg-primary/10', 'text-primary']))
+  })
+
+  it('disables node_worktree and node_direct when device reports cloneOnly: true', async () => {
+    const { wrapper } = await mountPill(
+      { roomId: 'r1', isPrivateRoom: true },
+      {
+        'GET /api/rooms/r1/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            eligibleDevices: [
+              {
+                id: 'd1',
+                name: 'Clone Box',
+                online: true,
+                paused: false,
+                workspacePosture: 'DevToolchain',
+                allowGitWorktrees: true,
+                allowGitClones: true,
+                cloneOnly: true,
+                roots: [{ alias: 'meshstead', isGitRepo: true, displayLeaf: 'meshstead' }],
+              },
+            ],
+          }),
+        },
+      },
+    )
+
+    expect(wrapper.get('[data-target-option="node_clone"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('[data-target-option="node_worktree"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-target-option="node_direct"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Device is running in --clone isolation mode')
+  })
+
+  it('renders mobile Clone label, deviceName fallback, and copyable git fetch snippet in editable and read-only views', async () => {
+    const execCommand = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+
+    const fetchCmd = 'git fetch ~/.local/share/meshstead-node/clones/meshstead-abc meshstead/abc'
+    const cloneBinding = makeBinding({
+      targetKind: 'node_clone',
+      deviceId: 'd1',
+      deviceName: 'WSL Rig',
+      deviceOnline: true,
+      rootAlias: 'meshstead',
+      cloneBranch: 'meshstead/abc',
+      cloneFetchCommand: fetchCmd,
+    })
+
+    const rw = await mountPill(
+      { roomId: 'r1', isPrivateRoom: true },
+      { 'GET /api/rooms/r1/workspace-binding': { status: 200, body: cloneBinding } },
+      false,
+    )
+    expect(rw.wrapper.get('[data-workspace-switcher-pill]').text()).toBe('Clone')
+    expect(rw.wrapper.get('[data-clone-branch]').text()).toBe('meshstead/abc')
+    const rwInput = rw.wrapper.get('[data-clone-fetch-command]')
+    expect(rwInput.attributes('autocorrect')).toBe('off')
+    expect(rwInput.attributes('autocapitalize')).toBe('off')
+    expect(rwInput.attributes('spellcheck')).toBe('false')
+    const rwCopy = rw.wrapper.get('[data-copy-clone-fetch]')
+    expect(rwCopy.classes()).toContain('pointer-coarse:min-h-11')
+    await rwCopy.trigger('click')
+    await flush()
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    rw.wrapper.unmount()
+
+    const ro = await mountPill(
+      { roomId: 'r-shared', isPrivateRoom: false },
+      {
+        'GET /api/rooms/r-shared/workspace-binding': {
+          status: 200,
+          body: makeBinding({
+            ...cloneBinding,
+            rootAlias: null,
+            isSharedRoom: true,
+            canManageBinding: false,
+            allowWorkspaceHosts: true,
+            eligibleDevices: [],
+          }),
+        },
+      },
+      true,
+    )
+    expect(ro.wrapper.get('[data-workspace-switcher-pill]').text()).toContain('Clone · WSL Rig')
+    expect(ro.wrapper.get('[data-readonly-target-label]').text()).toBe('Local Git Clone')
+    expect(ro.wrapper.get('[data-clone-branch]').text()).toBe('meshstead/abc')
+    expect(ro.wrapper.get('[data-clone-fetch-command]').element).toHaveProperty('value', fetchCmd)
+  })
 })
