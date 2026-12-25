@@ -17,19 +17,13 @@ public static class PauseJobEndpoint
         JobGate.OwnedAsync(jobId, caller, session, ct);
 
     /// <summary>
-    /// <see cref="JobChanges.Pause"/> decides, and a refusal is a 409 problem with its own sentence. It changes the job it is given (the
-    /// one this request loaded, which nothing else holds), and <see cref="Post"/> stores it.
+    /// Pure guard via <see cref="JobChanges.WhyNotPause"/>: a refusal is a 409 problem with its own sentence.
     /// </summary>
-    // Idiom deviation: Validate applies the transition (skill wolverine-http-fundamentals, "ProblemDetails as validation guards", says a
-    // guard only guards). The rule and its refusal sentence are one function, JobChanges, which the agent's tool shares: a refusal can
-    // only come from Validate, so splitting it would need a second copy of the rule to check on a copy of the job.
-    public static ProblemDetails Validate([NotBody] Job job, [NotBody] Person caller)
-    {
-        var (_, refusal) = JobChanges.Pause(job, caller.Id, Why);
-        return refusal is null ? WolverineContinue.NoProblems : Refusals.Conflict(refusal);
-    }
+    public static ProblemDetails Validate([NotBody] Job job) =>
+        JobChanges.WhyNotPause(job) is { } refusal ? Refusals.Conflict(refusal) : WolverineContinue.NoProblems;
 
-    /// <summary>Stores the paused job in the endpoint's one commit (version-checked: a tick that claimed it meanwhile makes this a 409). 204.</summary>
+    /// <summary>Applies the pause and stores the job in the endpoint's one commit (version-checked: a tick that claimed it meanwhile makes this a 409). 204.</summary>
     [WolverinePost("/api/jobs/{jobId}/pause"), EmptyResponse]
-    public static Update<Job> Post([NotBody] Job job) => Storage.Update(job);
+    public static Update<Job> Post([NotBody] Job job, [NotBody] Person caller) =>
+        Storage.Update(JobChanges.ApplyPause(job, caller.Id, Why));
 }

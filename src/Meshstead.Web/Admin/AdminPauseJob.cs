@@ -27,17 +27,10 @@ public static class AdminPauseJobEndpoint
     }
 
     /// <summary>
-    /// <see cref="JobChanges.Pause"/> decides, the one rule an owner's pause uses too, with the admin as who paused it and
-    /// <see cref="JobChanges.PausedByAdmin"/> as why; a job that is not on is a 409 with its sentence. It changes the job this request
-    /// loaded, and <see cref="Post"/> stores it.
+    /// Pure guard via <see cref="JobChanges.WhyNotPause"/>: a job that is not on is refused with a 409 problem.
     /// </summary>
-    // Idiom deviation: Validate applies the transition (skill wolverine-http-fundamentals, "ProblemDetails as validation guards", says a
-    // guard only guards), for the reason PauseJobEndpoint.Validate gives: the rule and its refusal sentence are one function, JobChanges.
-    public static ProblemDetails Validate([NotBody] Job job, [NotBody] Person caller)
-    {
-        var (_, refusal) = JobChanges.Pause(job, caller.Id, JobChanges.PausedByAdmin);
-        return refusal is null ? WolverineContinue.NoProblems : Refusals.Conflict(refusal);
-    }
+    public static ProblemDetails Validate([NotBody] Job job) =>
+        JobChanges.WhyNotPause(job) is { } refusal ? Refusals.Conflict(refusal) : WolverineContinue.NoProblems;
 
     /// <summary>
     /// An admin pauses one job of anyone's in the org; pausing only narrows, and its owner can resume it at once (decision 5). No route lets
@@ -51,6 +44,7 @@ public static class AdminPauseJobEndpoint
     [WolverinePost("/api/admin/jobs/{jobId}/pause"), EmptyResponse]
     public static (Update<Job>, Insert<OrgAudit>, OutgoingMessages) Post([NotBody] Job job, [NotBody] Person caller, TimeProvider clock)
     {
+        JobChanges.ApplyPause(job, caller.Id, JobChanges.PausedByAdmin);
         var now = clock.GetUtcNow();
         var audit = Storage.Insert(OrgAudit.Of(job.OrgId, OrgAuditKind.JobPaused, caller.Id, now, subject: job.Owner, jobId: job.Id));
         OutgoingMessages tell = job.Owner == caller.Id ? [] : [new JobPausedByAdmin(job.Id, caller.Id, now)];

@@ -1085,9 +1085,6 @@ app.UseWebSockets();
 app.UseMiddleware<PreviewProxyMiddleware>();
 // Reject cross-origin browser requests to /hubs/* and unsafe /api/* methods (protects SameSite=Lax cookies from sibling subdomains).
 app.UseMiddleware<OriginValidationMiddleware>();
-// After the forwarded headers, so the password routes' limit counts the client's address, not the proxy's; before authentication,
-// so a guesser over the limit costs no cookie work.
-app.UseRateLimiter();
 // Ruling 30: two writers racing to give a skill the same name end in the skills' live-key unique index (two first Shares of a name;
 // an Undo bringing a skill back while another write takes its name). That one failure is a 409; Wolverine's mapping of lost version
 // checks cannot see it (it is no ConcurrencyException). The filter declines every other exception, a unique violation on any other
@@ -1145,6 +1142,9 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+// Run after authentication so ApiV1Policy partitions per authenticated person instead of sharing one IP bucket behind NAT/proxies.
+// Anonymous routes (password, invite, webhook, node-pair) still partition by the forwarded client IP.
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();

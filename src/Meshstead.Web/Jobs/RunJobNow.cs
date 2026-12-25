@@ -22,21 +22,19 @@ public static class RunJobNowEndpoint
     }
 
     /// <summary>
-    /// <see cref="JobChanges.RunNow"/> decides, as of now and the org's switch: refused for everyone while jobs are paused, while a run is
-    /// under way, and unless the job is on. A refusal is a 409 problem with its sentence as its title. Otherwise the job now holds the run.
+    /// Pure guard via <see cref="JobChanges.WhyNotRunNow"/>: refused while jobs are paused, while a run is under way, or unless the job is on.
     /// </summary>
-    // Idiom deviation: Validate applies the transition, for the reason given at PauseJobEndpoint.Validate.
-    public static ProblemDetails Validate([NotBody] Job job, [NotBody] Organization org, TimeProvider clock)
-    {
-        var (_, refusal) = JobChanges.RunNow(job, clock.GetUtcNow(), org.JobsPaused);
-        return refusal is null ? WolverineContinue.NoProblems : Refusals.Conflict(refusal);
-    }
+    public static ProblemDetails Validate([NotBody] Job job, [NotBody] Organization org) =>
+        JobChanges.WhyNotRunNow(job, org.JobsPaused) is { } refusal ? Refusals.Conflict(refusal) : WolverineContinue.NoProblems;
 
     /// <summary>
-    /// Stores the job with its run and sends the run, in one commit (the outbox): the claim is its own, so the tick leaves the job alone
+    /// Claims the run, stores the job, and sends the run in one commit (the outbox): the claim is its own, so the tick leaves the job alone
     /// while it runs, and its schedule is not touched. 202, with the job's id and the list's location.
     /// </summary>
     [WolverinePost("/api/jobs/{jobId}/run")]
-    public static (JobRunAccepted, Update<Job>, OutgoingMessages) Post([NotBody] Job job) =>
-        (new JobRunAccepted(job.Id), Storage.Update(job), [new RunJob(job.Id, job.Run!.RunId)]);
+    public static (JobRunAccepted, Update<Job>, OutgoingMessages) Post([NotBody] Job job, TimeProvider clock)
+    {
+        JobChanges.ApplyRunNow(job, clock.GetUtcNow());
+        return (new JobRunAccepted(job.Id), Storage.Update(job), [new RunJob(job.Id, job.Run!.RunId)]);
+    }
 }

@@ -326,6 +326,56 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         return (null, $"Could not find an agent or person matching “{trimmed}” in this organization.");
     }
 
+    /// <summary>
+    /// Pure shared card-creation transition: increments <see cref="WorkBoard.NextCardNumber"/>, updates
+    /// <see cref="WorkBoard.UpdatedAt"/>, builds the <see cref="WorkCard"/>, and appends its audit entries.
+    /// </summary>
+    public static WorkCard AllocateNewCard(
+        WorkBoard board,
+        string title,
+        string description,
+        CardColumn column,
+        int? topPosition,
+        CardPriority priority,
+        List<string> labels,
+        List<AcceptanceCriterion> criteria,
+        CardAssignee? assignee,
+        Guid? linkedThreadId,
+        CardActor actor,
+        DateTimeOffset now)
+    {
+        var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
+        board.NextCardNumber = number + 1;
+        board.UpdatedAt = now;
+
+        var card = new WorkCard
+        {
+            Id = Guid.NewGuid(),
+            OrgId = board.OrgId,
+            BoardId = board.Id,
+            Number = number,
+            Title = title,
+            Description = description,
+            Column = column,
+            Position = (topPosition ?? -1) + 1,
+            Priority = priority,
+            Labels = labels,
+            AcceptanceCriteria = criteria,
+            Assignee = assignee,
+            LinkedThreadId = linkedThreadId,
+            CreatedByKind = actor.Kind,
+            CreatedById = actor.Id,
+            CreatedByName = actor.DisplayName,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        card.RecordAudit("created", actor, $"Created #{number} in {column}", now);
+        if (assignee is not null)
+            card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+
+        return card;
+    }
+
     public async Task<BoardResult<WorkCard>> CreateCardAsync(
         Guid boardId,
         string title,
@@ -358,39 +408,24 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             if (board is null || board.Archived)
                 return BoardResult<WorkCard>.Fail("Board not found or is archived.");
 
-            var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
-            board.NextCardNumber = number + 1;
-            board.UpdatedAt = now;
-
             var topCard = await session.Query<WorkCard>()
                 .Where(c => c.BoardId == boardId && c.Column == column)
                 .OrderByDescending(c => c.Position)
                 .FirstOrDefaultAsync(ct);
 
-            var card = new WorkCard
-            {
-                Id = Guid.NewGuid(),
-                OrgId = board.OrgId,
-                BoardId = board.Id,
-                Number = number,
-                Title = trimmedTitle,
-                Description = trimmedDesc,
-                Column = column,
-                Position = (topCard?.Position ?? -1) + 1,
-                Priority = priority,
-                Labels = normalizedLabels,
-                AcceptanceCriteria = criteria,
-                Assignee = assignee,
-                LinkedThreadId = linkedThreadId,
-                CreatedByKind = actor.Kind,
-                CreatedById = actor.Id,
-                CreatedByName = actor.DisplayName,
-                CreatedAt = now,
-                UpdatedAt = now,
-            };
-            card.RecordAudit("created", actor, $"Created #{number} in {column}", now);
-            if (assignee is not null)
-                card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+            var card = AllocateNewCard(
+                board,
+                trimmedTitle,
+                trimmedDesc,
+                column,
+                topCard?.Position,
+                priority,
+                normalizedLabels,
+                criteria,
+                assignee,
+                linkedThreadId,
+                actor,
+                now);
 
             session.Update(board);
             session.Insert(card);
