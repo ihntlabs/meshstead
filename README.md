@@ -11,7 +11,7 @@
 Runs out of the box on **Linux, Windows (WSL2), macOS (Apple Silicon & Intel), ARM64, and non-KVM VPSes** with no `.env` file or host setup:
 
 ```bash
-git clone https://github.com/jeffcj/meshstead.git && cd meshstead
+git clone https://github.com/ihntlabs/meshstead.git && cd meshstead
 docker compose -f deploy/compose.quickstart.yaml up -d
 ```
 

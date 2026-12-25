@@ -1,17 +1,17 @@
 # Standalone Windows installer for meshstead-node (NativeAOT single binary).
 # Usage:
-#   irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex
+#   irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex
 #   .\install-node.ps1 -Version node-v0.4.0
 # Environment overrides (useful with irm | iex):
 #   $env:MESHSTEAD_NODE_VERSION      Specific GitHub release tag (default: latest)
 #   $env:MESHSTEAD_NODE_INSTALL_DIR  Destination directory (default: "$env:LOCALAPPDATA\meshstead-node\bin")
-#   $env:MESHSTEAD_NODE_REPO         GitHub owner/repo (default: jeffcj/meshstead-releases)
+#   $env:MESHSTEAD_NODE_REPO         GitHub owner/repo (default: ihntlabs/meshstead)
 
 [CmdletBinding()]
 param(
     [string]$Version = $env:MESHSTEAD_NODE_VERSION,
     [string]$InstallDir = $env:MESHSTEAD_NODE_INSTALL_DIR,
-    [string]$Repo = $(if ($env:MESHSTEAD_NODE_REPO) { $env:MESHSTEAD_NODE_REPO } else { 'jeffcj/meshstead-releases' })
+    [string]$Repo = $(if ($env:MESHSTEAD_NODE_REPO) { $env:MESHSTEAD_NODE_REPO } else { 'ihntlabs/meshstead' })
 )
 
 $ErrorActionPreference = 'Stop'

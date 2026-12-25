@@ -20,7 +20,7 @@ A Linux `x86_64` host with:
 ## Install with `deploy/setup.sh`
 
 ```bash
-git clone https://github.com/jeffcj/meshstead.git && cd meshstead
+git clone https://github.com/ihntlabs/meshstead.git && cd meshstead
 sudo deploy/setup.sh --domain meshstead.example.org
 cd deploy && docker compose up -d
 ```

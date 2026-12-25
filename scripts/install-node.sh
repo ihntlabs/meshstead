@@ -1,16 +1,16 @@
 #!/bin/sh
 # Standalone installer for meshstead-node (NativeAOT single binary).
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh -s -- --version node-v0.4.0
+#   curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh -s -- --version node-v0.4.0
 # Environment overrides:
 #   MESHSTEAD_NODE_VERSION      Specific GitHub release tag (default: latest)
 #   MESHSTEAD_NODE_INSTALL_DIR  Destination directory (default: "$HOME/.local/bin")
-#   MESHSTEAD_NODE_REPO         GitHub owner/repo (default: jeffcj/meshstead-releases)
+#   MESHSTEAD_NODE_REPO         GitHub owner/repo (default: ihntlabs/meshstead)
 
 set -eu
 
-REPO="${MESHSTEAD_NODE_REPO:-jeffcj/meshstead-releases}"
+REPO="${MESHSTEAD_NODE_REPO:-ihntlabs/meshstead}"
 VERSION="${MESHSTEAD_NODE_VERSION:-}"
 INSTALL_DIR="${MESHSTEAD_NODE_INSTALL_DIR:-$HOME/.local/bin}"
 

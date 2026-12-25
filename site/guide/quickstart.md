@@ -9,7 +9,7 @@ Run Meshstead locally with Docker Compose. No `.env` file or host configuration 
 Clone the repository and start the Compose stack:
 
 ```bash
-git clone https://github.com/jeffcj/meshstead.git && cd meshstead
+git clone https://github.com/ihntlabs/meshstead.git && cd meshstead
 docker compose -f deploy/compose.quickstart.yaml up -d
 ```
 

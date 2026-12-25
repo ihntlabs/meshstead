@@ -94,10 +94,10 @@ export default defineConfig({
       provider: 'local',
     },
 
-    socialLinks: [{ icon: 'github', link: 'https://github.com/jeffcj/meshstead' }],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/ihntlabs/meshstead' }],
 
     editLink: {
-      pattern: 'https://github.com/jeffcj/meshstead/edit/main/site/:path',
+      pattern: 'https://github.com/ihntlabs/meshstead/edit/main/site/:path',
       text: 'Edit this page on GitHub',
     },
 
