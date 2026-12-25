@@ -144,6 +144,7 @@ public static class DeactivatePersonEndpoint
         ConnectionRegistry connections,
         NodeConnectionRegistry nodeConnections,
         UserManager<MeshsteadUser> users,
+        ILogger<Person> log,
         TimeProvider clock)
     {
         var person = target.Value;
@@ -153,7 +154,16 @@ public static class DeactivatePersonEndpoint
 
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null)
-            await users.UpdateSecurityStampAsync(login);
+        {
+            var stampResult = await users.UpdateSecurityStampAsync(login);
+            if (!stampResult.Succeeded)
+            {
+                log.LogWarning(
+                    "Failed to update Identity security stamp while deactivating person {PersonId}: {Codes}",
+                    person.Id,
+                    string.Join(", ", stampResult.Errors.Select(e => e.Code)));
+            }
+        }
 
         List<IMartenOp> ops =
         [

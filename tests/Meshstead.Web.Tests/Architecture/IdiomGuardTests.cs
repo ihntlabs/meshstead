@@ -37,7 +37,6 @@ public class IdiomGuardTests
         "PasskeyRegisterEndpoint",
         "PasswordRegisterEndpoint",
         "UploadAttachmentEndpoint",
-        "DeleteAttachmentEndpoint",
         "DeleteProviderEndpoint",
     };
 

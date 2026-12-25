@@ -74,6 +74,8 @@ public class MessageNameTests
     [InlineData(typeof(EgressApprovalRequestCreated), "meshstead.egress.approval-request-created.v1")]
     [InlineData(typeof(EgressApprovalRequestUpdated), "meshstead.egress.approval-request-updated.v1")]
     [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppBundles), "meshstead.apps.delete-bundles.v1")]
+    [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppFileBlob), "meshstead.apps.delete-file-blob.v1")]
+    [InlineData(typeof(CardDeleted), "meshstead.board.card-deleted.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>
