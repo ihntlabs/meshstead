@@ -172,7 +172,7 @@ public sealed class SubagentToolRunner(
         var budget = await ResolveBudgetAsync(def, request.Context.Agent.Value, ct);
         callScope.Budget = budget;
 
-        if (claimed && !await ClaimAsync(runId, def.Name, ct))
+        if (claimed && !await ClaimAsync(runId, request.Context.Thread.Value, def.Name, ct))
         {
             return await EarlierAnswerAsync(runId, def.Name, roomScope, ct)
                 ?? Uncertain(def.Name, roomScope);
@@ -441,10 +441,10 @@ public sealed class SubagentToolRunner(
             callScope.LastSpawnedSubagentRunId);
     }
 
-    private async Task<bool> ClaimAsync(string runId, string tool, CancellationToken ct)
+    private async Task<bool> ClaimAsync(string runId, Guid threadId, string tool, CancellationToken ct)
     {
         await using var session = store.LightweightSession();
-        session.Insert(new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() });
+        session.Insert(new ToolRun { Id = runId, ThreadId = threadId, Tool = tool, StartedAt = clock.GetUtcNow() });
         try
         {
             await session.SaveChangesAsync(ct);
@@ -478,7 +478,8 @@ public sealed class SubagentToolRunner(
         try
         {
             await using var session = store.LightweightSession();
-            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() };
+            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, ThreadId = request.Context.Thread.Value, Tool = tool, StartedAt = clock.GetUtcNow() };
+            run.ThreadId ??= request.Context.Thread.Value;
             run.FinishedAt = clock.GetUtcNow();
             run.Reply = new ToolExecuted(
                 request.Context.Thread.Value,
@@ -518,6 +519,7 @@ public sealed class SubagentToolRunner(
             {
                 Id = id,
                 OrgId = request.Context.Org.Value,
+                ThreadId = request.Context.Thread.Value,
                 Kind = Artifact.ToolResult,
                 Name = toolName,
                 Scope = resultScope,

@@ -159,7 +159,7 @@ public static class ExecuteToolHandler
             if (claimed && clock.GetUtcNow() > cmd.StartBy)
                 return Reply(cmd, ToolOutcome.Failed, $"{def.Name} waited too long to start and was not run.", room);
 
-            if (claimed && !await ClaimAsync(store, runId, def.Name, clock, ct))
+            if (claimed && !await ClaimAsync(store, runId, cmd.ThreadId, def.Name, clock, ct))
             {
                 // Another delivery claimed it between our look and our insert.
                 return await EarlierAnswerAsync(store, runId, def.Name, room, cmd, ct)
@@ -168,7 +168,7 @@ public static class ExecuteToolHandler
 
             (var reply, running) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, settings, clock, logger, ct);
 
-            if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
+            if (claimed) await FinishAsync(store, runId, cmd.ThreadId, def.Name, reply, clock, logger);
             return reply;
         }
         catch (Exception e)
@@ -352,6 +352,7 @@ public static class ExecuteToolHandler
             {
                 Id = id,
                 OrgId = ctx.Org.Value,
+                ThreadId = cmd.ThreadId,
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
                 Scope = cut.Scope,
@@ -448,10 +449,10 @@ public static class ExecuteToolHandler
     /// Records that this call has started. The insert is unique, and committed on its own before the tool runs,
     /// so of two deliveries of the same call only one gets true.
     /// </summary>
-    private static async Task<bool> ClaimAsync(IDocumentStore store, string runId, string tool, TimeProvider clock, CancellationToken ct)
+    private static async Task<bool> ClaimAsync(IDocumentStore store, string runId, Guid threadId, string tool, TimeProvider clock, CancellationToken ct)
     {
         await using var session = store.LightweightSession();
-        session.Insert(new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() });
+        session.Insert(new ToolRun { Id = runId, ThreadId = threadId, Tool = tool, StartedAt = clock.GetUtcNow() });
         try
         {
             await session.SaveChangesAsync(ct);
@@ -476,12 +477,13 @@ public static class ExecuteToolHandler
         return run.Reply ?? Uncertain(cmd, tool, room);
     }
 
-    private static async Task FinishAsync(IDocumentStore store, string runId, string tool, ToolExecuted reply, TimeProvider clock, ILogger logger)
+    private static async Task FinishAsync(IDocumentStore store, string runId, Guid threadId, string tool, ToolExecuted reply, TimeProvider clock, ILogger logger)
     {
         try
         {
             await using var session = store.LightweightSession();
-            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() };
+            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, ThreadId = threadId, Tool = tool, StartedAt = clock.GetUtcNow() };
+            run.ThreadId ??= threadId;
             run.FinishedAt = clock.GetUtcNow();
             run.Reply = reply;
             session.Store(run);

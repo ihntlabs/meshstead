@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Patching;
 using JasperFx.Events;
 using Meshstead.Delivery;
 using Meshstead.Jobs;
@@ -91,7 +92,15 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             // A turn that ended may have changed its workspace: its files are measured once it is over.
             var settled = Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList());
             foreach (var ended in settled)
+            {
                 await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
+                // Ephemeral reasoning is only replayed on later steps of the same turn (PromptBuilder.AddStep).
+                // Clear it from TurnStepRecord once the turn settles so thinking/encrypted blobs are not kept indefinitely.
+                session.Patch<TurnStepRecord>(s => s.ThreadId == threadId && s.TurnId == ended)
+                    .Delete(s => s.Reasoning!)
+                    .Delete(s => s.ReasoningItems!)
+                    .Delete(s => s.ReasoningSource!);
+            }
             var records = await SettledRecordsAsync(session, record, settled, ct);
             // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
             foreach (var ended in JobRunsEnded(records, stream.Events.Select(e => e.Data).ToList(), settled))

@@ -617,13 +617,13 @@ builder.Services.AddMarten(sp =>
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
-        opts.Schema.For<ToolRun>();
+        opts.Schema.For<ToolRun>().Index(r => r.ThreadId);
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
         // User-uploaded multimodal chat attachments: indexed by thread, message, and creation time (for draft sweeping), version-checked so claims cannot race.
         opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).Index(a => a.CreatedAt).UseOptimisticConcurrency(true);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
-        opts.Schema.For<Artifact>();
+        opts.Schema.For<Artifact>().Index(a => a.ThreadId);
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);
@@ -965,6 +965,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredDevicePairingCodes.ScheduleName, "0 * * * *", occurrence => new SweepExpiredDevicePairingCodes(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepExpiredRecords.ScheduleName, "40 3 * * *", occurrence => new SweepExpiredRecords(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(CheckOrgSpendAlert.ScheduleName, "*/15 * * * *", _ => new CheckOrgSpendAlert(Guid.Empty)).SkipWhileRunning();

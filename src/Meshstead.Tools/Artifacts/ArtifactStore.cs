@@ -61,6 +61,7 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
             {
                 Id = o.Id,
                 OrgId = o.OrgId,
+                ThreadId = o.ThreadId,
                 Kind = Artifact.CompactedToolOutput,
                 Name = o.Name,
                 Scope = o.Scope,

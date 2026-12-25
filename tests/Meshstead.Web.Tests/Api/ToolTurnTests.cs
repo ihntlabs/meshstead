@@ -74,7 +74,10 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await using var q = f.Query();
         var turn = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepDecided>().First().TurnId;
-        (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, 1))).ShouldNotBeNull().Reasoning.ShouldBe("plan: check podman");
+        var settledStep = (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, 1))).ShouldNotBeNull();
+        settledStep.Reasoning.ShouldBeNull();
+        settledStep.ReasoningItems.ShouldBeNull();
+        settledStep.ReasoningSource.ShouldBeNull();
         static IEnumerable<string> Reasoned(IList<ChatMessage> call) =>
             call.Where(m => m.Role == ChatRole.Assistant).SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(r => r.Text);
         Reasoned(f.Model.Calls[1]).ShouldBe(["plan: check podman"]);

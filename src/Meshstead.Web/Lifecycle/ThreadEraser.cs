@@ -65,22 +65,24 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         VaultRequestStore.EraseThread(session, threadId);
         Meshstead.Tools.Admin.AdminConfigRequestStore.EraseThread(session, threadId);
         Meshstead.MailCalendar.MailCalConfigRequestStore.EraseThread(session, threadId);
+        session.DeleteWhere<ToolRun>(r => r.ThreadId == threadId);
+        session.DeleteWhere<Artifact>(a => a.ThreadId == threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);
     }
 
     /// <summary>
-    /// The documents keyed <c>"{turnId:N}:{callId}"</c> (<see cref="ToolRun.IdFor"/>): each call's run and reply, and the whole
-    /// result an over-long one spilled to.
+    /// Legacy fallback for documents keyed <c>"{turnId:N}:{callId}"</c> (<see cref="ToolRun.IdFor"/>) written before
+    /// <c>ThreadId</c> was indexed on <see cref="ToolRun"/> and <see cref="Artifact"/> (or job check outputs without a thread id).
     /// </summary>
     public static void DeleteTurnKeyed(IDocumentSession session, IEnumerable<Guid> turns)
     {
         foreach (var turn in turns)
         {
             var prefix = $"{turn:N}:";
-            session.DeleteWhere<ToolRun>(r => r.Id.StartsWith(prefix));
-            session.DeleteWhere<Artifact>(a => a.Id.StartsWith(prefix));
+            session.DeleteWhere<ToolRun>(r => r.ThreadId == null && r.Id.StartsWith(prefix));
+            session.DeleteWhere<Artifact>(a => a.ThreadId == null && a.Id.StartsWith(prefix));
         }
     }
 }
