@@ -105,9 +105,9 @@ public static class RunSubagentStepHandler
             return;
         }
 
-        if (targetAgent is null || targetAgent.OrgId != run.OrgId)
+        if (!AgentRules.CanRun(targetAgent, run.OrgId))
         {
-            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found.", clock, ct);
+            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found or is archived.", clock, ct);
             return;
         }
 
@@ -862,7 +862,7 @@ public static class RunSubagentStepHandler
             run.Git = gitStatus;
         session.Store(run);
 
-        var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed;
+        var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled;
         if (publishCompletion && outbox is not null)
         {
             await outbox.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));

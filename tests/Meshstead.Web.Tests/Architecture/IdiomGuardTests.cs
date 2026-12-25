@@ -189,18 +189,19 @@ public class IdiomGuardTests
 
         sagas.ShouldNotBeEmpty();
 
-        var missing = sagas
-            .Where(t =>
-                t.GetProperty("Version") is null
-                && !Regex.IsMatch(
-                    programText,
-                    $@"For<{Regex.Escape(t.Name)}>\(\)[^\;]*\.UseOptimisticConcurrency\(true\)",
-                    RegexOptions.Singleline))
+        var missingVersion = sagas.Where(t => t.GetProperty("Version") is null).Select(t => t.Name).ToList();
+        missingVersion.ShouldBeEmpty("Every Marten Saga must inherit int Version for optimistic concurrency.");
+
+        var misconfigured = sagas
+            .Where(t => Regex.IsMatch(
+                programText,
+                $@"For<{Regex.Escape(t.Name)}>\(\)[^\;]*\.UseOptimisticConcurrency\(true\)",
+                RegexOptions.Singleline))
             .Select(t => t.Name)
             .ToList();
 
-        missing.ShouldBeEmpty(
-            "Every Marten Saga must configure .UseOptimisticConcurrency(true) in Program.cs:\n");
+        misconfigured.ShouldBeEmpty(
+            "Wolverine.Saga subclasses inherit int Version for numeric-revision optimistic concurrency automatically; do not call .UseOptimisticConcurrency(true) on a Saga (it throws at runtime):\n");
     }
 
     // ---- 4. No raw Events.Append on ConversationThread outside FetchForExclusiveWriting ----

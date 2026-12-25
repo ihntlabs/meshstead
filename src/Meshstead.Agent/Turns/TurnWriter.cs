@@ -104,6 +104,21 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             {
                 foreach (var parked in appendedData.OfType<TurnParked>())
                     await outbox.PublishAsync(new CardTurnParked(parkedCardId, parked.TurnId));
+                foreach (var resumed in appendedData.OfType<TurnResumed>())
+                    await outbox.PublishAsync(new CardTurnResumed(parkedCardId, resumed.TurnId));
+            }
+            var skippedTurns = appendedData.OfType<TurnSkipped>().Select(s => s.TurnId).Distinct().ToList();
+            if (skippedTurns.Count > 0)
+            {
+                var skippedRecords = await SettledRecordsAsync(session, record, skippedTurns, ct);
+                foreach (var skippedTurnId in skippedTurns)
+                {
+                    if (skippedRecords.TryGetValue(skippedTurnId, out var skippedRec)
+                        && Initiators.BoardCardOf(skippedRec.InitiatedBy) is { } skippedCardId)
+                    {
+                        await outbox.PublishAsync(new CardTurnEnded(skippedCardId, skippedTurnId, JobEndings.Failed));
+                    }
+                }
             }
             // Every agent reply posted here cascades a durable delivery request in the same commit.
             foreach (var delivery in ReplyDeliveries(records, stream.Events.Select(e => e.Data).ToList()))

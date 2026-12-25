@@ -4,6 +4,7 @@ using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Jobs;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Subagents;
@@ -34,6 +35,8 @@ public sealed class CardWorkflowSaga : Saga
     public DateTimeOffset StartedAt { get; set; }
     public List<Guid> PendingTurnIds { get; set; } = [];
     public bool WaitingForSubagents { get; set; }
+    public bool Parked { get; set; }
+    public Guid? SubagentWaitId { get; set; }
 
     public async Task<OutgoingMessages> StartOrHandleAsync(
         DispatchCard cmd,
@@ -95,7 +98,7 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         var agent = await session.LoadAsync<AgentDefinition>(targetAgentId, ct);
-        if (agent is null || agent.OrgId != board.OrgId)
+        if (!AgentRules.CanRun(agent, board.OrgId))
         {
             if (isNew) MarkCompleted();
             return cascade;
@@ -170,7 +173,9 @@ public sealed class CardWorkflowSaga : Saga
         if (ActiveTurnId is null)
         {
             ActiveTurnId = turnId;
+            Parked = false;
             WaitingForSubagents = false;
+            SubagentWaitId = null;
             card.DispatchStatus = CardDispatchStatus.Running;
             card.ActiveDispatchTurnId = turnId;
             card.LastDispatchSummary = $"Responding to comment ({agent.DisplayName})";
@@ -204,9 +209,23 @@ public sealed class CardWorkflowSaga : Saga
 
         var now = clock.GetUtcNow();
         WaitingForSubagents = false;
+        SubagentWaitId = null;
+        if (msg.FollowUpTurnId == Guid.Empty)
+        {
+            card.DispatchStatus = CardDispatchStatus.Idle;
+            card.LastDispatchSummary = "Subagent finished without follow-up.";
+            card.UpdatedAt = now;
+            session.Store(card);
+            cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+            if (ActiveTurnId is null && PendingTurnIds.Count == 0)
+                MarkCompleted();
+            return cascade;
+        }
+
         if (ActiveTurnId is null)
         {
             ActiveTurnId = msg.FollowUpTurnId;
+            Parked = false;
         }
         else if (ActiveTurnId != msg.FollowUpTurnId && !PendingTurnIds.Contains(msg.FollowUpTurnId))
         {
@@ -262,6 +281,7 @@ public sealed class CardWorkflowSaga : Saga
         if (ActiveTurnId is null)
         {
             ActiveTurnId = msg.TurnId;
+            Parked = false;
             CurrentAgentId = msg.AgentId;
         }
         else if (ActiveTurnId != msg.TurnId && !PendingTurnIds.Contains(msg.TurnId))
@@ -292,13 +312,44 @@ public sealed class CardWorkflowSaga : Saga
 
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is null)
+        {
+            MarkCompleted();
             return cascade;
+        }
 
+        Parked = true;
         card.DispatchStatus = CardDispatchStatus.WaitingApproval;
         card.LastDispatchSummary = "Waiting for approval.";
         card.UpdatedAt = clock.GetUtcNow();
         session.Store(card);
         cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        return cascade;
+    }
+
+    public async Task<OutgoingMessages> HandleAsync(
+        CardTurnResumed msg,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var cascade = new OutgoingMessages();
+        if (ActiveTurnId != msg.TurnId)
+            return cascade;
+
+        Parked = false;
+        var card = await session.LoadAsync<WorkCard>(Id, ct);
+        if (card is null)
+        {
+            MarkCompleted();
+            return cascade;
+        }
+
+        card.DispatchStatus = CardDispatchStatus.Running;
+        card.LastDispatchSummary = "Resumed after approval.";
+        card.UpdatedAt = clock.GetUtcNow();
+        session.Store(card);
+        cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        cascade.Add(new CardStallTimeout(Id, msg.TurnId));
         return cascade;
     }
 
@@ -318,6 +369,7 @@ public sealed class CardWorkflowSaga : Saga
 
         var finishedAgent = CurrentAgentId;
         ActiveTurnId = null;
+        Parked = false;
 
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         var board = card is null ? null : await session.LoadAsync<WorkBoard>(card.BoardId, ct);
@@ -374,12 +426,15 @@ public sealed class CardWorkflowSaga : Saga
         var activeSubagents = await activityReader.CountActiveForCardAsync(Id, ct);
         if (activeSubagents > 0)
         {
+            var waitId = Guid.NewGuid();
             WaitingForSubagents = true;
+            SubagentWaitId = waitId;
             card.DispatchStatus = CardDispatchStatus.WaitingSubagents;
             card.LastDispatchSummary = $"Waiting on {activeSubagents} subagent(s)...";
             card.UpdatedAt = now;
             session.Store(card);
             cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+            cascade.Add(new CardSubagentWaitTimeout(Id, waitId));
             return cascade;
         }
 
@@ -456,6 +511,9 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         ActiveTurnId = null;
+        Parked = false;
+        WaitingForSubagents = false;
+        SubagentWaitId = null;
         PendingRetryAttemptId = null;
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is not null)
@@ -479,15 +537,41 @@ public sealed class CardWorkflowSaga : Saga
         CancellationToken ct)
     {
         var cascade = new OutgoingMessages();
-        if (ActiveTurnId != msg.TurnId)
+        if (ActiveTurnId != msg.TurnId || Parked)
             return cascade;
 
         ActiveTurnId = null;
+        Parked = false;
         PendingRetryAttemptId = null;
         var card = await session.LoadAsync<WorkCard>(Id, ct);
         if (card is not null)
         {
             MoveBlocked(card, "Auto-dispatch timed out after 30 minutes.", clock.GetUtcNow());
+            card.DispatchStatus = CardDispatchStatus.Failed;
+            session.Store(card);
+            cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardMoved, card.Id));
+        }
+
+        MarkCompleted();
+        return cascade;
+    }
+
+    public async Task<OutgoingMessages> HandleAsync(
+        CardSubagentWaitTimeout msg,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var cascade = new OutgoingMessages();
+        if (!WaitingForSubagents || SubagentWaitId != msg.WaitId)
+            return cascade;
+
+        WaitingForSubagents = false;
+        SubagentWaitId = null;
+        var card = await session.LoadAsync<WorkCard>(Id, ct);
+        if (card is not null)
+        {
+            MoveBlocked(card, "Subagent timed out after 30 minutes.", clock.GetUtcNow());
             card.DispatchStatus = CardDispatchStatus.Failed;
             session.Store(card);
             cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardMoved, card.Id));
@@ -516,9 +600,11 @@ public sealed class CardWorkflowSaga : Saga
     }
 
     public static void NotFound(CardTurnParked msg) { }
+    public static void NotFound(CardTurnResumed msg) { }
     public static void NotFound(CardTurnEnded msg) { }
     public static void NotFound(CardManuallyMoved msg) { }
     public static void NotFound(CardSubagentCompleted msg) { }
+    public static void NotFound(CardSubagentWaitTimeout msg) { }
 
     private static async Task<OutgoingMessages> ExecuteDispatchAsync(
         CardWorkflowSaga saga,
@@ -577,7 +663,7 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         var agent = await session.LoadAsync<AgentDefinition>(targetAgentId, ct);
-        if (agent is null || agent.OrgId != board.OrgId)
+        if (!AgentRules.CanRun(agent, board.OrgId))
         {
             card.DispatchStatus = CardDispatchStatus.Failed;
             card.LastDispatchSummary = $"Agent '{targetAgentId}' is unavailable.";
@@ -719,6 +805,7 @@ public sealed class CardWorkflowSaga : Saga
         saga.RoomId = room.Id;
         saga.LinkedThreadId = threadId;
         saga.ActiveTurnId = turnId;
+        saga.Parked = false;
         saga.CurrentAgentId = agent.Id;
         saga.TriggerPersonId = triggerPersonId;
 
@@ -751,29 +838,27 @@ public sealed class CardWorkflowSaga : Saga
         DateTimeOffset now,
         CancellationToken ct)
     {
+        if (triggerPersonId == Guid.Empty)
+            return null;
+
+        var triggerPerson = await session.LoadAsync<Person>(triggerPersonId, ct);
+        if (triggerPerson is null || triggerPerson.OrgId != board.OrgId || triggerPerson.DisabledAt is not null)
+            return null;
+
         if ((board.RoomId ?? board.WorkflowRoomId) is { } sharedRoomId)
         {
             var shared = await session.LoadAsync<Room>(sharedRoomId, ct);
             if (shared is null || shared.OrgId != board.OrgId || shared.Gone || shared.Archived)
                 return null;
-            var changed = false;
-            if (triggerPersonId != Guid.Empty && !shared.People.Contains(triggerPersonId))
-            {
-                shared.People.Add(triggerPersonId);
-                shared.JoinedAt[triggerPersonId] = now;
-                changed = true;
-            }
+            if (!shared.People.Contains(triggerPersonId))
+                return null;
             if (!shared.Agents.Contains(agent.Id))
             {
                 shared.Agents.Add(agent.Id);
-                changed = true;
+                session.Store(shared);
             }
-            if (changed) session.Store(shared);
             return shared;
         }
-
-        if (triggerPersonId == Guid.Empty)
-            return null;
 
         var privateId = Room.PrivateRoomId(new PersonId(triggerPersonId), new AgentId(agent.Id));
         var existing = await session.LoadAsync<Room>(privateId, ct);

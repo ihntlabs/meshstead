@@ -301,7 +301,7 @@ public static class JobRuns
         if (owner is null || owner.OrgId != job.OrgId || !Enum.IsDefined(owner.Role)) return OwnerLeft;
         if (owner.DisabledAt is not null) return OwnerDeactivated;
         var shared = job.TargetRoomId is not null;
-        if (agent is null || agent.OrgId != job.OrgId) return shared ? SharedAgentLeft : AgentLeft;
+        if (!AgentRules.CanRun(agent, job.OrgId)) return shared ? SharedAgentLeft : AgentLeft;
         if (room is null || room.Gone || room.OrgId != job.OrgId || (shared && room.Kind != RoomKind.Shared))
             return shared ? SharedRoomLeft : RoomLeft;
         if (!room.People.Contains(job.Owner)) return shared ? SharedOwnerLeftRoom : OwnerLeftRoom;

@@ -77,7 +77,7 @@ public static class AppsToolsUpgrade
 
                 if (added)
                 {
-                    agent.Tools = AgentRules.StoredTools(merged);
+                    agent.Tools = Meshstead.Web.Admin.AgentRules.StoredTools(merged);
                     session.Store(agent);
                     orgUpdated++;
                 }
