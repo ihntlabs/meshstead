@@ -47,6 +47,8 @@ Meshstead is built as an idiomatic **.NET 10** backend using **Wolverine** and *
 - **Read-path separation:** `[WolverineGet]` endpoints inject `IQuerySession` (never write sessions), verified by `ReadPathTests`.
 - **Single-instance runtime:** Runs in `DurabilityMode.Solo` so self-hosters do not need external RabbitMQ or Redis.
 
+For the agent loop itself (compaction, caching, deferred tool folding, verification hooks, routing, and research background), see [Harness Design & Research](/reference/harness-design).
+
 ## Quickstart auto-configuration
 
 When `Meshstead:Quickstart=true` (`deploy/compose.quickstart.yaml`):

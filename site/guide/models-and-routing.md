@@ -60,4 +60,4 @@ The `v0.1.0` slim harness keeps baseline prompt overhead small:
 - Starter agent baseline target: `<= 4,500` tokens
 - Large built-in and MCP toolsets fold behind deferred `tool_search` schema loading.
 
-Inspect live budgets and recent routing decisions under **Admin → Agents & Models**.
+Inspect live budgets and recent routing decisions under **Admin → Agents & Models**. For the engineering and research behind compaction, caching, verification hooks, and routing, see [Harness Design & Research](/reference/harness-design).

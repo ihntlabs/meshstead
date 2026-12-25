@@ -40,3 +40,4 @@ Open the **Apps** dashboard (`/apps`) to build and share focused mini-apps with 
 - [Spaces & Privacy](/guide/spaces-and-privacy): how private chats, shared rooms, boards, and memories are scoped.
 - [Workspaces & Sandbox](/guide/workspaces): container, microVM, local `--clone`, and SSH execution targets.
 - [Messaging Channels](/guide/channels) and [Channel Bridges (`bridge-v1`)](/guide/channel-bridges): connect Telegram, Discord, Slack, or custom HTTP bridges.
+- [Harness Design & Research](/reference/harness-design): how context budgets, caching, loop guards, verification hooks, and routing work under the hood.
