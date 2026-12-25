@@ -5,12 +5,17 @@ using Meshstead.Auth;
 using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
 using Meshstead.Connections;
+using Meshstead.Delivery;
 using Meshstead.Devices;
 using Meshstead.Identity;
+using Meshstead.MailCalendar;
+using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Tools.BrowserProfiles;
+using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Devices;
@@ -34,7 +39,11 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<AgentDefinition> PersonalAcpAgents,
     IReadOnlyList<ExternalAgentSession> ExternalAgentSessions,
     IReadOnlyList<SshWorkspaceTarget> PersonalSshTargets,
-    IReadOnlyList<WorkspaceBinding> PersonalSshBindings);
+    IReadOnlyList<WorkspaceBinding> PersonalSshBindings,
+    IReadOnlyList<Connection> PersonalConnections,
+    IReadOnlyList<McpOAuthToken> McpOAuthTokens,
+    IReadOnlyList<MailCalAccount> PersonalMailCalAccounts,
+    IReadOnlyList<UserSecret> PersonalSecrets);
 
 public static class DeactivatePersonEndpoint
 {
@@ -49,6 +58,10 @@ public static class DeactivatePersonEndpoint
         ExternalAgentSessionStore externalSessions,
         SshWorkspaceTargetStore sshTargets,
         WorkspaceBindingStore workspaceBindings,
+        ConnectionStore connectionStore,
+        McpOAuthTokenStore mcpTokens,
+        MailCalAccountStore mailCalAccounts,
+        UserSecretStore userSecrets,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -79,6 +92,12 @@ public static class DeactivatePersonEndpoint
         List<WorkspaceBinding> ownedSshBindings = [];
         foreach (var sshTarget in ownedSshTargets)
             ownedSshBindings.AddRange(await workspaceBindings.ListBySshTargetAsync(caller.OrgId, sshTarget.Id, ct));
+        var orgId = new OrgId(caller.OrgId);
+        var targetPersonId = new PersonId(target.Id);
+        var ownedConnections = await connectionStore.ListAsync(orgId, targetPersonId, ct);
+        var ownedMcpTokens = await mcpTokens.ListForPersonAsync(orgId, targetPersonId, ct);
+        var ownedMailCal = await mailCalAccounts.ListAsync(orgId, targetPersonId, ct);
+        var ownedSecrets = await userSecrets.ListAsync(orgId, targetPersonId, ct);
 
         return (
             WolverineContinue.NoProblems,
@@ -92,7 +111,11 @@ public static class DeactivatePersonEndpoint
                 [.. await personalAcpAgentsRead],
                 ownedExternalSessions,
                 ownedSshTargets,
-                ownedSshBindings));
+                ownedSshBindings,
+                ownedConnections,
+                ownedMcpTokens,
+                ownedMailCal,
+                ownedSecrets));
     }
 
     public static ProblemDetails Validate(
@@ -138,7 +161,16 @@ public static class DeactivatePersonEndpoint
             MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<DevicePairingCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
+            MartenOps.DeleteWhere<PushDevice>(d => d.OrgId == caller.OrgId && d.PersonId == person.Id),
         ];
+        foreach (var conn in ctx.PersonalConnections)
+            ops.Add(ConnectionStore.RemoveOp(conn));
+        if (ctx.McpOAuthTokens.Count > 0)
+            ops.AddRange(McpOAuthTokenStore.RemoveOps(ctx.McpOAuthTokens));
+        if (ctx.PersonalMailCalAccounts.Count > 0)
+            ops.AddRange(MailCalAccountStore.RemoveOps(ctx.PersonalMailCalAccounts));
+        if (ctx.PersonalSecrets.Count > 0)
+            ops.AddRange(UserSecretStore.RemoveOps(ctx.PersonalSecrets));
         if (ctx.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(ctx.BrowserProfiles));
         foreach (var acpAgent in ctx.PersonalAcpAgents)

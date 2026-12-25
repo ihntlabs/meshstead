@@ -170,6 +170,16 @@ public sealed class McpOAuthTokenStore(IDocumentStore store, SecretKey key)
         }
     }
 
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<McpOAuthToken> tokens)
+    {
+        foreach (var token in tokens)
+        {
+            yield return MartenOps.Delete<McpOAuthToken>(token.Id);
+            if (token.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(token.SecretBlobId);
+        }
+    }
+
     public async Task<bool> StageDeleteForPersonAsync(
         IDocumentSession session,
         OrgId org,

@@ -1,5 +1,9 @@
 using Marten;
+using Marten.Patching;
+using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Channels;
+using Meshstead.Egress;
 using Meshstead.Memories;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -47,6 +51,15 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         // The checkpoints and their baselines go as one statement: the ids are read from the rows the delete removes.
         checkpoints.DeleteCheckpointsOfThread(session, threadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
+        session.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.ThreadId == threadId);
+        session.DeleteWhere<BackgroundProcessWatch>(w => w.ThreadId == threadId);
+        session.DeleteWhere<EgressApprovalRequest>(r => r.ThreadId == threadId);
+        session.DeleteWhere<WorkspaceEgressGrant>(g => g.ThreadId == threadId);
+        ExternalAgentSessionStore.EraseThread(session, threadId);
+        session.DeleteWhere<ChannelMessageLink>(l => l.ThreadId == threadId);
+        session.DeleteWhere<ChannelApprovalAction>(a => a.ThreadId == threadId);
+        session.Patch<ChannelTopicLink>(t => t.ActiveThreadId == threadId)
+            .Delete(t => t.ActiveThreadId!);
         SkillStore.ForgetThread(session, threadId);
         LearnedStore.EraseThread(session, threadId);
         VaultRequestStore.EraseThread(session, threadId);

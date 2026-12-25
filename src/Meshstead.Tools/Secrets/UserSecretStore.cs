@@ -236,6 +236,16 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         return next;
     }
 
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<UserSecret> secrets)
+    {
+        foreach (var secret in secrets)
+        {
+            yield return MartenOps.Delete<UserSecret>(secret.Id);
+            if (secret.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(secret.SecretBlobId);
+        }
+    }
+
     public async Task<bool> DeleteAsync(OrgId org, PersonId owner, string name, CancellationToken ct)
     {
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out _)) return false;

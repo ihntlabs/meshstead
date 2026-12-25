@@ -403,6 +403,16 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
         account.UpdatedAt = now;
     }
 
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<MailCalAccount> accounts)
+    {
+        foreach (var account in accounts)
+        {
+            yield return MartenOps.Delete<MailCalAccount>(account.Id);
+            if (account.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(account.SecretBlobId);
+        }
+    }
+
     public async Task<bool> RemoveAsync(OrgId org, PersonId owner, Guid accountId, CancellationToken ct)
     {
         await using var session = store.LightweightSession();

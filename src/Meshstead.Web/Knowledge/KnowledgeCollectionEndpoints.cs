@@ -1,10 +1,13 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Knowledge;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -257,35 +260,48 @@ public static class UpdateKnowledgeCollectionEndpoint
     }
 }
 
+public sealed record DeleteKnowledgeCollectionContext(IReadOnlyList<AgentDefinition> Agents);
+
 public static class DeleteKnowledgeCollectionEndpoint
 {
-    public static async Task<(ProblemDetails, KnowledgeCollection?)> LoadAsync(
+    public static async Task<(ProblemDetails, KnowledgeCollection?, DeleteKnowledgeCollectionContext?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
+        IQuerySession session,
         KnowledgeStore knowledge,
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
         var col = await knowledge.GetCollectionAsync(caller.OrgId, id, ct);
-        if (col is null) return (Refusals.NotFound(), null);
+        if (col is null) return (Refusals.NotFound(), null, null);
 
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var callerId = new PersonId(caller.Id);
         if (!KnowledgeStore.CanReadCollection(col, callerId, org))
-            return (Refusals.NotFound(), null);
+            return (Refusals.NotFound(), null, null);
         if (!KnowledgeStore.CanManageCollection(col, callerId, org))
-            return (Refusals.Forbidden(), null);
+            return (Refusals.Forbidden(), null, null);
 
-        return (WolverineContinue.NoProblems, col);
+        var agents = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == caller.OrgId && a.KnowledgeCollectionIds.Contains(col.Id))
+            .ToListAsync(ct);
+
+        return (WolverineContinue.NoProblems, col, new DeleteKnowledgeCollectionContext(agents));
     }
 
     [WolverineDelete("/api/knowledge/collections/{id}"), EmptyResponse]
-    public static Task Delete(
-        Guid id,
+    public static OutgoingMessages Delete(
         [NotBody] KnowledgeCollection col,
-        [NotBody] Person caller,
-        IDocumentSession session,
-        KnowledgeStore knowledge,
-        CancellationToken ct) =>
-        knowledge.DeleteCollectionAsync(session, caller.OrgId, col.Id, ct);
+        [NotBody] DeleteKnowledgeCollectionContext ctx,
+        IDocumentSession session)
+    {
+        KnowledgeStore.StageDeleteCollection(session, col.Id);
+        foreach (var agent in ctx.Agents)
+        {
+            if (agent.KnowledgeCollectionIds.RemoveAll(cid => cid == col.Id) > 0)
+                session.Store(agent);
+        }
+
+        return [new DeleteKnowledgeClone(col.Id)];
+    }
 }
