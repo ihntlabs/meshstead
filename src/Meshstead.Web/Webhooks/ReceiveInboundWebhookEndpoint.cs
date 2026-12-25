@@ -64,9 +64,6 @@ public static class ReceiveInboundWebhookEndpoint
         }
 
         var now = clock.GetUtcNow();
-        if (!TryAcquireWebhookSlot(webhook.Id, now))
-            return (Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: SignInRules.TooManyTitle), [], new OutgoingMessages());
-
         var secrets = await webhookStore.ReadCandidateSecretsAsync(session, webhook, now, ct);
         var headers = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var h in http.Request.Headers)
@@ -82,6 +79,9 @@ public static class ReceiveInboundWebhookEndpoint
 
         if (!verify.Verified)
             return (Results.Unauthorized(), [], new OutgoingMessages());
+
+        if (!TryAcquireWebhookSlot(webhook.Id, now))
+            return (Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: SignInRules.TooManyTitle), [], new OutgoingMessages());
 
         var stats = await webhookStore.LoadOrNewStatsAsync(session, webhook.OrgId, webhook.Id, ct);
         var receiptId = $"{webhook.Id:N}:{verify.DedupKey}";

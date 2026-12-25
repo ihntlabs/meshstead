@@ -254,6 +254,21 @@ public class OidcJwtValidatorTests
         var omittedToken = SignRsaJwt(rsa, "rsa-1", "RS256", omittedClaims);
         OidcJwtValidator.ValidateIdToken(omittedToken, [jwk], Issuer, ClientId, Nonce, Clock)
             .EmailVerified.ShouldBeNull();
+
+        var stringTrueClaims = DefaultClaims();
+        stringTrueClaims["email_verified"] = "true";
+        OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", stringTrueClaims), [jwk], Issuer, ClientId, Nonce, Clock)
+            .EmailVerified.ShouldBe(true);
+
+        var stringFalseClaims = DefaultClaims();
+        stringFalseClaims["email_verified"] = "FALSE";
+        OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", stringFalseClaims), [jwk], Issuer, ClientId, Nonce, Clock)
+            .EmailVerified.ShouldBe(false);
+
+        var invalidStringClaims = DefaultClaims();
+        invalidStringClaims["email_verified"] = "yes";
+        OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", invalidStringClaims), [jwk], Issuer, ClientId, Nonce, Clock)
+            .EmailVerified.ShouldBeNull();
     }
 
     [Fact]

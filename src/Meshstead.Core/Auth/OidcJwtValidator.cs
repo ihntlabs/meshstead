@@ -125,6 +125,8 @@ public static class OidcJwtValidator
             {
                 JsonValueKind.True => true,
                 JsonValueKind.False => false,
+                JsonValueKind.String when string.Equals(ev.GetString(), "true", StringComparison.OrdinalIgnoreCase) => true,
+                JsonValueKind.String when string.Equals(ev.GetString(), "false", StringComparison.OrdinalIgnoreCase) => false,
                 _ => null,
             }
             : null;

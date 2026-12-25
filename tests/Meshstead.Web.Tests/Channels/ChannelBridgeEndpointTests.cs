@@ -243,4 +243,23 @@ public class ChannelBridgeEndpointTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
     }
+
+    [Fact]
+    public void replay_guard_keys_on_verified_timestamp_and_body_not_raw_header()
+    {
+        var bridgeId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var secret = ChannelBridgeSignature.GenerateSecret();
+        var body = Encoding.UTF8.GetBytes("{\"event\":\"message\",\"text\":\"hello\"}");
+
+        var originalSig = ChannelBridgeSignature.Sign(secret, body, now);
+        var mutatedSig = originalSig + ",x=1";
+
+        ChannelBridgeSignature.TryVerify(originalSig, body, secret, now, out var ts1, out _).ShouldBeTrue();
+        ChannelBridgeSignature.TryVerify(mutatedSig, body, secret, now, out var ts2, out _).ShouldBeTrue();
+        ts2.ShouldBe(ts1);
+
+        BridgeInboundGuard.TryRecordReplay(bridgeId, ts1, body, now).ShouldBeTrue();
+        BridgeInboundGuard.TryRecordReplay(bridgeId, ts2, body, now).ShouldBeFalse();
+    }
 }
