@@ -43,13 +43,3 @@ If you prefer a regular domain name (public or split-horizon DNS via Pi-hole / A
 ## Zero-config Meshstead Apps (`srcdoc` baseline)
 
 Meshstead Apps (`/apps`) run inside a sandboxed `srcdoc` iframe (`connect-src 'none'`) and talk to the host through `window.meshstead.*` (`db`, `files`, `lists`, `storage`). Because they do not depend on per-app subdomains or extra TLS certificates, apps work identically on `localhost`, raw LAN IPs, Tailscale HTTPS, and custom domains.
-
-## Why Meshstead does not edit `/etc/hosts` or Windows `hosts`
-
-Editing `hosts` during installation only affects one computer:
-
-- Phones and tablets on the same Wi-Fi cannot use another machine's `hosts` file.
-- Plain HTTP custom names in `hosts` still fail browser Secure Context checks for passkeys and microphone access.
-- Modifying system `hosts` files requires admin elevation and routinely triggers endpoint antivirus warnings.
-
-On a single machine, modern browsers already resolve `localhost` and `*.localhost` natively to loopback without touching `hosts`.
