@@ -69,7 +69,7 @@ All ports and image tags in `deploy/compose.quickstart.yaml` have safe defaults 
 MESHSTEAD_PORT=8088 docker compose -f deploy/compose.quickstart.yaml up -d
 ```
 
-- `MESHSTEAD_PORT`: host port mapped to `core:8080` (default `8080`).
+- `MESHSTEAD_PORT`: host port mapped to `core:8080` (default `8080`). `Meshstead:PublicUrl` (`http://localhost:<port>`) and automatic `http://*.preview.localhost:<port>` follow this port automatically.
 - `MESHSTEAD_PUBLIC_URL`: explicit public URL (non-localhost URLs still enforce `https://`).
 - `MESHSTEAD_PREVIEW_URL`: custom preview origin when not using `*.preview.localhost`.
 - `MESHSTEAD_SANDBOX_CONTAINER_CPUS` / `MESHSTEAD_SANDBOX_CONTAINER_MEMORY`: resource limits for the `sandbox` container (defaults `2` CPUs, `2g`).
@@ -78,6 +78,7 @@ MESHSTEAD_PORT=8088 docker compose -f deploy/compose.quickstart.yaml up -d
 ## Next steps
 
 - Learn how [Spaces & Privacy](/guide/spaces-and-privacy) isolate private chats from shared rooms.
+- Set up [Homelab & Tailscale HTTPS](/deploy/homelab-https) when accessing Meshstead from phones or other LAN devices.
 - Configure [Models & Local-First Routing](/guide/models-and-routing).
 - Pair your laptop with [meshstead-node](/guide/meshstead-node) for isolated `--clone` Git work.
 - Connect [Telegram, Discord, Slack](/guide/channels) or custom [`bridge-v1` bridges](/guide/channel-bridges).

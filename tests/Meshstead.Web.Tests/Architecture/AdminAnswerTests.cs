@@ -150,6 +150,8 @@ public class AdminAnswerTests
             "The summary of a built-in workspace egress preset: a constant of the build."),
         new("SandboxView", "Warnings", ["GET /api/admin/sandbox"],
             "The warnings the sandbox reports about its own setup, plus a fixed sentence when it needs an update: operating facts about the sandbox, not a person's content."),
+        new("OriginStatusView", "PreviewOrigin", ["GET /api/admin/sandbox"],
+            "Configured isolated preview origin pattern (Meshstead:Preview:PublicUrl) when enabled; host configuration metadata only, never user content."),
         new("ThreadDeletionTotal", "Chats", ["GET /api/admin/thread-deletions"],
             "One total for the whole org over a window (Task 3), never per chat, room or person; the exact body is pinned in AdminRoomListsTests, and a per-chat count would need a new field and fail here."),
         new("PlatformPromptView", "NameLine", ["GET /api/agents/{id}/platform-prompt"],

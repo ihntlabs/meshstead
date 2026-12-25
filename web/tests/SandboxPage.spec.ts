@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
+import type { OriginStatusView } from '@/features/admin/api'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
@@ -16,7 +17,7 @@ type Network = {
 }
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
 type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown } & Partial<Isolation>
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown; origin?: OriginStatusView | null } & Partial<Isolation>
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
@@ -386,5 +387,60 @@ describe('SandboxPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-network-error]').text()).toBe('"*.com" is too broad; include at least two domain labels after *.')
+  })
+
+  it('renders OriginStatusCard with localhost preview origin and srcdoc baseline', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    const { wrapper } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'http://localhost:8080',
+        isHttps: false,
+        previewEnabled: true,
+        previewWildcard: true,
+        previewOrigin: 'http://*.preview.localhost:8080',
+      },
+    })
+
+    expect(wrapper.get('[data-origin-public-url]').text()).toContain('http://localhost:8080')
+    expect(wrapper.get('[data-origin-preview]').text()).toContain('http://*.preview.localhost:8080')
+    expect(wrapper.get('[data-origin-apps]').text()).toContain('srcdoc')
+    expect(wrapper.find('[data-insecure-context-notice]').exists()).toBe(false)
+    expect(wrapper.find('[data-preview-disabled-hint]').exists()).toBe(false)
+  })
+
+  it('shows insecure context notice over plain HTTP on non-localhost and preview hint when secure without preview origin', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    const { wrapper: insecure } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'https://meshstead.home',
+        isHttps: true,
+        previewEnabled: false,
+        previewWildcard: false,
+        previewOrigin: null,
+      },
+    })
+    const notice = insecure.get('[data-insecure-context-notice]').text()
+    expect(notice).toContain('passkeys')
+    expect(notice).toContain('voice/microphone')
+    expect(notice).toContain('clipboard')
+    expect(notice).toContain('tailscale serve')
+    expect(notice).toContain('srcdoc')
+    insecure.unmount()
+
+    vi.stubGlobal('isSecureContext', true)
+    const { wrapper: secureNoPreview } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'https://meshstead.example.org',
+        isHttps: true,
+        previewEnabled: false,
+        previewWildcard: false,
+        previewOrigin: null,
+      },
+    })
+    expect(secureNoPreview.find('[data-insecure-context-notice]').exists()).toBe(false)
+    expect(secureNoPreview.get('[data-preview-disabled-hint]').text()).toContain('Meshstead:Preview:PublicUrl')
   })
 })

@@ -20,6 +20,10 @@ public sealed partial record PreviewUrl(bool Configured, string Scheme, string H
 
     public bool IsHttps => string.Equals(Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 
+    public string? DisplayOrigin => Configured
+        ? $"{Scheme}://{(IsWildcard ? "*." : "")}{HostSuffix}{(ExplicitPort is { } port ? $":{port}" : "")}"
+        : null;
+
     [GeneratedRegex("^[a-z0-9]{12,32}$")]
     private static partial Regex SlugPattern();
 

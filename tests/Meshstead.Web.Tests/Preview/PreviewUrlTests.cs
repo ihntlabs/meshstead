@@ -189,4 +189,19 @@ public class PreviewUrlTests
         url.HostSuffix.ShouldBe("127.0.0.1");
         url.ExplicitPort.ShouldBe(8780);
     }
+
+    [Fact]
+    public void display_origin_formats_disabled_localhost_single_host_and_wildcard()
+    {
+        PreviewUrl.Disabled.DisplayOrigin.ShouldBeNull();
+
+        var (c1, m1) = Settings(null, "http://localhost:8780");
+        PreviewUrl.Read(c1, m1).DisplayOrigin.ShouldBe("http://*.preview.localhost:8780");
+
+        var (c2, m2) = Settings("https://preview.example.org");
+        PreviewUrl.Read(c2, m2).DisplayOrigin.ShouldBe("https://preview.example.org");
+
+        var (c3, m3) = Settings("https://*.preview.example.org");
+        PreviewUrl.Read(c3, m3).DisplayOrigin.ShouldBe("https://*.preview.example.org");
+    }
 }

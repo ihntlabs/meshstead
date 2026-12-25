@@ -132,6 +132,14 @@ export type RunningMachinesView = { count: number; reservedMemoryMb: number }
  * `isolation`, `isolationReason` and `machines` are null when the sandbox isn't set up, can't be reached, or is from before it said them.
  * `isolation` is `containers` or `microvm`; `isolationReason` is the one sentence behind it.
  */
+export type OriginStatusView = {
+  publicUrl: string
+  isHttps: boolean
+  previewEnabled: boolean
+  previewWildcard: boolean
+  previewOrigin: string | null
+}
+
 export type SandboxView = {
   configured: boolean
   reachable: boolean
@@ -145,6 +153,7 @@ export type SandboxView = {
   machines: RunningMachinesView | null
   /** The nightly workspace backups (microVMs only); absent from an older sandbox. */
   backups?: BackupSummaryView | null
+  origin?: OriginStatusView | null
 }
 /** `finishedAt` carries the sandbox's own offset: the page shows that wall time, not the browser's. `night` is null before any. */
 export type BackupSummaryView = { night: string | null; finishedAt: string | null; copied: number; unchanged: number; skipped: number; failed: number; hour: number }

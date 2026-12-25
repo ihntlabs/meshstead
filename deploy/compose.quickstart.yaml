@@ -28,7 +28,7 @@ services:
     networks: [default, db, sandbox]
     environment:
       Meshstead__Quickstart: "true"
-      Meshstead__PublicUrl: "${MESHSTEAD_PUBLIC_URL:-}"
+      Meshstead__PublicUrl: "${MESHSTEAD_PUBLIC_URL:-http://localhost:${MESHSTEAD_PORT:-8080}}"
       Meshstead__Preview__PublicUrl: "${MESHSTEAD_PREVIEW_URL:-}"
       Meshstead__Sandbox__Url: "http://sandbox:8090"
       Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:-meshstead-quickstart-sandbox-token-0123456789}"
