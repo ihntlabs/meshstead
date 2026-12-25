@@ -1,7 +1,9 @@
 using Meshstead.Apps;
 using Meshstead.Artifacts;
+using Meshstead.Messages.Apps;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -31,13 +33,12 @@ public static class DeleteAppFileEndpoint
 
     [WolverineDelete("/api/apps/{appId:guid}/files/{fileId:guid}")]
     [EmptyResponse]
-    public static async Task<Delete<AppFileDocument>> Delete(
-        [NotBody] AppFileDocument doc,
-        IArtifactFileStore files)
+    public static (Delete<AppFileDocument>, OutgoingMessages) Delete([NotBody] AppFileDocument doc)
     {
+        var outgoing = new OutgoingMessages();
         if (ArtifactIds.IsValid(doc.ArtifactId))
-            await files.DeleteAsync(doc.AppId, doc.ArtifactId);
+            outgoing.Add(new DeleteAppFileBlob(doc.AppId, doc.ArtifactId));
 
-        return Storage.Delete(doc);
+        return (Storage.Delete(doc), outgoing);
     }
 }

@@ -42,13 +42,23 @@ public static class ExecAppDbEndpoint
     public static async Task<IResult> Post(
         AppSqlRequest cmd,
         [NotBody] MeshsteadApp app,
+        AppStore apps,
         AppSqliteService sqlite,
         CancellationToken ct)
     {
         try
         {
-            var result = await sqlite.ExecAsync(app.Id, cmd.Sql, cmd.Params, ct);
+            var result = await sqlite.ExecAsync(
+                app.Id,
+                cmd.Sql,
+                cmd.Params,
+                ct,
+                verifyExists: async innerCt => await apps.GetByIdAsync(app.OrgId, app.Id, innerCt) is not null);
             return TypedResults.Ok(result);
+        }
+        catch (AppDeletedException)
+        {
+            return TypedResults.Problem(Refusals.NotFound());
         }
         catch (AppSqlException ex) when (ex.IsTimeout)
         {

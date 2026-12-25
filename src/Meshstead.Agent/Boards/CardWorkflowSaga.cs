@@ -530,6 +530,16 @@ public sealed class CardWorkflowSaga : Saga
         return cascade;
     }
 
+    public void Handle(CardDeleted msg)
+    {
+        ActiveTurnId = null;
+        Parked = false;
+        WaitingForSubagents = false;
+        SubagentWaitId = null;
+        PendingRetryAttemptId = null;
+        MarkCompleted();
+    }
+
     public async Task<OutgoingMessages> HandleAsync(
         CardStallTimeout msg,
         IDocumentSession session,
@@ -603,6 +613,7 @@ public sealed class CardWorkflowSaga : Saga
     public static void NotFound(CardTurnResumed msg) { }
     public static void NotFound(CardTurnEnded msg) { }
     public static void NotFound(CardManuallyMoved msg) { }
+    public static void NotFound(CardDeleted msg) { }
     public static void NotFound(CardSubagentCompleted msg) { }
     public static void NotFound(CardSubagentWaitTimeout msg) { }
 

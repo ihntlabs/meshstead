@@ -50,6 +50,10 @@ public sealed record CardManuallyMoved(
     [property: SagaIdentity] Guid CardId,
     string NewColumn) : ICardSagaMessage;
 
+/// <summary>Notifies <c>CardWorkflowSaga</c> that a card was deleted so any active saga completes immediately.</summary>
+[MessageIdentity("meshstead.board.card-deleted.v1")]
+public sealed record CardDeleted([property: SagaIdentity] Guid CardId) : ICardSagaMessage;
+
 /// <summary>Watchdog timeout for an in-flight <c>CardWorkflowSaga</c> turn.</summary>
 [MessageIdentity("meshstead.board.card-stall-timeout.v1")]
 public sealed record CardStallTimeout(

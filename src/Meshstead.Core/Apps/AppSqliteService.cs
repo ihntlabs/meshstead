@@ -23,6 +23,9 @@ public sealed record AppSqlQueryResult(
 /// <summary>Result of a transactional write/DDL SQL execution against an app's isolated SQLite database.</summary>
 public sealed record AppSqlExecResult(int RowsAffected, long LastInsertRowId);
 
+/// <summary>Thrown when an app is deleted before a gated SQLite write initializes its directory.</summary>
+public sealed class AppDeletedException(Guid appId) : Exception($"App {appId} no longer exists.");
+
 /// <summary>Safe, user-presentable error from <see cref="AppSqliteService"/>.</summary>
 public sealed class AppSqlException(string message, bool isTimeout = false, bool isValidation = false, Exception? inner = null)
     : Exception(message, inner)
@@ -223,7 +226,8 @@ public sealed class AppSqliteService
         Guid appId,
         string sql,
         IReadOnlyList<JsonElement>? parameters = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<CancellationToken, Task<bool>>? verifyExists = null)
     {
         ValidateSqlAndParams(sql, parameters);
 
@@ -231,6 +235,9 @@ public sealed class AppSqliteService
         await gate.WaitAsync(ct);
         try
         {
+            if (verifyExists is not null && !await verifyExists(ct))
+                throw new AppDeletedException(appId);
+
             var appDir = AppDir(appId);
             EnsureOwnerOnlyDirectory(_baseDir);
             EnsureOwnerOnlyDirectory(appDir);
