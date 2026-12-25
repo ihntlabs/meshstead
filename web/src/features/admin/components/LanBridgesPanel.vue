@@ -269,7 +269,7 @@ function scopeSummary(bridge: AdminLanBridgeView) {
     <Dialog :open="Boolean(scopeTarget)" @update:open="(v) => !v && (scopeTarget = null)">
       <DialogContent class="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Bridge Scope — {{ scopeTarget?.name }}</DialogTitle>
+          <DialogTitle>Bridge Scope: {{ scopeTarget?.name }}</DialogTitle>
           <DialogDescription>Control which rooms, scheduled jobs, external channels, and subagents may use this LAN bridge.</DialogDescription>
         </DialogHeader>
         <div class="space-y-4 py-2">

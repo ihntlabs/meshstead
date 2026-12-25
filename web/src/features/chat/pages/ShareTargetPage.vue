@@ -162,7 +162,7 @@ function groupIcon(group: DestinationGroup) {
           :id="draftId"
           v-model="draftText"
           rows="5"
-          placeholder="Nothing was shared yet — type a message here…"
+          placeholder="Type a message…"
           class="min-h-28 resize-y"
         />
         <p class="text-xs text-muted-foreground">{{ draftText.length.toLocaleString() }} characters</p>

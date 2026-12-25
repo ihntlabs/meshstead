@@ -92,7 +92,7 @@ onMounted(() => {
             <span>Local runtimes (Ollama &amp; LM Studio)</span>
           </CardTitle>
           <p class="text-sm text-muted-foreground">
-            Automatically detect unauthenticated Ollama, LM Studio, or OpenAI-compatible runtimes on this machine or LAN. API keys are optional for local endpoints — if your LAN server requires a key, add it via Add provider → Custom OpenAI-compatible.
+            Automatically detect unauthenticated Ollama, LM Studio, or OpenAI-compatible runtimes on this machine or LAN. API keys are optional for local servers. If your LAN server requires one, use Add provider → Custom OpenAI-compatible.
           </p>
         </div>
       </button>
@@ -122,7 +122,7 @@ onMounted(() => {
           placeholder="Optional local LAN address (e.g. http://192.168.1.20:11434)"
           class="sm:max-w-md"
         />
-        <span class="text-xs text-muted-foreground">Optional — defaults also check localhost and host.docker.internal.</span>
+        <span class="text-xs text-muted-foreground">Optional. Also checks localhost and host.docker.internal by default.</span>
       </div>
 
       <p

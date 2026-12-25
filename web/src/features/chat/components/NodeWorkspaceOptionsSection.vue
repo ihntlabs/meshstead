@@ -35,8 +35,8 @@ const stashCheckboxId = useId()
 const targetNoun = computed(() => (props.isShared ? 'Shared workspace host' : 'Device'))
 const directWarningText = computed(() =>
   props.isShared
-    ? 'Writes directly to the live shared host folder. Snapshot undo and vault secret injection are disabled.'
-    : 'Writes directly to your live host folder. Snapshot undo and vault secret injection are disabled.',
+    ? 'Writes directly to the shared folder. Rollback and vault secrets are disabled.'
+    : 'Writes directly to your folder. Rollback and vault secrets are disabled.',
 )
 </script>
 
@@ -84,7 +84,7 @@ const directWarningText = computed(() =>
       data-clone-only-excluded-note
       class="text-xs text-muted-foreground"
     >
-      Device is running in --clone isolation mode ({{ cloneOnlyExcludedNames.join(', ') }}).
+      Clone-only devices: {{ cloneOnlyExcludedNames.join(', ') }}.
     </p>
 
     <CloneFetchSnippet

@@ -319,7 +319,7 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
           </div>
 
           <div v-if="kind !== 'ssh_key'" class="flex flex-col gap-1.5">
-            <Label :for="`${idPrefix}-allowed-hosts`">Pin to host(s) — placeholder mode (optional)</Label>
+            <Label :for="`${idPrefix}-allowed-hosts`">Allowed hosts (optional)</Label>
             <Textarea
               :id="`${idPrefix}-allowed-hosts`"
               v-model="allowedHostsText"

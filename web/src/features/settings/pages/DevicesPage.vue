@@ -62,7 +62,7 @@ const machineChoices = computed<ConnectionChoice[]>(() => [
     id: 'personal-ssh',
     title: 'Personal SSH server (ssh://)',
     badge: 'No daemon',
-    subtitle: 'Connect a remote VM or server over OpenSSH with a pinned host fingerprint and memory-only key.',
+    subtitle: 'Connect a remote VM or server over SSH.',
     icon: Terminal,
     testId: 'choose-personal-ssh',
   },
@@ -116,7 +116,7 @@ function postureSummary(d: UserDeviceView): string {
 <template>
   <AdminPage
     title="Devices"
-    description="Connect your own machines for private 1-on-1 chats — pair a laptop or WSL workstation for local workspaces, CLI agents, and desktop tools, or add an agentless personal SSH server."
+    description="Connect your own machines for private 1-on-1 chats. Pair a laptop or workstation, or add a personal SSH server."
   >
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3.5 shadow-soft sm:px-5">
       <p class="min-w-0 flex-1 text-sm text-muted-foreground">
@@ -305,7 +305,7 @@ function postureSummary(d: UserDeviceView): string {
           </summary>
           <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
             <p class="text-xs text-muted-foreground">
-              Only root aliases and folder names are shared with Meshstead — raw host paths stay local to your device.
+              Only folder aliases and names are sent to Meshstead. Full paths stay on your device.
             </p>
             <div class="flex items-start gap-2 rounded-lg bg-muted p-2.5">
               <pre class="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">{{ ROOT_SETUP_SNIPPET }}</pre>

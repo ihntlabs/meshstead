@@ -150,7 +150,7 @@ describe('Bridged external ACP agents UI', () => {
 
     const banner = wrapper.get('[data-bridged-offline-banner]')
     expect(banner.attributes('data-bridged-unavailable-kind')).toBe('offline')
-    expect(banner.text()).toContain('WSL Rig is offline — start meshstead-node on your workstation to chat with @Claude Code.')
+    expect(banner.text()).toContain('WSL Rig is offline. Start meshstead-node on your workstation to chat with @Claude Code.')
 
     const composer = wrapper.findComponent({ name: 'Composer' })
     expect(composer.props('disabled')).toBe(true)

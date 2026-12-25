@@ -341,7 +341,7 @@ watch(
             autocorrect="off"
             autocapitalize="off"
             spellcheck="false"
-            :placeholder="editingSlot.hasPrimaryToken ? `Saved (••••${editingSlot.primaryTokenLast4 ?? ''}) — enter to replace` : attrs.primaryPlaceholder"
+            :placeholder="editingSlot.hasPrimaryToken ? `Saved (••••${editingSlot.primaryTokenLast4 ?? ''}). Enter to replace` : attrs.primaryPlaceholder"
             :disabled="busy"
             @update:model-value="(v) => emit('updatePrimaryToken', editingSlot!.agentId, String(v))"
           />
@@ -357,7 +357,7 @@ watch(
             autocorrect="off"
             autocapitalize="off"
             spellcheck="false"
-            :placeholder="editingSlot.hasSecondaryToken ? `Saved (••••${editingSlot.secondaryTokenLast4 ?? ''}) — enter to replace` : 'xapp-...'"
+            :placeholder="editingSlot.hasSecondaryToken ? `Saved (••••${editingSlot.secondaryTokenLast4 ?? ''}). Enter to replace` : 'xapp-...'"
             :disabled="busy"
             @update:model-value="(v) => emit('updateSecondaryToken', editingSlot!.agentId, String(v))"
           />

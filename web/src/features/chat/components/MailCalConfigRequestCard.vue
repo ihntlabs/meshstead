@@ -119,7 +119,7 @@ const passwordPlaceholder = computed(() =>
 const trustNote = computed(
   () =>
     props.configRequest.description ||
-    `Credentials entered here are tested live and encrypted directly into your personal store — ${props.agentName} never sees your password.`,
+    `Credentials entered here are tested live and encrypted in your personal store. ${props.agentName} never sees your password.`,
 )
 
 const displayedError = computed(() => localError.value || props.error || null)
@@ -255,7 +255,7 @@ function onSubmit() {
           {{ effectiveCustomHost ? `Custom host: ${effectiveCustomHost}` : 'Custom mail/calendar host' }}
         </span>
         <span class="ml-1 text-notice-foreground/85">
-          — verify this server address before entering your password or app password.
+          (verify this server address before entering your password or app password).
         </span>
       </div>
     </div>
@@ -508,7 +508,7 @@ function onSubmit() {
 
     <p v-else-if="configRequest.status === 'cancelled'" data-mailcal-config-outcome class="flex items-center gap-1.5 text-sm text-muted-foreground">
       <X class="size-4 shrink-0" aria-hidden="true" />
-      Setup request cancelled — no account was saved.
+      Setup request cancelled. No account was saved.
     </p>
   </Alert>
 </template>

@@ -26,7 +26,7 @@ const hostChoices = computed<ConnectionChoice[]>(() => [
     id: 'ssh-server',
     title: 'SSH Server',
     badge: 'No daemon',
-    subtitle: 'Remote Linux or macOS VM, LXC, or server accessed over OpenSSH with pinned host keys and memory-only credentials.',
+    subtitle: 'Remote Linux or macOS server accessed over SSH.',
     icon: Terminal,
     testId: 'choose-ssh-server',
   },
@@ -50,7 +50,7 @@ function handleChoose(id: string) {
 <template>
   <AdminPage
     title="External hosts & bridges"
-    description="Connect shared machines to your organization — build boxes for team rooms, agentless SSH servers, or homelab LAN bridges."
+    description="Connect shared build boxes, SSH servers, or LAN bridges for your organization."
   >
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3.5 shadow-soft sm:px-5">
       <p class="min-w-0 flex-1 text-sm text-muted-foreground">

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { AlertTriangle, GitBranch, ShieldCheck, Terminal } from '@lucide/vue'
 import { computed, useId } from 'vue'
-import { Badge } from '@/shared/ui/badge'
 import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group'
 import type { WorkspaceTargetKind } from '../types'
 
@@ -30,13 +29,13 @@ const worktreeLabel = computed(() => (props.isShared ? 'Host Git Worktree' : 'WS
 const directLabel = computed(() => (props.isShared ? 'Host Direct Folder' : 'WSL Direct Folder'))
 
 const noRootsCloneText = computed(() =>
-  props.isShared ? 'No workspace host supports Git clones for a repo root.' : 'No device supports Git clones for a repo root.',
+  props.isShared ? 'No shared host has a Git repo ready to clone.' : 'No connected device has a Git repo ready to clone.',
 )
 const noRootsWorktreeText = computed(() =>
-  props.isShared ? 'No workspace host advertises a Git repository root.' : 'No device advertises a Git repository root.',
+  props.isShared ? 'No shared host has a Git repo configured.' : 'No connected device has a Git repo configured.',
 )
 const noRootsDirectText = computed(() =>
-  props.isShared ? 'No workspace host advertises a workspace root yet.' : 'No device advertises a workspace root yet.',
+  props.isShared ? 'No shared host has a folder configured yet.' : 'No connected device has a folder configured yet.',
 )
 </script>
 
@@ -53,7 +52,7 @@ const noRootsDirectText = computed(() =>
         <p class="text-sm leading-tight font-medium text-foreground">
           Managed Sandbox <span class="text-xs font-normal text-muted-foreground">(default)</span>
         </p>
-        <p class="text-xs text-muted-foreground">Isolated server container with snapshot undo.</p>
+        <p class="text-xs text-muted-foreground">Server sandbox with rollback.</p>
       </div>
     </label>
 
@@ -72,12 +71,9 @@ const noRootsDirectText = computed(() =>
         <div class="flex flex-wrap items-center gap-1.5">
           <ShieldCheck class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <p class="text-sm leading-tight font-medium text-foreground">Local Git Clone</p>
-          <Badge variant="outline" class="border-primary/30 bg-primary/10 px-1.5 py-0 text-[0.625rem] font-medium text-primary">
-            Untouched working tree
-          </Badge>
         </div>
         <p class="text-xs text-muted-foreground">
-          {{ canUseClone ? 'Isolated clone on your device; your working tree stays untouched.' : noRootsCloneText }}
+          {{ canUseClone ? 'Works in a separate clone so your local checkout stays clean.' : noRootsCloneText }}
         </p>
       </div>
     </label>
@@ -99,8 +95,8 @@ const noRootsDirectText = computed(() =>
           <p class="text-sm leading-tight font-medium text-foreground">{{ worktreeLabel }}</p>
         </div>
         <p class="text-xs text-muted-foreground">
-          <template v-if="worktreeBlockedByCloneOnly">Device is running in --clone isolation mode</template>
-          <template v-else-if="canUseWorktree">{{ isShared ? 'Isolated worktree checkout inside a shared host Git repo.' : 'Isolated worktree checkout inside your local Git repo.' }}</template>
+          <template v-if="worktreeBlockedByCloneOnly">Only clone workspaces are enabled on this device.</template>
+          <template v-else-if="canUseWorktree">{{ isShared ? 'Separate Git worktree on the shared host.' : 'Separate Git worktree in your local repo.' }}</template>
           <template v-else>{{ noRootsWorktreeText }}</template>
         </p>
       </div>
@@ -126,9 +122,9 @@ const noRootsDirectText = computed(() =>
         </div>
         <p class="text-xs text-muted-foreground">
           <template v-if="!allowDirectNodeWorkspaces">Disabled by your organization admin.</template>
-          <template v-else-if="directBlockedByCloneOnly">Device is running in --clone isolation mode</template>
+          <template v-else-if="directBlockedByCloneOnly">Only clone workspaces are enabled on this device.</template>
           <template v-else-if="!hasAnyRoots">{{ noRootsDirectText }}</template>
-          <template v-else>{{ isShared ? 'Edits files directly inside the shared host directory.' : 'Edits files directly inside your live host directory.' }}</template>
+          <template v-else>{{ isShared ? 'Edits files directly in the shared folder.' : 'Edits files directly in your folder.' }}</template>
         </p>
       </div>
     </label>
@@ -145,7 +141,7 @@ const noRootsDirectText = computed(() =>
           <p class="text-sm leading-tight font-medium text-foreground">SSH Remote Host</p>
         </div>
         <p class="text-xs text-muted-foreground">
-          {{ canUseSsh ? 'Run commands directly over SSH with pinned host keys.' : 'No SSH targets available yet.' }}
+          {{ canUseSsh ? 'Run commands over SSH.' : 'No SSH targets available yet.' }}
         </p>
       </div>
     </label>

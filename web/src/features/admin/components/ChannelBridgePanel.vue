@@ -126,7 +126,7 @@ async function handleConfirmRemove() {
             <span>Signing secret for {{ bridge.displayName }}</span>
           </p>
           <p class="mt-0.5 text-xs text-muted-foreground">
-            Copy this secret now — it is sealed at rest and will not be shown again. Configure your bridge to sign inbound webhooks with <code class="font-mono text-foreground">X-Meshstead-Signature</code>.
+            Copy this secret now. It is stored encrypted and will not be shown again. Configure your bridge to sign inbound webhooks with <code class="font-mono text-foreground">X-Meshstead-Signature</code>.
           </p>
         </div>
         <Button type="button" variant="ghost" size="sm" class="pointer-coarse:min-h-11" data-bridge-secret-dismiss @click="emit('dismissSecret')">

@@ -184,7 +184,7 @@ describe('WorkspaceSwitcherPill', () => {
     expect(pill.text()).toBe('Host Direct')
     expect(wrapper.find('[data-workspace-offline-dot]').exists()).toBe(true)
     expect(wrapper.get('[data-readonly-host-status]').text()).toBe('Paused')
-    expect(wrapper.get('[data-readonly-direct-warning]').text()).toContain('live shared host folder')
+    expect(wrapper.get('[data-readonly-direct-warning]').text()).toContain('shared folder')
   })
 
   it('allows org admin to switch shared room to Host Git Worktree', async () => {
@@ -346,7 +346,7 @@ describe('WorkspaceSwitcherPill', () => {
     const pill = wrapper.get('[data-workspace-switcher-pill]')
     expect(pill.attributes('data-workspace-target')).toBe('node_direct')
     expect(pill.text()).toContain('WSL Direct · WSL Rig')
-    expect(wrapper.get('[data-direct-warning]').text()).toContain('live host folder')
+    expect(wrapper.get('[data-direct-warning]').text()).toContain('your folder')
 
     await wrapper.get('[data-switch-managed-sandbox]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
@@ -600,7 +600,7 @@ describe('WorkspaceSwitcherPill', () => {
     const optionOrder = wrapper.findAll('[data-target-option]').map((el) => el.attributes('data-target-option'))
     expect(optionOrder).toEqual(['managed_sandbox', 'node_clone', 'node_worktree', 'node_direct', 'ssh_host'])
     expect(wrapper.text()).toContain('Local Git Clone')
-    expect(wrapper.text()).toContain('Untouched working tree')
+    expect(wrapper.text()).toContain('separate clone')
 
     await wrapper.get('[data-target-option="node_clone"]').trigger('click')
     await flush()
@@ -652,7 +652,7 @@ describe('WorkspaceSwitcherPill', () => {
     expect(wrapper.get('[data-target-option="node_clone"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('[data-target-option="node_worktree"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-target-option="node_direct"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('Device is running in --clone isolation mode')
+    expect(wrapper.text()).toContain('Only clone workspaces are enabled on this device')
   })
 
   it('renders mobile Clone label, deviceName fallback, and copyable git fetch snippet in editable and read-only views', async () => {

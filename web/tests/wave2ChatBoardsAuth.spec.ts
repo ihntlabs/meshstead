@@ -244,7 +244,7 @@ describe('Wave 2 Chat / Boards / Lists / Knowledge / Setup / Auth hygiene', () =
       attachTo: document.body,
     })
     await flushPromises()
-    expect(document.body.textContent).toContain('People — 0')
+    expect(document.body.textContent).toContain('People (0)')
     expect(document.body.querySelector('[data-manage-people]')?.className).toContain('pointer-coarse:min-h-11')
     mobileEmpty.unmount()
   })

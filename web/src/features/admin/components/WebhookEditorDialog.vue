@@ -229,7 +229,7 @@ function handleSubmit() {
         </div>
 
         <div v-if="!editing" class="space-y-1.5">
-          <Label :for="`${idPrefix}-secret`">Signing secret (optional — leave blank to auto-generate)</Label>
+          <Label :for="`${idPrefix}-secret`">Signing secret (optional, leave blank to generate)</Label>
           <SecretInput
             :id="`${idPrefix}-secret`"
             v-model="form.signingSecret"

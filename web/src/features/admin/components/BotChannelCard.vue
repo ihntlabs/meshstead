@@ -198,7 +198,7 @@ watch(
             v-model="primaryToken"
             v-bind="isSlack ? { 'data-slack-bot-token': '' } : {}"
             autocomplete="off"
-            :placeholder="status.hasPrimaryToken ? `Saved (••••${status.primaryTokenLast4 ?? ''}) — enter a new token to replace` : meta.primaryPlaceholder"
+            :placeholder="status.hasPrimaryToken ? `Saved (••••${status.primaryTokenLast4 ?? ''}). Enter a new token to replace` : meta.primaryPlaceholder"
             :disabled="busy"
           />
         </div>
@@ -210,7 +210,7 @@ watch(
             v-model="secondaryToken"
             data-slack-app-token
             autocomplete="off"
-            :placeholder="status.hasSecondaryToken ? `Saved (••••${status.secondaryTokenLast4 ?? ''}) — enter a new token to replace` : meta.secondaryPlaceholder"
+            :placeholder="status.hasSecondaryToken ? `Saved (••••${status.secondaryTokenLast4 ?? ''}). Enter a new token to replace` : meta.secondaryPlaceholder"
             :disabled="busy"
           />
         </div>

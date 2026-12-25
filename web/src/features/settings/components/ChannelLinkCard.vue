@@ -161,7 +161,7 @@ function onDefaultAgentChange(value: unknown) {
                 Talking to: {{ activeAgentDisplay }}<span v-if="channel.activeThreadTitle"> · {{ channel.activeThreadTitle }}</span>
               </template>
               <template v-else>
-                No default agent selected yet — choose one below or run /agents in {{ meta.title }}.
+                No default agent yet. Pick one below or run /agents in {{ meta.title }}.
               </template>
             </p>
             <p class="text-xs text-muted-foreground">
@@ -213,7 +213,7 @@ function onDefaultAgentChange(value: unknown) {
           </div>
 
           <p class="text-xs text-muted-foreground">
-            Commands in {{ meta.title }}: <span class="font-mono">/agents</span>, <span class="font-mono">/rooms</span>, <span class="font-mono">/new</span>, <span class="font-mono">/status</span>, <span class="font-mono">/stop</span> — or start any DM with <span class="font-mono">@agent</span>.
+            Commands in {{ meta.title }}: <span class="font-mono">/agents</span>, <span class="font-mono">/rooms</span>, <span class="font-mono">/new</span>, <span class="font-mono">/status</span>, <span class="font-mono">/stop</span> (or start any DM with <span class="font-mono">@agent</span>).
           </p>
 
           <div class="flex flex-wrap gap-2">

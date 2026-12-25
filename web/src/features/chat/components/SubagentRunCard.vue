@@ -161,10 +161,10 @@ const summaryText = computed(() => props.run.failureReason || props.run.resultSu
       <span v-else class="text-muted-foreground">
         {{
           run.hasPendingCheckpoint
-            ? 'Checkpoint saved — ready to resume.'
+            ? 'Checkpoint saved. Ready to resume.'
             : run.status === 'Failed'
-              ? 'Failed — ready to resume.'
-              : 'Paused — ready to resume.'
+              ? 'Failed. Ready to resume.'
+              : 'Paused. Ready to resume.'
         }}
       </span>
       <Button

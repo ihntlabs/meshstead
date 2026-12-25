@@ -632,7 +632,7 @@ async function onSkip() {
         :disabled="busy || busyLocalUrl !== null"
         @click="onSkip"
       >
-        Skip for now — go to workspace
+        Skip for now
       </Button>
     </div>
   </div>

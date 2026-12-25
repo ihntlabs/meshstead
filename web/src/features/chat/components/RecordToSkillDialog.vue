@@ -72,7 +72,7 @@ const hostsSummary = computed(() => {
 const maskedNotice = computed(() => {
   const count = props.draft?.maskedFieldCount ?? 0
   if (count <= 0) return ''
-  return `${count} sensitive ${count === 1 ? 'field' : 'fields'} automatically masked — passwords were never captured.`
+  return `${count} sensitive ${count === 1 ? 'field' : 'fields'} automatically masked. Passwords were never captured.`
 })
 
 const saveMutation = useMutation({
