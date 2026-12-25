@@ -1,7 +1,14 @@
 using Marten;
+using Marten.Patching;
+using Meshstead.Apps;
+using Meshstead.Boards;
+using Meshstead.Channels;
+using Meshstead.Egress;
+using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.WorkspaceBindings;
 using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.Runtime.Handlers;
@@ -65,11 +72,13 @@ public static class DeleteRoomHandler
         var roomRead = batch.Load<Room>(roomId);
         var rulesRead = batch.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToList();
         var listsRead = ListStore.CountInScopeAsync(batch, scope);
+        var boardsRead = batch.Query<WorkBoard>().Where(b => b.OrgId == deletion.OrgId && (b.RoomId == roomId || b.WorkflowRoomId == roomId)).ToList();
         await batch.Execute(ct);
 
         var room = await roomRead;
         var rules = await rulesRead;
         var lists = (int)await listsRead;
+        var boards = await boardsRead;
 
         if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
 
@@ -86,6 +95,32 @@ public static class DeleteRoomHandler
         checkpoints.DeleteCheckpointsOfRoom(session, roomId);
         session.DeleteWhere<NetworkUse>(n => n.RoomId == roomId);
         session.DeleteWhere<RoomNotice>(n => n.RoomId == roomId);
+        session.DeleteWhere<RoomNotificationPref>(p => p.RoomId == roomId);
+        WorkspaceBindingStore.DeleteForRoom(session, deletion.OrgId, roomId);
+        session.DeleteWhere<ChannelTopicLink>(t => t.OrgId == deletion.OrgId && t.RoomId == roomId);
+        session.Patch<MeshsteadApp>(a => a.OrgId == deletion.OrgId && a.SourceRoomId == roomId)
+            .Delete(a => a.SourceRoomId!);
+        var now = clock.GetUtcNow();
+        foreach (var board in boards)
+        {
+            var changed = false;
+            if (board.RoomId == roomId && !board.Archived)
+            {
+                board.Archived = true;
+                board.LiveNameKey = $"{board.NameKey}|{board.Id:N}";
+                changed = true;
+            }
+            if (board.WorkflowRoomId == roomId)
+            {
+                board.WorkflowRoomId = null;
+                changed = true;
+            }
+            if (changed)
+            {
+                board.UpdatedAt = now;
+                session.Update(board);
+            }
+        }
         foreach (var rule in rules)
         {
             session.Events.TombstoneStream(rule.Id);
@@ -101,6 +136,7 @@ public static class DeleteRoomHandler
         var messages = new OutgoingMessages();
         foreach (var ws in workspaces)
         {
+            session.DeleteWhere<WorkspaceEgressGrant>(g => g.OrgId == deletion.OrgId && g.WorkspaceKey == ws);
             previews.RevokeForWorkspace(ws);
             messages.Add(new RemoveWorkspace(ws));
         }

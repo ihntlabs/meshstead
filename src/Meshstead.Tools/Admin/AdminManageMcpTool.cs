@@ -4,9 +4,13 @@ using Meshstead.Config;
 using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Mcp;
+using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Tools.Admin;
 
@@ -221,25 +225,30 @@ public sealed class AdminManageMcpTool : ITool
                 var server = await mcpStore.FindBySlugAsync(ctx.Org, p.Server.Slug, ct);
                 if (server is null) return ToolResult.Fail($"MCP server '{p.Server.Slug}' no longer exists.", vis);
 
-                await tokenStore.StageDeleteForServerAsync(session, ctx.Org, server.Id, ct);
-                session.Delete(server);
-                if (server.SecretBlobId is { } blobId)
-                    session.Delete<SecretBlob>(blobId);
+                var strippedAgents = await McpServerDeletion.StageAsync(session, tokenStore, server, ct);
+                var removeMsg = server.Transport == McpTransportKind.Stdio
+                    ? new RemoveWorkspace(WorkspaceKey.ForMcp(ctx.Org.Value, server.Slug))
+                    : null;
 
-                // Strip tools belonging to this server from all agents in the org.
-                var prefix = $"mcp_{server.Slug}_";
-                var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == ctx.Org.Value).ToListAsync(ct);
-                var strippedAgents = 0;
-                foreach (var agent in agents)
+                var outboxEnrolled = false;
+                if (removeMsg is not null && services.GetService<IServiceScopeFactory>() is { } scopeFactory)
                 {
-                    if (agent.Tools.Any(t => t.StartsWith(prefix, StringComparison.Ordinal)))
+                    await using var outboxScope = scopeFactory.CreateAsyncScope();
+                    if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
                     {
-                        agent.Tools = [.. agent.Tools.Where(t => !t.StartsWith(prefix, StringComparison.Ordinal))];
-                        session.Store(agent);
-                        strippedAgents++;
+                        outbox.Enroll(session);
+                        await outbox.PublishAsync(removeMsg);
+                        await session.SaveChangesAsync(ct);
+                        outboxEnrolled = true;
                     }
                 }
-                await session.SaveChangesAsync(ct);
+
+                if (!outboxEnrolled)
+                {
+                    await session.SaveChangesAsync(ct);
+                    if (removeMsg is not null && services.GetService<IMessageBus>() is { } bus)
+                        await bus.PublishAsync(removeMsg);
+                }
 
                 health.ResetServer(ctx.Org, server.Slug);
                 if (server.Transport == McpTransportKind.Stdio)

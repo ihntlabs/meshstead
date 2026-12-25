@@ -426,14 +426,30 @@ public sealed class KnowledgeStore(IQuerySession q)
         session.Store(col);
     }
 
+    /// <summary>Lists all collections in <paramref name="orgId"/> referencing <paramref name="groupId"/>.</summary>
+    public async Task<IReadOnlyList<KnowledgeCollection>> ListByGroupAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid groupId,
+        CancellationToken ct) =>
+        await session.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.GroupIds.Contains(groupId))
+            .ToListAsync(ct);
+
+    /// <summary>Stages deletion of a collection, all of its documents, and all of its chunks in the caller's session.</summary>
+    public static void StageDeleteCollection(IDocumentSession session, Guid collectionId)
+    {
+        session.DeleteWhere<KnowledgeChunk>(c => c.CollectionId == collectionId);
+        session.DeleteWhere<KnowledgeDocument>(d => d.CollectionId == collectionId);
+        session.Delete<KnowledgeCollection>(collectionId);
+    }
+
     public async Task<bool> DeleteCollectionAsync(IDocumentSession session, Guid orgId, Guid collectionId, CancellationToken ct)
     {
         var col = await GetCollectionAsync(orgId, collectionId, ct);
         if (col is null) return false;
 
-        session.DeleteWhere<KnowledgeChunk>(c => c.CollectionId == collectionId);
-        session.DeleteWhere<KnowledgeDocument>(d => d.CollectionId == collectionId);
-        session.Delete<KnowledgeCollection>(collectionId);
+        StageDeleteCollection(session, collectionId);
         return true;
     }
 

@@ -147,6 +147,10 @@ public sealed class WorkspaceBindingStore(IQuerySession session)
 
         return earlier is not null ? MartenOps.Delete<WorkspaceBinding>(earlier.Id) : null;
     }
+
+    /// <summary>Deletes all workspace bindings referencing <paramref name="roomId"/> inside <paramref name="orgId"/>.</summary>
+    public static void DeleteForRoom(IDocumentSession session, Guid orgId, Guid roomId) =>
+        session.DeleteWhere<WorkspaceBinding>(b => b.OrgId == orgId && b.RoomId == roomId);
 }
 
 /// <summary>Marten-backed <see cref="IWorkspaceBindingReader"/> delegating reads to <see cref="WorkspaceBindingStore"/>.</summary>

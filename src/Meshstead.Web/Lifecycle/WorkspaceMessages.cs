@@ -1,3 +1,4 @@
+using Meshstead.Messages;
 using Meshstead.Tools;
 using Wolverine;
 using Wolverine.Attributes;
@@ -12,14 +13,6 @@ namespace Meshstead.Web.Lifecycle;
 /// </summary>
 [MessageIdentity("meshstead.workspace.remove-checkpoints.v1")]
 public sealed record RemoveCheckpointFiles(string Workspace, List<string> Ids);
-
-/// <summary>
-/// Delete the workspace: its container, its files and its checkpoints. Published when a room or a chat that owned it is
-/// gone. Safe to run again, and sent again when it must be: a second delete of a workspace that is not there succeeds, and
-/// removes the empty one a usage call racing the first may have made.
-/// </summary>
-[MessageIdentity("meshstead.workspace.remove.v1")]
-public sealed record RemoveWorkspace(string Workspace);
 
 /// <summary>
 /// Stop the workspace's container (its files stay): the sandbox removes it. Tried once. When the sandbox does not answer, a container

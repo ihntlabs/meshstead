@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Connections;
 using Meshstead.Mcp;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -14,6 +15,7 @@ using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Connections;
 using Meshstead.Web.OAuth;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
@@ -841,32 +843,25 @@ public static class AdminDeleteMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/mcp/{slug}"), EmptyResponse]
-    public static async Task Delete(
+    public static async Task<OutgoingMessages> Delete(
         [NotBody] McpServer server,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
         McpOAuthTokenStore tokenStore,
-        ISandboxClient sandbox,
         CancellationToken ct)
     {
         var org = new OrgId(server.OrgId);
-        await tokenStore.StageDeleteForServerAsync(session, org, server.Id, ct);
-        session.Delete(server);
-        if (server.SecretBlobId is { } blobId)
-            session.Delete<SecretBlob>(blobId);
+        await McpServerDeletion.StageAsync(session, tokenStore, server, ct);
         health.ResetServer(org, server.Slug);
+
+        var outgoing = new OutgoingMessages();
         if (server.Transport == McpTransportKind.Stdio)
         {
             await stdioClient.EvictAsync(org, server.Slug, ct);
-            try
-            {
-                await sandbox.DeleteWorkspaceAsync(WorkspaceKey.ForMcp(server.OrgId, server.Slug), ct);
-            }
-            catch (SandboxUnavailableException)
-            {
-                // Best-effort cleanup of the isolated sandbox microVM; deletion succeeds even if sandbox is down.
-            }
+            outgoing.Add(new RemoveWorkspace(WorkspaceKey.ForMcp(server.OrgId, server.Slug)));
         }
+
+        return outgoing;
     }
 }

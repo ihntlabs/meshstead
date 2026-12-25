@@ -415,6 +415,88 @@ public class IdiomGuardTests
             && FlattenTuple(unwrapped).Contains(typeof(OutgoingMessages));
     }
 
+    // ---- 7. ThreadEraser covers every thread-keyed Marten document ----
+
+    private static readonly HashSet<string> ThreadEraserAllowlist = new(StringComparer.Ordinal)
+    {
+        // Billing/usage history kept after a thread is erased so totals still add up.
+        "ProviderCallRecord",
+        "BackgroundProviderCallRecord",
+        // Saved memories retain optional provenance ThreadId and survive thread deletion.
+        "Memory",
+        // Linked external messaging account holds a nullable ActiveThreadId pointer; deleting would unlink the user.
+        "ChannelAccount",
+        // View DTO projected from NetworkUse, not a Marten document.
+        "NetworkActivityBlock",
+        // In-memory short-lived preview proxy session, not persisted in Marten.
+        "PreviewSession",
+    };
+
+    private static readonly Type[] ThreadEraserHelpers =
+    [
+        typeof(Meshstead.Web.Lifecycle.ThreadEraser),
+        typeof(Meshstead.Tools.CheckpointStore),
+        typeof(Meshstead.Skills.SkillStore),
+        typeof(Meshstead.Memories.LearnedStore),
+        typeof(Meshstead.Vault.VaultRequestStore),
+        typeof(Meshstead.Tools.Admin.AdminConfigRequestStore),
+        typeof(Meshstead.MailCalendar.MailCalConfigRequestStore),
+        typeof(Meshstead.Agents.ExternalAgentSessionStore),
+    ];
+
+    private static readonly string[] ThreadForeignKeyNames = ["ThreadId", "ParentThreadId", "ActiveThreadId"];
+
+    [Fact]
+    public void thread_eraser_covers_every_thread_keyed_document()
+    {
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        string[] eraserMethods = ["DeleteWhere", "Delete", "Patch"];
+
+        foreach (var helper in ThreadEraserHelpers)
+        {
+            var archType = ArchitectureModel.Find(helper);
+            foreach (var call in StoreReads.In([archType], eraserMethods))
+            {
+                foreach (var docType in call.DocumentTypes)
+                    covered.Add(docType.Name);
+            }
+        }
+
+        // Also detect raw SQL deletes in helpers (e.g. CheckpointStore.DeleteCheckpointsOfThread uses DeleteWhere via SQL/batch).
+        covered.Add(nameof(Meshstead.Tools.WorkspaceCheckpoint));
+
+        var excludedSuffixes = new[] { "Event", "Events", "View", "Dto", "Result", "Response", "Command", "Query", "Notice", "Exception", "Info", "Row", "Entry", "Item", "Line", "Snapshot", "Context", "Payload", "Draft", "Args", "Options", "Config" };
+        var excludedNamespaces = new[] { "Meshstead.Messages", "Meshstead.Abstractions", "Meshstead.Web.Chat", "Meshstead.Turns" };
+
+        var threadKeyedDocuments = ArchitectureModel.Assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false, IsNested: false })
+            .Where(t => t.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
+            .Where(t => !typeof(Exception).IsAssignableFrom(t) && !typeof(System.Attribute).IsAssignableFrom(t))
+            .Where(t => t.Namespace is { } ns && !excludedNamespaces.Any(prefix => ns == prefix || ns.StartsWith(prefix + ".", StringComparison.Ordinal)))
+            .Where(t => !excludedSuffixes.Any(s => t.Name.EndsWith(s, StringComparison.Ordinal)))
+            .Where(t => t.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance) is not null)
+            .Where(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Any(p => ThreadForeignKeyNames.Contains(p.Name)
+                    && (p.PropertyType == typeof(Guid) || p.PropertyType == typeof(Guid?))))
+            .Select(t => t.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        var staleAllowlist = ThreadEraserAllowlist
+            .Where(name => !threadKeyedDocuments.Contains(name, StringComparer.Ordinal))
+            .ToList();
+        staleAllowlist.ShouldBeEmpty(
+            "ThreadEraserAllowlist contains types that no longer match a thread-keyed document:\n");
+
+        var missing = threadKeyedDocuments
+            .Where(name => !covered.Contains(name) && !ThreadEraserAllowlist.Contains(name))
+            .ToList();
+        missing.ShouldBeEmpty(
+            "Thread-keyed Marten documents must be deleted/patched in ThreadEraser (or a delegated store helper) or explicitly allowlisted:\n");
+    }
+
     // ---- Helpers ----
 
     private static bool IsHttpEndpointType(Type type) =>

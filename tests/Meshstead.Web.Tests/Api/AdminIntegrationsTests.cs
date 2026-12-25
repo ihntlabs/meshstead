@@ -474,14 +474,33 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
         });
         syncRes.ReadAsText().ShouldContain("mcp_demo_stdio_write_note");
 
-        // Deleting deletes isolated m- sandbox workspace cleanly.
-        await f.Host.Scenario(s =>
+        // Assign a tool from demo_stdio to an agent; deleting via HTTP must strip it and cascade RemoveWorkspace.
+        Guid orgId;
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            s.AsPerson(fam.Jeff);
-            s.Delete.Url("/api/admin/mcp/demo_stdio");
-            s.StatusCodeShouldBe(204);
-        });
+            orgId = (await session.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId;
+            var agent = await session.Query<AgentDefinition>().FirstAsync(a => a.OrgId == orgId);
+            agent.Tools = [.. agent.Tools, "mcp_demo_stdio_write_note"];
+            session.Store(agent);
+            await session.SaveChangesAsync();
+        }
+
+        // Deleting deletes isolated m- sandbox workspace cleanly via durable RemoveWorkspace cascade.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Delete.Url("/api/admin/mcp/demo_stdio");
+                s.StatusCodeShouldBe(204);
+            });
+        }));
         f.Sandbox.DeletedWorkspaces.Any(Meshstead.Sandbox.Protocol.WorkspaceKey.IsMcp).ShouldBeTrue();
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var agents = await q.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync();
+            agents.ShouldNotContain(a => a.Tools.Any(t => t.StartsWith("mcp_demo_stdio_", StringComparison.Ordinal)));
+        }
     }
 
     [Fact]
