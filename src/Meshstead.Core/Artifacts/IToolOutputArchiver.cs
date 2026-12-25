@@ -11,7 +11,8 @@ public sealed record ArchivedToolOutput(
     string Scope,
     string Text,
     Guid CreatedInTurn,
-    DateTimeOffset CreatedAt)
+    DateTimeOffset CreatedAt,
+    Guid? ThreadId = null)
 {
     /// <summary>Matches <c>ToolRun.IdFor</c> (<c>"{turnId:N}:{callId}"</c>).</summary>
     public static string IdFor(Guid turnId, string callId) => $"{turnId:N}:{callId}";

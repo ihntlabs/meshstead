@@ -217,7 +217,8 @@ public static class CompactThreadHandler
                             call.Scope,
                             call.Content,
                             step.TurnId,
-                            clock.GetUtcNow()));
+                            clock.GetUtcNow(),
+                            ctx.Thread.Value));
                         refs.Add(new ArchivedToolOutputRef(call.Tool, id, call.Content.Length));
                     }
                 }

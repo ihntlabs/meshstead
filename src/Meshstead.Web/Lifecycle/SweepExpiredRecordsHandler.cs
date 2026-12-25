@@ -1,0 +1,43 @@
+using Meshstead.Channels;
+using Meshstead.Egress;
+using Meshstead.Messages;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Wolverine.Marten;
+
+namespace Meshstead.Web.Lifecycle;
+
+/// <summary>
+/// Daily retention sweep for operational records that outlive their active window.
+/// Idempotent: deleting rows that are already gone is a no-op.
+/// </summary>
+public static class SweepExpiredRecordsHandler
+{
+    public static readonly TimeSpan DeliveryRetention = TimeSpan.FromDays(30);
+    public static readonly TimeSpan EgressApprovalRetention = TimeSpan.FromDays(90);
+    public static readonly TimeSpan ExpiredGrantGrace = TimeSpan.FromDays(1);
+    public static readonly TimeSpan BackgroundWatchRetention = TimeSpan.FromDays(7);
+    public static readonly TimeSpan TokenRetention = TimeSpan.FromDays(30);
+
+    public static IEnumerable<IMartenOp> Handle(SweepExpiredRecords m)
+    {
+        var now = m.Occurrence;
+        var deliveryCutoff = now - DeliveryRetention;
+        var egressApprovalCutoff = now - EgressApprovalRetention;
+        var expiredGrantCutoff = now - ExpiredGrantGrace;
+        var watchCutoff = now - BackgroundWatchRetention;
+        var tokenCutoff = now - TokenRetention;
+
+        return
+        [
+            MartenOps.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.CreatedAt <= deliveryCutoff),
+            MartenOps.DeleteWhere<ChannelApprovalAction>(a => a.ExpiresAt <= now),
+            MartenOps.DeleteWhere<EgressApprovalRequest>(r => r.Status != EgressApprovalStatus.Pending && r.DecidedAt != null && r.DecidedAt <= egressApprovalCutoff),
+            MartenOps.DeleteWhere<WorkspaceEgressGrant>(g => g.ExpiresAt != null && g.ExpiresAt <= expiredGrantCutoff),
+            MartenOps.DeleteWhere<BackgroundProcessWatch>(w => w.Status != BackgroundProcessWatchStatus.Watching && w.CompletedAt != null && w.CompletedAt <= watchCutoff),
+            MartenOps.DeleteWhere<Invite>(i => (i.UsedAt != null && i.UsedAt <= tokenCutoff) || i.ExpiresAt <= tokenCutoff),
+            MartenOps.DeleteWhere<ChannelLinkCode>(c => (c.UsedAt != null && c.UsedAt <= tokenCutoff) || c.ExpiresAt <= tokenCutoff),
+            MartenOps.DeleteWhere<EmailVerificationToken>(t => (t.UsedAt != null && t.UsedAt <= tokenCutoff) || t.ExpiresAt <= tokenCutoff),
+        ];
+    }
+}

@@ -994,7 +994,8 @@ public static class DecideNextHandler
                                 call.Scope,
                                 call.Content,
                                 step.TurnId,
-                                clock.GetUtcNow()));
+                                clock.GetUtcNow(),
+                                ctx.Thread.Value));
                         }
                         if (toArchive.Count > 0)
                         {

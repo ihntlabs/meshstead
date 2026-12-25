@@ -430,6 +430,8 @@ public class IdiomGuardTests
         "NetworkActivityBlock",
         // In-memory short-lived preview proxy session, not persisted in Marten.
         "PreviewSession",
+        // Input DTO passed to IToolOutputArchiver.EnsureArchivedBatchAsync (persisted as Artifact, which is covered).
+        "ArchivedToolOutput",
     };
 
     private static readonly Type[] ThreadEraserHelpers =

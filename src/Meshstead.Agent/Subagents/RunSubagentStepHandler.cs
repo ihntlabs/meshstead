@@ -950,7 +950,8 @@ public static class RunSubagentStepHandler
                     call.Scope,
                     call.Content,
                     run.Id,
-                    clock.GetUtcNow()));
+                    clock.GetUtcNow(),
+                    run.ParentThreadId));
             }
 
             if (toArchive.Count > 0)
