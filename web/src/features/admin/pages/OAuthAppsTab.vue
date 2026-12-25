@@ -294,8 +294,8 @@ const loadError = computed(() =>
                   :placeholder="
                     app.clientSecretSet
                       ? app.clientSecretLast4
-                        ? `Saved (••••${app.clientSecretLast4}) — leave blank to keep`
-                        : 'Saved via environment — enter to override'
+                        ? `Saved (••••${app.clientSecretLast4}). Leave blank to keep`
+                        : 'Saved via environment. Enter to override'
                       : 'Enter client secret'
                   "
                 />

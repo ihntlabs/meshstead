@@ -212,7 +212,7 @@ async function handleSave() {
           {{ isEdit ? `Edit A2A peer · ${agent?.displayName}` : 'Add A2A peer' }}
         </DialogTitle>
         <DialogDescription>
-          Connect an external HTTP Agent-to-Agent (A2A v1.0) server by discovering its Agent Card. Outbound turns send only prompt text — never Meshstead tools or vault secrets.
+          Connect an external HTTP Agent-to-Agent (A2A v1.0) server by discovering its Agent Card. Outbound turns send prompt text only, never Meshstead tools or secrets.
         </DialogDescription>
       </DialogHeader>
 
@@ -288,11 +288,11 @@ async function handleSave() {
             <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
               <label :for="internalNetId" class="flex cursor-pointer items-start gap-2.5 text-xs pointer-coarse:min-h-11">
                 <Checkbox :id="internalNetId" v-model="allowInternalNetwork" data-a2a-allow-internal class="mt-0.5" />
-                <span><strong class="text-foreground">Allow internal network</strong> — permit private/LAN hosts pinned to discovered IPs.</span>
+                <span><strong class="text-foreground">Allow internal network</strong>: permit private and LAN hosts.</span>
               </label>
               <label :for="selfHostId" class="flex cursor-pointer items-start gap-2.5 text-xs pointer-coarse:min-h-11">
                 <Checkbox :id="selfHostId" v-model="allowSelfHost" data-a2a-allow-self-host class="mt-0.5" />
-                <span><strong class="text-foreground">Allow self-host address</strong> — permit connecting to this server's own LAN IP.</span>
+                <span><strong class="text-foreground">Allow self-host address</strong>: permit connecting to this server's LAN IP.</span>
               </label>
             </div>
           </details>

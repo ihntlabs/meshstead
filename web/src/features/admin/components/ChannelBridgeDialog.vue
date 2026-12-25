@@ -258,14 +258,14 @@ function handleSubmit() {
 
         <div class="space-y-1.5">
           <Label :for="`${idPrefix}-secret`">
-            {{ editing ? 'Signing secret (leave blank to keep current)' : 'Signing secret (optional — leave blank to auto-generate)' }}
+            {{ editing ? 'Signing secret (leave blank to keep current)' : 'Signing secret (optional, leave blank to generate)' }}
           </Label>
           <SecretInput
             :id="`${idPrefix}-secret`"
             v-model="form.signingSecret"
             data-bridge-signing-secret
             :disabled="busy"
-            :placeholder="editing?.signingSecretSet ? `Saved (••••${editing.signingSecretLast4 ?? ''}) — enter to replace` : 'Auto-generated 32-byte secret'"
+            :placeholder="editing?.signingSecretSet ? `Saved (••••${editing.signingSecretLast4 ?? ''}). Enter to replace` : 'Auto-generated 32-byte secret'"
           />
         </div>
 

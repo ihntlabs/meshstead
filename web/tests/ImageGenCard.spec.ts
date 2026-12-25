@@ -138,7 +138,7 @@ describe('ImageGenCard', () => {
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(post).toBeDefined()
-    expect(wrapper.get('[data-image-gen-test-result]').text()).toContain('Connected — generated 2 KB image/png in 312 ms.')
+    expect(wrapper.get('[data-image-gen-test-result]').text()).toContain('Connected: generated 2 KB image/png in 312 ms.')
     wrapper.unmount()
   })
 

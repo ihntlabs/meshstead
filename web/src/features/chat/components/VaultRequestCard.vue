@@ -244,12 +244,12 @@ function onSubmit() {
     </div>
 
     <p v-else-if="vaultRequest.status === 'submitted'" data-vault-outcome class="text-sm font-medium text-status-success">
-      ✓ Submitted — encrypted in your vault as <code class="font-mono">{{ vaultRequest.secretName }}</code>.
+      ✓ Submitted. Encrypted in your vault as <code class="font-mono">{{ vaultRequest.secretName }}</code>.
     </p>
 
     <p v-else data-vault-outcome class="flex items-center gap-1.5 text-sm text-muted-foreground">
       <X class="size-4 shrink-0" aria-hidden="true" />
-      Request cancelled — no credentials were saved.
+      Request cancelled. No credentials were saved.
     </p>
   </Alert>
 </template>

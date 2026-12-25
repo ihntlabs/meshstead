@@ -262,8 +262,8 @@ const advancedBadgeText = computed(() => {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="trusted">Trusted — follow tool read/write hints</SelectItem>
-                  <SelectItem value="untrusted">Untrusted — require human approval for every tool</SelectItem>
+                  <SelectItem value="trusted">Trusted: follow tool read/write hints</SelectItem>
+                  <SelectItem value="untrusted">Untrusted: require approval for every tool</SelectItem>
                 </SelectContent>
               </Select>
               <FieldDescription>Untrusted servers always require single-call human approval (never auto-approved).</FieldDescription>

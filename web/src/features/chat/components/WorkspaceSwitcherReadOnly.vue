@@ -69,7 +69,7 @@ const hostStatus = computed(() => {
           <dd data-readonly-worktree-branch class="truncate font-mono text-foreground">{{ binding.worktreeBranch }}</dd>
         </template>
       </dl>
-      <p v-else class="text-xs text-muted-foreground">Isolated server container with snapshot undo.</p>
+      <p v-else class="text-xs text-muted-foreground">Server sandbox with rollback.</p>
     </div>
 
     <CloneFetchSnippet
@@ -84,7 +84,7 @@ const hostStatus = computed(() => {
       role="status"
       class="rounded-lg border border-status-warning/40 bg-status-warning/10 px-2.5 py-2 text-xs text-status-warning"
     >
-      Writes directly to the live shared host folder. Snapshot undo and vault secret injection are disabled.
+      Writes directly to the shared folder. Rollback and vault secrets are disabled.
     </p>
 
     <p data-readonly-admin-note class="text-xs text-muted-foreground">

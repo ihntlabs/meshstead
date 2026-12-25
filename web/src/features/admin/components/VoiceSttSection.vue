@@ -135,7 +135,7 @@ const model = defineModel<string>('model', { required: true })
             id="voice-stt-apikey"
             v-model="apiKey"
             autocomplete="off"
-            :placeholder="sttKeySet ? `Key set${sttKeyLast4 ? ` (…${sttKeyLast4})` : ''} — leave blank to keep` : 'Enter API key'"
+            :placeholder="sttKeySet ? `Key set${sttKeyLast4 ? ` (…${sttKeyLast4})` : ''}. Leave blank to keep` : 'Enter API key'"
           />
         </Field>
       </div>

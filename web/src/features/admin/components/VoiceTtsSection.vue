@@ -186,7 +186,7 @@ function onEdgePresetChange(next: string) {
             id="voice-tts-apikey"
             v-model="apiKey"
             autocomplete="off"
-            :placeholder="ttsKeySet ? `Key set${ttsKeyLast4 ? ` (…${ttsKeyLast4})` : ''} — leave blank to keep` : 'Enter API key'"
+            :placeholder="ttsKeySet ? `Key set${ttsKeyLast4 ? ` (…${ttsKeyLast4})` : ''}. Leave blank to keep` : 'Enter API key'"
           />
         </Field>
       </div>

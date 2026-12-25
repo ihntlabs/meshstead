@@ -94,14 +94,14 @@ const bridgedUnavailable = computed(() => {
     return {
       kind: 'offline' as const,
       placeholder: `${ext.deviceName} is offline.`,
-      message: `${ext.deviceName} is offline — start meshstead-node on your workstation to chat with @${agent.displayName}.`,
+      message: `${ext.deviceName} is offline. Start meshstead-node on your workstation to chat with @${agent.displayName}.`,
     }
   }
   if (ext.devicePaused) {
     return {
       kind: 'paused' as const,
       placeholder: `${ext.deviceName} is paused.`,
-      message: `${ext.deviceName} is paused — resume it on your workstation or in Settings to chat with @${agent.displayName}.`,
+      message: `${ext.deviceName} is paused. Resume it on your workstation or in Settings to chat with @${agent.displayName}.`,
     }
   }
   return null

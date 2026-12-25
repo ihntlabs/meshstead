@@ -56,7 +56,7 @@ const statusBadge = computed<{ label: string; variant: BadgeVariants['variant'] 
 
 const secretPlaceholder = computed(() =>
   config.value?.clientSecretSet
-    ? `Saved (••••${config.value.clientSecretLast4 ?? ''}) — leave blank to keep`
+    ? `Saved (••••${config.value.clientSecretLast4 ?? ''}). Leave blank to keep`
     : 'Optional for public PKCE clients',
 )
 

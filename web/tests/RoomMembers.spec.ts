@@ -195,9 +195,9 @@ describe('Room members panel and compact room summary', () => {
       attachTo: document.body,
     })
 
-    expect(w.text()).toContain('Online — 2')
-    expect(w.text()).toContain('Agents — 2')
-    expect(w.text()).toContain('Offline — 4')
+    expect(w.text()).toContain('Online (2)')
+    expect(w.text()).toContain('Agents (2)')
+    expect(w.text()).toContain('Offline (4)')
     expect(w.text()).toContain('Owner')
     expect(w.text()).toContain('(you)')
     expect(w.text()).toContain('Away')

@@ -115,7 +115,7 @@ function chooseA2a() {
                 <Badge variant="outline" class="text-[0.6875rem]">HTTP A2A v1.0</Badge>
               </div>
               <p class="text-xs leading-relaxed text-muted-foreground">
-                Connect an always-on external agent server (such as a remote Hermes gateway). Prompt-only — zero Meshstead tools or vault secrets.
+                Connect an external agent server (such as a Hermes gateway). Receives prompts only, with no access to Meshstead tools or secrets.
               </p>
             </div>
             <ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

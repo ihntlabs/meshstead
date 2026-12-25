@@ -98,7 +98,7 @@ function submit() {
   <Dialog v-model:open="open">
     <DialogContent class="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
-        <DialogTitle>Scope — {{ host?.name }}</DialogTitle>
+        <DialogTitle>Scope: {{ host?.name }}</DialogTitle>
         <DialogDescription>
           {{ description ?? 'Control which shared rooms, boards, scheduled jobs, and subagents may run on this host.' }}
         </DialogDescription>

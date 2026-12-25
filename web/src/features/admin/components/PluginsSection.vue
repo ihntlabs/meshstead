@@ -26,7 +26,7 @@ const headingId = useId()
     <div>
       <h2 :id="headingId" class="text-base font-semibold">Built-in modules</h2>
       <p class="text-sm text-muted-foreground">
-        First-party modules are opt-in. Enable only the integrations your organization uses — disabled modules stay hidden from agent tools, OAuth apps, and personal connection screens.
+        Built-in integrations are off by default. Disabled ones stay hidden from agents and settings.
       </p>
     </div>
 
