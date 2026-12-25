@@ -83,6 +83,7 @@ export default defineConfig({
           text: 'Reference',
           items: [
             { text: 'Architecture', link: '/reference/architecture' },
+            { text: 'Harness Design & Research', link: '/reference/harness-design' },
             { text: 'Roadmap', link: '/reference/roadmap' },
             { text: 'Contributing & Testing', link: '/reference/contributing' },
           ],

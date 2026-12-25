@@ -19,10 +19,18 @@ public interface IKnowledgeEmbeddingDispatcher
     ValueTask DispatchEmbedAsync(Guid orgId, Guid collectionId, Guid documentId, string contentHash, CancellationToken ct);
 }
 
+/// <summary>Result of validating an external Git repository URL against SSRF / network policy.</summary>
+public sealed record GitUrlValidationResult(
+    bool Allowed,
+    string? Error,
+    string? Host = null,
+    int? Port = null,
+    string? PinnedIp = null);
+
 /// <summary>Validates external Git repository URLs against SSRF / network policy.</summary>
 public interface IKnowledgeGitUrlValidator
 {
-    Task<(bool Allowed, string? Error)> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct);
+    Task<GitUrlValidationResult> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct);
 }
 
 /// <summary>

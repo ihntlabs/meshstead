@@ -168,12 +168,14 @@ public static class PutKnowledgeSourceEndpoint
         }
         else if (kind == KnowledgeSourceKind.Git)
         {
-            var (allowed, urlErr) = await gitUrlValidator.ValidateAsync(caller.OrgId, input.GitRepoUrl, ct);
-            if (!allowed)
-                return (Refusals.BadRequest(urlErr ?? "Invalid Git repository URL."), null);
+            var validation = await gitUrlValidator.ValidateAsync(caller.OrgId, input.GitRepoUrl, ct);
+            if (!validation.Allowed)
+                return (Refusals.BadRequest(validation.Error ?? "Invalid Git repository URL."), null);
 
             gitRepoUrl = input.GitRepoUrl!.Trim();
             gitBranch = string.IsNullOrWhiteSpace(input.GitBranch) ? null : input.GitBranch.Trim();
+            if (!GitKnowledgeSyncer.TryValidateBranch(gitBranch, out var branchErr))
+                return (Refusals.BadRequest(branchErr!), null);
 
             if (!string.IsNullOrWhiteSpace(input.PathPrefix))
             {

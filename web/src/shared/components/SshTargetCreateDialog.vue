@@ -213,7 +213,7 @@ async function handleTest() {
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1.5 sm:col-span-2">
             <Label :for="nameId">Target name</Label>
-            <Input :id="nameId" v-model="name" data-ssh-name placeholder="appsvr2" maxlength="80" autocorrect="off" autocapitalize="off" spellcheck="false" required />
+            <Input :id="nameId" v-model="name" data-ssh-name placeholder="build-box" maxlength="80" autocorrect="off" autocapitalize="off" spellcheck="false" required />
           </div>
           <div class="space-y-1.5">
             <Label :for="hostId">Host</Label>

@@ -497,8 +497,8 @@ describe('WorkspaceSwitcherPill', () => {
   it('shows SSH · <targetName> pill, switches to ssh_host, and renders read-only SSH summary in shared rooms', async () => {
     const sshTarget = {
       id: 'ssh-1',
-      name: 'appsvr2',
-      host: 'appsvr2.lan',
+      name: 'build-box',
+      host: 'build-box.lan',
       port: 22,
       username: 'deploy',
       rootPath: '/srv/app',
@@ -508,8 +508,8 @@ describe('WorkspaceSwitcherPill', () => {
       workspaceKey: 's-r-ssh',
       targetKind: 'ssh_host',
       sshTargetId: 'ssh-1',
-      sshTargetName: 'appsvr2',
-      sshDisplayHost: 'deploy@appsvr2.lan:app',
+      sshTargetName: 'build-box',
+      sshDisplayHost: 'deploy@build-box.lan:app',
       isSharedRoom: true,
       canManageBinding: false,
       allowSshWorkspaces: true,
@@ -523,10 +523,10 @@ describe('WorkspaceSwitcherPill', () => {
     )
     const pill = ro.wrapper.get('[data-workspace-switcher-pill]')
     expect(pill.attributes('data-workspace-target')).toBe('ssh_host')
-    expect(pill.text()).toContain('SSH · appsvr2')
+    expect(pill.text()).toContain('SSH · build-box')
     expect(ro.wrapper.get('[data-readonly-target-label]').text()).toBe('SSH Remote Host')
-    expect(ro.wrapper.get('[data-readonly-ssh-name]').text()).toBe('appsvr2')
-    expect(ro.wrapper.get('[data-readonly-ssh-host]').text()).toBe('deploy@appsvr2.lan:app')
+    expect(ro.wrapper.get('[data-readonly-ssh-name]').text()).toBe('build-box')
+    expect(ro.wrapper.get('[data-readonly-ssh-host]').text()).toBe('deploy@build-box.lan:app')
     ro.wrapper.unmount()
 
     const manageable = makeBinding({
@@ -544,7 +544,7 @@ describe('WorkspaceSwitcherPill', () => {
         'GET /api/rooms/r-priv/workspace-binding': { status: 200, body: manageable },
         'PUT /api/rooms/r-priv/workspace-binding': {
           status: 200,
-          body: { ...manageable, targetKind: 'ssh_host', sshTargetId: 'ssh-1', sshTargetName: 'appsvr2' },
+          body: { ...manageable, targetKind: 'ssh_host', sshTargetId: 'ssh-1', sshTargetName: 'build-box' },
         },
       },
     )
@@ -566,8 +566,8 @@ describe('WorkspaceSwitcherPill', () => {
   it('orders targets Sandbox -> Local Git Clone -> Worktree -> Direct -> SSH and switches to node_clone', async () => {
     const sshTarget = {
       id: 'ssh-1',
-      name: 'appsvr2',
-      host: 'appsvr2.lan',
+      name: 'build-box',
+      host: 'build-box.lan',
       port: 22,
       username: 'deploy',
       rootPath: '/srv/app',

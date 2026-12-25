@@ -36,7 +36,7 @@ export function createMockTransport(overrides: Partial<BridgeSnapshot> = {}) {
       cuaDriverPath: 'C:\\Users\\jeff\\AppData\\Local\\Programs\\Cua\\cua-driver\\bin\\cua-driver.exe',
       status: {
         connected: true,
-        serverUrl: 'https://meshstead.ihnt.dev',
+        serverUrl: 'https://meshstead.example.org',
         deviceId: '11111111-1111-1111-1111-111111111111',
         deviceName: 'Personal Laptop',
         state: 'connected',

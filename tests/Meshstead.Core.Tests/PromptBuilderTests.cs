@@ -2172,7 +2172,7 @@ public class PromptBuilderTests
         var destinations = new List<Meshstead.Tools.NetworkDestinationLine>
         {
             new("10.0.0.12", 22, "pve1", "root", "Proxmox host", AllowSelfHost: false),
-            new("10.0.0.11", 22, "appsvr2", "jeff", "Meshstead server", AllowSelfHost: true),
+            new("192.168.1.50", 22, "build-box", "ops", "Meshstead server", AllowSelfHost: true),
         };
         var withDests = PromptBuilder.Build(Ctx(Jeff, Jeff), agent, Names, [], toolsOffered: true, now: Noon, networkDestinations: destinations);
 
@@ -2180,7 +2180,7 @@ public class PromptBuilderTests
         var tail = Tail(withDests);
         tail.ShouldContain("## Allowed network destinations");
         tail.ShouldContain("`pve1` → `10.0.0.12:22` (user: `root`) — Proxmox host");
-        tail.ShouldContain("`appsvr2` → `10.0.0.11:22` (user: `jeff`) [this server] — Meshstead server");
+        tail.ShouldContain("`build-box` → `192.168.1.50:22` (user: `ops`) [this server] — Meshstead server");
     }
 
     [Fact]

@@ -46,6 +46,17 @@ public static class SandboxHost
     private static WebApplicationBuilder CreateBuilder(string[] args, Action<WebApplicationBuilder> addRunner, Func<SandboxSettings, BackendChoice>? choose)
     {
         var builder = WebApplication.CreateBuilder(args);
+        var quickstartSecretsDir = builder.Configuration["Sandbox:QuickstartSecretsDir"];
+        if (!string.IsNullOrWhiteSpace(quickstartSecretsDir))
+        {
+            var defaults = new Dictionary<string, string?>();
+            if (string.IsNullOrWhiteSpace(builder.Configuration["Sandbox:Token"]))
+                defaults["Sandbox:Token"] = Meshstead.Protocol.QuickstartTokenFile.GetOrCreate(quickstartSecretsDir, "sandbox.token");
+            if (string.IsNullOrWhiteSpace(builder.Configuration["Sandbox:EgressToken"]))
+                defaults["Sandbox:EgressToken"] = Meshstead.Protocol.QuickstartTokenFile.GetOrCreate(quickstartSecretsDir, "egress.token");
+            if (defaults.Count > 0)
+                builder.Configuration.AddInMemoryCollection(defaults);
+        }
         // The backend: the choice when there is one (the doctor's), else what the setting says (a test host with its own runner).
         var configured = new SandboxSettings();
         builder.Configuration.GetSection(SandboxSettings.Section).Bind(configured);

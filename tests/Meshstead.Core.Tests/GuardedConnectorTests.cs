@@ -563,7 +563,7 @@ public class GuardedConnectorTests
         // machine it was meant to protect would be reachable with no one told.
         var e = Should.Throw<InvalidOperationException>(() => GuardFloor.FromSettings(Settings(("HostAddresses", $"10.0.0.12,{entry}"))));
 
-        e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+        e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 192.168.1.50; entry 2 isn't one.");
     }
 
     [Theory]
@@ -582,7 +582,7 @@ public class GuardedConnectorTests
         // mapped and unique-local entries, which are kept.
         var e = Should.Throw<InvalidOperationException>(() => GuardFloor.FromSettings(Settings(("HostAddresses", $"10.0.0.12,{entry}"))));
 
-        e.Message.ShouldBe("Meshstead:Egress:HostAddresses entry 2 is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 10.0.0.11.");
+        e.Message.ShouldBe("Meshstead:Egress:HostAddresses entry 2 is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 192.168.1.50.");
     }
 
     [Theory]
@@ -663,7 +663,7 @@ public class GuardedConnectorTests
         var e = Should.Throw<OptionsValidationException>(
             () => provider.GetRequiredService<IStartupValidator>().Validate());
 
-        e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+        e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 192.168.1.50; entry 2 isn't one.");
     }
 
     [Fact]

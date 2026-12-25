@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text;
 using Marten;
 using Meshstead.Secrets;
@@ -35,9 +36,9 @@ public sealed class GitKnowledgeSyncer(
         var opts = options.Value;
         var repoUrl = collection.Source.GitRepoUrl?.Trim();
 
-        var (allowed, urlError) = await urlValidator.ValidateAsync(collection.OrgId, repoUrl, ct);
-        if (!allowed)
-            return await RecordFailureAsync(session, collection, urlError ?? "Invalid Git repository URL.", now, ct);
+        var validation = await urlValidator.ValidateAsync(collection.OrgId, repoUrl, ct);
+        if (!validation.Allowed)
+            return await RecordFailureAsync(session, collection, validation.Error ?? "Invalid Git repository URL.", now, ct);
 
         string? prefix = null;
         if (!string.IsNullOrWhiteSpace(collection.Source.PathPrefix))
@@ -45,6 +46,10 @@ public sealed class GitKnowledgeSyncer(
             if (!KnowledgeDocument.TryNormalizePath(collection.Source.PathPrefix.Trim().Trim('/', '\\'), out prefix, out var prefixErr))
                 return await RecordFailureAsync(session, collection, $"Invalid path prefix: {prefixErr}", now, ct);
         }
+
+        var branch = string.IsNullOrWhiteSpace(collection.Source.GitBranch) ? null : collection.Source.GitBranch.Trim();
+        if (!TryValidateBranch(branch, out var branchErr))
+            return await RecordFailureAsync(session, collection, branchErr!, now, ct);
 
         string? token = null;
         if (!string.IsNullOrEmpty(collection.Source.EncryptedAuthToken))
@@ -55,7 +60,7 @@ public sealed class GitKnowledgeSyncer(
         }
 
         var repoDir = GetRepoDirectory(collection.Id);
-        var branch = string.IsNullOrWhiteSpace(collection.Source.GitBranch) ? null : collection.Source.GitBranch.Trim();
+        var curloptResolve = FormatCurloptResolve(validation.Host, validation.Port, validation.PinnedIp);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, opts.GitTimeoutSeconds)));
@@ -63,7 +68,7 @@ public sealed class GitKnowledgeSyncer(
 
         try
         {
-            await EnsureClonedOrPulledAsync(repoDir, repoUrl!, branch, token, gitCt);
+            await EnsureClonedOrPulledAsync(repoDir, repoUrl!, branch, token, gitCt, curloptResolve);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -88,8 +93,72 @@ public sealed class GitKnowledgeSyncer(
             session, store, collection, scanRoot, opts, embedder, now, ct);
     }
 
-    internal async Task EnsureClonedOrPulledAsync(string repoDir, string repoUrl, string? branch, string? token, CancellationToken ct)
+    public static bool TryValidateBranch(string? branch, out string? error)
     {
+        error = null;
+        if (string.IsNullOrWhiteSpace(branch))
+            return true;
+
+        var trimmed = branch.Trim();
+        if (trimmed.StartsWith('-'))
+        {
+            error = "Git branch name must not start with '-'.";
+            return false;
+        }
+
+        if (trimmed.StartsWith('/') || trimmed.EndsWith('/')
+            || trimmed.StartsWith('.') || trimmed.EndsWith('.')
+            || trimmed.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("..", StringComparison.Ordinal)
+            || trimmed.Contains("@{", StringComparison.Ordinal)
+            || trimmed.Contains("//", StringComparison.Ordinal))
+        {
+            error = "Git branch name is not a valid ref name.";
+            return false;
+        }
+
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '~' or '^' or ':' or '?' or '*' or '[' or '\\')
+            {
+                error = "Git branch name contains invalid characters.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static string? FormatCurloptResolve(string? host, int? port, string? pinnedIp)
+    {
+        if (string.IsNullOrWhiteSpace(host) || port is not { } p || p <= 0 || p > 65535 || string.IsNullOrWhiteSpace(pinnedIp))
+            return null;
+
+        var trimmedHost = host.Trim();
+        if (IPAddress.TryParse(trimmedHost, out _))
+            return null;
+
+        var trimmedIp = pinnedIp.Trim();
+        if (!IPAddress.TryParse(trimmedIp, out var ip))
+            return null;
+
+        var formattedIp = ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? $"[{ip}]"
+            : ip.ToString();
+        return $"+{trimmedHost}:{p}:{formattedIp}";
+    }
+
+    internal async Task EnsureClonedOrPulledAsync(
+        string repoDir,
+        string repoUrl,
+        string? branch,
+        string? token,
+        CancellationToken ct,
+        string? curloptResolve = null)
+    {
+        if (!TryValidateBranch(branch, out var branchErr))
+            throw new InvalidOperationException(branchErr);
+
         var gitDir = Path.Combine(repoDir, ".git");
         if (Directory.Exists(gitDir))
         {
@@ -99,7 +168,7 @@ public sealed class GitKnowledgeSyncer(
             {
                 var fetchArgs = new List<string> { "fetch", "--depth", "1", "origin" };
                 if (branch is not null) fetchArgs.Add(branch);
-                var (frc, _, ferr) = await RunGitAsync(repoDir, token, fetchArgs, ct);
+                var (frc, _, ferr) = await RunGitAsync(repoDir, token, fetchArgs, ct, curloptResolve);
                 if (frc != 0)
                     throw new InvalidOperationException($"git fetch failed: {ScrubToken(ferr, token)}");
 
@@ -122,10 +191,11 @@ public sealed class GitKnowledgeSyncer(
             cloneArgs.Add("--branch");
             cloneArgs.Add(branch);
         }
+        cloneArgs.Add("--");
         cloneArgs.Add(repoUrl);
         cloneArgs.Add(repoDir);
 
-        var (crc, _, cerr) = await RunGitAsync(Path.GetDirectoryName(repoDir)!, token, cloneArgs, ct);
+        var (crc, _, cerr) = await RunGitAsync(Path.GetDirectoryName(repoDir)!, token, cloneArgs, ct, curloptResolve);
         if (crc != 0)
             throw new InvalidOperationException($"git clone failed: {ScrubToken(cerr, token)}");
     }
@@ -134,7 +204,8 @@ public sealed class GitKnowledgeSyncer(
         string workingDirectory,
         string? token,
         IReadOnlyList<string> args,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? curloptResolve = null)
     {
         string? askPassPath = null;
         try
@@ -155,6 +226,13 @@ public sealed class GitKnowledgeSyncer(
             psi.ArgumentList.Add("core.hooksPath=/dev/null");
             psi.ArgumentList.Add("-c");
             psi.ArgumentList.Add("credential.helper=");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("http.followRedirects=false");
+            if (!string.IsNullOrWhiteSpace(curloptResolve))
+            {
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add($"http.curloptResolve={curloptResolve}");
+            }
 
             if (!string.IsNullOrEmpty(token))
             {

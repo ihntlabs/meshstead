@@ -278,7 +278,7 @@ public static class JobRuns
         {
             // Jobs were paused for everyone after this run was claimed. The run gives the job back: it lets go, and the job is due at the
             // time this run was due, so once the switch is off the missed run runs once, late (as after downtime; the claim then moves the
-            // next run on as it always does). Nothing runs and the last run is unchanged meanwhile. Decided (default; Jeff can override).
+            // next run on as it always does). Nothing runs and the last run is unchanged meanwhile. Decided (default behavior).
             job.Run = null;
             job.NextRunAt = job.Arrival?.Source == JobArrivalSource.Webhook
                 ? null

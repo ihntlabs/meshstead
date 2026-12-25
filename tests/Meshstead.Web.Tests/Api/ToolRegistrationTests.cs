@@ -82,7 +82,7 @@ public class ToolRegistrationTests(MeshsteadFixture fixture)
         {
             await using var host = await StartHost(("Meshstead:Egress:HostAddresses", "10.0.0.11,nas.lan"));
         });
-        ex.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+        ex.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 192.168.1.50; entry 2 isn't one.");
     }
 
     [Fact]

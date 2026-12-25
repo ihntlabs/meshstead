@@ -105,7 +105,7 @@ public class NetworkAllowEndpointsToolSpecs(MeshsteadFixture f) : IAsyncLifetime
         var cmd = new ExecuteTool(
             fam.PJThread, turn, 1,
             new ToolCall("c_self", NetworkAllowEndpointsTool.Name,
-                """{"hosts":[{"endpoint":"192.168.1.20:22","alias":"appsvr2","ssh_user":"root","notes":"Host server"}],"allow_self_host":true}"""),
+                """{"hosts":[{"endpoint":"192.168.1.20:22","alias":"build-box","ssh_user":"root","notes":"Host server"}],"allow_self_host":true}"""),
             new TurnContextWire(orgId, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
             DateTimeOffset.UtcNow.AddMinutes(1));
 
@@ -113,7 +113,7 @@ public class NetworkAllowEndpointsToolSpecs(MeshsteadFixture f) : IAsyncLifetime
         var need = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
             .OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
         need.Reason.ShouldContain("THIS MESHSTEAD SERVER");
-        need.Reason.ShouldContain("alias: appsvr2");
+        need.Reason.ShouldContain("alias: build-box");
         need.Reason.ShouldContain("user: root");
     }
 }

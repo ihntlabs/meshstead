@@ -25,16 +25,18 @@ services:
       - /tmp
     volumes:
       - core-data:/data
+      - quickstart-secrets:/run/meshstead-secrets
     networks: [default, db, sandbox]
     environment:
       Meshstead__Quickstart: "true"
+      Meshstead__QuickstartSecretsDir: "/run/meshstead-secrets"
       Meshstead__PublicUrl: "${MESHSTEAD_PUBLIC_URL:-http://localhost:${MESHSTEAD_PORT:-8080}}"
       Meshstead__Preview__PublicUrl: "${MESHSTEAD_PREVIEW_URL:-}"
       Meshstead__Sandbox__Url: "http://sandbox:8090"
-      Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:-meshstead-quickstart-sandbox-token-0123456789}"
+      Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:-}"
       Meshstead__Egress__FloorFromInterfaces: "true"
       Meshstead__Egress__HostAddresses: "${MESHSTEAD_HOST_ADDRESSES:-}"
-      Meshstead__Egress__Token: "${MESHSTEAD_EGRESS_TOKEN:-meshstead-quickstart-egress-token-0123456789}"
+      Meshstead__Egress__Token: "${MESHSTEAD_EGRESS_TOKEN:-}"
       ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:-meshstead-quickstart-postgres}"
     depends_on:
       postgres:
@@ -91,13 +93,15 @@ services:
     security_opt: [no-new-privileges:true]
     volumes:
       - sandbox-data:/data/sandbox
+      - quickstart-secrets:/run/meshstead-secrets
     environment:
       Sandbox__Backend: "container"
-      Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:-meshstead-quickstart-sandbox-token-0123456789}"
+      Sandbox__QuickstartSecretsDir: "/run/meshstead-secrets"
+      Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:-}"
       Sandbox__EgressDirectory: "/data/sandbox"
       Sandbox__EgressDirectoryOnHost: "/data/sandbox"
       Sandbox__EgressCore: "core:8091"
-      Sandbox__EgressToken: "${MESHSTEAD_EGRESS_TOKEN:-meshstead-quickstart-egress-token-0123456789}"
+      Sandbox__EgressToken: "${MESHSTEAD_EGRESS_TOKEN:-}"
       Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
       Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
       ASPNETCORE_URLS: "http://+:8090"
@@ -125,3 +129,4 @@ volumes:
   core-data:
   pg-data:
   sandbox-data:
+  quickstart-secrets:

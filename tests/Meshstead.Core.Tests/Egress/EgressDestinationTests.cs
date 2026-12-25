@@ -114,17 +114,17 @@ public class EgressDestinationTests
     [Fact]
     public async Task self_host_opt_in_allows_host_address_while_still_refusing_loopback_and_metadata()
     {
-        var selfIp = IPAddress.Parse("10.0.0.11");
+        var selfIp = IPAddress.Parse("192.168.1.50");
         var floor = new GuardFloor([], new HashSet<IPAddress> { selfIp });
         var resolver = new StubResolver(new Dictionary<string, IPAddress[]>
         {
-            ["appsvr2.lan"] = [selfIp],
+            ["build-box.lan"] = [selfIp],
         });
         var admin = Guid.NewGuid();
         var at = DateTimeOffset.UtcNow;
 
         // Without opt-in, self-host is refused with a clear opt-in hint.
-        var refused = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "appsvr2.lan", 22, admin, at, null, resolver, floor, default);
+        var refused = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "build-box.lan", 22, admin, at, null, resolver, floor, default);
         refused.Destination.ShouldBeNull();
         refused.Error.ShouldNotBeNull();
         refused.Error.ShouldContain("allow_self_host");
@@ -136,12 +136,12 @@ public class EgressDestinationTests
         meta.Destination.ShouldBeNull();
 
         // With allowSelfHost: true, self-host is pinned and dials cleanly.
-        var allowed = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "appsvr2.lan", 22, admin, at, null, resolver, floor, default,
-            allowSelfHost: true, alias: "appsvr2", sshUser: "root");
+        var allowed = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "build-box.lan", 22, admin, at, null, resolver, floor, default,
+            allowSelfHost: true, alias: "build-box", sshUser: "root");
         allowed.Error.ShouldBeNull();
         allowed.Destination.ShouldNotBeNull();
         allowed.Destination.AllowSelfHost.ShouldBeTrue();
-        allowed.Destination.Alias.ShouldBe("appsvr2");
+        allowed.Destination.Alias.ShouldBe("build-box");
         allowed.Destination.SshUser.ShouldBe("root");
 
         var dialled = new List<IPEndPoint>();
@@ -161,8 +161,8 @@ public class EgressDestinationTests
         var key = WorkspaceKey.ForPerson(Guid.NewGuid(), "helper");
         using var window = await windows.OpenAsync(key, Org, Room, default);
         using var conn = windows.Register(key);
-        conn.Admit(EgressKind.Connect, "appsvr2.lan", 22, false, 64).ShouldBeNull();
-        var (upstream, answer) = await dialer.DialAsync(conn, "appsvr2.lan", 22, default);
+        conn.Admit(EgressKind.Connect, "build-box.lan", 22, false, 64).ShouldBeNull();
+        var (upstream, answer) = await dialer.DialAsync(conn, "build-box.lan", 22, default);
         answer.ShouldBe(EgressAnswer.Ok);
         upstream.ShouldNotBeNull();
         dialled.ShouldBe([new IPEndPoint(selfIp, 22)]);
