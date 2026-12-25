@@ -11,16 +11,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     name: Backend (.NET)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           global-json-file: global.json
 
@@ -34,24 +37,42 @@ jobs:
         run: dotnet test --project tests/Meshstead.Sandbox.Tests/Meshstead.Sandbox.Tests.csproj --configuration Release --no-build
 
       - name: Run DB-less architecture & idiom tests
-        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests"
+        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- --filter-class "*IdiomGuardTests" --filter-class "*ReadPathTests" --filter-class "*AdminAnswerTests" --filter-class "*LayoutTests" --filter-class "*ChannelBoundaryTests" --filter-class "*NotBodyTests" --filter-class "*OriginValidationMiddlewareTests"
 
       - name: Verify Wolverine codegen
         run: dotnet run --project src/Meshstead.Web -- codegen test
+
+  web-auth-guards:
+    name: Authorization & Wire Surface (.NET)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+
+      - name: Build Web & Test projects
+        run: dotnet build tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Debug
+
+      - name: Run EndpointAuthorizationTests & WireSurfaceTests
+        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Debug --no-build -- --filter-class "*EndpointAuthorizationTests" --filter-class "*WireSurfaceTests"
 
   frontend:
     name: Frontend (Vue)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           package_json_file: web/package.json
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: pnpm
@@ -77,14 +98,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           package_json_file: node-app/package.json
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: pnpm
@@ -110,14 +131,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           package_json_file: site/package.json
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: pnpm

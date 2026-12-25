@@ -4,10 +4,10 @@ import { parsePairDeepLink } from '@/lib/deepLink'
 describe('parsePairDeepLink', () => {
   it('parses a valid meshstead://pair link with server, code, and optional name', () => {
     const parsed = parsePairDeepLink(
-      'meshstead://pair?server=https%3A%2F%2Fmeshstead.ihnt.dev&code=ABC123&name=Work+Laptop',
+      'meshstead://pair?server=https%3A%2F%2Fmeshstead.example.org&code=ABC123&name=Work+Laptop',
     )
     expect(parsed).toEqual({
-      serverUrl: 'https://meshstead.ihnt.dev',
+      serverUrl: 'https://meshstead.example.org',
       code: 'ABC123',
       deviceName: 'Work Laptop',
     })
@@ -23,7 +23,7 @@ describe('parsePairDeepLink', () => {
   })
 
   it('rejects non-meshstead schemes or wrong hosts', () => {
-    expect(parsePairDeepLink('https://meshstead.ihnt.dev/pair?server=https://a.com&code=123')).toBeNull()
+    expect(parsePairDeepLink('https://meshstead.example.org/pair?server=https://a.com&code=123')).toBeNull()
     expect(parsePairDeepLink('meshstead://other?server=https://a.com&code=123')).toBeNull()
   })
 

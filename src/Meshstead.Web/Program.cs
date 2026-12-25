@@ -52,6 +52,18 @@ using Wolverine.Marten;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var quickstartSecretsDir = builder.Configuration["Meshstead:QuickstartSecretsDir"];
+if (!string.IsNullOrWhiteSpace(quickstartSecretsDir))
+{
+    var defaults = new Dictionary<string, string?>();
+    if (string.IsNullOrWhiteSpace(builder.Configuration["Meshstead:Sandbox:Token"]))
+        defaults["Meshstead:Sandbox:Token"] = Meshstead.Protocol.QuickstartTokenFile.GetOrCreate(quickstartSecretsDir, "sandbox.token");
+    if (string.IsNullOrWhiteSpace(builder.Configuration["Meshstead:Egress:Token"]))
+        defaults["Meshstead:Egress:Token"] = Meshstead.Protocol.QuickstartTokenFile.GetOrCreate(quickstartSecretsDir, "egress.token");
+    if (defaults.Count > 0)
+        builder.Configuration.AddInMemoryCollection(defaults);
+}
+
 builder.Services.AddWolverineHttp();
 // Wolverine's, Marten's and ASP.NET Core's spans and metrics; sent out only when OTEL_EXPORTER_OTLP_ENDPOINT is set.
 builder.Services.AddMeshsteadTelemetry(builder.Configuration);
@@ -1070,6 +1082,8 @@ app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseWebSockets();
 // Intercept requests to the isolated preview host before static files, auth, API routes, SignalR, or SPA fallback.
 app.UseMiddleware<PreviewProxyMiddleware>();
+// Reject cross-origin browser requests to /hubs/* and unsafe /api/* methods (protects SameSite=Lax cookies from sibling subdomains).
+app.UseMiddleware<OriginValidationMiddleware>();
 // After the forwarded headers, so the password routes' limit counts the client's address, not the proxy's; before authentication,
 // so a guesser over the limit costs no cookie work.
 app.UseRateLimiter();

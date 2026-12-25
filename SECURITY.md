@@ -27,7 +27,7 @@ Meshstead is designed around three structural security boundaries:
 
 2. **Execution Isolation Wall (`Meshstead.Sandbox` / `sandbox`):**
    - Agent commands never run on the host OS or inside `core`, and have no direct access to Postgres, LLM API keys, or `core` data.
-   - **Container tier (default):** Isolates commands inside the unprivileged `sandbox` container (`cap_drop: [ALL]`, `no-new-privileges:true`, read-only root filesystem).
+   - **Container tier (default):** Isolates commands from the host OS and `core` inside a shared unprivileged `sandbox` container (`cap_drop: [ALL]`, `no-new-privileges:true`, read-only root filesystem). Workspaces on this tier share that container, so it is intended for personal or trusted-LAN use. Mutually distrusting multi-user installs should use the MicroVM tier.
    - **MicroVM tier (Linux `/dev/kvm`):** Runs each workspace inside a dedicated Cloud Hypervisor microVM with its own kernel, no direct network interface, and outbound traffic routed over a Unix socket through `core`'s egress listener and SSRF guard.
 
 3. **Credential Custody Wall (`core`):**

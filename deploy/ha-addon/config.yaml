@@ -2,7 +2,7 @@ name: "Meshstead LAN Bridge"
 description: "Connect your Home Assistant instance and local LAN MCP tools to a hosted Meshstead server over an outbound-only WebSocket."
 version: "0.1.0"
 slug: "meshstead_lan_bridge"
-url: "https://github.com/meshstead/meshstead"
+url: "https://github.com/ihntlabs/meshstead"
 arch:
   - amd64
   - aarch64

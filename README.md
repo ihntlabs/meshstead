@@ -40,7 +40,7 @@ Open the printed `http://localhost:8080/setup#token=...` link in your browser, c
 | Wall | Enforced In | What It Guarantees |
 | --- | --- | --- |
 | **1. Identity & Scope** | `core` | Per-person passkeys/passwords/OIDC, private 1-on-1 rooms vs. shared rooms, scoped memory & `session_search`, and per-person `ApprovalAuthority`. |
-| **2. Execution Isolation** | `sandbox` & `meshstead-node` | Cloud Hypervisor KVM microVMs (Linux `x86_64`), isolated containers, or `meshstead-node run --clone` local Git clones — agents never touch host secrets or `core` state. |
+| **2. Execution Isolation** | `sandbox` & `meshstead-node` | Cloud Hypervisor KVM microVMs (Linux `x86_64`) give each workspace its own kernel; the quickstart container tier isolates commands from the host and `core` inside a shared unprivileged sandbox container (for personal or trusted-LAN use); `meshstead-node run --clone` isolates local Git clones. |
 | **3. Credential Custody** | `core` | LLM keys, sealed Vault secrets (`meshstead_sec_*` placeholders), Git Smart-HTTP/SSH credentials, and lazy-refreshing OAuth tokens never enter workspaces. |
 
 ---

@@ -42,8 +42,8 @@ const dialogStubs = {
 
 const adminTarget: AdminSshTargetView = {
   id: 'ssh-1',
-  name: 'appsvr2',
-  host: 'appsvr2.lan',
+  name: 'build-box',
+  host: 'build-box.lan',
   port: 22,
   username: 'deploy',
   rootPath: '/srv/meshstead',
@@ -181,8 +181,8 @@ describe('SSH targets UI & tab guards', () => {
 
     // Existing summary-first row
     const panel = wrapper.get('[data-ssh-targets-panel]')
-    expect(panel.text()).toContain('appsvr2')
-    expect(panel.text()).toContain('deploy@appsvr2.lan:22')
+    expect(panel.text()).toContain('build-box')
+    expect(panel.text()).toContain('deploy@build-box.lan:22')
     expect(panel.text()).toContain('SHA256:abc123fingerprint')
     expect(panel.get('[data-ssh-verified-badge="verified"]').text()).toBe('Verified')
     expect(panel.get('[data-ssh-scope-summary]').text()).toBe('Selected rooms (2) · Subagents allowed')

@@ -36,8 +36,8 @@ public class KnowledgeSyncTests(MeshsteadFixture f) : IAsyncLifetime
 
     private sealed class AllowFileAndHttpValidator : IKnowledgeGitUrlValidator
     {
-        public Task<(bool Allowed, string? Error)> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct) =>
-            Task.FromResult<(bool, string?)>((!string.IsNullOrWhiteSpace(gitRepoUrl), null));
+        public Task<GitUrlValidationResult> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct) =>
+            Task.FromResult(new GitUrlValidationResult(!string.IsNullOrWhiteSpace(gitRepoUrl), null));
     }
 
     [Fact]

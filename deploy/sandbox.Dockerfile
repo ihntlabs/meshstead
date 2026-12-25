@@ -95,9 +95,9 @@ COPY --from=build /app .
 RUN groupadd --gid 10002 sandbox \
     && useradd --uid 10002 --gid 10002 --home-dir /data/sandbox --no-create-home --shell /bin/bash sandbox \
     && rm -f /etc/localtime \
-    && mkdir -p /data/sandbox \
-    && chown -R app:app /data \
-    && chmod 0700 /data/sandbox
+    && mkdir -p /data/sandbox /run/meshstead-secrets \
+    && chown -R app:app /data /run/meshstead-secrets \
+    && chmod 0700 /data/sandbox /run/meshstead-secrets
 # Compose runs it as the host user that owns the data folder; `app` is only the default.
 USER app
 ENV ASPNETCORE_ENVIRONMENT=Production \

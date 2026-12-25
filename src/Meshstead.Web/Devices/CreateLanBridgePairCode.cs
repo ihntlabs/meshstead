@@ -98,9 +98,12 @@ public static class CreateLanBridgePairCodeEndpoint
 
         var dockerComposeYaml =
             $"""
+            # Run from a Meshstead checkout (see deploy/bridge/compose.yaml)
             services:
               meshstead-bridge:
-                image: ghcr.io/meshstead/meshstead-node:latest
+                build:
+                  context: .
+                  dockerfile: deploy/bridge/Dockerfile
                 restart: unless-stopped
                 environment:
                   MESHSTEAD_NODE_SERVER_URL: "{serverUrl}"
