@@ -25,16 +25,23 @@ public sealed record CardCreatedResponse(WorkCardView Card) : CreationResponse($
 
 public static class CreateCardEndpoint
 {
-    public sealed record PreparedCard(WorkBoard Board, WorkCard Card);
+    public sealed record CreateCardInput(
+        WorkBoard Board,
+        string Title,
+        string Description,
+        CardColumn Column,
+        CardPriority Priority,
+        List<string> Labels,
+        List<AcceptanceCriterion> Criteria,
+        CardAssignee? Assignee);
 
-    public static async Task<(ProblemDetails, PreparedCard?)> LoadAsync(
+    public static async Task<(ProblemDetails, CreateCardInput?)> LoadAsync(
         Guid boardId,
         CreateCard cmd,
         [NotBody] Person caller,
         IQuerySession session,
         IOrgSnapshotSource snapshots,
         BoardStore store,
-        TimeProvider clock,
         CancellationToken ct)
     {
         var (problem, board) = await BoardAccess.LoadBoardAsync(boardId, caller, session, snapshots, ct);
@@ -78,79 +85,66 @@ public static class CreateCardEndpoint
                 return (Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal), null);
         }
 
-        var topCard = await session.Query<WorkCard>()
-            .Where(c => c.BoardId == board.Id && c.Column == cmd.Column)
-            .OrderByDescending(c => c.Position)
-            .FirstOrDefaultAsync(ct);
-
-        var now = clock.GetUtcNow();
-        var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
-        board.NextCardNumber = number + 1;
-        board.UpdatedAt = now;
-
-        var actor = CardActor.Person(caller.Id, caller.DisplayName);
-        var card = new WorkCard
-        {
-            Id = Guid.NewGuid(),
-            OrgId = board.OrgId,
-            BoardId = board.Id,
-            Number = number,
-            Title = title,
-            Description = description,
-            Column = cmd.Column,
-            Position = (topCard?.Position ?? -1) + 1,
-            Priority = cmd.Priority,
-            Labels = labels,
-            AcceptanceCriteria = criteria,
-            Assignee = assignee,
-            CreatedByKind = actor.Kind,
-            CreatedById = actor.Id,
-            CreatedByName = actor.DisplayName,
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
-        card.RecordAudit("created", actor, $"Created #{number} in {cmd.Column}", now);
-        if (assignee is not null)
-            card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
-
-        return (WolverineContinue.NoProblems, new PreparedCard(board, card));
+        return (WolverineContinue.NoProblems, new CreateCardInput(board, title, description, cmd.Column, cmd.Priority, labels, criteria, assignee));
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards")]
-    public static (CardCreatedResponse, OutgoingMessages) Post(
+    public static async Task<(CardCreatedResponse, OutgoingMessages)> Post(
         Guid boardId,
         CreateCard cmd,
         [NotBody] Person caller,
-        [NotBody] PreparedCard prepared,
-        IDocumentSession session)
+        [NotBody] CreateCardInput input,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
     {
-        session.Update(prepared.Board);
-        session.Insert(prepared.Card);
+        var topCard = await session.Query<WorkCard>()
+            .Where(c => c.BoardId == input.Board.Id && c.Column == input.Column)
+            .OrderByDescending(c => c.Position)
+            .FirstOrDefaultAsync(ct);
+
+        var actor = CardActor.Person(caller.Id, caller.DisplayName);
+        var card = BoardStore.AllocateNewCard(
+            input.Board,
+            input.Title,
+            input.Description,
+            input.Column,
+            topCard?.Position,
+            input.Priority,
+            input.Labels,
+            input.Criteria,
+            input.Assignee,
+            linkedThreadId: null,
+            actor,
+            clock.GetUtcNow());
+
+        session.Update(input.Board);
+        session.Insert(card);
         var cascade = new OutgoingMessages
         {
-            new BoardChangedNotice(prepared.Board.OrgId, prepared.Board.Id, BoardChangeKinds.CardCreated, prepared.Card.Id),
+            new BoardChangedNotice(input.Board.OrgId, input.Board.Id, BoardChangeKinds.CardCreated, card.Id),
         };
-        if (prepared.Board.AutoDispatch
-            && prepared.Card.Column == CardColumn.Ready
-            && (prepared.Card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(prepared.Board.CoordinatorAgentId)))
+        if (input.Board.AutoDispatch
+            && card.Column == CardColumn.Ready
+            && (card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(input.Board.CoordinatorAgentId)))
         {
-            cascade.Add(new DispatchCard(prepared.Card.Id, prepared.Board.Id, caller.Id, Manual: false));
+            cascade.Add(new DispatchCard(card.Id, input.Board.Id, caller.Id, Manual: false));
         }
-        if (BoardStore.TryParsePersonAssignee(prepared.Card.Assignee, out var assigneePersonId) && assigneePersonId != caller.Id)
+        if (BoardStore.TryParsePersonAssignee(card.Assignee, out var assigneePersonId) && assigneePersonId != caller.Id)
         {
             cascade.Add(new RequestBoardCardDelivery(
-                prepared.Card.OrgId,
-                prepared.Board.Id,
-                prepared.Card.Id,
+                card.OrgId,
+                input.Board.Id,
+                card.Id,
                 assigneePersonId,
                 caller.Id.ToString(),
                 caller.DisplayName,
                 DeliveryKind.BoardCardAssigned,
-                $"board-assign:{prepared.Card.Id:N}:{prepared.Card.CreatedAt.ToUnixTimeMilliseconds()}:{assigneePersonId:N}",
-                prepared.Card.Title,
-                prepared.Card.Number,
-                $"{prepared.Board.Name}: {prepared.Card.Title}"));
+                $"board-assign:{card.Id:N}:{card.CreatedAt.ToUnixTimeMilliseconds()}:{assigneePersonId:N}",
+                card.Title,
+                card.Number,
+                $"{input.Board.Name}: {card.Title}"));
         }
-        return (new CardCreatedResponse(WorkCardView.Of(prepared.Card)), cascade);
+        return (new CardCreatedResponse(WorkCardView.Of(card)), cascade);
     }
 }

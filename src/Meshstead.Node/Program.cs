@@ -89,6 +89,7 @@ public static class Program
         string? code = null;
         string? name = null;
         var profile = NodeDeviceProfile.Personal;
+        var allowInsecureHttp = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -109,6 +110,10 @@ public static class Program
                     return 2;
                 }
             }
+            else if (arg is "--insecure-http")
+            {
+                allowInsecureHttp = true;
+            }
             else if (!arg.StartsWith('-') && serverUrl is null)
             {
                 serverUrl = arg;
@@ -122,11 +127,11 @@ public static class Program
 
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(code))
         {
-            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>]");
+            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>] [--insecure-http]");
             return 2;
         }
 
-        var outcome = await NodePairClient.ExchangeAsync(serverUrl, code, name).ConfigureAwait(false);
+        var outcome = await NodePairClient.ExchangeAsync(serverUrl, code, name, allowInsecureHttp).ConfigureAwait(false);
         if (!outcome.Ok || outcome.Credentials is null)
         {
             Console.Error.WriteLine(outcome.Error ?? "Pairing failed.");
@@ -278,7 +283,10 @@ public static class Program
             if (!string.IsNullOrWhiteSpace(envUrl) && !string.IsNullOrWhiteSpace(envCode))
             {
                 var envName = Environment.GetEnvironmentVariable("MESHSTEAD_BRIDGE_NAME");
-                var pairOutcome = await NodePairClient.ExchangeAsync(envUrl.Trim(), envCode.Trim(), envName).ConfigureAwait(false);
+                var envInsecure = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_INSECURE_HTTP");
+                var allowInsecure = string.Equals(envInsecure, "1", StringComparison.Ordinal)
+                    || string.Equals(envInsecure, "true", StringComparison.OrdinalIgnoreCase);
+                var pairOutcome = await NodePairClient.ExchangeAsync(envUrl.Trim(), envCode.Trim(), envName, allowInsecure).ConfigureAwait(false);
                 if (!pairOutcome.Ok || pairOutcome.Credentials is null)
                 {
                     Console.Error.WriteLine(pairOutcome.Error ?? "Environment-driven pairing failed.");
