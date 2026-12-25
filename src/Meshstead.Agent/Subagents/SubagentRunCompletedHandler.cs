@@ -4,6 +4,7 @@ using JasperFx;
 using JasperFx.Events;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Boards;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Subagents;
@@ -21,7 +22,8 @@ public sealed record LoadedSubagentCompletion(
     SubagentRun? ParentRun = null,
     Room? Room = null,
     string? TargetAgentName = null,
-    IEventStream<ConversationThread>? ThreadStream = null);
+    IEventStream<ConversationThread>? ThreadStream = null,
+    Guid? OrphanedCardId = null);
 
 /// <summary>
 /// Durable completion injection for finished subagent runs using Wolverine's transactional outbox:
@@ -59,14 +61,13 @@ public static class SubagentRunCompletedHandler
         await batch.Execute(ct);
 
         var room = await roomRead;
-        if (room is null || room.OrgId != run.OrgId || room.Archived || room.Gone)
-            return null;
-        if (!room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
-            return null;
+        if (room is null || room.OrgId != run.OrgId || room.Archived || room.Gone
+            || !room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
+            return await OrphanedOrNullAsync(session, run, ct);
 
         var parentAgent = await parentAgentRead;
-        if (parentAgent is null || parentAgent.OrgId != run.OrgId)
-            return null;
+        if (!AgentRules.CanRun(parentAgent, run.OrgId))
+            return await OrphanedOrNullAsync(session, run, ct);
 
         var targetAgent = targetAgentRead is null
             ? parentAgent
@@ -74,13 +75,23 @@ public static class SubagentRunCompletedHandler
 
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(run.ParentThreadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
-            return null;
+            return await OrphanedOrNullAsync(session, run, ct);
 
         return new LoadedSubagentCompletion(
             run,
             Room: room,
             TargetAgentName: targetAgent?.DisplayName ?? run.TargetAgentId,
             ThreadStream: stream);
+    }
+
+    private static async Task<LoadedSubagentCompletion?> OrphanedOrNullAsync(
+        IDocumentSession session,
+        SubagentRun run,
+        CancellationToken ct)
+    {
+        var card = await session.Query<WorkCard>()
+            .FirstOrDefaultAsync(c => c.OrgId == run.OrgId && c.LinkedThreadId == run.ParentThreadId, ct);
+        return card is null ? null : new LoadedSubagentCompletion(run, OrphanedCardId: card.Id);
     }
 
     public static HandlerContinuation Validate(LoadedSubagentCompletion? loaded) =>
@@ -95,6 +106,16 @@ public static class SubagentRunCompletedHandler
         ILogger<SubagentRunCompleted> logger)
     {
         var run = loaded.Run;
+        if (loaded.OrphanedCardId is { } orphanedCardId)
+        {
+            if (run.Status != SubagentStatus.Paused)
+            {
+                run.CompletionInjected = true;
+                session.Store(run);
+            }
+            return [new CardSubagentCompleted(orphanedCardId, run.Id, Guid.Empty)];
+        }
+
         if (run.ParentSubagentRunId is not null)
             return InjectIntoParentSubagent(run, loaded.ParentRun, session, turnSettings, clock, logger);
 

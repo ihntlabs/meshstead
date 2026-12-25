@@ -26,8 +26,8 @@ public static class GetBoardEndpoint
             .Where(c => c.OrgId == caller.OrgId && c.BoardId == board.Id)
             .ToListAsync(ct);
 
-        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId).ToListAsync(ct);
-        var people = await session.Query<Person>().Where(p => p.OrgId == caller.OrgId).ToListAsync(ct);
+        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null).ToListAsync(ct);
+        var people = await session.Query<Person>().Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null).ToListAsync(ct);
 
         var assignees = agents
             .OrderBy(a => a.DisplayName, StringComparer.OrdinalIgnoreCase)

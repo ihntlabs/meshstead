@@ -150,7 +150,7 @@ public static class TurnLoader
         if (room is null or { Gone: true }) throw new TurnCannotRunException("The room is gone.");
         // An archived room is quiet: a step that has not begun does not begin, and the turn ends with this reason.
         if (room.Archived) throw new TurnCannotRunException(Approvals.RoomArchivedReason);
-        if (agent is null || agent.OrgId != room.OrgId || !AgentId.TryParse(record.Agent, out var agentId))
+        if (!AgentRules.CanRun(agent, room.OrgId) || !AgentId.TryParse(record.Agent, out var agentId))
             throw new TurnCannotRunException("The agent is gone.");
 
         var organization = await orgRead!;

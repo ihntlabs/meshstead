@@ -35,7 +35,7 @@ public static class BackgroundProcessCompletedHandler
             return (null, null, null);
 
         var agent = await session.LoadAsync<AgentDefinition>(msg.AgentId, ct);
-        if (agent is null || agent.OrgId != msg.OrgId)
+        if (!AgentRules.CanRun(agent, msg.OrgId))
             return (null, null, null);
 
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(msg.ThreadId, ct);
