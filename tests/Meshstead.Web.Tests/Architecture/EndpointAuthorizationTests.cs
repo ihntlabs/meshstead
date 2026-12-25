@@ -599,6 +599,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         // Meshstead Apps (fail-closed Wall-1 scope checks in loader/body).
         ["GET /api/apps"] = Audience.Member,
+        ["GET /api/apps/limits"] = Audience.Member,
         ["GET /api/apps/{appId:guid}"] = Audience.InlineGate,
         ["GET /api/apps/{appId:guid}/bundle"] = Audience.InlineGate,
         ["PUT /api/apps/{appId:guid}"] = Audience.InlineGate,
