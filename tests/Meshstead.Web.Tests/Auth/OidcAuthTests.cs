@@ -46,7 +46,7 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         public string IssuerUrl { get; }
         public string? NextSubject { get; set; } = "sub-alice";
         public string? NextEmail { get; set; } = "alice@example.com";
-        public bool NextEmailVerified { get; set; } = true;
+        public bool? NextEmailVerified { get; set; } = true;
         public string? NextName { get; set; } = "Alice Example";
         public string? OverrideNonce { get; set; }
         public long? NextAuthTime { get; set; }
@@ -143,12 +143,13 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
                 ["aud"] = clientId,
                 ["sub"] = NextSubject,
                 ["email"] = NextEmail,
-                ["email_verified"] = NextEmailVerified,
                 ["name"] = NextName,
                 ["nonce"] = nonce,
                 ["iat"] = now.ToUnixTimeSeconds(),
                 ["exp"] = now.AddMinutes(5).ToUnixTimeSeconds(),
             };
+            if (NextEmailVerified is { } emailVerified)
+                payloadDict["email_verified"] = emailVerified;
             if (NextAuthTime is { } authTime)
                 payloadDict["auth_time"] = authTime;
 
@@ -451,6 +452,13 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         var rEv = await CallbackAsync(cEv, stEv, ckEv);
         rEv.Context.Response.StatusCode.ShouldBe(302);
         rEv.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.EmailNotVerified}");
+
+        // 2b. Allowed domain, but email_verified omitted (null) -> 302 email_not_verified (S6)
+        _idp.NextEmailVerified = null;
+        var (stOm, cOm, ckOm) = await StartFlowAsync();
+        var rOm = await CallbackAsync(cOm, stOm, ckOm);
+        rOm.Context.Response.StatusCode.ShouldBe(302);
+        rOm.Context.Response.Headers.Location.ToString().ShouldBe($"/signin?sso_error={OidcErrorCodes.EmailNotVerified}");
 
         // 3. Allowed domain + verified, but AutoProvisionUsers = false and unlinked -> 302 not_provisioned
         _idp.NextEmailVerified = true;

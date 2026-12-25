@@ -140,7 +140,7 @@ public static class OidcCallbackEndpoint
 
         if (config!.AllowedEmailDomains.Count > 0)
         {
-            if (claims.EmailVerified == false)
+            if (claims.EmailVerified != true)
                 return (RedirectError(OidcErrorCodes.EmailNotVerified), emptyOps, emptyCascade);
 
             if (!OidcHelpers.IsEmailDomainAllowed(claims.Email, config.AllowedEmailDomains))

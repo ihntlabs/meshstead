@@ -53,8 +53,24 @@ public static class ChannelBridgeSignature
         string? secret,
         DateTimeOffset now,
         out string? error,
+        int maxSkewSeconds = ChannelBridgeRules.MaxSkewSeconds) =>
+        TryVerify(headerValue, rawBody, secret, now, out _, out error, maxSkewSeconds);
+
+    /// <summary>
+    /// Verifies <paramref name="headerValue"/> against <paramref name="rawBody"/> and <paramref name="secret"/>
+    /// using <see cref="CryptographicOperations.FixedTimeEquals"/> and a replay window of ±<paramref name="maxSkewSeconds"/>,
+    /// returning the verified Unix timestamp for canonical replay deduplication.
+    /// </summary>
+    public static bool TryVerify(
+        string? headerValue,
+        ReadOnlySpan<byte> rawBody,
+        string? secret,
+        DateTimeOffset now,
+        out long verifiedTimestamp,
+        out string? error,
         int maxSkewSeconds = ChannelBridgeRules.MaxSkewSeconds)
     {
+        verifiedTimestamp = 0;
         if (string.IsNullOrEmpty(secret))
         {
             DummyVerify(rawBody);
@@ -95,6 +111,7 @@ public static class ChannelBridgeSignature
             return false;
         }
 
+        verifiedTimestamp = timestamp;
         error = null;
         return true;
     }

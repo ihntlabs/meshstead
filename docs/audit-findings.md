@@ -1,0 +1,149 @@
+# Audit Findings & Hardening Tracker
+
+Last updated: `2026-12-25`
+
+This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
+
+## Progress Summary
+
+| Area | Done | Open | Total |
+|---|---|---|---|
+| Release & CI Ops | 0 | 3 | 3 |
+| Security (`S1`-`S28`) | 14 | 14 | 28 |
+| Wolverine 6.64 (`W1`-`W14`) | 7 | 7 | 14 |
+| Marten 9.59 Storage (`M-S1`-`M-S12`) | 3 | 9 | 12 |
+| Deletion Management (`D1`-`D12`) | 5 | 8 | 13 |
+| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+
+Completed audit PRs on `ihntlabs/meshstead`:
+- **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
+- **PR #456:** Pre-public security hardening (`S1`, `S2`, `S3`, `S4`, `S13`, `S27`, `S28`) and full 15,287-blob git history secret scan.
+- **PR #457:** In-depth harness design and research docs (`site/reference/harness-design.md`, `docs/research-grounding.md`).
+- **PR #459:** Archived agent guard and saga hardening (`W1`, `W2`, `W3`, `W4`, `W8`, `W12`).
+- **PR #460:** Deletion management hygiene and unified MCP delete (`D1 Step 1`, `D3`, `D6`, `D7`, `D9`, `W7`).
+- **PR #461:** Marten storage and retention hygiene (`M-S3`, `M-S6`, `M-S8`).
+- **This PR:** Permanent audit tracker plus Security P2/P3 hardening (`S5`, `S6`, `S17`, `S18`, `S19`, `S25` partial, `S26`).
+
+---
+
+## 1. Release & CI Operations
+
+- [ ] **OPS-1 (P1):** `v0.1.0` `Publish Docker Images` (`51730920886`) timed out on `Build and push (core)` at `45m5s` under single-runner QEMU multi-arch emulation (`sandbox` passed in `10m55s`). **Next step:** split `core` in `.github/workflows/docker-publish.yml` into native `ubuntu-latest` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) jobs and merge into a multi-arch manifest. Public repos get free standard GitHub-hosted Linux runners.
+- [ ] **OPS-2 (P2):** Flip `ghcr.io/ihntlabs/meshstead` and `ghcr.io/ihntlabs/meshstead-sandbox` to **Public** in `https://github.com/orgs/ihntlabs/packages` once pushed (current `gh` token lacks `write:packages`).
+- [ ] **OPS-3 (P3):** Wire `meshstead.app` custom domain (`site/public/CNAME`, OG tags, sitemap URLs) once DNS points to GitHub Pages.
+
+---
+
+## 2. Security (`S1`-`S28`)
+
+### P1 High
+
+- [x] **S1 (PR #456):** Random quickstart sandbox and egress tokens generated atomically (`O_CREAT | O_EXCL`, mode `0600`) via `QuickstartTokenFile` into shared volumes; `README.md` and `SECURITY.md` tightened for the container tier. *Open product decision:* per-workspace UID or `bubblewrap` isolation inside the container tier (requires extra container privileges or user namespaces).
+- [x] **S2 (PR #456):** `OriginValidationMiddleware` blocks cross-origin browser requests on `/hubs/*` and unsafe `/api/*` while keeping headerless API/node clients working.
+- [x] **S3 (PR #456):** `GitKnowledgeSyncer`, `KnowledgeGitUrlValidator`, `KnowledgeWritebackService`, and `KnowledgeSyncEndpoints` now pin DNS via `http.curloptResolve`, disable redirects (`http.followRedirects=false`), pass `--` before URLs, and validate branch names against leading `-`.
+- [x] **S4 (PR #456):** Replaced `ghcr.io/meshstead/meshstead-node:latest` in `CreateLanBridgePairCode.cs` with local build Compose snippet matching `deploy/bridge/compose.yaml`, and fixed `deploy/ha-addon/config.yaml` repo URL to `ihntlabs/meshstead`.
+
+### P2 Medium
+
+- [x] **S5 (this PR):** `RequestRecoveryEmailEndpoint` now requires `EmailVerifiedAt is not null` before sending recovery links. Host-level `recovery-invite` remains the break-glass fallback.
+- [x] **S6 (this PR):** `OidcJwtValidator` parses string `"true"`/`"false"` for `email_verified`, and `OidcCallbackEndpoint` requires `claims.EmailVerified == true` when `AllowedEmailDomains` is configured.
+- [ ] **S7 (P2):** Main app sends no `Content-Security-Policy` (`src/Meshstead.Web/Auth/SecurityHeadersMiddleware.cs`). **Next step:** roll out `Content-Security-Policy-Report-Only`, then enforce `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, and `frame-src` scoped to self + preview origin (test against `srcdoc` frames).
+- [ ] **S8 (P2):** Shared apps act with the viewer's access (`AppAccess.cs:27-28`, `ExecAppDbEndpoint.cs:41`, `appBridgeHandlers.ts:352-373`). **Next step:** add once-per-app consent for `lists.*`, add a "viewers can edit data" app toggle, and restrict schema changes to managers.
+- [ ] **S9 (P2):** Vault HTTP broker substitutes real secrets into URL paths and request bodies and relays responses without scrubbing (`SecretHttpBroker.cs:219,237,446`). **Next step:** default to header-only substitution with per-secret opt-in for body/URL, and scrub literal secrets from responses.
+- [ ] **S10 (P2):** Companion approval prompt truncates commands past 800 characters (`src/Meshstead.Node/NodeExecRunner.cs:399`). **Next step:** display the full command in a scrollable view, or refuse commands above the UI limit.
+- [ ] **S11 (P2):** Workspaces default to `WorkspaceNetworkMode.Full` (`Organization.cs:36-39`). **Product decision:** offer allowlist presets during onboarding without breaking existing installs.
+- [ ] **S12 (P2):** Single-host preview mode shares one browser origin across workspaces (`WorkspacePreviewPanel.vue`, `AgentScreenPanel.vue`). **Next step:** emit `Clear-Site-Data: "storage"` when switching workspaces, block service worker scripts in single-host mode, and add iframe `sandbox` omitting top navigation.
+- [x] **S13 (PR #456):** Pinned all 23 GitHub Action `uses:` refs to 40-char SHAs, added top-level `permissions: contents: read`, scoped Pages write permissions to the deploy job, removed `workflow_dispatch` from `:latest`, and added `web-auth-guards` running `EndpointAuthorizationTests` and `WireSurfaceTests` in CI. *Remaining optional hardening:* full `Meshstead.Web.Tests` in CI, `actions/attest-build-provenance`, Windows signing, and macOS notarization.
+- [ ] **S14 (P2):** OIDC group sync only adds memberships and never removes them (`src/Meshstead.Web/Auth/Oidc/OidcHelpers.cs:290,311`). **Next step:** track which memberships came from OIDC and remove stale OIDC-managed memberships while leaving manual ones alone.
+
+### P3 Nice to Have
+
+- [ ] **S15 (P3):** Companion pairing accepts plain `http://` for non-loopback hosts (`src/Meshstead.Node/NodePairClient.cs:26`). **Next step:** require HTTPS except loopback unless `--insecure-http` is passed.
+- [ ] **S16 (P3):** OIDC step-up sign-in accepts missing `auth_time` (`src/Meshstead.Web/Auth/Oidc/OidcCallbackEndpoint.cs:194-197`). **Next step:** refuse missing `auth_time` or add a per-provider opt-in.
+- [x] **S17 (this PR):** `ReceiveInboundWebhookEndpoint` now charges the per-webhook rate-limit slot only after HMAC signature verification succeeds.
+- [x] **S18 (this PR):** `ChannelBridgeSignature.TryVerify` exposes `verifiedTimestamp`, and `BridgeInboundGuard.TryRecordReplay` keys on `verifiedTimestamp + rawBody` with a `2 * MaxSkewSeconds` (600s) TTL.
+- [x] **S19 (this PR):** `KnowledgeWebhookEndpoint` now enforces `PasswordRateLimit.WebhookPolicy`, a 256 KiB bounded body cap (`413` on overflow), and queues `SyncKnowledgeCollection` (`202 Accepted`) instead of syncing inline.
+- [ ] **S20 (P3):** `UseRateLimiter()` runs before `UseAuthentication()` (`src/Meshstead.Web/Program.cs:1075,1132`), so API rate limits group by IP instead of person. **Next step:** move the API limiter after authentication while keeping the password limiter before.
+- [ ] **S21 (P3):** `Invite` codes are stored in plain text as the document `Id` (`src/Meshstead.Core/Orgs/Invite.cs:7`). **Next step:** store a SHA-256 hash, matching device pairing codes.
+- [ ] **S22 (P3):** Search, image, and decision HTTP clients validate URLs via `AdminUrlGuard` without `ConnectCallback` DNS pinning (`SearchTransport.cs:27`, `ImageGenContracts.cs:50`, `DecisionContracts.cs:138`). **Next step:** reuse `GuardedConnectionTransport`, preserving loopback exception for local models.
+- [ ] **S23 (P3):** `DangerousCommands.cs:133-142` has 7 regex rules and misses variants like `find . -delete`. **Next step:** document them clearly as a safety prompt rather than a security boundary.
+- [ ] **S24 (P3):** MCP servers default to `McpTrustLevel.Trusted` (`McpServer.cs:87`). **Next step:** require explicit trust selection when adding a server and display downgraded destructive tools.
+- [x] **S25 (partial, this PR):** Added `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]` to `core` in `deploy/compose.yaml`. *Remaining:* pin base image digests and `@playwright/mcp` version in `deploy/sandbox.Dockerfile` and `deploy/compose.yaml`.
+- [x] **S26 (this PR):** Updated misleading `Sandbox__Backend` comments in `deploy/compose.yaml` to match `BackendSelection.cs` (`auto` falls back to the container tier when `/dev/kvm` is absent).
+- [x] **S27 (PR #456):** Scoped `docs.yml` Pages permissions strictly to the deploy job and passed `inputs.version` via `env:` in `release-node.yml`.
+- [x] **S28 (PR #456):** Scrubbed private LAN IPs, internal hostnames, and personal names across tracked files and verified zero committed secrets across all 15,287 unique blobs in git history.
+
+---
+
+## 3. Wolverine 6.64 Best Practices (`W1`-`W14`)
+
+- [x] **W1 (PR #459):** Added `AgentRules.CanRun([NotNullWhen(true)] agent, orgId)` checking `ArchivedAt is null` across turns, jobs, background completions, subagents, and `CardWorkflowSaga`, plus active filtering in `GetBoard`.
+- [x] **W2 (PR #459):** `CardWorkflowSaga` validates active same-org member `Person` before adding to a shared room.
+- [x] **W3 (PR #459):** Added `CardSubagentWaitTimeout`, published `SubagentRunCompleted` on `Cancelled`, and sent `CardSubagentCompleted` on early-return paths.
+- [x] **W4 (PR #459):** `CardWorkflowSaga` tracks `Parked` state, ignores the 30-minute stall timeout while parked on human approval, and reschedules on `CardTurnResumed`.
+- [ ] **W5 (P2):** Knowledge sync publishes `EmbedKnowledgeDocument` outside the outbox (`src/Meshstead.Core/Knowledge/KnowledgeSyncModels.cs:215,228,234`). **Next step:** enroll `IMartenOutbox` on the sync session and publish before commit, or re-enqueue unchanged documents missing embeddings.
+- [ ] **W6 (P2):** Several manual sessions treat `IMartenOutbox` as optional with `GetService<IMartenOutbox>()` fallbacks (`RunSubagentStepHandler.cs`, `CheckSubagentRunHandler.cs`, `ResumeSubagentRunHandler.cs`, `ProcessTool.cs`, `CommandRun.cs`, `DelegateTaskTool.cs`, `MemoryToolset.cs`). **Next step:** add a shared `CommitWithMessagesAsync(session, messages)` helper requiring `IMartenOutbox` and update test fixtures.
+- [x] **W7 (PR #460):** `AdminDeleteMcpEndpoint` now commits DB deletions and cascades durable `RemoveWorkspace` instead of deleting the sandbox workspace before commit.
+- [x] **W8 (PR #459):** Fixed `IdiomGuardTests` Rule 3 to assert `Saga` subclasses inherit `Version` and forbid `.UseOptimisticConcurrency(true)` on sagas.
+- [ ] **W9 (P3):** Broaden `IdiomGuardTests` rules 1, 2, 4, and 7 (helper `SaveChangesAsync`, allowlist staleness, interface resolution + `[Entity]` `[NonTransactional]` check, any `Events.Append(`, transitive `IMessageBus`/`IMessageContext`).
+- [ ] **W10 (P3):** Add `// Idiom deviation:` comment on `DeleteProvider.cs:44`; switch `DeleteAttachment.cs:60` to cascade durable `DeleteAttachmentBlob` and remove its manual save allowlist entry.
+- [ ] **W11 (P3):** Extract pure card creation transition shared between `CreateCard.cs:86-114` (currently mutates in `LoadAsync`) and `BoardStore.cs:354-400`, with concurrency retry.
+- [x] **W12 (PR #459):** `CardTurnParked` with a missing card calls `MarkCompleted()`, and `TurnSkipped` now notifies `CardWorkflowSaga` via `CardTurnEnded`.
+- [ ] **W13 (P3):** Split `JobChanges` methods into pure `WhyNot(job)` and `Apply(job)` so `Validate` in `PauseJob`, `ResumeJob`, `RunJobNow`, and `AdminPauseJob` does not mutate input documents.
+- [ ] **W14 (P3):** Tighten `AGENTS.md` Section 1 wording (manual save exception for commit-before-external-call, `FetchForExclusiveWriting` applies to existing streams, when to use `[Entity]` vs store vs `LoadAsync`, deletion registration rules).
+
+---
+
+## 4. Marten 9.59 Storage Growth (`M-S1`-`M-S12`)
+
+- [ ] **M-S1 (P1):** Large tool outputs can be persisted up to 4 times (`ToolCallCompleted.Content`, `TurnStepRecord`, `ToolRun.Reply`, `Artifact`) and never purged until thread deletion. **Next step:** store each result once in a content document keyed by turn and call, keep a preview + length + content id in the event and step, and add an org retention setting.
+- [ ] **M-S2 (P1):** `SubagentRun.Steps` is rewritten on every decision and tool call (`O(N^2)` write amplification in `RunSubagentStepHandler.cs`). **Next step:** extract `SubagentStepRecord` keyed by run and step, keeping only status, counters, and final result on `SubagentRun`.
+- [x] **M-S3 (PR #461):** `TurnWriter.WriteUnderLockAsync` patches `Reasoning`, `ReasoningItems`, and `ReasoningSource` off `TurnStepRecord` once a turn settles (same-turn replay stays intact).
+- [ ] **M-S4 (P2):** Chat event streams grow without bound; `ThreadCompacted` shortens prompts only. **Next step:** evaluate linked continuation threads + `UseArchivedStreamPartitioning` after `M-S1` and `M-S2` land.
+- [ ] **M-S5 (P3):** `TurnLeaseExtended` appends permanent events every >=15s for external/A2A turns (`RunExternalAgentTurnHandler.cs`, `RunA2aAgentTurnHandler.cs`). **Next step:** move lease heartbeats to an in-place `TurnLease` document.
+- [x] **M-S6 (PR #461):** Added daily `SweepExpiredRecords` (`03:40 UTC`) pruning `Delivery` (30d), expired `ChannelApprovalAction`, decided `EgressApprovalRequest` (90d), temporary `WorkspaceEgressGrant` (1d past expiry), finished `BackgroundProcessWatch` (7d), and used/expired `Invite`, `ChannelLinkCode`, and `EmailVerificationToken` (30d).
+- [ ] **M-S7 (P2):** `ProviderCallRecord` and `BackgroundProviderCallRecord` grow without rollup; audit rows are kept indefinitely. **Next step:** roll provider calls into daily totals after 90 days and add an admin audit-retention setting (default keep).
+- [x] **M-S8 (PR #461):** Added indexed `Guid? ThreadId` to `ToolRun` and `Artifact` (populated at every thread/subagent write site) and updated `ThreadEraser` / `SweepDeletedThreadHandler` to issue single-statement `ThreadId` deletes with a legacy `ThreadId == null` fallback.
+- [ ] **M-S9 (P3):** `ProviderCallRecordProjection` loads thread and turn per event (`N+1` on projection rebuild). **Next step:** carry `OrgId` and `PersonId` on the event if rebuild time matters.
+- [ ] **M-S10 (P3):** No admin visibility into Postgres table sizes or documented autovacuum guidance. **Next step:** display table sizes on admin status and document tested autovacuum settings for churn-heavy tables.
+- [ ] **M-S11 (P3):** Org snapshots and secret scrubbing run under the thread stream lock (`ThreadPosting.cs:61`, `MessageReactionsEndpoints.cs:38`, `MemoryToolset.cs:68-105`). **Next step:** load snapshots and prepare text before acquiring the exclusive lock.
+- [ ] **M-S12 (P3):** `WorkCard` embeds up to 200 comments and 500 audit entries (`WorkCard.cs:85-87,117-118`). **Next step:** move comments to a separate document when boards next change.
+
+---
+
+## 5. Deletion Management (`D1`-`D12`)
+
+- [x] **D1 Step 1 (PR #460):** `DeactivatePersonEndpoint` now removes `PushDevice`, personal `Connection`, `McpOAuthToken`, personal `MailCalAccount`, and `UserSecret` records while keeping `ChannelAccount` so deactivated users are still refused on external channels.
+- [ ] **D1 Step 2 (P1):** Add durable `ErasePerson` workflow (modeled on `DeleteRoom`) to erase private rooms, memories, personal apps, and the Identity user, and anonymize shared history. Document instance-destroy procedure for org erasure.
+- [ ] **D2 (P1):** Deleted and edited message text remains in `MessagePosted` / `MessageEdited` events (`DeleteMessage.cs:44`). **Next step:** cascade a durable `RedactMessage` using Marten event data masking (verify Marten 9.59 API first) and remove its `Delivery` rows; until then, disclose in the delete dialog.
+- [x] **D3 (PR #460):** Completed `ThreadEraser` and `SweepDeletedThreadHandler` for all 7 missing thread-scoped documents plus `ChannelTopicLink.ActiveThreadId` patch, guarded by `IdiomGuardTests.thread_eraser_covers_every_thread_keyed_document`.
+- [ ] **D4 (P1):** Forgotten memories stay in external memory providers (`IExternalMemoryProvider.cs:99-108` has no delete). **Next step:** add `ForgetAsync` and durable `ForgetExternalMemory` from local memory, thread, and room delete paths; disclose when a provider does not support deletion.
+- [ ] **D5 (P2):** File cleanup can fail silently or run without retries (`LiveMessages.cs:174-175`, `DeleteAttachment.cs:60-61`, `DeleteAppFileEndpoint.cs:38-41`, `DeleteAppBundlesHandler.cs:7-18`). **Next step:** always commit DB first, cascade durable per-file delete messages, and apply shared I/O retry policy.
+- [x] **D6 (PR #460):** Added durable `DeleteKnowledgeClone` with I/O retry and read-only git object cleanup, and scrubbed deleted collection IDs from `AgentDefinition.KnowledgeCollectionIds`.
+- [x] **D7 (PR #460):** Extracted `McpServerDeletion.StageAsync` so both HTTP and admin-tool MCP deletes strip `mcp_{slug}_*` tools and cascade durable `RemoveWorkspace`.
+- [ ] **D8 (P2):** Disconnecting service connections, MCP OAuth tokens, and Google mail accounts does not revoke upstream grants (`ConnectionStore.cs`, `McpOAuthTokenStore.cs`, `MailCalAccountStore.cs`). **Next step:** cascade durable upstream revocation where supported, or link to the provider's connected-apps page.
+- [x] **D9 (PR #460):** `DeleteRoomHandler` cleans `RoomNotificationPref`, `WorkspaceBinding`, `ChannelTopicLink`, `WorkspaceEgressGrant`, `MeshsteadApp.SourceRoomId`, and room/workflow `WorkBoard` references; `DeleteGroupEndpoint` scrubs `MeshsteadApp.GroupIds`, `KnowledgeCollection.GroupIds`, and `WorkBoard.GroupId`.
+- [ ] **D10 (P2):** Sandbox workspace can be orphaned if the sandbox is unreachable past the ~24h retry window (`WorkspaceMessages.cs:33-58`). **Next step:** add a daily reconciler comparing sandbox workspaces against live rooms, people, and MCP servers and removing unknown ones after a grace period.
+- [ ] **D11 (P3):** Smaller deletion gaps:
+  - `DeleteCard.cs:25-27`: cascade saga cancel / stop turn on deleted card.
+  - `DeleteAgent.cs:106,111-112`: clear `A2a.SecretBlobId` before storing archived agent.
+  - `DeactivatePerson.cs:133`: check and log `IdentityResult` from `UpdateSecurityStampAsync`.
+  - `AppSqliteService.cs:222-245`: verify the app still exists inside the gate before recreating its directory.
+- [ ] **D12 (P2):** Add a single "Download my data" personal export reusing existing zip streaming, driven from the same list of person-owned documents as `ErasePerson`.
+
+---
+
+## 6. Product & Industry Gaps (`G1`-`G12`)
+
+- [ ] **G1:** Regenerate, resend-from-edit, and conversation branching.
+- [ ] **G2:** Optional hard spend caps (current caps alert only).
+- [ ] **G3:** Supported backup script path for the default quickstart install.
+- [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
+- [ ] **G5:** Optional TOTP second factor for password accounts.
+- [ ] **G6:** Per-person pinning, folders, or tags for rooms and threads.
+- [ ] **G7:** Expiring, revocable read-only share links (off by default, admin-controlled).
+- [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
+- [ ] **G9:** Optional per-room chat retention policy ("delete after N days").
+- [ ] **G10:** Member self-service usage view (monthly spend vs personal cap).
+- [ ] **G11:** Local model management UI (pull/remove Ollama models with progress).
+- [ ] **G12:** SCIM or LDAP provisioning (after `S14`).

@@ -1,6 +1,6 @@
 # Meshstead: the default install. Only port 8780 is published; a proxy in front of it (compose.https.yaml's Caddy, or another
 # host's Traefik) terminates TLS. This file runs everywhere (Docker or Podman's Compose): the sandbox service starts microVMs
-# where compose.microvm.yaml gives it /dev/kvm, and otherwise runs no workspace backend (everything but the workspace tools works).
+# where compose.microvm.yaml gives it /dev/kvm, and otherwise falls back to the container tier.
 # deploy/setup.sh writes .env and COMPOSE_FILE, which adds the optional files:
 #   compose.microvm.yaml     /dev/kvm for the sandbox, so workspaces run as microVMs
 #   compose.https.yaml       Caddy in front of the core, with a certificate for MESHSTEAD_DOMAIN
@@ -30,6 +30,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     volumes:
       - core-data:/data
       # The secrets key (deploy/keys.sh init), from a host folder outside the data volume and every backup, read-only.
@@ -144,8 +146,8 @@ services:
       # set it to the sandbox account's systemd memory cap, less 1 GB, and a start past it is refused until another sleeps).
       Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
       Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
-      # Optional: auto (the default) runs microVMs where the service has /dev/kvm (compose.microvm.yaml) and every check passes, and
-      # runs no backend without /dev/kvm; microvm refuses to start while a check fails.
+      # Optional: auto (the default) runs microVMs where /dev/kvm is present and every check passes, and falls back to the
+      # container tier otherwise; microvm refuses to start while a check fails.
       Sandbox__Backend: "${MESHSTEAD_SANDBOX_BACKEND:-auto}"
       # Optional. false: agents in a shared room have no sudo in the room's microVM (README, "sudo").
       Sandbox__RoomRoot: "${MESHSTEAD_SANDBOX_ROOM_ROOT:-true}"

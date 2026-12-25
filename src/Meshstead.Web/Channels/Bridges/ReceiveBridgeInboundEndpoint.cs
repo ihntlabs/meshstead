@@ -60,9 +60,10 @@ public static class ReceiveBridgeInboundEndpoint
         var now = clock.GetUtcNow();
 
         ChannelBridgeConfig? matched = null;
+        long verifiedTimestamp = 0;
         foreach (var candidate in candidates)
         {
-            if (ChannelBridgeSignature.TryVerify(sigHeader, rawBody, candidate.Secret, now, out _))
+            if (ChannelBridgeSignature.TryVerify(sigHeader, rawBody, candidate.Secret, now, out verifiedTimestamp, out _))
             {
                 matched = candidate.Config;
                 break;
@@ -137,7 +138,7 @@ public static class ReceiveBridgeInboundEndpoint
                         ExternalThreadId: GetString(root, "externalThreadId"),
                         Attachments: attachments);
 
-                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, sigHeader, rawBody, now))
+                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, verifiedTimestamp, rawBody, now))
                         return TypedResults.Ok(new BridgeInboundResponse(true, "message", matched.ChannelId));
 
                     await inboundSink.HandleMessageAsync(msg, ct);
@@ -174,7 +175,7 @@ public static class ReceiveBridgeInboundEndpoint
                         TargetAgentId: null,
                         ExternalThreadId: GetString(root, "externalThreadId"));
 
-                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, sigHeader, rawBody, now))
+                    if (!BridgeInboundGuard.TryRecordReplay(matched.Id, verifiedTimestamp, rawBody, now))
                         return TypedResults.Ok(new BridgeInboundResponse(true, "action", matched.ChannelId));
 
                     await inboundSink.HandleActionAsync(action, ct);
@@ -265,7 +266,7 @@ public static class ReceiveBridgeInboundEndpoint
 internal static class BridgeInboundGuard
 {
     private const int MaxRequestsPerMinutePerBridge = 60;
-    private static readonly TimeSpan ReplayTtl = TimeSpan.FromSeconds(ChannelBridgeRules.MaxSkewSeconds);
+    private static readonly TimeSpan ReplayTtl = TimeSpan.FromSeconds(ChannelBridgeRules.MaxSkewSeconds * 2);
 
     private static readonly ConcurrentDictionary<Guid, RateBucket> RateBuckets = new();
     private static readonly ConcurrentDictionary<string, DateTimeOffset> SeenReplays = new(StringComparer.Ordinal);
@@ -297,7 +298,7 @@ internal static class BridgeInboundGuard
         }
     }
 
-    public static bool TryRecordReplay(Guid bridgeId, string? sigHeader, ReadOnlySpan<byte> rawBody, DateTimeOffset now)
+    public static bool TryRecordReplay(Guid bridgeId, long verifiedTimestamp, ReadOnlySpan<byte> rawBody, DateTimeOffset now)
     {
         if (SeenReplays.Count > 1024)
         {
@@ -309,7 +310,7 @@ internal static class BridgeInboundGuard
         }
 
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        sha.AppendData(Encoding.UTF8.GetBytes(sigHeader ?? ""));
+        sha.AppendData(Encoding.UTF8.GetBytes(verifiedTimestamp.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         sha.AppendData(":"u8);
         sha.AppendData(rawBody);
         var digest = Convert.ToHexStringLower(sha.GetHashAndReset());

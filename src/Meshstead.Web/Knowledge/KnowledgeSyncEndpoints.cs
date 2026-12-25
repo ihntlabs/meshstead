@@ -2,12 +2,17 @@ using System.Security.Cryptography;
 using System.Text;
 using Marten;
 using Meshstead.Knowledge;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Secrets;
+using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -279,42 +284,60 @@ public static class TriggerKnowledgeSyncEndpoint
 
 public static class KnowledgeWebhookEndpoint
 {
+    public const int MaxWebhookBodyBytes = 262_144;
+
     [AllowAnonymous]
+    [EnableRateLimiting(PasswordRateLimit.WebhookPolicy)]
+    [RequestSizeLimit(MaxWebhookBodyBytes)]
     [WolverinePost("/api/knowledge/webhooks/{collectionId}")]
-    public static async Task<IResult> Post(
+    public static async Task<(IResult, OutgoingMessages)> Post(
         Guid collectionId,
         HttpContext http,
         KnowledgeStore store,
         ISecretProtector protector,
-        KnowledgeSyncCoordinator coordinator,
         CancellationToken ct)
     {
+        var maxBodyFeature = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (maxBodyFeature is { IsReadOnly: false })
+            maxBodyFeature.MaxRequestBodySize = MaxWebhookBodyBytes;
+
+        var (tooLarge, bodyBytes) = await ReadBoundedBodyAsync(http.Request.Body, MaxWebhookBodyBytes, ct);
+        if (tooLarge)
+            return (Results.StatusCode(StatusCodes.Status413PayloadTooLarge), []);
+
         var collection = await store.GetCollectionByIdForSystemAsync(collectionId, ct);
         if (collection is null
             || collection.Source.Kind == KnowledgeSourceKind.Manual
             || string.IsNullOrEmpty(collection.Source.WebhookSecretHash))
-            return Results.Unauthorized();
-
-        byte[] bodyBytes;
-        using (var ms = new MemoryStream())
-        {
-            await http.Request.Body.CopyToAsync(ms, ct);
-            bodyBytes = ms.ToArray();
-        }
+            return (Results.Unauthorized(), []);
 
         if (!VerifyWebhookSecret(http.Request.Headers, bodyBytes, collection.Source, protector))
-            return Results.Unauthorized();
+            return (Results.Unauthorized(), []);
 
-        var result = await coordinator.SyncCollectionAsync(collectionId, ct);
-        if (result is null)
-            return Results.NotFound();
+        return (
+            Results.Accepted(value: new { accepted = true, collectionId }),
+            [new SyncKnowledgeCollection(collectionId)]);
+    }
 
-        return Results.Ok(new TriggerKnowledgeSyncResponse(
-            result.Upserted,
-            result.Unchanged,
-            result.Deleted,
-            result.Errors,
-            result.SyncedAt));
+    private static async Task<(bool TooLarge, byte[] Body)> ReadBoundedBodyAsync(Stream body, int maxBytes, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        var total = 0;
+        while (true)
+        {
+            var remaining = maxBytes - total + 1;
+            var toRead = Math.Min(buffer.Length, remaining);
+            var read = await body.ReadAsync(buffer.AsMemory(0, toRead), ct);
+            if (read == 0)
+                return (false, ms.ToArray());
+
+            total += read;
+            if (total > maxBytes)
+                return (true, []);
+
+            ms.Write(buffer, 0, read);
+        }
     }
 
     internal static bool VerifyWebhookSecret(

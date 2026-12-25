@@ -91,7 +91,7 @@ public static class RequestRecoveryEmailEndpoint
     {
         var response = new RecoveryRequested(GenericMessage);
 
-        if (target.Person is not { HasLogin: true, DisabledAt: null } person
+        if (target.Person is not { HasLogin: true, DisabledAt: null, EmailVerifiedAt: not null } person
             || !Person.IsValidEmail(person.Email)
             || target.SystemEmail is not { Enabled: true }
             || target.Oidc is { IsEffectiveSsoOnly: true }
