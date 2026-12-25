@@ -55,10 +55,10 @@ jobs:
           global-json-file: global.json
 
       - name: Build Web & Test projects
-        run: dotnet build tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release
+        run: dotnet build tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Debug
 
       - name: Run EndpointAuthorizationTests & WireSurfaceTests
-        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Release --no-build -- --filter-class "*EndpointAuthorizationTests" --filter-class "*WireSurfaceTests"
+        run: dotnet test --project tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj --configuration Debug --no-build -- --filter-class "*EndpointAuthorizationTests" --filter-class "*WireSurfaceTests"
 
   frontend:
     name: Frontend (Vue)
