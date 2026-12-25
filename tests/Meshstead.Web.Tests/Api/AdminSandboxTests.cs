@@ -4,6 +4,8 @@ using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
+using Meshstead.Web.Preview;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Web.Tests.Api;
@@ -18,7 +20,10 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private sealed record Sandbox(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
-        NetworkState Network, MachineState? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningState? Machines = null);
+        NetworkState Network, MachineState? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningState? Machines = null,
+        OriginState? Origin = null);
+
+    private sealed record OriginState(string PublicUrl, bool IsHttps, bool PreviewEnabled, bool PreviewWildcard, string? PreviewOrigin);
 
     private sealed record RunningState(int Count, int ReservedMemoryMb);
 
@@ -42,6 +47,12 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         view.ImagePresent.ShouldBeTrue();
         view.Warnings.ShouldBeEmpty();
         view.Problem.ShouldBeNull();
+        view.Origin.ShouldNotBeNull();
+        view.Origin!.PublicUrl.ShouldBe("https://meshstead.test");
+        view.Origin.IsHttps.ShouldBeTrue();
+        view.Origin.PreviewEnabled.ShouldBeTrue();
+        view.Origin.PreviewWildcard.ShouldBeTrue();
+        view.Origin.PreviewOrigin.ShouldBe("https://*.preview.meshstead.test");
     }
 
     /// <summary>
@@ -59,8 +70,10 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         var configured = Options.Create(new SandboxOptions { Url = "http://sandbox.test" });
         await using var session = f.Host.DocumentStore().QuerySession();
         var caller = await session.LoadAsync<Person>(fam.Jeff) ?? throw new InvalidOperationException("The family's admin is stored.");
+        var publicUrl = f.Host.Services.GetRequiredService<PublicUrl>();
+        var previewUrl = f.Host.Services.GetRequiredService<PreviewUrl>();
         Task<SandboxView> Ask(GuardFloor floor, IOptions<SandboxOptions>? options = null) =>
-            AdminSandboxEndpoint.Get(caller, options ?? configured, f.Sandbox, floor, session, CancellationToken.None);
+            AdminSandboxEndpoint.Get(caller, options ?? configured, f.Sandbox, floor, session, publicUrl, previewUrl, CancellationToken.None);
 
         (await Ask(unset)).Warnings.ShouldBe([AdminSandboxEndpoint.HostAddressesUnset]);
         (await Ask(set)).Warnings.ShouldBeEmpty();
@@ -180,7 +193,15 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         var caller = await session.LoadAsync<Person>(fam.Jeff) ?? throw new InvalidOperationException("The family's admin is stored.");
         var floor = new GuardFloor([], new HashSet<IPAddress> { IPAddress.Parse("192.168.1.20") });
 
-        var view = await AdminSandboxEndpoint.Get(caller, Options.Create(new SandboxOptions()), f.Sandbox, floor, session, CancellationToken.None);
+        var view = await AdminSandboxEndpoint.Get(
+            caller,
+            Options.Create(new SandboxOptions()),
+            f.Sandbox,
+            floor,
+            session,
+            f.Host.Services.GetRequiredService<PublicUrl>(),
+            f.Host.Services.GetRequiredService<PreviewUrl>(),
+            CancellationToken.None);
 
         view.Configured.ShouldBeFalse();
         view.Machine.ShouldBeNull();

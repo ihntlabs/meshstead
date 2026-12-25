@@ -72,6 +72,7 @@ export default defineConfig({
           text: 'Deployment & Security',
           items: [
             { text: 'Hardened Production', link: '/deploy/hardened' },
+            { text: 'Homelab & Tailscale HTTPS', link: '/deploy/homelab-https' },
             { text: 'Operations & Rollback', link: '/deploy/operations' },
             { text: 'Security Model', link: '/deploy/security' },
           ],

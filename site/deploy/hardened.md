@@ -1,6 +1,6 @@
 # Hardened Production Deployment
 
-For personal or trusted-LAN use, start with the single-command [Quickstart](/guide/quickstart) (`deploy/compose.quickstart.yaml`).
+For personal or trusted-LAN use, start with the single-command [Quickstart](/guide/quickstart) (`deploy/compose.quickstart.yaml`). If you want HTTPS on phones and LAN devices without a public domain, see [Homelab & Tailscale HTTPS](/deploy/homelab-https).
 
 This guide covers internet-facing and multi-user deployments using `deploy/compose.yaml`, `deploy/setup.sh`, external host key custody (`deploy/keys.sh`), automatic Caddy HTTPS (`deploy/compose.https.yaml`), and optional Cloud Hypervisor KVM microVMs (`deploy/compose.microvm.yaml`).
 
