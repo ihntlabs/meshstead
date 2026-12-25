@@ -14,7 +14,7 @@ concurrency:
 jobs:
   backend:
     name: Backend (.NET)
-    runs-on: [self-hosted, linux, x64, build-01]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -41,7 +41,7 @@ jobs:
 
   frontend:
     name: Frontend (Vue)
-    runs-on: [self-hosted, linux, x64, build-01]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -74,7 +74,7 @@ jobs:
 
   node-app-frontend:
     name: Node App (Vue)
-    runs-on: [self-hosted, linux, x64, build-01]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -107,7 +107,7 @@ jobs:
 
   docs-site:
     name: Docs Site (VitePress)
-    runs-on: [self-hosted, linux, x64, build-01]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

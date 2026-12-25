@@ -18,12 +18,12 @@ If you never pair a device, zero extra containers, env vars, or proxy rules are 
 
 ```bash
 # macOS / Linux (installs to ~/.local/bin)
-curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh
 ```
 
 ```powershell
 # Windows PowerShell (installs to %LOCALAPPDATA%\meshstead-node\bin)
-irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex
+irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex
 ```
 
 Downloads verify SHA-256 checksums against `SHA256SUMS.txt`. Platform archives (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`) are also available directly from GitHub Releases.

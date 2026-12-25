@@ -98,9 +98,9 @@ public sealed class MeshsteadBundledSkills : IBundledSkills
 
         ## Companion Device Pairing (`meshstead-node`) & Desktop CUA (`device_cua`)
         - **Install `meshstead-node`**:
-          - **macOS / Linux**: `curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh`
-          - **Windows (PowerShell)**: `irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex`
-          - **Manual prebuilt binaries**: Download from GitHub Releases at `https://github.com/jeffcj/meshstead-releases/releases` (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`) and verify against `SHA256SUMS.txt`.
+          - **macOS / Linux**: `curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh`
+          - **Windows (PowerShell)**: `irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex`
+          - **Manual prebuilt binaries**: Download from GitHub Releases at `https://github.com/ihntlabs/meshstead/releases` (`linux-x64`, `linux-arm64`, `osx-arm64`, `win-x64`, `win-arm64`) and verify against `SHA256SUMS.txt`.
           - **Build from source**: Run `./scripts/build-node.sh` from a Meshstead checkout (requires .NET 10 SDK).
         - **Pair & run**: Generate a one-time pairing code under **Settings → Devices**, run `meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> --name "<Device>"`, configure local rules with `meshstead-node policy`, and bring it online with `meshstead-node run` (or `meshstead-node service install`).
         - **Available tools & 4 independent local `policy.json` gates (private 1:1 chats only)**: Once online and unpaused, `device_status` appears alongside tools whose capability is not set to `Off` locally:

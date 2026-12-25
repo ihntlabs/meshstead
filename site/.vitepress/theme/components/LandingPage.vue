@@ -118,7 +118,7 @@ const pillars = [
               <ArrowRight :size="17" aria-hidden="true" />
             </a>
             <a
-              href="https://github.com/jeffcj/meshstead"
+              href="https://github.com/ihntlabs/meshstead"
               target="_blank"
               rel="noopener noreferrer"
               class="ms-btn ms-btn-secondary"
@@ -305,7 +305,7 @@ const pillars = [
           <a :href="withBase('/deploy/hardened')">Deploy</a>
           <a :href="withBase('/reference/architecture')">Architecture</a>
           <a :href="withBase('/reference/roadmap')">Roadmap</a>
-          <a href="https://github.com/jeffcj/meshstead" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/ihntlabs/meshstead" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
       </div>
     </footer>
