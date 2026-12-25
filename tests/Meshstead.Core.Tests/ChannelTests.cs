@@ -122,7 +122,7 @@ public class ChannelTests
                 MessageId: 42,
                 Date: 1700000000,
                 Chat: new TelegramChat(777, "private"),
-                From: new TelegramUser(777, false, "Jeff", "Johnson", "jeffcj"),
+                From: new TelegramUser(777, false, "Alice", "Smith", "alice"),
                 Text: "Check logs please",
                 ReplyToMessage: new TelegramReplyMessage(41)));
 
@@ -130,7 +130,7 @@ public class ChannelTests
         parsedDm!.IsDirectMessage.ShouldBeTrue();
         parsedDm.ExternalUserId.ShouldBe("777");
         parsedDm.ExternalSpaceId.ShouldBe("777");
-        parsedDm.ExternalUserDisplay.ShouldBe("@jeffcj");
+        parsedDm.ExternalUserDisplay.ShouldBe("@alice");
         parsedDm.ExternalMessageId.ShouldBe("42");
         parsedDm.ReplyToExternalMessageId.ShouldBe("41");
         parsedDm.Text.ShouldBe("Check logs please");

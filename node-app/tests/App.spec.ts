@@ -28,7 +28,7 @@ describe('App.vue', () => {
     expect(wrapper.find('[data-pair-card]').exists()).toBe(true)
     expect(wrapper.find('[data-connection-badge]').text()).toContain('Not paired')
 
-    mock.emitDeepLink('meshstead://pair?server=https%3A%2F%2Fmeshstead.ihnt.dev&code=PAIR99&name=Desk')
+    mock.emitDeepLink('meshstead://pair?server=https%3A%2F%2Fmeshstead.example.org&code=PAIR99&name=Desk')
     await flush()
 
     expect(wrapper.find('[data-deeplink-banner]').exists()).toBe(true)
@@ -39,7 +39,7 @@ describe('App.vue', () => {
 
     expect(mock.sentCommands.find((c) => c.type === 'pair')).toMatchObject({
       type: 'pair',
-      serverUrl: 'https://meshstead.ihnt.dev',
+      serverUrl: 'https://meshstead.example.org',
       code: 'PAIR99',
       deviceName: 'Desk',
     })
@@ -53,7 +53,7 @@ describe('App.vue', () => {
         cuaDriverInstalled: true,
         status: {
           connected: true,
-          serverUrl: 'https://meshstead.ihnt.dev',
+          serverUrl: 'https://meshstead.example.org',
           deviceId: 'dev-1',
           deviceName: 'Workstation',
           state: 'connected',

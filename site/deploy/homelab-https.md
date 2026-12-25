@@ -1,6 +1,6 @@
 # Homelab, LAN & Tailscale HTTPS
 
-Meshstead works out of the box on `http://localhost:8080`, including passkeys, voice input, clipboard copy, and automatic live workspace previews on `http://*.preview.localhost:8080`. Once you open Meshstead from another device on your LAN over plain HTTP (like `http://10.0.0.11:8780`), browsers treat the page as an insecure context and block WebAuthn passkeys, microphone/voice input, and `navigator.clipboard`.
+Meshstead works out of the box on `http://localhost:8080`, including passkeys, voice input, clipboard copy, and automatic live workspace previews on `http://*.preview.localhost:8080`. Once you open Meshstead from another device on your LAN over plain HTTP (like `http://192.168.1.50:8080`), browsers treat the page as an insecure context and block WebAuthn passkeys, microphone/voice input, and `navigator.clipboard`.
 
 The fastest fix across laptops, phones, and tablets is **Tailscale HTTPS** (`tailscale serve`).
 
@@ -9,7 +9,7 @@ The fastest fix across laptops, phones, and tablets is **Tailscale HTTPS** (`tai
 | Setup | Passkeys, Voice & Clipboard | Live Workspace Previews | Meshstead Apps (`/apps`) |
 | :--- | :--- | :--- | :--- |
 | `http://localhost:8080` | Works (browser Secure Context) | Auto-enabled (`*.preview.localhost`) | Works (`srcdoc`) |
-| Raw LAN IP (`http://10.0.0.11:8780`) | Blocked by browser on plain HTTP | Off (no separate preview host) | Works (`srcdoc`) |
+| Raw LAN IP (`http://192.168.1.50:8080`) | Blocked by browser on plain HTTP | Off (no separate preview host) | Works (`srcdoc`) |
 | Tailscale HTTPS (`https://<machine>.<tailnet>.ts.net`) | Works on desktop and mobile | Optional (needs separate host) | Works (`srcdoc`) |
 | Custom domain + Caddy (`deploy/setup.sh --domain`) | Works everywhere | Works (`--preview-domain`) | Works (`srcdoc`) |
 

@@ -88,7 +88,8 @@ run_backend() {
     --filter-class "*LayoutTests" \
     --filter-class "*ChannelBoundaryTests" \
     --filter-class "*NotBodyTests" \
-    --filter-class "*MessageNameTests"
+    --filter-class "*MessageNameTests" \
+    --filter-class "*OriginValidationMiddlewareTests"
 
   echo "==> [backend 5/5] Verify Wolverine codegen"
   "$dotnet_bin" run --project src/Meshstead.Web ${no_restore_args[@]+"${no_restore_args[@]}"} -- codegen test

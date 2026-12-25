@@ -20,24 +20,24 @@ public sealed class WolverineKnowledgeEmbeddingDispatcher(IMessageBus bus) : IKn
 /// </summary>
 public sealed class KnowledgeGitUrlValidator(GuardFloor floor, InternalDestinations destinations) : IKnowledgeGitUrlValidator
 {
-    public async Task<(bool Allowed, string? Error)> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct)
+    public async Task<GitUrlValidationResult> ValidateAsync(Guid orgId, string? gitRepoUrl, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(gitRepoUrl))
-            return (false, "Git repository URL is required.");
+            return new GitUrlValidationResult(false, "Git repository URL is required.");
 
         if (!Uri.TryCreate(gitRepoUrl.Trim(), UriKind.Absolute, out var uri))
-            return (false, "Git repository URL is not a valid absolute URL.");
+            return new GitUrlValidationResult(false, "Git repository URL is not a valid absolute URL.");
 
         if (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
             && !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-            return (false, "Git repository URL must use http or https.");
+            return new GitUrlValidationResult(false, "Git repository URL must use http or https.");
 
         if (!string.IsNullOrEmpty(uri.UserInfo))
-            return (false, "Git repository URL must not contain embedded credentials.");
+            return new GitUrlValidationResult(false, "Git repository URL must not contain embedded credentials.");
 
         var host = uri.Host;
         if (string.IsNullOrWhiteSpace(host))
-            return (false, "Git repository URL must include a host.");
+            return new GitUrlValidationResult(false, "Git repository URL must include a host.");
 
         var name = host.Length > 2 && host[0] == '[' && host[^1] == ']' ? host[1..^1] : host;
 
@@ -54,18 +54,21 @@ public sealed class KnowledgeGitUrlValidator(GuardFloor floor, InternalDestinati
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return (false, $"Unable to resolve Git host '{name}': {ex.Message}");
+                return new GitUrlValidationResult(false, $"Unable to resolve Git host '{name}': {ex.Message}");
             }
         }
 
         if (addresses.Length == 0)
-            return (false, $"Git host '{name}' resolved to no addresses.");
+            return new GitUrlValidationResult(false, $"Git host '{name}' resolved to no addresses.");
 
         if (addresses.Any(floor.Refuses))
-            return (false, $"Git host '{name}' resolves to a blocked or special address.");
+            return new GitUrlValidationResult(false, $"Git host '{name}' resolves to a blocked or special address.");
+
+        var pinnedIp = (addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            ?? addresses[0]).ToString();
 
         if (addresses.All(UrlGuard.IsPublic))
-            return (true, null);
+            return new GitUrlValidationResult(true, null, name, uri.Port, pinnedIp);
 
         var entry = await destinations.FindAsync(new OrgId(orgId), uri.Host, uri.Port, ct);
         if (entry is { Addresses.Count: > 0 })
@@ -76,9 +79,9 @@ public sealed class KnowledgeGitUrlValidator(GuardFloor floor, InternalDestinati
                 .ToHashSet();
 
             if (addresses.All(pinned.Contains))
-                return (true, null);
+                return new GitUrlValidationResult(true, null, name, uri.Port, pinnedIp);
         }
 
-        return (false, $"Git host '{name}' is on a private/local network and is not in this organization's allowed internal destinations.");
+        return new GitUrlValidationResult(false, $"Git host '{name}' is on a private/local network and is not in this organization's allowed internal destinations.");
     }
 }

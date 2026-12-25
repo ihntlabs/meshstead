@@ -219,11 +219,11 @@ describe('NetworkPage', () => {
   it('supports_host_inventory_metadata_self_host_opt_in_and_editing', async () => {
     const hostRow = row({
       id: 'd10',
-      host: '10.0.0.11',
+      host: '192.168.1.50',
       port: 22,
-      addresses: ['10.0.0.11'],
-      alias: 'appsvr2',
-      sshUser: 'jeff',
+      addresses: ['192.168.1.50'],
+      alias: 'build-box',
+      sshUser: 'ops',
       sshKey: 'HOMELAB_SSH',
       notes: 'Meshstead host',
       allowSelfHost: true,
@@ -234,14 +234,14 @@ describe('NetworkPage', () => {
       {
         'GET /api/admin/network': listRoute,
         'POST /api/admin/network': { status: 200, body: [hostRow] },
-        'PUT /api/admin/network/d10': { status: 200, body: { ...hostRow, alias: 'appsvr2-prod', sshKey: 'PROXMOX_SSH' } },
+        'PUT /api/admin/network/d10': { status: 200, body: { ...hostRow, alias: 'build-box-prod', sshKey: 'PROXMOX_SSH' } },
       },
     )
 
     listRoute.body = [hostRow]
-    await wrapper.get('[data-network-endpoints]').setValue('10.0.0.11:22')
-    await wrapper.get('[data-network-alias]').setValue('appsvr2')
-    await wrapper.get('[data-network-ssh-user]').setValue('jeff')
+    await wrapper.get('[data-network-endpoints]').setValue('192.168.1.50:22')
+    await wrapper.get('[data-network-alias]').setValue('build-box')
+    await wrapper.get('[data-network-ssh-user]').setValue('ops')
     const selects = wrapper.findAllComponents({ name: 'Select' })
     expect(selects.length).toBeGreaterThanOrEqual(1)
     selects[0]!.vm.$emit('update:modelValue', 'HOMELAB_SSH')
@@ -252,26 +252,26 @@ describe('NetworkPage', () => {
 
     const post = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'POST' && String(input).endsWith('/api/admin/network'))
     expect(JSON.parse(post![1]!.body as string)).toEqual({
-      endpoints: ['10.0.0.11:22'],
-      alias: 'appsvr2',
-      sshUser: 'jeff',
+      endpoints: ['192.168.1.50:22'],
+      alias: 'build-box',
+      sshUser: 'ops',
       sshKey: 'HOMELAB_SSH',
       notes: 'Meshstead host',
       allowSelfHost: true,
     })
 
     const entry = wrapper.get('[data-entry="d10"]')
-    expect(entry.text()).toContain('appsvr2')
-    expect(entry.text()).toContain('jeff')
+    expect(entry.text()).toContain('build-box')
+    expect(entry.text()).toContain('ops')
     expect(entry.get('[data-ssh-key-badge]').text()).toBe('key: HOMELAB_SSH')
     expect(entry.text()).toContain('Meshstead host')
     expect(entry.get('[data-self-host-badge]').text()).toBe('This server')
 
     await entry.get('[data-edit]').trigger('click')
     await flushPromises()
-    expect(dialog()!.textContent).toContain('Edit 10.0.0.11:22')
+    expect(dialog()!.textContent).toContain('Edit 192.168.1.50:22')
     const aliasInput = dialog()!.querySelector('[data-edit-alias]') as HTMLInputElement
-    aliasInput.value = 'appsvr2-prod'
+    aliasInput.value = 'build-box-prod'
     aliasInput.dispatchEvent(new Event('input'))
     const allSelects = wrapper.findAllComponents({ name: 'Select' })
     allSelects[allSelects.length - 1]!.vm.$emit('update:modelValue', 'PROXMOX_SSH')
@@ -281,6 +281,6 @@ describe('NetworkPage', () => {
 
     const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/admin/network/d10'))
     expect(put).toBeDefined()
-    expect(JSON.parse(put![1]!.body as string)).toMatchObject({ alias: 'appsvr2-prod', sshKey: 'PROXMOX_SSH' })
+    expect(JSON.parse(put![1]!.body as string)).toMatchObject({ alias: 'build-box-prod', sshKey: 'PROXMOX_SSH' })
   })
 })

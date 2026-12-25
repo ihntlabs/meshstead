@@ -68,7 +68,7 @@ describe('LanBridgesTab', () => {
           expiresAt: '2026-12-14T02:00:00Z',
           serverUrl: 'https://meshstead.example.com',
           cliCommand: 'meshstead-node pair https://meshstead.example.com --code MSN-1234-ABCD --profile lan-bridge',
-          dockerComposeYaml: 'services:\n  meshstead-bridge:\n    image: ghcr.io/meshstead/meshstead-node:latest',
+          dockerComposeYaml: 'services:\n  meshstead-bridge:\n    build:\n      context: .\n      dockerfile: deploy/bridge/Dockerfile',
           haAddonConfigSnippet: 'server_url: "https://meshstead.example.com"\npair_code: "MSN-1234-ABCD"',
         },
       },
@@ -105,7 +105,7 @@ describe('LanBridgesTab', () => {
     await flush()
 
     expect(document.body.textContent).toContain('MSN-1234-ABCD')
-    expect(document.body.textContent).toContain('ghcr.io/meshstead/meshstead-node:latest')
+    expect(document.body.textContent).toContain('dockerfile: deploy/bridge/Dockerfile')
 
     const toggleBtn = wrapper.get('[data-lan-bridges-toggle]')
     await toggleBtn.trigger('click')

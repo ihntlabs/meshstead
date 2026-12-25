@@ -141,8 +141,8 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
     /// <summary>Why <paramref name="value"/> can't be read as host addresses, or null when it can.</summary>
     internal static string? Malformed(string? value) =>
         ParseHostAddresses(value, out var bad, out var neverDialled) is not null ? null
-        : neverDialled ? $"{Section}:HostAddresses entry {bad} is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 10.0.0.11."
-        : $"{Section}:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry {bad} isn't one.";
+        : neverDialled ? $"{Section}:HostAddresses entry {bad} is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 192.168.1.50."
+        : $"{Section}:HostAddresses must list IP addresses separated by commas, such as 192.168.1.50; entry {bad} isn't one.";
 
     private static HashSet<IPAddress>? ParseHostAddresses(string? value, out int bad, out bool neverDialled)
     {
@@ -150,11 +150,11 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
         var addresses = new HashSet<IPAddress>();
         for (var i = 0; i < entries.Length; i++)
         {
-            // IPAddress.TryParse also reads "10.0.0" (10.0.0.0) and "010.0.0.11" (8.0.0.11): only an IPv4 address
+            // IPAddress.TryParse also reads "10.0.0" (10.0.0.0) and "0192.168.1.50" (8.0.0.11): only an IPv4 address
             // written as it reads back is taken as meant. An IPv6 entry the fixed ranges refuse anyway (::1, a zoned
-            // fe80::1%eth0, or a form that carries an IPv4 address, such as ::10.0.0.11 or 64:ff9b::a00:b) protects
+            // fe80::1%eth0, or a form that carries an IPv4 address, such as ::192.168.1.50 or 64:ff9b::a00:b) protects
             // nothing, and the IPv4 address it seems to name stays reachable, so it is refused too. The mapped
-            // "::ffff:10.0.0.11" is 10.0.0.11. An IPv4 entry in a fixed range (a 169.254 address from hostname -I) is
+            // "::ffff:192.168.1.50" is 192.168.1.50. An IPv4 entry in a fixed range (a 169.254 address from hostname -I) is
             // kept: it misleads no one, and it should not stop the boot.
             var parsed = IPAddress.TryParse(entries[i], out var address);
             neverDialled = parsed && address!.AddressFamily == AddressFamily.InterNetworkV6 && !address.IsIPv4MappedToIPv6 && IsSpecial(address);

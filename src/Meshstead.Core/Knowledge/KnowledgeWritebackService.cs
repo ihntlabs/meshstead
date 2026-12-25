@@ -85,9 +85,9 @@ public sealed class KnowledgeWritebackService(
         CancellationToken ct)
     {
         var repoUrl = collection.Source.GitRepoUrl?.Trim();
-        var (allowed, urlErr) = await urlValidator.ValidateAsync(collection.OrgId, repoUrl, ct);
-        if (!allowed)
-            return new KnowledgeWritebackResult(true, false, urlErr ?? "Invalid Git repository URL.");
+        var validation = await urlValidator.ValidateAsync(collection.OrgId, repoUrl, ct);
+        if (!validation.Allowed)
+            return new KnowledgeWritebackResult(true, false, validation.Error ?? "Invalid Git repository URL.");
 
         string? token = null;
         if (!string.IsNullOrEmpty(collection.Source.EncryptedAuthToken))
@@ -107,6 +107,10 @@ public sealed class KnowledgeWritebackService(
         var repoRelPath = prefix is null ? docPath : $"{prefix}/{docPath}";
         var repoDir = gitSyncer.GetRepoDirectory(collection.Id);
         var branch = string.IsNullOrWhiteSpace(collection.Source.GitBranch) ? null : collection.Source.GitBranch.Trim();
+        if (!GitKnowledgeSyncer.TryValidateBranch(branch, out var branchErr))
+            return new KnowledgeWritebackResult(true, false, branchErr!);
+
+        var curloptResolve = GitKnowledgeSyncer.FormatCurloptResolve(validation.Host, validation.Port, validation.PinnedIp);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, options.Value.GitTimeoutSeconds)));
@@ -114,7 +118,7 @@ public sealed class KnowledgeWritebackService(
 
         try
         {
-            await gitSyncer.EnsureClonedOrPulledAsync(repoDir, repoUrl!, branch, token, gitCt);
+            await gitSyncer.EnsureClonedOrPulledAsync(repoDir, repoUrl!, branch, token, gitCt, curloptResolve);
 
             var canonicalRepoRoot = KnowledgeSyncOptions.ResolveCanonicalPath(Path.GetFullPath(repoDir));
             var targetPath = Path.GetFullPath(Path.Combine(canonicalRepoRoot, repoRelPath));
@@ -142,7 +146,7 @@ public sealed class KnowledgeWritebackService(
                 return new KnowledgeWritebackResult(true, false, $"git commit failed: {cerr}");
 
             var pushRef = branch is not null ? $"HEAD:{branch}" : "HEAD";
-            var (prc, _, perr) = await GitKnowledgeSyncer.RunGitAsync(repoDir, token, ["push", "origin", pushRef], gitCt);
+            var (prc, _, perr) = await GitKnowledgeSyncer.RunGitAsync(repoDir, token, ["push", "origin", pushRef], gitCt, curloptResolve);
             if (prc != 0)
                 return new KnowledgeWritebackResult(true, false, $"git push failed: {perr}");
 
