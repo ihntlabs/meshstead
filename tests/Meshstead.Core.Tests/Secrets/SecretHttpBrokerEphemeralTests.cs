@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Meshstead.Connections;
@@ -28,7 +29,7 @@ public class SecretHttpBrokerEphemeralTests
     private sealed class CapturingUpstream : IGitUpstreamTransport
     {
         public sealed record Captured(string Method, string Uri, string? Auth, string? Body);
-        public List<Captured> Requests { get; } = [];
+        public ConcurrentQueue<Captured> Requests { get; } = new();
 
         public HttpMessageHandler Create() => new Handler(this);
 
@@ -38,7 +39,7 @@ public class SecretHttpBrokerEphemeralTests
             {
                 var auth = request.Headers.TryGetValues("Authorization", out var a) ? string.Join(",", a) : null;
                 var body = request.Content is not null ? await request.Content.ReadAsStringAsync(cancellationToken) : null;
-                owner.Requests.Add(new Captured(request.Method.Method, request.RequestUri!.ToString(), auth, body));
+                owner.Requests.Enqueue(new Captured(request.Method.Method, request.RequestUri!.ToString(), auth, body));
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("ok", Encoding.UTF8, "text/plain"),
