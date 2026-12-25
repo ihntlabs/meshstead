@@ -5,6 +5,43 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Devices;
 
+/// <summary>Live or grace-window companion workspace metadata advertised over <c>/hubs/node</c>.</summary>
+public sealed record NodeConnectionSnapshot(
+    Guid DeviceId,
+    Guid OrgId,
+    Guid PersonId,
+    string Name,
+    bool Online,
+    bool InGraceWindow,
+    bool Paused,
+    NodeWorkspacePosture WorkspacePosture,
+    bool AllowGitWorktrees,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
+    IReadOnlyList<NodeAdvertisedAgent>? AcpAgents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
+
+/// <summary>Live or recently-disconnected org-scoped headless <see cref="NodeDeviceKind.WorkspaceHost"/> node summary.</summary>
+public sealed record WorkspaceHostOverlay(
+    Guid DeviceId,
+    Guid OrgId,
+    string Name,
+    string Slug,
+    bool Online,
+    bool InGraceWindow,
+    bool Paused,
+    NodeWorkspacePosture WorkspacePosture,
+    bool AllowGitWorktrees,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots,
+    IReadOnlyList<NodeAdvertisedAgent> AcpAgents,
+    string? Os = null,
+    string? Arch = null,
+    string? ClientVersion = null,
+    DateTimeOffset? ConnectedAt = null,
+    DateTimeOffset? DisconnectedAt = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
+
 /// <summary>
 /// Tracks live <c>/hubs/node</c> companion connections, holds a 60-second reconnect grace window
 /// so brief Wi-Fi/SignalR blips do not bust Anthropic prompt caches, holds a 15-second mid-call
@@ -46,6 +83,12 @@ public sealed class NodeConnectionRegistry
         public NodeCuaPosture CuaPosture { get; set; } = NodeCuaPosture.Off;
         public IReadOnlyList<NodeBridgeMcpServerInfo>? McpServers { get; set; }
         public int AllowedRootCount { get; set; }
+        public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
+        public bool AllowGitWorktrees { get; set; } = true;
+        public bool AllowGitClones { get; set; } = true;
+        public bool CloneOnly { get; set; }
+        public IReadOnlyList<NodeAdvertisedWorkspaceRoot> WorkspaceRoots { get; set; } = [];
+        public IReadOnlyList<NodeAdvertisedAgent> AcpAgents { get; set; } = [];
         public IReadOnlyList<Meshstead.Devices.NodeBridgeServiceInfo>? BridgeServices { get; set; }
         public IReadOnlyList<NodeBridgeMcpServerInfo>? BridgeMcpServers { get; set; }
         public bool Paused { get; set; }
@@ -72,6 +115,11 @@ public sealed class NodeConnectionRegistry
         public required string CallKey { get; init; }
         public required TaskCompletionSource<NodeBridgeCallResult> Tcs { get; init; }
         public Func<NodeBridgeStatusUpdate, Task>? OnStatus { get; init; }
+        public Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? OnAcpEvent { get; init; }
+        public Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? OnLoopbackToolCall { get; init; }
+        internal readonly Lock AcpSeqLock = new();
+        internal readonly HashSet<int> SeenAcpSeqs = [];
+        internal const int MaxTrackedAcpEvents = 20_000;
         public volatile string? CurrentState;
         public volatile string? CurrentSummary;
         public volatile string? CurrentApprovalId;
@@ -185,6 +233,26 @@ public sealed class NodeConnectionRegistry
             state.McpServers = hello.Profile == NodeDeviceProfile.Personal
                 ? MapAdvertisedMcpServers(NodeMcpPayloadCapper.CapServers(hello.McpServers))
                 : null;
+            if (hello.Profile is NodeDeviceProfile.Personal or NodeDeviceProfile.WorkspaceHost)
+            {
+                state.WorkspacePosture = Enum.IsDefined(hello.WorkspacePosture)
+                    ? hello.WorkspacePosture
+                    : NodeWorkspacePosture.Scrubbed;
+                state.AllowGitWorktrees = hello.AllowGitWorktrees;
+                state.AllowGitClones = hello.AllowGitClones;
+                state.CloneOnly = hello.CloneOnly;
+                state.WorkspaceRoots = SanitizeAdvertisedWorkspaceRoots(hello.WorkspaceRoots);
+                state.AcpAgents = SanitizeAdvertisedAcpAgents(hello.Agents);
+            }
+            else
+            {
+                state.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
+                state.AllowGitWorktrees = false;
+                state.AllowGitClones = false;
+                state.CloneOnly = false;
+                state.WorkspaceRoots = [];
+                state.AcpAgents = [];
+            }
             state.Os = hello.Os;
             state.Arch = hello.Arch;
             state.ClientVersion = hello.ClientVersion;
@@ -411,6 +479,89 @@ public sealed class NodeConnectionRegistry
         }
     }
 
+    public NodeConnectionSnapshot? GetWorkspaceSnapshot(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.Personal) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new NodeConnectionSnapshot(
+                s.DeviceId,
+                s.OrgId,
+                s.PersonId,
+                s.Name,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots,
+                s.AcpAgents,
+                s.AllowGitClones,
+                s.CloneOnly);
+        }
+    }
+
+    public NodeConnectionSnapshot? GetWorkspaceHostSnapshot(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.WorkspaceHost) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new NodeConnectionSnapshot(
+                s.DeviceId,
+                s.OrgId,
+                s.PersonId,
+                s.Name,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots,
+                s.AcpAgents,
+                s.AllowGitClones,
+                s.CloneOnly);
+        }
+    }
+
+    public WorkspaceHostOverlay? GetWorkspaceHostOverlay(Guid deviceId)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_devices.TryGetValue(deviceId, out var s) || s.Kind != NodeDeviceKind.WorkspaceHost) return null;
+            var online = s.ConnectionId is not null;
+            var inGrace = !online && s.DisconnectedAt is { } disc && now - disc <= ReconnectGrace;
+            if (!online && !inGrace) return null;
+            return new WorkspaceHostOverlay(
+                s.DeviceId,
+                s.OrgId,
+                s.Name,
+                s.Slug,
+                online,
+                inGrace,
+                s.Paused,
+                s.WorkspacePosture,
+                s.AllowGitWorktrees,
+                s.WorkspaceRoots,
+                s.AcpAgents,
+                s.Os,
+                s.Arch,
+                s.ClientVersion,
+                s.ConnectedAt,
+                s.DisconnectedAt,
+                s.AllowGitClones,
+                s.CloneOnly);
+        }
+    }
+
     public PendingCall RegisterPendingCall(
         Guid deviceId,
         Guid orgId,
@@ -421,7 +572,9 @@ public sealed class NodeConnectionRegistry
         string deviceName,
         string tool,
         string callKey,
-        Func<NodeBridgeStatusUpdate, Task>? onStatus)
+        Func<NodeBridgeStatusUpdate, Task>? onStatus,
+        Func<NodeAcpTurnUpdate, CancellationToken, ValueTask>? onAcpEvent = null,
+        Func<NodeAcpLoopbackToolCall, CancellationToken, Task<NodeAcpLoopbackToolOutcome>>? onLoopbackToolCall = null)
     {
         var pending = new PendingCall
         {
@@ -436,6 +589,8 @@ public sealed class NodeConnectionRegistry
             CallKey = callKey,
             Tcs = new TaskCompletionSource<NodeBridgeCallResult>(TaskCreationOptions.RunContinuationsAsynchronously),
             OnStatus = onStatus,
+            OnAcpEvent = onAcpEvent,
+            OnLoopbackToolCall = onLoopbackToolCall,
         };
         if (!_pendingCalls.TryAdd(callKey, pending))
             throw new InvalidOperationException($"Call key '{callKey}' is already pending.");
@@ -471,6 +626,135 @@ public sealed class NodeConnectionRegistry
                 p.CurrentApprovalId));
         }
         return list;
+    }
+
+    public bool TryGetActiveAcpCallForTurn(Guid turnId, out Guid deviceId, out string callKey)
+    {
+        foreach (var p in _pendingCalls.Values)
+        {
+            if (p.TurnId == turnId && string.Equals(p.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal))
+            {
+                deviceId = p.DeviceId;
+                callKey = p.CallKey;
+                return true;
+            }
+        }
+        deviceId = Guid.Empty;
+        callKey = "";
+        return false;
+    }
+
+    public async Task ReportAcpEventAsync(string connectionId, NodeAcpStreamEvent ev)
+    {
+        if (!TryGetDeviceForConnection(connectionId, out var deviceId)) return;
+        if (!_pendingCalls.TryGetValue(ev.CallKey, out var pending)
+            || pending.DeviceId != deviceId
+            || !string.Equals(pending.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (pending.OnAcpEvent is not { } callback)
+            return;
+
+        lock (pending.AcpSeqLock)
+        {
+            if (pending.SeenAcpSeqs.Count >= PendingCall.MaxTrackedAcpEvents)
+                return;
+            if (!pending.SeenAcpSeqs.Add(ev.Seq))
+                return;
+        }
+
+        var boundedText = CapUtf8(ev.Text, NodeLimits.MaxAcpEventTextBytes);
+        var plan = ev.Plan?.Select(p => new NodeAcpPlanItemUpdate(p.Content, p.Status)).ToList();
+        var perm = ev.Permission is { } pr
+            ? new NodeAcpPermissionPromptUpdate(
+                pr.PermissionId,
+                pr.ToolTitle,
+                pr.Kind,
+                pr.Options.Select(o => new NodeAcpPermissionOptionUpdate(o.OptionId, o.Name, o.Kind)).ToList())
+            : null;
+
+        var update = new NodeAcpTurnUpdate(
+            ev.CallKey,
+            ev.Seq,
+            ev.Kind,
+            boundedText,
+            ev.ToolCallId,
+            ev.ToolTitle,
+            ev.ToolStatus,
+            plan,
+            perm,
+            ev.LocallyGranted,
+            ev.LocalMode);
+
+        try
+        {
+            await callback(update, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Stream callback errors must not break hub dispatch.
+        }
+    }
+
+    /// <summary>
+    /// Dispatches an inbound loopback MCP tool call strictly to the active ACP turn matching
+    /// <c>(request.CallKey, authenticatedDeviceId)</c>. Fails closed if no matching active turn exists
+    /// or if the caller device does not own the turn.
+    /// </summary>
+    public async Task<NodeAcpLoopbackToolCallResult> InvokeAcpLoopbackToolAsync(
+        string connectionId,
+        NodeAcpLoopbackToolCallRequest request,
+        CancellationToken ct)
+    {
+        if (!TryGetDeviceForConnection(connectionId, out var deviceId)
+            || !_pendingCalls.TryGetValue(request.CallKey, out var pending)
+            || pending.DeviceId != deviceId
+            || !string.Equals(pending.Tool, NodeToolNames.AcpTurn, StringComparison.Ordinal)
+            || pending.OnLoopbackToolCall is not { } callback)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "No active ACP turn for loopback tool call.",
+                IsError: true);
+        }
+
+        try
+        {
+            var call = new NodeAcpLoopbackToolCall(
+                request.CallKey,
+                request.RequestId,
+                request.ToolName,
+                request.ArgumentsJson);
+            var outcome = await callback(call, ct).ConfigureAwait(false);
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                outcome.Ok,
+                outcome.Content,
+                outcome.IsError);
+        }
+        catch (OperationCanceledException)
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Loopback tool call was cancelled.",
+                IsError: true);
+        }
+        catch
+        {
+            return new NodeAcpLoopbackToolCallResult(
+                request.CallKey,
+                request.RequestId,
+                Ok: false,
+                Content: "Loopback tool execution failed.",
+                IsError: true);
+        }
     }
 
     public IReadOnlyList<(Guid DeviceId, string CallKey)> GetPendingCallsForTurn(Guid turnId)
@@ -571,23 +855,33 @@ public sealed class NodeConnectionRegistry
             if (pending.BinaryFailure is not null)
                 return;
 
+            var isExportFile = string.Equals(pending.Tool, NodeWorkspaceToolNames.ExportFile, StringComparison.Ordinal);
             var isMcpCall = DeviceMcpNaming.IsDeviceMcpToolName(pending.Tool)
                 || pending.Tool.StartsWith("bridge_mcp_", StringComparison.Ordinal);
-            if (!isMcpCall
+            if (!isExportFile
+                && !isMcpCall
                 && !string.Equals(pending.Tool, NodeToolNames.Screenshot, StringComparison.Ordinal)
                 && !string.Equals(pending.Tool, NodeToolNames.Cua, StringComparison.Ordinal))
             {
-                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, device_mcp_*, and bridge_mcp_* calls.");
+                FailBinaryLocked(pending, "Binary chunks are only accepted for device_screenshot, device_cua, ws_export_file, device_mcp_*, and bridge_mcp_* calls.");
                 return;
             }
 
             var normalizedMedia = NormalizeImageMediaType(chunk.MediaType);
-            if (!isMcpCall && !string.Equals(normalizedMedia, "image/png", StringComparison.Ordinal))
+            if (isExportFile)
+            {
+                if (!string.Equals(normalizedMedia, "application/octet-stream", StringComparison.Ordinal))
+                {
+                    FailBinaryLocked(pending, "Only application/octet-stream binary chunks are accepted for ws_export_file.");
+                    return;
+                }
+            }
+            else if (!isMcpCall && !string.Equals(normalizedMedia, "image/png", StringComparison.Ordinal))
             {
                 FailBinaryLocked(pending, "Only image/png binary chunks are accepted.");
                 return;
             }
-            if (isMcpCall && normalizedMedia is not ("image/png" or "image/jpeg" or "image/webp"))
+            else if (isMcpCall && normalizedMedia is not ("image/png" or "image/jpeg" or "image/webp"))
             {
                 FailBinaryLocked(pending, "Only image/png, image/jpeg, or image/webp binary chunks are accepted.");
                 return;
@@ -662,7 +956,7 @@ public sealed class NodeConnectionRegistry
                 return;
             }
 
-            if (chunk.ChunkIndex == 0)
+            if (chunk.ChunkIndex == 0 && !isExportFile)
             {
                 if (isMcpCall)
                 {
@@ -845,6 +1139,30 @@ public sealed class NodeConnectionRegistry
         }
     }
 
+    /// <summary>Immediately aborts all headless <see cref="NodeDeviceKind.WorkspaceHost"/> nodes in an org when <c>Organization.AllowWorkspaceHosts</c> is turned off.</summary>
+    public void AbortOrgWorkspaceHosts(Guid orgId)
+    {
+        List<(Guid DeviceId, HubCallerContext? Ctx, TaskCompletionSource<string>? Waiter, ITimer? Timer)> removed = [];
+        lock (_lock)
+        {
+            foreach (var state in _devices.Values.Where(s => s.Kind == NodeDeviceKind.WorkspaceHost && s.OrgId == orgId).ToList())
+            {
+                _pausedDevices.Remove(state.DeviceId);
+                _devices.Remove(state.DeviceId);
+                if (state.ConnectionId is { } conn) _byConnection.Remove(conn);
+                removed.Add((state.DeviceId, state.HubContext, state.ReconnectWaiter, state.CallDisconnectTimer));
+                state.CallDisconnectTimer = null;
+            }
+        }
+        foreach (var (id, ctx, waiter, timer) in removed)
+        {
+            timer?.Dispose();
+            waiter?.TrySetCanceled();
+            FailCallsForDevice(id, "OrgWorkspaceHostsDisabled", WorkspaceHostAccess.DisabledRefusal);
+            ctx?.Abort();
+        }
+    }
+
     private bool TryGetDeviceForConnection(string connectionId, out Guid deviceId)
     {
         lock (_lock)
@@ -911,6 +1229,96 @@ public sealed class NodeConnectionRegistry
         if (string.IsNullOrWhiteSpace(mediaType)) return null;
         var norm = mediaType.Trim().ToLowerInvariant();
         return norm == "image/jpg" ? "image/jpeg" : norm;
+    }
+
+    internal static IReadOnlyList<NodeAdvertisedAgent> SanitizeAdvertisedAcpAgents(
+        IReadOnlyList<NodeAdvertisedAgent>? agents)
+    {
+        if (agents is null || agents.Count == 0)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<NodeAdvertisedAgent>(Math.Min(agents.Count, NodeLimits.MaxAcpAgents));
+        foreach (var agent in agents)
+        {
+            if (list.Count >= NodeLimits.MaxAcpAgents)
+                break;
+            if (agent is null || !NodeAcpSlug.TryNormalize(agent.Slug, out var slug) || !seen.Add(slug))
+                continue;
+
+            var preset = NodeAcpPresets.Find(agent.Preset);
+            if (preset is null)
+                continue;
+
+            var displayName = string.IsNullOrWhiteSpace(agent.DisplayName)
+                ? preset.DisplayName
+                : agent.DisplayName.Trim();
+            if (displayName.Length > 100)
+                displayName = displayName[..100];
+
+            string? rootAlias = null;
+            if (!string.IsNullOrWhiteSpace(agent.DefaultRootAlias)
+                && NodeWorkspaceAlias.TryNormalize(agent.DefaultRootAlias, out var normalizedAlias))
+            {
+                rootAlias = normalizedAlias;
+            }
+
+            list.Add(new NodeAdvertisedAgent(slug, preset.Kind, displayName, rootAlias));
+        }
+
+        return list;
+    }
+
+    private static string? CapUtf8(string? value, int maxBytes)
+    {
+        if (value is null || System.Text.Encoding.UTF8.GetByteCount(value) <= maxBytes)
+            return value;
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+        var len = Math.Min(bytes.Length, maxBytes);
+        while (len > 0 && (bytes[len - 1] & 0xC0) == 0x80)
+            len--;
+        if (len > 0 && bytes[len - 1] >= 0xC0)
+            len--;
+        return System.Text.Encoding.UTF8.GetString(bytes, 0, len);
+    }
+
+    private static IReadOnlyList<NodeAdvertisedWorkspaceRoot> SanitizeAdvertisedWorkspaceRoots(
+        IReadOnlyList<NodeAdvertisedWorkspaceRoot>? roots)
+    {
+        if (roots is null || roots.Count == 0)
+            return [];
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<NodeAdvertisedWorkspaceRoot>(Math.Min(roots.Count, 64));
+        foreach (var root in roots)
+        {
+            if (list.Count >= 64)
+                break;
+            if (!NodeWorkspaceAlias.TryNormalize(root.Alias, out var alias) || !seen.Add(alias))
+                continue;
+
+            var leaf = SanitizeDisplayLeaf(root.DisplayLeaf, alias);
+            list.Add(new NodeAdvertisedWorkspaceRoot(alias, root.IsGitRepo, leaf));
+        }
+
+        return list;
+    }
+
+    private static string SanitizeDisplayLeaf(string? raw, string fallbackAlias)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallbackAlias;
+
+        var trimmed = raw.Trim();
+        var sep = trimmed.LastIndexOfAny(['/', '\\']);
+        if (sep >= 0 && sep + 1 < trimmed.Length)
+            trimmed = trimmed[(sep + 1)..];
+        trimmed = trimmed.Replace("/", "", StringComparison.Ordinal).Replace("\\", "", StringComparison.Ordinal);
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return fallbackAlias;
+
+        return trimmed.Length <= 120 ? trimmed : trimmed[..120];
     }
 
     private static IReadOnlyList<NodeBridgeMcpServerInfo>? MapAdvertisedMcpServers(IReadOnlyList<NodeAdvertisedMcpServer>? servers)

@@ -83,9 +83,16 @@ describe('SecretInput', () => {
       attrs: { id: 'locked-secret' },
     })
     expect(disabledWrapper.get('#locked-secret').attributes('disabled')).toBeDefined()
+    expect(disabledWrapper.get('#locked-secret').attributes('autocomplete')).toBe('new-password')
     expect(disabledWrapper.get('[data-secret-toggle]').attributes('disabled')).toBeDefined()
     await disabledWrapper.get('[data-secret-toggle]').trigger('click')
     expect(disabledWrapper.get('#locked-secret').attributes('type')).toBe('password')
+
+    const loginWrapper = mount(SecretInput, {
+      props: { modelValue: '' },
+      attrs: { id: 'login-secret', autocomplete: 'current-password' },
+    })
+    expect(loginWrapper.get('#login-secret').attributes('autocomplete')).toBe('current-password')
   })
 })
 

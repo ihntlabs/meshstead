@@ -1,11 +1,14 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick, ref } from 'vue'
 import TurnFiles from '@/features/chat/components/TurnFiles.vue'
 import WorkspaceFilesPanel from '@/features/chat/components/WorkspaceFilesPanel.vue'
 import WorkspacePreviewPanel from '@/features/chat/components/WorkspacePreviewPanel.vue'
+import { useChatPanels } from '@/features/chat/composables/useChatPanels'
 import { useChat } from '@/features/chat/store'
 import type { PreviewTarget, TurnPart } from '@/features/chat/types'
+import { flushPromises } from '@vue/test-utils'
 import { keys } from '@/shared/query/keys'
 import { chooseOption, optionsOf, queryPlugin, stubApi, testQueryClient } from './helpers'
 
@@ -55,7 +58,10 @@ describe('Workspace live preview UI', () => {
     const enabled = mount(TurnFiles, {
       props: { threadId: 't1', parts: [previewPart()], previewEnabled: true },
     })
-    await enabled.get('[data-open-preview]').trigger('click')
+    const openBtn = enabled.get('[data-open-preview]')
+    expect(openBtn.text()).toContain('Live Preview')
+    expect(openBtn.classes()).toContain('pointer-coarse:min-h-11')
+    await openBtn.trigger('click')
     await enabled.get('[data-open-preview-tab]').trigger('click')
 
     const emitted = enabled.emitted('openPreview')!
@@ -166,14 +172,14 @@ describe('Workspace live preview UI', () => {
     const handle = wrapper.get('[data-preview-resize-handle]')
     const pointer = (type: string, init: MouseEventInit = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
 
-    // Drag left by 100px (default fallback width 544 -> 644px); iframe disables pointer events while dragging.
+    // Drag left by 100px (default fallback width 480 -> 580px); iframe disables pointer events while dragging.
     handle.element.dispatchEvent(pointer('pointerdown', { clientX: 800, button: 0 }))
     await flushPromises()
     expect(wrapper.get('[data-preview-iframe]').classes()).toContain('pointer-events-none')
 
     window.dispatchEvent(pointer('pointermove', { clientX: 700 }))
     await flushPromises()
-    expect((panel.element as HTMLElement).style.width).toBe('644px')
+    expect((panel.element as HTMLElement).style.width).toBe('580px')
 
     // Clamp to max width (75% of 1200 = 900px) and min width (320px).
     window.dispatchEvent(pointer('pointermove', { clientX: 100 }))
@@ -202,6 +208,158 @@ describe('Workspace live preview UI', () => {
     await handle.trigger('dblclick')
     expect((panel.element as HTMLElement).style.width).toBe('')
     expect(window.localStorage.getItem('meshstead.previewPanelWidth')).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  it('WorkspacePreviewPanel refreshes iframe on refreshKey increment and uses max-h-[90dvh] bottom sheet on mobile', async () => {
+    let count = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (init?.method === 'POST' && url.pathname === '/api/threads/t1/preview') {
+        count++
+        return new Response(
+          JSON.stringify({ url: `https://abc.preview.meshstead.test/_meshstead/enter?ticket=rk${count}&next=%2F`, port: 5173, path: '/' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      throw new Error(`unexpected fetch: ${init?.method ?? 'GET'} ${url.pathname}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const target: PreviewTarget = { agent: 'jules', port: 5173, path: '/', title: 'Vite App' }
+    const wrapper = mount(WorkspacePreviewPanel, {
+      props: { threadId: 't1', wide: false, open: true, target, refreshKey: 0 },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const sheet = document.body.querySelector('[data-preview-sheet]')
+    expect(sheet?.className).toContain('max-h-[90dvh]')
+    expect(document.body.querySelector('[data-preview-iframe]')?.getAttribute('src')).toBe(
+      'https://abc.preview.meshstead.test/_meshstead/enter?ticket=rk1&next=%2F',
+    )
+
+    await wrapper.setProps({ refreshKey: 1 })
+    await flushPromises()
+    expect(document.body.querySelector('[data-preview-iframe]')?.getAttribute('src')).toBe(
+      'https://abc.preview.meshstead.test/_meshstead/enter?ticket=rk2&next=%2F',
+    )
+    wrapper.unmount()
+  })
+
+  it('useChatPanels auto-opens live preview on desktop, respects per-thread dismissal, refreshes on filesRefreshKey, and never auto-pops on mobile', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.loadingThread = false
+    chat.parts = { u0: [previewPart({ port: 5173, path: '/hist', title: 'Historical' })] }
+
+    const wide = ref(true)
+    const previewEnabled = ref(true)
+    const activeThreadId = ref<string | null>('t1')
+    const roomId = ref<string | null>('r1')
+    const threadId = ref<string | null>('t1')
+
+    let panels!: ReturnType<typeof useChatPanels>
+    const Host = defineComponent({
+      setup() {
+        panels = useChatPanels({
+          wide,
+          isSharedRoom: ref(false),
+          activeThreadId,
+          roomId,
+          threadId,
+          composingNew: ref(false),
+          defaultScreenAgent: ref('jules'),
+          previewEnabled,
+        })
+        return () => null
+      },
+    })
+    const wrapper = mount(Host, { global: { plugins: [pinia] } })
+    await nextTick()
+
+    // Historical preview parts present on thread load do NOT auto-open.
+    expect(panels.previewOpen.value).toBe(false)
+
+    // Live non-VNC preview part on desktop auto-opens the panel.
+    const live1: TurnPart = {
+      ...previewPart({ port: 5173, path: '/live', title: 'Live App' }),
+      part: { ...previewPart({ port: 5173, path: '/live', title: 'Live App' }).part, partId: 'pv-live-1' },
+    }
+    chat.parts = { ...chat.parts, u1: [live1] }
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(true)
+    expect(panels.previewTarget.value).toEqual({ agent: 'jules', port: 5173, path: '/live', title: 'Live App' })
+
+    // filesRefreshKey increment replaces target reference so iframe auto-refreshes.
+    const prevTarget = panels.previewTarget.value
+    panels.filesRefreshKey.value++
+    await nextTick()
+    expect(panels.previewTarget.value).not.toBe(prevTarget)
+    expect(panels.previewTarget.value).toEqual(prevTarget)
+
+    // Re-emitting the same port/path refreshes the open preview target reference.
+    const prevTarget2 = panels.previewTarget.value
+    const live1Again: TurnPart = {
+      ...previewPart({ port: 5173, path: '/live', title: 'Live App' }),
+      part: { ...previewPart({ port: 5173, path: '/live', title: 'Live App' }).part, partId: 'pv-live-2' },
+    }
+    chat.parts = { ...chat.parts, u2: [live1Again] }
+    await nextTick()
+    expect(panels.previewTarget.value).not.toBe(prevTarget2)
+
+    // Explicit close dismisses auto-open for thread t1.
+    panels.previewOpen.value = false
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(false)
+    const live3: TurnPart = {
+      ...previewPart({ port: 3000, path: '/', title: 'Other App' }),
+      part: { ...previewPart({ port: 3000, path: '/', title: 'Other App' }).part, partId: 'pv-live-3' },
+    }
+    chat.parts = { ...chat.parts, u3: [live3] }
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(false)
+
+    // On mobile (!wide), even a fresh thread NEVER auto-pops preview mid-turn.
+    wide.value = false
+    activeThreadId.value = 't2'
+    threadId.value = 't2'
+    chat.currentThreadId = 't2'
+    chat.parts = {}
+    await nextTick()
+    const mobileLive: TurnPart = {
+      ...previewPart({ port: 5173, path: '/', title: 'Mobile App' }),
+      threadId: 't2',
+      part: { ...previewPart({ port: 5173, path: '/', title: 'Mobile App' }).part, partId: 'pv-mobile-1' },
+    }
+    chat.parts = { m1: [mobileLive] }
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(false)
+
+    // VNC port 6080 is ignored by web preview auto-open.
+    wide.value = true
+    const vncLive: TurnPart = {
+      ...previewPart({ port: 6080, path: '/vnc.html', title: 'Desktop' }),
+      threadId: 't2',
+      part: { ...previewPart({ port: 6080, path: '/vnc.html', title: 'Desktop' }).part, partId: 'pv-vnc-1' },
+    }
+    chat.parts = { ...chat.parts, m2: [vncLive] }
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(false)
+
+    // Non-VNC preview on fresh wide thread t2 auto-opens.
+    const t2Web: TurnPart = {
+      ...previewPart({ port: 4173, path: '/', title: 'Fresh Web' }),
+      threadId: 't2',
+      part: { ...previewPart({ port: 4173, path: '/', title: 'Fresh Web' }).part, partId: 'pv-t2-web' },
+    }
+    chat.parts = { ...chat.parts, m3: [t2Web] }
+    await nextTick()
+    expect(panels.previewOpen.value).toBe(true)
+    expect(panels.previewTarget.value?.port).toBe(4173)
 
     wrapper.unmount()
   })

@@ -20,6 +20,48 @@ public enum ReasoningEffort
     High = 3,
 }
 
+/// <summary>How an agent executes its turns.</summary>
+public enum AgentRuntimeKind
+{
+    Native = 0,
+    ExternalAcp = 1,
+    ExternalA2a = 2,
+}
+
+/// <summary>Summary of a skill advertised by an external A2A peer's Agent Card.</summary>
+public sealed record A2aSkillSummary(string Id, string Name, string? Description = null);
+
+/// <summary>
+/// Configuration and cached Agent Card metadata for an <see cref="AgentRuntimeKind.ExternalA2a"/> peer agent.
+/// Auth credentials are never stored here; they are sealed in <c>SecretBlob</c> and referenced by <see cref="SecretBlobId"/>.
+/// </summary>
+public sealed record A2aAgentConfig(
+    string BaseUrl,
+    string RpcEndpointUrl,
+    string AgentCardUrl,
+    bool AllowInternalNetwork,
+    bool AllowSelfHost,
+    List<string> PinnedAddresses,
+    Guid? SecretBlobId,
+    string AuthScheme,
+    string? AuthHeaderName,
+    string CachedCardName,
+    string? CachedCardDescription,
+    string? CachedProtocolVersion,
+    bool CachedStreamingSupported,
+    List<A2aSkillSummary> CachedSkills,
+    DateTimeOffset LastDiscoveredAt);
+
+/// <summary>Metadata linking an <see cref="AgentRuntimeKind.ExternalAcp"/> agent to a paired <c>meshstead-node</c> device.</summary>
+public sealed record ExternalAgentConfig(
+    Guid DeviceId,
+    string DeviceName,
+    string AcpAgentSlug,
+    string PresetKind,
+    string? DefaultWorkspaceRootAlias = null,
+    List<string>? LoopbackMcpTools = null,
+    bool EnableLoopbackMcp = true);
+
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
 public sealed class AgentDefinition
 {
@@ -97,9 +139,32 @@ public sealed class AgentDefinition
     public ReasoningEffort? DefaultReasoningEffort { get; set; }
 
     /// <summary>
+    /// Dedicated stronger provider and model to escalate to when verification-gated model routing or manual
+    /// "retry with stronger model" fires. Kept separate from <see cref="Fallbacks"/> (outage backups).
+    /// Null means no escalation model is configured; agents stored before it existed load with null.
+    /// </summary>
+    public ProviderChoice? EscalationModel { get; set; }
+
+    /// <summary>
     /// Optional verification-gated local-first routing policy. Null means disabled (legacy agents load with null).
     /// </summary>
     public ModelRoutingPolicy? ModelRouting { get; set; }
+
+    /// <summary>Execution runtime for this agent (<see cref="AgentRuntimeKind.Native"/> for legacy agents).</summary>
+    public AgentRuntimeKind Runtime { get; set; } = AgentRuntimeKind.Native;
+
+    /// <summary>Owner person id for personal agents (e.g. bridged ACP device agents). Null for shared/org agents.</summary>
+    public Guid? OwnerPersonId { get; set; }
+
+    /// <summary>Bridged ACP device metadata when <see cref="Runtime"/> is <see cref="AgentRuntimeKind.ExternalAcp"/>.</summary>
+    public ExternalAgentConfig? External { get; set; }
+
+    /// <summary>HTTP A2A v1.0 peer metadata when <see cref="Runtime"/> is <see cref="AgentRuntimeKind.ExternalA2a"/>.</summary>
+    public A2aAgentConfig? A2a { get; set; }
+
+    /// <summary>True for personal bridged external CLI agents owned by a single person.</summary>
+    [JsonIgnore]
+    public bool IsPersonalExternal => Runtime == AgentRuntimeKind.ExternalAcp && OwnerPersonId is not null;
 
     [JsonIgnore]
     public ModelRoutingPolicy EffectiveModelRouting => ModelRouting ?? ModelRoutingPolicy.Disabled;
@@ -107,6 +172,21 @@ public sealed class AgentDefinition
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]
     public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];
+
+    /// <summary>
+    /// Projects this agent onto its <see cref="EscalationModel"/> with outage <see cref="Fallbacks"/> excluding that model
+    /// so an escalated turn runs at chain index 0 (even when <see cref="Fallbacks"/> is empty) and fails over cleanly along
+    /// outage backups without dropping back to the primary model. Returns <c>this</c> when no escalation model is configured.
+    /// </summary>
+    public AgentDefinition AsEscalated()
+    {
+        if (EscalationModel is not { } esc) return this;
+        var copy = WithProviderChoice(esc);
+        copy.Fallbacks = [.. Fallbacks.Where(f =>
+            !(string.Equals(f.Provider, esc.Provider, StringComparison.OrdinalIgnoreCase)
+              && string.Equals(f.Model, esc.Model, StringComparison.Ordinal)))];
+        return copy;
+    }
 
     /// <summary>
     /// This agent as it answers with entry <paramref name="entry"/> of its <see cref="Chain"/>: itself for entry 0, otherwise a copy
@@ -134,6 +214,21 @@ public sealed class AgentDefinition
         copy.Fallbacks = [.. Fallbacks];
         copy.GroupIds = [.. GroupIds];
         copy.KnowledgeCollectionIds = [.. KnowledgeCollectionIds];
+        if (External is { } external)
+        {
+            copy.External = external with
+            {
+                LoopbackMcpTools = external.LoopbackMcpTools is null ? null : [.. external.LoopbackMcpTools],
+            };
+        }
+        if (A2a is { } a2a)
+        {
+            copy.A2a = a2a with
+            {
+                PinnedAddresses = [.. a2a.PinnedAddresses],
+                CachedSkills = [.. a2a.CachedSkills],
+            };
+        }
         return copy;
     }
 

@@ -1,3 +1,4 @@
+using Meshstead.Connections;
 using Meshstead.Messages;
 
 namespace Meshstead.Tools;
@@ -15,5 +16,9 @@ public static class CutRelaysHandler
     /// Revokes one Git connection id everywhere it is leased: <see cref="EgressWindows.CutConnection"/> tombstones it, disposes its
     /// leases and cuts its connections. Idempotent, and a message delivered twice (a redelivered outbox row) cuts nothing more.
     /// </summary>
-    public static void Handle(GitConnectionRevoked message, EgressWindows windows) => windows.CutConnection(message.ConnectionId);
+    public static void Handle(GitConnectionRevoked message, EgressWindows windows, ConnectionTokenRefresher? refresher = null)
+    {
+        windows.CutConnection(message.ConnectionId);
+        refresher?.Invalidate(message.ConnectionId);
+    }
 }

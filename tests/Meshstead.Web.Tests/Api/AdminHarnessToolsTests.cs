@@ -145,6 +145,13 @@ public class AdminHarnessToolsTests(MeshsteadFixture f) : IAsyncLifetime
         root.GetProperty("groups").EnumerateArray().Any(g => g.GetProperty("name").GetString() == "Parents").ShouldBeTrue();
         root.GetProperty("rooms").GetArrayLength().ShouldBeGreaterThanOrEqualTo(1);
         root.GetProperty("agents").GetArrayLength().ShouldBeGreaterThanOrEqualTo(1);
+        root.GetProperty("agents")[0].GetProperty("runtime").GetString().ShouldNotBeNullOrWhiteSpace();
+        root.GetProperty("externalGovernance").GetProperty("allowWorkspaceHosts").GetBoolean().ShouldBeTrue();
+        root.GetProperty("externalGovernance").GetProperty("allowSshWorkspaces").GetBoolean().ShouldBeTrue();
+        root.GetProperty("workspaceHosts").ValueKind.ShouldBe(JsonValueKind.Array);
+        root.GetProperty("lanBridges").ValueKind.ShouldBe(JsonValueKind.Array);
+        root.GetProperty("sshTargets").ValueKind.ShouldBe(JsonValueKind.Array);
+        okRes.Content.ShouldNotContain("secretBlobId", Case.Insensitive);
         root.GetProperty("providers").EnumerateArray().Any(p => p.GetProperty("id").GetString() == "custom-openai").ShouldBeTrue();
         root.GetProperty("capabilities").GetProperty("search").GetProperty("kind").GetString().ShouldBe(SearchSetting.Brave);
         root.GetProperty("externalMemory").GetProperty("isolatePrivateByAgent").GetBoolean().ShouldBeTrue();

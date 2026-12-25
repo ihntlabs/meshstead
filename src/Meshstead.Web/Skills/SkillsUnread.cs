@@ -22,7 +22,9 @@ public static class SkillsUnreadEndpoint
         IOrgSnapshotSource snapshots, TimeProvider clock, CancellationToken ct)
     {
         var orgId = caller.OrgId;
-        var agents = (await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct))
+        var agents = (await session.Query<AgentDefinition>()
+                .Where(a => a.OrgId == orgId && a.ArchivedAt == null && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
+                .ToListAsync(ct))
             .OrderBy(a => a.Id, StringComparer.Ordinal)
             .ToList();
         if (agents.Count == 0) return [];

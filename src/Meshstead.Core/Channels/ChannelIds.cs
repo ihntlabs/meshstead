@@ -23,6 +23,9 @@ public static class ChannelIds
     public static Guid TopicLinkId(string channelId, string botKey, string externalSpaceId, Guid roomId) =>
         Derive($"channel-topic:{channelId}:{botKey}:{externalSpaceId}:{roomId:N}");
 
+    public static Guid BridgeConfigId(Guid orgId, string slug) =>
+        Derive($"channel-bridge:{orgId:N}:{slug}");
+
     private static Guid Derive(string name)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:{name}"));

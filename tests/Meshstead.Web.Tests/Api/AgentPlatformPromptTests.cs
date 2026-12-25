@@ -139,4 +139,17 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         var post = await f.Host.Scenario(s => { s.AsPerson(family.Jeff); s.Post.Json(new { }).ToUrl("/api/agents/jules/platform-prompt"); s.IgnoreStatusCode(); });
         ((int)post.Context.Response.StatusCode).ShouldBeOneOf(404, 405);
     }
+
+    [Fact]
+    public async Task starter_toolset_baseline_budget_stays_under_4500_tokens()
+    {
+        var family = await f.FamilyAsync();
+        await f.CreateAgentAsync(family.Jeff, id: "starter", displayName: "Starter", tools: [.. OnboardingQuickstartEndpoint.StarterToolset]);
+
+        var view = await PromptAsync(family.Jeff, "starter");
+        var budget = view.GetProperty("budget");
+        budget.GetProperty("systemPromptTokens").GetInt32().ShouldBeLessThanOrEqualTo(1_500);
+        budget.GetProperty("totalBaselineTokens").GetInt32().ShouldBeLessThanOrEqualTo(4_500);
+        budget.GetProperty("foldedToolCount").GetInt32().ShouldBeGreaterThan(0);
+    }
 }

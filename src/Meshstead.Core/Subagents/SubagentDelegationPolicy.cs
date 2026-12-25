@@ -59,6 +59,7 @@ public sealed class SubagentSettings
 public static class SubagentDelegationPolicy
 {
     public const string DelegateTaskToolName = "delegate_task";
+    public const string AskAdvisorToolName = "ask_advisor";
     public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
     public const int MaxTaskChars = 16_000;
     public const int MaxContextChars = 16_000;
@@ -94,6 +95,8 @@ public static class SubagentDelegationPolicy
     /// the target agent's toolset, and any optional requested subset. A child can NEVER exceed
     /// the parent's toolset. At <paramref name="nextDepth"/> >= <paramref name="maxDepth"/>,
     /// <see cref="DelegateTaskToolName"/> is stripped so the child is not offered further delegation.
+    /// At <paramref name="nextDepth"/> >= 1, <see cref="AskAdvisorToolName"/> is always stripped to prevent
+    /// nested subagent advisor fan-out.
     /// </summary>
     public static IReadOnlyList<string> IntersectTools(
         IReadOnlyCollection<string> parentTools,
@@ -115,6 +118,7 @@ public static class SubagentDelegationPolicy
             if (!targetSet.Contains(tool)) continue;
             if (requestedSet is not null && !requestedSet.Contains(tool)) continue;
             if (nextDepth >= maxDepth && string.Equals(tool, DelegateTaskToolName, StringComparison.Ordinal)) continue;
+            if (nextDepth >= 1 && string.Equals(tool, AskAdvisorToolName, StringComparison.Ordinal)) continue;
             if (NodeAccess.IsDeviceToolName(tool)) continue;
             if (isToolAllowed is not null && !isToolAllowed(tool)) continue;
             result.Add(tool);
@@ -124,13 +128,14 @@ public static class SubagentDelegationPolicy
 
     /// <summary>
     /// Computes the deterministic SHA-256 group identifier for sibling subagents that share an identical
-    /// prompt prefix: <c>(parentTurnId, targetAgentId, sorted allowedTools, contextSummary)</c>.
+    /// prompt prefix: <c>(parentTurnId, targetAgentId, sorted allowedTools, contextSummary, modelTier)</c>.
     /// </summary>
     public static string ComputeSharedPrefixGroupId(
         Guid parentTurnId,
         string targetAgentId,
         IReadOnlyCollection<string> allowedTools,
-        string? contextSummary)
+        string? contextSummary,
+        SubagentModelTier modelTier = SubagentModelTier.Primary)
     {
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendLengthPrefixed(hasher, parentTurnId.ToString("N"));
@@ -144,6 +149,7 @@ public static class SubagentDelegationPolicy
             AppendLengthPrefixed(hasher, tool);
 
         AppendLengthPrefixed(hasher, contextSummary ?? "");
+        AppendLengthPrefixed(hasher, modelTier.ToString());
         return Convert.ToHexStringLower(hasher.GetHashAndReset());
     }
 

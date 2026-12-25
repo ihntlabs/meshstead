@@ -95,19 +95,23 @@ public static class ThreadPosting
     internal static async Task<IReadOnlySet<string>?> AccessibleRoomAgentsAsync(
         IQuerySession session, Room room, Person caller, CancellationToken ct)
     {
-        if (caller.Role == OrgRole.Admin || room.Agents.Count == 0) return null;
+        if (room.Agents.Count == 0) return null;
         var batch = session.CreateBatchQuery();
         var agentsRead = batch.Query<AgentDefinition>()
-            .Where(a => a.OrgId == room.OrgId && room.Agents.Contains(a.Id))
+            .Where(a => a.OrgId == room.OrgId && a.ArchivedAt == null && room.Agents.Contains(a.Id))
             .ToList();
-        var groupsRead = batch.Query<OrgGroup>()
-            .Where(g => g.OrgId == room.OrgId && g.Members.Contains(caller.Id))
-            .Select(g => g.Id)
-            .ToList();
+        var groupsRead = caller.Role == OrgRole.Admin
+            ? null
+            : batch.Query<OrgGroup>()
+                .Where(g => g.OrgId == room.OrgId && g.Members.Contains(caller.Id))
+                .Select(g => g.Id)
+                .ToList();
         await batch.Execute(ct);
-        var callerGroupIds = (await groupsRead).ToHashSet();
+        var callerGroupIds = groupsRead is null
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : (await groupsRead).ToHashSet();
         return (await agentsRead)
-            .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
+            .Where(a => GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroupIds))
             .Select(a => a.Id)
             .ToHashSet(StringComparer.Ordinal);
     }

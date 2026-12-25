@@ -14,13 +14,15 @@ import { Textarea } from '@/shared/ui/textarea'
 import { integrationsKey, safeDocsUrl } from '../composables/useIntegrations'
 import McpEnvEditor from './McpEnvEditor.vue'
 import McpJsonImportDialog from './McpJsonImportDialog.vue'
+import McpVettingSection from './McpVettingSection.vue'
 
 const integrations = inject(integrationsKey)!
 const form = computed(() => integrations.form)
 const {
   mcpError, mcpErrorHint, formOpen, editingSlug, selectedPresetId, selectedPresetDescription,
   visiblePresets, customSlugOpen, effectiveSlug, parsedArgsPreview, canSubmitMcp,
-  isSavingMcp, selectedCatalogEntry, jsonImporterOpen, jsonSnippet, jsonError, applyJsonSnippet,
+  isSavingMcp, mcpVetReport, mcpVetError, mcpVetState, mcpCriticalAck, runVetMcp,
+  selectedCatalogEntry, jsonImporterOpen, jsonSnippet, jsonError, applyJsonSnippet,
   setTransport, applyPreset, toggleCustomizeSlug, addEnvRow, removeEnvRow, onEnvKeyInput,
   toggleEnvSecret, cancelForm, submitMcp,
 } = integrations
@@ -64,7 +66,7 @@ const advancedBadgeText = computed(() => {
 
 <template>
   <Dialog v-model:open="dialogOpen">
-    <DialogContent class="max-h-[90dvh] max-w-2xl overflow-y-auto" data-mcp-form>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" data-mcp-form>
       <DialogHeader>
         <div class="flex flex-wrap items-start justify-between gap-2 pr-6">
           <div>
@@ -260,8 +262,8 @@ const advancedBadgeText = computed(() => {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="trusted">Trusted — follow tool read/write hints</SelectItem>
-                  <SelectItem value="untrusted">Untrusted — require human approval for every tool</SelectItem>
+                  <SelectItem value="trusted">Trusted: follow tool read/write hints</SelectItem>
+                  <SelectItem value="untrusted">Untrusted: require approval for every tool</SelectItem>
                 </SelectContent>
               </Select>
               <FieldDescription>Untrusted servers always require single-call human approval (never auto-approved).</FieldDescription>
@@ -285,6 +287,23 @@ const advancedBadgeText = computed(() => {
             </div>
           </div>
         </details>
+
+        <McpVettingSection
+          v-model:acknowledged="mcpCriticalAck"
+          :transport="form.transport"
+          :name="form.name"
+          :slug="effectiveSlug"
+          :command="form.command"
+          :args-text="form.argsText"
+          :url="form.url"
+          :auth-kind="form.authKind"
+          :auth-header-name="form.authHeaderName"
+          :env-rows="form.envRows"
+          :report="mcpVetReport"
+          :state="mcpVetState"
+          :error="mcpVetError"
+          @dry-run="runVetMcp"
+        />
 
         <DialogFooter class="gap-2 pt-1">
           <Button type="button" variant="outline" class="pointer-coarse:min-h-11" :disabled="isSavingMcp" data-mcp-cancel @click="cancelForm">Cancel</Button>

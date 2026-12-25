@@ -16,8 +16,8 @@ env:
 jobs:
   publish:
     name: Build and push (${{ matrix.image.name }})
-    runs-on: [self-hosted, linux, x64, build-01]
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -73,3 +73,5 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SOURCE_REVISION=${{ github.sha }}

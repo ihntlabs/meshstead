@@ -11,6 +11,7 @@ import { useSession } from '@/features/auth/store'
 const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
 const BoardsPage = () => import('@/features/boards/pages/BoardsPage.vue')
 const ListsPage = () => import('@/features/lists/pages/ListsPage.vue')
+const AppsPage = () => import('@/features/apps/pages/AppsPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -50,7 +51,7 @@ const LEGACY_TAB_REDIRECTS: Record<string, Record<string, { path: string; tab?: 
     plugins: { path: '/admin/integrations', tab: 'plugins' },
     oauth: { path: '/admin/integrations', tab: 'oauth' },
     webhooks: { path: '/admin/integrations', tab: 'webhooks' },
-    'lan-bridges': { path: '/admin/infrastructure', tab: 'lan-bridges' },
+    'lan-bridges': { path: '/admin/infrastructure', tab: 'hosts' },
   },
   '/settings/memory': {
     'external-memory': { path: '/admin/agents', tab: 'capabilities' },
@@ -84,6 +85,8 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/boards/:boardId', name: 'board-detail', component: BoardsPage, meta: { title: 'Boards' } },
       { path: '/lists', name: 'lists', component: ListsPage, meta: { title: 'Lists' } },
       { path: '/lists/:listId', name: 'list-detail', component: ListsPage, meta: { title: 'Lists' } },
+      { path: '/apps', name: 'apps', component: AppsPage, meta: { title: 'Apps' } },
+      { path: '/apps/:appId', name: 'app-detail', component: AppsPage, meta: { title: 'Apps' } },
 
       // Personal settings (6 pages, zero admin tabs)
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue'), meta: { title: 'Settings' } },
@@ -135,7 +138,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/audit', redirect: (to) => redirectWithQuery(to, '/admin/org', 'audit'), meta: { admin: true } },
       { path: '/admin/usage', redirect: (to) => redirectWithQuery(to, '/admin/agents', 'usage'), meta: { admin: true } },
       { path: '/admin/sandbox', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'sandbox'), meta: { admin: true } },
-      { path: '/admin/lan-bridges', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'lan-bridges'), meta: { admin: true } },
+      { path: '/admin/lan-bridges', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'hosts'), meta: { admin: true } },
       { path: '/admin/webhooks', redirect: (to) => redirectWithQuery(to, '/admin/integrations', 'webhooks'), meta: { admin: true } },
       { path: '/admin/network', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'network'), meta: { admin: true } },
       { path: '/admin/approvals', redirect: (to) => redirectWithQuery(to, '/admin/infrastructure', 'approvals'), meta: { admin: true } },

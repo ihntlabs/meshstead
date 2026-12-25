@@ -252,7 +252,9 @@ describe('AgentsPage containers', () => {
   it('a_new_agent_has_no_checkbox', async () => {
     const { wrapper } = await mountContainers(false)
 
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
 
     expect(wrapper.find('#agent-containers').exists()).toBe(false)
@@ -421,6 +423,7 @@ describe('AgentsPage', () => {
       'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
       'GET /api/admin/providers/openrouter/models': { status: 200, body: { models: null } },
       'GET /api/admin/tools': { status: 200, body: [] },
+      'PUT /api/agents/carlos': { status: 204 },
       'GET /api/admin/soul-templates': { status: 200, body: [] },
       'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
       'GET /api/rooms': { status: 200, body: [] },
@@ -429,7 +432,11 @@ describe('AgentsPage', () => {
     })
     const pinia = createPinia()
     setActivePinia(pinia)
-    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }],
+    })
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
     const pick = (name: string) => chooseOption(wrapper.get('#agent-provider').element, name)
     const model = () => (wrapper.get('input#agent-model').element as HTMLInputElement).value
@@ -459,21 +466,23 @@ describe('AgentsPage', () => {
     expect(wrapper.find('[data-model-routing-hint]').exists()).toBe(true)
     expect(wrapper.find('[data-model-routing]').exists()).toBe(false)
 
-    await wrapper.get('[data-add-backup]').trigger('click')
-    await chooseOption(wrapper.get('#agent-backup-provider-0').element, 'openrouter')
-    await wrapper.get('input#agent-backup-model-0').setValue('anthropic/claude-sonnet-4-6')
+    // Configure decoupled escalation model WITHOUT adding any fallbacks.
+    await chooseOption(wrapper.get('[data-escalation-provider]').element, 'openrouter')
+    await wrapper.get('[data-escalation-model]').setValue('anthropic/claude-sonnet-4-6')
 
     expect(wrapper.find('[data-model-routing]').exists()).toBe(true)
     expect(wrapper.find('[data-model-routing-triggers]').exists()).toBe(false)
 
     await wrapper.get('[data-model-routing-enabled]').trigger('click')
     expect(wrapper.find('[data-model-routing-triggers]').exists()).toBe(true)
+    expect(wrapper.get('[data-routing-classifier-link]').attributes('href')).toBe('/admin/agents?tab=capabilities')
 
-    // Unchecking all 4 triggers surfaces validation error and disables Save.
+    // Unchecking all triggers surfaces validation error and disables Save.
     await wrapper.get('[data-routing-high-effort]').trigger('click')
     await wrapper.get('[data-routing-doom-loop]').trigger('click')
     await wrapper.get('[data-routing-verification]').trigger('click')
     await wrapper.get('[data-routing-context-overflow]').trigger('click')
+    await wrapper.get('[data-routing-complex-task]').trigger('click')
 
     expect(wrapper.find('[data-model-routing-error]').exists()).toBe(true)
     expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
@@ -487,18 +496,82 @@ describe('AgentsPage', () => {
     await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
 
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
-    expect(JSON.parse(put![1]!.body as string).modelRouting).toEqual({
+    const saved = JSON.parse(put![1]!.body as string)
+    expect(saved.fallbacks).toEqual([])
+    expect(saved.escalationModel).toEqual({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4-6' })
+    expect(saved.modelRouting).toEqual({
       enabled: true,
       escalateOnHighEffort: true,
       escalateOnDoomLoop: false,
       escalateOnVerificationFailure: true,
       escalateOnContextOverflow: false,
+      escalateOnComplexTask: false,
+      useAdvisorBeforeEscalation: false,
     })
 
-    // Removing the last fallback automatically disables routing cleanly.
+    // Adding and removing a fallback MUST NOT disable automatic escalation.
+    await wrapper.get('[data-add-backup]').trigger('click')
+    await chooseOption(wrapper.get('#agent-backup-provider-0').element, 'openrouter')
+    await wrapper.get('input#agent-backup-model-0').setValue('fallback/model')
     await wrapper.get('button[aria-label="Remove fallback 1"]').trigger('click')
+    expect(wrapper.find('[data-model-routing]').exists()).toBe(true)
+    expect(wrapper.get('[data-model-routing-enabled]').attributes('aria-checked')).toBe('true')
+
+    // Clearing escalation model disables automatic escalation and sends clearEscalationModel on save.
+    await wrapper.get('[data-escalation-clear]').trigger('click')
     expect(wrapper.find('[data-model-routing]').exists()).toBe(false)
     expect(wrapper.find('[data-model-routing-hint]').exists()).toBe(true)
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length).toBeGreaterThan(1))
+    const secondPut = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)
+    const cleared = JSON.parse(secondPut![1]!.body as string)
+    expect(cleared.escalationModel).toBeNull()
+    expect(cleared.clearEscalationModel).toBe(true)
+  })
+
+  it('consult_advisor_before_escalation_satisfies_trigger_validation_and_saves', async () => {
+    const { wrapper, fetchMock } = await mountTwoProviders()
+
+    expect(wrapper.find('[data-routing-advisor-before-escalation]').exists()).toBe(false)
+
+    await chooseOption(wrapper.get('[data-escalation-provider]').element, 'openrouter')
+    await wrapper.get('[data-escalation-model]').setValue('anthropic/claude-sonnet-4-6')
+    await wrapper.get('[data-model-routing-enabled]').trigger('click')
+
+    const advisorCheckbox = wrapper.get('[data-routing-advisor-before-escalation]')
+    const advisorRow = advisorCheckbox.element.closest('label')!
+    expect(advisorRow.textContent).toContain('Consult advisor before escalating')
+    expect(advisorCheckbox.attributes('aria-checked')).toBe('false')
+
+    // Uncheck the other 5 triggers so advisor consultation is the only selected option.
+    await wrapper.get('[data-routing-high-effort]').trigger('click')
+    await wrapper.get('[data-routing-doom-loop]').trigger('click')
+    await wrapper.get('[data-routing-verification]').trigger('click')
+    await wrapper.get('[data-routing-context-overflow]').trigger('click')
+    await wrapper.get('[data-routing-complex-task]').trigger('click')
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(true)
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
+
+    await advisorCheckbox.trigger('click')
+    expect(advisorCheckbox.attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-model-routing-error]').exists()).toBe(false)
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const saved = JSON.parse(put![1]!.body as string)
+    expect(saved.modelRouting).toEqual({
+      enabled: true,
+      escalateOnHighEffort: false,
+      escalateOnDoomLoop: false,
+      escalateOnVerificationFailure: false,
+      escalateOnContextOverflow: false,
+      escalateOnComplexTask: false,
+      useAdvisorBeforeEscalation: true,
+    })
   })
 
   it('changing_the_provider_clears_the_model', async () => {
@@ -531,7 +604,9 @@ describe('AgentsPage', () => {
 
   it('a_model_typed_before_the_providers_arrive_is_kept', async () => {
     const { wrapper, release } = await mountToolsPage({ deferProviders: true })
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     await wrapper.get('input#agent-model').setValue('typed-early')
 
@@ -546,7 +621,9 @@ describe('AgentsPage', () => {
     fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     )
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     await wrapper.get('input#agent-id').setValue('ada')
     await wrapper.get('input#agent-model').setValue('deepseek-flash')
@@ -864,7 +941,9 @@ describe('AgentsPage', () => {
     fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     )
-    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await wrapper.get('[data-open-add-agent]').trigger('click')
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-choose-agent-native]')!.click()
     await flush()
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
     await wrapper.get('input#agent-id').setValue('ada')
@@ -905,7 +984,11 @@ describe('AgentsPage', () => {
     const fetchMock = vi.mocked(globalThis.fetch)
     const pinia = createPinia()
     setActivePinia(pinia)
-    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }],
+    })
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
 
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
@@ -973,7 +1056,11 @@ describe('AgentsPage', () => {
     setActivePinia(pinia)
     // The app shell loads this same directory itself; give it one already so only the page's load can fail.
     useChat().rooms = [{ id: 'r0', kind: 'Private', name: 'A room', agents: [], people: [], owner: null, canManage: false, archivedAt: null, archivedBy: null }]
-    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }],
+    })
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')

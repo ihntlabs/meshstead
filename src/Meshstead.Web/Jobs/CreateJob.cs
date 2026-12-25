@@ -22,6 +22,8 @@ public sealed record CreateJobInput(
 
 public static class CreateJobEndpoint
 {
+    public const string PersonalExternalJobRefusal = "Personal bridged device agents cannot run unattended scheduled jobs or webhooks.";
+
     public sealed record PreparedCreate(
         Organization Org,
         Job Job,
@@ -61,8 +63,10 @@ public static class CreateJobEndpoint
             .Where(g => g.OrgId == caller.OrgId && g.Members.Contains(caller.Id))
             .ToListAsync(ct);
         var groupIds = groups.Select(g => g.Id).ToHashSet();
-        if (!GroupAccess.CanAccessAgent(agent, caller.Role, groupIds))
+        if (!GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, groupIds))
             return (Refusals.BadRequest("You don't have access to that agent."), null);
+        if (agent.IsPersonalExternal)
+            return (Refusals.BadRequest(PersonalExternalJobRefusal), null);
 
         if (!AgentId.TryParse(agent.Id, out var agentId))
             return (Refusals.BadRequest("That agent id is invalid."), null);
@@ -82,6 +86,8 @@ public static class CreateJobEndpoint
         }
         else
         {
+            if (agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null)
+                return (Refusals.BadRequest("Workspace host agents require a shared target room for scheduled jobs."), null);
             var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
             var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
             if (existingPrivate is null)

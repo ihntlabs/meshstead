@@ -57,6 +57,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PostRetryTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
         GetMailCalConfigRequests, PostMailCalConfigRequestCancel, GetEgressApprovals, PostEgressApprovalDecide,
+        GetBrowserSession, PostSaveBrowserSession, PostStartBrowserRecording, PostStopBrowserRecording,
+        GetRoomWorkspaceBinding, PutRoomWorkspaceBinding,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
@@ -88,6 +90,13 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.PostMailCalConfigRequestCancel, Caller.Outsider, 404);
         rows.Add(Route.GetEgressApprovals, Caller.Outsider, 404);
         rows.Add(Route.PostEgressApprovalDecide, Caller.Outsider, 404);
+        rows.Add(Route.GetBrowserSession, Caller.Outsider, 404);
+        rows.Add(Route.PostSaveBrowserSession, Caller.Outsider, 404);
+        rows.Add(Route.PostStartBrowserRecording, Caller.Outsider, 404);
+        rows.Add(Route.PostStopBrowserRecording, Caller.Outsider, 404);
+        rows.Add(Route.GetRoomWorkspaceBinding, Caller.Outsider, 404);
+        rows.Add(Route.PutRoomWorkspaceBinding, Caller.Outsider, 404);
+        rows.Add(Route.PutRoomWorkspaceBinding, Caller.Member, 403);
         return rows;
     }
 
@@ -129,6 +138,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostMailCalConfigRequestCancel: s.Post.Url($"/api/threads/{thread}/mail-cal-config-requests/{Guid.NewGuid()}/cancel"); break;
             case Route.GetEgressApprovals: s.Get.Url($"/api/threads/{thread}/egress-approvals"); break;
             case Route.PostEgressApprovalDecide: s.Post.Json(new { decision = "once" }).ToUrl($"/api/egress-approvals/{Guid.NewGuid()}/decide"); break;
+            case Route.GetBrowserSession: s.Get.Url($"/api/threads/{thread}/browser-session?agent=jules"); break;
+            case Route.PostSaveBrowserSession: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/browser-session/save"); break;
+            case Route.PostStartBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/start"); break;
+            case Route.PostStopBrowserRecording: s.Post.Json(new { agent = "" }).ToUrl($"/api/threads/{thread}/screen/recording/stop"); break;
+            case Route.GetRoomWorkspaceBinding: s.Get.Url($"/api/rooms/{room}/workspace-binding"); break;
+            case Route.PutRoomWorkspaceBinding: s.Put.Json(new { targetKind = "invalid_kind" }).ToUrl($"/api/rooms/{room}/workspace-binding"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;
@@ -453,5 +468,87 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty();
         tracked.Sent.MessagesOf<RoomArchived>().ShouldBeEmpty();
         tracked.Sent.MessagesOf<EngagementChanged>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task apps_routes_refuse_with_fixed_problem_bodies()
+    {
+        var org = await OrgAsync();
+        var missingAppId = Guid.NewGuid();
+        var orgAppId = Guid.NewGuid();
+        var personalAppId = Guid.NewGuid();
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var orgInfo = await s.LoadAsync<Person>(org.Owner);
+            var now = DateTimeOffset.UtcNow;
+            s.Store(new Meshstead.Apps.MeshsteadApp
+            {
+                Id = orgAppId,
+                OrgId = orgInfo!.OrgId,
+                Slug = "org-tracker",
+                Name = "Org Tracker",
+                ScopeKind = Meshstead.Apps.AppScopeKind.Org,
+                OwnerPersonId = org.Owner,
+                CurrentVersion = 1,
+                CurrentArtifactId = Meshstead.Artifacts.ArtifactIds.New(),
+                BundleBytes = 10,
+                BundleSha256 = "abc",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+            s.Store(new Meshstead.Apps.MeshsteadApp
+            {
+                Id = personalAppId,
+                OrgId = orgInfo.OrgId,
+                Slug = "private-tracker",
+                Name = "Private Tracker",
+                ScopeKind = Meshstead.Apps.AppScopeKind.Personal,
+                OwnerPersonId = org.Owner,
+                CurrentVersion = 1,
+                CurrentArtifactId = Meshstead.Artifacts.ArtifactIds.New(),
+                BundleBytes = 10,
+                BundleSha256 = "def",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        async Task ExpectProblemAsync(Guid caller, Action<Alba.Scenario> req, int status)
+        {
+            var res = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(caller);
+                req(s);
+                s.StatusCodeShouldBe(status);
+            });
+            (await res.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(status));
+            res.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        }
+
+        // Unseen personal app and missing app both return identical 404 problem bodies.
+        foreach (var id in new[] { missingAppId, personalAppId })
+        {
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/bundle"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Put.Json(new { name = "x", scopeKind = "Org" }).ToUrl($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { version = 1 }).ToUrl($"/api/apps/{id}/rollback"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/state"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{id}/state/count"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}/state/count"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { sql = "SELECT 1" }).ToUrl($"/api/apps/{id}/db/query"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { sql = "SELECT 1" }).ToUrl($"/api/apps/{id}/db/exec"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/files"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Post.Json(new { fileName = "a.txt", dataBase64 = "aGk=" }).ToUrl($"/api/apps/{id}/files"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Get.Url($"/api/apps/{id}/files/{Guid.NewGuid()}"), 404);
+            await ExpectProblemAsync(org.Outsider, s => s.Delete.Url($"/api/apps/{id}/files/{Guid.NewGuid()}"), 404);
+        }
+
+        // Non-owner member can read Org app, cannot manage it (403 fixed problem body).
+        await ExpectProblemAsync(org.Member, s => s.Put.Json(new { name = "", scopeKind = "Org" }).ToUrl($"/api/apps/{orgAppId}"), 403);
+        await ExpectProblemAsync(org.Member, s => s.Post.Json(new { version = 0 }).ToUrl($"/api/apps/{orgAppId}/rollback"), 403);
+        await ExpectProblemAsync(org.Member, s => s.Delete.Url($"/api/apps/{orgAppId}"), 403);
     }
 }

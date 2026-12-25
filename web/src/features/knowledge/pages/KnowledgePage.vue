@@ -174,7 +174,7 @@ async function openSyncSection() {
               <CardTitle>{{ selectedCollection.name }}</CardTitle>
               <CardDescription>
                 <span class="font-mono text-xs">{{ selectedCollection.slug }}</span>
-                <template v-if="selectedCollection.description"> — {{ selectedCollection.description }}</template>
+                <template v-if="selectedCollection.description"> · {{ selectedCollection.description }}</template>
               </CardDescription>
             </div>
             <div v-if="selectedCollection.canManage" class="flex shrink-0 gap-2">
@@ -440,7 +440,7 @@ async function openSyncSection() {
             <div v-if="selectedCollection.source.lastSyncedAt || selectedCollection.source.lastSyncError" class="text-xs text-muted-foreground">
               <div v-if="selectedCollection.source.lastSyncedAt">
                 Last synced: {{ new Date(selectedCollection.source.lastSyncedAt).toLocaleString() }}
-                <span v-if="selectedCollection.source.lastSyncSummary"> — {{ selectedCollection.source.lastSyncSummary }}</span>
+                <span v-if="selectedCollection.source.lastSyncSummary"> · {{ selectedCollection.source.lastSyncSummary }}</span>
               </div>
               <div v-if="selectedCollection.source.lastSyncError" class="text-destructive">
                 Last error: {{ selectedCollection.source.lastSyncError }}

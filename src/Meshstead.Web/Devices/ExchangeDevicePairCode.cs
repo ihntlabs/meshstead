@@ -61,6 +61,11 @@ public static class ExchangeDevicePairCodeEndpoint
             if (loaded.Org is null || !loaded.Org.AllowLanBridges)
                 return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = NodeAccess.LanBridgeDisabledRefusal };
         }
+        else if (loaded.Code.Kind == NodeDeviceKind.WorkspaceHost)
+        {
+            if (loaded.Org is null || !loaded.Org.AllowWorkspaceHosts)
+                return new ProblemDetails { Status = StatusCodes.Status403Forbidden, Title = WorkspaceHostAccess.DisabledRefusal };
+        }
         else
         {
             if (loaded.Person is null || loaded.Person.DisabledAt is not null || loaded.Person.OrgId != loaded.Code.OrgId || !Enum.IsDefined(loaded.Person.Role))
@@ -100,6 +105,9 @@ public static class ExchangeDevicePairCodeEndpoint
             BridgeScope = code.Kind == NodeDeviceKind.LanBridge
                 ? (code.InitialBridgeScope ?? new LanBridgeScope())
                 : null,
+            HostScope = code.Kind == NodeDeviceKind.WorkspaceHost
+                ? (code.InitialHostScope ?? new WorkspaceHostScope())
+                : null,
             Name = deviceName,
             TokenHash = tokenHash,
             TokenPrefix = displayPrefix,
@@ -129,7 +137,12 @@ public static class ExchangeDevicePairCodeEndpoint
     {
         if (!string.IsNullOrWhiteSpace(requestName)) return requestName.Trim();
         if (!string.IsNullOrWhiteSpace(suggestedName)) return suggestedName.Trim();
-        return kind == NodeDeviceKind.LanBridge ? "Home LAN Bridge" : "My device";
+        return kind switch
+        {
+            NodeDeviceKind.LanBridge => "Home LAN Bridge",
+            NodeDeviceKind.WorkspaceHost => "Workspace Host",
+            _ => "My device",
+        };
     }
 
     private static string? Truncate(string? value, int max)

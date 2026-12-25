@@ -1,0 +1,253 @@
+/*
+  Meshstead Documentation & Landing Theme
+  Mapped directly onto the app's Garden light & dark semantic tokens.
+  Zero generic blue/purple AI gradients; WCAG AA contrast in both modes.
+*/
+
+:root {
+  /* Fonts */
+  --vp-font-family-base: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --ms-font-display: "Literata Variable", Georgia, "Times New Roman", serif;
+  --vp-font-family-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Garden Light tokens */
+  --vp-c-bg: #f5f6f0;
+  --vp-c-bg-alt: #eceee5;
+  --vp-c-bg-elv: #fdfdfa;
+  --vp-c-bg-soft: #fdfdfa;
+
+  --vp-c-border: #dde1d5;
+  --vp-c-divider: #dde1d5;
+  --vp-c-gutter: #dde1d5;
+
+  --vp-c-text-1: #23291f;
+  --vp-c-text-2: #596254;
+  --vp-c-text-3: #596254;
+
+  --vp-c-default-1: #dde1d5;
+  --vp-c-default-2: #e8ece1;
+  --vp-c-default-3: #eceee6;
+  --vp-c-default-soft: #e8ece1;
+
+  --vp-c-brand-1: #2e6b4e;
+  --vp-c-brand-2: #24573f;
+  --vp-c-brand-3: #2e6b4e;
+  --vp-c-brand-soft: rgb(46 107 78 / 0.12);
+
+  /* Semantic accents */
+  --ms-primary-fg: #f6fbf7;
+  --ms-hearth: #e2a72e;
+  --ms-hearth-text: #7a5207;
+  --ms-accent: #fbebc4;
+  --ms-accent-fg: #4a3511;
+  --ms-bubble-mine: #dcebdf;
+  --ms-bubble-mine-fg: #1d3326;
+  --ms-bubble-agent: #fdf4df;
+  --ms-bubble-agent-fg: #3d2c0e;
+  --ms-notice: #f2effa;
+  --ms-notice-border: #d3cbee;
+  --ms-notice-fg: #2e2650;
+  --ms-notice-strong: #5a49a8;
+  --ms-danger: #b0372b;
+  --ms-danger-soft: rgb(176 55 43 / 0.1);
+  --ms-code-bg: #eef0e8;
+  --ms-code-inline: rgb(35 41 31 / 0.07);
+  --ms-shadow-1: 0 1px 2px rgb(52 60 40 / 0.06), 0 4px 14px -6px rgb(52 60 40 / 0.12);
+  --ms-shadow-2: 0 2px 6px rgb(52 60 40 / 0.08), 0 18px 44px -18px rgb(52 60 40 / 0.24);
+  --ms-radius: 0.875rem;
+  --ms-radius-lg: 1.25rem;
+  --ms-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* VitePress derived component tokens */
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #f6fbf7;
+  --vp-button-brand-bg: #2e6b4e;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #f6fbf7;
+  --vp-button-brand-hover-bg: #24573f;
+  --vp-button-brand-active-bg: #1e4834;
+
+  --vp-button-alt-border: #c9cfbf;
+  --vp-button-alt-text: #23291f;
+  --vp-button-alt-bg: #fdfdfa;
+  --vp-button-alt-hover-border: #2e6b4e;
+  --vp-button-alt-hover-text: #2e6b4e;
+  --vp-button-alt-hover-bg: #eceee6;
+
+  --vp-code-block-bg: var(--ms-code-bg);
+  --vp-code-tab-bg: var(--ms-code-bg);
+  --vp-code-copy-code-bg: #fdfdfa;
+  --vp-code-copy-code-hover-bg: #e8ece1;
+  --vp-code-color: #23291f;
+  --vp-code-bg: var(--ms-code-inline);
+
+  --vp-nav-bg-color: color-mix(in srgb, var(--vp-c-bg) 88%, transparent);
+  --vp-sidebar-bg-color: var(--vp-c-bg-alt);
+  --vp-local-search-bg: var(--vp-c-bg-elv);
+
+  /* Custom blocks */
+  --vp-custom-block-tip-border: #b8d3c2;
+  --vp-custom-block-tip-text: #1d3326;
+  --vp-custom-block-tip-bg: #e7f0e9;
+
+  --vp-custom-block-info-border: var(--ms-notice-border);
+  --vp-custom-block-info-text: var(--ms-notice-fg);
+  --vp-custom-block-info-bg: var(--ms-notice);
+
+  --vp-custom-block-warning-border: #e7ca88;
+  --vp-custom-block-warning-text: #4a3511;
+  --vp-custom-block-warning-bg: #fdf4df;
+
+  --vp-custom-block-danger-border: #e2b4ae;
+  --vp-custom-block-danger-text: #5a1c15;
+  --vp-custom-block-danger-bg: #fbeceb;
+}
+
+.dark {
+  /* Garden Dark tokens */
+  --vp-c-bg: #181c17;
+  --vp-c-bg-alt: #141813;
+  --vp-c-bg-elv: #232922;
+  --vp-c-bg-soft: #20251f;
+
+  --vp-c-border: #313830;
+  --vp-c-divider: #313830;
+  --vp-c-gutter: #2a3029;
+
+  --vp-c-text-1: #e8ebe2;
+  --vp-c-text-2: #a3ab9b;
+  --vp-c-text-3: #9aa392;
+
+  --vp-c-default-1: #313830;
+  --vp-c-default-2: #283026;
+  --vp-c-default-3: #252b23;
+  --vp-c-default-soft: #283026;
+
+  --vp-c-brand-1: #84c9a0;
+  --vp-c-brand-2: #9ad4b1;
+  --vp-c-brand-3: #84c9a0;
+  --vp-c-brand-soft: rgb(132 201 160 / 0.16);
+
+  /* Semantic accents */
+  --ms-primary-fg: #0f2419;
+  --ms-hearth: #f2bd4c;
+  --ms-hearth-text: #f2bd4c;
+  --ms-accent: #3a3019;
+  --ms-accent-fg: #f6e2b4;
+  --ms-bubble-mine: #23392b;
+  --ms-bubble-mine-fg: #dcefe2;
+  --ms-bubble-agent: #2d2717;
+  --ms-bubble-agent-fg: #f4e6c4;
+  --ms-notice: #25223a;
+  --ms-notice-border: #463f70;
+  --ms-notice-fg: #e6e1fb;
+  --ms-notice-strong: #b9aaf2;
+  --ms-danger: #f0968a;
+  --ms-danger-soft: rgb(240 150 138 / 0.14);
+  --ms-code-bg: #141813;
+  --ms-code-inline: rgb(232 235 226 / 0.1);
+  --ms-shadow-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.45);
+  --ms-shadow-2: 0 4px 12px rgb(0 0 0 / 0.35), 0 22px 48px -20px rgb(0 0 0 / 0.65);
+
+  --vp-button-brand-text: #0f2419;
+  --vp-button-brand-bg: #84c9a0;
+  --vp-button-brand-hover-text: #0f2419;
+  --vp-button-brand-hover-bg: #9ad4b1;
+  --vp-button-brand-active-bg: #71b88e;
+
+  --vp-button-alt-border: #3e473b;
+  --vp-button-alt-text: #e8ebe2;
+  --vp-button-alt-bg: #20251f;
+  --vp-button-alt-hover-border: #84c9a0;
+  --vp-button-alt-hover-text: #84c9a0;
+  --vp-button-alt-hover-bg: #283026;
+
+  --vp-code-copy-code-bg: #232922;
+  --vp-code-copy-code-hover-bg: #283026;
+  --vp-code-color: #e8ebe2;
+
+  --vp-custom-block-tip-border: #385c46;
+  --vp-custom-block-tip-text: #dcefe2;
+  --vp-custom-block-tip-bg: #1e2d23;
+
+  --vp-custom-block-warning-border: #6b5420;
+  --vp-custom-block-warning-text: #f4e6c4;
+  --vp-custom-block-warning-bg: #2d2717;
+
+  --vp-custom-block-danger-border: #7a3c35;
+  --vp-custom-block-danger-text: #f8d2cd;
+  --vp-custom-block-danger-bg: #2e1d1b;
+}
+
+/* Display typography */
+.VPNavBarTitle .title,
+.vp-doc h1,
+.vp-doc h2 {
+  font-family: var(--ms-font-display);
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h1 {
+  font-weight: 600;
+  line-height: 1.18;
+}
+
+.vp-doc h2 {
+  font-weight: 600;
+  border-top-color: var(--vp-c-divider);
+}
+
+.VPNavBarTitle .logo {
+  border-radius: 7px;
+}
+
+.VPNavBar {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid color-mix(in srgb, var(--vp-c-divider) 70%, transparent);
+}
+
+.vp-doc a {
+  text-underline-offset: 0.2em;
+}
+
+.vp-doc div[class*="language-"] {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: var(--ms-radius);
+}
+
+.vp-doc table {
+  border-radius: 0.625rem;
+  overflow: hidden;
+}
+
+.vp-doc th {
+  background-color: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc tr:nth-child(2n) {
+  background-color: color-mix(in srgb, var(--vp-c-bg-soft) 55%, transparent);
+}
+
+.vp-doc .custom-block {
+  border-radius: var(--ms-radius);
+}
+
+/* Remove VitePress extra padding on our full-width landing page */
+.VPContent.is-home {
+  padding-top: var(--vp-nav-height) !important;
+}
+
+/* Subtle custom page layout width reset */
+.ms-landing-wrap {
+  width: 100%;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+}
+
+/* Ensure crisp focus rings everywhere */
+:is(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}

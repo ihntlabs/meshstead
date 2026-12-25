@@ -65,10 +65,13 @@ public sealed record GitTransport(string Kind, string Host,
 /// transport descriptors; absent (a core from before it, or a run with no Git connection) there are none and the command's
 /// environment is unchanged. <see cref="SecretEnvironment"/>, protocol 9, carries ephemeral secret environment variables for
 /// this single command only and is omitted from serialization when null and excluded from <see cref="ToString"/>.
+/// <see cref="CodeModeToken"/>, protocol 11, carries an ephemeral per-command Code Mode bearer token for <c>p-</c>/<c>r-</c>
+/// workspaces only; it is omitted from serialization when null and redacted to <c>HasCodeModeToken = true</c> in <see cref="ToString"/>.
 /// </summary>
 public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null,
     IReadOnlyList<GitTransport>? GitTransports = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? SecretEnvironment = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? SecretEnvironment = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CodeModeToken = null)
 {
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
@@ -78,6 +81,7 @@ public sealed record RunRequest(string Command, string? Stdin, int TimeoutSecond
         if (CommandSeconds is not null) builder.Append(", CommandSeconds = ").Append(CommandSeconds);
         if (GitTransports is not null) builder.Append(", GitTransportsCount = ").Append(GitTransports.Count);
         if (SecretEnvironment is not null) builder.Append(", SecretCount = ").Append(SecretEnvironment.Count);
+        if (CodeModeToken is not null) builder.Append(", HasCodeModeToken = true");
         return true;
     }
 }
@@ -159,10 +163,11 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// socket: a core of 7 refuses a sandbox below 7 a run carrying descriptors, as above, so they deploy together again.
 /// 9 added <see cref="RunRequest.SecretEnvironment"/> for per-command ephemeral secret injection.
 /// 10 added targeted file edit (<c>/files/edit</c>), workspace search (<c>/search</c>), and persistent background processes (<c>/processes</c>).
+/// 11 added <see cref="RunRequest.CodeModeToken"/> for per-command ephemeral Code Mode RPC (<c>MESHSTEAD_CODE_MODE_URL</c> / <c>MESHSTEAD_CODE_MODE_TOKEN</c>) on <c>p-</c>/<c>r-</c> workspaces.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 10;
+    public const int Current = 11;
 }
 
 /// <summary>The listening loopback TCP ports in a running workspace machine (excluding the egress forwarder on 3128).</summary>
@@ -245,6 +250,10 @@ public static class SandboxLimits
     public const int MaxSecretEnvVars = 32;
     /// <summary>The maximum UTF-8 byte length of a single injected secret value.</summary>
     public const int MaxSecretValueBytes = 8_192;
+    /// <summary>Minimum length of a per-command Code Mode bearer token (<see cref="RunRequest.CodeModeToken"/>).</summary>
+    public const int CodeModeMinTokenLength = 32;
+    /// <summary>Maximum length of a per-command Code Mode bearer token (<see cref="RunRequest.CodeModeToken"/>).</summary>
+    public const int CodeModeMaxTokenLength = 256;
 }
 
 /// <summary>The titles of the lifecycle routes' refusals, as the sandbox's problems carry them.</summary>

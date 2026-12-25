@@ -99,7 +99,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
       'GET /api/me/api-keys': { status: 200, body: [] },
     })
-    expect(creds.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Secrets', 'API keys'])
+    expect(creds.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Secrets', 'API keys', 'Browser profiles'])
     expect(creds.wrapper.text()).toContain('No saved secrets yet')
 
     await creds.wrapper.get('[data-tab="api-keys"]').trigger('click')
@@ -156,10 +156,11 @@ describe('consolidated settings and admin screens', () => {
         status: 200,
         body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } },
       },
+      'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/admin/network': { status: 200, body: [] },
       'GET /api/admin/standing-approvals': { status: 200, body: [] },
     })
-    expect(infra.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'])
+    expect(infra.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sandbox', 'Hosts & bridges', 'Network rules', 'Approvals'])
     expect(infra.wrapper.text()).toContain('Connected.')
 
     await infra.wrapper.get('[data-tab="network"]').trigger('click')
@@ -192,6 +193,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/gif': { status: 200, body: { kind: 'off', keySet: false, keyLast4: null } },
       'GET /api/admin/voice': { status: 200, body: {} },
       'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
+      'GET /api/admin/decision-classifier': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, timeoutMs: 1500, confidenceThreshold: 0.75, triageOptionalTurns: true, routeModelComplexity: true, gateBackgroundLearners: true, keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
       'GET /api/admin/external-memory': { status: 200, body: { orgId: 'o1', providerKind: 'None', baseUrl: '', bankPrefix: '', apiKeySet: false, mode: 'Augment', timeoutSeconds: 3, isolatePrivateByAgent: false, bankMappings: [] } },
       'GET /api/admin/memory/reconciliation': { status: 200, body: { cron: '15 3 * * *', lastRun: null } },

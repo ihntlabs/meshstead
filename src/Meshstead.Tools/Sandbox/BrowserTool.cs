@@ -1,8 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Marten;
 using Meshstead.Artifacts;
+using Meshstead.BrowserProfiles;
+using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools.BrowserProfiles;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -21,12 +25,19 @@ public sealed class BrowserTool : ITool
 
     private static readonly IReadOnlyDictionary<string, string> EmptyEnv = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    public static McpServer BuiltInServer(OrgId org) => new()
+    public static McpServer BuiltInServer(OrgId org) => ServerFor(org, scope: null);
+
+    public static McpServer ServerFor(OrgId org, BrowserProfileScope? scope) => new()
     {
         Id = Guid.Empty,
         OrgId = org.Value,
-        Slug = BuiltInSlug,
-        Name = "Built-in Browser",
+        Slug = scope?.ServerSlug ?? BuiltInSlug,
+        Name = scope?.ScopeKind switch
+        {
+            BrowserProfileScopeKind.Personal => "Built-in Browser (Personal Profile)",
+            BrowserProfileScopeKind.Job => "Built-in Browser (Job Profile)",
+            _ => "Built-in Browser",
+        },
         Transport = McpTransportKind.Stdio,
         Command = WrapperCommand,
         Args = [],
@@ -35,40 +46,8 @@ public sealed class BrowserTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Controls the built-in Chromium browser inside your workspace desktop (DISPLAY=:99). Use `navigate` to open a URL, " +
-        "`snapshot` to inspect interactive element refs, `click`/`type`/`fill_form`/`press_key`/`select_option` to interact, " +
-        "`screenshot` to capture and automatically attach a PNG in chat, and `share_screen` to open and share your live desktop screen in chat so the user can watch or take control.",
-        """
-        {
-          "type": "object",
-          "properties": {
-            "action": {
-              "type": "string",
-              "enum": ["navigate", "snapshot", "screenshot", "share_screen", "click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "tabs", "navigate_back", "evaluate", "run_code", "close"],
-              "description": "Browser action to perform."
-            },
-            "url": { "type": "string", "description": "URL for navigate." },
-            "ref": { "type": "string", "description": "Target element ref from snapshot." },
-            "element": { "type": "string", "description": "Human-readable element description for click/type/hover/select_option." },
-            "text": { "type": "string", "description": "Text to type or wait_for." },
-            "submit": { "type": "boolean", "description": "Whether to press Enter after typing." },
-            "fields": { "type": "array", "description": "Form fields array for fill_form." },
-            "key": { "type": "string", "description": "Key name for press_key (e.g. Enter, Tab, Escape)." },
-            "values": { "type": "array", "items": { "type": "string" }, "description": "Option values for select_option." },
-            "time": { "type": "number", "description": "Seconds to wait for wait_for." },
-            "text_gone": { "type": "string", "description": "Text to wait until gone for wait_for." },
-            "full_page": { "type": "boolean", "description": "Capture full scrollable page for screenshot." },
-            "code": { "type": "string", "description": "Playwright JS async function for run_code." },
-            "function": { "type": "string", "description": "JS function for evaluate." },
-            "tab_action": { "type": "string", "enum": ["list", "new", "close", "select"], "description": "Action for tabs." },
-            "index": { "type": "integer", "description": "Zero-based tab index for tabs." },
-            "title": { "type": "string", "description": "Short label for share_screen (e.g. 'Live Desktop Screen')." },
-            "interactive": { "type": "boolean", "description": "For share_screen: set true when asking the user to take control (login/CAPTCHA)." },
-            "args": { "type": "object", "description": "Optional raw Playwright MCP arguments object." }
-          },
-          "required": ["action"]
-        }
-        """,
+        "Chromium on DISPLAY=:99. Screenshots attach; share_screen shares desktop; save/clear_profile persist private sessions.",
+        """{"type":"object","properties":{"action":{"type":"string","enum":["navigate","snapshot","screenshot","share_screen","click","type","fill_form","press_key","select_option","hover","wait_for","tabs","navigate_back","evaluate","run_code","save_profile","clear_profile","close"]},"url":{"type":"string"},"ref":{"type":"string"},"element":{"type":"string"},"text":{"type":"string"},"submit":{"type":"boolean"},"fields":{"type":"array"},"key":{"type":"string"},"values":{"type":"array","items":{"type":"string"}},"time":{"type":"number"},"text_gone":{"type":"string"},"full_page":{"type":"boolean"},"code":{"type":"string"},"function":{"type":"string"},"tab_action":{"type":"string","enum":["list","new","close","select"]},"index":{"type":"integer"},"title":{"type":"string"},"interactive":{"type":"boolean"},"args":{"type":"object"}},"required":["action"]}""",
         ToolEffect.Write,
         ToolLimits.Ordinary,
         Group: ToolGroups.Workspace);
@@ -83,27 +62,136 @@ public sealed class BrowserTool : ITool
         if (!CommandRun.TryParse(call.ArgumentsJson, out var root))
             return ToolResult.Fail("The arguments were not a JSON object.", visibility);
 
-        if (root.TryGetProperty("action", out var actEl)
-            && actEl.ValueKind == JsonValueKind.String
-            && string.Equals(actEl.GetString()?.Trim(), "share_screen", StringComparison.Ordinal))
+        var action = root.TryGetProperty("action", out var actEl) && actEl.ValueKind == JsonValueKind.String
+            ? actEl.GetString()?.Trim()
+            : null;
+
+        if (string.Equals(action, "share_screen", StringComparison.Ordinal))
         {
             return await ShareScreenAsync(root, ctx, workspace, services, visibility, ct);
+        }
+
+        var profileScope = await ResolveProfileScopeIfAvailableAsync(ctx, services, ct);
+        var sessionManager = services.GetService<BrowserProfileSessionManager>();
+        var profileStore = services.GetService<BrowserProfileStore>();
+
+        if (string.Equals(action, "save_profile", StringComparison.Ordinal))
+        {
+            return await SaveProfileAsync(profileScope, ctx, workspace, services, sessionManager, profileStore, visibility, ct);
+        }
+
+        if (string.Equals(action, "clear_profile", StringComparison.Ordinal))
+        {
+            return await ClearProfileAsync(profileScope, ctx, workspace, sessionManager, profileStore, visibility, ct);
         }
 
         if (!TryMapAction(root, out var remoteTool, out var mappedArgsJson, out var error))
             return ToolResult.Fail(error!, visibility);
 
         var stdio = services.GetRequiredService<IMcpStdioClient>();
+        var server = ServerFor(ctx.Org, profileScope);
         try
         {
+            if (profileScope is not null && sessionManager is not null && !string.Equals(action, "close", StringComparison.Ordinal))
+            {
+                await sessionManager.EnsureHydratedAsync(profileScope, ctx.Room, workspace.Key, ct);
+            }
+
             var result = await CallWithRunCodeFallbackAsync(
-                stdio, ctx, BuiltInServer(ctx.Org), remoteTool!, mappedArgsJson!, workspace.Key, ct);
+                stdio, ctx, server, remoteTool!, mappedArgsJson!, workspace.Key, ct);
             return await McpImageAttacher.ToToolResultAsync(result, remoteTool!, ctx, services, visibility, ct);
         }
         catch (McpClientException ex)
         {
             return ToolResult.Fail(ex.Message, visibility);
         }
+    }
+
+    private static async Task<BrowserProfileScope?> ResolveProfileScopeIfAvailableAsync(
+        TurnContext ctx,
+        IServiceProvider services,
+        CancellationToken ct)
+    {
+        var store = services.GetService<IDocumentStore>();
+        if (store is null) return null;
+        await using var q = store.QuerySession();
+        return await BrowserProfileSessionManager.ResolveScopeAsync(q, ctx, ct);
+    }
+
+    private static async Task<ToolResult> SaveProfileAsync(
+        BrowserProfileScope? profileScope,
+        TurnContext ctx,
+        Workspace workspace,
+        IServiceProvider services,
+        BrowserProfileSessionManager? sessionManager,
+        BrowserProfileStore? profileStore,
+        Visibility visibility,
+        CancellationToken ct)
+    {
+        if (profileScope is null)
+        {
+            return ToolResult.Fail(
+                "Durable browser profiles are only allowed in private 1:1 chats or single-owner private scheduled jobs (shared rooms, direct chats, and shared-room jobs are denied).",
+                visibility);
+        }
+
+        var key = services.GetService<SecretKey>();
+        if (key is null || !key.Present)
+            return ToolResult.Fail("Secrets encryption key is not configured on this server.", visibility);
+
+        if (sessionManager is null || profileStore is null)
+            return ToolResult.Fail("Browser profile storage is not configured on this server.", visibility);
+
+        var snapshot = await sessionManager.SnapshotAndPrepareUpsertAsync(profileScope, ctx.Room, workspace.Key, ct);
+        if (!snapshot.Succeeded || snapshot.Prepared is null)
+            return ToolResult.Fail(snapshot.Error ?? "Could not snapshot the live browser session.", visibility);
+
+        try
+        {
+            var saved = await profileStore.SavePreparedAsync(snapshot.Prepared, ct);
+            return ToolResult.Ok(JsonSerializer.Serialize(new
+            {
+                ok = true,
+                scope = saved.ScopeKind == BrowserProfileScopeKind.Job ? "job" : "personal",
+                domains = saved.Domains,
+                cookie_count = saved.CookieCount,
+                origin_count = saved.OriginCount,
+            }), visibility);
+        }
+        catch (BrowserProfileRaceException ex)
+        {
+            return ToolResult.Fail(ex.Message, visibility);
+        }
+    }
+
+    private static async Task<ToolResult> ClearProfileAsync(
+        BrowserProfileScope? profileScope,
+        TurnContext ctx,
+        Workspace workspace,
+        BrowserProfileSessionManager? sessionManager,
+        BrowserProfileStore? profileStore,
+        Visibility visibility,
+        CancellationToken ct)
+    {
+        if (profileScope is null)
+        {
+            return ToolResult.Fail(
+                "Durable browser profiles are only allowed in private 1:1 chats or single-owner private scheduled jobs (shared rooms, direct chats, and shared-room jobs are denied).",
+                visibility);
+        }
+
+        if (profileStore is null)
+            return ToolResult.Fail("Browser profile storage is not configured on this server.", visibility);
+
+        var deleted = await profileStore.DeleteByScopeAsync(profileScope, ct);
+        if (sessionManager is not null)
+            await sessionManager.ClearContextAsync(profileScope, ctx.Room, workspace.Key, ct);
+
+        return ToolResult.Ok(
+            deleted is not null
+                ? "Saved browser profile deleted and live browser session cleared."
+                : "No saved browser profile existed for this scope; live browser session cleared.",
+            visibility);
     }
 
     private static async Task<McpCallResult> CallWithRunCodeFallbackAsync(

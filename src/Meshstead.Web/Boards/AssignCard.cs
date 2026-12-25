@@ -1,8 +1,10 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -34,6 +36,14 @@ public static class AssignCardEndpoint
         var (assignee, err) = await store.ResolveAssigneeAsync(caller.OrgId, cmd?.AssigneeId, kindStr, ct);
         if (err is not null)
             return (Refusals.BadRequest(err), null);
+        if (assignee is { Kind: AssigneeKind.Agent })
+        {
+            var agent = await session.LoadAsync<AgentDefinition>(assignee.Id, ct);
+            if (agent is { OwnerPersonId: not null } && agent.OwnerPersonId != caller.Id)
+                return (Refusals.BadRequest($"Agent '{assignee.Id}' was not found."), null);
+            if (agent is { IsPersonalExternal: true })
+                return (Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal), null);
+        }
 
         return (WolverineContinue.NoProblems, new PreparedAssign(board, card, assignee));
     }

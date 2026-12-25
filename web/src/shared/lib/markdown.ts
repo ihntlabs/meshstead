@@ -99,8 +99,32 @@ const normalizeLink = md.normalizeLink.bind(md)
 md.normalizeLink = (url) => stripInvisible(normalizeLink(stripInvisible(url)))
 
 // --- Links -----------------------------------------------------------------------------------------
-/** Only https: and mailto: links stay links; anything else (http:, javascript:, data:, relative...) is text. */
+const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const INTERNAL_SPA_ROUTE_RE = new RegExp(`^\\/(?:apps|boards|lists)(?:\\/${UUID_PATTERN})?$`, 'i')
+const INTERNAL_SPA_ROOM_RE = new RegExp(`^\\/rooms\\/${UUID_PATTERN}(?:\\/threads\\/${UUID_PATTERN})?$`, 'i')
+const BARE_INTERNAL_PATH_RE = new RegExp(
+  `(^|[\\s([<"'])(\\/(?:(?:apps|boards|lists)\\/${UUID_PATTERN}|rooms\\/${UUID_PATTERN}(?:\\/threads\\/${UUID_PATTERN})?))(?=$|[\\s)\\]>.,;:!"']|\\?(?=$|[\\s)\\]>]))`,
+  'gi',
+)
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+/** Allowlist for clean root-relative internal SPA paths (no query, hash, backslash, @, whitespace, or /admin/*). */
+export function isInternalSpaPath(href: string): boolean {
+  if (typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//')) return false
+  if (hasControlChars(href) || /[\s?#\\@]/.test(href)) return false
+  if (stripInvisible(href) !== href) return false
+  return INTERNAL_SPA_ROUTE_RE.test(href) || INTERNAL_SPA_ROOM_RE.test(href)
+}
+
+/** Only https:, mailto:, and allowlisted internal SPA paths stay links; anything else is text. */
 export function isAllowedHref(href: string): boolean {
+  if (isInternalSpaPath(href)) return true
   try {
     const { protocol } = new URL(href)
     return protocol === 'https:' || protocol === 'mailto:'
@@ -143,6 +167,10 @@ md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
   if (!isAllowedHref(href)) {
     if (closer) closer.meta = { ...closer.meta, drop: true }
     return ''
+  }
+  if (isInternalSpaPath(href)) {
+    token.attrSet('data-internal-href', href)
+    return self.renderToken(tokens, idx, options)
   }
   // Link text that reads as one address but goes to another: say where it really goes.
   const text = tokens.slice(idx + 1, close < 0 ? undefined : close).map((t) => (t.type === 'text' || t.type === 'code_inline' ? t.content : '')).join('')
@@ -220,13 +248,21 @@ let allowedImages: ReadonlySet<string> = new Set()
 let allowKlipyInSanitize = false
 
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-  // Belt and braces for links: whatever produced it, an <a> keeps an href only if it's https: or mailto:.
+  // Belt and braces for links: keep only https:, mailto:, or allowlisted internal SPA paths.
   if (node.tagName === 'A') {
     const href = stripInvisible(node.getAttribute('href') ?? '')
-    if (isAllowedHref(href)) node.setAttribute('href', href)
-    else node.removeAttribute('href')
-    node.setAttribute('target', '_blank')
-    node.setAttribute('rel', LINK_REL)
+    if (isInternalSpaPath(href)) {
+      node.setAttribute('href', href)
+      node.setAttribute('data-internal-href', href)
+      node.removeAttribute('target')
+      node.removeAttribute('rel')
+    } else {
+      node.removeAttribute('data-internal-href')
+      if (isAllowedHref(href)) node.setAttribute('href', href)
+      else node.removeAttribute('href')
+      node.setAttribute('target', '_blank')
+      node.setAttribute('rel', LINK_REL)
+    }
   }
   // Belt and braces: whatever produced it, an <img> reaching off-site without a tap loses its address.
   if (node.tagName === 'IMG') {
@@ -236,6 +272,38 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
       node.removeAttribute('src')
   }
 })
+
+/** Auto-linkifies bare UUID-bearing internal SPA paths in text nodes, skipping code blocks and links. */
+function linkifyInternalPaths(root: DocumentFragment) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const texts: Text[] = []
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (node.parentElement?.closest('code, pre, a')) continue
+    texts.push(node)
+  }
+  for (const node of texts) {
+    const value = node.data
+    const parts: (string | HTMLElement)[] = []
+    let last = 0
+    for (const m of value.matchAll(BARE_INTERNAL_PATH_RE)) {
+      const lead = m[1] ?? ''
+      const path = m[2]!
+      if (!isInternalSpaPath(path)) continue
+      const pathStart = m.index! + lead.length
+      if (pathStart > last) parts.push(value.slice(last, pathStart))
+      const a = document.createElement('a')
+      a.setAttribute('href', path)
+      a.setAttribute('data-internal-href', path)
+      a.textContent = path
+      parts.push(a)
+      last = pathStart + path.length
+    }
+    if (!parts.length) continue
+    if (last < value.length) parts.push(value.slice(last))
+    node.replaceWith(...parts)
+  }
+}
 
 /** Highlights `@mention` tokens in plain text nodes, skipping code blocks and links. */
 function highlightMentions(root: DocumentFragment, mentionNames: readonly string[] = []) {
@@ -310,6 +378,7 @@ export function renderMarkdown(
   try {
     const fragment = DOMPurify.sanitize(md.render(text, env), { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true })
     exposeInvisible(fragment)
+    linkifyInternalPaths(fragment)
     highlightMentions(fragment, mentionNames)
     if (options?.codeCopy) wrapCodeBlocks(fragment)
     const out = document.createElement('div')

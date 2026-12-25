@@ -84,6 +84,23 @@ describe('Wave 4 — Admin AI, Capabilities, Providers, Agents & Rooms', () => {
           usingChatGptDefault: false,
         },
       },
+      'GET /api/admin/decision-classifier': {
+        status: 200,
+        body: {
+          kind: 'off',
+          provider: null,
+          url: null,
+          model: null,
+          timeoutMs: 1500,
+          confidenceThreshold: 0.75,
+          triageOptionalTurns: true,
+          routeModelComplexity: true,
+          gateBackgroundLearners: true,
+          keySet: false,
+          keyLast4: null,
+          updatedAt: null,
+        },
+      },
       'GET /api/admin/embeddings': { status: 200, body: { enabled: true, provider: 'ollama', model: 'nomic-embed-text', source: 'stored', updatedAt: null } },
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'GET /api/admin/memory-provider': {
@@ -123,7 +140,7 @@ describe('Wave 4 — Admin AI, Capabilities, Providers, Agents & Rooms', () => {
     expect(wrapper.findAll('input[type="password"]')).toHaveLength(0)
 
     const statuses = wrapper.findAll('[data-capability-status]').map((b) => b.text().trim())
-    expect(statuses).toEqual(['Enabled', 'Off', 'Enabled', 'Off', 'Enabled', 'Off'])
+    expect(statuses).toEqual(['Enabled', 'Off', 'Enabled', 'Off', 'Off', 'Enabled', 'Off'])
     expect(wrapper.get('[data-capability-card="search"] [data-capability-summary]').text()).toContain('Brave Search API')
     expect(wrapper.get('[data-capability-card="voice"] [data-capability-summary]').text()).toContain('Aria (US Female)')
   })

@@ -37,6 +37,7 @@ public static class Program
             "bridge" => await BridgeAsync(storage, rest).ConfigureAwait(false),
             "cua" => await CuaAsync(storage, rest).ConfigureAwait(false),
             "mcp" => await McpAsync(storage, rest).ConfigureAwait(false),
+            "agent" => await AgentAsync(storage, rest).ConfigureAwait(false),
             "approve" => await ApproveAsync(storage, rest).ConfigureAwait(false),
             "service" => Service(storage, rest),
             _ => Unknown(command),
@@ -56,15 +57,16 @@ public static class Program
             meshstead-node — Local Device Bridge for Meshstead
 
             Commands:
-              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]
+              pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>]
                   Exchange a one-time pairing code and save credentials (OS keychain or 0600 fallback).
               unpair
                   Remove locally stored credentials from the OS keychain and credentials.json.
-              run [--home <config-dir>] [--profile <personal|lan-bridge>] [--ui-bridge]
-                  Connect outbound to /hubs/node and serve local device_* or LAN bridge tools under policy.json.
+              run [--home <config-dir>] [--profile <personal|lan-bridge|workspace-host>] [--clone] [--ui-bridge]
+                  Connect outbound to /hubs/node and serve local device_*, workspace, ACP, or LAN bridge tools under policy.json.
+                  Pass --clone (or MESHSTEAD_NODE_CLONE_ONLY=1) to isolate all workspaces into local git clones under ~/.local/share/meshstead-node/clones/.
               status
                   Show pairing, token custody, policy posture, and live daemon connection status.
-              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <path> | remove-root <path> | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
+              policy [show | init | set-files <off|ask|allow-in-roots> | set-shell <off|ask|allow> | set-screen <off|ask|allow> | set-cua <off|ask|lease> | set-cua-lease-minutes <1-15> | set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false] | allow-cua-app <name> | disallow-cua-app <name> | deny-cua-app <name> | undeny-cua-app <name> | add-root <alias> <path> | remove-root <alias|path> | list-roots | allow-env <name> | disallow-env <name> | set-prompts <on|off>]
                   Inspect or update ~/.config/meshstead-node/policy.json (0600).
               bridge <init | set-ha <url> [--token <tok> | --token-env <ENV>] [--read-only <on|off>] | add-mcp <slug> (--http <url> | --stdio <cmd>) | remove-mcp <slug> | doctor>
                   Configure and diagnose Home Assistant and LAN MCP servers for --profile lan-bridge.
@@ -72,9 +74,11 @@ public static class Program
                   Verify cua-driver MCP health (`doctor`) or immediately revoke any active CUA desktop control lease (`revoke`).
               mcp <list|presets|add|remove|set-posture|doctor|revoke>
                   Configure, diagnose (e.g. Blender Doctor), and manage local application MCP servers.
+              agent <add|remove|list|doctor>
+                  Configure and diagnose bridged external ACP CLI agents (claude-code, hermes, codex, gemini-cli, opencode, copilot, custom).
               approve [list | <id> [--deny]]
                   List or approve/deny pending local approval requests on a running daemon.
-              service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge>] [--print-only]
+              service <install|uninstall|status> [--binary <path>] [--profile <personal|lan-bridge|workspace-host>] [--print-only]
                   Install, inspect, or remove the background user service (systemd --user, launchd, or Windows Scheduled Task).
             """);
     }
@@ -101,7 +105,7 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out profile))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
             }
@@ -118,7 +122,7 @@ public static class Program
 
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(code))
         {
-            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge>]");
+            Console.Error.WriteLine("Usage: meshstead-node pair <server-url> --code <MSN-XXXX-YYYY> [--name <device-name>] [--profile <personal|lan-bridge|workspace-host>]");
             return 2;
         }
 
@@ -147,8 +151,28 @@ public static class Program
             existing.LanBridge ??= new LanBridgePolicyConfig();
             storage.SavePolicyConfig(existing);
         }
+        else if (profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            var existing = storage.LoadPolicyConfig(out _);
+            existing.Profile = NodeDeviceProfile.WorkspaceHost;
+            existing.Files = NodeFilesPosture.Off;
+            existing.Shell = NodeShellPosture.Off;
+            existing.Screen = NodeScreenPosture.Off;
+            existing.Cua = NodeCuaPosture.Off;
+            existing.AllowInRoots = [];
+            existing.LocalMcpServers = [];
+            existing.LanBridge = null;
+            existing.NativePrompts = false;
+            storage.SavePolicyConfig(existing);
+        }
 
-        Console.WriteLine($"Paired {(profile == NodeDeviceProfile.LanBridge ? "LAN bridge" : "device")} '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
+        var profileLabel = profile switch
+        {
+            NodeDeviceProfile.LanBridge => "LAN bridge",
+            NodeDeviceProfile.WorkspaceHost => "workspace host",
+            _ => "device",
+        };
+        Console.WriteLine($"Paired {profileLabel} '{credentials.DeviceName}' ({credentials.DeviceId}) with {credentials.ServerUrl}.");
         var custodyNote = storage.LastTokenStorage switch
         {
             "keychain" => $"Token stored in OS keychain; metadata saved to {storage.CredentialsPath} (mode 0600).",
@@ -161,6 +185,13 @@ public static class Program
             Console.WriteLine("Configure Home Assistant: meshstead-node bridge set-ha <ha-url> --token <long-lived-token>");
             Console.WriteLine("Start the bridge with:    meshstead-node run --profile lan-bridge");
             Console.WriteLine("Or install as a service:  meshstead-node service install --profile lan-bridge");
+        }
+        else if (profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            Console.WriteLine("Add a workspace root:     meshstead-node policy add-root <alias> <path>");
+            Console.WriteLine("Add a shared ACP agent:   meshstead-node agent add <preset>");
+            Console.WriteLine("Start the host with:      meshstead-node run --profile workspace-host");
+            Console.WriteLine("Or install as a service:  meshstead-node service install --profile workspace-host");
         }
         else
         {
@@ -184,6 +215,7 @@ public static class Program
     private static async Task<int> RunAsync(NodeStorage storage, string[] args)
     {
         var uiBridge = false;
+        var forceCloneOnly = IsTruthyEnv(Environment.GetEnvironmentVariable("MESHSTEAD_NODE_CLONE_ONLY"));
         NodeDeviceProfile? requestedProfile = null;
         if (Environment.GetEnvironmentVariable("MESHSTEAD_NODE_PROFILE") is { Length: > 0 } envProf
             && TryParseProfile(envProf, out var parsedEnvProf))
@@ -201,10 +233,14 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out var p))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
                 requestedProfile = p;
+            }
+            else if (args[i] == "--clone")
+            {
+                forceCloneOnly = true;
             }
             else if (args[i] == "--ui-bridge")
             {
@@ -279,6 +315,32 @@ public static class Program
             cfg.LanBridge ??= new LanBridgePolicyConfig();
             policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
         }
+        else if (requestedProfile == NodeDeviceProfile.WorkspaceHost && policy.Profile != NodeDeviceProfile.WorkspaceHost)
+        {
+            var cfg = storage.LoadPolicyConfig(out _);
+            cfg.Profile = NodeDeviceProfile.WorkspaceHost;
+            policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+        }
+
+        if (forceCloneOnly && policy.Profile != NodeDeviceProfile.LanBridge)
+        {
+            if (!policy.CloneOnly && policyWarn is null)
+            {
+                var cfg = storage.LoadPolicyConfig(out _);
+                if (requestedProfile == NodeDeviceProfile.WorkspaceHost)
+                    cfg.Profile = NodeDeviceProfile.WorkspaceHost;
+                cfg.CloneOnly = true;
+                policy = NodePolicy.Create(cfg, storage.HomeDir, storage.ConfigDir);
+            }
+
+            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Isolation posture: --clone (CloneOnly=true, AllowGitClones={policy.AllowGitClones}). Direct and worktree workspace accesses are hard-refused.");
+            if (!policy.AllowGitClones)
+                Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] WARNING: --clone is active but allowGitClones=false in policy.json; all workspace calls will be refused.");
+        }
+        else if (policy.CloneOnly)
+        {
+            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Isolation posture: --clone (CloneOnly=true, AllowGitClones={policy.AllowGitClones}). Direct and worktree workspace accesses are hard-refused.");
+        }
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
@@ -299,6 +361,19 @@ public static class Program
         NodeLanBridgeRunner? lanBridgeRunner = null;
         CuaDriverMcpClient? cuaDriver = null;
         NodeMcpManager? mcpManager = null;
+        NodeWorkspaceExecutor? workspaceExecutor = null;
+        NodeAcpRunner? acpRunner = null;
+
+        Action<NodeApprovalPrompt> printLocalApproval = prompt =>
+        {
+            Console.WriteLine();
+            Console.WriteLine($"[APPROVAL REQUIRED] id={prompt.ApprovalId} tool={prompt.Tool} agent={prompt.AgentName ?? "agent"}");
+            Console.WriteLine($"  {prompt.Summary}");
+            if (!string.IsNullOrWhiteSpace(prompt.Detail))
+                Console.WriteLine($"  {prompt.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
+            Console.WriteLine($"  Approve with: meshstead-node approve {prompt.ApprovalId}");
+            Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
+        };
 
         if (policy.Profile == NodeDeviceProfile.LanBridge)
         {
@@ -309,6 +384,19 @@ public static class Program
                 extraSecrets: [credentials.Token]);
             await lanBridgeRunner.ProbeAsync(cts.Token).ConfigureAwait(false);
         }
+        else if (policy.Profile == NodeDeviceProfile.WorkspaceHost)
+        {
+            workspaceExecutor = new NodeWorkspaceExecutor(
+                policyHolder,
+                ownToken: credentials.Token);
+            acpRunner = new NodeAcpRunner(
+                policyHolder,
+                workspaceExecutor: workspaceExecutor,
+                approvals: approvals,
+                deviceName: credentials.DeviceName,
+                ownToken: credentials.Token,
+                onLocalPrompt: printLocalApproval);
+        }
         else
         {
             cuaDriver = new CuaDriverMcpClient(
@@ -317,27 +405,30 @@ public static class Program
             mcpManager = new NodeMcpManager(
                 policyHolder,
                 log: msg => Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] {msg}"));
+            workspaceExecutor = new NodeWorkspaceExecutor(
+                policyHolder,
+                ownToken: credentials.Token);
+            acpRunner = new NodeAcpRunner(
+                policyHolder,
+                workspaceExecutor: workspaceExecutor,
+                approvals: approvals,
+                deviceName: credentials.DeviceName,
+                ownToken: credentials.Token,
+                onLocalPrompt: printLocalApproval);
             await mcpManager.DiscoverAllAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         await using var _cuaDispose = cuaDriver;
         await using var _mcpDispose = mcpManager;
+        await using var _acpDispose = acpRunner;
+        await using var _wsDispose = workspaceExecutor;
         await using var _bridgeDispose = lanBridgeRunner;
         var executor = new NodeFileToolExecutor(
             policyHolder,
             approvals,
             credentials.DeviceName,
             credentials.Token,
-            prompt =>
-            {
-                Console.WriteLine();
-                Console.WriteLine($"[APPROVAL REQUIRED] id={prompt.ApprovalId} tool={prompt.Tool} agent={prompt.AgentName ?? "agent"}");
-                Console.WriteLine($"  {prompt.Summary}");
-                if (!string.IsNullOrWhiteSpace(prompt.Detail))
-                    Console.WriteLine($"  {prompt.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
-                Console.WriteLine($"  Approve with: meshstead-node approve {prompt.ApprovalId}");
-                Console.WriteLine($"  Deny with:    meshstead-node approve {prompt.ApprovalId} --deny");
-            },
+            printLocalApproval,
             cuaLeaseManager: cuaLeaseManager,
             cuaDriver: cuaDriver,
             mcpLeaseManager: mcpLeaseManager,
@@ -351,7 +442,11 @@ public static class Program
             cuaLeaseManager: cuaLeaseManager,
             mcpLeaseManager: mcpLeaseManager,
             mcpManager: mcpManager,
-            lanBridgeRunner: lanBridgeRunner);
+            lanBridgeRunner: lanBridgeRunner,
+            workspaceExecutor: workspaceExecutor,
+            acpRunner: acpRunner);
+
+        using var policyWatcher = StartPolicyWatcher(storage, policyHolder, client, forceCloneOnly, cts.Token);
 
         await using var control = new LocalControlServer(
             storage.ControlSocketPath,
@@ -393,11 +488,14 @@ public static class Program
 
         if (live?.Ok == true && live.Status is { } s)
         {
+            var localPolicy = storage.LoadImmutablePolicy(out _);
             Console.WriteLine($"Device:    {s.DeviceName} ({s.DeviceId})");
+            Console.WriteLine($"Profile:   {s.Profile}");
             Console.WriteLine($"Server:    {s.ServerUrl}");
             Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
             Console.WriteLine($"Daemon:    running ({s.State})");
             Console.WriteLine($"Policy:    files={s.Posture.Files}, shell={s.Posture.Shell}, screen={s.Posture.Screen}, cua={s.Posture.Cua}, allowedRoots={s.Posture.AllowedRootCount}");
+            PrintWorkspaceStatus(localPolicy);
             if (s.CuaLeaseExpiresAt is { } leaseExp)
                 Console.WriteLine($"CUA Lease: active until {leaseExp.ToLocalTime():HH:mm:ss}");
             Console.WriteLine($"Pending:   {s.PendingApprovals} approval(s)");
@@ -408,13 +506,298 @@ public static class Program
 
         var policy = storage.LoadImmutablePolicy(out var warn);
         Console.WriteLine($"Device:    {creds.DeviceName} ({creds.DeviceId})");
+        Console.WriteLine($"Profile:   {policy.Profile}");
         Console.WriteLine($"Server:    {creds.ServerUrl}");
         Console.WriteLine($"Token:     {creds.TokenStorage ?? storage.LastTokenStorage}");
         Console.WriteLine("Daemon:    not running");
         Console.WriteLine($"Policy:    files={policy.FilesPosture}, shell={policy.ShellPosture}, screen={policy.ScreenPosture}, cua={policy.CuaPosture}, allowedRoots={policy.AllowedRoots.Count}");
+        PrintWorkspaceStatus(policy);
         if (warn is not null)
             Console.WriteLine($"Warning:   {warn}");
         return 0;
+    }
+
+    private static void PrintWorkspaceStatus(NodePolicy policy)
+    {
+        Console.WriteLine($"Workspace: posture={policy.WorkspacePosture}, clones={policy.AllowGitClones}, cloneOnly={policy.CloneOnly}, worktrees={policy.AllowGitWorktrees}, sshSock={policy.AllowSshAuthSock}, roots={policy.WorkspaceRoots.Count}");
+        foreach (var root in policy.WorkspaceRoots)
+        {
+            if (NodePolicy.TryValidateWorkspaceRoot(root.Path, policy.ConfigDir, policy.HomeDir, out var canonical, out var isGit, out var err))
+            {
+                var leaf = Path.GetFileName(canonical.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                Console.WriteLine($"  root {root.Alias,-16} {(isGit ? "[git]" : "[dir]")} {leaf}");
+            }
+            else
+            {
+                Console.WriteLine($"  root {root.Alias,-16} [invalid] {err}");
+            }
+        }
+        Console.WriteLine($"ACP Agents: {policy.AcpAgents.Count}");
+        foreach (var ag in policy.AcpAgents)
+            Console.WriteLine($"  agent {ag.Slug,-18} [{ag.Preset}] {ag.DisplayName}{(ag.DefaultRootAlias is null ? "" : $" (root={ag.DefaultRootAlias})")}");
+    }
+
+    internal static async Task<int> AgentAsync(NodeStorage storage, string[] args)
+    {
+        if (args.Length == 0)
+        {
+            Console.Error.WriteLine("Usage: meshstead-node agent <add|remove|list|doctor>");
+            return 2;
+        }
+
+        var sub = args[0].ToLowerInvariant();
+        var rest = args[1..];
+        var current = storage.LoadPolicyConfig(out var loadErr);
+        if (loadErr is not null)
+        {
+            Console.Error.WriteLine(loadErr);
+            return 1;
+        }
+
+        switch (sub)
+        {
+            case "list":
+                if (current.AcpAgents.Count == 0)
+                {
+                    Console.WriteLine("No bridged ACP agents configured. Add one with: meshstead-node agent add claude-code");
+                    return 0;
+                }
+                foreach (var ag in current.AcpAgents)
+                {
+                    var cmdDesc = NodeAcpPresets.TryResolveCommand(ag, out var c, out var a, out _)
+                        ? $"{c} {string.Join(' ', a)}".Trim()
+                        : "(invalid)";
+                    Console.WriteLine($"{ag.Slug,-21} {ag.DisplayName,-18} preset={ag.Preset,-11} root={ag.DefaultRootAlias ?? "-"} ({cmdDesc})");
+                }
+                return 0;
+
+            case "add":
+            {
+                string? target = null;
+                string? presetOverride = null;
+                string? displayName = null;
+                string? rootAlias = null;
+                string? customCommand = null;
+                var customArgs = new List<string>();
+
+                for (var i = 0; i < rest.Length; i++)
+                {
+                    var arg = rest[i];
+                    if (arg == "--preset" && i + 1 < rest.Length) presetOverride = rest[++i];
+                    else if (arg == "--name" && i + 1 < rest.Length) displayName = rest[++i];
+                    else if (arg == "--root" && i + 1 < rest.Length) rootAlias = rest[++i];
+                    else if (arg == "--command" && i + 1 < rest.Length) customCommand = rest[++i];
+                    else if (arg == "--arg" && i + 1 < rest.Length) customArgs.Add(rest[++i]);
+                    else if (!arg.StartsWith('-') && target is null) target = arg;
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{arg}'.");
+                        return 2;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(target))
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node agent add <preset|slug> [--preset <kind>] [--name \"<Display Name>\"] [--root <rootAlias>] [--command <exe> --arg <v>...]");
+                    return 2;
+                }
+
+                if (!NodeAcpSlug.TryNormalize(target, out var slug))
+                {
+                    Console.Error.WriteLine($"Invalid agent slug '{target}'. Expected lowercase letters, digits, and hyphens (1..{NodeAcpSlug.MaxLength} chars).");
+                    return 2;
+                }
+
+                var presetKind = !string.IsNullOrWhiteSpace(presetOverride)
+                    ? presetOverride.Trim().ToLowerInvariant()
+                    : (NodeAcpPresets.Find(slug)?.Kind ?? (!string.IsNullOrWhiteSpace(customCommand) ? NodeAcpPresetKind.Custom : ""));
+
+                var preset = NodeAcpPresets.Find(presetKind);
+                if (preset is null)
+                {
+                    Console.Error.WriteLine($"Unknown ACP preset '{presetKind}'. Valid presets: {string.Join(", ", NodeAcpPresets.All.Select(p => p.Kind))}.");
+                    return 2;
+                }
+
+                if (string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) && string.IsNullOrWhiteSpace(customCommand))
+                {
+                    Console.Error.WriteLine("Custom ACP agents require --command <exe>.");
+                    return 2;
+                }
+
+                if (!string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(customCommand))
+                {
+                    Console.Error.WriteLine("--command/--arg are only valid with --preset custom.");
+                    return 2;
+                }
+
+                string? normalizedRoot = null;
+                if (!string.IsNullOrWhiteSpace(rootAlias))
+                {
+                    if (!NodeWorkspaceAlias.TryNormalize(rootAlias, out var nr))
+                    {
+                        Console.Error.WriteLine($"Invalid workspace root alias '{rootAlias}'.");
+                        return 2;
+                    }
+                    if (!current.WorkspaceRoots.Any(r => string.Equals(r.Alias, nr, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Console.Error.WriteLine($"Workspace root alias '{nr}' is not configured. Add it first with: meshstead-node policy add-root {nr} <path>");
+                        return 2;
+                    }
+                    normalizedRoot = nr;
+                }
+
+                var existingIdx = current.AcpAgents.FindIndex(a => string.Equals(a.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                if (existingIdx < 0 && current.AcpAgents.Count >= NodeLimits.MaxAcpAgents)
+                {
+                    Console.Error.WriteLine($"Maximum of {NodeLimits.MaxAcpAgents} ACP agents reached.");
+                    return 2;
+                }
+
+                var entry = new LocalAcpAgentConfig(
+                    slug,
+                    preset.Kind,
+                    string.IsNullOrWhiteSpace(displayName) ? preset.DisplayName : displayName.Trim(),
+                    normalizedRoot,
+                    string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) ? customCommand!.Trim() : null,
+                    string.Equals(preset.Kind, NodeAcpPresetKind.Custom, StringComparison.Ordinal) ? customArgs : null);
+
+                if (existingIdx >= 0)
+                    current.AcpAgents[existingIdx] = entry;
+                else
+                    current.AcpAgents.Add(entry);
+
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Configured ACP agent '{entry.Slug}' ({entry.Preset}, display='{entry.DisplayName}'{(entry.DefaultRootAlias is null ? "" : $", root={entry.DefaultRootAlias}")}).");
+                return 0;
+            }
+
+            case "remove":
+            {
+                if (rest.Length == 0)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node agent remove <slug>");
+                    return 2;
+                }
+                var slug = rest[0].Trim();
+                var removed = current.AcpAgents.RemoveAll(a => string.Equals(a.Slug, slug, StringComparison.OrdinalIgnoreCase));
+                if (removed == 0)
+                {
+                    Console.Error.WriteLine($"ACP agent '{slug}' was not found.");
+                    return 1;
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Removed ACP agent '{slug}'.");
+                return 0;
+            }
+
+            case "doctor":
+            {
+                var policy = storage.LoadImmutablePolicy(out var warn);
+                if (warn is not null)
+                    Console.Error.WriteLine($"WARNING: {warn}");
+
+                var targets = rest.Length == 0
+                    ? policy.AcpAgents.ToList()
+                    : policy.AcpAgents.Where(a => string.Equals(a.Slug, rest[0].Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+                if (targets.Count == 0)
+                {
+                    Console.Error.WriteLine(rest.Length == 0
+                        ? "No ACP agents configured."
+                        : $"ACP agent '{rest[0]}' was not found.");
+                    return 1;
+                }
+
+                var allHealthy = true;
+                foreach (var agent in targets)
+                {
+                    var report = await NodeAcpDoctor.RunAsync(agent, policy).ConfigureAwait(false);
+                    if (!report.Healthy)
+                        allHealthy = false;
+                    Console.WriteLine($"  [{report.Slug}] ({report.Preset}): {(report.Healthy ? "OK" : "ERROR")} — {report.Message}");
+                }
+                return allHealthy ? 0 : 1;
+            }
+
+            default:
+                Console.Error.WriteLine($"Unknown agent subcommand '{sub}'. Expected add, remove, list, or doctor.");
+                return 2;
+        }
+    }
+
+    private static FileSystemWatcher? StartPolicyWatcher(
+        NodeStorage storage,
+        NodePolicyHolder policyHolder,
+        SignalRNodeClient client,
+        bool forceCloneOnly,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (!Directory.Exists(storage.ConfigDir))
+                return null;
+
+            var policyFileName = Path.GetFileName(storage.PolicyPath);
+            var debounceVersion = 0;
+
+            void TriggerReload(object _, FileSystemEventArgs e)
+            {
+                if (!string.Equals(e.Name, policyFileName, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                var version = Interlocked.Increment(ref debounceVersion);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(250, ct).ConfigureAwait(false);
+                        if (Volatile.Read(ref debounceVersion) != version || ct.IsCancellationRequested)
+                            return;
+
+                        var next = storage.LoadImmutablePolicy(out var warn);
+                        if (warn is not null)
+                        {
+                            Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Policy reload warning: {warn}");
+                            return;
+                        }
+
+                        if (forceCloneOnly && next.Profile != NodeDeviceProfile.LanBridge && !next.CloneOnly)
+                        {
+                            var reloadCfg = storage.LoadPolicyConfig(out string? _);
+                            reloadCfg.CloneOnly = true;
+                            next = NodePolicy.Create(reloadCfg, storage.HomeDir, storage.ConfigDir);
+                        }
+
+                        policyHolder.Update(next);
+                        if (await client.SendHelloUpdateAsync(ct).ConfigureAwait(false))
+                        {
+                            Console.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Reloaded policy.json and updated server posture (roots={next.WorkspaceRoots.Count}, posture={next.WorkspacePosture}).");
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"[{DateTimeOffset.Now:HH:mm:ss}] Policy reload failed: {ex.Message}");
+                    }
+                }, CancellationToken.None);
+            }
+
+            var watcher = new FileSystemWatcher(storage.ConfigDir)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true,
+            };
+            watcher.Changed += TriggerReload;
+            watcher.Created += TriggerReload;
+            watcher.Renamed += (s, e) => TriggerReload(s, e);
+            return watcher;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Warning: policy.json watcher unavailable: {ex.Message}");
+            return null;
+        }
     }
 
     private static int Policy(NodeStorage storage, string[] args)
@@ -667,10 +1050,93 @@ public static class Program
                 Console.WriteLine($"Updated native OS prompts to {(current.NativePrompts ? "on" : "off")}. Restart `meshstead-node run` to apply.");
                 return 0;
 
-            case "add-root":
+            case "set-posture":
                 if (args.Length < 2)
                 {
-                    Console.Error.WriteLine("Usage: meshstead-node policy add-root <path>");
+                    Console.Error.WriteLine("Usage: meshstead-node policy set-posture <scrubbed|dev-toolchain|unconfined> [--allow-ssh-sock true|false]");
+                    return 2;
+                }
+                switch (args[1].Trim().ToLowerInvariant())
+                {
+                    case "scrubbed":
+                        current.WorkspacePosture = NodeWorkspacePosture.Scrubbed;
+                        break;
+                    case "dev-toolchain":
+                    case "devtoolchain":
+                    case "dev_toolchain":
+                        current.WorkspacePosture = NodeWorkspacePosture.DevToolchain;
+                        break;
+                    case "unconfined":
+                        current.WorkspacePosture = NodeWorkspacePosture.Unconfined;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Invalid workspace posture '{args[1]}'. Expected scrubbed, dev-toolchain, or unconfined.");
+                        return 2;
+                }
+                for (var i = 2; i < args.Length; i++)
+                {
+                    if (args[i] == "--allow-ssh-sock" && i + 1 < args.Length)
+                    {
+                        if (!bool.TryParse(args[++i], out var allowSock))
+                        {
+                            Console.Error.WriteLine($"Invalid value '{args[i]}' for --allow-ssh-sock. Expected true or false.");
+                            return 2;
+                        }
+                        current.AllowSshAuthSock = allowSock;
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine($"Unexpected argument '{args[i]}'.");
+                        return 2;
+                    }
+                }
+                storage.SavePolicyConfig(current);
+                Console.WriteLine($"Updated workspace posture to {current.WorkspacePosture} (allowSshAuthSock={current.AllowSshAuthSock}). Running daemon will hot-reload automatically.");
+                return 0;
+
+            case "list-roots":
+                if (current.WorkspaceRoots.Count == 0 && current.AllowInRoots.Count == 0)
+                {
+                    Console.WriteLine("No workspace roots configured. Add one with: meshstead-node policy add-root <alias> <path>");
+                    return 0;
+                }
+                foreach (var root in current.WorkspaceRoots)
+                {
+                    if (NodePolicy.TryValidateWorkspaceRoot(root.Path, storage.ConfigDir, storage.HomeDir, out var wsCanonical, out var isGit, out var wsErr))
+                        Console.WriteLine($"{root.Alias,-16} {(isGit ? "[git]" : "[dir]")} {wsCanonical}");
+                    else
+                        Console.WriteLine($"{root.Alias,-16} [invalid] {root.Path} ({wsErr})");
+                }
+                if (current.AllowInRoots.Count > 0)
+                {
+                    Console.WriteLine("Legacy allowInRoots:");
+                    foreach (var r in current.AllowInRoots)
+                        Console.WriteLine($"  {r}");
+                }
+                return 0;
+
+            case "add-root":
+                if (args.Length >= 3)
+                {
+                    if (!NodeWorkspaceAlias.TryNormalize(args[1], out var alias))
+                    {
+                        Console.Error.WriteLine($"Invalid root alias '{args[1]}'. Must match ^[a-z0-9][a-z0-9._-]{{0,39}}$.");
+                        return 2;
+                    }
+                    if (!NodePolicy.TryValidateWorkspaceRoot(args[2], storage.ConfigDir, storage.HomeDir, out var wsCanonical, out var isGit, out var wsErr))
+                    {
+                        Console.Error.WriteLine(wsErr ?? "Invalid workspace root path.");
+                        return 2;
+                    }
+                    current.WorkspaceRoots.RemoveAll(r => string.Equals(r.Alias, alias, StringComparison.OrdinalIgnoreCase));
+                    current.WorkspaceRoots.Add(new NodeWorkspaceRootConfig(alias, wsCanonical));
+                    storage.SavePolicyConfig(current);
+                    Console.WriteLine($"Added workspace root '{alias}' -> {wsCanonical} ({(isGit ? "git repo" : "directory")}). Running daemon will hot-reload automatically.");
+                    return 0;
+                }
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("Usage: meshstead-node policy add-root <alias> <path>");
                     return 2;
                 }
                 if (!NodePolicy.TryValidateAllowedRoot(args[1], storage.HomeDir, out var canonical, out var rootErr))
@@ -687,16 +1153,27 @@ public static class Program
             case "remove-root":
                 if (args.Length < 2)
                 {
-                    Console.Error.WriteLine("Usage: meshstead-node policy remove-root <path>");
+                    Console.Error.WriteLine("Usage: meshstead-node policy remove-root <alias|path>");
                     return 2;
                 }
-                var target = NodePolicy.CanonicalizePath(args[1], storage.HomeDir);
+                var removeArg = args[1].Trim();
+                if (NodeWorkspaceAlias.TryNormalize(removeArg, out var removeAlias))
+                {
+                    var removedWs = current.WorkspaceRoots.RemoveAll(r => string.Equals(r.Alias, removeAlias, StringComparison.OrdinalIgnoreCase));
+                    if (removedWs > 0)
+                    {
+                        storage.SavePolicyConfig(current);
+                        Console.WriteLine($"Removed workspace root '{removeAlias}'. Running daemon will hot-reload automatically.");
+                        return 0;
+                    }
+                }
+                var target = NodePolicy.CanonicalizePath(removeArg, storage.HomeDir);
                 var removed = current.AllowInRoots.RemoveAll(r =>
                     string.Equals(NodePolicy.CanonicalizePath(r, storage.HomeDir), target, StringComparison.Ordinal));
                 storage.SavePolicyConfig(current);
                 Console.WriteLine(removed > 0
                     ? $"Removed allowed root: {target}. Restart `meshstead-node run` to apply."
-                    : $"Root not found: {target}.");
+                    : $"Root not found: {removeArg}.");
                 return 0;
 
             default:
@@ -1043,7 +1520,7 @@ public static class Program
             {
                 if (!TryParseProfile(args[++i], out profile))
                 {
-                    Console.Error.WriteLine("Invalid --profile. Expected 'personal' or 'lan-bridge'.");
+                    Console.Error.WriteLine("Invalid --profile. Expected 'personal', 'lan-bridge', or 'workspace-host'.");
                     return 2;
                 }
             }
@@ -1056,7 +1533,6 @@ public static class Program
 
         var manager = new NodeServiceManager(homeDir: storage.HomeDir);
         var customHome = Environment.GetEnvironmentVariable("MESHSTEAD_NODE_HOME");
-        var isLanBridge = profile == NodeDeviceProfile.LanBridge;
 
         switch (action)
         {
@@ -1069,7 +1545,7 @@ public static class Program
                     Console.Error.WriteLine("Could not determine the meshstead-node executable path; pass --binary <path>.");
                     return 1;
                 }
-                var installRes = manager.Install(exe, customHome, printOnly, lanBridge: isLanBridge);
+                var installRes = manager.Install(exe, customHome, printOnly, lanBridge: profile == NodeDeviceProfile.LanBridge, profile: profile);
                 if (printOnly && installRes.RenderedManifest is not null)
                 {
                     Console.WriteLine(installRes.RenderedManifest);
@@ -1106,7 +1582,12 @@ public static class Program
         }
     }
 
-    private static bool TryParseProfile(string value, out NodeDeviceProfile profile)
+    internal static bool IsTruthyEnv(string? raw) =>
+        raw?.Trim() is { Length: > 0 } value
+        && (string.Equals(value, "1", StringComparison.Ordinal)
+            || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool TryParseProfile(string value, out NodeDeviceProfile profile)
     {
         switch (value.Trim().ToLowerInvariant())
         {
@@ -1118,18 +1599,20 @@ public static class Program
             case "lanbridge":
                 profile = NodeDeviceProfile.LanBridge;
                 return true;
+            case "workspace-host":
+            case "workspace_host":
+            case "workspacehost":
+                profile = NodeDeviceProfile.WorkspaceHost;
+                return true;
             default:
                 profile = NodeDeviceProfile.Personal;
                 return false;
         }
     }
 
-    private static NodePolicyConfig CreateInitialPolicyConfig(NodeDeviceProfile profile)
+    internal static NodePolicyConfig CreateInitialPolicyConfig(NodeDeviceProfile profile) => profile switch
     {
-        if (profile != NodeDeviceProfile.LanBridge)
-            return new NodePolicyConfig();
-
-        return new NodePolicyConfig
+        NodeDeviceProfile.LanBridge => new NodePolicyConfig
         {
             Profile = NodeDeviceProfile.LanBridge,
             Files = NodeFilesPosture.Off,
@@ -1137,8 +1620,21 @@ public static class Program
             Screen = NodeScreenPosture.Off,
             Cua = NodeCuaPosture.Off,
             LanBridge = new LanBridgePolicyConfig(),
-        };
-    }
+        },
+        NodeDeviceProfile.WorkspaceHost => new NodePolicyConfig
+        {
+            Profile = NodeDeviceProfile.WorkspaceHost,
+            Files = NodeFilesPosture.Off,
+            Shell = NodeShellPosture.Off,
+            Screen = NodeScreenPosture.Off,
+            Cua = NodeCuaPosture.Off,
+            AllowInRoots = [],
+            LocalMcpServers = [],
+            LanBridge = null,
+            NativePrompts = false,
+        },
+        _ => new NodePolicyConfig(),
+    };
 
     private static async Task<int> BridgeAsync(NodeStorage storage, string[] args)
     {

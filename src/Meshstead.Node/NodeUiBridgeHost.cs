@@ -40,6 +40,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     private NodePolicyConfig _policyConfig;
     private NodeCredentials? _credentials;
     private SignalRNodeClient? _activeClient;
+    private NodeWorkspaceExecutor? _workspaceExecutor;
+    private NodeAcpRunner? _acpRunner;
     private CancellationTokenSource? _sessionCts;
     private Task? _sessionTask;
 
@@ -383,6 +385,13 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 ? cmd.Policy.LocalMcpServers
                 : _policyConfig.LocalMcpServers,
             LanBridge = _policyConfig.LanBridge,
+            WorkspacePosture = _policyConfig.WorkspacePosture,
+            WorkspaceRoots = [.. _policyConfig.WorkspaceRoots],
+            AllowGitWorktrees = _policyConfig.AllowGitWorktrees,
+            AllowGitClones = _policyConfig.AllowGitClones,
+            CloneOnly = _policyConfig.CloneOnly,
+            AllowSshAuthSock = _policyConfig.AllowSshAuthSock,
+            AcpAgents = [.. _policyConfig.AcpAgents],
         };
 
         await ApplyAndPublishPolicyAsync(updatedConfig, ct).ConfigureAwait(false);
@@ -599,6 +608,13 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         ApprovalTimeoutSeconds = src.ApprovalTimeoutSeconds,
         LocalMcpServers = mcpServers,
         LanBridge = src.LanBridge,
+        WorkspacePosture = src.WorkspacePosture,
+        WorkspaceRoots = [.. src.WorkspaceRoots],
+        AllowGitWorktrees = src.AllowGitWorktrees,
+        AllowGitClones = src.AllowGitClones,
+        CloneOnly = src.CloneOnly,
+        AllowSshAuthSock = src.AllowSshAuthSock,
+        AcpAgents = [.. src.AcpAgents],
     };
 
     private void HandleDecide(UiBridgeCommand cmd)
@@ -620,16 +636,31 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     private void StartSession(NodeCredentials credentials)
     {
         var cts = new CancellationTokenSource();
+        Action<NodeApprovalPrompt> emitPrompt = prompt =>
+        {
+            EmitEvent(new UiBridgeEvent("approval_requested", Approval: prompt));
+            EmitStatus();
+        };
+
+        var workspaceExecutor = new NodeWorkspaceExecutor(
+            _policyHolder,
+            ownToken: credentials.Token,
+            clock: _clock);
+        var acpRunner = new NodeAcpRunner(
+            _policyHolder,
+            workspaceExecutor: workspaceExecutor,
+            approvals: _approvals,
+            deviceName: credentials.DeviceName,
+            ownToken: credentials.Token,
+            onLocalPrompt: emitPrompt,
+            clock: _clock);
+
         var executor = new NodeFileToolExecutor(
             _policyHolder,
             _approvals,
             credentials.DeviceName,
             credentials.Token,
-            onLocalPrompt: prompt =>
-            {
-                EmitEvent(new UiBridgeEvent("approval_requested", Approval: prompt));
-                EmitStatus();
-            },
+            onLocalPrompt: emitPrompt,
             cuaLeaseManager: _cuaLeaseManager,
             cuaDriver: _cuaDriver,
             mcpLeaseManager: _mcpLeaseManager,
@@ -662,7 +693,9 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
                 cuaLeaseManager: _cuaLeaseManager,
                 onStateChanged: EmitStatus,
                 mcpLeaseManager: _mcpLeaseManager,
-                mcpManager: _mcpManager);
+                mcpManager: _mcpManager,
+                workspaceExecutor: workspaceExecutor,
+                acpRunner: acpRunner);
             lock (_sessionLock)
                 _activeClient = client;
             loopTask = Task.Run(() => client.RunForeverAsync(cts.Token));
@@ -670,6 +703,8 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
 
         lock (_sessionLock)
         {
+            _workspaceExecutor = workspaceExecutor;
+            _acpRunner = acpRunner;
             _sessionCts = cts;
             _sessionTask = loopTask;
         }
@@ -679,14 +714,22 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
     {
         CancellationTokenSource? cts;
         Task? task;
+        NodeAcpRunner? acpRunner;
+        NodeWorkspaceExecutor? workspaceExecutor;
         lock (_sessionLock)
         {
             cts = _sessionCts;
             task = _sessionTask;
+            acpRunner = _acpRunner;
+            workspaceExecutor = _workspaceExecutor;
             _sessionCts = null;
             _sessionTask = null;
             _activeClient = null;
+            _acpRunner = null;
+            _workspaceExecutor = null;
         }
+
+        acpRunner?.CancelAll();
 
         if (cts is not null)
         {
@@ -697,6 +740,16 @@ public sealed class NodeUiBridgeHost : IAsyncDisposable
         if (task is not null)
         {
             try { await task.ConfigureAwait(false); } catch { }
+        }
+
+        if (acpRunner is not null)
+        {
+            try { await acpRunner.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        if (workspaceExecutor is not null)
+        {
+            try { await workspaceExecutor.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
 

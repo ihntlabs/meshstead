@@ -43,6 +43,7 @@ export interface UiCardPartData {
   subtitle?: string
   tone?: UiCardTone
   badge?: string
+  cardKey?: string
   blocks: UiCardBlock[]
   actions?: UiCardAction[]
   footer?: string

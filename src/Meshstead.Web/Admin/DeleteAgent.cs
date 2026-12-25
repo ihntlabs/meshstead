@@ -1,12 +1,17 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Meshstead.Channels.Slack;
 using Meshstead.Channels.Telegram;
+using Meshstead.Connections;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools.BrowserProfiles;
+using Meshstead.WorkspaceBindings;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
@@ -22,7 +27,10 @@ namespace Meshstead.Web.Admin;
 public sealed record AgentSharedRooms(
     IReadOnlyList<Room> Rooms,
     IReadOnlySet<string> AgentsWithContainers,
-    IReadOnlyList<ChannelConfig> Channels);
+    IReadOnlyList<ChannelConfig> Channels,
+    IReadOnlyList<BrowserProfile> BrowserProfiles,
+    IReadOnlyList<WorkspaceBinding> WorkspaceBindings,
+    IReadOnlyList<ExternalAgentSession>? ExternalSessions = null);
 
 public static class DeleteAgentEndpoint
 {
@@ -30,10 +38,15 @@ public static class DeleteAgentEndpoint
         string id,
         [NotBody] Person caller,
         IQuerySession session,
+        BrowserProfileStore browserProfiles,
+        WorkspaceBindingStore workspaceBindings,
+        ExternalAgentSessionStore externalSessions,
         CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId)
+            return (Refusals.NotFound(), null, null);
+        if (agent.OwnerPersonId is { } owner && owner != caller.Id)
             return (Refusals.NotFound(), null, null);
 
         var batch = session.CreateBatchQuery();
@@ -62,7 +75,20 @@ public static class DeleteAgentEndpoint
             }
         }
 
-        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels));
+        var browserProfilesForAgent = await browserProfiles.ListForAgentAsync(session, caller.OrgId, agent.Id, ct);
+        var bindingsForAgent = await workspaceBindings.ListByAgentSuffixAsync(caller.OrgId, agent.Id, ct);
+        IReadOnlyList<ExternalAgentSession> sessionsForAgent = [];
+        if (agent.IsPersonalExternal && agent.External is { } ext)
+        {
+            var deviceSessions = await externalSessions.ListByDeviceAsync(caller.OrgId, ext.DeviceId, ct);
+            sessionsForAgent = [.. deviceSessions.Where(s => string.Equals(s.AgentId, agent.Id, StringComparison.Ordinal))];
+        }
+        else if (agent.Runtime == AgentRuntimeKind.ExternalA2a)
+        {
+            var a2aSessions = await externalSessions.ListByDeviceAsync(caller.OrgId, Guid.Empty, ct);
+            sessionsForAgent = [.. a2aSessions.Where(s => string.Equals(s.AgentId, agent.Id, StringComparison.Ordinal))];
+        }
+        return (WolverineContinue.NoProblems, agent, new AgentSharedRooms(rooms, withContainers, channels, browserProfilesForAgent, bindingsForAgent, sessionsForAgent));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -78,7 +104,24 @@ public static class DeleteAgentEndpoint
             agent.ArchivedAt = now;
 
         List<IMartenOp> ops = [MartenOps.Store(agent)];
+        if (sharedRooms.BrowserProfiles.Count > 0)
+            ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
+        if (sharedRooms.ExternalSessions is { Count: > 0 } extSessions)
+            ops.AddRange(ExternalAgentSessionStore.DeleteOps(extSessions));
+        if (agent.Runtime == AgentRuntimeKind.ExternalA2a && agent.A2a?.SecretBlobId is { } a2aBlobId && a2aBlobId != Guid.Empty)
+            ops.Add(MartenOps.Delete<SecretBlob>(a2aBlobId));
         var cascade = new OutgoingMessages();
+        foreach (var b in sharedRooms.WorkspaceBindings)
+        {
+            ops.Add(MartenOps.Delete<WorkspaceBinding>(b.Id));
+            cascade.Add(new CleanupNodeWorkspace(
+                b.OrgId,
+                b.OwnerPersonId,
+                b.DeviceId,
+                b.WorkspaceKey,
+                (int)b.TargetKind,
+                b.RootAlias));
+        }
 
         foreach (var room in sharedRooms.Rooms)
         {

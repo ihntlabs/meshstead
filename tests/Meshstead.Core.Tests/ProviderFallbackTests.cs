@@ -83,6 +83,11 @@ public class ProviderFallbackTests
             .ShouldBe("Answered with deepseek-flash: gpt-6-luna hit its usage limit.");
 
     [Fact]
+    public void the_line_formats_classified_complex_escalation() =>
+        FallbackLine.For(new("anthropic", "sonnet"), new("ollama", "qwen3"), FallbackReason.ClassifiedComplex)
+            .ShouldBe("Escalated to sonnet from qwen3: classified as complex task.");
+
+    [Fact]
     public void the_line_names_providers_when_the_models_match() =>
         FallbackLine.For(new("openrouter", "m"), new("halo", "m"), FallbackReason.NotAnswering).ShouldBe("Answered with openrouter: halo isn't answering.");
 
@@ -117,12 +122,20 @@ public class ProviderFallbackTests
     }
 
     [Fact]
+    public void the_line_formats_manual_escalation() =>
+        FallbackLine.For(new("anthropic", "sonnet"), new("ollama", "qwen3"), FallbackReason.ManualEscalation)
+            .ShouldBe("Escalated to sonnet from qwen3: retried with stronger model.");
+
+    [Fact]
     public void fallback_reasons_distinguish_health_from_escalation_and_friction()
     {
         FallbackReason.NotAnswering.IsEscalation().ShouldBeFalse();
         FallbackReason.UsageLimit.IsEscalation().ShouldBeFalse();
         FallbackReason.HighEffort.IsEscalation().ShouldBeTrue();
         FallbackReason.HighEffort.IsFrictionEscalation().ShouldBeFalse();
+        FallbackReason.ManualEscalation.IsEscalation().ShouldBeTrue();
+        FallbackReason.ManualEscalation.IsFrictionEscalation().ShouldBeFalse();
+        ((int)FallbackReason.ManualEscalation).ShouldBe(10);
         FallbackReason.DoomLoop.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.VerificationFailed.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.ContextOverflow.IsFrictionEscalation().ShouldBeTrue();

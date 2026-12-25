@@ -94,6 +94,11 @@ public enum EgressRefusal
     /// A request carried a host-bound secret placeholder to a host outside the secret's allowed hosts.
     /// </summary>
     SecretHostMismatch,
+
+    /// <summary>
+    /// The connected account's access token expired and could not be refreshed; the person must reconnect it.
+    /// </summary>
+    SecretRefreshFailed,
 }
 
 /// <summary>
@@ -249,6 +254,7 @@ public static class EgressWire
             EgressRefusal.NotAllowed => "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox",
             EgressRefusal.UnattendedGuard => "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)",
             EgressRefusal.SecretHostMismatch => "a host-bound secret cannot be sent to this host",
+            EgressRefusal.SecretRefreshFailed => "the connected account token expired and could not be refreshed; reconnect it in Settings → Integrations",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

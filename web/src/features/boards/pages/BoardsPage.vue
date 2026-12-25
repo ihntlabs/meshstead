@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Kanban, Plus, Search, Settings, Trash2 } from '@lucide/vue'
+import { Kanban, Plus } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -10,10 +10,9 @@ import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
-import { Input } from '@/shared/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import BoardColumn from '../components/BoardColumn.vue'
+import BoardFilterToolbar from '../components/BoardFilterToolbar.vue'
 import BoardSettingsDialog from '../components/BoardSettingsDialog.vue'
 import CardDetailDialog from '../components/CardDetailDialog.vue'
 import CreateBoardDialog from '../components/CreateBoardDialog.vue'
@@ -22,7 +21,6 @@ import MoveCardDialog from '../components/MoveCardDialog.vue'
 import { useBoards } from '../composables/useBoards'
 import {
   CARD_COLUMNS,
-  CARD_PRIORITIES,
   type CardColumn,
   type CreateBoardInput,
   type CreateCardInput,
@@ -280,66 +278,16 @@ async function handleDeleteCard(cardId: string) {
             </Button>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="relative w-44 max-w-full">
-              <Search class="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-              <Input v-model="searchQuery" class="h-9 pl-8 text-sm" placeholder="Filter cards..." />
-            </div>
-            <Select v-model="assigneeFilter">
-              <SelectTrigger aria-label="Filter by assignee" class="h-9 w-auto min-w-[9.5rem] rounded-xl text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All assignees</SelectItem>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                <SelectItem v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="a.id">
-                  {{ a.displayName }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Select v-model="priorityFilter">
-              <SelectTrigger aria-label="Filter by priority" class="h-9 w-auto min-w-[8.5rem] rounded-xl text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All priorities</SelectItem>
-                <SelectItem v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</SelectItem>
-              </SelectContent>
-            </Select>
-            <span
-              v-if="activeBoard"
-              data-auto-dispatch-pill
-              class="rounded-pill border px-2.5 py-1 text-xs font-medium text-muted-foreground"
-            >
-              Auto-dispatch: {{ activeBoard.settings.autoDispatch ? 'On' : 'Off' }}
-            </span>
-            <Button
-              v-if="activeBoard"
-              type="button"
-              variant="outline"
-              size="icon"
-              class="size-9 pointer-coarse:size-11"
-              aria-label="Board settings"
-              data-board-settings-button
-              :disabled="busy"
-              @click="boardSettingsOpen = true"
-            >
-              <Settings class="size-4" />
-            </Button>
-            <Button
-              v-if="activeBoard"
-              type="button"
-              variant="ghost"
-              size="icon"
-              class="size-9 text-muted-foreground hover:text-destructive pointer-coarse:size-11"
-              aria-label="Archive board"
-              data-archive-board
-              :disabled="busy"
-              @click="activeBoard && (confirmingArchiveBoard = { id: activeBoard.id, name: activeBoard.name })"
-            >
-              <Trash2 class="size-4" />
-            </Button>
-          </div>
+          <BoardFilterToolbar
+            v-model:search-query="searchQuery"
+            v-model:assignee-filter="assigneeFilter"
+            v-model:priority-filter="priorityFilter"
+            :active-board="activeBoard"
+            :assignees="assignees"
+            :busy="busy"
+            @open-settings="boardSettingsOpen = true"
+            @archive-board="activeBoard && (confirmingArchiveBoard = { id: activeBoard.id, name: activeBoard.name })"
+          />
         </div>
 
         <nav

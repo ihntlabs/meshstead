@@ -65,6 +65,8 @@ public sealed class PromptCacheState
     public string Model { get; set; } = "";
     public long? LastCacheCreationTokens { get; set; }
     public long? LastCacheReadTokens { get; set; }
+    /// <summary>Reasoning effort used on the step that warmed this cache entry (null means thinking/reasoning was off/default).</summary>
+    public Meshstead.Agents.ReasoningEffort? LastReasoningEffort { get; set; }
 }
 
 /// <summary>Resolved prompt-cache TTL decision for a single model call.</summary>
@@ -137,5 +139,35 @@ public static class PromptCachePolicy
         if (string.IsNullOrWhiteSpace(baseUrl)) return true;
         return Uri.TryCreate(baseUrl.Trim(), UriKind.Absolute, out var uri)
             && string.Equals(uri.Host, "api.anthropic.com", StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>Protects warm Anthropic prompt caches from mid-window reasoning effort / <c>thinking.budget_tokens</c> changes.</summary>
+public static class WarmCacheEffortGuard
+{
+    /// <summary>
+    /// Returns true when an active warm Anthropic prompt cache exists for the exact same provider and model,
+    /// meaning auto-selected reasoning effort should be pinned to <paramref name="pinnedEffort"/> (which may be null)
+    /// to avoid changing <c>thinking.budget_tokens</c> and invalidating the cached prefix.
+    /// </summary>
+    public static bool TryPin(
+        string providerKind,
+        string providerName,
+        string model,
+        PromptCacheState? warmState,
+        DateTimeOffset now,
+        out Meshstead.Agents.ReasoningEffort? pinnedEffort)
+    {
+        if (warmState is not null
+            && string.Equals(providerKind, "anthropic", StringComparison.OrdinalIgnoreCase)
+            && warmState.WarmUntil > now
+            && string.Equals(warmState.Provider, providerName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(warmState.Model, model, StringComparison.Ordinal))
+        {
+            pinnedEffort = warmState.LastReasoningEffort;
+            return true;
+        }
+        pinnedEffort = null;
+        return false;
     }
 }

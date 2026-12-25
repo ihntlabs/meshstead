@@ -55,7 +55,11 @@ public static class RunTurnHandler
         TurnContext ctx;
         Dictionary<string, string> agentNames;
         var agentHop = 0;
+        var forceEscalate = false;
+        string? primaryProvider = null;
+        string? primaryModel = null;
 
+        var agentRuntime = AgentRuntimeKind.Native;
         await using (var q = store.QuerySession())
         {
             var trigger = await q.LoadAsync<MessageRecord>(cmd.TriggerMessageId, ct);
@@ -93,7 +97,11 @@ public static class RunTurnHandler
                 return [];
             }
 
+            agentRuntime = agent.Runtime;
             agentHop = trigger.AuthorKind == AuthorKind.Agent ? trigger.AgentHop + 1 : 0;
+            forceEscalate = cmd.ForceEscalate && agent.EscalationModel is not null;
+            primaryProvider = agent.Provider;
+            primaryModel = agent.Model;
             agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
@@ -106,8 +114,11 @@ public static class RunTurnHandler
             // The audience is pinned here, when the turn starts: who it speaks to for the rest of its life.
             // So is who set it going: a job's turn stays the job's, whatever becomes of the job.
             w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly,
-                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop, ReasoningEffort: cmd.ReasoningEffort));
-            await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
+                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy], AgentHop: agentHop, ReasoningEffort: cmd.ReasoningEffort,
+                Escalated: forceEscalate,
+                SwitchFromProvider: forceEscalate ? primaryProvider : null,
+                SwitchFromModel: forceEscalate ? primaryModel : null));
+            await w.Outbox.PublishAsync(FirstStepMessage(agentRuntime, cmd.ThreadId, ctx.Turn.Value));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);
 
@@ -128,6 +139,13 @@ public static class RunTurnHandler
         if (cmd.Mode != TurnMode.Optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(ctx));
         return [];
     }
+
+    internal static object FirstStepMessage(AgentRuntimeKind runtime, Guid threadId, Guid turnId) => runtime switch
+    {
+        AgentRuntimeKind.ExternalAcp => new RunExternalAgentTurn(threadId, turnId),
+        AgentRuntimeKind.ExternalA2a => new RunA2aAgentTurn(threadId, turnId),
+        _ => new DecideNext(threadId, turnId, 1),
+    };
 
     /// <summary>
     /// A turn that can't run (its trigger, room or agent is gone, or the speaker or agent left the room) must

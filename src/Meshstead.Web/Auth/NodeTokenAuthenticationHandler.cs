@@ -68,6 +68,11 @@ public sealed class NodeTokenAuthenticationHandler(
             if (!org.AllowLanBridges)
                 return AuthenticateResult.Fail("LAN bridges are disabled for this organization.");
         }
+        else if (device.Kind == NodeDeviceKind.WorkspaceHost)
+        {
+            if (!org.AllowWorkspaceHosts)
+                return AuthenticateResult.Fail(WorkspaceHostAccess.DisabledRefusal);
+        }
         else
         {
             if (person is null || person.DisabledAt is not null || person.OrgId != device.OrgId || !Enum.IsDefined(person.Role))

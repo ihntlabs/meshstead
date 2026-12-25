@@ -23,7 +23,7 @@ public static class ListSkillsEndpoint
     public static async Task<(ProblemDetails, SkillListing?)> LoadAsync([Entity("agentId", Required = false)] AgentDefinition? agent,
         [NotBody] Person caller, IQuerySession session, IBundledSkills bundled, CancellationToken ct)
     {
-        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null);
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id)) return (Refusals.NotFound(), null);
         return (WolverineContinue.NoProblems, await SkillStore.ListForViewerAsync(session, bundled, new AgentId(agent.Id), caller, ct));
     }
 

@@ -49,8 +49,11 @@ public sealed class CompactionSettings
     /// <summary>Minimum number of ticked MCP tools that triggers <c>tool_search</c> folding.</summary>
     public int McpFoldMinTools { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultMinToolsToFold;
 
+    /// <summary>When true (default) and <see cref="EnableMcpToolFolding"/> is enabled, specialty built-in tool groups fold behind <c>tool_search</c> whenever any foldable built-ins exist.</summary>
+    public bool FoldSpecialtyBuiltInsByDefault { get; set; } = true;
+
     /// <summary>Minimum total offered tools (built-in + MCP) that triggers unified <c>tool_search</c> folding of specialty built-in groups and MCP tools.</summary>
-    public int UnifiedFoldMinTools { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultMinTotalToolsToFold;
+    public int UnifiedFoldMinTools { get; set; } = 0;
 
     /// <summary>Share of the context window (in estimated chars) above which MCP tool schemas fold behind <c>tool_search</c>.</summary>
     public double McpFoldContextShare { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultContextShareThreshold;

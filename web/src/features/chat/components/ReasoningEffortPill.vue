@@ -65,7 +65,7 @@ function select(value: ReasoningEffortChoice) {
       :aria-controls="listboxId"
       :aria-label="`Reasoning effort: ${effort}`"
       :title="`Reasoning effort: ${effort}`"
-      class="inline-flex h-8 shrink-0 items-center gap-1 rounded-pill border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-9"
+      class="inline-flex h-8 shrink-0 items-center gap-1 rounded-pill border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
       :class="
         isOverride
           ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
@@ -103,7 +103,7 @@ function select(value: ReasoningEffortChoice) {
         role="option"
         :aria-selected="effort === opt.value"
         :data-reasoning-effort-option="opt.value"
-        class="flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
         :class="effort === opt.value && 'bg-accent/70 text-accent-foreground'"
         @click="select(opt.value)"
       >

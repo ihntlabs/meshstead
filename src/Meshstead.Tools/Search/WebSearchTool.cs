@@ -43,11 +43,10 @@ public sealed class WebSearchTool(IEnumerable<ISearchProvider> providers, ISearc
     public static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(15);
 
     private const string Description =
-        "Searches the web and returns up to 10 results, each with a title, an address and a short extract. " +
-        "Use it to find pages, then read one with web_fetch. The search words are sent to a search service.";
+        "Search the web (up to 10 results with title, URL, snippet).";
 
     private const string Schema =
-        """{"type":"object","properties":{"query":{"type":"string","description":"The words to search for."},"count":{"type":"integer","minimum":1,"maximum":10,"description":"How many results, 1 to 10 (5 if not given)."}},"required":["query"]}""";
+        """{"type":"object","properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}},"required":["query"]}""";
 
     private const string NoResults = "No results for this search.";
     private const string NoQuery = "web_search needs a query: the words to search for.";

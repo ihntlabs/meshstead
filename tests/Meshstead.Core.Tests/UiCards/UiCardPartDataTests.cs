@@ -122,6 +122,21 @@ public sealed class UiCardPartDataTests
     [InlineData("https://example.com/\u200Bhidden", false)]
     [InlineData("https://example.com/line\nbreak", false)]
     [InlineData("https://example.com/has space", false)]
+    [InlineData("/apps", true)]
+    [InlineData("/apps/11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("/APPS/11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("/boards", true)]
+    [InlineData("/boards/11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("/lists", true)]
+    [InlineData("/lists/11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("/rooms/11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("/rooms/11111111-2222-3333-4444-555555555555/threads/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", true)]
+    [InlineData("/admin/people", false)]
+    [InlineData("/rooms", false)]
+    [InlineData("//evil.example/apps/11111111-2222-3333-4444-555555555555", false)]
+    [InlineData("/apps/11111111-2222-3333-4444-555555555555?x=1", false)]
+    [InlineData("/apps/11111111-2222-3333-4444-555555555555#frag", false)]
+    [InlineData("/apps/not-a-uuid", false)]
     public void action_url_validation_enforces_strict_allowlist_and_blocks_spoofing(string url, bool expected)
     {
         UiCardPartData.TryValidateActionUrl(url, out var validated).ShouldBe(expected);

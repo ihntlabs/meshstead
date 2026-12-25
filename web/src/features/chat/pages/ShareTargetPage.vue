@@ -71,14 +71,16 @@ const destinations = computed<Destination[]>(() => {
     openRoom: async () => r.id,
   }))
 
-  const agents: Destination[] = chat.agents.map((a) => ({
-    id: `agent:${a.id}`,
-    group: 'Agents',
-    label: a.displayName,
-    subtitle: a.role || 'Agent',
-    newThread: true,
-    openRoom: () => chat.openPrivateRoom(a.id),
-  }))
+  const agents: Destination[] = chat.agents
+    .filter((a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal))
+    .map((a) => ({
+      id: `agent:${a.id}`,
+      group: 'Agents',
+      label: a.displayName,
+      subtitle: a.role || 'Agent',
+      newThread: true,
+      openRoom: () => chat.openPrivateRoom(a.id),
+    }))
 
   const people: Destination[] = chat.people
     .filter((p) => !p.disabledAt && p.id !== session.me?.personId)
@@ -160,7 +162,7 @@ function groupIcon(group: DestinationGroup) {
           :id="draftId"
           v-model="draftText"
           rows="5"
-          placeholder="Nothing was shared yet — type a message here…"
+          placeholder="Type a message…"
           class="min-h-28 resize-y"
         />
         <p class="text-xs text-muted-foreground">{{ draftText.length.toLocaleString() }} characters</p>

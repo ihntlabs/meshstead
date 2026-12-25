@@ -35,6 +35,8 @@ public sealed class ToolCallScope
     public Guid? ParentSubagentRunId;
     /// <summary>When executing inside a subagent run, the intersected toolset offered to that subagent.</summary>
     public IReadOnlyCollection<string>? EffectiveTools;
+    /// <summary>True when executing inside a Code Mode broker call (disables interactive prompts and MCP UI artifact writes).</summary>
+    public bool IsCodeMode;
     /// <summary>Set by <c>delegate_task</c> when it spawns a child run during a subagent step.</summary>
     public Guid? LastSpawnedSubagentRunId;
     /// <summary>

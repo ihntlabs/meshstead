@@ -55,7 +55,7 @@ const filter = defineModel<string>('filter', { required: true })
   <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
     <section v-if="onlinePeople.length" class="flex flex-col gap-0.5" aria-label="Online members">
       <div class="flex items-center justify-between px-2 pb-1">
-        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Online — {{ onlinePeople.length }}</h3>
+        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Online ({{ onlinePeople.length }})</h3>
         <Button
           v-if="showPeopleManageInOnline && room.canManage && !archived && !room.openToOrg"
           type="button"
@@ -88,7 +88,7 @@ const filter = defineModel<string>('filter', { required: true })
 
     <section v-if="showPeopleEmptyFallback" class="flex flex-col gap-0.5" aria-label="People">
       <div class="flex items-center justify-between px-2 pb-1">
-        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">People — 0</h3>
+        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">People (0)</h3>
         <Button
           v-if="room.canManage && !archived && !room.openToOrg"
           type="button"
@@ -106,7 +106,7 @@ const filter = defineModel<string>('filter', { required: true })
 
     <section v-if="filteredAgents.length || (room.canManage && !archived && !query)" class="flex flex-col gap-0.5" aria-label="Agents">
       <div class="flex items-center justify-between px-2 pb-1">
-        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Agents — {{ filteredAgents.length }}</h3>
+        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Agents ({{ filteredAgents.length }})</h3>
         <Button
           v-if="room.canManage && !archived"
           type="button"
@@ -136,7 +136,7 @@ const filter = defineModel<string>('filter', { required: true })
 
     <section v-if="offlinePeople.length" class="flex flex-col gap-0.5" aria-label="Offline members">
       <div class="flex items-center justify-between px-2 pb-1">
-        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Offline — {{ offlinePeople.length }}</h3>
+        <h3 class="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">Offline ({{ offlinePeople.length }})</h3>
         <Button
           v-if="showPeopleManageInOffline && room.canManage && !archived && !room.openToOrg"
           type="button"

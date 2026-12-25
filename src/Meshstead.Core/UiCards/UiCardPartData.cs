@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Meshstead.Mcp;
 using Meshstead.Tools;
 
@@ -21,9 +22,11 @@ public sealed record UiCardPartData(
     IReadOnlyList<UiCardBlock> Blocks,
     IReadOnlyList<UiCardAction>? Actions,
     string? Footer,
-    bool Untrusted)
+    bool Untrusted,
+    string? CardKey = null)
 {
     public const int MaxJsonBytes = 16_384;
+    public const int MaxCardKeyChars = 64;
     public const int MaxTitleChars = 120;
     public const int MaxSubtitleChars = 200;
     public const int MaxBadgeChars = 40;
@@ -67,6 +70,14 @@ public sealed record UiCardPartData(
     {
         "primary", "secondary", "outline",
     };
+
+    private static readonly Regex InternalSpaSimpleRouteRegex = new(
+        @"\A/(?:apps|boards|lists)(?:/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex InternalSpaRoomRouteRegex = new(
+        @"\A/rooms/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/threads/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -124,6 +135,9 @@ public sealed record UiCardPartData(
                 error = "Card payload must be a JSON object.";
                 return false;
             }
+
+            if (!TryReadOptionalString(root, "cardKey", MaxCardKeyChars, out var cardKey, out error))
+                return false;
 
             if (!TryReadRequiredString(root, "title", MaxTitleChars, out var title, out error))
                 return false;
@@ -206,7 +220,7 @@ public sealed record UiCardPartData(
                 }
             }
 
-            var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted);
+            var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted, cardKey);
             if (Encoding.UTF8.GetByteCount(candidate.ToJson()) > MaxJsonBytes)
             {
                 error = $"Serialized card exceeds the {MaxJsonBytes} byte limit.";
@@ -240,15 +254,39 @@ public sealed record UiCardPartData(
         string? badge = null,
         IReadOnlyList<UiCardAction>? actions = null,
         string? footer = null,
-        bool untrusted = false)
+        bool untrusted = false,
+        string? cardKey = null)
     {
-        var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted);
+        var candidate = new UiCardPartData(title, subtitle, tone, badge, blocks, actions, footer, untrusted, cardKey);
         return TryValidate(candidate, out data, out error);
     }
 
     /// <summary>
-    /// Validates an <c>open_url</c> action target: allows only <c>https://</c> or <c>http://localhost[:port]</c> /
-    /// <c>http://127.0.0.1[:port]</c>, rejecting embedded credentials, whitespace, control characters, and Unicode bidi/format characters.
+    /// Returns true when <paramref name="raw"/> is a strict root-relative internal SPA route
+    /// (<c>/apps[/uuid]</c>, <c>/boards[/uuid]</c>, <c>/lists[/uuid]</c>, or <c>/rooms/uuid[/threads/uuid]</c>).
+    /// Rejects protocol-relative URLs, queries, fragments, backslashes, <c>@</c>, whitespace, and control/format characters.
+    /// </summary>
+    public static bool IsAllowedInternalSpaPath(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw) || raw.Length > MaxUrlChars) return false;
+        if (raw[0] != '/' || (raw.Length > 1 && raw[1] == '/')) return false;
+        if (raw.IndexOfAny(['?', '#', '\\', '@']) >= 0) return false;
+
+        foreach (var rune in raw.EnumerateRunes())
+        {
+            var v = rune.Value;
+            if (v <= 0x20 || v is >= 0x7F and <= 0x9F || v is 0x2028 or 0x2029) return false;
+            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format) return false;
+            if (Rune.IsWhiteSpace(rune)) return false;
+        }
+
+        return InternalSpaSimpleRouteRegex.IsMatch(raw) || InternalSpaRoomRouteRegex.IsMatch(raw);
+    }
+
+    /// <summary>
+    /// Validates an <c>open_url</c> action target: allows strict internal SPA routes, <c>https://</c>, or
+    /// <c>http://localhost[:port]</c> / <c>http://127.0.0.1[:port]</c>, rejecting embedded credentials,
+    /// whitespace, control characters, and Unicode bidi/format characters.
     /// </summary>
     public static bool TryValidateActionUrl(string? raw, [NotNullWhen(true)] out string? url)
     {
@@ -264,6 +302,12 @@ public sealed record UiCardPartData(
             if (v <= 0x20 || v is >= 0x7F and <= 0x9F || v is 0x2028 or 0x2029) return false;
             if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format) return false;
             if (Rune.IsWhiteSpace(rune)) return false;
+        }
+
+        if (IsAllowedInternalSpaPath(trimmed))
+        {
+            url = trimmed;
+            return true;
         }
 
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)) return false;
@@ -408,7 +452,8 @@ public sealed record UiCardPartData(
             scrubbedBlocks,
             scrubbedActions,
             CleanOptional(Footer, MaxFooterChars),
-            Untrusted);
+            Untrusted,
+            CleanOptional(CardKey, MaxCardKeyChars));
     }
 
     /// <summary>Deterministic plain-text summary for LLM recall, history readers, and external chat channels.</summary>

@@ -1,3 +1,4 @@
+using Meshstead.Advisors;
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Connections;
@@ -5,7 +6,9 @@ using Meshstead.Devices;
 using Meshstead.MailCalendar;
 using Meshstead.Plugins;
 using Meshstead.Subagents;
+using Meshstead.Tools.Advisors;
 using Meshstead.Tools.Boards;
+using Meshstead.Tools.CodeMode;
 using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
 using Meshstead.Tools.Webhooks;
@@ -13,6 +16,7 @@ using Meshstead.Tools.Subagents;
 using Meshstead.Tools.Vault;
 using Meshstead.Turns;
 using Meshstead.Vault;
+using Meshstead.WorkspaceBindings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -182,6 +186,26 @@ public static class ToolsServices
         services.AddScoped<Meshstead.Secrets.UserSecretStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();
         services.AddScoped<VaultRequestStore>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileStore>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserProfileSessionManager>();
+        services.AddScoped<Meshstead.Tools.BrowserProfiles.BrowserWorkflowRecorder>();
+        services.AddScoped<SshWorkspaceTargetStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SshTargetKnownSecrets>();
+        services.TryAddSingleton<ISshHostProber>(sp => new SshHostProber(
+            sp.GetRequiredService<IHostResolver>(),
+            sp.GetRequiredService<GuardFloor>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<ISshWorkspaceSandboxClient>(sp => new SshSandboxClient(
+            sp.GetRequiredService<ISshHostProber>(),
+            async (target, ct) =>
+            {
+                await using var scope = sp.CreateAsyncScope();
+                var store = scope.ServiceProvider.GetService<SshWorkspaceTargetStore>();
+                if (store is null) return null;
+                return await store.OpenPrivateKeyAsync(target, ct);
+            },
+            sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<IVaultBrowserBridge, McpVaultFillBridge>();
         services.AddSingleton<ITool, RequestCredentialsTool>();
         services.AddSingleton<ITool, VaultFillTool>();
@@ -215,6 +239,10 @@ public static class ToolsServices
             sp.GetService<ILogger<BackgroundProcessEgressTracker>>()));
         services.AddHostedService(sp => sp.GetRequiredService<BackgroundProcessEgressTracker>());
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
+        services.AddSingleton<CodeModeToolPolicy>();
+        services.AddSingleton<CodeModeResultSanitizer>();
+        services.AddSingleton<CodeModeBroker>();
+        services.AddSingleton<ILoopbackMcpToolExecutor, LoopbackMcpToolExecutor>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])
             && !string.IsNullOrWhiteSpace(config[$"{EgressOptions.Section}:{nameof(EgressOptions.Token)}"]))
@@ -264,6 +292,7 @@ public static class ToolsServices
         services.AddScoped<MailCalProviderFactory>();
         services.AddScoped<MailCalAccess>();
         services.AddSingleton<Meshstead.Tools.Extensions.ExtensionPackStore>();
+        services.TryAddSingleton<Meshstead.Tools.Vetting.IExtensionVettingRunner, Meshstead.Tools.Vetting.ExtensionVettingRunner>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
         services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();
@@ -271,6 +300,10 @@ public static class ToolsServices
         services.TryAddSingleton<SubagentWorktreeManager>();
         services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
         services.AddSingleton<ITool, DelegateTaskTool>();
+
+        // Read-only advisor tool (PR B): host registers real AdvisorService in Meshstead.Agent.
+        services.TryAddSingleton<IAdvisorService, NoAdvisorService>();
+        services.AddSingleton<ITool, AskAdvisorTool>();
 
         // Kanban work boards & cards (Phase 4b).
         services.TryAddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Boards.NullBoardChangeNotifier>();
@@ -282,6 +315,16 @@ public static class ToolsServices
         services.AddSingleton<ITool, CardAssignTool>();
         services.AddSingleton<ITool, CardCommentTool>();
         services.AddSingleton<ITool, CardDispatchTool>();
+
+        // Meshstead Apps (self-contained HTML/multi-file apps + KV state store + isolated per-app SQLite).
+        services.TryAddSingleton<Meshstead.Apps.AppStorageSettings>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppPublishTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppListTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppReadStateTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppWriteStateTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppSqlQueryTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppSqlExecTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Apps.AppGetBundleTool>();
 
         // Local companion device tools (meshstead-node): dormant/hidden until private room + online non-paused paired device.
         services.TryAddSingleton<INodeBridge>(NullNodeBridge.Instance);
@@ -301,10 +344,15 @@ public static class ToolsServices
         services.AddSingleton<ISandboxShape>(sp => new SandboxShape(sp.GetRequiredService<ISandboxClient>().StatusAsync, sp.GetRequiredService<TimeProvider>()));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
-            services.AddSingleton<ISandboxClient>(sp => new SandboxClient(
-                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>(), sp.GetService<ILogger<MachineHeaderHandler>>()),
-                sp.GetRequiredService<IOptions<SandboxOptions>>(),
-                sp.GetRequiredService<TimeProvider>()));
+            services.AddSingleton<ISandboxClient>(sp => new RoutingSandboxClient(
+                new SandboxClient(
+                    NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>(), sp.GetService<ILogger<MachineHeaderHandler>>()),
+                    sp.GetRequiredService<IOptions<SandboxOptions>>(),
+                    sp.GetRequiredService<TimeProvider>()),
+                sp.GetRequiredService<INodeBridge>(),
+                BuildWorkspaceBindingLookup(sp),
+                sp.GetRequiredService<ISshWorkspaceSandboxClient>(),
+                BuildSshTargetContextLookup(sp)));
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
             services.AddSingleton<ITool, TerminalTool>();
             services.AddSingleton<ITool, ExecuteCodeTool>();
@@ -323,11 +371,44 @@ public static class ToolsServices
         }
         else
         {
-            services.AddSingleton<ISandboxClient, NoSandboxClient>();
+            services.AddSingleton<ISandboxClient>(sp => new RoutingSandboxClient(
+                new NoSandboxClient(),
+                sp.GetRequiredService<INodeBridge>(),
+                BuildWorkspaceBindingLookup(sp),
+                sp.GetRequiredService<ISshWorkspaceSandboxClient>(),
+                BuildSshTargetContextLookup(sp)));
             services.AddSingleton<IWorkspaceInstructionReader, NoWorkspaceInstructionReader>();
         }
 
         return services;
+    }
+
+    private static Func<string, CancellationToken, Task<WorkspaceBinding?>> BuildWorkspaceBindingLookup(IServiceProvider sp)
+    {
+        var store = sp.GetService<Marten.IDocumentStore>();
+        if (store is null)
+            return static (_, _) => Task.FromResult<WorkspaceBinding?>(null);
+
+        return async (workspaceKey, ct) =>
+        {
+            await using var query = store.QuerySession();
+            return await new WorkspaceBindingStore(query).GetByWorkspaceKeyAsync(workspaceKey, ct);
+        };
+    }
+
+    private static Func<WorkspaceBinding, CancellationToken, Task<SshWorkspaceTargetContext?>> BuildSshTargetContextLookup(IServiceProvider sp)
+    {
+        if (sp.GetService<Marten.IDocumentStore>() is null)
+            return static (_, _) => Task.FromResult<SshWorkspaceTargetContext?>(null);
+
+        return async (binding, ct) =>
+        {
+            await using var scope = sp.CreateAsyncScope();
+            var targetStore = scope.ServiceProvider.GetService<SshWorkspaceTargetStore>();
+            if (targetStore is null)
+                return null;
+            return await targetStore.LoadContextAsync(binding, ct);
+        };
     }
 
     /// <summary>

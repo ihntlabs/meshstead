@@ -8,6 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getSandbox, type BackupSummaryView, type SandboxView } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import OriginStatusCard from '../components/OriginStatusCard.vue'
 import WorkspaceNetworkCard from '../components/WorkspaceNetworkCard.vue'
 
 // The server's answer. When a refetch fails, the stale status stays and the error line above it says why.
@@ -84,6 +85,11 @@ const tone = computed(() => {
         </div>
       </section>
       <WorkspaceNetworkCard :network="view.network" />
+      <OriginStatusCard v-if="view.origin" :origin="view.origin" />
+      <p data-hosts-callout class="rounded-2xl border bg-card px-4 py-3 text-sm text-muted-foreground shadow-soft">
+        Want agents to run on a dedicated Linux/WSL build box or SSH server? Manage shared hosts in
+        <RouterLink to="/admin/infrastructure?tab=hosts" class="font-medium text-primary hover:underline">Hosts &amp; bridges</RouterLink>.
+      </p>
       <ul v-if="view.warnings.length" class="flex flex-col divide-y divide-notice-border/70 overflow-hidden rounded-2xl border border-notice-border bg-notice text-notice-foreground" aria-label="Warnings">
         <li v-for="(warning, i) in view.warnings" :key="i" class="flex items-start gap-3 px-4 py-3">
           <TriangleAlert class="mt-0.5 size-4 shrink-0 text-notice-strong" aria-hidden="true" />

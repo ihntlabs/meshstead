@@ -40,7 +40,7 @@ public static class ImportSkillEndpoint
         IQuerySession session,
         CancellationToken ct)
     {
-        if (agent is null || agent.OrgId != caller.OrgId)
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id))
             return (Refusals.NotFound(), null, SkillActTarget.None, SkillActReads.None);
 
         var (scope, roomId, packResult, parseError) = await ReadRequestAsync(request, ct);

@@ -38,7 +38,7 @@ export type ComposerAttachment = {
   error?: string | null
 }
 
-/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. */
+/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. `routingNote`: quiet auto-selected reasoning effort note. */
 export type ChatMessage = {
   messageId: string
   threadId: string
@@ -50,6 +50,7 @@ export type ChatMessage = {
   turnId: string | null
   job?: MessageJob | null
   fallback?: string | null
+  routingNote?: string | null
   attachments?: MessageAttachment[] | null
   inReplyTo?: string | null
   agentHop?: number
@@ -203,8 +204,39 @@ export type ModelRoutingPolicy = {
   escalateOnDoomLoop: boolean
   escalateOnVerificationFailure: boolean
   escalateOnContextOverflow: boolean
+  escalateOnComplexTask: boolean
+  useAdvisorBeforeEscalation?: boolean
 }
-export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
+export type AgentRuntimeKind = 'Native' | 'ExternalAcp' | 'ExternalA2a'
+export type A2aAuthScheme = 'None' | 'Bearer' | 'ApiKey'
+export type A2aSkillSummaryView = {
+  id: string
+  name: string
+  description: string | null
+}
+export type A2aAgentView = {
+  baseUrl: string
+  rpcEndpointUrl: string
+  agentCardUrl: string
+  allowInternalNetwork: boolean
+  allowSelfHost: boolean
+  authScheme: A2aAuthScheme
+  authHeaderName: string | null
+  hasAuthToken: boolean
+  streamingSupported: boolean
+  skills: A2aSkillSummaryView[]
+  lastDiscoveredAt: string
+}
+export type ExternalAgentView = {
+  deviceId: string
+  deviceName: string
+  acpAgentSlug: string
+  presetKind: string
+  deviceOnline: boolean
+  devicePaused: boolean
+  defaultWorkspaceRootAlias: string | null
+}
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; hasEscalationModel?: boolean; escalationModelLabel?: string | null; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null; runtime?: AgentRuntimeKind; isPersonalExternal?: boolean; external?: ExternalAgentView | null; a2a?: A2aAgentView | null }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }
@@ -578,6 +610,14 @@ export type ThreadActivity = {
 
 export type ThreadActivityChangedEvent = { threadId: string }
 export type BoardChangedEvent = { boardId: string; cardId?: string | null; kind: string }
+export type {
+  BrowserProfileScopeKind,
+  BrowserProfileView,
+  BrowserRecordingStateView,
+  CompiledBrowserSkillDraft,
+  ThreadBrowserSessionStatusView,
+} from '@/features/settings/browserProfilesApi'
+
 export type MessageAlertEvent = {
   roomId: string
   threadId: string
@@ -591,4 +631,73 @@ export type MessageAlertEvent = {
   preview: string
   at: string
   notify: boolean
+}
+
+export type WorkspaceTargetKind = 'managed_sandbox' | 'node_clone' | 'node_worktree' | 'node_direct' | 'ssh_host'
+export type GitCheckpointMode = 'off' | 'git_stash'
+export type NodeWorkspacePosture = 'Scrubbed' | 'DevToolchain' | 'Unconfined'
+
+export type AdvertisedWorkspaceRootView = {
+  alias: string
+  isGitRepo: boolean
+  displayLeaf: string
+}
+
+export type EligibleWorkspaceDeviceView = {
+  id: string
+  name: string
+  online: boolean
+  paused: boolean
+  workspacePosture: NodeWorkspacePosture
+  allowGitWorktrees: boolean
+  allowGitClones?: boolean
+  cloneOnly?: boolean
+  roots: AdvertisedWorkspaceRootView[]
+}
+
+export type EligibleSshTargetView = {
+  id: string
+  name: string
+  host: string
+  port: number
+  username: string
+  rootPath: string
+  verified: boolean
+}
+
+export type RoomWorkspaceBindingView = {
+  workspaceKey: string
+  targetKind: WorkspaceTargetKind
+  deviceId: string | null
+  deviceName: string | null
+  deviceOnline: boolean
+  devicePaused: boolean
+  devicePosture: NodeWorkspacePosture | null
+  rootAlias: string | null
+  displayLeaf: string | null
+  worktreeBranch: string | null
+  cloneBranch?: string | null
+  cloneFetchCommand?: string | null
+  gitCheckpointMode: GitCheckpointMode
+  allowPersonalDevices: boolean
+  allowDirectNodeWorkspaces: boolean
+  isSharedRoom?: boolean
+  canManageBinding?: boolean
+  allowWorkspaceHosts?: boolean
+  eligibleDevices: EligibleWorkspaceDeviceView[]
+  sshTargetId?: string | null
+  sshTargetName?: string | null
+  sshDisplayHost?: string | null
+  allowSshWorkspaces?: boolean
+  allowPersonalSshWorkspaces?: boolean
+  eligibleSshTargets?: EligibleSshTargetView[]
+}
+
+export type PutRoomWorkspaceBindingInput = {
+  targetKind: WorkspaceTargetKind
+  deviceId?: string | null
+  rootAlias?: string | null
+  worktreeBranch?: string | null
+  gitCheckpointMode?: GitCheckpointMode
+  sshTargetId?: string | null
 }

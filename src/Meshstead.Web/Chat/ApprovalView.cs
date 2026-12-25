@@ -1,5 +1,6 @@
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Turns;
 
 namespace Meshstead.Web.Chat;
 
@@ -25,11 +26,17 @@ public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, stri
     public static ApprovalView? For(PersonId viewer, PendingApproval a, RoomId threadRoom, OrgSnapshot org, string ownerName, bool listening)
     {
         if (!ApprovalAuthority.CanSeeCard(viewer, a, threadRoom, org)) return null;
-        var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, org);
-        var yoloEligible = !listening && ApprovalAuthority.MayYolo(viewer, a, threadRoom, org);
+        var isAcp = string.Equals(a.Target, AcpApprovals.Target, StringComparison.Ordinal);
+        var (approve, deny) = isAcp
+            ? (viewer.Value == a.Owner, viewer.Value == a.Owner)
+            : ApprovalAuthority.For(viewer, a, threadRoom, org);
+        var canAllowTurn = isAcp
+            ? a.TurnKey is not null && viewer.Value == a.Owner && approve
+            : ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, org);
+        var yoloEligible = !listening && !isAcp && ApprovalAuthority.MayYolo(viewer, a, threadRoom, org);
         return new ApprovalView(a.TurnId, a.CallId, a.Agent, a.Tool, a.ArgumentsJson, a.Reason, a.Owner, ownerName,
-            TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
-            ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, org), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, org),
+            isAcp ? "person" : TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
+            canAllowTurn, ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, org),
             a.TurnLabel, listening, yoloEligible);
     }
 

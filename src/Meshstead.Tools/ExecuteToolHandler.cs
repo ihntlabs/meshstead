@@ -242,7 +242,12 @@ public static class ExecuteToolHandler
         var def = tool.Definition;
         using var timeout = new CancellationTokenSource(budget, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-        services.GetService<ToolCallScope>()?.AttachBudget(new PauseableBudget(timeout, budget, clock));
+        var callScope = services.GetService<ToolCallScope>();
+        callScope?.AttachBudget(new PauseableBudget(timeout, budget, clock));
+        using var wsScope = Meshstead.WorkspaceBindings.WorkspaceExecutionContext.PushTurn(
+            ctx,
+            callScope?.ParentSubagentRunId,
+            callScope?.DelegationDepth ?? 0);
 
         Task<ToolResult>? running = null;
         ToolResult? result;

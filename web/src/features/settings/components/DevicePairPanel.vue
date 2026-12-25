@@ -35,9 +35,9 @@ const installPanelId = useId()
 type InstallPlatform = 'windows' | 'macos' | 'linux'
 
 const INSTALL_COMMANDS: Record<InstallPlatform, string> = {
-  windows: 'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
-  macos: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh',
-  linux: 'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh',
+  windows: 'irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex',
+  macos: 'curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh',
+  linux: 'curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh',
 }
 
 const CUA_INSTALL_COMMANDS: Record<InstallPlatform, string> = {
@@ -46,7 +46,7 @@ const CUA_INSTALL_COMMANDS: Record<InstallPlatform, string> = {
   linux: 'curl -fsSL https://cua.ai/driver/install.sh | sh',
 }
 
-const GITHUB_RELEASES_URL = 'https://github.com/jeffcj/meshstead-releases/releases'
+const GITHUB_RELEASES_URL = 'https://github.com/ihntlabs/meshstead/releases'
 
 function detectDefaultPlatform(): InstallPlatform {
   if (typeof navigator !== 'undefined') {

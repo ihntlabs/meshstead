@@ -153,6 +153,7 @@ public class EgressWireTests
             (EgressAnswer.No(EgressRefusal.NotAllowed), "NO NotAllowed\n", "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox"),
             (EgressAnswer.No(EgressRefusal.UnattendedGuard), "NO UnattendedGuard\n", "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)"),
             (EgressAnswer.No(EgressRefusal.SecretHostMismatch), "NO SecretHostMismatch\n", "a host-bound secret cannot be sent to this host"),
+            (EgressAnswer.No(EgressRefusal.SecretRefreshFailed), "NO SecretRefreshFailed\n", "the connected account token expired and could not be refreshed; reconnect it in Settings → Integrations"),
         ];
 
         // One row for OK and one for every code.

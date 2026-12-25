@@ -320,7 +320,7 @@ watch(
   </Card>
 
   <Dialog v-model:open="editorDialogOpen">
-    <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto" data-agent-bot-dialog>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-agent-bot-dialog>
       <DialogHeader>
         <DialogTitle>
           {{ editingSlot && isConfigured(editingSlot) ? `Edit ${editingAgentName}'s ${attrs.label} bot` : `Configure ${editingAgentName}'s ${attrs.label} bot` }}
@@ -341,7 +341,7 @@ watch(
             autocorrect="off"
             autocapitalize="off"
             spellcheck="false"
-            :placeholder="editingSlot.hasPrimaryToken ? `Saved (••••${editingSlot.primaryTokenLast4 ?? ''}) — enter to replace` : attrs.primaryPlaceholder"
+            :placeholder="editingSlot.hasPrimaryToken ? `Saved (••••${editingSlot.primaryTokenLast4 ?? ''}). Enter to replace` : attrs.primaryPlaceholder"
             :disabled="busy"
             @update:model-value="(v) => emit('updatePrimaryToken', editingSlot!.agentId, String(v))"
           />
@@ -357,7 +357,7 @@ watch(
             autocorrect="off"
             autocapitalize="off"
             spellcheck="false"
-            :placeholder="editingSlot.hasSecondaryToken ? `Saved (••••${editingSlot.secondaryTokenLast4 ?? ''}) — enter to replace` : 'xapp-...'"
+            :placeholder="editingSlot.hasSecondaryToken ? `Saved (••••${editingSlot.secondaryTokenLast4 ?? ''}). Enter to replace` : 'xapp-...'"
             :disabled="busy"
             @update:model-value="(v) => emit('updateSecondaryToken', editingSlot!.agentId, String(v))"
           />

@@ -1,0 +1,102 @@
+# Operations, Backups & Rollback
+
+This guide covers day-2 operations for a production Meshstead stack deployed from `deploy/` (see [Hardened Production Deployment](/deploy/hardened) for initial setup).
+
+Never print `deploy/.env`, tokens, keys, or passwords in logs or terminal output.
+
+## Services & layout
+
+- **Compose project:** `deploy/` (`postgres` on `pgvector/pgvector:pg17`, `core`, `sandbox`). Default HTTP port: `localhost:8780`.
+- **Keep outside destructive syncs:** `deploy/.env`, `deploy/.env.bak-*`, and `backups/`.
+- **Nightly backup cron:**
+
+```text
+15 3 * * *  /path/to/meshstead/deploy/backup.sh >> /path/to/meshstead/backups/backup.log 2>&1
+```
+
+## Backups
+
+Run `deploy/backup.sh` to archive the database, Data Protection key ring (`/data/keys`), and shared artifacts (`/data/artifacts`):
+
+```bash
+./deploy/backup.sh
+```
+
+`backup.sh` writes `meshstead-<date>.dump`, `meshstead-keys-<date>.tar.gz`, and `meshstead-artifacts-<date>.tar.gz` (retained for `MESHSTEAD_BACKUP_DAYS`, default `14`, with optional off-box `rsync` via `MESHSTEAD_BACKUP_OFFBOX`). It intentionally **never** includes `/etc/meshstead/keys/kek`.
+
+### Restoring `core` & PostgreSQL
+
+```bash
+cd deploy
+docker compose stop core
+sudo ./keys.sh restore
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < ../backups/meshstead-<date>.dump
+docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < ../backups/meshstead-keys-<date>.tar.gz
+docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < ../backups/meshstead-artifacts-<date>.tar.gz
+docker compose start core
+```
+
+### MicroVM workspace backups
+
+Under `compose.microvm.yaml`, `sandbox` backs up each workspace's `/workspace` disk nightly at `MESHSTEAD_WORKSPACE_BACKUP_HOUR:30` (default `03:30` host time) into `$MESHSTEAD_SANDBOX_DIR/vm/backups/YYYY-MM-DD/<id16>.img.zst` with zstd and hardlink deduplication across unchanged nights.
+
+Restore a single microVM disk:
+
+```bash
+uid=10002 gid=10002
+vm=/var/lib/meshstead/sandbox/vm
+disk=$vm/k/<id16>/disks
+as_sandbox() { sudo setpriv --reuid=$uid --regid=$gid --clear-groups "$@"; }
+
+docker compose --project-directory deploy stop sandbox
+as_sandbox rm -f $disk/workspace.img.restore
+as_sandbox zstd -d --sparse -o $disk/workspace.img.restore $vm/backups/<night>/<id16>.img.zst \
+  && as_sandbox sync $disk/workspace.img.restore \
+  && as_sandbox mv $disk/workspace.img.restore $disk/workspace.img
+docker compose --project-directory deploy up -d sandbox
+```
+
+## Upgrade routine
+
+1. **Pre-flight & backup:** check disk space (`df -h`) and run `./deploy/backup.sh`.
+2. **Tag rollback images:**
+
+```bash
+docker tag meshstead:local meshstead:<OLD>
+docker tag meshstead-sandbox:local meshstead-sandbox:<OLD>
+docker tag meshstead-guest-root:local meshstead-guest-root:<OLD> 2>/dev/null || true
+docker tag meshstead-sandbox-runtime:local meshstead-sandbox-runtime:<OLD> 2>/dev/null || true
+```
+
+3. **Update code or images:**
+
+```bash
+git pull --ff-only
+sudo deploy/setup.sh
+```
+
+*(Or `docker compose --project-directory deploy pull` when running prebuilt registry tags.)*
+
+4. **Restart and verify:**
+
+```bash
+docker compose --project-directory deploy up -d
+```
+
+`core` includes `TurnDrainCoordinator` so in-flight agent turns drain gracefully on shutdown.
+
+## Post-upgrade smoke checks
+
+- `/health` returns `200` (`ok`) and `/` returns `200`.
+- Protected routes (`/api/rooms`, `/api/jobs`) return `401` when unauthenticated (not `404`).
+- `0` unexpected container restarts across `postgres`, `core`, and `sandbox`.
+- `0` rows in `wolverine_dead_letters`; `wolverine-recurring-timer:///jobs-tick` is running.
+- On MicroVM hosts, verify `/dev/kvm` is present in `sandbox` and **Admin → Infrastructure & Safety** reports `Isolation: microVM`.
+
+## Rollback
+
+Restore the pre-upgrade database dump and key/artifact archives while `core` is stopped, re-tag `meshstead:<OLD>` (plus `meshstead-sandbox`, `meshstead-sandbox-runtime`, and `meshstead-guest-root` if present) back to `:local`, and run:
+
+```bash
+docker compose --project-directory deploy up -d
+```

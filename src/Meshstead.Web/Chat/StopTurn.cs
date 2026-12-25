@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Devices;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -25,11 +26,15 @@ public static class StopTurnEndpoint
     /// </summary>
     [WolverinePost("/api/threads/{threadId}/turns/{turnId}/stop")]
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, Guid turnId, [NotBody] Room room, [NotBody] Person caller,
-        IDocumentSession session, IMcpElicitationCoordinator elicitationCoordinator, INodeBridge nodeBridge, TimeProvider clock, CancellationToken ct)
+        IDocumentSession session, IMcpElicitationCoordinator elicitationCoordinator, INodeBridge nodeBridge,
+        IAcpPermissionCoordinator acpCoordinator, A2aTurnCancellationRegistry a2aCancellation, TimeProvider clock, CancellationToken ct)
     {
         var (found, _, cascade) = await ThreadStopping.StopTurnAsync(session, threadId, turnId, caller.Id, clock, ct);
         if (!found) return (TypedResults.Problem(Refusals.NotFound()), []);
         elicitationCoordinator.CancelForTurn(turnId);
+        foreach (var exp in cascade.OfType<ExpireApproval>())
+            await acpCoordinator.NotifyServerDecisionAsync(turnId, exp.CallId, false, "deny", ct);
+        await a2aCancellation.CancelAsync(turnId, ct);
         await nodeBridge.CancelForTurnAsync(turnId, "Turn stopped.", ct);
         return (TypedResults.NoContent(), cascade);
     }

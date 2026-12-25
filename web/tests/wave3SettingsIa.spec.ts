@@ -69,6 +69,7 @@ async function mountPage(component: unknown, url: string, role: 'Member' | 'Admi
     'GET /api/admin/plugins': { status: 200, body: [] },
     'GET /api/admin/mcp': { status: 200, body: [] },
     'GET /api/admin/sandbox': { status: 200, body: { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null, network: { on: true, since: null, byName: null } } },
+    'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     'GET /api/admin/providers': { status: 200, body: [] },
     'GET /api/admin/provider-settings': { status: 200, body: [] },
     ...routes,
@@ -137,7 +138,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     const personalPages = [
       { component: AccountChannelsPage, path: '/settings/account', expectedTabs: ['Profile', 'Sign-in', 'Notifications'] },
       { component: IntegrationsCredentialsPage, path: '/settings/integrations', expectedTabs: ['Connections', 'Channels', 'Mail & Calendar'] },
-      { component: CredentialsPage, path: '/settings/credentials', expectedTabs: ['Secrets', 'API keys'] },
+      { component: CredentialsPage, path: '/settings/credentials', expectedTabs: ['Secrets', 'API keys', 'Browser profiles'] },
       { component: MemorySkillsPage, path: '/settings/memory', expectedTabs: ['Knowledge', 'Memory', 'Skills'] },
       { component: JobsSafetyPage, path: '/settings/jobs', expectedTabs: ['Jobs', 'Approvals', 'Network activity'] },
     ]
@@ -145,7 +146,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
     const forbiddenAdminCopy = [
       'Organization bots',
       'Plugins & MCP',
-      'LAN bridges',
+      'Hosts & bridges',
       'OAuth apps',
       'Webhooks',
       'External memory',
@@ -172,7 +173,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
       { component: PeopleRoomsPage, path: '/admin/people', expectedTabs: ['Members', 'Groups', 'Rooms'] },
       { component: AgentsModelsUsagePage, path: '/admin/agents', expectedTabs: ['Agents', 'Providers', 'Capabilities', 'Usage'] },
       { component: AdminIntegrationsPage, path: '/admin/integrations', expectedTabs: ['Plugins & MCP', 'Messaging bots', 'OAuth apps', 'Webhooks'] },
-      { component: InfrastructureSafetyPage, path: '/admin/infrastructure', expectedTabs: ['Sandbox', 'Network rules', 'LAN bridges', 'Approvals'] },
+      { component: InfrastructureSafetyPage, path: '/admin/infrastructure', expectedTabs: ['Sandbox', 'Hosts & bridges', 'Network rules', 'Approvals'] },
     ]
 
     for (const page of adminPages) {
@@ -241,7 +242,7 @@ describe('wave 3 strict personal vs organization admin settings IA', () => {
       { from: '/settings/integrations?tab=plugins&status=saved', expectedPath: '/admin/integrations', expectedQuery: { tab: 'plugins', status: 'saved' } },
       { from: '/settings/integrations?tab=oauth&connected=google', expectedPath: '/admin/integrations', expectedQuery: { tab: 'oauth', connected: 'google' } },
       { from: '/settings/integrations?tab=webhooks&status=ok', expectedPath: '/admin/integrations', expectedQuery: { tab: 'webhooks', status: 'ok' } },
-      { from: '/settings/integrations?tab=lan-bridges&status=ok', expectedPath: '/admin/infrastructure', expectedQuery: { tab: 'lan-bridges', status: 'ok' } },
+      { from: '/settings/integrations?tab=lan-bridges&status=ok', expectedPath: '/admin/infrastructure', expectedQuery: { tab: 'hosts', status: 'ok' } },
       // Moved tab from /settings/memory
       { from: '/settings/memory?tab=external-memory&error=timeout', expectedPath: '/admin/agents', expectedQuery: { tab: 'capabilities', error: 'timeout' } },
       // Superseded /settings/workspace and /settings/safety

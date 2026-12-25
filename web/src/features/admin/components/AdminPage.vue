@@ -33,8 +33,8 @@ const backTo = computed(() => (props.back === 'chats' ? '/' : '/settings'))
         :class="wide ? 'max-w-5xl' : 'max-w-3xl'"
       >
         <header class="flex flex-col gap-3">
-          <div class="-mx-2 flex items-center justify-between lg:hidden">
-            <Button variant="ghost" size="icon" class="rounded-pill" :aria-label="back === 'chats' ? 'Back to rooms' : 'Back to settings'" @click="router.push(backTo)"><ArrowLeft /></Button>
+          <div class="flex items-center justify-between lg:hidden">
+            <Button variant="ghost" size="icon" class="rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-11" :aria-label="back === 'chats' ? 'Back to rooms' : 'Back to settings'" @click="router.push(backTo)"><ArrowLeft /></Button>
             <NavButton />
           </div>
           <div class="flex flex-col gap-1.5">

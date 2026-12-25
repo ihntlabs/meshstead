@@ -135,6 +135,7 @@ const settingsDestinations: JumpItem[] = [
   { id: 'admin:agents:gifs', group: 'Settings', label: 'GIFs (KLIPY)', subtitle: 'Agents & Models · Capabilities', keywords: 'gif gifs klipy sticker reactions', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:voice', group: 'Settings', label: 'Voice (STT & TTS)', subtitle: 'Agents & Models · Capabilities', keywords: 'speech to text text to speech audio whisper', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents & Models · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:decision-classifier', group: 'Settings', label: 'Decision classifier', subtitle: 'Agents & Models · Capabilities', keywords: 'decision classifier gemini jev routing triage', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic embeddings', subtitle: 'Agents & Models · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
   { id: 'admin:agents:external-memory', group: 'Settings', label: 'External memory', subtitle: 'Agents & Models · Capabilities', keywords: 'hindsight external memory banks', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents & Models', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
@@ -148,7 +149,7 @@ const settingsDestinations: JumpItem[] = [
   // Infrastructure & Safety (Admin)
   { id: 'admin:infrastructure:sandbox', group: 'Settings', label: 'Sandbox', subtitle: 'Infrastructure & Safety', keywords: 'containers docker podman', adminOnly: true, to: '/admin/infrastructure?tab=sandbox' },
   { id: 'admin:infrastructure:network', group: 'Settings', label: 'Network rules', subtitle: 'Infrastructure & Safety', keywords: 'allowlist firewall domains', adminOnly: true, to: '/admin/infrastructure?tab=network' },
-  { id: 'admin:infrastructure:lan-bridges', group: 'Settings', label: 'LAN bridges', subtitle: 'Infrastructure & Safety', keywords: 'lan bridge home assistant ha mcp iot', adminOnly: true, to: '/admin/infrastructure?tab=lan-bridges' },
+  { id: 'admin:infrastructure:lan-bridges', group: 'Settings', label: 'Hosts & bridges', subtitle: 'Infrastructure & Safety', keywords: 'hosts workspace host ssh server lan bridge home assistant ha mcp iot', adminOnly: true, to: '/admin/infrastructure?tab=hosts' },
   { id: 'admin:infrastructure:approvals', group: 'Settings', label: 'Organization approvals', subtitle: 'Infrastructure & Safety', keywords: 'org standing approvals safety', adminOnly: true, to: '/admin/infrastructure?tab=approvals' },
 ].map((dest): JumpItem => {
   const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }
@@ -168,17 +169,19 @@ const allItems = computed<JumpItem[]>(() => {
     run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
   }))
 
-  const agents: JumpItem[] = chat.agents.map((a) => ({
-    id: `agent:${a.id}`,
-    group: 'Agents',
-    label: a.displayName,
-    subtitle: a.role || 'Agent',
-    keywords: `agent chat ${a.id}`,
-    run: async () => {
-      const roomId = await chat.openPrivateRoom(a.id)
-      await goTo(`/rooms/${encodeURIComponent(roomId)}`)
-    },
-  }))
+  const agents: JumpItem[] = chat.agents
+    .filter((a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal))
+    .map((a) => ({
+      id: `agent:${a.id}`,
+      group: 'Agents',
+      label: a.displayName,
+      subtitle: a.role || 'Agent',
+      keywords: `agent chat ${a.id}`,
+      run: async () => {
+        const roomId = await chat.openPrivateRoom(a.id)
+        await goTo(`/rooms/${encodeURIComponent(roomId)}`)
+      },
+    }))
 
   const people: JumpItem[] = chat.people
     .filter((p) => !p.disabledAt && p.id !== session.me?.personId)

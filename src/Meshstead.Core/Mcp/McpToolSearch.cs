@@ -77,7 +77,9 @@ public static class McpToolSearch
     public static readonly IReadOnlySet<string> SpecialtyBuiltInGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "Admin",
+        "MCP Management",
         ToolGroups.Boards,
+        ToolGroups.Apps,
         ToolGroups.Lists,
         ToolGroups.Vault,
         ToolGroups.Jobs,

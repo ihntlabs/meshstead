@@ -252,4 +252,176 @@ describe('Conversation', () => {
     await flush()
     expect(scrollSpy).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
   })
+
+  it('shows_escalate_button_only_for_original_speaker_and_updates_via_v_memo', async () => {
+    const room = { id: 'r1', kind: 'Shared' as const, name: 'General', people: ['p1', 'p2'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }
+    const agents = [{ id: 'jules', displayName: 'Jules', hasEscalationModel: true, escalationModelLabel: 'claude-sonnet-4-6' }]
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/rooms': { status: 200, body: [room] },
+        'GET /api/people': { status: 200, body: [] },
+        'GET /api/agents': { status: 200, body: agents },
+        'GET /api/threads/t1/remembered': { status: 200, body: [] },
+      },
+      'POST /api/threads/t1/turns/turn-1/escalate',
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Org' }
+    const chat = useChat()
+    await flush()
+    chat.currentThreadId = 't1'
+    chat.rooms = [room]
+    chat.currentRoomId = 'r1'
+    chat.agents = agents
+    chat.messages = [
+      { messageId: 'q1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'Explain this', at: '2026-11-10T12:00:00Z', turnId: null },
+      { messageId: 'a1', threadId: 't1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Short answer', at: '2026-11-10T12:00:05Z', turnId: 'turn-1', inReplyTo: 'q1' },
+      { messageId: 'q2', threadId: 't1', authorKind: 'Person', authorId: 'p2', authorName: 'Alex', text: 'Other prompt', at: '2026-11-10T12:01:00Z', turnId: null },
+      { messageId: 'a2', threadId: 't1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Other answer', at: '2026-11-10T12:01:05Z', turnId: 'turn-2', inReplyTo: 'q2' },
+      { messageId: 'a3', threadId: 't1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Escalated answer', at: '2026-11-10T12:02:05Z', turnId: 'turn-3', inReplyTo: 'q1', fallback: 'Escalated to claude-sonnet-4-6 from haiku: retried with stronger model.' },
+    ]
+
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    try {
+      await flush()
+      await flush()
+
+      const escalateBtns = wrapper.findAll('[data-escalate-turn]')
+      expect(escalateBtns).toHaveLength(1)
+      expect(escalateBtns[0]!.text()).toContain('Retry with claude-sonnet-4-6')
+
+      await escalateBtns[0]!.trigger('click')
+      await flush()
+
+      // v-memo must update the button to disabled/busy while in flight.
+      expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-escalate-turn]').text()).toContain('Retrying…')
+
+      release({ status: 202, body: { turnId: 'turn-esc-1' } })
+      await flush()
+      await flush()
+
+      expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('snaps_to_bottom_when_loadingThread_finishes_even_if_messages_arrived_while_loading', async () => {
+    const { pinia, chat } = withStore([])
+    chat.currentThreadId = 't1'
+    chat.loadingThread = true
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    try {
+      const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+      let height = 240
+      Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+      Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+      Object.defineProperty(scrollerEl, 'scrollTop', { value: 0, writable: true, configurable: true })
+      const scrollSpy = vi.fn((opts?: ScrollToOptions) => {
+        if (opts && typeof opts.top === 'number') scrollerEl.scrollTop = opts.top
+      })
+      scrollerEl.scrollTo = scrollSpy as unknown as typeof scrollerEl.scrollTo
+
+      chat.currentThreadId = 't2'
+      chat.messages = [
+        { messageId: 'm1', threadId: 't2', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'First', at: '2026-11-10T12:00:00Z', turnId: null },
+        { messageId: 'm2', threadId: 't2', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', text: 'Reply', at: '2026-11-10T12:00:05Z', turnId: 'u1' },
+      ]
+      await flush()
+      expect(scrollSpy).not.toHaveBeenCalled()
+
+      height = 1400
+      chat.loadingThread = false
+      await flush()
+      expect(scrollSpy).toHaveBeenCalledWith({ top: 1400, behavior: 'auto' })
+      expect(scrollerEl.scrollTop).toBe(1400)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps_pinned_to_bottom_on_post_load_resize_until_user_scrolls_up', async () => {
+    const observers: ResizeObserverCallback[] = []
+    const origRO = globalThis.ResizeObserver
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    try {
+      const { pinia } = withStore([])
+      const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+      try {
+        const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+        let height = 1200
+        Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+        Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+        Object.defineProperty(scrollerEl, 'scrollTop', { value: 800, writable: true, configurable: true })
+        const scrollSpy = vi.fn((opts?: ScrollToOptions) => {
+          if (opts && typeof opts.top === 'number') scrollerEl.scrollTop = opts.top
+        })
+        scrollerEl.scrollTo = scrollSpy as unknown as typeof scrollerEl.scrollTo
+
+        height = 1520
+        for (const cb of observers) cb([], {} as ResizeObserver)
+        expect(scrollSpy).toHaveBeenCalledWith({ top: 1520, behavior: 'auto' })
+
+        scrollSpy.mockClear()
+        scrollerEl.scrollTop = 100
+        await wrapper.get('.overflow-y-auto').trigger('scroll')
+
+        height = 1800
+        for (const cb of observers) cb([], {} as ResizeObserver)
+        expect(scrollSpy).not.toHaveBeenCalled()
+      } finally {
+        wrapper.unmount()
+      }
+    } finally {
+      vi.stubGlobal('ResizeObserver', origRO)
+    }
+  })
+
+  it('jumpToLatest_hides_button_immediately_and_finishes_on_scrollend', async () => {
+    const { pinia } = withStore([])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia, queryPlugin(seededQueryClient())] }, attachTo: document.body })
+    try {
+      const scrollerEl = wrapper.get('.overflow-y-auto').element as HTMLElement
+      let height = 1600
+      Object.defineProperty(scrollerEl, 'scrollHeight', { get: () => height, configurable: true })
+      Object.defineProperty(scrollerEl, 'clientHeight', { value: 400, configurable: true })
+      Object.defineProperty(scrollerEl, 'scrollTop', { value: 100, writable: true, configurable: true })
+      const scrollSpy = vi.fn()
+      scrollerEl.scrollTo = scrollSpy
+
+      await wrapper.get('.overflow-y-auto').trigger('scroll')
+      const jumpBtn = wrapper.get('button[aria-label="Jump to the latest message"]')
+      await jumpBtn.trigger('click')
+      await flush()
+
+      expect(scrollSpy).toHaveBeenCalledWith({ top: 1600, behavior: 'smooth' })
+      expect(wrapper.find('button[aria-label="Jump to the latest message"]').exists()).toBe(false)
+
+      // Intermediate smooth-scroll progress stays hidden.
+      scrollerEl.scrollTop = 500
+      await wrapper.get('.overflow-y-auto').trigger('scroll')
+      expect(wrapper.find('button[aria-label="Jump to the latest message"]').exists()).toBe(false)
+
+      // If height grew while scrolling smoothly, scrollend tops off to the true bottom.
+      height = 1750
+      scrollerEl.scrollTop = 1200
+      scrollerEl.dispatchEvent(new Event('scrollend'))
+      await flush()
+      expect(scrollSpy).toHaveBeenLastCalledWith({ top: 1750, behavior: 'auto' })
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

@@ -15,7 +15,8 @@ RUN mkdir -p src/Meshstead.Web && cd web && pnpm build
 # --- .NET ---------------------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY global.json nuget.config Directory.Build.props Directory.Packages.props Meshstead.slnx ./
+ARG SOURCE_REVISION=""
+COPY global.json nuget.config Directory.Build.props Directory.Packages.props Meshstead.slnx REVISION* ./
 COPY src/Meshstead.Abstractions/ src/Meshstead.Abstractions/
 COPY src/Meshstead.Agent/ src/Meshstead.Agent/
 COPY src/Meshstead.Channels.Discord/ src/Meshstead.Channels.Discord/
@@ -34,11 +35,17 @@ COPY templates/ templates/
 # Pre-generate Wolverine's handler and endpoint code so production runs in Static mode, without Roslyn.
 RUN cd src/Meshstead.Web && dotnet run -- codegen write
 COPY --from=web /src/src/Meshstead.Web/wwwroot src/Meshstead.Web/wwwroot
-RUN dotnet publish src/Meshstead.Web/Meshstead.Web.csproj -c Release -o /app /p:UseAppHost=false
+RUN REV="${SOURCE_REVISION}"; \
+    if [ -z "$REV" ] && [ -f REVISION ]; then REV="$(tr -d '[:space:]' < REVISION)"; fi; \
+    if [ -n "$REV" ]; then \
+      dotnet publish src/Meshstead.Web/Meshstead.Web.csproj -c Release -o /app /p:UseAppHost=false "/p:SourceRevisionId=${REV}"; \
+    else \
+      dotnet publish src/Meshstead.Web/Meshstead.Web.csproj -c Release -o /app /p:UseAppHost=false; \
+    fi
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
 RUN mkdir -p /data && chown app:app /data

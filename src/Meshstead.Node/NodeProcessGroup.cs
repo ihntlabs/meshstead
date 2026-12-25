@@ -34,7 +34,8 @@ public sealed partial class NodeProcessGroup : IDisposable
     public static NodeProcessGroup StartShell(
         string command,
         string workingDirectory,
-        IReadOnlyDictionary<string, string> cleanEnvironment)
+        IReadOnlyDictionary<string, string> cleanEnvironment,
+        bool keepStdinOpen = false)
     {
         var psi = new ProcessStartInfo
         {
@@ -89,8 +90,11 @@ public sealed partial class NodeProcessGroup : IDisposable
             throw new InvalidOperationException("Failed to start child shell process.");
         }
 
-        // Close stdin immediately so commands waiting for interactive input receive EOF rather than hanging.
-        try { process.StandardInput.Close(); } catch { }
+        // Close stdin immediately unless caller requested interactive stdin (e.g. ws_run with stdin or ws_process_start).
+        if (!keepStdinOpen)
+        {
+            try { process.StandardInput.Close(); } catch { }
+        }
 
         if (OperatingSystem.IsWindows())
         {
@@ -102,6 +106,85 @@ public sealed partial class NodeProcessGroup : IDisposable
         // setpgid(pid, pid) puts it in its own process group; otherwise query getpgid(pid).
         // Never call setpgid when launching via setsid: if setpgid beats setsid(2) in the child, getpgrp() == getpid()
         // becomes true and util-linux setsid forks the command into an untracked child and exits 0 immediately.
+        var pid = process.Id;
+        var selfPgid = UnixGetPgid(0);
+        if (!usedSetsid)
+            _ = UnixSetPgid(pid, pid);
+        var actualPgid = UnixGetPgid(pid);
+        var pgid = actualPgid > 0 && actualPgid != selfPgid ? actualPgid : 0;
+        return new NodeProcessGroup(process, pgid, nint.Zero);
+    }
+
+    /// <summary>
+    /// Starts an executable directly (no shell wrapper) inside an OS process group with strict environment isolation.
+    /// </summary>
+    public static NodeProcessGroup StartExecutable(
+        string executable,
+        IReadOnlyList<string> args,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string> cleanEnvironment,
+        bool keepStdinOpen = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+
+        var psi = new ProcessStartInfo
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        var usedSetsid = false;
+        if (OperatingSystem.IsWindows())
+        {
+            psi.FileName = executable;
+            foreach (var arg in args)
+                psi.ArgumentList.Add(arg);
+        }
+        else
+        {
+            var setsid = ResolveSetsid();
+            if (setsid is not null)
+            {
+                usedSetsid = true;
+                psi.FileName = setsid;
+                psi.ArgumentList.Add(executable);
+            }
+            else
+            {
+                psi.FileName = executable;
+            }
+            foreach (var arg in args)
+                psi.ArgumentList.Add(arg);
+        }
+
+        // Strict Wall-3 environment isolation: clear inherited process env and populate ONLY filtered vars.
+        psi.Environment.Clear();
+        foreach (var (key, value) in cleanEnvironment)
+            psi.Environment[key] = value;
+
+        var process = new Process { StartInfo = psi };
+        if (!process.Start())
+        {
+            process.Dispose();
+            throw new InvalidOperationException($"Failed to start child process '{executable}'.");
+        }
+
+        if (!keepStdinOpen)
+        {
+            try { process.StandardInput.Close(); } catch { }
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var jobHandle = AttachWindowsJobObject(process);
+            return new NodeProcessGroup(process, 0, jobHandle);
+        }
+
         var pid = process.Id;
         var selfPgid = UnixGetPgid(0);
         if (!usedSetsid)

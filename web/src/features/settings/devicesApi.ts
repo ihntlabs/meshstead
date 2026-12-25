@@ -8,6 +8,22 @@ export type UserDeviceMcpServerView = {
   healthy: boolean
 }
 
+export type NodeWorkspacePosture = 'Scrubbed' | 'DevToolchain' | 'Unconfined'
+
+export type AdvertisedWorkspaceRootView = {
+  alias: string
+  isGitRepo: boolean
+  displayLeaf: string
+}
+
+export type AdvertisedAcpAgentView = {
+  slug: string
+  preset: string
+  displayName: string
+  agentId: string
+  defaultRootAlias: string | null
+}
+
 export type UserDeviceView = {
   id: string
   name: string
@@ -24,6 +40,10 @@ export type UserDeviceView = {
   shellPosture: 'Off' | 'Ask' | 'Allow' | string
   screenPosture?: 'Off' | 'Ask' | 'Allow' | string
   cuaPosture?: 'Off' | 'Ask' | 'Lease'
+  workspacePosture?: NodeWorkspacePosture
+  allowGitWorktrees?: boolean
+  workspaceRoots?: AdvertisedWorkspaceRootView[] | null
+  acpAgents?: AdvertisedAcpAgentView[]
   allowedRootCount: number
   connectedAt: string | null
   paused?: boolean

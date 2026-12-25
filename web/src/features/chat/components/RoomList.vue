@@ -65,8 +65,12 @@ function startDirectMessage(personId: string) {
 
 const { openQuickJump } = useQuickJump()
 
-/** Agents you haven't talked with privately yet: one tap opens that room. */
-const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
+/** Agents you haven't talked with privately yet: one tap opens that room. Shared-room-only WorkspaceHost ACP agents are excluded. */
+const newAgents = computed(() =>
+  chat.agents.filter(
+    (a) => !(a.runtime === 'ExternalAcp' && !a.isPersonalExternal) && !privateRooms.value.some((r) => r.agents.includes(a.id)),
+  ),
+)
 /** People in the org you don't have a direct room with yet: picked via the New message dialog. */
 const newPeople = computed(() =>
   chat.people.filter((p) => p.id !== session.me?.personId && !directRooms.value.some((r) => r.people.includes(p.id))),
@@ -106,7 +110,7 @@ const itemClass = (active: boolean) =>
   )
 
 const sectionHeaderClass =
-  'flex min-h-9 w-full items-center gap-1.5 rounded-xl px-2.5 text-left text-[0.8125rem] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'
+  'flex min-h-9 w-full items-center gap-1.5 rounded-xl px-2.5 text-left text-[0.8125rem] font-semibold text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11'
 </script>
 
 <template>
@@ -121,7 +125,7 @@ const sectionHeaderClass =
     <button
       type="button"
       data-quick-jump
-      class="flex min-h-9 w-full items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"
+      class="flex min-h-9 w-full items-center gap-2 rounded-xl border bg-background/60 px-3 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
       @click="openQuickJump"
     >
       <Search class="size-3.5 shrink-0" aria-hidden="true" />

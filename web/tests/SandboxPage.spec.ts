@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
+import type { OriginStatusView } from '@/features/admin/api'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
@@ -16,7 +17,7 @@ type Network = {
 }
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
 type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown } & Partial<Isolation>
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown; origin?: OriginStatusView | null } & Partial<Isolation>
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
@@ -25,6 +26,7 @@ async function mountPage(view: View) {
   const stub = stubApi({
     'GET /api/admin/sandbox': { status: 200, body: { network: untouched, ...view } },
     'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
+    'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -44,7 +46,7 @@ const healthy = { configured: true, reachable: true, imagePresent: true, warning
 /** Mounts the page with the switch as given; the next read of the sandbox view answers `after`, and the PUT answers `put`. */
 async function mountSwitch(network: Network, put: Route, after: Network = network) {
   let reads = 0
-  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: put })
+  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, [PUT]: put })
   const base = stub.fetchMock.getMockImplementation()!
   stub.fetchMock.mockImplementation(async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
@@ -156,6 +158,7 @@ describe('SandboxPage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 500, body: { title: 'The status could not be read.' } },
+      'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -222,7 +225,7 @@ describe('SandboxPage', () => {
 
   it('the_button_is_disabled_while_the_request_is_pending', async () => {
     const stub = stubApiDeferred(
-      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
+      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
       PUT,
     )
     const pinia = createPinia()
@@ -384,5 +387,60 @@ describe('SandboxPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-network-error]').text()).toBe('"*.com" is too broad; include at least two domain labels after *.')
+  })
+
+  it('renders OriginStatusCard with localhost preview origin and srcdoc baseline', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    const { wrapper } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'http://localhost:8080',
+        isHttps: false,
+        previewEnabled: true,
+        previewWildcard: true,
+        previewOrigin: 'http://*.preview.localhost:8080',
+      },
+    })
+
+    expect(wrapper.get('[data-origin-public-url]').text()).toContain('http://localhost:8080')
+    expect(wrapper.get('[data-origin-preview]').text()).toContain('http://*.preview.localhost:8080')
+    expect(wrapper.get('[data-origin-apps]').text()).toContain('srcdoc')
+    expect(wrapper.find('[data-insecure-context-notice]').exists()).toBe(false)
+    expect(wrapper.find('[data-preview-disabled-hint]').exists()).toBe(false)
+  })
+
+  it('shows insecure context notice over plain HTTP on non-localhost and preview hint when secure without preview origin', async () => {
+    vi.stubGlobal('isSecureContext', false)
+    const { wrapper: insecure } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'https://meshstead.home',
+        isHttps: true,
+        previewEnabled: false,
+        previewWildcard: false,
+        previewOrigin: null,
+      },
+    })
+    const notice = insecure.get('[data-insecure-context-notice]').text()
+    expect(notice).toContain('passkeys')
+    expect(notice).toContain('voice/microphone')
+    expect(notice).toContain('clipboard')
+    expect(notice).toContain('tailscale serve')
+    expect(notice).toContain('srcdoc')
+    insecure.unmount()
+
+    vi.stubGlobal('isSecureContext', true)
+    const { wrapper: secureNoPreview } = await mountPage({
+      ...healthy,
+      origin: {
+        publicUrl: 'https://meshstead.example.org',
+        isHttps: true,
+        previewEnabled: false,
+        previewWildcard: false,
+        previewOrigin: null,
+      },
+    })
+    expect(secureNoPreview.find('[data-insecure-context-notice]').exists()).toBe(false)
+    expect(secureNoPreview.get('[data-preview-disabled-hint]').text()).toContain('Meshstead:Preview:PublicUrl')
   })
 })

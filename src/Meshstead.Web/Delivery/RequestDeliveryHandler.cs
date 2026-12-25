@@ -50,6 +50,9 @@ public static class RequestDeliveryHandler
         var configsTask = batch.Query<ChannelConfig>()
             .Where(c => c.OrgId == cmd.OrgId && c.Enabled)
             .ToList();
+        var bridgesTask = batch.Query<ChannelBridgeConfig>()
+            .Where(b => b.OrgId == cmd.OrgId && b.Enabled)
+            .ToList();
         var threadPrefTask = batch.Load<ThreadNotificationPref>(ThreadNotificationPref.IdFor(cmd.PersonId, cmd.ThreadId));
         var roomPrefTask = batch.Load<RoomNotificationPref>(RoomNotificationPref.IdFor(cmd.PersonId, cmd.RoomId));
         await batch.Execute(ct);
@@ -66,6 +69,7 @@ public static class RequestDeliveryHandler
         var devices = await devicesTask;
         var enabledChannels = (await configsTask)
             .Select(c => c.ChannelId)
+            .Concat((await bridgesTask).Select(b => b.ChannelId))
             .ToHashSet(StringComparer.Ordinal);
         var configuredAccounts = (await accountsTask)
             .Where(a => enabledChannels.Contains(a.ChannelId) && channels.Has(a.ChannelId))

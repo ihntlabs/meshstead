@@ -16,8 +16,17 @@ public static class TurnLease
     public static DateTimeOffset? End(TurnRecord? record, TurnSettings settings)
     {
         if (record is null) return null;
-        var fromActivity = (record.LastActivityAt ?? record.StartedAt) + TurnSettings.Lease(settings.Timeout);
-        if (record.CallsEndBy is not { } calls) return fromActivity;
-        return fromActivity is { } activity && activity > calls ? activity : calls;
+        var end = (record.LastActivityAt ?? record.StartedAt) + TurnSettings.Lease(settings.Timeout);
+        if (record.CallsEndBy is { } calls)
+            end = end is { } current && current > calls ? current : calls;
+        foreach (var open in record.OpenCalls)
+        {
+            if (open is { AwaitingApproval: true, ExpiresAt: { } expiresAt })
+            {
+                var approvalEnd = expiresAt + TurnSettings.CallMargin;
+                end = end is { } current && current > approvalEnd ? current : approvalEnd;
+            }
+        }
+        return end;
     }
 }

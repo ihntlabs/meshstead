@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from '@lucide/vue'
-import { computed, shallowRef, useId } from 'vue'
+import { Check, Copy, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert, Terminal, Trash2 } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
+import { computed, shallowRef, useId, useTemplateRef } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
+import ConnectionChooserDialog, { type ConnectionChoice } from '@/shared/components/ConnectionChooserDialog.vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -11,7 +13,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
+import DeviceAcpAgents from '../components/DeviceAcpAgents.vue'
 import DevicePairPanel from '../components/DevicePairPanel.vue'
+import DeviceWorkspaceRoots from '../components/DeviceWorkspaceRoots.vue'
+import PersonalSshTargetsPanel from '../components/PersonalSshTargetsPanel.vue'
 import { useDevices } from '../composables/useDevices'
 import type { UserDeviceView } from '../devicesApi'
 
@@ -40,6 +45,43 @@ const {
 
 const renameInputId = useId()
 const showPairPanel = shallowRef(false)
+const connectChooserOpen = shallowRef(false)
+const personalSshRef = useTemplateRef<InstanceType<typeof PersonalSshTargetsPanel>>('personalSshRef')
+const machineChoices = computed<ConnectionChoice[]>(() => [
+  {
+    id: 'personal-node',
+    title: 'Pair workstation (meshstead-node)',
+    badge: 'Recommended',
+    subtitle: 'Install on your laptop or WSL for Git worktree / direct workspaces, bridged CLI agents (Claude Code, Hermes, Codex), and optional desktop tools.',
+    icon: Laptop,
+    disabled: !allowPersonalDevices.value,
+    disabledReason: 'Personal companion devices are disabled by your organization administrator.',
+    testId: 'choose-personal-node',
+  },
+  {
+    id: 'personal-ssh',
+    title: 'Personal SSH server (ssh://)',
+    badge: 'No daemon',
+    subtitle: 'Connect a remote VM or server over SSH.',
+    icon: Terminal,
+    testId: 'choose-personal-ssh',
+  },
+])
+
+function handleChooseMachine(id: string) {
+  if (id === 'personal-node') {
+    showPairPanel.value = true
+  } else if (id === 'personal-ssh') {
+    personalSshRef.value?.openCreate()
+  }
+}
+
+const ROOT_SETUP_SNIPPET = [
+  'meshstead-node policy set-posture dev-toolchain',
+  'meshstead-node policy add-root myrepo ~/src/myrepo',
+  'meshstead-node agent add claude-code --root myrepo',
+].join('\n')
+const { copy: copyRootSnippet, copied: copiedRootSnippet } = useClipboard({ source: ROOT_SETUP_SNIPPET })
 const pairPanelVisible = computed(
   () => showPairPanel.value || (!query.isPending.value && devices.value.length === 0) || activePairCode.value !== null,
 )
@@ -74,8 +116,23 @@ function postureSummary(d: UserDeviceView): string {
 <template>
   <AdminPage
     title="Devices"
-    description="Pair your own laptop or workstation with meshstead-node for local files, shell, screenshots, or optional desktop control inside your private 1-on-1 chats."
+    description="Connect your own machines for private 1-on-1 chats. Pair a laptop or workstation, or add a personal SSH server."
   >
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3.5 shadow-soft sm:px-5">
+      <p class="min-w-0 flex-1 text-sm text-muted-foreground">
+        Need a local workstation or a remote SSH server for your private 1-on-1 chats?
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        data-open-connect-machine
+        class="shrink-0 pointer-coarse:min-h-11"
+        @click="connectChooserOpen = true"
+      >
+        <Plus class="size-3.5" aria-hidden="true" />
+        Connect machine
+      </Button>
+    </div>
     <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
       {{ loadError }}
     </p>
@@ -137,9 +194,21 @@ function postureSummary(d: UserDeviceView): string {
             <EmptyMedia variant="icon"><Laptop /></EmptyMedia>
             <EmptyTitle>No paired devices yet</EmptyTitle>
             <EmptyDescription>
-              Install <code class="font-mono text-xs">meshstead-node</code> and generate a pairing command below to connect your laptop or workstation. Until a device is online, device tools stay hidden from your agents.
+              Install <code class="font-mono text-xs">meshstead-node</code> on your laptop or WSL to run local workspaces, bridged CLI agents, or optional desktop tools.
             </EmptyDescription>
           </EmptyHeader>
+          <Button
+            v-if="!pairPanelVisible"
+            type="button"
+            size="sm"
+            data-empty-pair-workstation
+            class="mt-2 pointer-coarse:min-h-11"
+            :disabled="!allowPersonalDevices"
+            @click="showPairPanel = true"
+          >
+            <Plus class="size-3.5" aria-hidden="true" />
+            Pair workstation
+          </Button>
         </Empty>
 
         <ul v-else data-devices-list class="divide-y rounded-xl border bg-card">
@@ -198,6 +267,9 @@ function postureSummary(d: UserDeviceView): string {
                   {{ app.name }} · {{ app.posture }} ({{ app.toolCount }})
                 </Badge>
               </div>
+
+              <DeviceWorkspaceRoots :posture="device.workspacePosture" :roots="device.workspaceRoots" />
+              <DeviceAcpAgents :agents="device.acpAgents" />
             </div>
 
             <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
@@ -226,6 +298,32 @@ function postureSummary(d: UserDeviceView): string {
             </div>
           </li>
         </ul>
+
+        <details v-if="devices.length > 0" data-workspace-roots-help class="mt-3 rounded-xl border border-border/60 bg-muted/20 px-3.5 py-2.5 text-sm">
+          <summary class="cursor-pointer select-none font-medium text-foreground pointer-coarse:min-h-11 pointer-coarse:content-center">
+            Configure workspace roots &amp; bridged agents
+          </summary>
+          <div class="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+            <p class="text-xs text-muted-foreground">
+              Only folder aliases and names are sent to Meshstead. Full paths stay on your device.
+            </p>
+            <div class="flex items-start gap-2 rounded-lg bg-muted p-2.5">
+              <pre class="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">{{ ROOT_SETUP_SNIPPET }}</pre>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-copy-root-snippet
+                class="size-8 shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                aria-label="Copy workspace root commands"
+                @click="copyRootSnippet(ROOT_SETUP_SNIPPET)"
+              >
+                <Check v-if="copiedRootSnippet" class="size-4 text-status-success" aria-hidden="true" />
+                <Copy v-else class="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        </details>
       </CardContent>
     </Card>
 
@@ -240,6 +338,16 @@ function postureSummary(d: UserDeviceView): string {
       :copied="copied"
       @generate="generatePairCode.mutate()"
       @copy-command="copyCommand"
+    />
+
+    <PersonalSshTargetsPanel ref="personalSshRef" />
+
+    <ConnectionChooserDialog
+      v-model:open="connectChooserOpen"
+      title="Connect a personal machine"
+      description="Both options stay private to your own 1-on-1 chats."
+      :options="machineChoices"
+      @select="handleChooseMachine"
     />
 
     <Dialog :open="editingDevice !== null" @update:open="(open) => { if (!open) editingDevice = null }">

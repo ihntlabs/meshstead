@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
+using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Wolverine.Http;
@@ -31,12 +32,20 @@ public static class ListModelsEndpoint
         CancellationToken ct)
     {
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null
+                && a.Runtime != AgentRuntimeKind.ExternalAcp
+                && (a.OwnerPersonId == null || a.OwnerPersonId == caller.Id))
             .OrderBy(a => a.Id)
             .ToListAsync(ct);
 
+        var callerGroupIds = caller.Role == OrgRole.Admin
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : await RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
+
         var created = clock.GetUtcNow().ToUnixTimeSeconds();
-        var data = agents.Select(a => new OpenAiModelInfo(
+        var data = agents
+            .Where(a => GroupAccess.CanAccessAgent(a, caller.Id, caller.Role, callerGroupIds))
+            .Select(a => new OpenAiModelInfo(
                 a.Id,
                 "model",
                 created,

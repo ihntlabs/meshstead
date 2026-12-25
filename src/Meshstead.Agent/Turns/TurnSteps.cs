@@ -46,3 +46,17 @@ public sealed record ResumeTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
 /// </summary>
 [MessageIdentity("meshstead.approval.expire.v1")]
 public sealed record ExpireApproval(Guid ThreadId, Guid TurnId, string CallId, string Reason = "expired") : IThreadMessage;
+
+/// <summary>
+/// Run a personal bridged external CLI agent turn (<see cref="Meshstead.Agents.AgentRuntimeKind.ExternalAcp"/>)
+/// over <c>/hubs/node</c> instead of entering the native <see cref="DecideNext"/> tool loop.
+/// </summary>
+[MessageIdentity("meshstead.turns.run-external-agent-turn.v1")]
+public sealed record RunExternalAgentTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
+
+/// <summary>
+/// Run an external HTTP A2A v1.0 peer agent turn (<see cref="Meshstead.Agents.AgentRuntimeKind.ExternalA2a"/>)
+/// instead of entering the native <see cref="DecideNext"/> tool loop.
+/// </summary>
+[MessageIdentity("meshstead.turns.run-a2a-agent-turn.v1")]
+public sealed record RunA2aAgentTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;

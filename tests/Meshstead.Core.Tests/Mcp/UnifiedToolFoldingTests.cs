@@ -68,13 +68,26 @@ public class UnifiedToolFoldingTests
     ];
 
     [Fact]
-    public void small_catalog_below_threshold_is_not_folded()
+    public void small_catalog_folds_specialty_builtins_by_default_and_can_opt_out()
     {
         var baseTools = CoreTools().Take(4).Concat(SpecialtyTools().Take(3)).ToList();
         var toolSearch = new ToolSearchTool().Definition;
 
+        // Default CompactionSettings folds specialty built-ins immediately whenever foldable built-ins exist.
+        var defaultFold = UnifiedToolFolding.Fold(
+            baseTools, [], [], [], windowTokens: 128_000, new CompactionSettings(),
+            toolSearchTool: toolSearch);
+
+        defaultFold.Folded.ShouldBeTrue();
+        defaultFold.DeferredBuiltInCount.ShouldBe(3);
+        defaultFold.DeferredMcpCount.ShouldBe(0);
+        defaultFold.OfferedTools.Select(t => t.Name).ShouldBe([.. CoreTools().Take(4).Select(t => t.Name), McpToolSearch.ToolName]);
+        defaultFold.TailNote.ShouldNotBeNull();
+
+        // Explicit opt-out keeps small catalogs below threshold unfolded.
         var fold = UnifiedToolFolding.Fold(
-            baseTools, [], [], [], windowTokens: 128_000, new CompactionSettings { UnifiedFoldMinTools = 20 },
+            baseTools, [], [], [], windowTokens: 128_000,
+            new CompactionSettings { FoldSpecialtyBuiltInsByDefault = false, UnifiedFoldMinTools = 20 },
             toolSearchTool: toolSearch);
 
         fold.Folded.ShouldBeFalse();

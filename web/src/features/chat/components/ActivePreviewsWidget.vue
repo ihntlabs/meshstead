@@ -67,7 +67,7 @@ async function stopAll() {
       type="button"
       data-active-previews-trigger
       :aria-expanded="expanded"
-      class="flex min-h-9 w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70"
+      class="flex min-h-9 w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 pointer-coarse:min-h-11"
       @click="expanded = !expanded"
     >
       <span class="size-2 shrink-0 rounded-full bg-status-success" aria-hidden="true" />
@@ -94,7 +94,7 @@ async function stopAll() {
           variant="ghost"
           size="sm"
           data-stop-all-previews
-          class="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+          class="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive pointer-coarse:min-h-11"
           :disabled="stoppingAll || Boolean(stoppingId)"
           @click="stopAll"
         >
@@ -110,7 +110,7 @@ async function stopAll() {
       >
         <button
           type="button"
-          class="min-w-0 flex-1 text-left"
+          class="min-w-0 flex-1 text-left pointer-coarse:min-h-11"
           @click="openRoomFor(p)"
         >
           <p class="truncate font-medium text-foreground">
@@ -125,7 +125,7 @@ async function stopAll() {
           variant="ghost"
           size="icon-xs"
           data-stop-active-preview
-          class="shrink-0 text-muted-foreground hover:text-destructive"
+          class="shrink-0 text-muted-foreground hover:text-destructive pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           :disabled="stoppingAll || stoppingId === p.id"
           :aria-label="`Stop preview in ${p.roomName}`"
           title="Stop preview server"

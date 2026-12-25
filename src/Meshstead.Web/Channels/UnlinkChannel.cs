@@ -8,8 +8,36 @@ namespace Meshstead.Web.Channels;
 
 public static class UnlinkChannelEndpoint
 {
-    public static ProblemDetails LoadAsync(string channelId, ChannelDirectory channels) =>
-        channels.Has(channelId) ? WolverineContinue.NoProblems : Refusals.NotFound();
+    public static async Task<ProblemDetails> LoadAsync(
+        string channelId,
+        [NotBody] Person caller,
+        IQuerySession session,
+        ChannelDirectory channels,
+        CancellationToken ct)
+    {
+        if (channels.Has(channelId))
+            return WolverineContinue.NoProblems;
+
+        if (ChannelBridgeRules.TryParseChannelId(channelId, out var slug))
+        {
+            var exists = await session.Query<ChannelBridgeConfig>()
+                .AnyAsync(b => b.OrgId == caller.OrgId && b.Slug == slug, ct);
+            if (exists)
+                return WolverineContinue.NoProblems;
+
+            var hasAccount = await session.Query<ChannelAccount>()
+                .AnyAsync(a => a.OrgId == caller.OrgId && a.PersonId == caller.Id && a.ChannelId == channelId, ct);
+            if (hasAccount)
+                return WolverineContinue.NoProblems;
+
+            var hasCode = await session.Query<ChannelLinkCode>()
+                .AnyAsync(c => c.OrgId == caller.OrgId && c.PersonId == caller.Id && c.ChannelId == channelId && c.UsedAt == null, ct);
+            if (hasCode)
+                return WolverineContinue.NoProblems;
+        }
+
+        return Refusals.NotFound();
+    }
 
     [WolverineDelete("/api/me/channels/{channelId}"), EmptyResponse]
     public static async Task Delete(

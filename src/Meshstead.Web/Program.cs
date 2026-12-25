@@ -137,6 +137,14 @@ artifactSettings.S3.KeyPrefix = artifactS3Section["KeyPrefix"] is not null
 artifactSettings.S3.ForcePathStyle = artifactS3Section.GetValue("ForcePathStyle", artifactSettings.S3.ForcePathStyle);
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
+var appStorageSettings = new Meshstead.Apps.AppStorageSettings();
+var appStorageSection = builder.Configuration.GetSection(Meshstead.Apps.AppStorageSettings.Section);
+appStorageSettings.MaxDatabaseBytes = appStorageSection.GetValue("MaxDatabaseBytes", appStorageSettings.MaxDatabaseBytes);
+appStorageSettings.MaxFileBytes = appStorageSection.GetValue("MaxFileBytes", appStorageSettings.MaxFileBytes);
+appStorageSettings.MaxFilesPerApp = appStorageSection.GetValue("MaxFilesPerApp", appStorageSettings.MaxFilesPerApp);
+appStorageSettings.MaxTotalFileBytesPerApp = appStorageSection.GetValue("MaxTotalFileBytesPerApp", appStorageSettings.MaxTotalFileBytesPerApp);
+appStorageSettings.Validate();
+builder.Services.AddSingleton(appStorageSettings);
 if (artifactSettings.IsS3Configured)
 {
     builder.Services.AddHttpClient("s3-artifacts")
@@ -163,6 +171,9 @@ builder.Services.AddSingleton(backupSettings);
 builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
+builder.Services.AddScoped<Meshstead.Apps.AppStore>();
+builder.Services.AddSingleton<Meshstead.Apps.AppSqliteService>();
+builder.Services.AddSingleton<Meshstead.Web.Apps.AppFileUploadService>();
 builder.Services.AddScoped<ThreadActivityReader>();
 // Skills, read only through here (SkillReach decides what a conversation may use).
 builder.Services.AddScoped<SkillStore>();
@@ -199,9 +210,16 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddSingleton<ProviderSkips>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
+builder.Services.AddSingleton<Meshstead.Advisors.IAdvisorService, Meshstead.Agent.Advisors.AdvisorService>();
 builder.Services.AddSingleton<Meshstead.Tools.Mcp.IMcpElicitationNotifier, Meshstead.Web.Mcp.HubMcpElicitationNotifier>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.Web.ImageGen.ChatGptAccountImageGenAccess>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Decisions.DecisionTransport>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.GeminiDecisionProvider>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.JevDecisionProvider>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProviderResolver, Meshstead.Web.Decisions.ProviderDirectoryDecisionResolver>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionClassifier, Meshstead.Decisions.DecisionClassifierService>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Decisions.DecisionClassifierKeySecret>();
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());
@@ -233,10 +251,21 @@ builder.Services.AddSignalR()
     });
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddScoped<Meshstead.Devices.UserDeviceStore>();
+builder.Services.AddScoped<Meshstead.WorkspaceBindings.WorkspaceBindingStore>();
+builder.Services.AddScoped<Meshstead.Agents.ExternalAgentSessionStore>();
+builder.Services.AddSingleton<Meshstead.WorkspaceBindings.IWorkspaceBindingReader, Meshstead.WorkspaceBindings.StoreWorkspaceBindingReader>();
+builder.Services.AddSingleton<Meshstead.Agents.IExternalAgentSessionAccess, Meshstead.Agents.StoreExternalAgentSessionAccess>();
+builder.Services.AddSingleton<Meshstead.Agents.A2aTurnCancellationRegistry>();
+builder.Services.AddSingleton<Meshstead.Agents.IA2aAgentClient, Meshstead.Tools.A2a.A2aAgentClient>();
+builder.Services.AddScoped<Meshstead.Tools.A2a.A2aAgentSecretStore>();
+builder.Services.AddScoped<Meshstead.Agents.IA2aAgentSecretReader, Meshstead.Tools.A2a.A2aAgentSecretStore>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Tools.A2a.A2aKnownSecrets>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.NodeConnectionRegistry>();
 builder.Services.AddSingleton<Meshstead.Web.Devices.HubNodeApprovalNotifier>();
 builder.Services.AddSingleton<Meshstead.Devices.INodeApprovalNotifier>(sp => sp.GetRequiredService<Meshstead.Web.Devices.HubNodeApprovalNotifier>());
-builder.Services.AddSingleton<Meshstead.Devices.INodeBridge, Meshstead.Web.Devices.NodeBridge>();
+builder.Services.AddSingleton<Meshstead.Web.Devices.NodeBridge>();
+builder.Services.AddSingleton<Meshstead.Devices.INodeBridge>(sp => sp.GetRequiredService<Meshstead.Web.Devices.NodeBridge>());
+builder.Services.AddSingleton<Meshstead.Turns.IAcpPermissionCoordinator>(sp => sp.GetRequiredService<Meshstead.Web.Devices.NodeBridge>());
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ChannelTurnNotifier>();
@@ -335,7 +364,10 @@ builder.Services.AddSingleton<ISlackSocketClient, SlackSocketClient>();
 builder.Services.AddSingleton<SlackChannel>();
 builder.Services.AddSingleton<IMessagingChannel>(sp => sp.GetRequiredService<SlackChannel>());
 builder.Services.AddSingleton<IDeliveryChannel>(sp => sp.GetRequiredService<SlackChannel>());
+builder.Services.AddSingleton<Meshstead.Web.Channels.Bridges.IBridgeHttpSender>(sp =>
+    new Meshstead.Web.Channels.Bridges.GuardedBridgeHttpSender(sp.GetRequiredService<Meshstead.Tools.GuardFloor>()));
 builder.Services.AddSingleton<ChannelDirectory>();
+builder.Services.AddHostedService<Meshstead.Web.Channels.Bridges.BridgeDirectoryWarmupService>();
 builder.Services.AddSingleton<ChannelSecretStore>();
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ChannelSecretStore>());
 builder.Services.AddSingleton<IChannelInboundSink, ChannelInboundProcessor>();
@@ -403,6 +435,9 @@ builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeS
     })
     .RemoveAllLoggers();
 builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
+builder.Services.AddSingleton<Meshstead.Secrets.EphemeralSecretRefresher>();
+builder.Services.AddSingleton<Meshstead.Connections.IConnectionOAuthRefresher, Meshstead.Web.OAuth.OAuthCodeExchangerAdapter>();
+builder.Services.AddSingleton<Meshstead.Connections.ConnectionTokenRefresher>();
 builder.Services.Configure<Meshstead.Knowledge.KnowledgeSyncOptions>(
     builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Knowledge.KnowledgeSourceKnownSecrets>();
@@ -491,7 +526,8 @@ builder.Services.AddMarten(sp =>
         // tell this violation from any other. Found and listed by org and owner, both on this index. The blob has no
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
-            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
         opts.Schema.For<Meshstead.Vault.VaultRequest>()
@@ -531,6 +567,13 @@ builder.Services.AddMarten(sp =>
             .Index(p => p.ExpiresAt)
             .Index(p => p.WebhookId);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
+        opts.Schema.For<Meshstead.WorkspaceBindings.SshWorkspaceTarget>()
+            .UseOptimisticConcurrency(true)
+            .Index(x => x.OrgId)
+            .Index(x => x.OwnerPersonId);
+        opts.Schema.For<Meshstead.BrowserProfiles.BrowserProfile>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex, p => p.OrgId, p => p.Owner, p => p.ScopeKey)
+            .UseOptimisticConcurrency(true);
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
         // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).
@@ -590,6 +633,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<SearchSetting>();
         // The org's image generation setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
+        // The org's opt-in System-One decision classifier setting: one per org, loaded by the org's id.
+        opts.Schema.For<Meshstead.Decisions.DecisionClassifierSetting>().UseOptimisticConcurrency(true);
+        // Bounded per-org recent decision classifier audit log (zero prompt content).
+        opts.Schema.For<Meshstead.Decisions.DecisionLogRecord>().Index(x => x.OrgId).Index(x => x.At);
         // The org's KLIPY GIF setting: one per org, loaded by the org's id.
         opts.Schema.For<Meshstead.Gifs.GifSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.
@@ -639,6 +686,18 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.DocumentId)
             .FullTextIndex(c => c.DocumentTitle, c => c.HeadingPath, c => c.Text);
 
+        opts.Schema.For<Meshstead.Apps.MeshsteadApp>()
+            .Index(a => a.OrgId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Apps.AppStore.SlugUniqueIndex, a => a.OrgId, a => a.Slug)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Apps.AppStateDocument>()
+            .Index(d => d.AppId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Apps.AppStore.StateKeyUniqueIndex, d => d.AppId, d => d.Key)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Apps.AppFileDocument>()
+            .Index(d => d.AppId)
+            .UseOptimisticConcurrency(true);
+
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
         // (checked when it was added). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
@@ -679,6 +738,11 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt).UseOptimisticConcurrency(true);
         // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
+        opts.Schema.For<ChannelBridgeConfig>()
+            .UniqueIndex(UniqueIndexType.Computed, ChannelBridgeConfig.UniqueIndex, c => c.OrgId, c => c.Slug)
+            .Index(c => c.OrgId)
+            .Index(c => c.Slug)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
         opts.Schema.For<ChannelLinkCode>().Index(c => c.PersonId).UseOptimisticConcurrency(true);
         // Personal companion devices (meshstead-node): looked up by token hash on NodeDevice auth and listed by person/org.
@@ -686,6 +750,22 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(d => d.TokenHash)
             .Index(d => d.PersonId)
             .Index(d => d.OrgId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.WorkspaceBindings.WorkspaceBinding>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex, b => b.OrgId, b => b.WorkspaceKey)
+            .Index(b => b.DeviceId)
+            .Index(b => b.OwnerPersonId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Agents.ExternalAgentSession>()
+            .UniqueIndex(
+                UniqueIndexType.Computed,
+                Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex,
+                s => s.OrgId,
+                s => s.ThreadId,
+                s => s.AgentId,
+                s => s.DeviceId)
+            .Index(s => s.DeviceId)
+            .Index(s => s.OwnerPersonId)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Devices.DevicePairingCode>()
             .Index(c => c.PersonId)
@@ -722,8 +802,14 @@ builder.Services.AddMarten(sp =>
             [Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex] = ("An account with this label was saved at the same moment.", "a mail/calendar account label"),
             [Meshstead.Knowledge.KnowledgeStore.CollectionUniqueIndex] = ("A knowledge collection with this slug was created at the same moment.", "a knowledge collection slug"),
             [Meshstead.Knowledge.KnowledgeStore.DocumentUniqueIndex] = ("A knowledge document with this path was created at the same moment.", "a knowledge document path"),
+            [Meshstead.Apps.AppStore.SlugUniqueIndex] = ("An app with this slug was created at the same moment.", "an app slug"),
+            [Meshstead.Apps.AppStore.StateKeyUniqueIndex] = ("This app state key was created at the same moment.", "an app state key"),
             [ListStore.UniqueListIndex] = ("A list with this name was created at the same moment.", "a shared list name"),
             [Meshstead.Tools.Webhooks.InboundWebhookStore.UniqueSlugIndex] = ("A webhook with this slug was saved at the same moment.", "an inbound webhook slug"),
+            [ChannelBridgeConfig.UniqueIndex] = ("A channel bridge with this slug was saved at the same moment.", "a channel bridge slug"),
+            [Meshstead.Tools.BrowserProfiles.BrowserProfileStore.UniqueIndex] = ("A browser profile for this scope was saved at the same moment.", "a browser profile scope"),
+            [Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex] = ("A workspace binding for this workspace was saved at the same moment.", "a workspace binding"),
+            [Meshstead.Agents.ExternalAgentSessionStore.UniqueIndex] = ("An external agent session for this thread was saved at the same moment.", "an external agent session"),
         };
         opts.Advanced.ExceptionTransforms.AddTransform(new UniqueConstraintConflictTransform(uniqueConflicts));
 
@@ -736,6 +822,8 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<Meshstead.Web.Lists.ListItemIdUpgradeInitialData>()
     .InitializeWith<GeminiProviderUpgradeInitialData>()
     .InitializeWith<PluginOptInUpgradeInitialData>()
+    .InitializeWith<AppsToolsUpgradeInitialData>()
+    .InitializeWith<AgentEscalationUpgrade>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 
@@ -744,6 +832,8 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
     opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
+    opts.Policies.Add(new StepTimeoutPolicy(Math.Max(Meshstead.Web.Devices.NodeBridge.MaxAcpTurnTimeoutSeconds + 60, (int)turnSettings.MaxTurnDuration.TotalSeconds + 60), typeof(RunExternalAgentTurn)));
+    opts.Policies.Add(new StepTimeoutPolicy(360, typeof(RunA2aAgentTurn)));
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
@@ -912,7 +1002,13 @@ builder.Host.UseWolverine(opts =>
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
     opts.PublishMessage<OrgPersonalDevicesDisabled>().ToLocalQueue(OrgPersonalDevicesDisabled.Queue);
+    opts.PublishMessage<OrgDirectNodeWorkspacesDisabled>().ToLocalQueue(OrgDirectNodeWorkspacesDisabled.Queue);
+    opts.PublishMessage<OrgExternalNodeAgentsDisabled>().ToLocalQueue(OrgExternalNodeAgentsDisabled.Queue);
+    opts.PublishMessage<CleanupNodeWorkspace>().ToLocalQueue(CleanupNodeWorkspace.Queue);
     opts.PublishMessage<OrgLanBridgesDisabled>().ToLocalQueue(OrgLanBridgesDisabled.Queue);
+    opts.PublishMessage<OrgWorkspaceHostsDisabled>().ToLocalQueue(OrgWorkspaceHostsDisabled.Queue);
+    opts.PublishMessage<OrgSshWorkspacesDisabled>().ToLocalQueue(OrgSshWorkspacesDisabled.Queue);
+    opts.PublishMessage<OrgPersonalSshWorkspacesDisabled>().ToLocalQueue(OrgPersonalSshWorkspacesDisabled.Queue);
     opts.PublishMessage<UserDeviceRevoked>().ToLocalQueue(UserDeviceRevoked.Queue);
     // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);

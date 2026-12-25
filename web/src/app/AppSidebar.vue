@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ChevronsUpDown, Kanban, ListChecks, LogOut, Settings } from '@lucide/vue'
+import { Check, ChevronsUpDown, Copy, Kanban, LayoutGrid, ListChecks, LogOut, Settings } from '@lucide/vue'
+import { useClipboard } from '@vueuse/core'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -38,6 +39,8 @@ const router = useRouter()
 const hello = computed(() =>
   session.me?.displayName ? `${greeting()}, ${session.me.displayName}` : greeting(),
 )
+const { copy: copyVersionText, copied: versionCopied } = useClipboard({ legacy: true, copiedDuring: 1500 })
+const appVersionLabel = computed(() => (session.me?.appVersion ? `Meshstead ${session.me.appVersion}` : null))
 
 async function openAgent(agentId: string) {
   const roomId = await chat.openPrivateRoom(agentId)
@@ -75,7 +78,7 @@ async function signOut() {
         <div class="mb-3 flex flex-col gap-0.5 px-1">
           <button
             type="button"
-            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
             :class="route?.path?.startsWith('/boards') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
             @click="router.push('/boards')"
           >
@@ -84,12 +87,21 @@ async function signOut() {
           </button>
           <button
             type="button"
-            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
             :class="route?.path?.startsWith('/lists') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
             @click="router.push('/lists')"
           >
             <ListChecks class="size-4 shrink-0" aria-hidden="true" />
             <span class="truncate">Lists</span>
+          </button>
+          <button
+            type="button"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors pointer-coarse:min-h-11"
+            :class="route?.path?.startsWith('/apps') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
+            @click="router.push('/apps')"
+          >
+            <LayoutGrid class="size-4 shrink-0" aria-hidden="true" />
+            <span class="truncate">Apps</span>
           </button>
         </div>
         <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" @open-person="openPerson" />
@@ -129,6 +141,19 @@ async function signOut() {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      <button
+        v-if="appVersionLabel"
+        type="button"
+        data-app-version
+        class="mt-0.5 flex min-h-7 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left font-mono text-[0.7rem] text-muted-foreground tabular-nums transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground pointer-coarse:min-h-11"
+        :aria-label="versionCopied ? 'Copied Meshstead version' : `Copy ${appVersionLabel}`"
+        :title="`${appVersionLabel} — click to copy`"
+        @click="copyVersionText(appVersionLabel)"
+      >
+        <span class="truncate">{{ versionCopied ? 'Copied version' : appVersionLabel }}</span>
+        <Check v-if="versionCopied" class="size-3 shrink-0 text-primary" aria-hidden="true" />
+        <Copy v-else class="size-3 shrink-0 opacity-60 pointer-coarse:opacity-100" aria-hidden="true" />
+      </button>
     </div>
   </div>
 </template>

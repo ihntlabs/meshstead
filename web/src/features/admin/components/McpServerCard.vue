@@ -202,6 +202,11 @@ const emit = defineEmits<{
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono font-semibold text-foreground">{{ tool.toolName }}</span>
               <Badge variant="outline" class="text-[11px]">{{ toolEffectLabel(tool, server) }}</Badge>
+              <span v-if="tool.readOnlyHint" data-mcp-tool-readonly class="text-[11px] font-medium text-muted-foreground">Read-only</span>
+              <span v-if="tool.destructiveHint" data-mcp-tool-destructive class="text-[11px] font-medium text-destructive">Destructive</span>
+              <Badge v-if="tool.uiResourceUri" data-mcp-tool-app variant="secondary" class="text-[11px]" :title="tool.uiResourceUri">
+                MCP App
+              </Badge>
               <span v-if="tool.remoteName !== tool.toolName" class="text-muted-foreground">({{ tool.remoteName }})</span>
             </div>
             <p v-if="tool.description" class="text-muted-foreground">{{ tool.description }}</p>

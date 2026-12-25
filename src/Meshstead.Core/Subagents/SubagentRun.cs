@@ -16,6 +16,13 @@ public enum SubagentStatus
     Paused = 6,
 }
 
+/// <summary>Model tier requested for an isolated subagent run. Stored as integer by Marten; new values go at the end.</summary>
+public enum SubagentModelTier
+{
+    Primary = 0,
+    Escalation = 1,
+}
+
 /// <summary>One tool call executed inside an isolated subagent step.</summary>
 public sealed class SubagentCall
 {
@@ -107,6 +114,12 @@ public sealed class SubagentRun
     public SubagentPendingStep? PendingStep { get; set; }
     public Guid? LeaseId { get; set; }
     public int ProviderEntry { get; set; }
+    /// <summary>
+    /// Requested model tier for this subagent run (<see cref="SubagentModelTier.Primary"/> by default).
+    /// When <see cref="SubagentModelTier.Escalation"/> is requested, the runner uses the target agent's
+    /// <see cref="AgentDefinition.EscalationModel"/> if configured, otherwise falls back cleanly to primary.
+    /// </summary>
+    public SubagentModelTier ModelTier { get; set; } = SubagentModelTier.Primary;
     public int ResumeCount { get; set; }
     public int AutoResumeCount { get; set; }
     public DateTimeOffset? LastCheckpointAt { get; set; }

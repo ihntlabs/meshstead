@@ -8,8 +8,7 @@ import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Checkbox } from '@/shared/ui/checkbox'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -18,28 +17,24 @@ import {
   listProviderModels,
   listProviders,
   renameAdminOrg,
-  setAdminPersonalDevices,
   setAdminSkillReviewModel,
   type SkillReviewModel,
 } from '../api'
+import WorkspaceGovernanceCard from './WorkspaceGovernanceCard.vue'
 
 const queryClient = useQueryClient()
 const session = useSession()
 
 const query = useQuery({ queryKey: keys.adminOrg.detail(), queryFn: getAdminOrg })
-const providersQuery = useQuery({ queryKey: keys.providers.all(), queryFn: listProviders })
+const providersQuery = useQuery({ queryKey: keys.providers.names(), queryFn: listProviders })
 
 const name = shallowRef('')
 const saveError = shallowRef<string | null>(null)
-const devicesError = shallowRef<string | null>(null)
 const reviewModelError = shallowRef<string | null>(null)
 const hydrated = shallowRef(false)
-const allowPersonalDevices = shallowRef(true)
 const reviewProvider = shallowRef('')
 const reviewModel = shallowRef('')
 
-const personalDevicesToggleId = useId()
-const personalDevicesDescId = useId()
 const reviewProviderId = useId()
 const reviewModelId = useId()
 
@@ -54,9 +49,7 @@ const availableModels = computed(() => modelsQuery.data.value?.models ?? [])
 watch(
   () => query.data.value,
   (v) => {
-    if (!v) return
-    allowPersonalDevices.value = v.allowPersonalDevices ?? true
-    if (hydrated.value) return
+    if (!v || hydrated.value) return
     hydrated.value = true
     name.value = v.name
     reviewProvider.value = v.skillReviewModel?.provider ?? ''
@@ -81,28 +74,6 @@ const renameMutation = useMutation({
   onError: (e) => {
     const message = e instanceof ApiError ? e.message : `Could not rename ${nouns.org}.`
     saveError.value = message
-    toast.error(message)
-  },
-})
-
-const personalDevicesMutation = useMutation({
-  mutationFn: (nextAllowed: boolean) => setAdminPersonalDevices(nextAllowed),
-  onMutate: () => {
-    devicesError.value = null
-  },
-  onSuccess: (updated) => {
-    allowPersonalDevices.value = updated.allowPersonalDevices
-    toast.success(
-      updated.allowPersonalDevices
-        ? 'Personal companion devices enabled for the organization.'
-        : 'Personal companion devices disabled and active connections disconnected.',
-    )
-    void queryClient.invalidateQueries({ queryKey: keys.adminOrg.root() })
-    void queryClient.invalidateQueries({ queryKey: keys.devices.root() })
-  },
-  onError: (e) => {
-    const message = e instanceof ApiError ? e.message : 'Could not update personal devices setting.'
-    devicesError.value = message
     toast.error(message)
   },
 })
@@ -201,41 +172,7 @@ function submit() {
       </CardContent>
     </Card>
 
-    <Card data-personal-devices-card>
-      <CardHeader>
-        <CardTitle>Personal companion devices</CardTitle>
-        <CardDescription>
-          Control whether members can pair their own computers with <code class="font-mono text-xs">meshstead-node</code> for private 1-on-1 local file tools.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div v-if="query.isPending.value" class="flex flex-col gap-3" aria-busy="true" aria-label="Loading personal devices setting">
-          <Skeleton class="h-14 w-full rounded-xl" />
-        </div>
-        <div v-else class="space-y-3">
-          <p v-if="devicesError" data-personal-devices-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
-            {{ devicesError }}
-          </p>
-          <Field>
-            <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 pointer-coarse:min-h-11">
-              <Checkbox
-                :id="personalDevicesToggleId"
-                data-allow-personal-devices
-                class="mt-0.5"
-                :model-value="allowPersonalDevices"
-                :disabled="personalDevicesMutation.isPending.value"
-                :aria-describedby="personalDevicesDescId"
-                @update:model-value="(v) => personalDevicesMutation.mutate(v === true)"
-              />
-              <span class="font-semibold">Allow personal companion devices</span>
-            </label>
-            <FieldDescription :id="personalDevicesDescId">
-              Enabled by default. Turning this off immediately disconnects all active <code class="font-mono text-xs">/hubs/node</code> connections and blocks new device pairings across your {{ nouns.org }}.
-            </FieldDescription>
-          </Field>
-        </div>
-      </CardContent>
-    </Card>
+    <WorkspaceGovernanceCard :org="query.data.value" :loading="query.isPending.value" />
 
     <Card data-skill-review-model-card>
       <CardHeader>

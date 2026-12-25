@@ -3,7 +3,7 @@ import { useRoute, useRouter } from 'vue-router'
 import type { PageTab } from '@/shared/ui/PageTabs.vue'
 
 /** Keeps an active tab id in sync with `?tab=` while falling back to the first visible tab for non-matching or admin-only queries. */
-export function useQueryTab(tabs: MaybeRefOrGetter<PageTab[]>) {
+export function useQueryTab(tabs: MaybeRefOrGetter<PageTab[]>, aliases?: Record<string, string>) {
   const route = useRoute()
   const router = useRouter()
 
@@ -12,6 +12,8 @@ export function useQueryTab(tabs: MaybeRefOrGetter<PageTab[]>) {
       const available = toValue(tabs)
       const q = typeof route.query.tab === 'string' ? route.query.tab : ''
       if (q && available.some((t) => t.id === q)) return q
+      const aliased = q ? aliases?.[q] : undefined
+      if (aliased && available.some((t) => t.id === aliased)) return aliased
       return available[0]?.id ?? ''
     },
     set(id: string) {

@@ -62,7 +62,7 @@ public static class StartAdminGoogleMailCalOAuthEndpoint
                 return (Refusals.BadRequest("Select an agent for an agent-scoped mailbox."), null);
             var candidate = input.AgentId.Trim().ToLowerInvariant();
             var agent = await session.LoadAsync<AgentDefinition>(candidate, ct);
-            if (agent is null || agent.OrgId != caller.OrgId || agent.ArchivedAt is not null)
+            if (agent is null || agent.OrgId != caller.OrgId || agent.ArchivedAt is not null || agent.Runtime != AgentRuntimeKind.Native || agent.OwnerPersonId is not null)
                 return (Refusals.BadRequest("That agent was not found in your organization."), null);
             resolvedAgentId = agent.Id;
         }

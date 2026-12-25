@@ -1,4 +1,4 @@
-import { stripInvisible } from '@/shared/lib/markdown'
+import { isInternalSpaPath, stripInvisible } from '@/shared/lib/markdown'
 import type { TurnPart } from '../../types'
 import type {
   UiCardAction,
@@ -53,15 +53,16 @@ function hasControlChars(value: string): boolean {
 }
 
 /**
- * Validates that a card or MCP App URL is safe to open in a new tab:
- * allows https:// URLs or http://localhost / http://127.0.0.1, rejects user:pass@,
- * control characters, and invisible/bidi spoofing characters.
+ * Validates that a card or MCP App URL is safe to open:
+ * allows allowlisted internal SPA paths, https:// URLs, or http://localhost / http://127.0.0.1,
+ * and rejects user:pass@, control characters, and invisible/bidi spoofing characters.
  */
 export function isSafeCardUrl(raw: string): boolean {
   if (typeof raw !== 'string') return false
   const trimmed = raw.trim()
   if (!trimmed || trimmed !== raw) return false
   if (hasControlChars(trimmed) || stripInvisible(trimmed) !== trimmed) return false
+  if (isInternalSpaPath(trimmed)) return true
 
   let parsed: URL
   try {
@@ -195,6 +196,16 @@ function parseAction(raw: unknown): UiCardAction | null {
   }
 }
 
+const MAX_CARD_KEY_CHARS = 64
+
+function asOptionalCardKey(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_CARD_KEY_CHARS) return undefined
+  if (hasControlChars(trimmed) || stripInvisible(trimmed) !== trimmed) return undefined
+  return trimmed
+}
+
 /** Parses a `ui-card` v1 TurnPart strictly; returns null for unknown versions or malformed payloads. */
 export function parseUiCardPart(part: TurnPart): UiCardPartData | null {
   const inner = part.part
@@ -226,6 +237,7 @@ export function parseUiCardPart(part: TurnPart): UiCardPartData | null {
     subtitle: asOptionalString(d.subtitle),
     tone: asTone(d.tone),
     badge: asOptionalString(d.badge),
+    cardKey: asOptionalCardKey(d.cardKey),
     blocks,
     actions,
     footer: asOptionalString(d.footer),

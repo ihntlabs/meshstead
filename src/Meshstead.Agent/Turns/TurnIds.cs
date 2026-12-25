@@ -20,6 +20,13 @@ public static class TurnIds
     public static TurnId ForRetry(Guid failedTurnId) =>
         Derive($"meshstead:retry:{failedTurnId:N}");
 
+    /// <summary>
+    /// An escalated retry's turn id is derived deterministically from the source turn id in a separate namespace from
+    /// <see cref="ForRetry"/> so duplicate requests are idempotent while never colliding with a plain failure retry.
+    /// </summary>
+    public static TurnId ForEscalation(Guid sourceTurnId) =>
+        Derive($"meshstead:escalate:{sourceTurnId:N}");
+
     private static TurnId Derive(string seed)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));

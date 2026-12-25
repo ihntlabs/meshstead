@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import TurnFiles from '@/features/chat/components/TurnFiles.vue'
 import UiCardPart from '@/features/chat/components/cards/UiCardPart.vue'
 import { isSafeCardUrl, parseUiCardPart } from '@/features/chat/components/cards/parseUiCard'
@@ -89,13 +90,16 @@ afterEach(() => {
 })
 
 describe('isSafeCardUrl', () => {
-  it('allows https and local development http URLs', () => {
+  it('allows https, local development http URLs, and allowlisted internal SPA paths', () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
     expect(isSafeCardUrl('https://example.com/docs?tab=1#top')).toBe(true)
     expect(isSafeCardUrl('http://localhost:5173/test')).toBe(true)
     expect(isSafeCardUrl('http://127.0.0.1:8080/health')).toBe(true)
+    expect(isSafeCardUrl(`/apps/${appUuid}`)).toBe(true)
+    expect(isSafeCardUrl('/apps')).toBe(true)
   })
 
-  it('rejects non-https remote URLs, credentials, scripts, and invisible/control chars', () => {
+  it('rejects non-https remote URLs, credentials, scripts, /admin paths, and invisible/control chars', () => {
     expect(isSafeCardUrl('http://example.com')).toBe(false)
     expect(isSafeCardUrl('javascript:alert(1)')).toBe(false)
     expect(isSafeCardUrl('data:text/html,<script>alert(1)</script>')).toBe(false)
@@ -103,6 +107,8 @@ describe('isSafeCardUrl', () => {
     expect(isSafeCardUrl('https://user@example.com/path')).toBe(false)
     expect(isSafeCardUrl('https://example.com/\u202Eevil')).toBe(false)
     expect(isSafeCardUrl('https://example.com/\x00bad')).toBe(false)
+    expect(isSafeCardUrl('/admin/people')).toBe(false)
+    expect(isSafeCardUrl('//evil.example/apps/12345678-1234-4123-8123-123456789abc')).toBe(false)
     expect(isSafeCardUrl('not a url')).toBe(false)
   })
 })
@@ -168,6 +174,11 @@ describe('UiCardPart', () => {
     expect(sendBtn.attributes('data-variant')).toBe('default')
     await sendBtn.trigger('click')
     expect(trusted.emitted('actionPrompt')).toEqual([['Check logs for v2.4.0', true]])
+    expect(sendBtn.attributes('disabled')).toBeDefined()
+    expect(sendBtn.attributes('aria-busy')).toBe('true')
+    vi.advanceTimersByTime(1100)
+    await flush()
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
 
     const openLink = trusted.get('a[data-card-action="open_url"]')
     expect(openLink.attributes('href')).toBe('https://status.example.com/v2.4.0')
@@ -230,5 +241,97 @@ describe('UiCardPart', () => {
 
     await w.get('[data-card-action="send_prompt"]').trigger('click')
     expect(w.emitted('actionPrompt')).toEqual([['Check logs for v2.4.0', true]])
+  })
+
+  it('parses optional cardKey strictly and rejects invalid values', () => {
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: '  deploy-status  ' }))?.cardKey).toBe('deploy-status')
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: '   ' }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'a'.repeat(65) }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'bad\u202Ekey' }))?.cardKey).toBeUndefined()
+    expect(parseUiCardPart(makeCardTurnPart({ ...makeCardData(), cardKey: 'bad\x00key' }))?.cardKey).toBeUndefined()
+  })
+
+  it('supersedes earlier ui-card parts with the same cardKey locally and via supersededCardIds', async () => {
+    const v1: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Build v1', cardKey: 'ci-build' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Build v1', cardKey: 'ci-build' })).part,
+        partId: 'uc-v1',
+      },
+    }
+    const v2: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Build v2', cardKey: 'ci-build' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Build v2', cardKey: 'ci-build' })).part,
+        partId: 'uc-v2',
+      },
+    }
+    const external: TurnPart = {
+      ...makeCardTurnPart(makeCardData({ title: 'Old External Card', cardKey: 'ext' })),
+      part: {
+        ...makeCardTurnPart(makeCardData({ title: 'Old External Card', cardKey: 'ext' })).part,
+        partId: 'uc-ext-old',
+      },
+    }
+
+    const w = mount(TurnFiles, {
+      props: {
+        threadId: 't1',
+        parts: [v1, v2, external],
+        supersededCardIds: new Set(['uc-ext-old']),
+      },
+    })
+    await flush()
+
+    const active = w.findAll('[data-ui-card]')
+    expect(active).toHaveLength(1)
+    expect(active[0]!.text()).toContain('Build v2')
+    expect(active[0]!.attributes('data-card-key')).toBe('ci-build')
+
+    const superseded = w.findAll('[data-ui-card-superseded]')
+    expect(superseded).toHaveLength(2)
+    expect(superseded[0]!.text()).toContain('Build v1')
+    expect(superseded[0]!.text()).toContain('Superseded')
+    expect(superseded[1]!.text()).toContain('Old External Card')
+  })
+
+  it('navigates internal SPA paths in-app from open_url actions and text blocks without target=_blank', async () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
+    const boardUuid = 'bbbbbbbb-2222-4333-8444-555555555555'
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/apps/:id', component: { template: '<div />' } },
+        { path: '/boards/:id', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/')
+    await router.isReady()
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const w = mount(UiCardPart, {
+      props: {
+        data: makeCardData({
+          blocks: [{ type: 'text', markdown: `See /boards/${boardUuid} for tasks.` }],
+          actions: [{ type: 'open_url', label: 'Open App', url: `/apps/${appUuid}`, style: 'primary' }],
+        }),
+      },
+      global: { plugins: [router] },
+    })
+
+    const actionLink = w.get('a[data-card-action="open_url"]')
+    expect(actionLink.attributes('href')).toBe(`/apps/${appUuid}`)
+    expect(actionLink.attributes('target')).toBeUndefined()
+    expect(actionLink.attributes('rel')).toBeUndefined()
+    expect(actionLink.attributes('data-internal-href')).toBe(`/apps/${appUuid}`)
+
+    await actionLink.trigger('click', { button: 0 })
+    expect(pushSpy).toHaveBeenCalledWith(`/apps/${appUuid}`)
+
+    const textLink = w.get('[data-card-block="text"] a[data-internal-href]')
+    expect(textLink.attributes('target')).toBeUndefined()
+    await textLink.trigger('click', { button: 0 })
+    expect(pushSpy).toHaveBeenCalledWith(`/boards/${boardUuid}`)
   })
 })

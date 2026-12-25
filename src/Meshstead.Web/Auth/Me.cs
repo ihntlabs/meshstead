@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
+using Meshstead.Web.Product;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -21,6 +22,6 @@ public static class MeEndpoint
                 .Where(p => org?.IsPluginEnabled(p.Id) ?? p.DefaultEnabled)
                 .Select(p => p.Id),
         ];
-        return new MeResponse(caller.Id, caller.DisplayName, caller.Role, org?.Name ?? "", enabledPlugins);
+        return new MeResponse(caller.Id, caller.DisplayName, caller.Role, org?.Name ?? "", enabledPlugins, AppVersion.Current);
     }
 }

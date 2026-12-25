@@ -36,7 +36,8 @@ public sealed class DelegateTaskTool : ITool
             "worktree": { "type": "boolean", "description": "When true, provisions an isolated Git worktree (.meshstead/worktrees/<runId>) on a new branch inside the shared workspace." },
             "branch": { "type": "string", "maxLength": 120, "description": "Optional Git branch name for the worktree (sanitized under meshstead/). Implies worktree: true." },
             "resume_run_id": { "type": "string", "description": "Optional subagent run id to resume from its last durable checkpoint instead of starting a new run." },
-            "additional_steps": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Optional extra step budget to add when resuming a paused or failed subagent run." }
+            "additional_steps": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Optional extra step budget to add when resuming a paused or failed subagent run." },
+            "model_tier": { "type": "string", "enum": ["primary", "escalation"], "description": "Optional model tier for the subagent: \"primary\" (default) or \"escalation\" (uses the target agent's configured escalation model, falling back to primary if none is configured). Arbitrary model ids are not allowed." }
           }
         }
         """;
@@ -146,6 +147,7 @@ public sealed class DelegateTaskTool : ITool
             BoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy),
             SharedPrefixGroupId = plan.SharedPrefixGroupId,
             SiblingIndex = plan.SiblingIndex,
+            ModelTier = plan.ModelTier,
             Status = SubagentStatus.Queued,
             CreatedAt = now,
             Git = plan.UseWorktree
@@ -211,6 +213,12 @@ public sealed class DelegateTaskTool : ITool
             $"Spawned subagent task {run.Id} (agent: {run.TargetAgentId}, depth: {run.Depth}/{run.MaxDepth}, step budget: {run.MaxSteps}). ");
         if (run.Git is { } git)
             sb.Append(CultureInfo.InvariantCulture, $"Git worktree branch: {git.Branch} ({git.WorktreePath}). ");
+        if (run.ModelTier == SubagentModelTier.Escalation)
+        {
+            sb.Append(plan.EscalationModelConfigured
+                ? "Model tier: escalation. "
+                : $"Model tier: escalation requested, but {run.TargetAgentId} has no escalation model configured — will run on primary. ");
+        }
         sb.Append(run.AllowedTools.Count > 0
             ? $"Allowed tools ({run.AllowedTools.Count}): {string.Join(", ", run.AllowedTools)}."
             : "Allowed tools: none (answer-only).");
@@ -235,7 +243,9 @@ public sealed class DelegateTaskTool : ITool
         SubagentRun? ResumeRun = null,
         int AdditionalSteps = 0,
         bool UseWorktree = false,
-        string? Branch = null);
+        string? Branch = null,
+        SubagentModelTier ModelTier = SubagentModelTier.Primary,
+        bool EscalationModelConfigured = false);
 
     private static async Task<(DelegationPlan? Plan, string? Error)> PrepareAsync(
         ToolCall call,
@@ -324,7 +334,8 @@ public sealed class DelegateTaskTool : ITool
                 TimeSpan.Zero,
                 existing.ParentTurnId,
                 ResumeRun: existing,
-                AdditionalSteps: additional), null);
+                AdditionalSteps: additional,
+                ModelTier: existing.ModelTier), null);
         }
 
         if (SubagentDelegationPolicy.ValidateDepth(currentDepth, settings.MaxDepth) is { } depthErr)
@@ -349,6 +360,8 @@ public sealed class DelegateTaskTool : ITool
             : await q.LoadAsync<AgentDefinition>(targetAgentId.Value, ct);
         if (targetAgent is null || targetAgent.OrgId != ctx.Org.Value)
             return (null, $"No agent named \"{targetAgentId.Value}\" exists in this organization.");
+        if (targetAgent.IsPersonalExternal)
+            return (null, "Personal bridged device agents cannot be invoked as subagents.");
 
         var parentSubRun = parentSubRunId is { } parentSubId
             ? await q.LoadAsync<SubagentRun>(parentSubId, ct)
@@ -392,7 +405,8 @@ public sealed class DelegateTaskTool : ITool
             ctx.Turn.Value,
             targetAgent.Id,
             allowed,
-            args.Context);
+            args.Context,
+            args.ModelTier);
 
         var siblingIndex = await ResolveSiblingIndexAsync(
             q,
@@ -426,7 +440,9 @@ public sealed class DelegateTaskTool : ITool
             staggerDelay,
             rootParentTurnId,
             UseWorktree: useWorktree,
-            Branch: args.Branch), null);
+            Branch: args.Branch,
+            ModelTier: args.ModelTier,
+            EscalationModelConfigured: targetAgent.EscalationModel is not null), null);
     }
 
     private static async Task<int> ResolveSiblingIndexAsync(
@@ -493,7 +509,8 @@ public sealed class DelegateTaskTool : ITool
                         ctx.Turn.Value,
                         siblingTarget.Id,
                         siblingAllowed,
-                        siblingArgs.Context);
+                        siblingArgs.Context,
+                        siblingArgs.ModelTier);
                     if (string.Equals(siblingGroupId, sharedPrefixGroupId, StringComparison.Ordinal))
                         matchedCount++;
                 }
@@ -506,7 +523,7 @@ public sealed class DelegateTaskTool : ITool
                 && r.SharedPrefixGroupId == sharedPrefixGroupId, ct);
     }
 
-    private sealed record Args(
+    internal sealed record Args(
         string Task,
         string? Agent,
         IReadOnlyList<string>? Tools,
@@ -516,9 +533,10 @@ public sealed class DelegateTaskTool : ITool
         Guid? ResumeRunId = null,
         int? AdditionalSteps = null,
         bool? Worktree = null,
-        string? Branch = null);
+        string? Branch = null,
+        SubagentModelTier ModelTier = SubagentModelTier.Primary);
 
-    private static bool TryParseArgs(string json, out Args args, out string error)
+    internal static bool TryParseArgs(string json, out Args args, out string error)
     {
         args = new Args("", null, null, null, null, null);
         error = "";
@@ -682,7 +700,27 @@ public sealed class DelegateTaskTool : ITool
             if (b.Length > 0) branch = b;
         }
 
-        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace, resumeRunId, additionalSteps, worktree, branch);
+        var modelTier = SubagentModelTier.Primary;
+        if (root.TryGetProperty("model_tier", out var tierEl) && tierEl.ValueKind != JsonValueKind.Null)
+        {
+            if (tierEl.ValueKind != JsonValueKind.String)
+            {
+                error = "\"model_tier\" must be \"primary\" or \"escalation\".";
+                return false;
+            }
+            var rawTier = tierEl.GetString()!.Trim();
+            if (rawTier.Length == 0 || string.Equals(rawTier, "primary", StringComparison.OrdinalIgnoreCase))
+                modelTier = SubagentModelTier.Primary;
+            else if (string.Equals(rawTier, "escalation", StringComparison.OrdinalIgnoreCase))
+                modelTier = SubagentModelTier.Escalation;
+            else
+            {
+                error = $"\"model_tier\" must be \"primary\" or \"escalation\" (got \"{rawTier}\"). Arbitrary model ids are not allowed.";
+                return false;
+            }
+        }
+
+        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace, resumeRunId, additionalSteps, worktree, branch, modelTier);
         return true;
     }
 }

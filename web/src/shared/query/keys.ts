@@ -69,6 +69,8 @@ export const keys = {
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
     /** The org's Slack bot status, for Integrations & Bots → Messaging bots. */
     adminSlack: () => ['channels', 'admin', 'slack'] as const,
+    /** The org's custom HTTP channel bridges, for Integrations & Bots → Messaging bots. */
+    adminBridges: () => ['channels', 'admin', 'bridges'] as const,
   },
   apiKeys: {
     /** Every personal API key query. */
@@ -87,6 +89,18 @@ export const keys = {
     root: () => ['admin', 'lan-bridges'] as const,
     /** Org LAN bridges list and AllowLanBridges setting. */
     list: () => ['admin', 'lan-bridges', 'list'] as const,
+  },
+  workspaceHosts: {
+    /** Headless org-scoped workspace hosts list and AllowWorkspaceHosts setting. */
+    all: () => ['workspace-hosts'] as const,
+  },
+  sshTargets: {
+    /** Every SSH workspace target query. */
+    root: () => ['ssh-targets'] as const,
+    /** Org-shared SSH workspace targets and kill switches. */
+    admin: () => ['ssh-targets', 'admin'] as const,
+    /** The signed-in person's SSH workspace targets and kill switches. */
+    personal: () => ['ssh-targets', 'personal'] as const,
   },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
@@ -132,6 +146,14 @@ export const keys = {
     /** Every image generation query. */
     root: () => ['image-gen'] as const,
   },
+  decisionClassifier: {
+    /** The org's opt-in System-One decision classifier setting. */
+    setting: () => ['decision-classifier', 'setting'] as const,
+    /** Recent decision classifier calls and outcomes. */
+    recent: () => ['decision-classifier', 'recent'] as const,
+    /** Every decision classifier query. */
+    root: () => ['decision-classifier'] as const,
+  },
   externalMemory: {
     /** The org's external memory provider setting. */
     setting: () => ['external-memory', 'setting'] as const,
@@ -167,6 +189,8 @@ export const keys = {
     root: () => ['rooms'] as const,
     /** The shared rooms, for the admin list of them. */
     all: () => ['rooms', 'all'] as const,
+    /** Private 1:1 room workspace target binding (Managed Sandbox, WSL worktree, or direct folder). */
+    workspaceBinding: (roomId: string) => ['rooms', roomId, 'workspace-binding'] as const,
   },
   usage: {
     /** Every usage query. */
@@ -290,6 +314,14 @@ export const keys = {
     /** The signed-in person's saved secrets, for Settings → Secrets and Settings → Jobs. */
     mine: () => ['secrets', 'mine'] as const,
   },
+  browserProfiles: {
+    /** Every browser-profile and thread browser-session query. */
+    root: () => ['browser-profiles'] as const,
+    /** The signed-in person's saved browser profiles (personal & private job scopes). */
+    all: () => ['browser-profiles', 'all'] as const,
+    /** Browser session & recording status for one private thread + agent. */
+    threadSession: (threadId: string, agent: string) => ['browser-profiles', 'thread', threadId, agent] as const,
+  },
   plugins: {
     /** Every org-level bundled plugin query. */
     root: () => ['admin', 'plugins'] as const,
@@ -359,6 +391,18 @@ export const keys = {
     all: (roomId?: string | null) => ['lists', 'all', roomId ?? null] as const,
     /** Full detail and items for one list. */
     detail: (listId: string) => ['lists', 'detail', listId] as const,
+  },
+  apps: {
+    /** Every Meshstead Apps query. */
+    root: () => ['apps'] as const,
+    /** All apps visible to the signed-in person. */
+    all: () => ['apps'] as const,
+    /** Configured server storage limits for apps. */
+    limits: () => ['apps', 'limits'] as const,
+    /** Detail and version metadata for one app. */
+    one: (id: string) => ['apps', id] as const,
+    /** Immutable HTML bundle for one app version. */
+    bundle: (id: string, version: number) => ['apps', id, 'bundle', version] as const,
   },
   oauthClients: {
     /** Every OAuth app configuration & availability query. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, Zap } from '@lucide/vue'
+import { ArrowDown, PauseCircle, WifiOff, Zap } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -19,6 +19,7 @@ import { getAdminOnboarding } from '@/features/admin/api'
 import { adminStarterPrompts, starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChatDrafts } from '../composables/useChatDrafts'
+import { useConversationScroll } from '../composables/useConversationScroll'
 import { useChat } from '../store'
 import AdminConfigRequestCard from './AdminConfigRequestCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
@@ -38,6 +39,7 @@ import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
 import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
 import TypingBubble from './TypingBubble.vue'
+import { parseUiCardPart } from './cards/parseUiCard'
 import TurnChecklist from './TurnChecklist.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
@@ -78,13 +80,40 @@ const activeTypingTurns = computed(() =>
 const failedTurns = computed(() =>
   chat.liveTimeline.filter((item): item is Extract<typeof item, { kind: 'failed' }> => item.kind === 'failed'),
 )
+const currentPrivateAgent = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.kind !== 'Private' || room.agents.length === 0) return null
+  return chat.agents.find((a) => a.id === room.agents[0]) ?? null
+})
+const bridgedUnavailable = computed(() => {
+  const agent = currentPrivateAgent.value
+  if (!agent || agent.runtime !== 'ExternalAcp') return null
+  const ext = agent.external
+  if (!ext) return null
+  if (!ext.deviceOnline) {
+    return {
+      kind: 'offline' as const,
+      placeholder: `${ext.deviceName} is offline.`,
+      message: `${ext.deviceName} is offline. Start meshstead-node on your workstation to chat with @${agent.displayName}.`,
+    }
+  }
+  if (ext.devicePaused) {
+    return {
+      kind: 'paused' as const,
+      placeholder: `${ext.deviceName} is paused.`,
+      message: `${ext.deviceName} is paused. Resume it on your workstation or in Settings to chat with @${agent.displayName}.`,
+    }
+  }
+  return null
+})
+const composerIsDisabled = computed(() => chat.composerDisabled || Boolean(bridgedUnavailable.value))
 const voiceCall = useVoiceConversation({
   typing: activeTypingTurns,
   messages: computed(() => chat.messages),
   failures: failedTurns,
   currentThreadId: computed(() => chat.currentThreadId),
   currentRoomId: computed(() => chat.currentRoomId),
-  disabled: computed(() => chat.composerDisabled),
+  disabled: composerIsDisabled,
   sttKind: computed(() => voiceStatus.value?.sttKind ?? 'provider'),
   send: (text) => emit('send', text),
   stopActiveTurns: async () => {
@@ -95,6 +124,7 @@ const voiceCall = useVoiceConversation({
   onError: (msg) => toast.error(msg),
 })
 const scroller = useTemplateRef<HTMLElement>('scroller')
+const scrollContent = useTemplateRef<HTMLElement>('scrollContent')
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 
 function scrollToSubagentRun(runId: string) {
@@ -240,6 +270,35 @@ const remembered = useQuery(
 const historicalRows = computed(() => interleaveRemembered(groupTimeline(chat.historicalTimeline), remembered.data.value ?? []))
 const liveRows = computed(() => groupTimeline(chat.liveTimeline))
 
+/** Tracks ui-card partIds superseded by a later card sharing the same non-empty `cardKey` across the thread. */
+const supersededCardPartIds = computed(() => {
+  const latestByKey = new Map<string, string>()
+  const superseded = new Set<string>()
+  const visit = (timeline: typeof chat.historicalTimeline) => {
+    for (const item of timeline) {
+      if (item.kind !== 'files') continue
+      for (const p of item.parts) {
+        const card = parseUiCardPart(p)
+        if (!card?.cardKey) continue
+        const prev = latestByKey.get(card.cardKey)
+        if (prev && prev !== p.part.partId) superseded.add(prev)
+        latestByKey.set(card.cardKey, p.part.partId)
+      }
+    }
+  }
+  visit(chat.historicalTimeline)
+  visit(chat.liveTimeline)
+  return superseded
+})
+
+function supersededMemoKey(parts: { part: { partId: string } }[]): string {
+  let key = ''
+  for (const p of parts) {
+    if (supersededCardPartIds.value.has(p.part.partId)) key += `${p.part.partId},`
+  }
+  return key
+}
+
 const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 const onAdminConfigSubmit = (id: string, payload: AdminConfigSubmitPayload) => chat.submitAdminConfigRequest(id, payload)
 const onMailCalConfigSubmit = (id: string, payload: MailCalConfigSubmitPayload) => chat.submitMailCalConfigRequest(id, payload)
@@ -279,6 +338,31 @@ const replyToAgentMap = computed(() => {
     const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
     if (parent?.authorKind === 'Agent') map.set(m.messageId, parent.authorName)
     else if ((m.agentHop ?? 0) > 0) map.set(m.messageId, '')
+  }
+  return map
+})
+
+const escalationByMessageId = computed(() => {
+  const map = new Map<string, { label: string | null }>()
+  if (chat.currentRoom?.archivedAt) return map
+  const meId = session.me?.personId
+  if (!meId) return map
+  const isPrivate = chat.currentRoom?.kind === 'Private'
+  const byId = new Map<string, ChatMessage>()
+  for (const m of chat.messages) byId.set(m.messageId, m)
+  const agentById = new Map(chat.agents.map((a) => [a.id, a]))
+  for (const m of chat.messages) {
+    if (m.authorKind !== 'Agent' || !m.turnId || m.job || (m.agentHop ?? 0) > 0) continue
+    if (m.fallback?.startsWith('Escalated to ')) continue
+    const agent = agentById.get(m.authorId)
+    if (!agent || agent.runtime === 'ExternalAcp' || agent.runtime === 'ExternalA2a') continue
+    if (!agent.hasEscalationModel && !agent.escalationModel?.model) continue
+    const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
+    const isOriginalSpeaker = parent
+      ? parent.authorKind === 'Person' && parent.authorId === meId
+      : isPrivate
+    if (!isOriginalSpeaker) continue
+    map.set(m.messageId, { label: agent.escalationModelLabel || agent.escalationModel?.model || null })
   }
   return map
 })
@@ -392,7 +476,7 @@ function useStarter(text: string) {
 }
 
 function onTurnActionPrompt(text: string, autoSend: boolean) {
-  if (autoSend && !chat.composerDisabled) handleComposerSend(text)
+  if (autoSend && !composerIsDisabled.value) handleComposerSend(text)
   else { draft.value = text; void composer.value?.focus() }
 }
 
@@ -423,6 +507,7 @@ watch(
 )
 
 async function onLoadOlder() {
+  unpin()
   const el = scroller.value
   const prevHeight = el?.scrollHeight ?? 0
   const prevTop = el?.scrollTop ?? 0
@@ -500,18 +585,6 @@ watch(
   { immediate: true },
 )
 
-/** Follow the conversation only when the reader is already near the bottom. */
-function nearBottom() {
-  const el = scroller.value
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 160
-}
-const away = ref(false)
-function onScroll() {
-  away.value = !nearBottom()
-}
-function jumpToLatest() {
-  scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
-}
 function targetPersonName(personId: string): string | undefined {
   return chat.people.find((p) => p.id === personId)?.displayName
 }
@@ -565,6 +638,10 @@ async function onToggleReaction(messageId: string, emoji: string) {
   }
 }
 
+async function onEscalateTurn(turnId: string) {
+  await chat.escalateTurn(turnId)
+}
+
 const stoppingProcessId = ref<string | null>(null)
 async function onStopProcess(processId: string) {
   const tid = chat.currentThreadId
@@ -580,21 +657,21 @@ async function onStopProcess(processId: string) {
   }
 }
 
-watch(
-  [
-    () => chat.historicalTimeline.length,
-    () => chat.liveTimeline.length,
-    () => (chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0),
-    () => chat.currentThreadId,
+const { away, onScroll, jumpToLatest, unpin } = useConversationScroll({
+  scroller,
+  content: scrollContent,
+  threadId: () => chat.currentThreadId,
+  loadingThread: () => chat.loadingThread,
+  loadingOlder: () => chat.loadingOlder,
+  hasPendingTarget,
+  contentSignals: () => [
+    historicalRows.value.length,
+    chat.liveTimeline.length,
+    chat.liveTimeline.at(-1)?.kind === 'typing' ? (chat.liveTimeline.at(-1) as { text: string }).text.length : 0,
+    chat.backgroundProcesses.length,
+    chat.subagentRuns.length,
   ],
-  async ([, , , nextThread], old) => {
-    const threadChanged = old !== undefined && old[3] !== nextThread
-    const follow = threadChanged || nearBottom()
-    await nextTick()
-    if (follow && scroller.value && !hasPendingTarget()) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
-    onScroll()
-  },
-)
+})
 
 /** The thread's checkpoints were re-read (a turn ended or was measured): the page refreshes the files panel's badges. */
 watch(
@@ -605,10 +682,11 @@ watch(
 
 <template>
   <div class="relative flex min-h-0 flex-1 flex-col">
-    <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
-      <SubagentWorktreeHud :runs="chat.subagentRuns" @focus-run="scrollToSubagentRun" />
-      <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
-      <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-3 py-6 sm:px-8 sm:py-8">
+    <div ref="scroller" data-conversation-scroller class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+      <div ref="scrollContent" class="flex min-h-full flex-col">
+        <SubagentWorktreeHud :runs="chat.subagentRuns" @focus-run="scrollToSubagentRun" />
+        <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
+        <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex w-full max-w-[46rem] flex-1 flex-col px-3 py-6 sm:px-8 sm:py-8">
         <div v-if="chat.loadingThread" class="flex flex-col gap-6" aria-busy="true" aria-label="Loading the conversation">
           <div class="flex flex-col items-end gap-2">
             <Skeleton class="h-3 w-14" />
@@ -656,7 +734,7 @@ watch(
           <div
             v-for="row in historicalRows"
             :key="row.key"
-            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId)] : [row]"
+            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), Boolean(escalationByMessageId.get(row.item.message.messageId)), escalationByMessageId.get(row.item.message.messageId)?.label ?? null, Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))] : row.kind === 'item' && row.item.kind === 'files' ? [row, previewEnabled, supersededMemoKey(row.item.parts)] : [row]"
             :class="row.kind === 'day' ? 'day-line' : row.kind === 'item' ? 'row' : undefined"
             :role="row.kind === 'day' ? 'separator' : undefined"
             :data-continues="row.kind === 'item' && row.continues ? '' : undefined"
@@ -674,6 +752,9 @@ watch(
                 :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
                 :can-delete="!chat.currentRoom?.archivedAt && (session.me?.role === 'Admin' || (row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId))"
                 :can-react="!chat.currentRoom?.archivedAt"
+                :can-escalate="Boolean(escalationByMessageId.get(row.item.message.messageId))"
+                :escalation-label="escalationByMessageId.get(row.item.message.messageId)?.label ?? null"
+                :escalating="Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))"
                 :my-person-id="session.me?.personId ?? null"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
@@ -684,6 +765,7 @@ watch(
                 @edit="onEditMessage"
                 @delete="onDeleteMessage"
                 @toggle-reaction="onToggleReaction"
+                @escalate="onEscalateTurn"
               />
               <VaultRequestCard
                 v-else-if="row.item.kind === 'vault'"
@@ -733,6 +815,7 @@ watch(
                 :thread-id="chat.currentThreadId ?? ''"
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
+                :superseded-card-ids="supersededCardPartIds"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
                 @action-prompt="onTurnActionPrompt"
               />
@@ -767,6 +850,7 @@ watch(
                 :thread-id="chat.currentThreadId ?? ''"
                 :parts="row.item.parts"
                 :preview-enabled="previewEnabled"
+                :superseded-card-ids="supersededCardPartIds"
                 @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
                 @action-prompt="onTurnActionPrompt"
               />
@@ -798,6 +882,7 @@ watch(
           </section>
         </template>
         <slot name="end" />
+        </div>
       </div>
     </div>
     <div class="relative bg-gradient-to-t from-background from-70% to-background/0">
@@ -827,6 +912,17 @@ watch(
           :is-cancelling="chat.isNodeCallCancelling"
           @cancel="cancelNodeApproval"
         />
+        <p
+          v-if="bridgedUnavailable"
+          role="status"
+          data-bridged-offline-banner
+          :data-bridged-unavailable-kind="bridgedUnavailable.kind"
+          class="mb-2 flex items-start gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
+        >
+          <PauseCircle v-if="bridgedUnavailable.kind === 'paused'" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <WifiOff v-else class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">{{ bridgedUnavailable.message }}</span>
+        </p>
         <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           Off the record: nothing said here is remembered.
         </p>
@@ -884,15 +980,15 @@ watch(
           :agents="mentionable"
           :people="mentionablePeople"
           :commands="slashCommands"
-          :disabled="chat.composerDisabled"
+          :disabled="composerIsDisabled"
           :busy="chat.sending"
           :stt-enabled="voiceStatus?.sttEnabled ?? false"
           :stt-kind="voiceStatus?.sttKind ?? 'provider'"
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
           :gifs-enabled="gifsEnabled"
-          :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length)"
-          :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
+          :show-reasoning-effort="Boolean(chat.currentRoom?.agents?.length) && currentPrivateAgent?.runtime !== 'ExternalA2a' && currentPrivateAgent?.runtime !== 'ExternalAcp'"
+          :placeholder="bridgedUnavailable?.placeholder ?? (chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined)"
           @toggle-voice-call="voiceCall.toggle()"
           @send="handleComposerSend"
         />
@@ -937,7 +1033,7 @@ watch(
 
 .thread-in { animation: thread-in var(--motion-base) var(--ease-settle) both; }
 @keyframes thread-in {
-  from { opacity: 0; translate: 0 0.375rem; }
+  from { opacity: 0; }
 }
 
 .jump-enter-active, .jump-leave-active { transition: opacity var(--motion-quick) ease, translate var(--motion-base) var(--ease-settle); }

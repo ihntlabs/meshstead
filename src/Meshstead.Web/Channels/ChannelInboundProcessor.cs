@@ -37,8 +37,15 @@ public sealed class ChannelInboundProcessor(
     ILogger<ChannelInboundProcessor> logger,
     VoiceService? voiceService = null,
     IArtifactFileStore? artifactFiles = null,
-    ArtifactSettings? artifactSettings = null) : IChannelInboundSink
+    ArtifactSettings? artifactSettings = null,
+    IAcpPermissionCoordinator? acpCoordinator = null) : IChannelInboundSink
 {
+    private static bool IsVisibleToPerson([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] AgentDefinition? agent, Guid orgId, Guid personId) =>
+        agent is not null
+        && agent.OrgId == orgId
+        && agent.ArchivedAt is null
+        && (agent.OwnerPersonId is null || agent.OwnerPersonId == personId)
+        && !(agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null);
     public async Task HandleMessageAsync(ChannelInboundMessage msg, CancellationToken ct)
     {
         if (!msg.IsDirectMessage)
@@ -458,7 +465,8 @@ public sealed class ChannelInboundProcessor(
             clock,
             logger,
             ct,
-            ApprovalMode.Once);
+            ApprovalMode.Once,
+            acpCoordinator);
 
         var statusCode = (result as IStatusCodeHttpResult)?.StatusCode ?? 500;
         if (statusCode == StatusCodes.Status204NoContent)
@@ -515,7 +523,7 @@ public sealed class ChannelInboundProcessor(
     {
         await using var session = store.LightweightSession();
         var agent = await session.LoadAsync<AgentDefinition>(requestedAgentId, ct);
-        if (agent is null || agent.OrgId != account.OrgId)
+        if (!IsVisibleToPerson(agent, account.OrgId, person.Id))
         {
             await channel.AnswerInteractionAsync(secret, action.InteractionId, "Agent not found.", ct);
             return;
@@ -663,7 +671,10 @@ public sealed class ChannelInboundProcessor(
             account.ActivatedAgentBots.Add(msg.TargetAgentId);
 
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == linkCode.OrgId)
+            .Where(a => a.OrgId == linkCode.OrgId
+                && a.ArchivedAt == null
+                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -749,6 +760,7 @@ public sealed class ChannelInboundProcessor(
             {
                 await using var q = store.QuerySession();
                 var agent = await q.LoadAsync<AgentDefinition>(msg.TargetAgentId!, ct);
+                if (!IsVisibleToPerson(agent, account.OrgId, person.Id)) agent = null;
                 await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     $"Hi {person.DisplayName}! You're talking directly with {agent?.DisplayName ?? msg.TargetAgentId}. Send /new for a fresh conversation or /help for commands.",
                     msg.ExternalMessageId, ct);
@@ -802,7 +814,10 @@ public sealed class ChannelInboundProcessor(
 
                 await using var session = store.LightweightSession();
                 var agents = await session.Query<AgentDefinition>()
-                    .Where(a => a.OrgId == account.OrgId)
+                    .Where(a => a.OrgId == account.OrgId
+                        && a.ArchivedAt == null
+                        && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId)
+                        && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
                     .OrderBy(a => a.Id)
                     .ToListAsync(ct);
 
@@ -919,7 +934,10 @@ public sealed class ChannelInboundProcessor(
     {
         await using var q = store.QuerySession();
         var agents = await q.Query<AgentDefinition>()
-            .Where(a => a.OrgId == account.OrgId)
+            .Where(a => a.OrgId == account.OrgId
+                && a.ArchivedAt == null
+                && (a.OwnerPersonId == null || a.OwnerPersonId == account.PersonId)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -1342,7 +1360,7 @@ public sealed class ChannelInboundProcessor(
         if (isDedicatedBot)
         {
             var agent = await session.LoadAsync<AgentDefinition>(msg.TargetAgentId!, ct);
-            if (agent is null || agent.OrgId != account.OrgId)
+            if (!IsVisibleToPerson(agent, account.OrgId, person.Id))
             {
                 await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "This agent is no longer available.", msg.ExternalMessageId, ct);
@@ -1387,7 +1405,7 @@ public sealed class ChannelInboundProcessor(
                 }
             }
 
-            var fallbackAgent = await ResolveDefaultAgentAsync(session, account.OrgId, account.ActiveAgentId, ct);
+            var fallbackAgent = await ResolveDefaultAgentAsync(session, account.OrgId, person.Id, account.ActiveAgentId, ct);
             if (fallbackAgent is null)
             {
                 await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
@@ -1416,7 +1434,10 @@ public sealed class ChannelInboundProcessor(
 
         // 4. Smart @agent routing in flat org-bot DM.
         var orgAgents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == account.OrgId)
+            .Where(a => a.OrgId == account.OrgId
+                && a.ArchivedAt == null
+                && (a.OwnerPersonId == null || a.OwnerPersonId == person.Id)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 
@@ -1515,11 +1536,15 @@ public sealed class ChannelInboundProcessor(
     private static async Task<AgentDefinition?> ResolveDefaultAgentAsync(
         IDocumentSession session,
         Guid orgId,
+        Guid personId,
         string? preferredAgentId,
         CancellationToken ct)
     {
         var orgAgents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == orgId)
+            .Where(a => a.OrgId == orgId
+                && a.ArchivedAt == null
+                && (a.OwnerPersonId == null || a.OwnerPersonId == personId)
+                && !(a.Runtime == AgentRuntimeKind.ExternalAcp && a.OwnerPersonId == null))
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
 

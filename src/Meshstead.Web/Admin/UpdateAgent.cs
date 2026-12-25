@@ -28,7 +28,8 @@ public sealed record UpdateAgent(string DisplayName, string Soul, string Provide
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
     List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
     AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null,
-    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null);
+    ReasoningEffort? DefaultReasoningEffort = null, ModelRoutingPolicy? ModelRouting = null,
+    ProviderChoice? EscalationModel = null, bool ClearEscalationModel = false);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -68,6 +69,7 @@ public static class UpdateAgentEndpoint
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null, null);
+        if (agent.OwnerPersonId is { } owner && owner != caller.Id) return (Refusals.NotFound(), null, null, null);
         var batch = session.CreateBatchQuery();
         var peopleRead = batch.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToList();
         var roomIdsRead = batch.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).Select(r => r.Id).ToList();
@@ -86,15 +88,47 @@ public static class UpdateAgentEndpoint
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, [NotBody] AgentDefinition agent, IAgentChatClientFactory providers,
         IToolCatalog catalog, Meshstead.Tools.Mcp.McpServerStore mcpServers, ISandboxClient sandbox, IQuerySession session, KnowledgeStore knowledge, CancellationToken ct)
     {
+        if (agent.Runtime is AgentRuntimeKind.ExternalAcp or AgentRuntimeKind.ExternalA2a)
+        {
+            var providerChanged = !string.Equals(cmd.Provider?.Trim(), agent.Provider, StringComparison.OrdinalIgnoreCase);
+            var modelChanged = !string.Equals(cmd.Model?.Trim(), agent.Model, StringComparison.Ordinal);
+            var toolsChanged = cmd.Tools is not null && !AgentRules.StoredTools(cmd.Tools).SequenceEqual(agent.Tools, StringComparer.Ordinal);
+            var fallbacksChanged = cmd.Fallbacks is { Count: > 0 };
+            var routingChanged = cmd.ModelRouting is { Enabled: true };
+            var escalationChanged = cmd.EscalationModel is not null || cmd.ClearEscalationModel;
+            if (providerChanged || modelChanged || toolsChanged || fallbacksChanged || routingChanged || escalationChanged
+                || cmd.ContextWindow is not null || cmd.CommandSeconds is not null || cmd.Containers == true
+                || cmd.SkillReview == true || cmd.Learns == true)
+            {
+                var label = agent.Runtime == AgentRuntimeKind.ExternalA2a
+                    ? "External HTTP A2A peer agents are managed via the A2A peer settings; their runtime, provider, model, routing, and tools cannot be changed here."
+                    : "Bridged external ACP agents are managed by meshstead-node; their runtime, provider, model, routing, and tools cannot be changed here.";
+                return Refusals.BadRequest(label);
+            }
+            if (string.IsNullOrWhiteSpace(cmd.DisplayName) || cmd.DisplayName.Trim().Length > AgentDefinition.MaxNameLength)
+                return Refusals.BadRequest($"Agent name is required (up to {AgentDefinition.MaxNameLength} characters).");
+            if (cmd.Role is { } role && role.Trim().Length > AgentDefinition.MaxRoleLength)
+                return Refusals.BadRequest($"Role must be at most {AgentDefinition.MaxRoleLength} characters.");
+            if (cmd.TtsVoice is { } extTv && extTv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
+                return Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.");
+            return WolverineContinue.NoProblems;
+        }
+
         var extraTools = (await mcpServers.ListAsync(new OrgId(agent.OrgId), ct))
             .SelectMany(s => s.Tools.Select(t => t.ToolName))
             .ToHashSet(StringComparer.Ordinal);
         var effectiveFallbacks = cmd.Fallbacks ?? agent.Fallbacks;
+        var effectiveEscalation = cmd.ClearEscalationModel
+            ? null
+            : cmd.EscalationModel is not null
+                ? AgentRules.StoredEscalationModel(cmd.EscalationModel)
+                : agent.EscalationModel;
         var effectiveRouting = cmd.ModelRouting is null ? agent.ModelRouting : ModelRoutingPolicy.Normalize(cmd.ModelRouting);
         return await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools)
             ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
             ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, effectiveFallbacks, providers, ct)
-            ?? AgentRules.CheckModelRouting(effectiveRouting, effectiveFallbacks)
+            ?? await AgentRules.CheckEscalationModelAsync(cmd.Provider, cmd.Model, effectiveEscalation, providers, ct)
+            ?? AgentRules.CheckModelRouting(effectiveRouting, effectiveEscalation)
             ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
                 ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
                 : null)
@@ -150,25 +184,36 @@ public static class UpdateAgentEndpoint
         var renamed = !string.Equals(agent.DisplayName, nextDisplayName, StringComparison.Ordinal);
         agent.DisplayName = nextDisplayName;
         agent.Soul = cmd.Soul ?? "";
-        agent.Provider = cmd.Provider;
-        agent.Model = cmd.Model.Trim();
-        agent.Tools = AgentRules.StoredTools(cmd.Tools);
-        if (cmd.Fallbacks is not null) agent.Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks);
-        if (cmd.GroupIds is not null) agent.GroupIds = cmd.GroupIds.Distinct().ToList();
-        if (cmd.KnowledgeCollectionIds is not null) agent.KnowledgeCollectionIds = cmd.KnowledgeCollectionIds.Distinct().ToList();
-        agent.ContextWindow = cmd.ContextWindow;
-        agent.CommandSeconds = cmd.CommandSeconds;
         agent.Role = cmd.Role?.Trim() ?? "";
         if (cmd.TtsVoice is not null) agent.TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim();
         if (cmd.SkillReview is { } review) agent.SkillReviewOff = !review;
         if (cmd.Learns is { } learns) agent.MemoryLearningOff = !learns;
-        if (cmd.MemoryScope is { } memoryScope) agent.MemoryScope = memoryScope;
-        if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
-        agent.DefaultReasoningEffort = cmd.DefaultReasoningEffort;
-        if (cmd.ModelRouting is not null) agent.ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting);
-        var containers = cmd.Containers ?? agent.MachineContainers;
-        var changed = containers != agent.MachineContainers;
-        agent.MachineContainers = containers;
+
+        var changed = false;
+        var escalationChanged = false;
+        var containers = agent.MachineContainers;
+        if (agent.Runtime is not (AgentRuntimeKind.ExternalAcp or AgentRuntimeKind.ExternalA2a))
+        {
+            agent.Provider = cmd.Provider;
+            agent.Model = cmd.Model.Trim();
+            agent.Tools = AgentRules.StoredTools(cmd.Tools);
+            if (cmd.Fallbacks is not null) agent.Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks);
+            if (cmd.GroupIds is not null) agent.GroupIds = cmd.GroupIds.Distinct().ToList();
+            if (cmd.KnowledgeCollectionIds is not null) agent.KnowledgeCollectionIds = cmd.KnowledgeCollectionIds.Distinct().ToList();
+            agent.ContextWindow = cmd.ContextWindow;
+            agent.CommandSeconds = cmd.CommandSeconds;
+            if (cmd.MemoryScope is { } memoryScope) agent.MemoryScope = memoryScope;
+            if (cmd.ExcludePrivateChatsFromSharedMemory is { } excludePrivate) agent.ExcludePrivateChatsFromSharedMemory = excludePrivate;
+            agent.DefaultReasoningEffort = cmd.DefaultReasoningEffort;
+            if (cmd.ModelRouting is not null) agent.ModelRouting = ModelRoutingPolicy.Normalize(cmd.ModelRouting);
+            var previousEscalation = agent.EscalationModel;
+            if (cmd.ClearEscalationModel) agent.EscalationModel = null;
+            else if (cmd.EscalationModel is not null) agent.EscalationModel = AgentRules.StoredEscalationModel(cmd.EscalationModel);
+            escalationChanged = !SameChoice(previousEscalation, agent.EscalationModel);
+            containers = cmd.Containers ?? agent.MachineContainers;
+            changed = containers != agent.MachineContainers;
+            agent.MachineContainers = containers;
+        }
         OutgoingMessages stops = [];
         if (changed && !containers)
         {
@@ -176,6 +221,9 @@ public static class UpdateAgentEndpoint
             foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId)));
         }
         List<IMartenOp> ops = [MartenOps.Store(agent)];
+        var now = clock.GetUtcNow();
+        if (escalationChanged)
+            ops.Add(MartenOps.Insert(AgentAudit.Of(agent.OrgId, agent.Id, AgentAuditKind.Updated, caller.Id, now)));
         if (renamed && rooms.PrivateRooms is { Count: > 0 } privateRooms)
         {
             foreach (var room in privateRooms)
@@ -187,7 +235,13 @@ public static class UpdateAgentEndpoint
             }
         }
         return (ops, changed
-            ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))
+            ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, now))
             : Storage.Nothing<AgentAudit>(), stops);
     }
+
+    private static bool SameChoice(ProviderChoice? a, ProviderChoice? b) =>
+        (a is null && b is null)
+        || (a is not null && b is not null
+            && string.Equals(a.Provider, b.Provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.Model, b.Model, StringComparison.Ordinal));
 }

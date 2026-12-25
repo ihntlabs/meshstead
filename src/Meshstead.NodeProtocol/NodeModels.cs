@@ -74,6 +74,7 @@ public enum NodeDeviceProfile
 {
     Personal = 0,
     LanBridge = 1,
+    WorkspaceHost = 2,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<NodeLocalMcpPosture>))]
@@ -128,7 +129,11 @@ public sealed record NodePosture(
     NodeCuaPosture Cua = NodeCuaPosture.Off,
     int LocalMcpServerCount = 0,
     int BridgeServiceCount = 0,
-    NodeDeviceProfile Profile = NodeDeviceProfile.Personal);
+    NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
+    NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
+    bool AllowGitWorktrees = true,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>Initial handshake payload sent by <c>meshstead-node</c> after SignalR handshake completes.</summary>
 public sealed record NodeHello(
@@ -141,7 +146,13 @@ public sealed record NodeHello(
     IReadOnlyList<string> Capabilities,
     IReadOnlyList<NodeAdvertisedMcpServer>? McpServers = null,
     IReadOnlyList<NodeBridgeServiceInfo>? BridgeServices = null,
-    NodeDeviceProfile Profile = NodeDeviceProfile.Personal);
+    NodeDeviceProfile Profile = NodeDeviceProfile.Personal,
+    NodeWorkspacePosture WorkspacePosture = NodeWorkspacePosture.Scrubbed,
+    bool AllowGitWorktrees = true,
+    IReadOnlyList<NodeAdvertisedWorkspaceRoot>? WorkspaceRoots = null,
+    IReadOnlyList<NodeAdvertisedAgent>? Agents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 /// <summary>Tool invocation dispatched from <c>NodeHub</c> to the paired device.</summary>
 public sealed record NodeToolRequest(
@@ -263,6 +274,13 @@ public sealed class NodePolicyConfig
     public int ApprovalTimeoutSeconds { get; set; } = NodeLimits.DefaultApprovalTimeoutSeconds;
     public List<LocalMcpServerConfig> LocalMcpServers { get; set; } = [];
     public LanBridgePolicyConfig? LanBridge { get; set; }
+    public NodeWorkspacePosture WorkspacePosture { get; set; } = NodeWorkspacePosture.Scrubbed;
+    public List<NodeWorkspaceRootConfig> WorkspaceRoots { get; set; } = [];
+    public bool AllowGitWorktrees { get; set; } = true;
+    public bool AllowGitClones { get; set; } = true;
+    public bool CloneOnly { get; set; } = false;
+    public bool AllowSshAuthSock { get; set; } = false;
+    public List<LocalAcpAgentConfig> AcpAgents { get; set; } = [];
 }
 
 /// <summary>Pending local approval item surfaced via <c>meshstead-node approve</c>.</summary>
@@ -399,6 +417,7 @@ public static class NodeToolNames
     public const string Exec = "device_exec";
     public const string Screenshot = "device_screenshot";
     public const string Cua = "device_cua";
+    public const string AcpTurn = "acp_turn";
 
     public const string LocalMcpPrefix = "device_mcp_";
     public const string BridgeMcpPrefix = "bridge_mcp_";
@@ -517,8 +536,12 @@ public static class NodeHubMethods
     public const string ReportToolStatus = "ReportToolStatus";
     public const string ReportToolChunk = "ReportToolChunk";
     public const string ReportToolResult = "ReportToolResult";
+    public const string ReportAcpEvent = "ReportAcpEvent";
+    public const string InvokeAcpLoopbackTool = "InvokeAcpLoopbackTool";
 
     // Server -> Client
     public const string ExecuteTool = "ExecuteTool";
     public const string CancelTool = "CancelTool";
+    public const string DeliverAcpPermissionDecision = "DeliverAcpPermissionDecision";
+    public const string DeliverAcpLoopbackToolResult = "DeliverAcpLoopbackToolResult";
 }

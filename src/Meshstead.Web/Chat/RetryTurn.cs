@@ -70,7 +70,7 @@ public static class RetryTurnEndpoint
         if (!AgentId.TryParse(failedTurn.Agent, out var agentId))
             return (TypedResults.Problem(Refusals.Conflict("The agent is no longer available.")), []);
         var agent = await session.LoadAsync<AgentDefinition>(failedTurn.Agent, ct);
-        if (agent is null || agent.OrgId != caller.OrgId)
+        if (agent is null || agent.OrgId != caller.OrgId || agent.ArchivedAt is not null || (agent.OwnerPersonId is { } owner && owner != caller.Id))
             return (TypedResults.Problem(Refusals.Conflict("The agent is no longer available.")), []);
 
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);

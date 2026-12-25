@@ -166,4 +166,65 @@ public class PromptCachePolicyTests
             [], 10, "summary", null, t0.AddMinutes(5)));
         thread.PromptCache.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void ConversationThread_persists_last_reasoning_effort_and_warm_cache_guard_pins_anthropic_only()
+    {
+        var thread = new ConversationThread { Id = Guid.NewGuid(), RoomId = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+        var t0 = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+        thread.Apply(new TurnStepDecided(
+            Guid.NewGuid(), 1, Guid.NewGuid(), "jules", "hi", [],
+            new TokenUsage("Claude", "claude-sonnet-4", 10_000, 50, 0, CacheCreationInputTokens: 9000, CacheTtlSeconds: 300, CacheTier: PromptCacheTier.Interactive, Effort: ReasoningEffort.Medium),
+            t0));
+        var warm = thread.PromptCache["jules"];
+        warm.LastReasoningEffort.ShouldBe(ReasoningEffort.Medium);
+
+        // Warm Anthropic cache with matching provider (case-insensitive) and model pins to LastReasoningEffort.
+        WarmCacheEffortGuard.TryPin("anthropic", "claude", "claude-sonnet-4", warm, t0.AddMinutes(1), out var pinned).ShouldBeTrue();
+        pinned.ShouldBe(ReasoningEffort.Medium);
+
+        // Warm Anthropic cache with null LastReasoningEffort pins to null (keeps thinking off).
+        var warmNoEffort = new PromptCacheState
+        {
+            Agent = "jules",
+            Provider = "claude",
+            Model = "claude-sonnet-4",
+            WarmUntil = t0.AddMinutes(4),
+            LastReasoningEffort = null,
+        };
+        WarmCacheEffortGuard.TryPin("anthropic", "claude", "claude-sonnet-4", warmNoEffort, t0.AddMinutes(1), out var pinnedNull).ShouldBeTrue();
+        pinnedNull.ShouldBeNull();
+
+        // Expired cache does NOT pin.
+        WarmCacheEffortGuard.TryPin("anthropic", "claude", "claude-sonnet-4", warm, warm.WarmUntil, out _).ShouldBeFalse();
+
+        // Non-Anthropic provider does NOT pin.
+        WarmCacheEffortGuard.TryPin("openai-compatible", "claude", "claude-sonnet-4", warm, t0.AddMinutes(1), out _).ShouldBeFalse();
+
+        // Different model or provider does NOT pin.
+        WarmCacheEffortGuard.TryPin("anthropic", "claude", "claude-opus-4", warm, t0.AddMinutes(1), out _).ShouldBeFalse();
+        WarmCacheEffortGuard.TryPin("anthropic", "other-anthropic", "claude-sonnet-4", warm, t0.AddMinutes(1), out _).ShouldBeFalse();
+
+        // Null warm state does NOT pin.
+        WarmCacheEffortGuard.TryPin("anthropic", "claude", "claude-sonnet-4", null, t0.AddMinutes(1), out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void MessageRecordProjection_maps_routing_note()
+    {
+        var proj = new MessageRecordProjection();
+        var msgId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+        var posted = new MessagePosted(
+            msgId, threadId, Guid.NewGuid(), Guid.NewGuid(),
+            AuthorKind.Agent, "jules", "hello", "room:x",
+            DateTimeOffset.UtcNow, Guid.NewGuid(),
+            Fallback: null,
+            RoutingNote: "Reasoning effort: medium (auto).");
+
+        var record = proj.Evolve(null, msgId, new JasperFx.Events.Event<MessagePosted>(posted) { StreamId = threadId, Version = 1 });
+        record.ShouldNotBeNull();
+        record.RoutingNote.ShouldBe("Reasoning effort: medium (auto).");
+    }
 }

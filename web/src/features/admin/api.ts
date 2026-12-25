@@ -3,7 +3,7 @@ import type { JobOutcome } from '@/features/settings/jobWords'
 import type { AgentSummary, ModelRoutingPolicy, PersonSummary, ReasoningEffort, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
+export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; escalationModel?: { provider: string; model: string } | null; clearEscalationModel?: boolean; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean; defaultReasoningEffort?: ReasoningEffort | null; modelRouting?: ModelRoutingPolicy | null }
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null; group?: string; automatic?: boolean }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -86,8 +86,29 @@ export const listSoulTemplates = () => api<SoulTemplate[]>('/api/admin/soul-temp
 
 /** One part of the prompt every agent gets before the persona. */
 export type PromptBlock = { key: string; title: string; text: string }
+/** Estimated token footprint for one platform prompt block. */
+export type PromptBlockBudget = { key: string; title: string; chars: number; estimatedTokens: number }
+/** Deterministic baseline harness token budget summary for an agent's first turn. */
+export type HarnessTokenBudget = {
+  systemPromptChars: number
+  systemPromptTokens: number
+  skillsIndexChars: number
+  skillsIndexTokens: number
+  eagerToolCount: number
+  foldedToolCount: number
+  eagerToolSchemaChars: number
+  eagerToolSchemaTokens: number
+  totalBaselineTokens: number
+  blocks: PromptBlockBudget[]
+}
 /** What every agent is told about the system it runs in, assembled for one agent. */
-export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string; listeningExample: string }
+export type PlatformPromptView = {
+  nameLine: string
+  blocks: PromptBlock[]
+  tailExample: string
+  listeningExample: string
+  budget?: HarnessTokenBudget | null
+}
 export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
 
 export type WorkspaceNetworkMode = 'full' | 'allowlist' | 'off'
@@ -111,6 +132,14 @@ export type RunningMachinesView = { count: number; reservedMemoryMb: number }
  * `isolation`, `isolationReason` and `machines` are null when the sandbox isn't set up, can't be reached, or is from before it said them.
  * `isolation` is `containers` or `microvm`; `isolationReason` is the one sentence behind it.
  */
+export type OriginStatusView = {
+  publicUrl: string
+  isHttps: boolean
+  previewEnabled: boolean
+  previewWildcard: boolean
+  previewOrigin: string | null
+}
+
 export type SandboxView = {
   configured: boolean
   reachable: boolean
@@ -124,6 +153,7 @@ export type SandboxView = {
   machines: RunningMachinesView | null
   /** The nightly workspace backups (microVMs only); absent from an older sandbox. */
   backups?: BackupSummaryView | null
+  origin?: OriginStatusView | null
 }
 /** `finishedAt` carries the sandbox's own offset: the page shows that wall time, not the browser's. `night` is null before any. */
 export type BackupSummaryView = { night: string | null; finishedAt: string | null; copied: number; unchanged: number; skipped: number; failed: number; hour: number }
@@ -253,6 +283,71 @@ export const getImageGen = () => api<ImageGenView>('/api/admin/image-gen')
 export const saveImageGen = (input: PutImageGenInput) => api('/api/admin/image-gen', { method: 'PUT', body: input })
 export const testImageGen = (input: TestImageGenInput) =>
   api<ImageGenTestView>('/api/admin/image-gen/test', { method: 'POST', body: input })
+
+export type DecisionClassifierKind = 'off' | 'gemini-provider' | 'gemini' | 'jev'
+export type DecisionClassifierView = {
+  kind: DecisionClassifierKind
+  provider: string | null
+  url: string | null
+  model: string | null
+  timeoutMs: number
+  confidenceThreshold: number
+  triageOptionalTurns: boolean
+  routeModelComplexity: boolean
+  autoAdjustReasoningEffort: boolean
+  gateBackgroundLearners: boolean
+  keySet: boolean
+  keyLast4: string | null
+  updatedAt: string | null
+}
+export type PutDecisionClassifierInput = {
+  kind: DecisionClassifierKind
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  timeoutMs: number
+  confidenceThreshold: number
+  triageOptionalTurns: boolean
+  routeModelComplexity: boolean
+  autoAdjustReasoningEffort: boolean
+  gateBackgroundLearners: boolean
+}
+export type TestDecisionClassifierInput = {
+  kind: Exclude<DecisionClassifierKind, 'off'>
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  timeoutMs: number
+}
+export type DecisionClassifierTestView = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  model: string | null
+  sampleProbability: number | null
+  sampleConfidence: number | null
+  error: string | null
+}
+export type DecisionLogRow = {
+  id: string
+  at: string
+  purpose: string
+  provider: string
+  model: string
+  succeeded: boolean
+  fault: string | null
+  verdict: string | null
+  confidence: number | null
+  latencyMs: number
+}
+export const getDecisionClassifier = () => api<DecisionClassifierView>('/api/admin/decision-classifier')
+export const saveDecisionClassifier = (input: PutDecisionClassifierInput) =>
+  api('/api/admin/decision-classifier', { method: 'PUT', body: input })
+export const testDecisionClassifier = (input: TestDecisionClassifierInput) =>
+  api<DecisionClassifierTestView>('/api/admin/decision-classifier/test', { method: 'POST', body: input })
+export const listRecentDecisions = () => api<DecisionLogRow[]>('/api/admin/decision-classifier/recent')
 
 export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Mcp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
@@ -491,6 +586,83 @@ export const saveAdminAgentSlackChannel = (
 export const deleteAdminAgentSlackChannel = (agentId: string) =>
   api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })
 
+export type ChannelBridgePreset = 'matrix' | 'signal' | 'whatsapp' | 'teams' | 'custom'
+
+export type ChannelBridgeAdminView = {
+  slug: string
+  channelId: string
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+  signingSecretSet: boolean
+  signingSecretLast4: string | null
+  inboundWebhookPath: string
+  inboundWebhookUrl: string | null
+  linkedCount: number
+  updatedAt: string | null
+}
+
+export type CreateChannelBridgeInput = {
+  slug: string
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  signingSecret?: string | null
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+}
+
+export type UpdateChannelBridgeInput = {
+  displayName: string
+  preset: ChannelBridgePreset
+  outboundUrl: string
+  enabled: boolean
+  allowPrivateNetwork: boolean
+  signingSecret?: string | null
+  supportsEdits: boolean
+  supportsButtons: boolean
+  supportsThreads: boolean
+  supportsTyping: boolean
+  supportsFiles: boolean
+}
+
+export type ChannelBridgeSecretResult = {
+  bridge: ChannelBridgeAdminView
+  signingSecret: string
+}
+
+export type ChannelBridgeTestResult = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  error: string | null
+}
+
+export const listAdminChannelBridges = () =>
+  api<ChannelBridgeAdminView[]>('/api/admin/channels/bridges')
+export const createAdminChannelBridge = (input: CreateChannelBridgeInput) =>
+  api<ChannelBridgeSecretResult>('/api/admin/channels/bridges', { method: 'POST', body: input })
+export const updateAdminChannelBridge = (slug: string, input: UpdateChannelBridgeInput) =>
+  api<ChannelBridgeAdminView>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}`, { method: 'PUT', body: input })
+export const deleteAdminChannelBridge = (slug: string) =>
+  api(`/api/admin/channels/bridges/${encodeURIComponent(slug)}`, { method: 'DELETE' })
+export const rotateAdminChannelBridgeSecret = (slug: string) =>
+  api<ChannelBridgeSecretResult>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}/rotate-secret`, { method: 'POST' })
+export const testAdminChannelBridge = (slug: string) =>
+  api<ChannelBridgeTestResult>(`/api/admin/channels/bridges/${encodeURIComponent(slug)}/test`, { method: 'POST' })
+
 export type SystemEmailView = {
   enabled: boolean
   host: string
@@ -526,7 +698,16 @@ export const testSystemEmail = (toEmail?: string | null) =>
   })
 
 export type SkillReviewModel = { provider: string; model: string }
-export type OrgSettingsView = { id: string; name: string; allowPersonalDevices?: boolean; skillReviewModel?: SkillReviewModel | null }
+export type OrgSettingsView = {
+  id: string
+  name: string
+  allowPersonalDevices?: boolean
+  allowDirectNodeWorkspaces?: boolean
+  allowExternalNodeAgents?: boolean
+  allowSshWorkspaces?: boolean
+  allowPersonalSshWorkspaces?: boolean
+  skillReviewModel?: SkillReviewModel | null
+}
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
 export const renameAdminOrg = (name: string) =>
   api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
@@ -534,6 +715,16 @@ export const setAdminPersonalDevices = (allowPersonalDevices: boolean) =>
   api<{ allowPersonalDevices: boolean }>('/api/admin/personal-devices', {
     method: 'PUT',
     body: { allowPersonalDevices },
+  })
+export const setAdminDirectNodeWorkspaces = (allowDirectNodeWorkspaces: boolean) =>
+  api<{ allowDirectNodeWorkspaces: boolean }>('/api/admin/direct-node-workspaces', {
+    method: 'PUT',
+    body: { allowDirectNodeWorkspaces },
+  })
+export const setAdminExternalNodeAgents = (allowExternalNodeAgents: boolean) =>
+  api<{ allowExternalNodeAgents: boolean }>('/api/admin/external-node-agents', {
+    method: 'PUT',
+    body: { allowExternalNodeAgents },
   })
 export const setAdminSkillReviewModel = (choice: SkillReviewModel | null) =>
   api<{ skillReviewModel: SkillReviewModel | null }>('/api/admin/skill-review-model', {

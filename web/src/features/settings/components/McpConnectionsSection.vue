@@ -90,7 +90,16 @@ function formatDate(iso: string | null) {
           <div class="flex flex-wrap items-center gap-2">
             <CardTitle class="text-base">{{ item.name }}</CardTitle>
             <Badge
-              v-if="item.needsReconnect"
+              v-if="item.reconnectRequired === true"
+              variant="outline"
+              data-reconnect-required
+              class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+              :data-mcp-oauth-status="item.slug"
+            >
+              Reconnect required
+            </Badge>
+            <Badge
+              v-else-if="item.needsReconnect"
               variant="outline"
               class="border-status-warning/40 bg-status-warning/15 text-status-warning"
               :data-mcp-oauth-status="item.slug"
@@ -119,17 +128,18 @@ function formatDate(iso: string | null) {
           <Button
             type="button"
             size="sm"
-            :variant="item.connected && !item.needsReconnect ? 'outline' : 'default'"
+            class="min-h-9 pointer-coarse:min-h-11"
+            :variant="item.connected && !item.needsReconnect && item.reconnectRequired !== true ? 'outline' : 'default'"
             :disabled="!item.ready || startingSlug === item.slug || disconnectMutation.isPending.value"
             :data-mcp-oauth-connect="item.slug"
             @click="handleConnect(item)"
           >
-            <ExternalLink v-if="!item.connected || item.needsReconnect" class="size-3.5" />
+            <ExternalLink v-if="!item.connected || item.needsReconnect || item.reconnectRequired === true" class="size-3.5" />
             <Plug v-else class="size-3.5" />
             {{
               startingSlug === item.slug
                 ? 'Redirecting…'
-                : item.needsReconnect || item.connected
+                : item.needsReconnect || item.reconnectRequired === true || item.connected
                   ? 'Reconnect'
                   : 'Connect'
             }}
@@ -139,6 +149,7 @@ function formatDate(iso: string | null) {
             type="button"
             size="sm"
             variant="outline"
+            class="min-h-9 pointer-coarse:min-h-11"
             :disabled="disconnectMutation.isPending.value"
             :data-mcp-oauth-disconnect="item.slug"
             @click="confirmingDisconnect = item"
@@ -150,6 +161,14 @@ function formatDate(iso: string | null) {
       </CardHeader>
 
       <CardContent class="flex flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
+        <p
+          v-if="(item.reconnectRequired === true || item.needsReconnect) && item.lastRefreshError"
+          data-refresh-error
+          role="status"
+          class="font-medium text-status-warning"
+        >
+          {{ item.lastRefreshError }}
+        </p>
         <p>Used only in your private 1-on-1 chats and personal jobs (never shared rooms).</p>
         <p v-if="!item.ready" class="font-medium text-status-warning">
           An administrator still needs to configure or register an OAuth Client ID for this server.

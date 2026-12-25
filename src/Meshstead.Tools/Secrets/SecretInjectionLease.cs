@@ -6,7 +6,7 @@ namespace Meshstead.Secrets;
 
 /// <summary>
 /// One host-bound secret placeholder entry attached to a command's egress window.
-/// Not a record, so <see cref="ToString"/> never prints <see cref="RealValue"/>.
+/// Not a record, so <see cref="ToString"/> never prints <see cref="RealValue"/> or ephemeral secret values.
 /// </summary>
 public sealed class SecretInjectionEntry
 {
@@ -25,9 +25,25 @@ public sealed class SecretInjectionEntry
         _allowedHostSet = AllowedHosts.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    public SecretInjectionEntry(string secretName, string placeholder, IEphemeralSecretSource ephemeralSource, IReadOnlyList<string> allowedHosts)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(secretName);
+        ArgumentException.ThrowIfNullOrEmpty(placeholder);
+        ArgumentNullException.ThrowIfNull(ephemeralSource);
+        ArgumentNullException.ThrowIfNull(allowedHosts);
+        SecretName = secretName;
+        Placeholder = placeholder;
+        RealValue = "";
+        EphemeralSource = ephemeralSource;
+        AllowedHosts = [.. allowedHosts.Select(h => h.ToLowerInvariant())];
+        _allowedHostSet = AllowedHosts.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     public string SecretName { get; }
     public string Placeholder { get; }
     internal string RealValue { get; }
+    internal IEphemeralSecretSource? EphemeralSource { get; }
+    public bool IsEphemeral => EphemeralSource is not null;
     public IReadOnlyList<string> AllowedHosts { get; }
 
     public bool AllowsHost(string host) => WorkspaceNetworkAllowlist.Allows(host, _allowedHostSet);

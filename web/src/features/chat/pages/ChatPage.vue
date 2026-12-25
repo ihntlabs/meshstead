@@ -17,6 +17,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
+import BridgedAgentHeaderPill from '../components/BridgedAgentHeaderPill.vue'
 import ChatMenu from '../components/ChatMenu.vue'
 import ChatMobileToolsMenu from '../components/ChatMobileToolsMenu.vue'
 import Conversation from '../components/Conversation.vue'
@@ -26,6 +27,7 @@ import RoomMembersPanel from '../components/RoomMembersPanel.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
+import WorkspaceSwitcherPill from '../components/WorkspaceSwitcherPill.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
 
 const AgentScreenPanel = defineAsyncComponent(() => import('../components/AgentScreenPanel.vue'))
@@ -42,6 +44,7 @@ const chat = useChat()
 const session = useSession()
 const { openQuickJump } = useQuickJump()
 const wide = useMediaQuery('(min-width: 1024px)')
+const extraWide = useMediaQuery('(min-width: 1536px)')
 
 const roomId = computed(() => (route.params.roomId as string | undefined) ?? null)
 const threadId = computed(() => (route.params.threadId as string | undefined) ?? null)
@@ -53,6 +56,8 @@ const isMainStream = computed(() =>
   && !composingNew.value
   && (!threadId.value || threadId.value === chat.currentRoom?.mainThreadId),
 )
+const rightPanelOpen = computed(() => filesOpen.value || previewOpen.value || screenOpen.value)
+const showDockedThreads = computed(() => wide.value && !isDirectRoom.value && (extraWide.value || !rightPanelOpen.value))
 const activeThreadId = computed(() => threadId.value ?? chat.currentThreadId)
 const sideThreads = computed(() => chat.threads.filter((t) => !t.isMain && t.id !== chat.currentRoom?.mainThreadId))
 const conversationEl = useTemplateRef<InstanceType<typeof Conversation>>('conversationEl')
@@ -64,6 +69,12 @@ const roomAgents = computed(() => {
     id,
     displayName: chat.agents.find((a) => a.id === id)?.displayName ?? id,
   }))
+})
+
+const currentPrivateAgent = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.kind !== 'Private' || room.agents.length === 0) return null
+  return chat.agents.find((a) => a.id === room.agents[0]) ?? null
 })
 
 const sharedMemoryAgents = computed(() => {
@@ -117,8 +128,40 @@ const {
 
 const roomMemberCount = computed(() => (chat.currentRoom ? chat.currentRoom.people.length + chat.currentRoom.agents.length : 0))
 
+const membersDrawerOpen = ref(false)
+const effectiveMembersOpen = computed(() =>
+  isSharedRoom.value && (extraWide.value ? membersVisible.value : membersDrawerOpen.value),
+)
+
+function onToggleMembers() {
+  if (extraWide.value) {
+    toggleMembersPanel()
+  } else {
+    membersDrawerOpen.value = !membersDrawerOpen.value
+  }
+}
+
+function onSetMembersOpen(next: boolean) {
+  if (extraWide.value) {
+    setMembersPanelOpen(next)
+  } else {
+    membersDrawerOpen.value = next
+  }
+}
+
+watch([roomId, threadId, composingNew], () => {
+  membersDrawerOpen.value = false
+})
+
+watch([filesOpen, screenOpen, previewOpen], ([f, s, p]) => {
+  if (f || s || p) membersDrawerOpen.value = false
+})
+
 function handleMention(token: string) {
-  if (!wide.value) membersSheetOpen.value = false
+  if (!extraWide.value) {
+    membersSheetOpen.value = false
+    membersDrawerOpen.value = false
+  }
   conversationEl.value?.insertMention(token)
 }
 
@@ -281,7 +324,7 @@ const subtitle = computed(() => {
     <div v-else class="flex min-h-0 flex-1">
       <!-- Threads in this room -->
       <section
-        v-if="(wide && !isDirectRoom) || depth === 1"
+        v-if="showDockedThreads || depth === 1"
         class="page-in flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
         aria-label="Threads"
       >
@@ -305,54 +348,68 @@ const subtitle = computed(() => {
       </section>
 
       <!-- The conversation -->
-      <section v-if="wide || depth === 2" class="page-in flex min-w-0 flex-1 flex-col" aria-label="Conversation">
-        <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur sm:px-6">
+      <section v-if="wide || depth === 2" class="page-in @container flex min-w-0 flex-1 flex-col" aria-label="Conversation">
+        <header
+          :class="[
+            'flex min-h-16 min-w-0 items-center gap-1 overflow-x-clip bg-background/90 px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur sm:gap-2 sm:px-6',
+            (currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a') ? 'pb-1' : 'border-b pb-2',
+          ]"
+        >
           <Button
             v-if="!wide"
             variant="ghost"
             size="icon"
-            class="rounded-pill"
+            class="shrink-0 rounded-pill pointer-coarse:min-h-11 pointer-coarse:min-w-10"
             :aria-label="isDirectRoom || isMainStream ? 'Back to rooms' : 'Back to conversations'"
             @click="router.push(isDirectRoom || isMainStream ? '/' : `/rooms/${roomId}`)"
           >
             <ArrowLeft />
           </Button>
-          <template v-if="chat.currentRoom">
+          <div v-if="chat.currentRoom" class="hidden sm:contents">
             <SpeakerAvatar v-if="chat.currentRoom.kind === 'Private'" :name="chat.currentRoom.name" agent :working="chat.answering" />
             <SpeakerAvatar v-else-if="chat.currentRoom.kind === 'Direct'" :name="chat.currentRoom.name" :working="chat.answering" :presence="directPeerPresence" />
             <span v-else class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
               <Users class="size-[1.125rem]" />
               <Transition name="ember"><span v-if="chat.answering" class="ember" /></Transition>
             </span>
-          </template>
-          <div class="flex min-w-0 flex-1 flex-col pl-1">
-            <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
-            <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <div class="flex min-w-0 flex-1 flex-col pl-1">
+            <h2 class="truncate font-serif text-base leading-tight font-semibold tracking-[-0.01em] sm:text-lg">{{ title }}</h2>
+            <p v-if="subtitle" class="truncate text-xs text-muted-foreground sm:text-sm" aria-live="polite">{{ subtitle }}</p>
+          </div>
+          <WorkspaceSwitcherPill
+            v-if="(chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp' && currentPrivateAgent?.runtime !== 'ExternalA2a') || chat.currentRoom?.kind === 'Shared'"
+            :room-id="roomId"
+            :is-private-room="chat.currentRoom.kind === 'Private'"
+          />
           <div class="hidden md:contents">
-            <DeviceHeaderPill
-              v-if="chat.currentRoom?.kind === 'Private'"
-              :is-private-room="true"
-            />
-            <PromptCachePill
-              v-if="chat.currentThread?.promptCache?.length"
-              :entries="chat.currentThread.promptCache"
-              :agent-name="chat.agentName"
-            />
+            <div class="hidden @[44rem]:contents">
+              <DeviceHeaderPill
+                v-if="chat.currentRoom?.kind === 'Private' && currentPrivateAgent?.runtime !== 'ExternalAcp' && currentPrivateAgent?.runtime !== 'ExternalA2a'"
+                :is-private-room="true"
+              />
+            </div>
+            <div class="hidden @[40rem]:contents">
+              <PromptCachePill
+                v-if="chat.currentThread?.promptCache?.length"
+                :entries="chat.currentThread.promptCache"
+                :agent-name="chat.agentName"
+              />
+            </div>
             <span
               v-if="sharedMemoryAgents.length"
               data-shared-memory-pill
               :title="sharedMemoryTooltip"
-              class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+              class="hidden shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground @[48rem]:inline-flex"
             >
               Shared memory
             </span>
           </div>
           <Button
-            v-if="!wide && isSharedRoom"
+            v-if="!showDockedThreads && isSharedRoom"
             variant="ghost"
             size="icon"
-            class="relative rounded-pill"
+            class="relative hidden shrink-0 rounded-pill sm:inline-flex"
             aria-label="Threads"
             data-open-threads
             @click="threadsSheetOpen = true"
@@ -365,7 +422,7 @@ const subtitle = computed(() => {
           <Button
             variant="ghost"
             size="icon"
-            class="rounded-pill"
+            class="hidden shrink-0 rounded-pill sm:inline-flex"
             aria-label="Search messages"
             data-open-search
             @click="openQuickJump({ roomId: chat.currentRoomId })"
@@ -373,16 +430,21 @@ const subtitle = computed(() => {
             <Search />
           </Button>
           <ChatMobileToolsMenu
+            :show-threads="!showDockedThreads && isSharedRoom"
+            :thread-count="sideThreads.length"
+            :show-search="true"
             :show-lists="Boolean(chat.currentRoom)"
             :show-members="Boolean(isSharedRoom && chat.currentRoom)"
             :member-count="roomMemberCount"
-            :members-open="membersVisible"
+            :members-open="effectiveMembersOpen"
             :show-screen="Boolean(activeThreadId && roomAgents.length)"
             :screen-open="screenOpen"
             :show-files="Boolean(activeThreadId)"
             :files-open="filesOpen"
+            @open-threads="threadsSheetOpen = true"
+            @open-search="openQuickJump({ roomId: chat.currentRoomId })"
             @open-lists="chat.currentRoom && router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
-            @toggle-members="toggleMembersPanel"
+            @toggle-members="onToggleMembers"
             @toggle-screen="toggleScreenPanel"
             @toggle-files="toggleFilesPanel"
           />
@@ -390,7 +452,7 @@ const subtitle = computed(() => {
             v-if="chat.currentRoom"
             variant="ghost"
             size="icon"
-            class="hidden rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Lists"
             data-open-lists
             @click="router.push(isSharedRoom ? `/lists?roomId=${encodeURIComponent(chat.currentRoom.id)}` : '/lists?scope=person')"
@@ -399,13 +461,13 @@ const subtitle = computed(() => {
           </Button>
           <Button
             v-if="isSharedRoom && chat.currentRoom"
-            :variant="membersVisible ? 'secondary' : 'ghost'"
+            :variant="effectiveMembersOpen ? 'secondary' : 'ghost'"
             size="sm"
-            class="hidden h-9 gap-1.5 rounded-pill px-2.5 md:inline-flex"
+            class="hidden h-9 shrink-0 gap-1.5 rounded-pill px-2.5 @[38rem]:inline-flex"
             aria-label="Members"
             data-open-members
-            :aria-expanded="membersVisible"
-            @click="toggleMembersPanel"
+            :aria-expanded="effectiveMembersOpen"
+            @click="onToggleMembers"
           >
             <Users class="size-4" />
             <span class="text-xs font-semibold tabular-nums">{{ roomMemberCount }}</span>
@@ -414,7 +476,7 @@ const subtitle = computed(() => {
             v-if="activeThreadId && roomAgents.length"
             :variant="screenOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="hidden rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Agent screen"
             data-open-screen
             :aria-expanded="screenOpen"
@@ -426,26 +488,45 @@ const subtitle = computed(() => {
             v-if="activeThreadId"
             :variant="filesOpen ? 'secondary' : 'ghost'"
             size="icon"
-            class="hidden rounded-pill md:inline-flex"
+            class="hidden shrink-0 rounded-pill @[38rem]:inline-flex"
             aria-label="Files"
             :aria-expanded="filesOpen"
             @click="toggleFilesPanel"
           >
             <FolderOpen />
           </Button>
-          <RoomMenu
+          <div
             v-if="chat.currentRoom && (isDirectRoom || (!wide && isSharedRoom && (isMainStream || composingNew)))"
-            :key="`header-${chat.currentRoom.id}`"
-            :room="chat.currentRoom"
-          />
-          <ChatMenu
+            class="shrink-0"
+          >
+            <RoomMenu
+              :key="`header-${chat.currentRoom.id}`"
+              :room="chat.currentRoom"
+            />
+          </div>
+          <div
             v-if="chat.currentThread && !isMainStream && !composingNew"
-            :key="`header-thread-${chat.currentThread.id}`"
-            :thread="chat.currentThread"
-            @hidden="router.replace(`/rooms/${roomId}`)"
-          />
-          <NavButton />
+            class="shrink-0"
+          >
+            <ChatMenu
+              :key="`header-thread-${chat.currentThread.id}`"
+              :thread="chat.currentThread"
+              @hidden="router.replace(`/rooms/${roomId}`)"
+            />
+          </div>
+          <NavButton class="shrink-0" />
         </header>
+        <div
+          v-if="currentPrivateAgent?.runtime === 'ExternalAcp' || currentPrivateAgent?.runtime === 'ExternalA2a'"
+          data-bridged-agent-bar
+          class="flex flex-wrap items-center gap-1.5 border-b bg-background/90 px-3 py-1.5 backdrop-blur sm:px-6"
+        >
+          <BridgedAgentHeaderPill :agent="currentPrivateAgent" />
+          <WorkspaceSwitcherPill v-if="currentPrivateAgent?.runtime === 'ExternalAcp'" :room-id="roomId" :is-private-room="true" />
+          <div v-if="currentPrivateAgent?.runtime === 'ExternalAcp'" class="hidden md:contents">
+            <DeviceHeaderPill :is-private-room="true" />
+          </div>
+        </div>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation ref="conversationEl" @send="handleSend" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
@@ -454,7 +535,7 @@ const subtitle = computed(() => {
         </Conversation>
       </section>
 
-      <Sheet v-if="!wide && isSharedRoom" v-model:open="threadsSheetOpen">
+      <Sheet v-if="!showDockedThreads && isSharedRoom" v-model:open="threadsSheetOpen">
         <SheetContent side="right" class="flex w-80 max-w-[90vw] flex-col p-0">
           <SheetHeader class="flex flex-row items-center justify-between gap-2 border-b px-4 py-3 pr-12">
             <SheetTitle class="min-w-0 truncate">{{ chat.currentRoom?.name }} threads</SheetTitle>
@@ -494,10 +575,10 @@ const subtitle = computed(() => {
       />
       <RoomMembersPanel
         v-if="isSharedRoom && chat.currentRoom"
-        :open="membersVisible"
+        :open="effectiveMembersOpen"
         :room="chat.currentRoom"
-        :wide="wide"
-        @update:open="setMembersPanelOpen"
+        :wide="extraWide"
+        @update:open="onSetMembersOpen"
         @mention="handleMention"
         @open-room="(id) => router.push(`/rooms/${id}`)"
       />
@@ -509,6 +590,8 @@ const subtitle = computed(() => {
         :agents="roomAgents"
         :default-agent="defaultScreenAgent"
         :preferred-view-only="screenPreferredViewOnly"
+        :is-private-room="chat.currentRoom?.kind === 'Private'"
+        :room-id="roomId"
       />
     </div>
     <YoloConfirmDialog

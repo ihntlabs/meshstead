@@ -156,7 +156,7 @@ function onDrop(event: DragEvent) {
 
 <template>
   <Dialog :open="open" @update:open="(v) => emit('update:open', v)">
-    <DialogContent class="max-h-[90dvh] max-w-2xl overflow-y-auto">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Import memories</DialogTitle>
         <DialogDescription>

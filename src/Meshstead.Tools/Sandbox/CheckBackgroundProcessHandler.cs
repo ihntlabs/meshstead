@@ -58,7 +58,10 @@ public static class CheckBackgroundProcessHandler
         ProcessLogsResult? logs = null;
         try
         {
-            logs = await sandbox.GetProcessAsync(watch.WorkspaceKey, watch.ProcessId, PollTailLines, ct);
+            using (Meshstead.WorkspaceBindings.WorkspaceExecutionContext.PushBackgroundProcessPoll())
+            {
+                logs = await sandbox.GetProcessAsync(watch.WorkspaceKey, watch.ProcessId, PollTailLines, ct);
+            }
         }
         catch (SandboxUnavailableException e)
         {

@@ -37,9 +37,8 @@ public sealed class ShareFileTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Shares a file from this conversation's workspace into the chat, where people see it: an image is shown, a text file "
-        + "gets a preview, and anything else can be downloaded. Don't link to it or describe where it is: it shows by itself.",
-        """{"type":"object","properties":{"path":{"type":"string","description":"The file's path inside the workspace, such as plot.png or outputs/plot.png."},"title":{"type":"string","description":"What to call it in the chat. Leave it out to use the file's name."}},"required":["path"]}""",
+        "Share a workspace file into chat (shown inline/downloadable; don't link its path).",
+        """{"type":"object","properties":{"path":{"type":"string"},"title":{"type":"string"}},"required":["path"]}""",
         ToolEffect.Write,
         ToolLimits.Ordinary, Group: ToolGroups.Workspace);
 

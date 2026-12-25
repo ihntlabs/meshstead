@@ -13,6 +13,7 @@ using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Tools.Admin;
+using Meshstead.Tools.Apps;
 using Meshstead.Tools.Boards;
 using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
@@ -115,6 +116,13 @@ public static class OnboardingQuickstartEndpoint
         ListTools.Add,
         ListTools.Done,
         ListTools.Clear,
+        AppToolNames.Publish,
+        AppToolNames.List,
+        AppToolNames.ReadState,
+        AppToolNames.WriteState,
+        AppToolNames.SqlQuery,
+        AppToolNames.SqlExec,
+        AppToolNames.GetBundle,
         JobTools.List,
         JobTools.Manage,
         // Boards & cards

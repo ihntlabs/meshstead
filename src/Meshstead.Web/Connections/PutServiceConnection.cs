@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Sockets;
 using Marten;
 using Meshstead.Connections;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Tools;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
@@ -132,7 +134,7 @@ public static class PutServiceConnectionEndpoint
     /// writes its audit row in the endpoint's single transaction.
     /// </summary>
     [WolverinePut("/api/me/connections/{kind}")]
-    public static (ServiceConnectionView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
+    public static (ServiceConnectionView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>, OutgoingMessages) Put(
         ServiceConnectionInput input,
         [NotBody] ServiceConnectionPlan plan,
         [NotBody] Person caller,
@@ -150,11 +152,14 @@ public static class PutServiceConnectionEndpoint
             plan.Check.CommitEmail,
             plan.Earlier);
 
+        OutgoingMessages revoke = change.ReplacedId is { } replaced ? [new GitConnectionRevoked(replaced)] : [];
+
         return (
             ServiceConnectionView.Of(plan.Kind, change.Connection),
             change.Op,
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
-            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>());
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>(),
+            revoke);
     }
 
     private static async Task<IPAddress[]> ResolveAddressesAsync(IHostResolver resolver, string host, CancellationToken ct)

@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import MessageView from '@/features/chat/components/MessageView.vue'
 import type { ChatMessage } from '@/features/chat/types'
 import { flush } from './helpers'
@@ -139,5 +140,73 @@ describe('MessageView', () => {
 
     vi.advanceTimersByTime(1500)
     expect(copyBtn.text()).toBe('Copy')
+  })
+
+  it('shows routingNote quietly alongside fallback line', () => {
+    const w = mount(MessageView, {
+      props: {
+        message: {
+          ...msg('Here is the answer.', 'Agent'),
+          fallback: 'Answered with backup: rate limit.',
+          routingNote: 'Reasoning effort: high (auto).',
+        },
+      },
+    })
+    expect(w.get('[data-fallback]').text()).toBe('Answered with backup: rate limit.')
+    expect(w.get('[data-routing-note]').text()).toBe('Reasoning effort: high (auto).')
+  })
+
+  it('renders Retry with stronger model action and emits escalate with turnId', async () => {
+    const w = mount(MessageView, {
+      props: {
+        message: { ...msg('Draft answer', 'Agent'), turnId: 'turn-42' },
+        canEscalate: true,
+        escalationLabel: 'claude-sonnet-4-6',
+      },
+    })
+    const btn = w.get('[data-escalate-turn]')
+    expect(btn.text()).toContain('Retry with claude-sonnet-4-6')
+    await btn.trigger('click')
+    expect(w.emitted('escalate')).toEqual([['turn-42']])
+
+    const generic = mount(MessageView, {
+      props: {
+        message: { ...msg('Draft answer', 'Agent'), turnId: 'turn-42' },
+        canEscalate: true,
+        escalating: true,
+      },
+    })
+    expect(generic.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
+    expect(generic.get('[data-escalate-turn]').text()).toContain('Retrying…')
+  })
+
+  it('navigates allowlisted internal SPA links with router.push on unmodified left click only', async () => {
+    const appUuid = '12345678-1234-4123-8123-123456789abc'
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/apps/:id', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/')
+    await router.isReady()
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const w = mount(MessageView, {
+      props: { message: msg(`Published [Garden Tracker](/apps/${appUuid}) and also /apps/${appUuid}`, 'Agent') },
+      global: { plugins: [router] },
+    })
+
+    const links = w.findAll('a[data-internal-href]')
+    expect(links).toHaveLength(2)
+    expect(links[0]!.attributes('target')).toBeUndefined()
+    expect(links[1]!.attributes('target')).toBeUndefined()
+
+    await links[0]!.trigger('click', { button: 0, ctrlKey: true })
+    expect(pushSpy).not.toHaveBeenCalled()
+
+    await links[0]!.trigger('click', { button: 0 })
+    expect(pushSpy).toHaveBeenCalledWith(`/apps/${appUuid}`)
   })
 })

@@ -173,6 +173,9 @@ public static class ConnectionOAuthCallbackEndpoint
         if (check.Problem is not null || string.IsNullOrWhiteSpace(check.Account))
             return (ErrorRedirect("verification_failed"), emptyOps, emptyCascade);
 
+        DateTimeOffset? accessTokenExpiresAt = tokens.ExpiresInSeconds is { } secs and > 0
+            ? clock.GetUtcNow().AddSeconds(secs)
+            : null;
         var earlier = await connections.FindAsync(orgId, new PersonId(flow.PersonId), connectionKind.Id, ct);
         var change = connections.Replacement(
             orgId,
@@ -183,7 +186,9 @@ public static class ConnectionOAuthCallbackEndpoint
             tokens.AccessToken,
             check.CommitName,
             check.CommitEmail,
-            earlier);
+            earlier,
+            tokens.RefreshToken,
+            accessTokenExpiresAt);
 
         OutgoingMessages cascade = change.ReplacedId is { } replaced ? [new GitConnectionRevoked(replaced)] : [];
         var successUrl = OAuthHelpers.AppendQuery(returnBase, "oauth_connected", connectionKind.Id);

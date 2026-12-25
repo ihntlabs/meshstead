@@ -53,8 +53,10 @@ public static class CreateArrivalJobEndpoint
         var groups = await session.Query<OrgGroup>()
             .Where(g => g.OrgId == caller.OrgId && g.Members.Contains(caller.Id))
             .ToListAsync(ct);
-        if (!GroupAccess.CanAccessAgent(agent, caller.Role, groups.Select(g => g.Id).ToHashSet()))
+        if (!GroupAccess.CanAccessAgent(agent, caller.Id, caller.Role, groups.Select(g => g.Id).ToHashSet()))
             return (Refusals.BadRequest("You don't have access to that agent."), null, null, null);
+        if (agent.IsPersonalExternal)
+            return (Refusals.BadRequest(CreateJobEndpoint.PersonalExternalJobRefusal), null, null, null);
         if (!AgentId.TryParse(agent.Id, out var agentId))
             return (Refusals.BadRequest("That agent id is invalid."), null, null, null);
 
@@ -71,6 +73,9 @@ public static class CreateArrivalJobEndpoint
                 return (Refusals.BadRequest("That agent is not in the selected room."), null, null, null);
             return (WolverineContinue.NoProblems, org, agent, new PreparedTarget(null, room.Name));
         }
+
+        if (agent.Runtime == AgentRuntimeKind.ExternalAcp && agent.OwnerPersonId is null)
+            return (Refusals.BadRequest("Workspace host agents require a shared target room for scheduled jobs."), null, null, null);
 
         var privateId = Room.PrivateRoomId(new PersonId(caller.Id), agentId);
         var existingPrivate = await session.LoadAsync<Room>(privateId, ct);
@@ -211,6 +216,9 @@ public static class PutJobArrivalEndpoint
         CancellationToken ct)
     {
         if (input is null) return Refusals.BadRequest("Arrival trigger settings are required.");
+        var jobAgent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
+        if (jobAgent is { IsPersonalExternal: true })
+            return Refusals.BadRequest(CreateJobEndpoint.PersonalExternalJobRefusal);
         if (job.State == JobState.Done) return Refusals.Conflict("That job has already run.");
         if (job.Check is not null) return Refusals.Conflict("This job already has a web check; remove it before setting an arrival trigger.");
         if (input.Source == JobArrivalSource.Webhook)

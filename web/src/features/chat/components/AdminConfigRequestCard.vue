@@ -290,7 +290,7 @@ function onSubmit() {
       <div class="min-w-0 break-words">
         <span class="font-semibold">Custom endpoint: {{ effectiveHost }}</span>
         <span class="ml-1 text-notice-foreground/85">
-          — verify this host before entering any API key or token.
+          (verify this host before entering any API key or token).
         </span>
       </div>
     </div>
@@ -549,7 +549,7 @@ function onSubmit() {
 
     <p v-else-if="configRequest.status === 'cancelled'" data-admin-config-outcome class="flex items-center gap-1.5 text-sm text-muted-foreground">
       <X class="size-4 shrink-0" aria-hidden="true" />
-      Configuration request cancelled — no changes were saved.
+      Configuration request cancelled. No changes were saved.
     </p>
   </Alert>
 </template>

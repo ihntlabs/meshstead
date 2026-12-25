@@ -134,6 +134,23 @@ public class SubagentPrefixCacheTests
             ["artifact_read", "read_file", "search_files"],
             "Shared context");
         diffTurn.ShouldNotBe(g1);
+
+        var explicitPrimary = SubagentDelegationPolicy.ComputeSharedPrefixGroupId(
+            turnId,
+            "reviewer",
+            ["artifact_read", "read_file", "search_files"],
+            "Shared context",
+            SubagentModelTier.Primary);
+        explicitPrimary.ShouldBe(g1);
+
+        var escalationTier = SubagentDelegationPolicy.ComputeSharedPrefixGroupId(
+            turnId,
+            "reviewer",
+            ["artifact_read", "read_file", "search_files"],
+            "Shared context",
+            SubagentModelTier.Escalation);
+        escalationTier.Length.ShouldBe(64);
+        escalationTier.ShouldNotBe(g1);
     }
 
     [Fact]

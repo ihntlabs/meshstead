@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Preview;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
@@ -42,6 +43,13 @@ public sealed record MachineView(int MemoryMb, int TotalMemoryMb, bool ImageHasC
 /// <summary>The machines running now: how many, and the memory in MB the sandbox has reserved for them together.</summary>
 public sealed record RunningMachinesView(int Count, int ReservedMemoryMb);
 
+public sealed record OriginStatusView(
+    string PublicUrl,
+    bool IsHttps,
+    bool PreviewEnabled,
+    bool PreviewWildcard,
+    string? PreviewOrigin);
+
 /// <summary>
 /// The sandbox's state for an admin: set up, reachable, image present, and whatever it warns about. Never its address or its token. And the
 /// org's workspace network, which is the org's and not the sandbox's, so it is answered when the sandbox is not. <paramref name="Machine"/> is
@@ -51,18 +59,24 @@ public sealed record RunningMachinesView(int Count, int ReservedMemoryMb);
 /// </summary>
 public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
     WorkspaceNetworkView Network, MachineView? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningMachinesView? Machines = null,
-    BackupSummary? Backups = null);
+    BackupSummary? Backups = null, OriginStatusView? Origin = null);
 
 public static class AdminSandboxEndpoint
 {
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/sandbox")]
     public static async Task<SandboxView> Get([NotBody] Person caller, IOptions<SandboxOptions> options, ISandboxClient sandbox,
-        GuardFloor floor, IQuerySession session, CancellationToken ct)
+        GuardFloor floor, IQuerySession session, PublicUrl publicUrl, PreviewUrl previewUrl, CancellationToken ct)
     {
         var network = await NetworkAsync(caller.OrgId, session, ct);
+        var origin = new OriginStatusView(
+            publicUrl.Value.GetLeftPart(UriPartial.Authority),
+            publicUrl.Value.Scheme == Uri.UriSchemeHttps,
+            previewUrl.Configured,
+            previewUrl.IsWildcard,
+            previewUrl.DisplayOrigin);
         if (string.IsNullOrWhiteSpace(options.Value.Url))
-            return new SandboxView(false, false, false, [], null, network);
+            return new SandboxView(false, false, false, [], null, network, Origin: origin);
 
         // The core's own warning, kept whether or not the sandbox answers: it is about the core's settings, not the sandbox's state.
         IReadOnlyList<string> own = floor.HostAddresses.Count == 0 ? [HostAddressesUnset] : [];
@@ -81,11 +95,11 @@ public static class AdminSandboxEndpoint
             var isolation = status.Isolation is SandboxIsolation.Containers or SandboxIsolation.MicroVm ? status.Isolation : null;
             var running = status.Machines is { } r ? new RunningMachinesView(r.Count, r.ReservedMemoryMb) : null;
             return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine, isolation, isolation is null ? null : status.IsolationReason, running,
-                status.Backups);
+                status.Backups, origin);
         }
         catch (SandboxUnavailableException e)
         {
-            return new SandboxView(true, false, false, own, e.Message, network);
+            return new SandboxView(true, false, false, own, e.Message, network, Origin: origin);
         }
     }
 

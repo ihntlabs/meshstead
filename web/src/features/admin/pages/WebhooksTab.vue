@@ -189,7 +189,7 @@ async function copyText(key: string, value: string, label: string) {
             <span>Signing secret for {{ revealedSecret.name }}</span>
           </p>
           <p class="text-xs text-muted-foreground">
-            Copy this signing secret now — it is sealed with AES-256-GCM and will never be shown again.
+            Copy this signing secret now. It is stored encrypted and will not be shown again.
             <span v-if="revealedSecret.overlapUntil">
               Previous secret remains valid until {{ new Date(revealedSecret.overlapUntil).toLocaleString() }}.
             </span>
@@ -343,12 +343,12 @@ async function copyText(key: string, value: string, label: string) {
     />
 
     <Dialog :open="Boolean(rotating)" @update:open="(v) => { if (!v) rotating = null }">
-      <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto">
+      <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Rotate signing secret for {{ rotating?.name }}?</DialogTitle>
           <DialogDescription>
             <span v-if="rotating?.hasPreviousSecretOverlap" class="font-medium text-destructive">
-              A 24-hour rotation overlap is already active — rotating again will immediately invalidate the older secret.
+              A 24-hour rotation overlap is already active. Rotating again immediately invalidates the older secret.
             </span>
             <span v-else>
               The current secret stays valid for 24 hours so you can update the sender without downtime.
@@ -356,11 +356,13 @@ async function copyText(key: string, value: string, label: string) {
           </DialogDescription>
         </DialogHeader>
         <div class="space-y-1.5 py-2">
-          <Label :for="rotateInputId">New signing secret (optional — leave blank to auto-generate)</Label>
+          <Label :for="rotateInputId">New signing secret (optional, leave blank to generate)</Label>
           <SecretInput
             :id="rotateInputId"
             v-model="rotateCustomSecret"
-            autocomplete="off"
+            autocomplete="new-password"
+            data-1p-ignore="true"
+            data-lpignore="true"
             placeholder="Paste provider secret or leave blank"
           />
         </div>

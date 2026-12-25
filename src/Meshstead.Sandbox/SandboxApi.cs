@@ -36,6 +36,17 @@ static class SandboxApi
     public const string ScratchTakesNoGitTransports = "A scratch workspace takes no Git transports.";
     /// <summary>The answer to secret environment variables on a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>).</summary>
     public const string ScratchTakesNoSecrets = "A scratch workspace takes no secrets.";
+    /// <summary>Virtual host URL injected for sandboxed Programmatic Tool Calling (Code Mode).</summary>
+    public const string CodeModeUrl = "http://tools.meshstead.internal";
+    /// <summary>Environment variable carrying the Code Mode base URL.</summary>
+    public const string CodeModeUrlEnvVar = "MESHSTEAD_CODE_MODE_URL";
+    /// <summary>Environment variable carrying the ephemeral per-command Code Mode bearer token.</summary>
+    public const string CodeModeTokenEnvVar = "MESHSTEAD_CODE_MODE_TOKEN";
+    /// <summary>The answer when a Code Mode token is supplied for a non-<c>p-</c>/non-<c>r-</c> workspace (e.g. scratch or MCP sandbox).</summary>
+    public const string CodeModeRequiresWorkspace = "A Code Mode token is only allowed on person or room workspaces.";
+    /// <summary>The answer when a Code Mode token fails length or character validation (never echoes the token).</summary>
+    public static readonly string BadCodeModeToken =
+        $"The Code Mode token must be {SandboxLimits.CodeModeMinTokenLength} to {SandboxLimits.CodeModeMaxTokenLength} URL-safe ASCII characters.";
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;
@@ -187,7 +198,7 @@ static class SandboxApi
         // The run's Git transports are non-secret descriptors, validated before the runner: the command's environment is the
         // fixed text their canonical kind/host pairs make (<see cref="Git.GitEnvironment"/>), never anything the request shaped.
         // A scratch run names no machine and has no network socket: a descriptor has nothing to attach to there.
-        if (!TryBuildRunEnvironment(key, request.GitTransports, request.SecretEnvironment, out var extraEnvironment, out var envError))
+        if (!TryBuildRunEnvironment(key, request.GitTransports, request.SecretEnvironment, out var extraEnvironment, out var envError, request.CodeModeToken))
             return BadRequest(envError!);
 
         // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
@@ -952,7 +963,8 @@ static class SandboxApi
         IReadOnlyList<GitTransport>? gitTransports,
         IReadOnlyDictionary<string, string>? secretEnv,
         out List<string>? extraEnvironment,
-        out string? error)
+        out string? error,
+        string? codeModeToken = null)
     {
         extraEnvironment = null;
         error = null;
@@ -988,8 +1000,28 @@ static class SandboxApi
             }
             (extraEnvironment ??= []).AddRange(formattedSecrets);
         }
+        if (codeModeToken is not null)
+        {
+            if (key.Length == 0 || key[0] is not ('p' or 'r') || WorkspaceKey.IsScratch(key) || WorkspaceKey.IsMcp(key))
+            {
+                error = CodeModeRequiresWorkspace;
+                return false;
+            }
+            if (!IsValidCodeModeToken(codeModeToken))
+            {
+                error = BadCodeModeToken;
+                return false;
+            }
+            var env = extraEnvironment ??= [];
+            env.Add($"{CodeModeUrlEnvVar}={CodeModeUrl}");
+            env.Add($"{CodeModeTokenEnvVar}={codeModeToken}");
+        }
         return true;
     }
+
+    private static bool IsValidCodeModeToken(string token) =>
+        token.Length is >= SandboxLimits.CodeModeMinTokenLength and <= SandboxLimits.CodeModeMaxTokenLength
+        && token.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     private static bool TryFormatSecretEnvironment(IReadOnlyDictionary<string, string> env, out List<string> formatted, out string? error)
     {

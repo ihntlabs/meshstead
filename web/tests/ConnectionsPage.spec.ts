@@ -672,4 +672,76 @@ describe('Service connections', () => {
     for (let i = 0; i < 6; i++) await flush()
     expect(cardOf(wrapper, 'home_assistant').get('button[data-remove]').attributes('disabled')).toBeUndefined()
   })
+
+  it('shows_reconnect_required_badge_error_and_reconnect_action_for_git_and_service_connections', async () => {
+    const assignSpy = vi.fn()
+    Object.defineProperty(window, 'location', {
+      value: { ...window.location, assign: assignSpy },
+      writable: true,
+      configurable: true,
+    })
+
+    const { wrapper, calls } = await mountPage(
+      [
+        githubCard({
+          id: 'gh-1',
+          account: 'jeffcj',
+          connectedAt: '2030-11-20T08:00:00Z',
+          reconnectRequired: true,
+          lastRefreshError: 'Refresh token was revoked.',
+          accessTokenExpiresAt: '2030-11-20T09:00:00Z',
+          oauth: { available: true, scopeOptions: [{ id: 'repo', label: 'Repos' }] },
+        }),
+      ],
+      {
+        'GET /api/me/connections': {
+          status: 200,
+          body: [
+            haCard({
+              id: 'ha-1',
+              address: 'http://10.0.0.20:8123',
+              account: 'Homelab',
+              connectedAt: '2030-11-20T08:00:00Z',
+              reconnectRequired: true,
+              lastRefreshError: 'Token expired and refresh failed.',
+              accessTokenExpiresAt: '2030-11-20T10:00:00Z',
+            }),
+          ],
+        },
+        'POST /api/oauth/connections/github/start': {
+          status: 200,
+          body: { authorizeUrl: 'https://github.com/login/oauth/authorize?state=xyz' },
+        },
+      },
+    )
+
+    const gh = cardOf(wrapper, 'github')
+    const ghBadge = gh.get('[data-reconnect-required]')
+    expect(ghBadge.text()).toBe('Reconnect required')
+    expect(ghBadge.classes()).toEqual(
+      expect.arrayContaining(['bg-status-warning/15', 'text-status-warning', 'border-status-warning/40']),
+    )
+    expect(gh.get('[data-refresh-error]').text()).toBe('Refresh token was revoked.')
+    expect(gh.get('[data-connected]').text()).toContain('Token expires')
+    const ghReconnect = gh.get('[data-reconnect-action]')
+    expect(ghReconnect.classes()).toContain('pointer-coarse:min-h-11')
+    await ghReconnect.trigger('click')
+    await flush()
+    expect(calls).toContain('POST /api/oauth/connections/github/start')
+    expect(assignSpy).toHaveBeenCalledWith('https://github.com/login/oauth/authorize?state=xyz')
+
+    const ha = cardOf(wrapper, 'home_assistant')
+    const haBadge = ha.get('[data-reconnect-required]')
+    expect(haBadge.text()).toBe('Reconnect required')
+    expect(haBadge.classes()).toEqual(
+      expect.arrayContaining(['bg-status-warning/15', 'text-status-warning', 'border-status-warning/40']),
+    )
+    expect(ha.get('[data-refresh-error]').text()).toBe('Token expired and refresh failed.')
+    expect(ha.get('[data-connected]').text()).toContain('Token expires')
+    const haReconnect = ha.get('[data-reconnect-action]')
+    expect(haReconnect.classes()).toContain('pointer-coarse:min-h-11')
+    expect(ha.find('#token-home_assistant').exists()).toBe(false)
+    await haReconnect.trigger('click')
+    expect(ha.find('#token-home_assistant').exists()).toBe(true)
+  })
 })

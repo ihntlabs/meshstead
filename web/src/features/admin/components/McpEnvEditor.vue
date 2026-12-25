@@ -47,7 +47,7 @@ const emit = defineEmits<{
           v-if="row.isSecret"
           v-model="row.value"
           autocomplete="new-password"
-          :placeholder="row.saved ? 'Saved — leave blank to keep' : 'Secret value'"
+          :placeholder="row.saved ? 'Saved. Leave blank to keep' : 'Secret value'"
           class="font-mono text-xs"
           data-mcp-env-val
         />

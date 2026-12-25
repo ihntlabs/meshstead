@@ -247,11 +247,11 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(windowsTab.attributes('aria-selected')).toBe('false')
 
     expect(wrapper.get('[data-install-command]').text()).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.sh | sh',
+      'curl -fsSL https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.sh | sh',
     )
 
     const releasesLink = wrapper.get('[data-github-releases-link]')
-    expect(releasesLink.attributes('href')).toBe('https://github.com/jeffcj/meshstead-releases/releases')
+    expect(releasesLink.attributes('href')).toBe('https://github.com/ihntlabs/meshstead/releases')
     expect(releasesLink.attributes('target')).toBe('_blank')
     expect(releasesLink.attributes('rel')).toBe('noopener noreferrer')
     expect(installCard.text()).toContain('SHA256SUMS.txt')
@@ -273,7 +273,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(windowsTab.attributes('aria-selected')).toBe('true')
     expect(wrapper.get('[data-desktop-download-link]').text()).toContain('View Windows installer on GitHub')
     expect(wrapper.get('[data-install-command]').text()).toBe(
-      'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
+      'irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex',
     )
     expect(wrapper.get('[data-cua-setup-commands]').text()).toContain('https://cua.ai/driver/install.ps1')
 
@@ -286,7 +286,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     const plain = copiedItem.items['text/plain']
     const copiedText = typeof plain === 'string' ? plain : await new Response(plain).text()
     expect(copiedText).toBe(
-      'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
+      'irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex',
     )
     expect(copyBtn.text()).toContain('Copied')
   })
@@ -308,7 +308,7 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
 
       expect(wrapper.get('[data-install-tab="windows"]').attributes('aria-selected')).toBe('true')
       expect(wrapper.get('[data-install-command]').text()).toBe(
-        'irm https://raw.githubusercontent.com/jeffcj/meshstead-releases/main/scripts/install-node.ps1 | iex',
+        'irm https://raw.githubusercontent.com/ihntlabs/meshstead/main/scripts/install-node.ps1 | iex',
       )
     } finally {
       Object.defineProperty(navigator, 'userAgent', {
@@ -405,5 +405,94 @@ describe('Settings -> Devices page & Admin AllowPersonalDevices toggle', () => {
     expect(wrapper.get('[data-device-id="d-ask"] [data-device-posture]').text()).toContain('CUA: Ask')
     expect(wrapper.get('[data-device-id="d-off"] [data-device-posture]').text()).not.toContain('CUA:')
     expect(wrapper.get('[data-device-id="d-omitted"] [data-device-posture]').text()).not.toContain('CUA:')
+  })
+
+  it('renders workspace posture badge, advertised root chips, and CLI setup help without raw paths', async () => {
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd-ws',
+              name: 'WSL Workstation',
+              slug: 'wsl-workstation',
+              tokenPrefix: 'msn_ws123456',
+              os: 'Linux 6.6',
+              arch: 'X64',
+              clientVersion: '0.5.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Allow',
+              workspacePosture: 'DevToolchain',
+              allowGitWorktrees: true,
+              workspaceRoots: [
+                { alias: 'meshstead', isGitRepo: true, displayLeaf: 'meshstead' },
+                { alias: 'scratch', isGitRepo: false, displayLeaf: 'scratch' },
+              ],
+              allowedRootCount: 2,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+          ],
+        },
+      },
+    })
+
+    const roots = wrapper.get('[data-device-id="d-ws"] [data-device-workspace-roots]')
+    expect(roots.get('[data-device-workspace-posture]').text()).toBe('DevToolchain')
+    expect(roots.get('[data-device-root-chip="meshstead"]').text()).toContain('meshstead')
+    expect(roots.get('[data-device-root-chip="meshstead"]').text()).toContain('git')
+    expect(roots.get('[data-device-root-chip="scratch"]').text()).toContain('scratch')
+    expect(roots.get('[data-device-root-chip="scratch"]').text()).not.toContain('git')
+    expect(wrapper.get('[data-workspace-roots-help]').text()).toContain('meshstead-node policy add-root myrepo ~/src/myrepo')
+    expect(wrapper.get('[data-workspace-roots-help]').text()).toContain('meshstead-node agent add claude-code --root myrepo')
+  })
+
+  it('renders advertised ACP agent chips without raw host paths', async () => {
+    const { wrapper } = await mountDevices({
+      'GET /api/me/devices': {
+        status: 200,
+        body: {
+          allowPersonalDevices: true,
+          devices: [
+            {
+              id: 'd-acp',
+              name: 'WSL Workstation',
+              slug: 'wsl-workstation',
+              tokenPrefix: 'msn_acp12345',
+              os: 'Linux 6.6',
+              arch: 'X64',
+              clientVersion: '0.6.0',
+              createdAt: '2026-12-12T10:00:00Z',
+              lastSeenAt: '2026-12-12T12:00:00Z',
+              online: true,
+              inGraceWindow: false,
+              filesPosture: 'AllowInRoots',
+              shellPosture: 'Allow',
+              workspacePosture: 'DevToolchain',
+              workspaceRoots: [{ alias: 'myrepo', isGitRepo: true, displayLeaf: 'myrepo' }],
+              acpAgents: [
+                { slug: 'claude-code', preset: 'claude-code', displayName: 'Claude Code', agentId: 'acp-claude', defaultRootAlias: 'myrepo' },
+                { slug: 'hermes', preset: 'hermes', displayName: 'Hermes', agentId: 'acp-hermes', defaultRootAlias: null },
+              ],
+              allowedRootCount: 1,
+              connectedAt: '2026-12-12T12:00:00Z',
+            },
+          ],
+        },
+      },
+    })
+
+    const acp = wrapper.get('[data-device-id="d-acp"] [data-device-acp-agents]')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('Claude Code')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('@acp-claude')
+    expect(acp.get('[data-device-acp-agent-chip="claude-code"]').text()).toContain('root: myrepo')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).toContain('Hermes')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).toContain('@acp-hermes')
+    expect(acp.get('[data-device-acp-agent-chip="hermes"]').text()).not.toContain('root:')
   })
 })

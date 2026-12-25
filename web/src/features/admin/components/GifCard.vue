@@ -35,7 +35,7 @@ watch(
 
 const keyPlaceholder = computed(() =>
   setting.value?.hasKey && setting.value.keyLast4
-    ? `Saved (ending in ${setting.value.keyLast4}) — enter a new key to replace`
+    ? `Saved (ending in ${setting.value.keyLast4}). Enter a new key to replace`
     : 'Enter your KLIPY app key',
 )
 

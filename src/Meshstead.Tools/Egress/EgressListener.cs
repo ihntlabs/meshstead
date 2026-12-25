@@ -51,6 +51,7 @@ public sealed class EgressListener : BackgroundService
     private readonly GitHttpBroker _git;
     private readonly SshAgentBroker _sshAgent;
     private readonly SecretHttpBroker? _secretHttp;
+    private readonly CodeMode.CodeModeBroker? _codeMode;
     private readonly EgressOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<EgressListener> _log;
@@ -65,7 +66,8 @@ public sealed class EgressListener : BackgroundService
     private DateTimeOffset? _unreadableLoggedAt;
 
     public EgressListener(EgressWindows windows, EgressPeers peers, EgressDialer dialer, IOptions<EgressOptions> options, TimeProvider time,
-        ILogger<EgressListener> logger, GitHttpBroker git, SshAgentBroker? sshAgent = null, SecretHttpBroker? secretHttp = null)
+        ILogger<EgressListener> logger, GitHttpBroker git, SshAgentBroker? sshAgent = null, SecretHttpBroker? secretHttp = null,
+        CodeMode.CodeModeBroker? codeMode = null)
     {
         _windows = windows;
         _peers = peers;
@@ -75,6 +77,7 @@ public sealed class EgressListener : BackgroundService
         _git = git;
         _sshAgent = sshAgent ?? new SshAgentBroker(time);
         _secretHttp = secretHttp;
+        _codeMode = codeMode;
         _dialer = dialer;
     }
 
@@ -154,6 +157,24 @@ public sealed class EgressListener : BackgroundService
             // deadlock, since the sandbox waits for the answer before forwarding the head), and the broker reads, checks, opens,
             // signs, and relays one smart-HTTP request. The OK means admitted, not validated, signed, or reached. CONNECT and
             // everything else keep the dial/answer/relay path below, byte for byte.
+            if (connection.CodeModeAdmitted)
+            {
+                if (_codeMode is null)
+                {
+                    await AnswerAsync(client, connection.Refuse(EgressAnswer.No(EgressRefusal.NoCommand)), stopping);
+                    return;
+                }
+                var openVerdict = connection.Open();
+                if (openVerdict.Refused is not null)
+                {
+                    await AnswerAsync(client, openVerdict, stopping);
+                    return;
+                }
+                await AnswerAsync(client, EgressAnswer.Ok, stopping);
+                await _codeMode.ServeAsync(client, connection, TimeSpan.FromSeconds(_options.IdleSeconds), stopping);
+                return;
+            }
+
             if (connection.SshAgentAdmitted)
             {
                 var openVerdict = connection.Open();

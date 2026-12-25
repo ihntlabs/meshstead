@@ -55,7 +55,15 @@ public class MessageNameTests
     [InlineData(typeof(CheckOrgSpendAlert), "meshstead.cost.check-alert.v1")]
     [InlineData(typeof(SweepExpiredDevicePairingCodes), "meshstead.devices.sweep-expired-codes.v1")]
     [InlineData(typeof(OrgPersonalDevicesDisabled), "meshstead.devices.org-disabled.v1")]
+    [InlineData(typeof(OrgDirectNodeWorkspacesDisabled), "meshstead.devices.org-direct-node-workspaces-disabled.v1")]
+    [InlineData(typeof(OrgExternalNodeAgentsDisabled), "meshstead.devices.org-external-node-agents-disabled.v1")]
+    [InlineData(typeof(RunExternalAgentTurn), "meshstead.turns.run-external-agent-turn.v1")]
+    [InlineData(typeof(CleanupNodeWorkspace), "meshstead.workspaces.cleanup-node-workspace.v1")]
     [InlineData(typeof(OrgLanBridgesDisabled), "meshstead.devices.org-lan-bridges-disabled.v1")]
+    [InlineData(typeof(OrgWorkspaceHostsDisabled), "meshstead.devices.org-workspace-hosts-disabled.v1")]
+    [InlineData(typeof(OrgSshWorkspacesDisabled), "meshstead.workspaces.org-ssh-workspaces-disabled.v1")]
+    [InlineData(typeof(OrgPersonalSshWorkspacesDisabled), "meshstead.workspaces.personal-ssh-workspaces-disabled.v1")]
+    [InlineData(typeof(RunA2aAgentTurn), "meshstead.turns.run-a2a-agent-turn.v1")]
     [InlineData(typeof(UserDeviceRevoked), "meshstead.devices.revoked.v1")]
     [InlineData(typeof(AdminConfigRequestCreated), "meshstead.admin.config-request-created.v1")]
     [InlineData(typeof(AdminConfigRequestUpdated), "meshstead.admin.config-request-updated.v1")]
@@ -63,6 +71,7 @@ public class MessageNameTests
     [InlineData(typeof(MailCalConfigRequestUpdated), "meshstead.mailcal.config-request-updated.v1")]
     [InlineData(typeof(EgressApprovalRequestCreated), "meshstead.egress.approval-request-created.v1")]
     [InlineData(typeof(EgressApprovalRequestUpdated), "meshstead.egress.approval-request-updated.v1")]
+    [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppBundles), "meshstead.apps.delete-bundles.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

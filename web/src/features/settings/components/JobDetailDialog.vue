@@ -55,7 +55,7 @@ function outputLink(roomId: string | null, threadId: string | null, messageId: s
             v-if="detail.instruction"
             class="max-h-48 overflow-auto rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words"
           >{{ detail.instruction }}</pre>
-          <p v-else class="text-sm text-muted-foreground">No prompt — posts check or arrival output directly.</p>
+          <p v-else class="text-sm text-muted-foreground">No prompt. Posts check or arrival output directly.</p>
         </section>
 
         <section v-if="detail.nextRuns.length" class="flex flex-col gap-1">

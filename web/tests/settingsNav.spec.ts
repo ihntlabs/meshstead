@@ -44,14 +44,20 @@ async function mountNav(role: Role, orgName = 'Riverside Workshop', unread: unkn
   return mount(SettingsNav, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] } })
 }
 
-async function mountSidebar(path: string, role: Role) {
+async function mountSidebar(path: string, role: Role, appVersion?: string | null) {
   const pinia = createPinia()
   setActivePinia(pinia)
   stubApi({
     'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
     'GET /api/me': {
       status: 200,
-      body: { personId: 'p1', displayName: role === 'Admin' ? 'owner' : 'member', role, orgName: 'Riverside Workshop' },
+      body: {
+        personId: 'p1',
+        displayName: role === 'Admin' ? 'owner' : 'member',
+        role,
+        orgName: 'Riverside Workshop',
+        ...(appVersion !== undefined ? { appVersion } : {}),
+      },
     },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -171,7 +177,7 @@ describe('the settings space', () => {
       ['/settings/network', '/settings/jobs?tab=activity'],
       ['/admin/sandbox', '/admin/infrastructure?tab=sandbox'],
       ['/admin/network', '/admin/infrastructure?tab=network'],
-      ['/admin/lan-bridges', '/admin/infrastructure?tab=lan-bridges'],
+      ['/admin/lan-bridges', '/admin/infrastructure?tab=hosts'],
       ['/admin/webhooks', '/admin/integrations?tab=webhooks'],
       ['/admin/audit', '/admin/org?tab=audit'],
       ['/settings/skills', '/settings/memory?tab=skills'],
@@ -218,5 +224,15 @@ describe('the settings space', () => {
 
     expect(hrefs).not.toContain('/settings/approvals')
     expect(hrefs.some((h) => h?.startsWith('/admin/'))).toBe(false)
+  })
+
+  it('shows_app_version_in_sidebar_footer_when_present_and_hides_when_absent', async () => {
+    const withVersion = await mountSidebar('/', 'Member', 'v0.1.0 (abc1234)')
+    const btn = withVersion.wrapper.find('[data-app-version]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('Meshstead v0.1.0 (abc1234)')
+
+    const withoutVersion = await mountSidebar('/', 'Member', null)
+    expect(withoutVersion.wrapper.find('[data-app-version]').exists()).toBe(false)
   })
 })

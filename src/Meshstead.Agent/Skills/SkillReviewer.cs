@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Decisions;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Providers;
@@ -24,7 +25,7 @@ namespace Meshstead.Skills;
 /// </summary>
 public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory scopes, IAgentChatClientFactory providers, ContextWindows windows,
     CompactionSettings compaction, TurnSettings settings, IEnumerable<IKnownSecrets> secrets, IToolCatalog catalog, TimeProvider clock,
-    ProviderSkips skips, ILogger<SkillReviewer> logger)
+    ProviderSkips skips, ILogger<SkillReviewer> logger, IDecisionClassifier? decisionClassifier = null)
 {
     public const int MaxTranscriptChars = 80_000;
     public const int MaxPromptChars = 160_000;
@@ -114,6 +115,24 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)),
             found.OffRecordFrom, friction.Notes);
         run.Citable = transcript.Citable;
+
+        if (decisionClassifier is not null && !friction.HasNewFriction && found.OffRecordFrom is null && !found.Thread.OffRecord && DecisionEvaluators.CanGateTranscript(transcript.Text))
+        {
+            var policy = await decisionClassifier.GetPolicyAsync(use.Org.Value, ct);
+            if (policy is { GateBackgroundLearners: true })
+            {
+                var gate = await decisionClassifier.ClassifyAsync(
+                    use.Org.Value,
+                    DecisionEvaluators.BuildSkillReviewGateRequest(transcript.Text),
+                    ct);
+                if (DecisionEvaluators.ShouldSkipSkillReview(gate, policy.ConfidenceThreshold))
+                {
+                    logger.LogInformation("Skills review skipped for thread {ThreadId} by {Agent} via decision classifier.", run.Claim.ThreadId, run.Claim.Agent);
+                    run.UpToVersion = transcript.UpToVersion;
+                    return SkillReview.Done;
+                }
+            }
+        }
 
         IChatClient client;
         try

@@ -47,7 +47,7 @@ public static class GetMemoryProviderBanksEndpoint
             .OrderBy(r => r.Name)
             .ToList();
         var agentsRead = batch.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null && a.OwnerPersonId == null)
             .OrderBy(a => a.DisplayName)
             .ToList();
         await batch.Execute(ct);

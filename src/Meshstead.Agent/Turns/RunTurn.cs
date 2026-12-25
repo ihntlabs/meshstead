@@ -15,7 +15,7 @@ namespace Meshstead.Turns;
 /// siblings (<c>meshstead.turn.decide.v1</c>). Pinned on the type, so renaming or moving the type cannot change it.
 /// </summary>
 [MessageIdentity("Meshstead.Turns.RunTurn")]
-public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false, bool WaitForAgentIdle = false, Guid? TurnId = null, ReasoningEffort? ReasoningEffort = null) : IThreadMessage;
+public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false, bool WaitForAgentIdle = false, Guid? TurnId = null, ReasoningEffort? ReasoningEffort = null, bool ForceEscalate = false) : IThreadMessage;
 
 /// <summary>Turn limits. A singleton so tests can shorten the timeout, the commit delays and the retries.</summary>
 public sealed class TurnSettings

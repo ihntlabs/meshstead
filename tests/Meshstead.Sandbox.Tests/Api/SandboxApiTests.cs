@@ -1327,13 +1327,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_10()
+    public async Task status_reports_protocol_11()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(10);
+        status!.Protocol.ShouldBe(11);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -2117,6 +2117,151 @@ public class SandboxApiTests
             SecretEnvironment: new Dictionary<string, string> { ["API_TOKEN"] = "secret-abc" }));
         res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await res.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.ScratchTakesNoSecrets);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    // ---- code mode token (protocol 11) -----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("person")]
+    [InlineData("room-shared")]
+    [InlineData("room-legacy")]
+    public async Task run_injects_code_mode_env_on_person_and_room_workspaces(string kind)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+        var wsKey = kind switch
+        {
+            "person" => WorkspaceKey.ForPerson(Guid.NewGuid(), "jules"),
+            "room-shared" => WorkspaceKey.ForRoom(Guid.NewGuid()),
+            _ => Key,
+        };
+        var token = "AbCdEf0123456789_-" + new string('x', 25); // 43 chars, base64url alphabet
+
+        var res = await client.PostAsJsonAsync($"/v1/workspaces/{wsKey}/runs", new RunRequest(
+            "echo ok", null, 30, CodeModeToken: token));
+        res.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var spec = runner.OnlyRun;
+        spec.ExtraEnvironment.ShouldNotBeNull();
+        spec.ExtraEnvironment.ShouldContain($"{SandboxApi.CodeModeUrlEnvVar}={SandboxApi.CodeModeUrl}");
+        spec.ExtraEnvironment.ShouldContain($"{SandboxApi.CodeModeTokenEnvVar}={token}");
+    }
+
+    [Fact]
+    public async Task run_without_code_mode_token_omits_it_from_json_and_env()
+    {
+        var request = new RunRequest("echo ok", null, 30);
+        JsonSerializer.Serialize(request).ShouldNotContain("CodeModeToken");
+        request.ToString().ShouldNotContain("HasCodeModeToken");
+
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var res = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", request);
+        res.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.ExtraEnvironment.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("scratch")]
+    [InlineData("mcp")]
+    public async Task run_rejects_code_mode_token_on_non_workspace_keys(string kind)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var wsKey = kind == "scratch"
+            ? WorkspaceKey.ForScratch(Guid.NewGuid())
+            : WorkspaceKey.ForMcp(Guid.NewGuid(), "github-mcp");
+        var token = new string('a', SandboxLimits.CodeModeMinTokenLength);
+
+        var res = await Client(host).PostAsJsonAsync($"/v1/workspaces/{wsKey}/runs", new RunRequest(
+            "echo ok", null, 30, CodeModeToken: token));
+        res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var body = await res.Content.ReadAsStringAsync();
+        body.ShouldContain(SandboxApi.CodeModeRequiresWorkspace);
+        body.ShouldNotContain(token);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("too-short")]
+    [InlineData("too-long")]
+    [InlineData("space")]
+    [InlineData("newline")]
+    [InlineData("plus")]
+    [InlineData("slash")]
+    [InlineData("equals")]
+    [InlineData("non-ascii")]
+    public async Task run_rejects_malformed_code_mode_token_without_echoing_it(string kind)
+    {
+        var token = kind switch
+        {
+            "empty" => "",
+            "too-short" => "short_secret_token_" + new string('a', 12), // 31 chars
+            "too-long" => "long_secret_token__" + new string('b', 238), // 257 chars
+            "space" => "tok_with_space_" + new string('a', 16) + " x",
+            "newline" => "tok_with_nl____" + new string('a', 16) + "\nx",
+            "plus" => "tok_with_plus__" + new string('a', 16) + "+x",
+            "slash" => "tok_with_slash_" + new string('a', 16) + "/x",
+            "equals" => "tok_with_eq____" + new string('a', 16) + "=x",
+            _ => "tok_non_ascii__" + new string('a', 16) + "é",
+        };
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var res = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(
+            "echo ok", null, 30, CodeModeToken: token));
+        res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var body = await res.Content.ReadAsStringAsync();
+        body.ShouldContain(SandboxApi.BadCodeModeToken);
+        if (token.Length > 0) body.ShouldNotContain(token);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(SandboxLimits.CodeModeMinTokenLength)]
+    [InlineData(SandboxLimits.CodeModeMaxTokenLength)]
+    public async Task run_accepts_code_mode_token_at_exact_length_bounds(int length)
+    {
+        var token = new string('Z', length - 2) + "_-";
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var res = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(
+            "echo ok", null, 30, CodeModeToken: token));
+        res.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var env = runner.OnlyRun.ExtraEnvironment;
+        env.ShouldNotBeNull();
+        env.ShouldContain($"{SandboxApi.CodeModeTokenEnvVar}={token}");
+    }
+
+    [Fact]
+    public void run_request_to_string_redacts_code_mode_token()
+    {
+        const string token = "super-secret-code-mode-token-0123456789abcdef";
+        var request = new RunRequest("echo hi", null, 30, CodeModeToken: token);
+
+        var printed = request.ToString();
+        printed.ShouldContain("HasCodeModeToken = true");
+        printed.ShouldNotContain(token);
+        printed.ShouldNotContain("super-secret");
+    }
+
+    [Theory]
+    [InlineData(SandboxApi.CodeModeUrlEnvVar, "http://evil.example")]
+    [InlineData(SandboxApi.CodeModeTokenEnvVar, "spoofed-token-0123456789abcdef0123456789")]
+    public async Task run_blocks_code_mode_env_var_spoofing_via_secret_environment(string key, string value)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var res = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(
+            "env",
+            null,
+            30,
+            SecretEnvironment: new Dictionary<string, string> { [key] = value }));
+        res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         runner.Runs.ShouldBeEmpty();
     }
 }

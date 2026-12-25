@@ -1,26 +1,30 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
-import { nextTick, useTemplateRef } from 'vue'
+import { shallowRef } from 'vue'
 import { nouns } from '@/shared/nouns'
 import { cn } from '@/shared/lib/utils'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Textarea } from '@/shared/ui/textarea'
+import A2aPeerDialog from '../components/A2aPeerDialog.vue'
+import AddAgentChooserDialog from '../components/AddAgentChooserDialog.vue'
 import AdminPage from '../components/AdminPage.vue'
 import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import AgentKnowledgePicker from '../components/AgentKnowledgePicker.vue'
 import AgentModelRoutingSection from '../components/AgentModelRoutingSection.vue'
+import AgentToolsSection from '../components/AgentToolsSection.vue'
+import ExternalAgentBanner from '../components/ExternalAgentBanner.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
-import ToolGroups from '../components/ToolGroups.vue'
 import { ALWAYS_ON_CONTAINERS_HINT, useAgents } from '../composables/useAgents'
 
 const {
@@ -30,6 +34,10 @@ const {
   uninstalled,
   loading,
   editing,
+  editingAgent,
+  isExternalAcp,
+  isExternalA2a,
+  isManagedExternal,
   form,
   dirty,
   isNew,
@@ -38,6 +46,7 @@ const {
   notOffered,
   maxBackups,
   backupModelMissing,
+  escalationModelMissing,
   modelRoutingInvalid,
   addBackup,
   commandSecondsInvalid,
@@ -61,21 +70,18 @@ const {
   save,
 } = useAgents()
 
-const allToolsButtons = useTemplateRef<HTMLElement>('allToolsButtons')
+const addAgentChooserOpen = shallowRef(false)
+const a2aDialogOpen = shallowRef(false)
+const a2aDialogAgent = shallowRef<typeof editingAgent.value>(null)
 
-async function focusAllToolsButton(selector: string) {
-  await nextTick()
-  allToolsButtons.value?.querySelector<HTMLButtonElement>(selector)?.focus()
+function openAddA2a() {
+  a2aDialogAgent.value = null
+  a2aDialogOpen.value = true
 }
 
-function turnOnAllTools() {
-  addSuggestedTools(tools.value.map((t) => t.name))
-  void focusAllToolsButton('[data-tools-off-all]')
-}
-
-function turnOffAllTools() {
-  form.value.tools = form.value.tools.filter((name) => !tools.value.some((t) => t.name === name))
-  void focusAllToolsButton('[data-tools-on-all]')
+function openEditA2a() {
+  a2aDialogAgent.value = editingAgent.value
+  a2aDialogOpen.value = true
 }
 </script>
 
@@ -98,10 +104,12 @@ function turnOffAllTools() {
       >
         <SpeakerAvatar :name="agent.displayName" agent size="sm" />
         {{ agent.displayName }}
+        <Badge v-if="agent.runtime === 'ExternalA2a'" variant="secondary" data-a2a-peer-badge class="text-[0.6875rem]">A2A Peer</Badge>
+        <Badge v-else-if="agent.runtime === 'ExternalAcp'" variant="secondary" data-acp-agent-badge class="text-[0.6875rem]">CLI · ACP</Badge>
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" :disabled="busy" @click="startNew">
+      <Button type="button" variant="outline" data-open-add-agent class="h-11 pointer-coarse:min-h-11" :disabled="busy" @click="addAgentChooserOpen = true">
         <Plus data-icon="inline-start" />
-        New agent
+        Add agent
       </Button>
     </div>
 
@@ -110,6 +118,7 @@ function turnOffAllTools() {
         <CardTitle>{{ isNew ? 'New agent' : form.displayName }}</CardTitle>
       </CardHeader>
       <CardContent>
+        <ExternalAgentBanner :agent="editingAgent" :is-external-acp="isExternalAcp" :is-external-a2a="isExternalA2a" @edit-a2a="openEditA2a" />
         <form id="agent-form" @submit.prevent="save">
           <FieldGroup>
             <div class="grid gap-4 sm:grid-cols-2">
@@ -138,8 +147,8 @@ function turnOffAllTools() {
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>
-                <Select :model-value="form.provider" @update:model-value="(v) => chooseProvider(String(v))">
-                  <SelectTrigger id="agent-provider" class="w-full"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
+                <Select :model-value="form.provider" :disabled="isManagedExternal" @update:model-value="(v) => chooseProvider(String(v))">
+                  <SelectTrigger id="agent-provider" class="w-full" :disabled="isManagedExternal"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
                       <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
@@ -151,8 +160,8 @@ function turnOffAllTools() {
               <Field :data-invalid="notOffered ? true : undefined">
                 <FieldLabel for="agent-model">Model</FieldLabel>
                 <template v-if="offered.models">
-                  <Select v-model="form.model">
-                    <SelectTrigger id="agent-model" class="w-full" :aria-invalid="notOffered ? true : undefined">
+                  <Select v-model="form.model" :disabled="isManagedExternal">
+                    <SelectTrigger id="agent-model" class="w-full" :disabled="isManagedExternal" :aria-invalid="notOffered ? true : undefined">
                       <SelectValue placeholder="Choose a model" />
                     </SelectTrigger>
                     <SelectContent>
@@ -170,6 +179,7 @@ function turnOffAllTools() {
                     autocorrect="off"
                     autocapitalize="none"
                     spellcheck="false"
+                    :disabled="isManagedExternal"
                     required
                   />
                   <FieldDescription v-if="offered.error">{{ offered.error }} Enter the exact model ID from the provider.</FieldDescription>
@@ -186,30 +196,14 @@ function turnOffAllTools() {
               <FieldDescription>Optional system instructions for this agent's persona.</FieldDescription>
             </Field>
 
-            <FieldSet>
-              <FieldLegend variant="label">Tools</FieldLegend>
-              <FieldDescription>Enabled tools for this agent. Tools marked “requires approval” prompt before each run.</FieldDescription>
-              <div ref="allToolsButtons" class="flex flex-wrap gap-2" role="group" aria-label="All tools">
-                <Button type="button" size="sm" variant="outline" data-tools-on-all class="pointer-coarse:min-h-11" :disabled="loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
-                <Button type="button" size="sm" variant="outline" data-tools-off-all class="pointer-coarse:min-h-11" :disabled="loading || !tools.some((t) => form.tools.includes(t.name))" @click="turnOffAllTools">Turn off all</Button>
-              </div>
-              <div v-if="loading" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
-                <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
-              </div>
-              <p v-else-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
-              <ToolGroups v-else v-model="form.tools" :tools="tools" />
-              <p v-for="name in uninstalled" :key="name" data-uninstalled class="flex items-center justify-between gap-3 text-sm">
-                <span class="min-w-0 break-words">No longer installed: <span class="font-mono">{{ name }}</span></span>
-                <Button type="button" size="sm" variant="outline" class="pointer-coarse:min-h-11" :aria-label="`Remove ${name}`" @click="form.tools = form.tools.filter((n) => n !== name)">Remove</Button>
-              </p>
-            </FieldSet>
+            <AgentToolsSection v-model="form.tools" :tools="tools" :uninstalled="uninstalled" :loading="loading" :disabled="isManagedExternal" :all-tools-on="allToolsOn" @add-suggested="addSuggestedTools" />
 
             <AgentGroupsPicker :key="form.id || 'new'" v-model="form.groupIds" />
             <AgentKnowledgePicker :key="`kc-${form.id || 'new'}`" v-model="form.knowledgeCollectionIds" />
 
             <details
               data-agent-advanced-runtime
-              :open="commandSecondsInvalid || backupModelMissing || modelRoutingInvalid ? true : undefined"
+              :open="commandSecondsInvalid || backupModelMissing || escalationModelMissing || modelRoutingInvalid ? true : undefined"
               class="rounded-xl border border-border/80 bg-muted/20 px-4 py-3"
             >
               <summary class="cursor-pointer select-none text-sm font-semibold text-foreground">
@@ -219,7 +213,7 @@ function turnOffAllTools() {
                 <div class="grid gap-4 sm:grid-cols-2">
                   <Field>
                     <FieldLabel for="agent-context-window">Context window (tokens)</FieldLabel>
-                    <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" />
+                    <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" :disabled="isManagedExternal" />
                     <FieldDescription>Leave empty to use the provider's reported limit (defaults to 32,000).</FieldDescription>
                   </Field>
                   <Field :data-invalid="commandSecondsInvalid ? true : undefined">
@@ -258,14 +252,19 @@ function turnOffAllTools() {
                   </Field>
                 </div>
 
-                <AgentModelRoutingSection
-                  v-model:fallbacks="form.fallbacks"
-                  v-model:model-routing="form.modelRouting"
-                  :providers="providers"
-                  :max-backups="maxBackups"
-                  :routing-invalid="modelRoutingInvalid"
-                  @add-backup="addBackup"
-                />
+                <fieldset :disabled="isManagedExternal" :class="isManagedExternal && 'opacity-60'">
+                  <AgentModelRoutingSection
+                    v-model:fallbacks="form.fallbacks"
+                    v-model:escalation-provider="form.escalationProvider"
+                    v-model:escalation-model="form.escalationModel"
+                    v-model:model-routing="form.modelRouting"
+                    :providers="providers"
+                    :max-backups="maxBackups"
+                    :routing-invalid="modelRoutingInvalid"
+                    :escalation-model-missing="escalationModelMissing"
+                    @add-backup="addBackup"
+                  />
+                </fieldset>
 
                 <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
                   <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
@@ -324,7 +323,7 @@ function turnOffAllTools() {
             <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
             <div v-if="!isNew" class="flex items-center justify-between border-t pt-4">
               <div class="text-sm text-muted-foreground">Archiving hides this agent from new threads and removes it from rooms.</div>
-              <Button type="button" variant="destructive" size="sm" data-archive-agent class="pointer-coarse:min-h-11" :disabled="busy" @click="confirmArchive = true">
+              <Button type="button" variant="destructive" size="sm" data-archive-agent class="pointer-coarse:min-h-11" :disabled="isExternalAcp || busy" @click="confirmArchive = true">
                 Archive agent
               </Button>
             </div>
@@ -339,8 +338,10 @@ function turnOffAllTools() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard class="pointer-coarse:min-h-11" :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save class="pointer-coarse:min-h-11" :disabled="isManagedExternal || busy || !form.provider || !form.model.trim() || backupModelMissing || escalationModelMissing || modelRoutingInvalid || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
+
+    <A2aPeerDialog v-model:open="a2aDialogOpen" :agent="a2aDialogAgent" />
 
     <ConfirmDialog
       v-model:open="confirmArchive"
@@ -366,5 +367,6 @@ function turnOffAllTools() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <AddAgentChooserDialog v-model:open="addAgentChooserOpen" @select-native="startNew" @select-a2a="openAddA2a" />
   </AdminPage>
 </template>

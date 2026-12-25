@@ -85,8 +85,16 @@ public sealed class TurnRecord
     public int AgentHop { get; set; }
     /// <summary>Optional per-message reasoning effort override; null defers to the agent's default.</summary>
     public ReasoningEffort? ReasoningEffort { get; set; }
+    /// <summary>True when this turn is running (or ran) on the agent's dedicated <see cref="AgentDefinition.EscalationModel"/> chain. Sticky across outage failover moves.</summary>
+    public bool Escalated { get; set; }
+    /// <summary>True when <see cref="ReasoningEffort"/> was auto-selected by the Decision-2 classifier.</summary>
+    public bool EffortAutoSelected { get; set; }
     /// <summary>True once a pre-completion verification nudge step has been injected for this turn (at most once per turn).</summary>
     public bool VerificationNudged { get; set; }
+    /// <summary>True once a harness read-only advisor interjection has fired for this turn (at most once per turn).</summary>
+    public bool AdvisorInterjected { get; set; }
+    /// <summary>Concise scrubbed guidance returned by the latest harness advisor interjection for this turn.</summary>
+    public string? LastAdvisorGuidance { get; set; }
     /// <summary>Structured checklist tasks updated during this turn (<see cref="TurnChecklistUpdated"/>).</summary>
     public List<ChecklistItem> Checklist { get; set; } = [];
     /// <summary>True once this turn has explicitly updated or cleared its structured checklist.</summary>
@@ -157,6 +165,15 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.LastActivityAt = s.At;
                 snapshot.AgentHop = s.AgentHop;
                 snapshot.ReasoningEffort = s.ReasoningEffort;
+                snapshot.Escalated = s.Escalated;
+                if (s.Escalated)
+                {
+                    snapshot.ProviderEntry = 0;
+                    snapshot.SwitchFromProvider ??= s.SwitchFromProvider;
+                    snapshot.SwitchFromModel ??= s.SwitchFromModel;
+                    snapshot.SwitchReason ??= FallbackReason.ManualEscalation;
+                    snapshot.LatestSwitchReason = FallbackReason.ManualEscalation;
+                }
                 snapshot.Status = TurnStatus.Started;
                 break;
             case TurnStepDecided d:
@@ -168,14 +185,24 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 if (d.Calls.Count > 0) snapshot.CallsEndBy = Later(snapshot.CallsEndBy, d.CallsEndBy);
                 snapshot.ProviderCalls++;
                 if (d.VerificationNudge) snapshot.VerificationNudged = true;
+                if (d.AdvisorInterjected)
+                {
+                    snapshot.AdvisorInterjected = true;
+                    if (d.VerificationNudge && !string.IsNullOrWhiteSpace(d.AdvisorGuidance))
+                        snapshot.LastAdvisorGuidance = d.AdvisorGuidance;
+                }
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
                 break;
             case TurnStepRetried r:
                 snapshot.LastActivityAt = r.At;
                 break;
+            case TurnLeaseExtended ext:
+                snapshot.LastActivityAt = ext.At;
+                break;
             case TurnProviderSwitched p:
                 snapshot.ProviderEntry = p.Entry;
+                if (p.Escalated) snapshot.Escalated = true;
                 // The reply's line names the turn's first move, kept across later ones.
                 snapshot.SwitchFromProvider ??= p.FromProvider;
                 snapshot.SwitchFromModel ??= p.FromModel;
@@ -183,6 +210,14 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.ProviderSwitchedAtStep = p.Step;
                 snapshot.LatestSwitchReason = p.Reason;
                 snapshot.LastActivityAt = p.At;
+                break;
+            case TurnReasoningEffortResolved eff:
+                if (snapshot.ReasoningEffort is null)
+                {
+                    snapshot.ReasoningEffort = eff.Effort;
+                    snapshot.EffortAutoSelected = eff.AutoSelected;
+                }
+                snapshot.LastActivityAt = eff.At;
                 break;
             case ToolCallCompleted c:
                 snapshot.OpenCalls.RemoveAll(o => o.CallId == c.CallId);

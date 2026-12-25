@@ -20,7 +20,17 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record McpToolView(string RemoteName, string ToolName, string Description, ToolEffect Effect, bool Enabled);
+public sealed record McpToolView(
+    string RemoteName,
+    string ToolName,
+    string Description,
+    ToolEffect Effect,
+    bool Enabled,
+    bool ReadOnlyHint = false,
+    bool DestructiveHint = false,
+    string? UiResourceUri = null,
+    bool ModelVisible = true,
+    bool AppVisible = false);
 
 public sealed record McpServerHealthView(
     string Status,
@@ -105,7 +115,17 @@ public sealed record McpServerView(
             s.EnvKeys ?? [],
             s.LastSyncedAt,
             s.LastSyncError,
-            [.. (s.Tools ?? []).Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, McpRules.EffectiveToolEffect(s, t), !disabled.Contains(t.RemoteName)))],
+            [.. (s.Tools ?? []).Select(t => new McpToolView(
+                t.RemoteName,
+                t.ToolName,
+                t.Description,
+                McpRules.EffectiveToolEffect(s, t),
+                !disabled.Contains(t.RemoteName),
+                t.ReadOnlyHint,
+                t.DestructiveHint,
+                t.UiResourceUri,
+                t.ModelVisible,
+                t.AppVisible))],
             entries,
             McpServerHealthView.From(health ?? McpServerHealth.Healthy),
             McpOAuthConfigView.Of(s));

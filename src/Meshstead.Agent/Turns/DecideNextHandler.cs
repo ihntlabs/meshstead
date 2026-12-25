@@ -1,3 +1,5 @@
+using Meshstead.Advisors;
+using Meshstead.Agent.Advisors;
 using Meshstead.Agents;
 using System.Text;
 using System.Text.Json;
@@ -5,6 +7,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
+using Meshstead.Decisions;
 using Meshstead.Devices;
 using Meshstead.ImageGen;
 using Meshstead.MailCalendar;
@@ -108,7 +111,9 @@ public static class DecideNextHandler
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
         TurnDrainCoordinator? drain = null,
-        INodeBridge? nodeBridge = null)
+        INodeBridge? nodeBridge = null,
+        IDecisionClassifier? decisionClassifier = null,
+        IAdvisorService? advisorService = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -121,7 +126,8 @@ public static class DecideNextHandler
         {
             await ExecuteAsync(cmd, store, snapshots, reader, providers, catalog, notifier, writer, settings, compaction, windows, secrets,
                 bundled, embedder, queryEmbeddings, clock, envelope, logger, ct, accounts, shape, skips, plugins, workspaceInstructions,
-                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge);
+                artifactFiles, artifactSettings, externalMemory, mailCalProbe, networkDestinationReader, cacheSettings, artifacts, nodeBridge,
+                decisionClassifier, advisorService);
             return [];
         }
     }
@@ -158,7 +164,9 @@ public static class DecideNextHandler
         INetworkDestinationReader? networkDestinationReader = null,
         PromptCacheSettings? cacheSettings = null,
         IToolOutputArchiver? artifacts = null,
-        INodeBridge? nodeBridge = null)
+        INodeBridge? nodeBridge = null,
+        IDecisionClassifier? decisionClassifier = null,
+        IAdvisorService? advisorService = null)
     {
         skips ??= new ProviderSkips(clock);
         cacheSettings ??= new PromptCacheSettings();
@@ -372,6 +380,8 @@ public static class DecideNextHandler
         // is recorded first (a lost write ends the step). A chain an edit made shorter than the record's entry starts from the top, with no
         // write. Everything from here on uses that entry: the window, the usage, the reasoning source, what is learned of the window, the prompt.
         var primary = agent;
+        var isEscalated = record.Escalated;
+        var effectiveBase = isEscalated ? primary.AsEscalated() : primary;
         var attempt = cmd.Attempt;
         // The entry the record holds: every move's write checks it, so a move another delivery of this step made first writes nothing.
         var held = record.ProviderEntry;
@@ -380,17 +390,82 @@ public static class DecideNextHandler
             record is { SwitchFromProvider: { } fromProvider, SwitchFromModel: { } fromModel, SwitchReason: { } fromReason }
                 ? (new ProviderChoice(fromProvider, fromModel), fromReason) : null;
         var activeEntry = held;
+        var chatOffRecord = loaded.Thread?.OffRecord == true;
+        Meshstead.Agents.ReasoningEffort? classifierEffort = null;
         var initialSwitch = ModelRoutingEvaluator.EvaluateTurnStart(primary, record, skips);
+        if (decisionClassifier is not null
+            && cmd.Step == 1
+            && cmd.Attempt == 0
+            && !cmd.Compacted
+            && !chatOffRecord
+            && !trigger.OffRecord
+            && !Initiators.ByJob(ctx.InitiatedBy))
+        {
+            var classifierPolicy = await decisionClassifier.GetPolicyAsync(ctx.Org.Value, ct);
+            if (classifierPolicy is not null)
+            {
+                var wantOptionalTriage = optional && !record.NamedPlainly && classifierPolicy.TriageOptionalTurns;
+                var wantRouteComplexity = classifierPolicy.RouteModelComplexity
+                    && !isEscalated
+                    && held == 0
+                    && initialSwitch is null
+                    && primary.EffectiveModelRouting.Allows(FallbackReason.ClassifiedComplex)
+                    && primary.EscalationModel is { } escChoice
+                    && skips.Skipped(escChoice.Provider, escChoice.Model) is null;
+                var wantAutoEffort = classifierPolicy.AutoAdjustReasoningEffort
+                    && record.ReasoningEffort is null
+                    && agent.DefaultReasoningEffort is null;
+                var wantComplexity = wantRouteComplexity || wantAutoEffort;
+                if (wantOptionalTriage || wantComplexity)
+                {
+                    var recent = await reader.ReadAsync(ctx.Thread, ctx.Audience, org, last: 6, ct);
+                    var req = DecisionEvaluators.BuildTurnStepRequest(
+                        primary, trigger, recent, names, agentNames, loaded.RoomAgents, loaded.OnTrigger,
+                        wantOptionalTriage, wantComplexity);
+                    var decision = await decisionClassifier.ClassifyAsync(ctx.Org.Value, req, ct);
+                    if (wantOptionalTriage && DecisionEvaluators.ShouldStayQuiet(decision, classifierPolicy.ConfidenceThreshold))
+                    {
+                        await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+                        {
+                            w.Stream.AppendOne(new TurnPassed(cmd.TurnId, DecisionEvaluators.QuietPassReason));
+                            return ValueTask.CompletedTask;
+                        }, ct);
+                        logger.LogInformation("Optional turn {TurnId} for {Agent} passed quietly via decision classifier.", ctx.Turn, ctx.Agent);
+                        return;
+                    }
+                    if (wantComplexity)
+                    {
+                        var complexity = DecisionEvaluators.InterpretComplexity(decision, classifierPolicy.ConfidenceThreshold);
+                        if (complexity.Confident)
+                        {
+                            if (wantRouteComplexity && complexity.IsComplex && initialSwitch is null)
+                                initialSwitch = ModelRoutingEvaluator.EvaluateComplexTask(primary, record, skips);
+                            if (wantAutoEffort)
+                                classifierEffort = complexity.RecommendedEffort;
+                        }
+                    }
+                }
+            }
+        }
         if (initialSwitch is not null)
         {
             var nowStart = clock.GetUtcNow();
-            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
-                Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart)), ct);
+            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && ProviderMoves.MatchesHeld(r, held, isEscalated), w =>
+            {
+                w.Stream.AppendOne(new TurnProviderSwitched(cmd.TurnId, cmd.Step, initialSwitch.TargetEntry, initialSwitch.From.Provider, initialSwitch.From.Model, initialSwitch.Reason, nowStart, Escalated: initialSwitch.Escalated));
+                return ValueTask.CompletedTask;
+            }, ct);
             if (!recorded)
             {
                 logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could escalate from {Provider} {Model}; ignoring it.",
                     cmd.Step, cmd.TurnId, initialSwitch.From.Provider, initialSwitch.From.Model);
                 return;
+            }
+            if (initialSwitch.Escalated)
+            {
+                isEscalated = true;
+                effectiveBase = primary.AsEscalated();
+                record.Escalated = true;
             }
             held = initialSwitch.TargetEntry;
             activeEntry = initialSwitch.TargetEntry;
@@ -402,13 +477,13 @@ public static class DecideNextHandler
         }
         else
         {
-            var pick = ProviderChain.Pick(primary, held, skips);
+            var pick = ProviderChain.Pick(effectiveBase, held, skips);
             activeEntry = pick.Entry;
             if (pick.PassedOver is { } over)
             {
-                var passed = primary.Chain[over];
+                var passed = effectiveBase.Chain[over];
                 var because = pick.SkippedBecause!.Value;
-                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
+                var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && ProviderMoves.MatchesHeld(r, held, isEscalated),
                     Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, pick.Entry, passed.Provider, passed.Model, because, clock.GetUtcNow())), ct);
                 if (!recorded)
                 {
@@ -424,8 +499,8 @@ public static class DecideNextHandler
                 record.LatestSwitchReason = because;
             }
         }
-        agent = primary.On(activeEntry);
-        var hasNext = activeEntry + 1 < primary.Chain.Count;
+        agent = effectiveBase.On(activeEntry);
+        var hasNext = activeEntry + 1 < effectiveBase.Chain.Count;
 
         // From here on the step always ends: decided, retried, moved, or the turn failed.
         string? reply = null;
@@ -468,17 +543,63 @@ public static class DecideNextHandler
             return;
         }
 
+        var meta = client.GetService<ChatClientMetadata>();
+        var providerKind = meta?.ProviderName ?? agent.Provider;
+        var providerBaseUrl = meta?.ProviderUri?.ToString();
+
+        // Resolve auto-selected reasoning effort AFTER client creation so warm Anthropic prompt caches
+        // are protected by actual resolved providerKind (even for custom provider slugs).
+        if (classifierEffort is { } suggestedEffort && record.ReasoningEffort is null && agent.DefaultReasoningEffort is null)
+        {
+            var warmCache = loaded.Thread?.PromptCache.GetValueOrDefault(agent.Id);
+            if (WarmCacheEffortGuard.TryPin(providerKind, agent.Provider, agent.Model, warmCache, clock.GetUtcNow(), out var pinnedEffort))
+            {
+                logger.LogInformation(
+                    "Turn {TurnId} step {Step}: pinning auto reasoning effort to {PinnedEffort} (classifier suggested {SuggestedEffort}) to preserve warm Anthropic prompt cache.",
+                    cmd.TurnId, cmd.Step, pinnedEffort?.ToString() ?? "none", suggestedEffort);
+                if (pinnedEffort is { } kept)
+                {
+                    var nowEffort = clock.GetUtcNow();
+                    var recordedEffort = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ReasoningEffort is null,
+                        Append(new TurnReasoningEffortResolved(cmd.TurnId, kept, nowEffort, AutoSelected: true)), ct);
+                    if (!recordedEffort)
+                    {
+                        logger.LogInformation("Step {Step} of turn {TurnId} was closed or resolved before its pinned reasoning effort could be recorded; ignoring it.",
+                            cmd.Step, cmd.TurnId);
+                        return;
+                    }
+                    record.ReasoningEffort = kept;
+                    record.EffortAutoSelected = true;
+                }
+            }
+            else
+            {
+                var nowEffort = clock.GetUtcNow();
+                var recordedEffort = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ReasoningEffort is null,
+                    Append(new TurnReasoningEffortResolved(cmd.TurnId, suggestedEffort, nowEffort, AutoSelected: true)), ct);
+                if (!recordedEffort)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} was closed or resolved before its reasoning effort could be recorded; ignoring it.",
+                        cmd.Step, cmd.TurnId);
+                    return;
+                }
+                record.ReasoningEffort = suggestedEffort;
+                record.EffortAutoSelected = true;
+            }
+        }
+
         // The window this call is sized for. Like the provider lookup, a failure here propagates; a provider that can't
         // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var effectiveWindow = CompactionPolicy.EffectiveWindow(window, compaction);
         long? lastInput = loaded.Thread?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
-        var chatOffRecord = loaded.Thread?.OffRecord == true;
         IReadOnlyList<string> declaredVerifyCommands = [];
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
         var called = false;
+        var advisorInterjectedThisStep = false;
+        string? advisorGuidanceThisStep = null;
         try
         {
             timeout.CancelAfter(settings.Timeout);
@@ -500,7 +621,7 @@ public static class DecideNextHandler
                 var doom = DoomLoopDetector.Detect(stepsForCurrentProvider, settings.DoomLoopNudgeThreshold, settings.DoomLoopBreakThreshold);
                 if (doom.Action == DoomLoopAction.CircuitBreak)
                 {
-                    if (ModelRoutingEvaluator.EvaluateDoomLoop(primary, activeEntry, doom, skips) is { } doomEscalation)
+                    if (ModelRoutingEvaluator.EvaluateDoomLoop(primary, activeEntry, doom, skips, alreadyEscalated: isEscalated) is { } doomEscalation)
                     {
                         preCallEscalation = doomEscalation;
                     }
@@ -514,6 +635,31 @@ public static class DecideNextHandler
                 else if (doom.Action == DoomLoopAction.Nudge)
                 {
                     doomNudge = doom.Message;
+                    if (AdvisorInterjectionHelper.CanInterject(advisorService, primary, isEscalated, record, advisorInterjectedThisStep))
+                    {
+                        advisorInterjectedThisStep = true;
+                        try
+                        {
+                            var advRequest = AdvisorInterjectionHelper.BuildDoomLoopRequest(
+                                ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
+                                doom, stepsForCurrentProvider, currentTurnSteps);
+                            var advResult = await advisorService!.AdviseAsync(advRequest, timeout.Token);
+                            if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
+                            {
+                                advisorGuidanceThisStep = advResult.Guidance;
+                                doomNudge = AdvisorInterjectionHelper.FormatPromptNote(advResult.Guidance);
+                            }
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception e)
+                        {
+                            logger.LogWarning("Advisor interjection (doom-loop) failed for turn {TurnId} step {Step}: {Error}",
+                                ctx.Turn, cmd.Step, e.GetType().Name);
+                        }
+                    }
                 }
             }
 
@@ -752,6 +898,19 @@ public static class DecideNextHandler
             var verificationNudgeNote = !atLimit && !optional && record.VerificationNudged && !suppressNudgeForEscalation
                 ? PreCompletionVerifier.BuildNudgePromptNote(currentTurnSteps, offered, declaredVerifyCommands)
                 : null;
+            var verificationStillUnsettled = verificationNudgeNote is not null
+                || PreCompletionVerifier.DetectFailureForEscalation(
+                    stepsForCurrentProvider, currentTurnSteps, offered, record.VerificationNudged) is not null;
+            if (!atLimit && !optional && !isEscalated && !advisorInterjectedThisStep
+                && record.VerificationNudged && verificationStillUnsettled
+                && !string.IsNullOrWhiteSpace(record.LastAdvisorGuidance)
+                && !suppressNudgeForEscalation)
+            {
+                var guidanceBlock = AdvisorInterjectionHelper.FormatPromptNote(record.LastAdvisorGuidance);
+                verificationNudgeNote = string.IsNullOrWhiteSpace(verificationNudgeNote)
+                    ? guidanceBlock
+                    : verificationNudgeNote + "\n\n" + guidanceBlock;
+            }
 
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
@@ -917,9 +1076,6 @@ public static class DecideNextHandler
                 || (added is { } since && CompactionPolicy.ShouldCompact(effectiveLastInput, since, effectiveWindow, compaction.Threshold)));
             if (!compactFirst)
             {
-                var meta = client.GetService<ChatClientMetadata>();
-                var providerKind = meta?.ProviderName ?? agent.Provider;
-                var providerBaseUrl = meta?.ProviderUri?.ToString();
                 var estimatedTokens = Math.Max(
                     (int)Math.Min(loaded.Thread?.LastInputTokens.GetValueOrDefault(agent.Id) ?? 0L, int.MaxValue),
                     EstimatePromptTokens(prompt, declarations));
@@ -977,7 +1133,7 @@ public static class DecideNextHandler
                     reply = calls.Count > 0 ? null : text;
                     if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
-                usage = BuildTokenUsage(agent.Provider, agent.Model, reported, cacheDecision);
+                usage = BuildTokenUsage(agent.Provider, agent.Model, reported, cacheDecision, effectiveEffort);
             }
             }
         }
@@ -1011,11 +1167,11 @@ public static class DecideNextHandler
                     await CompactFirstAsync(reason, overflowed: true);
                     return;
                 }
-                if (ModelRoutingEvaluator.EvaluateContextOverflow(primary, activeEntry, cmd.Compacted, skips) is { } overflowEscalation)
+                if (ModelRoutingEvaluator.EvaluateContextOverflow(primary, activeEntry, cmd.Compacted, skips, alreadyEscalated: isEscalated) is { } overflowEscalation)
                 {
                     logger.LogInformation("Step {Step} of turn {TurnId} overflowed {Provider} {Model} after compaction; escalating to chain entry {Entry}.",
                         cmd.Step, ctx.Turn, agent.Provider, agent.Model, overflowEscalation.TargetEntry);
-                    await MoveToAsync(overflowEscalation.TargetEntry, overflowEscalation.Reason, compacted: false);
+                    await MoveToAsync(overflowEscalation.TargetEntry, overflowEscalation.Reason, compacted: false, escalated: overflowEscalation.Escalated);
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
@@ -1070,7 +1226,7 @@ public static class DecideNextHandler
         {
             logger.LogInformation("Step {Step} of turn {TurnId} escalating from {Provider} {Model} to chain entry {Entry} ({Reason}).",
                 cmd.Step, ctx.Turn, esc.From.Provider, esc.From.Model, esc.TargetEntry, esc.Reason);
-            await MoveToAsync(esc.TargetEntry, esc.Reason, compacted: false);
+            await MoveToAsync(esc.TargetEntry, esc.Reason, compacted: false, escalated: esc.Escalated);
             return;
         }
 
@@ -1091,7 +1247,7 @@ public static class DecideNextHandler
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage,
                 secrets, now, Live, writer, notifier, settings, logger, ct,
-                FailAsync, optional, ResultCap.For(window));
+                FailAsync, optional, ResultCap.For(window), advisorInterjectedThisStep, advisorGuidanceThisStep);
             return;
         }
 
@@ -1104,16 +1260,23 @@ public static class DecideNextHandler
                 : guardHit?.UserMessage ?? TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
-                UnpostedText: unposted));
+                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep));
             return;
         }
 
         // A job's turn that replies exactly [SILENT] has nothing to say: its reply is kept on the step, and nothing is posted.
         var silent = Initiators.ByJob(ctx.InitiatedBy) && JobTools.IsSilent(reply);
-        // A backup answered: the reply says which, and why the turn first moved. Built from model and provider names only, never an error's text.
-        var fallback = activeEntry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[activeEntry], first.From, first.Reason) : null;
+        // A backup or escalation model answered: the reply says which, and why the turn first moved. Built from model and provider names only, never an error's text.
+        var fallback = (isEscalated || activeEntry > 0) && firstMove is { } first
+            ? FallbackLine.For(effectiveBase.Chain[activeEntry], first.From, first.Reason)
+            : null;
+        string? routingNote = record is { EffortAutoSelected: true, ReasoningEffort: { } autoEffort }
+            ? $"Reasoning effort: {autoEffort.ToString().ToLowerInvariant()} (auto)."
+            : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
-            UnpostedText: reply is null ? unposted : null);
+            UnpostedText: reply is null ? unposted : null,
+            AdvisorInterjected: advisorInterjectedThisStep,
+            AdvisorGuidance: advisorGuidanceThisStep);
         var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
         var maxHopsForPost = postedBoardCardId is not null ? settings.MaxBoardCardAgentHops : settings.MaxAgentHops;
         var canMentionAgents = loaded.RoomKind == RoomKind.Shared
@@ -1127,11 +1290,50 @@ public static class DecideNextHandler
             now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback,
             BoardCardId: postedBoardCardId,
             ActsFor: ctx.Speaker.Value,
-            AgentHop: record.AgentHop);
+            AgentHop: record.AgentHop,
+            RoutingNote: routingNote);
         var spoke = false;
         var steeredDuringCall = false;
         var verificationNudgedDuringCall = false;
         var verificationEscalatedDuringCall = false;
+        var siteBAdvisorInterjected = false;
+        string? siteBAdvisorGuidance = null;
+        if (!atLimit && !optional && posted is not null
+            && AdvisorInterjectionHelper.CanInterject(advisorService, primary, isEscalated, record, advisorInterjectedThisStep)
+            && PreCompletionVerifier.HasVerificationHeadroom(record, cmd.Step, settings, now, agent.DisplayName))
+        {
+            var verifyVerdict = PreCompletionVerifier.Evaluate(currentTurnSteps, offered, record.VerificationNudged, declaredVerifyCommands);
+            var verifyFailure = verifyVerdict.ShouldNudge
+                ? null
+                : PreCompletionVerifier.DetectFailureForEscalation(
+                    ModelRoutingEvaluator.StepsSinceSwitch(currentTurnSteps, record), currentTurnSteps, offered, record.VerificationNudged);
+            var shouldInterjectVerificationFailure = !verifyVerdict.ShouldNudge
+                && !record.VerificationNudged
+                && verifyFailure is not null;
+
+            if (verifyVerdict.ShouldNudge || shouldInterjectVerificationFailure)
+            {
+                siteBAdvisorInterjected = true;
+                try
+                {
+                    var advRequest = AdvisorInterjectionHelper.BuildVerificationRequest(
+                        ctx.Org.Value, ctx.Thread.Value, ctx.Turn.Value, primary.Id,
+                        verifyVerdict.UnverifiedPaths, verifyFailure, declaredVerifyCommands, currentTurnSteps);
+                    var advResult = await advisorService!.AdviseAsync(advRequest, ct);
+                    if (advResult.Succeeded && !string.IsNullOrWhiteSpace(advResult.Guidance))
+                        siteBAdvisorGuidance = advResult.Guidance;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    logger.LogWarning("Advisor interjection (verification) failed for turn {TurnId} step {Step}: {Error}",
+                        ctx.Turn, cmd.Step, e.GetType().Name);
+                }
+            }
+        }
         bool saved;
         try
         {
@@ -1153,18 +1355,43 @@ public static class DecideNextHandler
                     && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName)
                     && PreCompletionVerifier.Evaluate(currentTurnSteps, offered, w.Record!.VerificationNudged, declaredVerifyCommands).ShouldNudge)
                 {
-                    w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted, VerificationNudge = true });
+                    w.Stream.AppendOne(decided with
+                    {
+                        Text = null,
+                        UnpostedText = reply ?? unposted,
+                        VerificationNudge = true,
+                        AdvisorInterjected = decided.AdvisorInterjected || siteBAdvisorInterjected,
+                        AdvisorGuidance = siteBAdvisorGuidance ?? decided.AdvisorGuidance,
+                    });
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
                     verificationNudgedDuringCall = true;
                     return;
                 }
                 if (!atLimit && !optional && stop is null && posted is not null
-                    && w.Record!.ProviderEntry == held
+                    && siteBAdvisorInterjected && !string.IsNullOrWhiteSpace(siteBAdvisorGuidance)
+                    && !w.Record!.AdvisorInterjected
+                    && PreCompletionVerifier.HasVerificationHeadroom(w.Record!, cmd.Step, settings, now, agent.DisplayName))
+                {
+                    w.Stream.AppendOne(decided with
+                    {
+                        Text = null,
+                        UnpostedText = reply ?? unposted,
+                        VerificationNudge = true,
+                        AdvisorInterjected = true,
+                        AdvisorGuidance = siteBAdvisorGuidance,
+                    });
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+                    verificationNudgedDuringCall = true;
+                    return;
+                }
+                if (!atLimit && !optional && stop is null && posted is not null
+                    && ProviderMoves.MatchesHeld(w.Record, held, isEscalated)
                     && ModelRoutingEvaluator.EvaluateVerificationFailure(primary, activeEntry, w.Record!, cmd.Step, settings, now, currentTurnSteps, offered, skips) is { } verifyEscalation)
                 {
                     w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted });
                     w.Stream.AppendOne(new TurnProviderSwitched(cmd.TurnId, cmd.Step + 1, verifyEscalation.TargetEntry,
-                        verifyEscalation.From.Provider, verifyEscalation.From.Model, verifyEscalation.Reason, now));
+                        verifyEscalation.From.Provider, verifyEscalation.From.Model, verifyEscalation.Reason, now,
+                        Escalated: verifyEscalation.Escalated));
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
                     verificationEscalatedDuringCall = true;
                     return;
@@ -1275,12 +1502,12 @@ public static class DecideNextHandler
         // Moves the step to the chain's next entry (ProviderMoves): under the step's guard and the entry the record holds, so a turn closed first,
         // or a move another delivery made first, writes nothing. Then the chat drops whatever the failed call streamed, as after a retry.
         Task MoveAsync(FallbackReason why) =>
-            MoveToAsync(ProviderChain.PickNextAvailable(primary, activeEntry, skips) ?? activeEntry + 1, why, cmd.Compacted);
+            MoveToAsync(ProviderChain.PickNextAvailable(effectiveBase, activeEntry, skips) ?? activeEntry + 1, why, cmd.Compacted);
 
-        async Task MoveToAsync(int targetEntry, FallbackReason why, bool compacted)
+        async Task MoveToAsync(int targetEntry, FallbackReason why, bool compacted, bool escalated = false)
         {
             var moved = await ProviderMoves.MoveToAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted, targetEntry, held,
-                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None);
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, escalated: escalated, heldEscalated: isEscalated);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }
@@ -1372,7 +1599,8 @@ public static class DecideNextHandler
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         IEnumerable<IKnownSecrets> secrets,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
+        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap,
+        bool advisorInterjected = false, string? advisorGuidance = null)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
@@ -1427,7 +1655,8 @@ public static class DecideNextHandler
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, now,
                     CallsEndBy: callsEndBy, UnpostedText: unposted, Reasoning: keptReasoning,
-                    ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source));
+                    ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source,
+                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)
@@ -1632,7 +1861,7 @@ public static class DecideNextHandler
         return (int)Math.Min(chars / 4, int.MaxValue);
     }
 
-    private static TokenUsage BuildTokenUsage(string provider, string model, UsageDetails? reported, PromptCacheDecision decision)
+    private static TokenUsage BuildTokenUsage(string provider, string model, UsageDetails? reported, PromptCacheDecision decision, Meshstead.Agents.ReasoningEffort? effort = null)
     {
         long? cacheCreated = null;
         int? cacheTtl = null;
@@ -1660,7 +1889,8 @@ public static class DecideNextHandler
             reported?.CachedInputTokenCount,
             CacheCreationInputTokens: cacheCreated,
             CacheTtlSeconds: cacheTtl,
-            CacheTier: cacheTier);
+            CacheTier: cacheTier,
+            Effort: effort);
     }
 
     private static PromptCacheState? WarmStateFromUsage(string agentId, TokenUsage? usage, DateTimeOffset at)
@@ -1681,6 +1911,7 @@ public static class DecideNextHandler
             Model = usage.Model,
             LastCacheCreationTokens = usage.CacheCreationInputTokens,
             LastCacheReadTokens = usage.CachedInputTokens,
+            LastReasoningEffort = usage.Effort,
         };
     }
 }

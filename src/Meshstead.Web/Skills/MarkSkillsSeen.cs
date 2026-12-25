@@ -24,7 +24,7 @@ public static class MarkSkillsSeenEndpoint
         var readRead = batch.Load<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agentId));
         await batch.Execute(ct);
         var agent = await agentRead;
-        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        if (agent is null || agent.OrgId != caller.OrgId || (agent.OwnerPersonId is { } owner && owner != caller.Id)) return (Refusals.NotFound(), null, null);
         return (WolverineContinue.NoProblems, agent, await readRead);
     }
 

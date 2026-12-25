@@ -35,6 +35,8 @@ export function defaultModelRouting(): ModelRoutingPolicy {
     escalateOnDoomLoop: true,
     escalateOnVerificationFailure: true,
     escalateOnContextOverflow: true,
+    escalateOnComplexTask: true,
+    useAdvisorBeforeEscalation: false,
   }
 }
 
@@ -49,6 +51,8 @@ export function blankAgentDraft() {
     soul: '',
     tools: [] as string[],
     fallbacks: [] as { id: string; provider: string; model: string }[],
+    escalationProvider: '',
+    escalationModel: '',
     groupIds: [] as string[],
     knowledgeCollectionIds: [] as string[],
     contextWindow: '',
@@ -74,7 +78,10 @@ function copyDraft(d: AgentDraft): AgentDraft {
     knowledgeCollectionIds: d.knowledgeCollectionIds.toSorted(),
     contextWindow: String(d.contextWindow ?? ''),
     commandSeconds: String(d.commandSeconds ?? ''),
-    modelRouting: { ...d.modelRouting },
+    modelRouting: {
+      ...d.modelRouting,
+      useAdvisorBeforeEscalation: d.modelRouting.useAdvisorBeforeEscalation ?? false,
+    },
   }
 }
 
@@ -93,6 +100,8 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.ttsVoice === b.ttsVoice
     && a.provider === b.provider
     && a.model === b.model
+    && a.escalationProvider === b.escalationProvider
+    && a.escalationModel === b.escalationModel
     && a.soul === b.soul
     && String(a.contextWindow ?? '') === String(b.contextWindow ?? '')
     && String(a.commandSeconds ?? '') === String(b.commandSeconds ?? '')
@@ -107,6 +116,8 @@ function isDraftEqual(a: AgentDraft, b: AgentDraft): boolean {
     && a.modelRouting.escalateOnDoomLoop === b.modelRouting.escalateOnDoomLoop
     && a.modelRouting.escalateOnVerificationFailure === b.modelRouting.escalateOnVerificationFailure
     && a.modelRouting.escalateOnContextOverflow === b.modelRouting.escalateOnContextOverflow
+    && a.modelRouting.escalateOnComplexTask === b.modelRouting.escalateOnComplexTask
+    && (a.modelRouting.useAdvisorBeforeEscalation ?? false) === (b.modelRouting.useAdvisorBeforeEscalation ?? false)
     && stringArraysEqual(a.tools, b.tools)
     && stringArraysEqual(a.groupIds, b.groupIds)
     && stringArraysEqual(a.knowledgeCollectionIds, b.knowledgeCollectionIds)
@@ -137,12 +148,16 @@ export function useAgents() {
   const toolsQuery = useQuery({ queryKey: keys.tools.all(), queryFn: listTools })
   const sandboxQuery = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
 
-  const agents = computed(() => agentsQuery.data.value ?? [])
+  const agents = computed(() => (agentsQuery.data.value ?? []).filter((a) => !a.isPersonalExternal))
   const providers = computed(() => providerNamesQuery.data.value ?? [])
   const installed = computed(() => toolsQuery.data.value ?? [])
   const tools = computed(() => installed.value.filter((t) => !t.automatic))
 
   const editing = shallowRef<string | null>(null)
+  const editingAgent = computed(() => (editing.value ? (agentsQuery.data.value ?? []).find((a) => a.id === editing.value) ?? null : null))
+  const isExternalAcp = computed(() => editingAgent.value?.runtime === 'ExternalAcp')
+  const isExternalA2a = computed(() => editingAgent.value?.runtime === 'ExternalA2a')
+  const isManagedExternal = computed(() => isExternalAcp.value || isExternalA2a.value)
   const form = ref<AgentDraft>(blankAgentDraft())
   const baseline = ref<AgentDraft>(blankAgentDraft())
 
@@ -182,11 +197,25 @@ export function useAgents() {
 
   const maxBackups = 2
   const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
+  const hasEscalation = computed(() => Boolean(form.value.escalationProvider && form.value.escalationModel.trim()))
+  const escalationModelMissing = computed(() => {
+    const hasProvider = Boolean(form.value.escalationProvider)
+    const hasModel = Boolean(form.value.escalationModel.trim())
+    return hasProvider !== hasModel
+  })
   const modelRoutingInvalid = computed(() => {
     const mr = form.value.modelRouting
     if (!mr.enabled) return false
-    if (form.value.fallbacks.length === 0) return true
-    return !(mr.escalateOnHighEffort || mr.escalateOnDoomLoop || mr.escalateOnVerificationFailure || mr.escalateOnContextOverflow)
+    if (!hasEscalation.value) return true
+    const hasAnyTrigger = Boolean(
+      mr.escalateOnHighEffort
+      || mr.escalateOnDoomLoop
+      || mr.escalateOnVerificationFailure
+      || mr.escalateOnContextOverflow
+      || mr.escalateOnComplexTask
+      || mr.useAdvisorBeforeEscalation,
+    )
+    return !hasAnyTrigger
   })
   function addBackup() {
     if (form.value.fallbacks.length >= maxBackups) return
@@ -269,6 +298,8 @@ export function useAgents() {
       soul: agent.soul ?? '',
       tools: [...(agent.tools ?? [])],
       fallbacks: (agent.fallbacks ?? []).map((f) => newFallback(f.provider, f.model)),
+      escalationProvider: agent.escalationModel?.provider ?? '',
+      escalationModel: agent.escalationModel?.model ?? '',
       groupIds: [...(agent.groupIds ?? [])],
       knowledgeCollectionIds: [...(agent.knowledgeCollectionIds ?? [])],
       contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
@@ -279,7 +310,13 @@ export function useAgents() {
       memoryScope: agent.memoryScope ?? 'Conversation',
       excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
       defaultReasoningEffort: agent.defaultReasoningEffort ?? 'Auto',
-      modelRouting: agent.modelRouting ? { ...agent.modelRouting } : defaultModelRouting(),
+      modelRouting: agent.modelRouting
+        ? {
+            ...defaultModelRouting(),
+            ...agent.modelRouting,
+            useAdvisorBeforeEscalation: agent.modelRouting.useAdvisorBeforeEscalation ?? false,
+          }
+        : defaultModelRouting(),
     })
   }
 
@@ -294,7 +331,8 @@ export function useAgents() {
         form.value.provider ||= providerList[0] ?? ''
         return
       }
-      if (agentList[0]) open(agentList[0])
+      const orgAgents = agentList.filter((a) => !a.isPersonalExternal)
+      if (orgAgents[0]) open(orgAgents[0])
       else openNew()
     },
     { immediate: true },
@@ -368,9 +406,13 @@ export function useAgents() {
   })
 
   function save() {
-    if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || modelRoutingInvalid.value) return
+    if (isManagedExternal.value || commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value || escalationModelMissing.value || modelRoutingInvalid.value) return
     const draft = copyDraft(form.value)
     const { id, ...rest } = draft
+    const hadEscalation = Boolean(baseline.value.escalationProvider && baseline.value.escalationModel.trim())
+    const nextEscalation = rest.escalationProvider && rest.escalationModel.trim()
+      ? { provider: rest.escalationProvider, model: rest.escalationModel.trim() }
+      : null
     const input: AgentInput = {
       displayName: rest.displayName,
       role: rest.role,
@@ -380,6 +422,8 @@ export function useAgents() {
       model: rest.model,
       tools: rest.tools,
       fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })),
+      escalationModel: nextEscalation,
+      ...(!isNew.value && hadEscalation && !nextEscalation ? { clearEscalationModel: true } : {}),
       groupIds: rest.groupIds,
       knowledgeCollectionIds: rest.knowledgeCollectionIds,
       contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow),
@@ -388,7 +432,7 @@ export function useAgents() {
       excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false,
       defaultReasoningEffort: rest.defaultReasoningEffort === 'Auto' ? null : rest.defaultReasoningEffort,
       modelRouting: rest.modelRouting.enabled
-        ? { ...rest.modelRouting }
+        ? { ...rest.modelRouting, useAdvisorBeforeEscalation: Boolean(rest.modelRouting.useAdvisorBeforeEscalation) }
         : defaultModelRouting(),
     }
     if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
@@ -404,6 +448,10 @@ export function useAgents() {
     uninstalled,
     loading,
     editing,
+    editingAgent,
+    isExternalAcp,
+    isExternalA2a,
+    isManagedExternal,
     form,
     dirty,
     isNew,
@@ -412,6 +460,7 @@ export function useAgents() {
     notOffered,
     maxBackups,
     backupModelMissing,
+    escalationModelMissing,
     modelRoutingInvalid,
     addBackup,
     commandSecondsInvalid,

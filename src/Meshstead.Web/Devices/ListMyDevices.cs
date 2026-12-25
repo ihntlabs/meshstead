@@ -1,5 +1,7 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Devices;
+using Meshstead.NodeProtocol;
 using Meshstead.Orgs;
 using Wolverine.Http;
 
@@ -11,6 +13,18 @@ public sealed record UserDeviceMcpServerView(
     string Posture,
     int ToolCount,
     bool Healthy);
+
+public sealed record AdvertisedWorkspaceRootView(
+    string Alias,
+    bool IsGitRepo,
+    string DisplayLeaf);
+
+public sealed record AdvertisedAcpAgentView(
+    string Slug,
+    string Preset,
+    string DisplayName,
+    string AgentId,
+    string? DefaultRootAlias);
 
 public sealed record UserDeviceView(
     Guid Id,
@@ -31,7 +45,13 @@ public sealed record UserDeviceView(
     bool Paused = false,
     string ScreenPosture = "Off",
     string CuaPosture = "Off",
-    IReadOnlyList<UserDeviceMcpServerView>? McpServers = null);
+    IReadOnlyList<UserDeviceMcpServerView>? McpServers = null,
+    string WorkspacePosture = "Scrubbed",
+    bool AllowGitWorktrees = true,
+    IReadOnlyList<AdvertisedWorkspaceRootView>? WorkspaceRoots = null,
+    IReadOnlyList<AdvertisedAcpAgentView>? AcpAgents = null,
+    bool AllowGitClones = true,
+    bool CloneOnly = false);
 
 public sealed record MyDevicesResponse(
     bool AllowPersonalDevices,
@@ -58,6 +78,7 @@ public static class ListMyDevicesEndpoint
         var rows = list.Select(d =>
         {
             var live = registry.GetLiveOverlay(d.Id);
+            var ws = registry.GetWorkspaceSnapshot(d.Id);
             return new UserDeviceView(
                 d.Id,
                 d.Name,
@@ -84,7 +105,22 @@ public static class ListMyDevicesEndpoint
                         m.Posture,
                         m.Tools?.Count ?? 0,
                         m.Healthy))
-                    .ToList());
+                    .ToList(),
+                (ws?.WorkspacePosture ?? NodeWorkspacePosture.Scrubbed).ToString(),
+                ws?.AllowGitWorktrees ?? true,
+                ws?.WorkspaceRoots
+                    .Select(r => new AdvertisedWorkspaceRootView(r.Alias, r.IsGitRepo, r.DisplayLeaf))
+                    .ToList(),
+                ws?.AcpAgents?
+                    .Select(a => new AdvertisedAcpAgentView(
+                        a.Slug,
+                        a.Preset,
+                        a.DisplayName,
+                        ExternalAgentIds.ForPersonalNode(d.Id, a.Slug),
+                        a.DefaultRootAlias))
+                    .ToList(),
+                ws?.AllowGitClones ?? true,
+                ws?.CloneOnly ?? false);
         }).ToList();
 
         return new MyDevicesResponse(allowPersonalDevices, rows);

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { FileText, Music } from '@lucide/vue'
 import { onLongPress, useClipboard } from '@vueuse/core'
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
-import { renderMarkdown } from '@/shared/lib/markdown'
+import { computed, inject, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
+import { routerKey } from 'vue-router'
+import { isInternalSpaPath, renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import AgentTag from '@/shared/ui/AgentTag.vue'
@@ -23,8 +24,10 @@ import WorkspaceUndo from './WorkspaceUndo.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
-const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; canEdit?: boolean; canDelete?: boolean; canReact?: boolean; canEscalate?: boolean; escalationLabel?: string | null; escalating?: boolean; myPersonId?: string | null; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string; authorPresence?: PresenceStatus; checkpoint?: Checkpoint }>()
+const emit = defineEmits<{ share: [messageId: string]; edit: [messageId: string, text: string]; delete: [messageId: string]; toggleReaction: [messageId: string, emoji: string]; escalate: [turnId: string] }>()
+
+const router = inject(routerKey, null)
 
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = shallowRef<ReadonlySet<string>>(new Set())
@@ -76,9 +79,25 @@ onBeforeUnmount(() => {
   codeCopyTimers.clear()
 })
 
-/** The rendered markdown is plain HTML, so its image and code-copy buttons are handled here by delegation. */
+/** The rendered markdown is plain HTML, so its links, image, and code-copy buttons are handled here by delegation. */
 function onProseClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
+  const internalLink = target?.closest<HTMLAnchorElement>('a[data-internal-href]')
+  if (
+    internalLink
+    && e.button === 0
+    && !e.metaKey
+    && !e.ctrlKey
+    && !e.shiftKey
+    && !e.altKey
+  ) {
+    const href = internalLink.dataset.internalHref
+    if (href && isInternalSpaPath(href)) {
+      e.preventDefault()
+      void router?.push(href)
+      return
+    }
+  }
   const copyBtn = target?.closest<HTMLButtonElement>('[data-copy-code]')
   if (copyBtn) {
     const codeText = copyBtn.closest('.md-code-wrap')?.querySelector('pre code')?.textContent ?? ''
@@ -238,6 +257,7 @@ onLongPress(
       />
       <span v-if="!editing && grouped && message.editedAt" class="px-1 text-[11px] text-muted-foreground" data-edited>(edited)</span>
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
+      <p v-if="message.routingNote" data-routing-note class="px-1 text-xs text-muted-foreground">{{ message.routingNote }}</p>
       <WorkspaceUndo v-if="checkpoint" :checkpoint="checkpoint" inline />
       <MessageReactions
         :reactions="message.reactions"
@@ -248,7 +268,7 @@ onLongPress(
         @open-picker="openReactionPicker"
       />
       <MessageReactionBar
-        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen)"
+        v-if="!editing && (hasText || canReact || canEdit || canDelete || canShare || canListen || canEscalate)"
         v-model:menu-open="reactionMenuOpen"
         v-model:picker-open="reactionPickerOpen"
         :mine="mine"
@@ -257,6 +277,9 @@ onLongPress(
         :can-delete="canDelete"
         :can-share="canShare"
         :can-listen="canListen"
+        :can-escalate="canEscalate"
+        :escalation-label="escalationLabel"
+        :escalating="escalating"
         :tts-loading="ttsLoading"
         :tts-playing="ttsPlaying"
         :copy-text="message.text"
@@ -265,6 +288,7 @@ onLongPress(
         @delete="emit('delete', message.messageId)"
         @share="emit('share', message.messageId)"
         @toggle-listen="toggleListen"
+        @escalate="message.turnId && emit('escalate', message.turnId)"
       />
       <ImageViewer
         v-if="viewing"
