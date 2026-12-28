@@ -55,25 +55,27 @@ public class ThreadActivitySpecs(MeshsteadFixture f) : IAsyncLifetime
             OutputTokens = 45,
             CreatedAt = now.AddMinutes(-1),
             StartedAt = now.AddSeconds(-50),
-            Steps =
+        };
+        var stepRecord = new SubagentStepRecord
+        {
+            Id = SubagentStepRecord.IdFor(run.Id, 1),
+            RunId = run.Id,
+            OrgId = orgId,
+            RoomId = fam.G,
+            ParentThreadId = fam.GThread,
+            Step = 1,
+            At = now.AddSeconds(-40),
+            Calls =
             [
-                new SubagentStep
+                new SubagentCall
                 {
-                    Step = 1,
-                    At = now.AddSeconds(-40),
-                    Calls =
-                    [
-                        new SubagentCall
-                        {
-                            CallId = "call-1",
-                            Tool = "current_time",
-                            ArgumentsJson = "{\"secretArg\":\"SECRET_ARG_VALUE\"}",
-                            Outcome = ToolOutcome.Succeeded,
-                            Content = "SECRET_RAW_TOOL_CONTENT",
-                            Scope = $"room:{fam.G}",
-                            Withheld = true,
-                        },
-                    ],
+                    CallId = "call-1",
+                    Tool = "current_time",
+                    ArgumentsJson = "{\"secretArg\":\"SECRET_ARG_VALUE\"}",
+                    Outcome = ToolOutcome.Succeeded,
+                    Content = "SECRET_RAW_TOOL_CONTENT",
+                    Scope = $"room:{fam.G}",
+                    Withheld = true,
                 },
             ],
         };
@@ -114,6 +116,7 @@ public class ThreadActivitySpecs(MeshsteadFixture f) : IAsyncLifetime
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             s.Store(run);
+            s.Store(stepRecord);
             s.Store(watch);
             s.Store(otherRun);
             await s.SaveChangesAsync();

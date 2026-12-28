@@ -726,6 +726,9 @@ builder.Services.AddMarten(sp =>
             .Index(r => r.ParentTurnId)
             .Index(r => r.ParentSubagentRunId)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Subagents.SubagentStepRecord>()
+            .Index(s => new { s.RunId, s.Step })
+            .Index(s => s.ParentThreadId);
         opts.Schema.For<Meshstead.Boards.WorkBoard>()
             .Index(b => b.OrgId)
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.LiveNameKey)
@@ -836,6 +839,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<PluginOptInUpgradeInitialData>()
     .InitializeWith<AppsToolsUpgradeInitialData>()
     .InitializeWith<AgentEscalationUpgrade>()
+    .InitializeWith<SubagentStepsUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

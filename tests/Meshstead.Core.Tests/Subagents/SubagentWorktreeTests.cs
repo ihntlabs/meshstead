@@ -121,42 +121,41 @@ public class SubagentWorktreeTests
             new Dictionary<RoomId, IReadOnlySet<PersonId>>());
         var audience = new HashSet<PersonId> { alice };
 
-        var run = new SubagentRun
+        var runId = Guid.NewGuid();
+        var steps = new List<SubagentStepRecord>
         {
-            Id = Guid.NewGuid(),
-            Steps =
-            [
-                new SubagentStep
-                {
-                    Step = 1,
-                    Calls =
-                    [
-                        new SubagentCall
-                        {
-                            CallId = "c1",
-                            Tool = "terminal",
-                            Outcome = ToolOutcome.Succeeded,
-                            Withheld = true,
-                            Scope = Scope.Person(alice).ToString(),
-                            Content = "Created https://github.com/org/repo/pull/99",
-                        },
-                        new SubagentCall
-                        {
-                            CallId = "c2",
-                            Tool = "terminal",
-                            Outcome = ToolOutcome.Succeeded,
-                            Withheld = false,
-                            Scope = Scope.Person(bob).ToString(),
-                            Content = "Created https://github.com/org/repo/pull/100",
-                        },
-                    ],
-                },
-            ],
+            new()
+            {
+                Id = SubagentStepRecord.IdFor(runId, 1),
+                RunId = runId,
+                Step = 1,
+                Calls =
+                [
+                    new SubagentCall
+                    {
+                        CallId = "c1",
+                        Tool = "terminal",
+                        Outcome = ToolOutcome.Succeeded,
+                        Withheld = true,
+                        Scope = Scope.Person(alice).ToString(),
+                        Content = "Created https://github.com/org/repo/pull/99",
+                    },
+                    new SubagentCall
+                    {
+                        CallId = "c2",
+                        Tool = "terminal",
+                        Outcome = ToolOutcome.Succeeded,
+                        Withheld = false,
+                        Scope = Scope.Person(bob).ToString(),
+                        Content = "Created https://github.com/org/repo/pull/100",
+                    },
+                ],
+            },
         };
 
-        SubagentWorktreeManager.ExtractPrFromRun(run, ["github.com"], audience, orgSnapshot).ShouldBeNull();
+        SubagentWorktreeManager.ExtractPrFromSteps(steps, ["github.com"], audience, orgSnapshot).ShouldBeNull();
 
-        run.Steps[0].Calls.Add(new SubagentCall
+        steps[0].Calls.Add(new SubagentCall
         {
             CallId = "c3",
             Tool = "terminal",
@@ -166,7 +165,7 @@ public class SubagentWorktreeTests
             Content = "Opened PR: https://github.com/org/repo/pull/101.",
         });
 
-        var extracted = SubagentWorktreeManager.ExtractPrFromRun(run, ["github.com"], audience, orgSnapshot);
+        var extracted = SubagentWorktreeManager.ExtractPrFromSteps(steps, ["github.com"], audience, orgSnapshot);
         extracted.ShouldBe(("https://github.com/org/repo/pull/101", 101));
     }
 
@@ -188,7 +187,7 @@ public class SubagentWorktreeTests
         };
 
         sandbox.NextStdout = "meshstead/sub-test\n0\n0\n";
-        await mgr.ProbeStatusAsync("ws-1", run, null, null, CancellationToken.None);
+        await mgr.ProbeStatusAsync("ws-1", run, [], null, null, CancellationToken.None);
         run.Git.CommitsAhead.ShouldBe(0);
         run.Git.DirtyFiles.ShouldBe(0);
         sandbox.Requests.ShouldAllBe(r => r.Checkpoint == null);
@@ -225,7 +224,7 @@ public class SubagentWorktreeTests
         };
         var agent = new AgentDefinition { Id = "coder", DisplayName = "Coder", OrgId = Guid.NewGuid() };
 
-        var messages = RunSubagentStepHandler.BuildCleanPrompt(run, agent, "Org", [], false, false);
+        var messages = RunSubagentStepHandler.BuildCleanPrompt(run, [], agent, "Org", [], false, false);
         messages[0].Text.ShouldNotContain("meshstead/fix-bug");
         messages[0].Text.ShouldNotContain(".meshstead/worktrees/abc");
         messages[1].Text.ShouldContain("meshstead/fix-bug");

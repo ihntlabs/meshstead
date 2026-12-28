@@ -42,6 +42,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<TurnRecord>(t => t.ThreadId == threadId);
         session.DeleteWhere<TurnStepRecord>(s => s.ThreadId == threadId);
         session.DeleteWhere<ThreadSummaryRecord>(s => s.ThreadId == threadId);
+        session.DeleteWhere<SubagentStepRecord>(s => s.ParentThreadId == threadId);
         session.DeleteWhere<SubagentRun>(r => r.ParentThreadId == threadId);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
         session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId);
