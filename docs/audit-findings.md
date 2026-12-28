@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-25`
+Last updated: `2026-12-28`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -9,7 +9,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Area | Done | Open | Total |
 |---|---|---|---|
 | Release & CI Ops | 1 | 2 | 3 |
-| Security (`S1`-`S28`) | 17 | 11 | 28 |
+| Security (`S1`-`S28`) | 20 | 8 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 12 | 2 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 3 | 9 | 12 |
 | Deletion Management (`D1`-`D12`) | 7 | 6 | 13 |
@@ -24,13 +24,14 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #461:** Marten storage and retention hygiene (`M-S3`, `M-S6`, `M-S8`).
 - **PR #462:** Permanent audit tracker plus Security P2/P3 hardening (`S5`, `S6`, `S17`, `S18`, `S19`, `S25` partial, `S26`).
 - **PR #463:** Durable file cleanup, knowledge outbox, and D11 deletion hygiene (`D5`, `D11`, `W5`, `W10`), plus `SecretHttpBrokerEphemeralTests` thread-safety fix.
-- **This PR:** Wolverine purity (`W11`, `W13`, `W14`), Security P3 (`S15`, `S20`, `S23`), and native multi-arch Docker publish (`OPS-1`).
+- **PR #464:** Wolverine purity (`W11`, `W13`, `W14`), Security P3 (`S15`, `S20`, `S23`), and native multi-arch Docker publish (`OPS-1`).
+- **This PR:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
 
 ---
 
 ## 1. Release & CI Operations
 
-- [x] **OPS-1 (this PR):** Split `.github/workflows/docker-publish.yml` into native `amd64` (`ubuntu-latest`) and `arm64` (`ubuntu-24.04-arm`) builds pushed by digest and merged via `docker buildx imagetools create`, eliminating slow QEMU multi-arch emulation that caused `v0.1.0` `core` to time out at `45m5s`.
+- [x] **OPS-1 (PR #464):** Split `.github/workflows/docker-publish.yml` into native `amd64` (`ubuntu-latest`) and `arm64` (`ubuntu-24.04-arm`) builds pushed by digest and merged via `docker buildx imagetools create`, eliminating slow QEMU multi-arch emulation that caused `v0.1.0` `core` to time out at `45m5s`.
 - [ ] **OPS-2 (P2):** Flip `ghcr.io/ihntlabs/meshstead` and `ghcr.io/ihntlabs/meshstead-sandbox` to **Public** in `https://github.com/orgs/ihntlabs/packages` once pushed (current `gh` token lacks `write:packages`).
 - [ ] **OPS-3 (P3):** Wire `meshstead.app` custom domain (`site/public/CNAME`, OG tags, sitemap URLs) once DNS points to GitHub Pages.
 
@@ -56,19 +57,19 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **S11 (P2):** Workspaces default to `WorkspaceNetworkMode.Full` (`Organization.cs:36-39`). **Product decision:** offer allowlist presets during onboarding without breaking existing installs.
 - [ ] **S12 (P2):** Single-host preview mode shares one browser origin across workspaces (`WorkspacePreviewPanel.vue`, `AgentScreenPanel.vue`). **Next step:** emit `Clear-Site-Data: "storage"` when switching workspaces, block service worker scripts in single-host mode, and add iframe `sandbox` omitting top navigation.
 - [x] **S13 (PR #456):** Pinned all 23 GitHub Action `uses:` refs to 40-char SHAs, added top-level `permissions: contents: read`, scoped Pages write permissions to the deploy job, removed `workflow_dispatch` from `:latest`, and added `web-auth-guards` running `EndpointAuthorizationTests` and `WireSurfaceTests` in CI. *Remaining optional hardening:* full `Meshstead.Web.Tests` in CI, `actions/attest-build-provenance`, Windows signing, and macOS notarization.
-- [ ] **S14 (P2):** OIDC group sync only adds memberships and never removes them (`src/Meshstead.Web/Auth/Oidc/OidcHelpers.cs:290,311`). **Next step:** track which memberships came from OIDC and remove stale OIDC-managed memberships while leaving manual ones alone.
+- [x] **S14 (this PR):** `OrgGroup.ExternalMembers` now tracks OIDC-synced memberships; `OidcHelpers.SyncGroupsAsync` removes stale OIDC-managed memberships (and `OpenToGroup` room memberships for non-owners) when the IdP sends an updated or empty `groups` claim, while preserving manual memberships and omitted `groups` claims.
 
 ### P3 Nice to Have
 
-- [x] **S15 (this PR):** `NodePairClient.ExchangeAsync` now refuses plain `http://` for non-loopback hosts unless `--insecure-http` (or `MESHSTEAD_NODE_INSECURE_HTTP=1`) is explicitly set.
-- [ ] **S16 (P3):** OIDC step-up sign-in accepts missing `auth_time` (`src/Meshstead.Web/Auth/Oidc/OidcCallbackEndpoint.cs:194-197`). **Next step:** refuse missing `auth_time` or add a per-provider opt-in.
+- [x] **S15 (PR #464):** `NodePairClient.ExchangeAsync` now refuses plain `http://` for non-loopback hosts unless `--insecure-http` (or `MESHSTEAD_NODE_INSECURE_HTTP=1`) is explicitly set.
+- [x] **S16 (this PR):** `OidcCallbackEndpoint` now requires `auth_time` during step-up re-authentication and redirects with `reauth_required` when omitted.
 - [x] **S17 (PR #462):** `ReceiveInboundWebhookEndpoint` now charges the per-webhook rate-limit slot only after HMAC signature verification succeeds.
 - [x] **S18 (PR #462):** `ChannelBridgeSignature.TryVerify` exposes `verifiedTimestamp`, and `BridgeInboundGuard.TryRecordReplay` keys on `verifiedTimestamp + rawBody` with a `2 * MaxSkewSeconds` (600s) TTL.
 - [x] **S19 (PR #462):** `KnowledgeWebhookEndpoint` now enforces `PasswordRateLimit.WebhookPolicy`, a 256 KiB bounded body cap (`413` on overflow), and queues `SyncKnowledgeCollection` (`202 Accepted`) instead of syncing inline.
-- [x] **S20 (this PR):** Moved `app.UseRateLimiter()` after `app.UseAuthentication()` in `src/Meshstead.Web/Program.cs` so `ApiV1Policy` partitions per authenticated person instead of sharing one IP bucket behind NAT/proxies.
-- [ ] **S21 (P3):** `Invite` codes are stored in plain text as the document `Id` (`src/Meshstead.Core/Orgs/Invite.cs:7`). **Next step:** store a SHA-256 hash, matching device pairing codes.
+- [x] **S20 (PR #464):** Moved `app.UseRateLimiter()` after `app.UseAuthentication()` in `src/Meshstead.Web/Program.cs` so `ApiV1Policy` partitions per authenticated person instead of sharing one IP bucket behind NAT/proxies.
+- [x] **S21 (this PR):** `Invite.Issue` now hashes the 32-byte base64url invite code with SHA-256 (`Invite.HashCode`) for `Invite.Id`, returning `(Invite, RawCode)` so raw invite codes are no longer persisted at rest.
 - [ ] **S22 (P3):** Search, image, and decision HTTP clients validate URLs via `AdminUrlGuard` without `ConnectCallback` DNS pinning (`SearchTransport.cs:27`, `ImageGenContracts.cs:50`, `DecisionContracts.cs:138`). **Next step:** reuse `GuardedConnectionTransport`, preserving loopback exception for local models.
-- [x] **S23 (this PR):** Updated `DangerousCommands` XML documentation to state clearly that the regex rules are a best-effort safety prompt rather than a security boundary.
+- [x] **S23 (PR #464):** Updated `DangerousCommands` XML documentation to state clearly that the regex rules are a best-effort safety prompt rather than a security boundary.
 - [ ] **S24 (P3):** MCP servers default to `McpTrustLevel.Trusted` (`McpServer.cs:87`). **Next step:** require explicit trust selection when adding a server and display downgraded destructive tools.
 - [x] **S25 (partial, PR #462):** Added `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]` to `core` in `deploy/compose.yaml`. *Remaining:* pin base image digests and `@playwright/mcp` version in `deploy/sandbox.Dockerfile` and `deploy/compose.yaml`.
 - [x] **S26 (PR #462):** Updated misleading `Sandbox__Backend` comments in `deploy/compose.yaml` to match `BackendSelection.cs` (`auto` falls back to the container tier when `/dev/kvm` is absent).
@@ -89,10 +90,10 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [x] **W8 (PR #459):** Fixed `IdiomGuardTests` Rule 3 to assert `Saga` subclasses inherit `Version` and forbid `.UseOptimisticConcurrency(true)` on sagas.
 - [ ] **W9 (P3):** Broaden `IdiomGuardTests` rules 1, 2, 4, and 7 (helper `SaveChangesAsync`, allowlist staleness, interface resolution + `[Entity]` `[NonTransactional]` check, any `Events.Append(`, transitive `IMessageBus`/`IMessageContext`).
 - [x] **W10 (PR #463):** Added `// Idiom deviation:` comment on `DeleteProvider.cs`; switched `DeleteAttachmentEndpoint` to cascade durable `DeleteAttachmentBlob` and removed its manual save allowlist entry.
-- [x] **W11 (this PR):** Extracted pure `BoardStore.AllocateNewCard` shared by `BoardStore.CreateCardAsync` and `CreateCardEndpoint.Post`; `CreateCardEndpoint.LoadAsync` no longer mutates board state.
+- [x] **W11 (PR #464):** Extracted pure `BoardStore.AllocateNewCard` shared by `BoardStore.CreateCardAsync` and `CreateCardEndpoint.Post`; `CreateCardEndpoint.LoadAsync` no longer mutates board state.
 - [x] **W12 (PR #459):** `CardTurnParked` with a missing card calls `MarkCompleted()`, and `TurnSkipped` now notifies `CardWorkflowSaga` via `CardTurnEnded`.
-- [x] **W13 (this PR):** Split `JobChanges` into pure `WhyNot*` guards and `Apply*` transitions; removed all 4 `// Idiom deviation:` comments from `PauseJob`, `ResumeJob`, `RunJobNow`, and `AdminPauseJob`.
-- [x] **W14 (this PR):** Refined `AGENTS.md` Section 1 rules (when to use `[Entity]` vs store vs `LoadAsync`, manual save exception, existing vs new thread streams, and deletion registration rules).
+- [x] **W13 (PR #464):** Split `JobChanges` into pure `WhyNot*` guards and `Apply*` transitions; removed all 4 `// Idiom deviation:` comments from `PauseJob`, `ResumeJob`, `RunJobNow`, and `AdminPauseJob`.
+- [x] **W14 (PR #464):** Refined `AGENTS.md` Section 1 rules (when to use `[Entity]` vs store vs `LoadAsync`, manual save exception, existing vs new thread streams, and deletion registration rules).
 
 ---
 

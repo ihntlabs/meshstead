@@ -96,7 +96,10 @@ public static class UpdateGroupEndpoint
         if (cmd.Description is not null)
             group.Description = cmd.Description.Trim();
         if (cmd.Members is not null)
+        {
             group.Members = cmd.Members.Distinct().ToList();
+            group.ExternalMembers.RemoveAll(id => !group.Members.Contains(id));
+        }
         if (isAdmin)
         {
             if (cmd.Managers is not null)

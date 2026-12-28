@@ -217,8 +217,8 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         Person person;
         await using (var q = f.Query())
         {
-            first = (await q.LoadAsync<Invite>(amanda.InviteCode))!;
-            stale = (await q.LoadAsync<Invite>(amanda.InviteCode))!;
+            first = (await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode)))!;
+            stale = (await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode)))!;
             person = (await q.LoadAsync<Person>(amanda.PersonId))!;
         }
         (await Invites.ClaimAsync(store, first, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeTrue("the other registration's claim");

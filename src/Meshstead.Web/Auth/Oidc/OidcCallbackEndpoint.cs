@@ -186,15 +186,13 @@ public static class OidcCallbackEndpoint
                 return (RedirectError(OidcErrorCodes.ReauthMismatch), emptyOps, emptyCascade);
 
             var flowStartedAt = flow.ExpiresAt - OidcHelpers.FlowStateTtl;
-            if (claims.AuthTime is { } authTime)
-            {
-                if (authTime < flowStartedAt - TimeSpan.FromSeconds(60))
-                    return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
-            }
-            else
+            if (claims.AuthTime is not { } authTime)
             {
                 logger.LogWarning("OIDC provider omitted auth_time claim during step-up re-authentication for org {OrgId}.", config.OrgId);
+                return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
             }
+            if (authTime < flowStartedAt - TimeSpan.FromSeconds(60))
+                return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
 
             var personExists = await querySession.Query<Person>()
                 .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);

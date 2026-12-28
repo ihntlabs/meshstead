@@ -59,12 +59,12 @@ public static class ReissueInviteEndpoint
             && target.Person is { } person
             && Person.IsValidEmail(person.Email)
             && target.SystemEmail is { Enabled: true };
-        var invite = Invite.Issue(id, clock.GetUtcNow(), sentToEmail: sendEmail ? target.Person!.Email!.Trim() : null);
+        var (invite, inviteCode) = Invite.Issue(id, clock.GetUtcNow(), sentToEmail: sendEmail ? target.Person!.Email!.Trim() : null);
         var outgoing = new OutgoingMessages();
         if (sendEmail)
         {
             var orgName = target.Org?.Name ?? "Meshstead";
-            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
+            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(inviteCode)}";
             outgoing.Add(new SendSystemEmail(
                 caller.OrgId,
                 target.Person!.Email!.Trim(),
@@ -73,7 +73,7 @@ public static class ReissueInviteEndpoint
                 "invite"));
         }
 
-        return (new InviteIssued(id, invite.Id, sendEmail),
+        return (new InviteIssued(id, inviteCode, sendEmail),
             MartenOps.DeleteWhere<Invite>(i => i.PersonId == id && i.UsedAt == null),
             Storage.Insert(invite),
             outgoing);

@@ -389,8 +389,90 @@ public class OrgGroupTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var updatedGroup = await tx.LoadAsync<OrgGroup>(group.Id);
             updatedGroup!.Members.ShouldContain(alice);
+            updatedGroup.ExternalMembers.ShouldContain(alice);
             var updatedRoom = await tx.LoadAsync<Room>(roomId);
             updatedRoom!.People.ShouldContain(alice);
+        }
+    }
+
+    [Fact]
+    public async Task oidc_group_sync_removes_stale_external_members_and_preserves_manual_and_omitted_claims()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var alice = (await f.AddPersonAsync(admin, "Alice")).PersonId;
+        var bob = (await f.AddPersonAsync(admin, "Bob")).PersonId;
+
+        var groupRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { name = "Engineering", externalClaim = "eng", members = new[] { bob } }).ToUrl("/api/admin/groups");
+            s.StatusCodeShouldBe(200);
+        });
+        var group = (await groupRes.ReadAsJsonAsync<GroupView>())!;
+
+        var roomRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { name = "Eng General", groupId = group.Id, openToGroup = true }).ToUrl("/api/rooms");
+            s.StatusCodeShouldBe(201);
+        });
+        var roomId = (await roomRes.ReadAsJsonAsync<SharedRoomCreated>())!.RoomId;
+
+        async Task SyncAsync(Guid personId, IReadOnlyList<string>? claims)
+        {
+            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            var orgId = (await session.Query<Organization>().SingleAsync()).Id;
+            var ops = new List<Wolverine.Marten.IMartenOp>();
+            var cascade = new OutgoingMessages();
+            await OidcHelpers.SyncGroupsAsync(session, orgId, personId, claims, DateTimeOffset.UtcNow, ops, cascade, CancellationToken.None);
+            foreach (var op in ops) op.Execute(session);
+            await session.SaveChangesAsync();
+        }
+
+        // Alice joins via OIDC; Bob is already a manual member and signs in with the claim.
+        await SyncAsync(alice, ["eng"]);
+        await SyncAsync(bob, ["eng"]);
+
+        // Omitted groups claim (null) leaves Alice's OIDC membership untouched.
+        await SyncAsync(alice, null);
+        await using (var q = f.Query())
+        {
+            var g = (await q.LoadAsync<OrgGroup>(group.Id))!;
+            g.Members.ShouldContain(alice);
+            g.ExternalMembers.ShouldContain(alice);
+            g.Members.ShouldContain(bob);
+            g.ExternalMembers.ShouldNotContain(bob);
+        }
+
+        // Explicit empty groups claim removes Alice (OIDC-managed) from group + open room, but keeps Bob (manual).
+        await SyncAsync(alice, []);
+        await SyncAsync(bob, []);
+        await using (var q = f.Query())
+        {
+            var g = (await q.LoadAsync<OrgGroup>(group.Id))!;
+            g.Members.ShouldNotContain(alice);
+            g.ExternalMembers.ShouldNotContain(alice);
+            g.Members.ShouldContain(bob);
+
+            var r = (await q.LoadAsync<Room>(roomId))!;
+            r.People.ShouldNotContain(alice);
+            r.People.ShouldContain(bob);
+            r.People.ShouldContain(admin);
+        }
+
+        // Re-adding Alice via OIDC then manually removing her via UpdateGroup clears ExternalMembers too.
+        await SyncAsync(alice, ["eng"]);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new { name = "Engineering", externalClaim = "eng", members = new[] { bob } }).ToUrl($"/api/groups/{group.Id}");
+            s.StatusCodeShouldBe(200);
+        });
+        await using (var q = f.Query())
+        {
+            var g = (await q.LoadAsync<OrgGroup>(group.Id))!;
+            g.Members.ShouldNotContain(alice);
+            g.ExternalMembers.ShouldNotContain(alice);
         }
     }
 }

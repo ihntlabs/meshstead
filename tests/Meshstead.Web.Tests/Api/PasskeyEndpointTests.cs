@@ -20,7 +20,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task EditInvite(string code, Action<Invite> change)
     {
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
-        var invite = (await session.LoadAsync<Invite>(code))!;
+        var invite = (await session.LoadAsync<Invite>(Invite.HashCode(code)))!;
         change(invite);
         session.Store(invite);
         await session.SaveChangesAsync();
