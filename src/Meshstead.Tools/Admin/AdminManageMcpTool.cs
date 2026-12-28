@@ -230,25 +230,10 @@ public sealed class AdminManageMcpTool : ITool
                     ? new RemoveWorkspace(WorkspaceKey.ForMcp(ctx.Org.Value, server.Slug))
                     : null;
 
-                var outboxEnrolled = false;
-                if (removeMsg is not null && services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-                {
-                    await using var outboxScope = scopeFactory.CreateAsyncScope();
-                    if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-                    {
-                        outbox.Enroll(session);
-                        await outbox.PublishAsync(removeMsg);
-                        await session.SaveChangesAsync(ct);
-                        outboxEnrolled = true;
-                    }
-                }
-
-                if (!outboxEnrolled)
-                {
+                if (removeMsg is not null)
+                    await MartenOutboxCommit.CommitWithMessageAsync(services, session, removeMsg, ct);
+                else
                     await session.SaveChangesAsync(ct);
-                    if (removeMsg is not null && services.GetService<IMessageBus>() is { } bus)
-                        await bus.PublishAsync(removeMsg);
-                }
 
                 health.ResetServer(ctx.Org, server.Slug);
                 if (server.Transport == McpTransportKind.Stdio)

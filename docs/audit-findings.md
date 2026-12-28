@@ -10,7 +10,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 |---|---|---|---|
 | Release & CI Ops | 1 | 2 | 3 |
 | Security (`S1`-`S28`) | 20 | 8 | 28 |
-| Wolverine 6.64 (`W1`-`W14`) | 12 | 2 | 14 |
+| Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 3 | 9 | 12 |
 | Deletion Management (`D1`-`D12`) | 7 | 6 | 13 |
 | Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
@@ -25,7 +25,8 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #462:** Permanent audit tracker plus Security P2/P3 hardening (`S5`, `S6`, `S17`, `S18`, `S19`, `S25` partial, `S26`).
 - **PR #463:** Durable file cleanup, knowledge outbox, and D11 deletion hygiene (`D5`, `D11`, `W5`, `W10`), plus `SecretHttpBrokerEphemeralTests` thread-safety fix.
 - **PR #464:** Wolverine purity (`W11`, `W13`, `W14`), Security P3 (`S15`, `S20`, `S23`), and native multi-arch Docker publish (`OPS-1`).
-- **This PR:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
+- **PR #466:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
+- **This PR:** Mandatory `IMartenOutbox` helper `MartenOutboxCommit` across all 17 manual-session sites (`W6`) and broadened `IdiomGuardTests` rules 1, 2, 4, 7 plus W6 regression guard (`W9`).
 
 ---
 
@@ -57,17 +58,17 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **S11 (P2):** Workspaces default to `WorkspaceNetworkMode.Full` (`Organization.cs:36-39`). **Product decision:** offer allowlist presets during onboarding without breaking existing installs.
 - [ ] **S12 (P2):** Single-host preview mode shares one browser origin across workspaces (`WorkspacePreviewPanel.vue`, `AgentScreenPanel.vue`). **Next step:** emit `Clear-Site-Data: "storage"` when switching workspaces, block service worker scripts in single-host mode, and add iframe `sandbox` omitting top navigation.
 - [x] **S13 (PR #456):** Pinned all 23 GitHub Action `uses:` refs to 40-char SHAs, added top-level `permissions: contents: read`, scoped Pages write permissions to the deploy job, removed `workflow_dispatch` from `:latest`, and added `web-auth-guards` running `EndpointAuthorizationTests` and `WireSurfaceTests` in CI. *Remaining optional hardening:* full `Meshstead.Web.Tests` in CI, `actions/attest-build-provenance`, Windows signing, and macOS notarization.
-- [x] **S14 (this PR):** `OrgGroup.ExternalMembers` now tracks OIDC-synced memberships; `OidcHelpers.SyncGroupsAsync` removes stale OIDC-managed memberships (and `OpenToGroup` room memberships for non-owners) when the IdP sends an updated or empty `groups` claim, while preserving manual memberships and omitted `groups` claims.
+- [x] **S14 (PR #466):** `OrgGroup.ExternalMembers` now tracks OIDC-synced memberships; `OidcHelpers.SyncGroupsAsync` removes stale OIDC-managed memberships (and `OpenToGroup` room memberships for non-owners) when the IdP sends an updated or empty `groups` claim, while preserving manual memberships and omitted `groups` claims.
 
 ### P3 Nice to Have
 
 - [x] **S15 (PR #464):** `NodePairClient.ExchangeAsync` now refuses plain `http://` for non-loopback hosts unless `--insecure-http` (or `MESHSTEAD_NODE_INSECURE_HTTP=1`) is explicitly set.
-- [x] **S16 (this PR):** `OidcCallbackEndpoint` now requires `auth_time` during step-up re-authentication and redirects with `reauth_required` when omitted.
+- [x] **S16 (PR #466):** `OidcCallbackEndpoint` now requires `auth_time` during step-up re-authentication and redirects with `reauth_required` when omitted.
 - [x] **S17 (PR #462):** `ReceiveInboundWebhookEndpoint` now charges the per-webhook rate-limit slot only after HMAC signature verification succeeds.
 - [x] **S18 (PR #462):** `ChannelBridgeSignature.TryVerify` exposes `verifiedTimestamp`, and `BridgeInboundGuard.TryRecordReplay` keys on `verifiedTimestamp + rawBody` with a `2 * MaxSkewSeconds` (600s) TTL.
 - [x] **S19 (PR #462):** `KnowledgeWebhookEndpoint` now enforces `PasswordRateLimit.WebhookPolicy`, a 256 KiB bounded body cap (`413` on overflow), and queues `SyncKnowledgeCollection` (`202 Accepted`) instead of syncing inline.
 - [x] **S20 (PR #464):** Moved `app.UseRateLimiter()` after `app.UseAuthentication()` in `src/Meshstead.Web/Program.cs` so `ApiV1Policy` partitions per authenticated person instead of sharing one IP bucket behind NAT/proxies.
-- [x] **S21 (this PR):** `Invite.Issue` now hashes the 32-byte base64url invite code with SHA-256 (`Invite.HashCode`) for `Invite.Id`, returning `(Invite, RawCode)` so raw invite codes are no longer persisted at rest.
+- [x] **S21 (PR #466):** `Invite.Issue` now hashes the 32-byte base64url invite code with SHA-256 (`Invite.HashCode`) for `Invite.Id`, returning `(Invite, RawCode)` so raw invite codes are no longer persisted at rest.
 - [ ] **S22 (P3):** Search, image, and decision HTTP clients validate URLs via `AdminUrlGuard` without `ConnectCallback` DNS pinning (`SearchTransport.cs:27`, `ImageGenContracts.cs:50`, `DecisionContracts.cs:138`). **Next step:** reuse `GuardedConnectionTransport`, preserving loopback exception for local models.
 - [x] **S23 (PR #464):** Updated `DangerousCommands` XML documentation to state clearly that the regex rules are a best-effort safety prompt rather than a security boundary.
 - [ ] **S24 (P3):** MCP servers default to `McpTrustLevel.Trusted` (`McpServer.cs:87`). **Next step:** require explicit trust selection when adding a server and display downgraded destructive tools.
@@ -85,10 +86,10 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [x] **W3 (PR #459):** Added `CardSubagentWaitTimeout`, published `SubagentRunCompleted` on `Cancelled`, and sent `CardSubagentCompleted` on early-return paths.
 - [x] **W4 (PR #459):** `CardWorkflowSaga` tracks `Parked` state, ignores the 30-minute stall timeout while parked on human approval, and reschedules on `CardTurnResumed`.
 - [x] **W5 (PR #463):** `KnowledgeSyncModels` now dispatches `EmbedKnowledgeDocument` through `IMartenOutbox` before the final `SaveChangesAsync`, so embedding jobs commit atomically with the sync.
-- [ ] **W6 (P2):** Several manual sessions treat `IMartenOutbox` as optional with `GetService<IMartenOutbox>()` fallbacks (`RunSubagentStepHandler.cs`, `CheckSubagentRunHandler.cs`, `ResumeSubagentRunHandler.cs`, `ProcessTool.cs`, `CommandRun.cs`, `DelegateTaskTool.cs`, `MemoryToolset.cs`). **Next step:** add a shared `CommitWithMessagesAsync(session, messages)` helper requiring `IMartenOutbox` and update test fixtures.
+- [x] **W6 (this PR):** Added `MartenOutboxCommit` (`Enroll`, `CommitWithMessagesAsync`, `CommitWithMessageAsync`) requiring `IMartenOutbox` unconditionally, fixed the `CheckpointStore.NoteCallEndedAsync` scope-lifetime bug across `SaveChangesAsync`, and replaced all 17 optional `GetService<IMartenOutbox>()` fallbacks across `Meshstead.Agent` and `Meshstead.Tools`.
 - [x] **W7 (PR #460):** `AdminDeleteMcpEndpoint` now commits DB deletions and cascades durable `RemoveWorkspace` instead of deleting the sandbox workspace before commit.
 - [x] **W8 (PR #459):** Fixed `IdiomGuardTests` Rule 3 to assert `Saga` subclasses inherit `Version` and forbid `.UseOptimisticConcurrency(true)` on sagas.
-- [ ] **W9 (P3):** Broaden `IdiomGuardTests` rules 1, 2, 4, and 7 (helper `SaveChangesAsync`, allowlist staleness, interface resolution + `[Entity]` `[NonTransactional]` check, any `Events.Append(`, transitive `IMessageBus`/`IMessageContext`).
+- [x] **W9 (this PR):** Broadened `IdiomGuardTests` Rule 1 (transitive helper `SaveChangesAsync`/`SaveChanges` + allowlist staleness), Rule 2 (interface/abstract resolution + `[Entity]`/`[Aggregate]` `[NonTransactional]` check), Rule 4 (any `Events.Append`/`AppendOptimistic` in source and compiled IL), and Rule 7 (transitive `IMessageBus`/`IMessageContext` across constructors and methods + allowlist staleness), fixed rule numbering, and added Rule 10 banning optional `GetService<IMartenOutbox>`.
 - [x] **W10 (PR #463):** Added `// Idiom deviation:` comment on `DeleteProvider.cs`; switched `DeleteAttachmentEndpoint` to cascade durable `DeleteAttachmentBlob` and removed its manual save allowlist entry.
 - [x] **W11 (PR #464):** Extracted pure `BoardStore.AllocateNewCard` shared by `BoardStore.CreateCardAsync` and `CreateCardEndpoint.Post`; `CreateCardEndpoint.LoadAsync` no longer mutates board state.
 - [x] **W12 (PR #459):** `CardTurnParked` with a missing card calls `MarkCompleted()`, and `TurnSkipped` now notifies `CardWorkflowSaga` via `CardTurnEnded`.
