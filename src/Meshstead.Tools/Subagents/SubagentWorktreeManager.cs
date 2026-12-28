@@ -173,10 +173,11 @@ public sealed partial class SubagentWorktreeManager(
     public Task ProbeStatusAsync(
         TurnContext ctx,
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
         IReadOnlySet<PersonId>? audience,
         OrgSnapshot? orgSnapshot,
         CancellationToken ct) =>
-        ProbeStatusAsync(Workspaces.For(ctx).Key, run, audience, orgSnapshot, ct);
+        ProbeStatusAsync(Workspaces.For(ctx).Key, run, steps, audience, orgSnapshot, ct);
 
     /// <summary>
     /// Runs a single read-only probe command (with no checkpoint/baseline) to refresh commits ahead,
@@ -185,6 +186,7 @@ public sealed partial class SubagentWorktreeManager(
     public async Task ProbeStatusAsync(
         string workspaceKey,
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
         IReadOnlySet<PersonId>? audience,
         OrgSnapshot? orgSnapshot,
         CancellationToken ct)
@@ -231,7 +233,7 @@ public sealed partial class SubagentWorktreeManager(
         }
 
         var hosts = AllowedGitHosts();
-        if (hosts.Count > 0 && ExtractPrFromRun(run, hosts, audience, orgSnapshot) is { } pr)
+        if (hosts.Count > 0 && ExtractPrFromSteps(steps, hosts, audience, orgSnapshot) is { } pr)
         {
             git.PrUrl = pr.Url;
             git.PrNumber = pr.Number;
@@ -277,10 +279,10 @@ public sealed partial class SubagentWorktreeManager(
     }
 
     /// <summary>
-    /// Extracts the latest valid PR/MR URL from usable, non-withheld tool outputs in <paramref name="run"/>.
+    /// Extracts the latest valid PR/MR URL from usable, non-withheld tool outputs in <paramref name="steps"/>.
     /// </summary>
-    public static (string Url, int Number)? ExtractPrFromRun(
-        SubagentRun run,
+    public static (string Url, int Number)? ExtractPrFromSteps(
+        IReadOnlyList<SubagentStepRecord> steps,
         IReadOnlyCollection<string> allowedGitHosts,
         IReadOnlySet<PersonId>? audience = null,
         OrgSnapshot? orgSnapshot = null)
@@ -289,7 +291,7 @@ public sealed partial class SubagentWorktreeManager(
             return null;
 
         (string Url, int Number)? found = null;
-        foreach (var step in run.Steps.OrderBy(s => s.Step))
+        foreach (var step in steps.OrderBy(s => s.Step))
         {
             foreach (var call in step.Calls)
             {

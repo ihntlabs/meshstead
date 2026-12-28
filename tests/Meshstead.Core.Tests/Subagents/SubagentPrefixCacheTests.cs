@@ -56,8 +56,8 @@ public class SubagentPrefixCacheTests
             SiblingIndex = 1,
         };
 
-        var prompt0 = RunSubagentStepHandler.BuildCleanPrompt(sibling0, agent, "Acme", offered, atLimit: false, microVmContainers: false);
-        var prompt1 = RunSubagentStepHandler.BuildCleanPrompt(sibling1, agent, "Acme", offered, atLimit: false, microVmContainers: false);
+        var prompt0 = RunSubagentStepHandler.BuildCleanPrompt(sibling0, [], agent, "Acme", offered, atLimit: false, microVmContainers: false);
+        var prompt1 = RunSubagentStepHandler.BuildCleanPrompt(sibling1, [], agent, "Acme", offered, atLimit: false, microVmContainers: false);
 
         // System prompt head must be 100% byte-identical across siblings.
         prompt0[0].Role.ShouldBe(ChatRole.System);

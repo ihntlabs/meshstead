@@ -5,6 +5,7 @@ namespace Meshstead.Rooms;
 
 public sealed record ThreadActivitySnapshot(
     IReadOnlyList<SubagentRun> SubagentRuns,
+    IReadOnlyDictionary<Guid, IReadOnlyList<SubagentStepRecord>> SubagentSteps,
     IReadOnlyList<BackgroundProcessWatch> Processes);
 
 /// <summary>
@@ -42,6 +43,20 @@ public sealed class ThreadActivityReader(IQuerySession session)
             .OrderBy(r => r.CreatedAt)
             .ToList();
 
+        var selectedRunIds = selectedRuns.Select(r => r.Id).ToArray();
+        IReadOnlyDictionary<Guid, IReadOnlyList<SubagentStepRecord>> stepsByRun =
+            new Dictionary<Guid, IReadOnlyList<SubagentStepRecord>>();
+        if (selectedRunIds.Length > 0)
+        {
+            var allSteps = await session.Query<SubagentStepRecord>()
+                .Where(s => s.RunId.IsOneOf(selectedRunIds))
+                .OrderBy(s => s.Step)
+                .ToListAsync(ct);
+            stepsByRun = allSteps
+                .GroupBy(s => s.RunId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<SubagentStepRecord>)[.. g]);
+        }
+
         var allProcesses = await session.Query<BackgroundProcessWatch>()
             .Where(w => w.OrgId == orgId && w.RoomId == roomId && w.ThreadId == threadId)
             .OrderByDescending(w => w.StartedAt)
@@ -60,8 +75,25 @@ public sealed class ThreadActivityReader(IQuerySession session)
             .OrderBy(w => w.StartedAt)
             .ToList();
 
-        return new ThreadActivitySnapshot(selectedRuns, selectedProcesses);
+        return new ThreadActivitySnapshot(selectedRuns, stepsByRun, selectedProcesses);
     }
+
+    /// <summary>Queues a batched load of all <see cref="SubagentStepRecord"/> rows for <paramref name="runId"/>, ordered by step.</summary>
+    public static Task<IReadOnlyList<SubagentStepRecord>> QueueStepsOfRun(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid runId) =>
+        batch.Query<SubagentStepRecord>()
+            .Where(s => s.RunId == runId)
+            .OrderBy(s => s.Step)
+            .ToList();
+
+    /// <summary>Loads all <see cref="SubagentStepRecord"/> rows for <paramref name="runId"/>, ordered by step.</summary>
+    public static Task<IReadOnlyList<SubagentStepRecord>> StepsOfRunAsync(
+        IQuerySession session,
+        Guid runId,
+        CancellationToken ct = default) =>
+        session.Query<SubagentStepRecord>()
+            .Where(s => s.RunId == runId)
+            .OrderBy(s => s.Step)
+            .ToListAsync(ct);
 
     public Task<int> CountActiveForCardAsync(Guid cardId, CancellationToken ct = default) =>
         session.Query<SubagentRun>()

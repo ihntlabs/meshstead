@@ -76,6 +76,8 @@ public class ReadPathTests
         new(typeof(SubagentRun), typeof(ThreadActivityReader), StoreReads.Queries,
             "Subagent runs are queried only through ThreadActivityReader (with DelegateTaskTool counting active children for its turn or run), keeping org, room, and thread scoping in one place.",
             [typeof(Meshstead.Tools.Subagents.DelegateTaskTool)]),
+        new(typeof(SubagentStepRecord), typeof(ThreadActivityReader), StoreReads.AnyRead,
+            "Subagent step records are read only through ThreadActivityReader, keeping run and thread scoping in one place."),
         new(typeof(BackgroundProcessWatch), typeof(ThreadActivityReader), StoreReads.Queries,
             "Background process watches are queried only through ThreadActivityReader, keeping org, room, and thread scoping in one place."),
         new(typeof(VaultRequest), typeof(VaultRequestStore), StoreReads.AnyRead,
@@ -125,7 +127,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name, typeof(Meshstead.Egress.WorkspaceEgressGrant).Name, typeof(Meshstead.Egress.EgressApprovalRequest).Name, typeof(Meshstead.BrowserProfiles.BrowserProfile).Name, typeof(Meshstead.WorkspaceBindings.WorkspaceBinding).Name, typeof(Meshstead.WorkspaceBindings.SshWorkspaceTarget).Name, typeof(Meshstead.Agents.ExternalAgentSession).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(SubagentStepRecord).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name, typeof(Meshstead.Config.AdminConfigRequest).Name, typeof(Meshstead.MailCalendar.MailCalConfigRequest).Name, typeof(Meshstead.Knowledge.KnowledgeCollection).Name, typeof(Meshstead.Knowledge.KnowledgeDocument).Name, typeof(Meshstead.Knowledge.KnowledgeChunk).Name, typeof(Meshstead.Webhooks.InboundWebhook).Name, typeof(UserDevice).Name, typeof(DevicePairingCode).Name, typeof(Meshstead.Extensions.ExtensionPack).Name, typeof(Meshstead.Egress.WorkspaceEgressGrant).Name, typeof(Meshstead.Egress.EgressApprovalRequest).Name, typeof(Meshstead.BrowserProfiles.BrowserProfile).Name, typeof(Meshstead.WorkspaceBindings.WorkspaceBinding).Name, typeof(Meshstead.WorkspaceBindings.SshWorkspaceTarget).Name, typeof(Meshstead.Agents.ExternalAgentSession).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

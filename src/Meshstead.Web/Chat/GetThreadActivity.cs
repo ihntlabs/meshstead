@@ -73,7 +73,7 @@ public sealed record SubagentRunView(
     IReadOnlyList<SubagentStepSummaryView> Steps,
     SubagentGitStatusView? Git = null)
 {
-    public static SubagentRunView From(SubagentRun r, AuthorNames names) => new(
+    public static SubagentRunView From(SubagentRun r, IReadOnlyList<SubagentStepRecord> steps, AuthorNames names) => new(
         r.Id,
         r.ParentTurnId,
         r.ParentSubagentRunId,
@@ -102,7 +102,7 @@ public sealed record SubagentRunView(
         r.LastCheckpointAt,
         r.NextRetryAt,
         Truncate(r.RetryReason, 200),
-        [.. r.Steps.OrderBy(s => s.Step).Select(s => new SubagentStepSummaryView(
+        [.. steps.OrderBy(s => s.Step).Select(s => new SubagentStepSummaryView(
             s.Step,
             s.At,
             [.. s.Calls.Select(c => new SubagentCallSummaryView(c.CallId, c.Tool, c.Outcome, c.Withheld, c.SpawnedChildRunId))]))],
@@ -172,7 +172,7 @@ public static class GetThreadActivityEndpoint
         var names = await AuthorNames.LoadAsync(session, thread.OrgId, ct);
         return new ThreadActivityView(
             thread.Id,
-            [.. snapshot.SubagentRuns.Select(r => SubagentRunView.From(r, names))],
+            [.. snapshot.SubagentRuns.Select(r => SubagentRunView.From(r, snapshot.SubagentSteps.GetValueOrDefault(r.Id) ?? [], names))],
             [.. snapshot.Processes.Select(w => BackgroundProcessWatchView.From(w, names))]);
     }
 }

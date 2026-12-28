@@ -20,6 +20,7 @@ namespace Meshstead.Agent.Subagents;
 public sealed record LoadedSubagentCompletion(
     SubagentRun Run,
     SubagentRun? ParentRun = null,
+    SubagentStepRecord? ParentCallStep = null,
     Room? Room = null,
     string? TargetAgentName = null,
     IEventStream<ConversationThread>? ThreadStream = null,
@@ -49,7 +50,13 @@ public static class SubagentRunCompletedHandler
         if (run.ParentSubagentRunId is { } parentSubId)
         {
             var parent = await session.LoadAsync<SubagentRun>(parentSubId, ct);
-            return new LoadedSubagentCompletion(run, ParentRun: parent);
+            SubagentStepRecord? parentCallStep = null;
+            if (parent is not null && !string.IsNullOrWhiteSpace(run.ParentSubagentCallId))
+            {
+                var parentSteps = await ThreadActivityReader.StepsOfRunAsync(session, parentSubId, ct);
+                parentCallStep = parentSteps.LastOrDefault(s => s.Calls.Any(c => c.CallId == run.ParentSubagentCallId));
+            }
+            return new LoadedSubagentCompletion(run, ParentRun: parent, ParentCallStep: parentCallStep);
         }
 
         var batch = session.CreateBatchQuery();
@@ -117,7 +124,7 @@ public static class SubagentRunCompletedHandler
         }
 
         if (run.ParentSubagentRunId is not null)
-            return InjectIntoParentSubagent(run, loaded.ParentRun, session, turnSettings, clock, logger);
+            return InjectIntoParentSubagent(run, loaded.ParentRun, loaded.ParentCallStep, session, turnSettings, clock, logger);
 
         return InjectIntoParentThread(run, loaded.Room!, loaded.TargetAgentName!, loaded.ThreadStream!, session, clock, logger);
     }
@@ -125,6 +132,7 @@ public static class SubagentRunCompletedHandler
     private static OutgoingMessages InjectIntoParentSubagent(
         SubagentRun child,
         SubagentRun? parent,
+        SubagentStepRecord? parentCallStep,
         IDocumentSession session,
         TurnSettings turnSettings,
         TimeProvider clock,
@@ -141,13 +149,14 @@ public static class SubagentRunCompletedHandler
         }
 
         var summary = FormatSubagentBody(child);
-        if (!string.IsNullOrWhiteSpace(child.ParentSubagentCallId))
+        if (!string.IsNullOrWhiteSpace(child.ParentSubagentCallId) && parentCallStep is not null)
         {
-            var call = parent.Steps.SelectMany(s => s.Calls).LastOrDefault(c => c.CallId == child.ParentSubagentCallId);
+            var call = parentCallStep.Calls.LastOrDefault(c => c.CallId == child.ParentSubagentCallId);
             if (call is not null)
             {
                 call.Content = summary;
                 call.Outcome = child.Status == SubagentStatus.Completed ? ToolOutcome.Succeeded : ToolOutcome.Failed;
+                session.Store(parentCallStep);
             }
         }
 

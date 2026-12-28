@@ -11,7 +11,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Release & CI Ops | 1 | 2 | 3 |
 | Security (`S1`-`S28`) | 20 | 8 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
-| Marten 9.59 Storage (`M-S1`-`M-S12`) | 3 | 9 | 12 |
+| Marten 9.59 Storage (`M-S1`-`M-S12`) | 4 | 8 | 12 |
 | Deletion Management (`D1`-`D12`) | 7 | 6 | 13 |
 | Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
 
@@ -26,7 +26,8 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #463:** Durable file cleanup, knowledge outbox, and D11 deletion hygiene (`D5`, `D11`, `W5`, `W10`), plus `SecretHttpBrokerEphemeralTests` thread-safety fix.
 - **PR #464:** Wolverine purity (`W11`, `W13`, `W14`), Security P3 (`S15`, `S20`, `S23`), and native multi-arch Docker publish (`OPS-1`).
 - **PR #466:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
-- **This PR:** Mandatory `IMartenOutbox` helper `MartenOutboxCommit` across all 17 manual-session sites (`W6`) and broadened `IdiomGuardTests` rules 1, 2, 4, 7 plus W6 regression guard (`W9`).
+- **PR #467:** Mandatory `IMartenOutbox` helper `MartenOutboxCommit` across all 17 manual-session sites (`W6`) and broadened `IdiomGuardTests` rules 1, 2, 4, 7 plus W6 regression guard (`W9`).
+- **This PR:** Extracted `SubagentStepRecord` from `SubagentRun.Steps` to eliminate `O(N^2)` step write amplification, with idempotent `SubagentStepsUpgradeInitialData` migration and `ThreadActivityReader`/`ThreadEraser` coverage (`M-S2`).
 
 ---
 
@@ -86,10 +87,10 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [x] **W3 (PR #459):** Added `CardSubagentWaitTimeout`, published `SubagentRunCompleted` on `Cancelled`, and sent `CardSubagentCompleted` on early-return paths.
 - [x] **W4 (PR #459):** `CardWorkflowSaga` tracks `Parked` state, ignores the 30-minute stall timeout while parked on human approval, and reschedules on `CardTurnResumed`.
 - [x] **W5 (PR #463):** `KnowledgeSyncModels` now dispatches `EmbedKnowledgeDocument` through `IMartenOutbox` before the final `SaveChangesAsync`, so embedding jobs commit atomically with the sync.
-- [x] **W6 (this PR):** Added `MartenOutboxCommit` (`Enroll`, `CommitWithMessagesAsync`, `CommitWithMessageAsync`) requiring `IMartenOutbox` unconditionally, fixed the `CheckpointStore.NoteCallEndedAsync` scope-lifetime bug across `SaveChangesAsync`, and replaced all 17 optional `GetService<IMartenOutbox>()` fallbacks across `Meshstead.Agent` and `Meshstead.Tools`.
+- [x] **W6 (PR #467):** Added `MartenOutboxCommit` (`Enroll`, `CommitWithMessagesAsync`, `CommitWithMessageAsync`) requiring `IMartenOutbox` unconditionally, fixed the `CheckpointStore.NoteCallEndedAsync` scope-lifetime bug across `SaveChangesAsync`, and replaced all 17 optional `GetService<IMartenOutbox>()` fallbacks across `Meshstead.Agent` and `Meshstead.Tools`.
 - [x] **W7 (PR #460):** `AdminDeleteMcpEndpoint` now commits DB deletions and cascades durable `RemoveWorkspace` instead of deleting the sandbox workspace before commit.
 - [x] **W8 (PR #459):** Fixed `IdiomGuardTests` Rule 3 to assert `Saga` subclasses inherit `Version` and forbid `.UseOptimisticConcurrency(true)` on sagas.
-- [x] **W9 (this PR):** Broadened `IdiomGuardTests` Rule 1 (transitive helper `SaveChangesAsync`/`SaveChanges` + allowlist staleness), Rule 2 (interface/abstract resolution + `[Entity]`/`[Aggregate]` `[NonTransactional]` check), Rule 4 (any `Events.Append`/`AppendOptimistic` in source and compiled IL), and Rule 7 (transitive `IMessageBus`/`IMessageContext` across constructors and methods + allowlist staleness), fixed rule numbering, and added Rule 10 banning optional `GetService<IMartenOutbox>`.
+- [x] **W9 (PR #467):** Broadened `IdiomGuardTests` Rule 1 (transitive helper `SaveChangesAsync`/`SaveChanges` + allowlist staleness), Rule 2 (interface/abstract resolution + `[Entity]`/`[Aggregate]` `[NonTransactional]` check), Rule 4 (any `Events.Append`/`AppendOptimistic` in source and compiled IL), and Rule 7 (transitive `IMessageBus`/`IMessageContext` across constructors and methods + allowlist staleness), fixed rule numbering, and added Rule 10 banning optional `GetService<IMartenOutbox>`.
 - [x] **W10 (PR #463):** Added `// Idiom deviation:` comment on `DeleteProvider.cs`; switched `DeleteAttachmentEndpoint` to cascade durable `DeleteAttachmentBlob` and removed its manual save allowlist entry.
 - [x] **W11 (PR #464):** Extracted pure `BoardStore.AllocateNewCard` shared by `BoardStore.CreateCardAsync` and `CreateCardEndpoint.Post`; `CreateCardEndpoint.LoadAsync` no longer mutates board state.
 - [x] **W12 (PR #459):** `CardTurnParked` with a missing card calls `MarkCompleted()`, and `TurnSkipped` now notifies `CardWorkflowSaga` via `CardTurnEnded`.
@@ -101,7 +102,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 ## 4. Marten 9.59 Storage Growth (`M-S1`-`M-S12`)
 
 - [ ] **M-S1 (P1):** Large tool outputs can be persisted up to 4 times (`ToolCallCompleted.Content`, `TurnStepRecord`, `ToolRun.Reply`, `Artifact`) and never purged until thread deletion. **Next step:** store each result once in a content document keyed by turn and call, keep a preview + length + content id in the event and step, and add an org retention setting.
-- [ ] **M-S2 (P1):** `SubagentRun.Steps` is rewritten on every decision and tool call (`O(N^2)` write amplification in `RunSubagentStepHandler.cs`). **Next step:** extract `SubagentStepRecord` keyed by run and step, keeping only status, counters, and final result on `SubagentRun`.
+- [x] **M-S2 (this PR):** Extracted standalone `SubagentStepRecord` (keyed by `{runId:N}:{step}`, indexed by `(RunId, Step)` and `ParentThreadId`) from `SubagentRun.Steps` so step and pending-call commits are `O(1)`. Added idempotent `SubagentStepsUpgradeInitialData` migration, `ReadPathTests` guard for `ThreadActivityReader`, and `ThreadEraser`/`SweepDeletedThreadHandler` cleanup.
 - [x] **M-S3 (PR #461):** `TurnWriter.WriteUnderLockAsync` patches `Reasoning`, `ReasoningItems`, and `ReasoningSource` off `TurnStepRecord` once a turn settles (same-turn replay stays intact).
 - [ ] **M-S4 (P2):** Chat event streams grow without bound; `ThreadCompacted` shortens prompts only. **Next step:** evaluate linked continuation threads + `UseArchivedStreamPartitioning` after `M-S1` and `M-S2` land.
 - [ ] **M-S5 (P3):** `TurnLeaseExtended` appends permanent events every >=15s for external/A2A turns (`RunExternalAgentTurnHandler.cs`, `RunA2aAgentTurnHandler.cs`). **Next step:** move lease heartbeats to an in-place `TurnLease` document.

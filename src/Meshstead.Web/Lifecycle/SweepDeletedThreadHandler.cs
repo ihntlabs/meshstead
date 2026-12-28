@@ -48,6 +48,7 @@ public static class SweepDeletedThreadHandler
         checkpoints.DeleteCheckpointsOfThread(session, m.ThreadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == m.ThreadId);
         session.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.ThreadId == m.ThreadId);
+        session.DeleteWhere<Meshstead.Subagents.SubagentStepRecord>(s => s.ParentThreadId == m.ThreadId);
         session.DeleteWhere<BackgroundProcessWatch>(w => w.ThreadId == m.ThreadId);
         session.DeleteWhere<EgressApprovalRequest>(r => r.ThreadId == m.ThreadId);
         session.DeleteWhere<ChannelMessageLink>(l => l.ThreadId == m.ThreadId);

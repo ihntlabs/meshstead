@@ -58,6 +58,7 @@ public static class RunSubagentStepHandler
         ISubagentWorktreeManager? worktrees = null)
     {
         SubagentRun? run;
+        IReadOnlyList<SubagentStepRecord> steps;
         ConversationThread? thread;
         Room? room;
         AgentDefinition? targetAgent;
@@ -78,6 +79,7 @@ public static class RunSubagentStepHandler
                 return;
 
             var batch = q.CreateBatchQuery();
+            var stepsRead = ThreadActivityReader.QueueStepsOfRun(batch, cmd.RunId);
             var threadRead = batch.Load<ConversationThread>(run.ParentThreadId);
             var roomRead = batch.Load<Room>(run.RoomId);
             var targetAgentRead = batch.Load<AgentDefinition>(run.TargetAgentId);
@@ -88,6 +90,7 @@ public static class RunSubagentStepHandler
             var mcpRead = batch.Query<McpServer>().Where(m => m.OrgId == run.OrgId && m.Enabled).ToList();
             await batch.Execute(ct);
 
+            steps = await stepsRead;
             thread = await threadRead;
             room = await roomRead;
             targetAgent = await targetAgentRead;
@@ -194,8 +197,8 @@ public static class RunSubagentStepHandler
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
             var prunedOutputs = await PruneAndArchiveStepsAsync(
-                run, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
-            var prompt = BuildCleanPrompt(run, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
+                run, steps, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
+            var prompt = BuildCleanPrompt(run, steps, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
 
             IChatClient client;
             try
@@ -315,7 +318,7 @@ public static class RunSubagentStepHandler
                 var finalStatus = string.IsNullOrWhiteSpace(assistantText) ? SubagentStatus.Failed : SubagentStatus.Completed;
                 if (run.Git is not null && worktrees is not null)
                 {
-                    await worktrees.ProbeStatusAsync(turnCtx, run, currentAudience, orgSnapshot, ct);
+                    await worktrees.ProbeStatusAsync(turnCtx, run, steps, currentAudience, orgSnapshot, ct);
                     if (finalStatus == SubagentStatus.Completed)
                         await worktrees.CleanupIfCleanAsync(turnCtx, run, ct);
                 }
@@ -374,7 +377,7 @@ public static class RunSubagentStepHandler
             .Where(c => c.SpawnedChildRunId is not null)
             .Select(c => c.SpawnedChildRunId!.Value)
             .ToList();
-        var usedIds = run.Steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
+        var usedIds = steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
 
         foreach (var reqCall in pendingStep.RequestedCalls)
         {
@@ -432,8 +435,13 @@ public static class RunSubagentStepHandler
                 return;
         }
 
-        var stepRecord = new SubagentStep
+        var stepRecord = new SubagentStepRecord
         {
+            Id = SubagentStepRecord.IdFor(run.Id, cmd.Step),
+            RunId = run.Id,
+            OrgId = run.OrgId,
+            RoomId = run.RoomId,
+            ParentThreadId = run.ParentThreadId,
             Step = cmd.Step,
             AssistantText = pendingStep.AssistantText,
             Reasoning = pendingStep.Reasoning,
@@ -444,13 +452,8 @@ public static class RunSubagentStepHandler
 
         if (run.Git is not null && worktrees is not null && cmd.Step % ISubagentWorktreeManager.ProbeIntervalSteps == 0)
         {
-            var probeRun = new SubagentRun
-            {
-                Id = run.Id,
-                Steps = [.. run.Steps, stepRecord],
-                Git = run.Git,
-            };
-            await worktrees.ProbeStatusAsync(turnCtx, probeRun, currentAudience, orgSnapshot, ct);
+            IReadOnlyList<SubagentStepRecord> allSteps = [.. steps, stepRecord];
+            await worktrees.ProbeStatusAsync(turnCtx, run, allSteps, currentAudience, orgSnapshot, ct);
         }
 
         await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, turnSettings, subagentSettings, clock, ct, run.Git);
@@ -535,7 +538,7 @@ public static class RunSubagentStepHandler
         IDocumentStore store,
         IServiceScopeFactory scopes,
         RunSubagentStep cmd,
-        SubagentStep stepRecord,
+        SubagentStepRecord stepRecord,
         List<Guid> spawnedChildren,
         TurnSettings turnSettings,
         SubagentSettings subagentSettings,
@@ -553,7 +556,7 @@ public static class RunSubagentStepHandler
             return;
 
         var now = clock.GetUtcNow();
-        run.Steps.Add(stepRecord);
+        session.Store(stepRecord);
         run.Step = cmd.Step;
         run.PendingStep = null;
         run.LastCheckpointAt = now;
@@ -773,8 +776,13 @@ public static class RunSubagentStepHandler
         var now = clock.GetUtcNow();
         if (finalStep is { } step && run.Step < step)
         {
-            run.Steps.Add(new SubagentStep
+            session.Store(new SubagentStepRecord
             {
+                Id = SubagentStepRecord.IdFor(run.Id, step),
+                RunId = run.Id,
+                OrgId = run.OrgId,
+                RoomId = run.RoomId,
+                ParentThreadId = run.ParentThreadId,
                 Step = step,
                 AssistantText = resultSummary,
                 Reasoning = reasoning,
@@ -822,6 +830,7 @@ public static class RunSubagentStepHandler
 
     private static async Task<IReadOnlyDictionary<(int Step, string CallId), string>?> PruneAndArchiveStepsAsync(
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
         IReadOnlySet<PersonId> audience,
         OrgSnapshot orgSnapshot,
         CompactionSettings? compactionSettings,
@@ -831,10 +840,10 @@ public static class RunSubagentStepHandler
         CancellationToken ct)
     {
         var compaction = compactionSettings ?? new CompactionSettings();
-        if (run.Steps.Count <= compaction.PruneKeepRecentSteps)
+        if (steps.Count <= compaction.PruneKeepRecentSteps)
             return null;
 
-        var ordered = run.Steps.OrderBy(s => s.Step).ToList();
+        var ordered = steps.OrderBy(s => s.Step).ToList();
         var turnSteps = ordered.Select(s => new TurnStepRecord
         {
             Id = $"{run.Id:N}:{s.Step}",
@@ -930,6 +939,7 @@ public static class RunSubagentStepHandler
 
     internal static IList<ChatMessage> BuildCleanPrompt(
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
         AgentDefinition targetAgent,
         string? orgName,
         IReadOnlyList<ToolDefinition> offered,
@@ -1005,7 +1015,7 @@ public static class RunSubagentStepHandler
                 || VisibilityPolicy.UsableFor(audience, RecordVisibility.From(call.Scope), orgSnapshot));
 
         var redactAfterStep = false;
-        foreach (var step in run.Steps.OrderBy(s => s.Step))
+        foreach (var step in steps.OrderBy(s => s.Step))
         {
             var stepWithheldRetroactively = redactAfterStep || step.Calls.Any(c => !c.Withheld && !IsCallUsable(c));
             if (stepWithheldRetroactively) redactAfterStep = true;
