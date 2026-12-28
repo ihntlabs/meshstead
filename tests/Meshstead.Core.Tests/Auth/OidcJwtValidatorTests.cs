@@ -272,6 +272,35 @@ public class OidcJwtValidatorTests
     }
 
     [Fact]
+    public void parses_groups_claim_distinguishing_omitted_empty_and_populated()
+    {
+        using var rsa = RSA.Create(2048);
+        var jwk = ExportRsaJwk(rsa, "rsa-1", "RS256");
+
+        var omittedClaims = DefaultClaims();
+        OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", omittedClaims), [jwk], Issuer, ClientId, Nonce, Clock)
+            .Groups.ShouldBeNull();
+
+        var emptyArrayClaims = DefaultClaims();
+        emptyArrayClaims["groups"] = Array.Empty<string>();
+        var emptyArrayGroups = OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", emptyArrayClaims), [jwk], Issuer, ClientId, Nonce, Clock).Groups;
+        emptyArrayGroups.ShouldNotBeNull();
+        emptyArrayGroups.ShouldBeEmpty();
+
+        var emptyStringClaims = DefaultClaims();
+        emptyStringClaims["groups"] = "   ";
+        var emptyStringGroups = OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", emptyStringClaims), [jwk], Issuer, ClientId, Nonce, Clock).Groups;
+        emptyStringGroups.ShouldNotBeNull();
+        emptyStringGroups.ShouldBeEmpty();
+
+        var populatedClaims = DefaultClaims();
+        populatedClaims["groups"] = new[] { " eng ", "", "ops" };
+        var populatedGroups = OidcJwtValidator.ValidateIdToken(SignRsaJwt(rsa, "rsa-1", "RS256", populatedClaims), [jwk], Issuer, ClientId, Nonce, Clock).Groups;
+        populatedGroups.ShouldNotBeNull();
+        populatedGroups.ShouldBe(["eng", "ops"]);
+    }
+
+    [Fact]
     public async Task discover_async_rejects_mismatched_issuer_in_discovery_document()
     {
         var handler = new StubDiscoveryHandler("""

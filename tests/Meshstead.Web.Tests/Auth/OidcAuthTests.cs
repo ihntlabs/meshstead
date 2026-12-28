@@ -794,6 +794,27 @@ public class OidcAuthTests(MeshsteadFixture f) : IAsyncLifetime
         });
         revCb1.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.ReauthRequired}");
 
+        // Missing auth_time -> 302 reauth_required.
+        _idp.NextAuthTime = null;
+        var revResMissing = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}");
+            s.Post.Json(new { }).ToUrl("/api/me/reverify/oidc");
+            s.StatusCodeShouldBe(200);
+        });
+        var revBodyMissing = await revResMissing.ReadAsJsonAsync<ReverifyOidcResponse>();
+        var revStateMissing = HttpUtility.ParseQueryString(new Uri(revBodyMissing!.AuthorizeUrl).Query)["state"]!;
+        var revCodeMissing = _idp.IssueCodeForAuthorizeUrl(revBodyMissing.AuthorizeUrl);
+        var revCbMissing = await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", $"meshstead.auth={authCookie}; {OidcHelpers.CorrelationCookieName}={ExtractCorrelationCookie(revResMissing)}");
+            s.Get.Url($"/api/auth/oidc/callback?code={Uri.EscapeDataString(revCodeMissing)}&state={Uri.EscapeDataString(revStateMissing)}");
+            s.StatusCodeShouldBe(302);
+        });
+        revCbMissing.Context.Response.Headers.Location.ToString().ShouldBe($"/settings/account?tab=sign-in&sso_error={OidcErrorCodes.ReauthRequired}");
+
         // Wrong subject -> 302 reauth_mismatch.
         _idp.NextAuthTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         _idp.NextSubject = "sub-someone-else";

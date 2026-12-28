@@ -287,55 +287,91 @@ internal static class OidcHelpers
         OutgoingMessages cascade,
         CancellationToken ct)
     {
-        if (claimGroups is null || claimGroups.Count == 0) return;
+        if (claimGroups is null) return;
 
         var claimSet = claimGroups
             .Where(c => !string.IsNullOrWhiteSpace(c))
             .Select(c => c.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (claimSet.Count == 0) return;
 
         var orgGroups = await querySession.Query<OrgGroup>()
             .Where(g => g.OrgId == orgId && g.ExternalClaim != null)
             .ToListAsync(ct);
+        if (orgGroups.Count == 0) return;
 
-        var matched = orgGroups
-            .Where(g => !string.IsNullOrWhiteSpace(g.ExternalClaim) && claimSet.Contains(g.ExternalClaim.Trim()))
-            .ToList();
-        if (matched.Count == 0) return;
+        var matchedIds = new HashSet<Guid>();
+        var removedIds = new HashSet<Guid>();
 
-        foreach (var group in matched)
+        foreach (var group in orgGroups)
         {
-            if (!group.Members.Contains(personId))
+            if (string.IsNullOrWhiteSpace(group.ExternalClaim)) continue;
+
+            if (claimSet.Contains(group.ExternalClaim.Trim()))
             {
-                group.Members.Add(personId);
+                matchedIds.Add(group.Id);
+                if (!group.Members.Contains(personId))
+                {
+                    group.Members.Add(personId);
+                    if (!group.ExternalMembers.Contains(personId))
+                        group.ExternalMembers.Add(personId);
+                    group.UpdatedAt = now;
+                    ops.Add(MartenOps.Store(group));
+                }
+            }
+            else if (group.ExternalMembers.Remove(personId))
+            {
+                group.Members.Remove(personId);
                 group.UpdatedAt = now;
                 ops.Add(MartenOps.Store(group));
+                removedIds.Add(group.Id);
             }
         }
 
-        var matchedIds = matched.Select(g => g.Id).ToHashSet();
+        if (matchedIds.Count == 0 && removedIds.Count == 0) return;
+
         var openRooms = await querySession.Query<Room>()
             .Where(r => r.OrgId == orgId && r.Kind == RoomKind.Shared && r.OpenToGroup && r.GroupId != null && r.DeletingAt == null)
             .ToListAsync(ct);
 
-        foreach (var room in openRooms.Where(r => r.GroupId is { } gid && matchedIds.Contains(gid)))
+        foreach (var room in openRooms)
         {
-            if (room.HasMember(new PersonId(personId))) continue;
-            List<Guid> before = [.. room.People];
-            RoomOwnership.Join(room, personId, now);
-            ops.Add(MartenOps.Update(room));
-            ops.Add(MartenOps.Insert(new RoomAudit
+            if (room.GroupId is not { } gid) continue;
+
+            if (matchedIds.Contains(gid) && !room.HasMember(new PersonId(personId)))
             {
-                Id = Guid.NewGuid(),
-                RoomId = room.Id,
-                OrgId = room.OrgId,
-                Kind = RoomEventKind.PeopleChanged,
-                Actor = personId,
-                Subject = personId,
-                At = now,
-            }));
-            cascade.Add(LifecycleNotice.RoomChanged(room, before));
+                List<Guid> before = [.. room.People];
+                RoomOwnership.Join(room, personId, now);
+                ops.Add(MartenOps.Update(room));
+                ops.Add(MartenOps.Insert(new RoomAudit
+                {
+                    Id = Guid.NewGuid(),
+                    RoomId = room.Id,
+                    OrgId = room.OrgId,
+                    Kind = RoomEventKind.PeopleChanged,
+                    Actor = personId,
+                    Subject = personId,
+                    At = now,
+                }));
+                cascade.Add(LifecycleNotice.RoomChanged(room, before));
+            }
+            else if (removedIds.Contains(gid) && room.HasMember(new PersonId(personId)) && room.Owner != personId)
+            {
+                List<Guid> before = [.. room.People];
+                room.People.Remove(personId);
+                room.JoinedAt.Remove(personId);
+                ops.Add(MartenOps.Update(room));
+                ops.Add(MartenOps.Insert(new RoomAudit
+                {
+                    Id = Guid.NewGuid(),
+                    RoomId = room.Id,
+                    OrgId = room.OrgId,
+                    Kind = RoomEventKind.PeopleChanged,
+                    Actor = personId,
+                    Subject = personId,
+                    At = now,
+                }));
+                cascade.Add(LifecycleNotice.RoomChanged(room, before));
+            }
         }
     }
 }

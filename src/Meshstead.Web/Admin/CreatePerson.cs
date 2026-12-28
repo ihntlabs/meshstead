@@ -78,7 +78,7 @@ public static class CreatePersonEndpoint
             CreatedAt = now,
         };
         var emailSent = email is not null && openRooms.SystemEmail is { Enabled: true };
-        var invite = Invite.Issue(person.Id, now, sentToEmail: emailSent ? email : null);
+        var (invite, inviteCode) = Invite.Issue(person.Id, now, sentToEmail: emailSent ? email : null);
 
         List<IMartenOp> ops = [];
         var cascade = new OutgoingMessages();
@@ -103,7 +103,7 @@ public static class CreatePersonEndpoint
         if (emailSent)
         {
             var orgName = openRooms.Org?.Name ?? "Meshstead";
-            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(invite.Id)}";
+            var link = $"{publicUrl.Value.ToString().TrimEnd('/')}/register?code={Uri.EscapeDataString(inviteCode)}";
             cascade.Add(new SendSystemEmail(
                 caller.OrgId,
                 email!,
@@ -112,6 +112,6 @@ public static class CreatePersonEndpoint
                 "invite"));
         }
 
-        return (new PersonCreated(person.Id, invite.Id, emailSent), Storage.Insert(person), Storage.Insert(invite), ops, cascade);
+        return (new PersonCreated(person.Id, inviteCode, emailSent), Storage.Insert(person), Storage.Insert(invite), ops, cascade);
     }
 }

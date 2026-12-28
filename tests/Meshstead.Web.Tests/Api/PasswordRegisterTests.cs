@@ -64,7 +64,7 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<Invite> InviteAsync(string code)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<Invite>(code)).ShouldNotBeNull();
+        return (await q.LoadAsync<Invite>(Invite.HashCode(code))).ShouldNotBeNull();
     }
 
     private async Task<string> NewLinkAsync(Guid admin, Guid person)
@@ -82,7 +82,7 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task EditInviteAsync(string code, Action<Invite> change)
     {
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
-        var invite = (await session.LoadAsync<Invite>(code))!;
+        var invite = (await session.LoadAsync<Invite>(Invite.HashCode(code)))!;
         change(invite);
         session.Store(invite);
         await session.SaveChangesAsync();
@@ -232,7 +232,7 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
         await NewLinkAsync(setup.PersonId, amanda.PersonId);
         (await Invites.ClaimAsync(store, withdrawn, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeFalse("a withdrawn invite");
         await using (var q = f.Query())
-            (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldBeNull("the withdrawn invite is not put back");
+            (await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode))).ShouldBeNull("the withdrawn invite is not put back");
 
         var gus = await f.AddPersonAsync(setup.PersonId, "Gus");
         var expired = await InviteAsync(gus.InviteCode);

@@ -334,7 +334,7 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         // Issue a recovery invite for Bob and complete password registration -> cascades RecoveryCompleted
-        var recoveryInvite = Invite.Issue(invited.PersonId, DateTimeOffset.UtcNow, isRecovery: true);
+        var (recoveryInvite, recoveryCode) = Invite.Issue(invited.PersonId, DateTimeOffset.UtcNow, isRecovery: true);
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
             session.Store(recoveryInvite);
@@ -346,7 +346,7 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
             {
                 s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
-                s.Post.Json(new CompletePasswordRegistration(recoveryInvite.Id, null, "new correct horse battery", "Invalid/Zone"))
+                s.Post.Json(new CompletePasswordRegistration(recoveryCode, null, "new correct horse battery", "Invalid/Zone"))
                     .ToUrl("/api/auth/password/register");
                 s.StatusCodeShouldBe(204);
             })));

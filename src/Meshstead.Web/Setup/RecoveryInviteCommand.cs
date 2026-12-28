@@ -98,7 +98,7 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
         }
 
         var now = clock.GetUtcNow();
-        var invite = Invite.Issue(person.Id, now, isRecovery: true);
+        var (invite, inviteCode) = Invite.Issue(person.Id, now, isRecovery: true);
         await using (var s = store.LightweightSession())
         {
             s.DeleteWhere<Invite>(i => i.PersonId == person.Id && i.UsedAt == null);
@@ -108,7 +108,7 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
         }
 
         var baseUrl = publicUrl.Value.ToString().TrimEnd('/');
-        Output.WriteLine($"{baseUrl}/register?code={Uri.EscapeDataString(invite.Id)}");
+        Output.WriteLine($"{baseUrl}/register?code={Uri.EscapeDataString(inviteCode)}");
         Output.WriteLine($"Expires in 1 hour ({invite.ExpiresAt.ToString("O", CultureInfo.InvariantCulture)}).");
         Output.WriteLine("Note: under SSO-only this is a single local sign-in; disable SSO-only or link SSO before signing out.");
         return true;

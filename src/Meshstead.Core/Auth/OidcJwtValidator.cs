@@ -283,7 +283,7 @@ public static class OidcJwtValidator
         if (el.ValueKind == JsonValueKind.String)
         {
             var val = el.GetString();
-            return string.IsNullOrWhiteSpace(val) ? null : [val.Trim()];
+            return string.IsNullOrWhiteSpace(val) ? [] : [val.Trim()];
         }
         if (el.ValueKind != JsonValueKind.Array) return null;
         var list = new List<string>();
@@ -292,7 +292,7 @@ public static class OidcJwtValidator
             if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s && !string.IsNullOrWhiteSpace(s))
                 list.Add(s.Trim());
         }
-        return list.Count > 0 ? list : null;
+        return list;
     }
 
     private static DateTimeOffset? GetOptionalUnixTimestamp(JsonElement obj, string prop)
