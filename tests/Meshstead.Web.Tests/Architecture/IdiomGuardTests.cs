@@ -51,11 +51,18 @@ public class IdiomGuardTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
+        var stale = PermanentSaveChangesExceptions
+            .Where(e => !callers.Contains(e, StringComparer.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        stale.ShouldBeEmpty(
+            "PermanentSaveChangesExceptions contains stale entries that no longer call SaveChangesAsync/SaveChanges on an injected IDocumentSession:\n");
+
         var unexpected = callers
             .Where(c => !PermanentSaveChangesExceptions.Contains(c))
             .ToList();
         unexpected.ShouldBeEmpty(
-            "Wolverine endpoints/handlers taking IDocumentSession must rely on AutoApplyTransactions() instead of calling SaveChangesAsync():\n");
+            "Wolverine endpoints/handlers taking IDocumentSession must rely on AutoApplyTransactions() instead of calling SaveChangesAsync() (directly or via helpers):\n");
     }
 
     private static bool IsWolverineEndpointOrHandler(IType type)
@@ -77,7 +84,7 @@ public class IdiomGuardTests
         if (clr is null)
             return false;
 
-        // Collect methods on this type that inject IDocumentSession directly.
+        // Seed BFS with methods on this type that inject IDocumentSession directly.
         var sessionMethods = clr.GetMethods(Declared)
             .Where(m => m.GetParameters().Any(p => p.ParameterType == typeof(IDocumentSession)))
             .Select(m => m.Name)
@@ -86,27 +93,67 @@ public class IdiomGuardTests
         if (sessionMethods.Count == 0)
             return false;
 
-        // Check ArchUnitNET MethodCallDependencies on those methods (ArchUnitNET folds async state machines into the declaring method/type).
+        var typesByFullName = ArchitectureModel.Source.Types
+            .GroupBy(t => t.FullName, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<(IType Type, string MemberName)>();
+
         foreach (var member in archType.Members)
         {
             var memberName = member.Name.Split('(')[0];
-            if (!sessionMethods.Contains(memberName))
+            if (sessionMethods.Contains(memberName) && visited.Add($"{archType.FullName}::{member.Name}"))
+                queue.Enqueue((archType, member.Name));
+        }
+
+        while (queue.Count > 0)
+        {
+            var (currentType, currentMemberFullName) = queue.Dequeue();
+            var currentMember = currentType.Members.FirstOrDefault(m => m.Name == currentMemberFullName);
+            if (currentMember is null)
                 continue;
 
-            var callsSave = member.Dependencies
-                .OfType<MethodCallDependency>()
-                .Any(call =>
-                    call.TargetMember.Name.StartsWith("SaveChangesAsync(", StringComparison.Ordinal)
-                    && call.TargetMember.DeclaringType?.FullName is "Marten.IDocumentSession" or "JasperFx.Core.IDocumentOperations");
+            foreach (var call in currentMember.Dependencies.OfType<MethodCallDependency>())
+            {
+                var target = call.TargetMember;
+                var targetTypeFullName = target.DeclaringType?.FullName;
+                if (targetTypeFullName is null)
+                    continue;
 
-            if (callsSave)
-                return true;
+                var targetShortName = target.Name.Split('(')[0];
+                if (targetShortName is "SaveChangesAsync" or "SaveChanges"
+                    && targetTypeFullName is "Marten.IDocumentSession" or "JasperFx.Core.IDocumentOperations")
+                {
+                    return true;
+                }
+
+                // Follow calls into helpers that receive IDocumentSession as a parameter (ignoring unrelated manual-session helpers).
+                if (!targetTypeFullName.StartsWith("Meshstead", StringComparison.Ordinal))
+                    continue;
+
+                var takesSession = target.Name.Contains("Marten.IDocumentSession", StringComparison.Ordinal);
+                var sameOrNestedType = targetTypeFullName == archType.FullName
+                    || targetTypeFullName.StartsWith(archType.FullName + "+", StringComparison.Ordinal);
+                if (!takesSession && !sameOrNestedType)
+                    continue;
+
+                if (!typesByFullName.TryGetValue(targetTypeFullName, out var targetArchType))
+                    continue;
+
+                // Match the specific target overload so calling a non-saving helper on a class with other saving methods doesn't false-positive.
+                foreach (var nextMember in targetArchType.Members.Where(m => m.Name == target.Name))
+                {
+                    if (visited.Add($"{targetArchType.FullName}::{nextMember.Name}"))
+                        queue.Enqueue((targetArchType, nextMember.Name));
+                }
+            }
         }
 
         return false;
     }
 
-    // ---- 2. No [WolverineGet] depends directly or transitively on IDocumentSession without [NonTransactional] ----
+    // ---- 2. No [WolverineGet] depends directly or transitively on IDocumentSession (or persistence-loading attributes) without [NonTransactional] ----
 
     [Fact]
     public void wolverine_get_endpoints_do_not_depend_on_document_session()
@@ -135,18 +182,36 @@ public class IdiomGuardTests
 
             foreach (var method in getMethods.Concat(beforeMethods))
             {
-                if (method.GetParameters().Any(p => DependsOnDocumentSession(p.ParameterType)))
-                    offenders.Add($"{type.Name}.{method.Name}");
+                foreach (var param in method.GetParameters())
+                {
+                    if (DependsOnAny(param.ParameterType, typeof(IDocumentSession)))
+                        offenders.Add($"{type.Name}.{method.Name}({param.Name}: {param.ParameterType.Name})");
+
+                    if (param.GetCustomAttributes(inherit: false).Any(a => LoadsADocument(a.GetType())))
+                        offenders.Add($"{type.Name}.{method.Name}([{string.Join(",", param.GetCustomAttributes(inherit: false).Where(a => LoadsADocument(a.GetType())).Select(a => a.GetType().Name))}] {param.Name})");
+                }
             }
         }
 
         var distinct = offenders.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         distinct.ShouldBeEmpty(
-            "[WolverineGet] endpoints must use IQuerySession (or [NonTransactional]), never IDocumentSession directly or transitively:\n");
+            "[WolverineGet] endpoints must use IQuerySession (or [NonTransactional]), never IDocumentSession directly/transitively or [Entity]/[Aggregate] without [NonTransactional]:\n");
     }
 
-    private static bool DependsOnDocumentSession(Type root)
+    private static readonly string[] PersistenceNamespaces = ["Wolverine.Persistence", "Wolverine.Marten", "Wolverine.Http.Marten"];
+
+    private static bool LoadsADocument(Type attribute) =>
+        attribute.Namespace is { } ns && PersistenceNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal));
+
+    private static readonly Lazy<Type[]> ConcreteMeshsteadTypes = new(() =>
+        ArchitectureModel.Assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsInterface && !t.IsAbstract && t.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
+            .ToArray());
+
+    private static bool DependsOnAny(Type root, params Type[] targets)
     {
+        var targetSet = targets.ToHashSet();
         var visited = new HashSet<Type>();
         var queue = new Queue<Type>();
         queue.Enqueue(root);
@@ -157,11 +222,21 @@ public class IdiomGuardTests
             if (!visited.Add(current))
                 continue;
 
-            if (current == typeof(IDocumentSession))
+            if (targetSet.Contains(current))
                 return true;
 
             if (current.Assembly.GetName().Name?.StartsWith("Meshstead", StringComparison.Ordinal) != true)
                 continue;
+
+            if (current.IsInterface || current.IsAbstract)
+            {
+                foreach (var impl in ConcreteMeshsteadTypes.Value)
+                {
+                    if (current.IsAssignableFrom(impl))
+                        queue.Enqueue(impl);
+                }
+                continue;
+            }
 
             foreach (var ctor in current.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
             {
@@ -203,7 +278,7 @@ public class IdiomGuardTests
             "Wolverine.Saga subclasses inherit int Version for numeric-revision optimistic concurrency automatically; do not call .UseOptimisticConcurrency(true) on a Saga (it throws at runtime):\n");
     }
 
-    // ---- 4. No raw Events.Append on ConversationThread outside FetchForExclusiveWriting ----
+    // ---- 4. No raw Events.Append / Events.AppendOptimistic anywhere in src/ (source + IL check) ----
 
     [Fact]
     public void no_raw_events_append_on_conversation_thread()
@@ -214,16 +289,42 @@ public class IdiomGuardTests
         foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
             var text = File.ReadAllText(file);
-            if (Regex.IsMatch(text, @"\bEvents\.Append(?:Optimistic)?\s*\(\s*threadId\b"))
+            if (Regex.IsMatch(text, @"\bEvents\.Append(?:Optimistic)?\s*\("))
             {
                 var rel = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
                 offenders.Add(rel);
             }
         }
 
-        offenders.Sort(StringComparer.Ordinal);
+        var eventStoreTypes = new HashSet<string>(StringComparer.Ordinal)
+        {
+            typeof(IDocumentSession).GetProperty("Events")!.PropertyType.FullName!,
+            "JasperFx.Events.IEventOperations",
+            "Marten.Events.IEventStoreOperations",
+        };
+
+        foreach (var archType in ArchitectureModel.Source.Types)
+        {
+            foreach (var member in archType.Members)
+            {
+                var hasAppendCall = member.Dependencies
+                    .OfType<MethodCallDependency>()
+                    .Any(call =>
+                    {
+                        var targetType = call.TargetMember.DeclaringType?.FullName;
+                        var methodName = call.TargetMember.Name.Split('(')[0];
+                        return targetType is not null
+                            && eventStoreTypes.Contains(targetType)
+                            && methodName is "Append" or "AppendOptimistic";
+                    });
+                if (hasAppendCall)
+                    offenders.Add($"{archType.FullName}.{member.Name.Split('(')[0]}");
+            }
+        }
+
+        offenders = offenders.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         offenders.ShouldBeEmpty(
-            "ConversationThread writes must use FetchForExclusiveWriting<ConversationThread>, never raw Events.Append(threadId, ...):\n");
+            "ConversationThread writes must use FetchForExclusiveWriting<ConversationThread>, never raw Events.Append(...):\n");
     }
 
     // ---- 5. Multi-endpoint classes must consume class-level LoadAsync/Validate/Before outputs ----
@@ -323,7 +424,7 @@ public class IdiomGuardTests
             "Every durable message in Meshstead.Messages (and durable-routed messages) must carry [MessageIdentity(\"meshstead.*.v1\")]:\n");
     }
 
-    // ---- 7. No Wolverine HTTP endpoint injects IMessageBus ----
+    // ---- 7. No Wolverine HTTP endpoint injects IMessageBus / IMessageContext directly or transitively ----
 
     private static readonly HashSet<string> PermanentMessageBusExceptions = new(StringComparer.Ordinal)
     {
@@ -334,23 +435,40 @@ public class IdiomGuardTests
     [Fact]
     public void http_endpoints_do_not_inject_message_bus()
     {
-        var offenders = WebAssembly.GetTypes()
-            .Where(IsHttpEndpointType)
-            .Where(t => t.GetMethods(Declared).Any(m =>
+        var offenders = new List<string>();
+
+        foreach (var type in WebAssembly.GetTypes().Where(IsHttpEndpointType))
+        {
+            var ctorDepends = !(type.IsAbstract && type.IsSealed)
+                && type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    .Any(c => c.GetParameters().Any(p => DependsOnAny(p.ParameterType, typeof(IMessageBus), typeof(IMessageContext))));
+
+            var methodDepends = type.GetMethods(Declared).Any(m =>
                 (m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any()
                     || m.Name is "LoadAsync" or "Load"
                     || m.Name.StartsWith("Validate", StringComparison.Ordinal)
-                    || m.Name.StartsWith("Before", StringComparison.Ordinal))
-                && m.GetParameters().Any(p => p.ParameterType == typeof(IMessageBus))))
-            .Select(t => t.Name)
+                    || m.Name.StartsWith("Before", StringComparison.Ordinal)
+                    || m.GetCustomAttribute<WolverineBeforeAttribute>() is not null)
+                && m.GetParameters().Any(p => DependsOnAny(p.ParameterType, typeof(IMessageBus), typeof(IMessageContext))));
+
+            if (ctorDepends || methodDepends)
+                offenders.Add(type.Name);
+        }
+
+        offenders = offenders.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+
+        var stale = PermanentMessageBusExceptions
+            .Where(e => !offenders.Contains(e, StringComparer.Ordinal))
             .Order(StringComparer.Ordinal)
             .ToList();
+        stale.ShouldBeEmpty(
+            "PermanentMessageBusExceptions contains stale entries that no longer depend on IMessageBus/IMessageContext:\n");
 
         var unexpected = offenders
             .Where(o => !PermanentMessageBusExceptions.Contains(o))
             .ToList();
         unexpected.ShouldBeEmpty(
-            "Wolverine HTTP endpoints must return OutgoingMessages instead of injecting IMessageBus:\n");
+            "Wolverine HTTP endpoints must return OutgoingMessages instead of injecting IMessageBus or IMessageContext (directly or transitively):\n");
     }
 
     // ---- 8. No IQuerySession-only handler returns OutgoingMessages without IDocumentSession or [Transactional] ----
@@ -414,7 +532,7 @@ public class IdiomGuardTests
             && FlattenTuple(unwrapped).Contains(typeof(OutgoingMessages));
     }
 
-    // ---- 7. ThreadEraser covers every thread-keyed Marten document ----
+    // ---- 9. ThreadEraser covers every thread-keyed Marten document ----
 
     private static readonly HashSet<string> ThreadEraserAllowlist = new(StringComparer.Ordinal)
     {
@@ -496,6 +614,31 @@ public class IdiomGuardTests
             .ToList();
         missing.ShouldBeEmpty(
             "Thread-keyed Marten documents must be deleted/patched in ThreadEraser (or a delegated store helper) or explicitly allowlisted:\n");
+    }
+
+    // ---- 10. Manual sessions never resolve IMartenOutbox optionally ----
+
+    [Fact]
+    public void manual_sessions_never_resolve_marten_outbox_optionally()
+    {
+        var srcRoot = Path.Combine(RepoRoot(), "src");
+        var offenders = new List<string>();
+        var pattern = new Regex(@"GetService<\s*(?:[\w.]+\.)?IMartenOutbox\s*>", RegexOptions.Compiled);
+
+        foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+            if (rel.Contains("/wwwroot/", StringComparison.Ordinal))
+                continue;
+
+            var text = File.ReadAllText(file);
+            if (pattern.IsMatch(text))
+                offenders.Add(rel);
+        }
+
+        offenders.Sort(StringComparer.Ordinal);
+        offenders.ShouldBeEmpty(
+            "Manual Marten sessions must use MartenOutboxCommit (GetRequiredService<IMartenOutbox>()), never optional GetService<IMartenOutbox>() fallbacks:\n");
     }
 
     // ---- Helpers ----

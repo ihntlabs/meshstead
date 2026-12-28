@@ -180,28 +180,13 @@ public sealed partial class ProcessTool : ITool
                 Status = BackgroundProcessWatchStatus.Watching,
             };
             var store = services.GetRequiredService<IDocumentStore>();
-            var committed = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-                {
-                    await using var session = store.LightweightSession();
-                    outbox.Enroll(session);
-                    session.Store(watch);
-                    await outbox.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
-                    await session.SaveChangesAsync(ct);
-                    committed = true;
-                }
-            }
-            if (!committed)
-            {
-                await using var session = store.LightweightSession();
-                session.Store(watch);
-                await session.SaveChangesAsync(ct);
-                var bus = services.GetRequiredService<IMessageBus>();
-                await bus.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
-            }
+            await using var session = store.LightweightSession();
+            session.Store(watch);
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                services,
+                session,
+                async outbox => await outbox.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3)),
+                ct);
             if (services.GetService<IThreadActivityNotifier>() is { } notifier)
                 await notifier.ActivityChangedAsync(ctx.Thread.Value, ctx.Room.Value, ct);
         }

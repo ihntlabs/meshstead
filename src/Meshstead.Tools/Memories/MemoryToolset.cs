@@ -93,27 +93,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
                     AudienceGroupIds: [.. ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)]));
             }
 
-            var outboxEnrolled = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
-                {
-                    outbox.Enroll(writeSession);
-                    foreach (var msg in outgoing)
-                        await outbox.PublishAsync(msg);
-                    await writeSession.SaveChangesAsync(ct);
-                    outboxEnrolled = true;
-                }
-            }
-
-            if (!outboxEnrolled)
-            {
-                await writeSession.SaveChangesAsync(ct);
-                var bus = services.GetRequiredService<IMessageBus>();
-                foreach (var msg in outgoing)
-                    await bus.PublishAsync(msg);
-            }
+            await MartenOutboxCommit.CommitWithMessagesAsync(services, writeSession, outgoing, ct);
         }
         return saved switch
         {

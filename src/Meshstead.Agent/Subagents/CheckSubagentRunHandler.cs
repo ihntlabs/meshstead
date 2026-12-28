@@ -32,9 +32,7 @@ public static class CheckSubagentRunHandler
         CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null
@@ -49,15 +47,11 @@ public static class CheckSubagentRunHandler
         if (run.LeaseExpiresAt is { } expiresAt && expiresAt > now)
         {
             var nextCheck = cmd with { LeaseExpiresAt = expiresAt };
-            if (outbox is not null)
-            {
-                await outbox.ScheduleAsync(nextCheck, expiresAt);
-                await session.SaveChangesAsync(ct);
-            }
-            else if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-            {
-                await bus.ScheduleAsync(nextCheck, expiresAt);
-            }
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                scopes,
+                session,
+                async outbox => await outbox.ScheduleAsync(nextCheck, expiresAt),
+                ct);
             return;
         }
 
@@ -79,23 +73,16 @@ public static class CheckSubagentRunHandler
             var checkCmd = new CheckSubagentRun(run.Id, stepToRun, newLeaseId, newLeaseExpiresAt);
             var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-            if (outbox is not null)
-            {
-                await outbox.PublishAsync(stepCmd);
-                await outbox.ScheduleAsync(checkCmd, newLeaseExpiresAt);
-                await outbox.PublishAsync(notice);
-                await session.SaveChangesAsync(ct);
-            }
-            else
-            {
-                await session.SaveChangesAsync(ct);
-                if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                scopes,
+                session,
+                async outbox =>
                 {
-                    await bus.PublishAsync(stepCmd);
-                    await bus.ScheduleAsync(checkCmd, newLeaseExpiresAt);
-                    await bus.PublishAsync(notice);
-                }
-            }
+                    await outbox.PublishAsync(stepCmd);
+                    await outbox.ScheduleAsync(checkCmd, newLeaseExpiresAt);
+                    await outbox.PublishAsync(notice);
+                },
+                ct);
 
             logger.LogWarning("Subagent run {RunId} lease expired on step {Step}; auto-resuming (attempt {AutoResume}/{MaxAuto}).",
                 run.Id, stepToRun, run.AutoResumeCount, subagentSettings.MaxAutoResumes);
@@ -120,21 +107,11 @@ public static class CheckSubagentRunHandler
 
         var parentNotice = new SubagentRunCompleted(run.Id, run.ParentThreadId);
         var activityNotice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(parentNotice);
-            await outbox.PublishAsync(activityNotice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-            {
-                await bus.PublishAsync(parentNotice);
-                await bus.PublishAsync(activityNotice);
-            }
-        }
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            [parentNotice, activityNotice],
+            ct);
 
         logger.LogWarning("Subagent run {RunId} parked in Paused after {MaxAuto} lease expirations.",
             run.Id, subagentSettings.MaxAutoResumes);

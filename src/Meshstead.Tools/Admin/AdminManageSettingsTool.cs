@@ -260,27 +260,8 @@ public sealed partial class AdminManageSettingsTool : ITool
 
                 if (messages.Count > 0)
                 {
-                    var outboxEnrolled = false;
-                    if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-                    {
-                        await using var outboxScope = scopeFactory.CreateAsyncScope();
-                        if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
-                        {
-                            await using var session = db.LightweightSession();
-                            outbox.Enroll(session);
-                            foreach (var msg in messages)
-                                await outbox.PublishAsync(msg);
-                            await session.SaveChangesAsync(ct);
-                            outboxEnrolled = true;
-                        }
-                    }
-
-                    if (!outboxEnrolled)
-                    {
-                        var bus = services.GetRequiredService<IMessageBus>();
-                        foreach (var msg in messages)
-                            await bus.PublishAsync(msg);
-                    }
+                    await using var session = db.LightweightSession();
+                    await MartenOutboxCommit.CommitWithMessagesAsync(services, session, messages, ct);
                 }
 
                 return ToolResult.Ok(JsonSerializer.Serialize(new

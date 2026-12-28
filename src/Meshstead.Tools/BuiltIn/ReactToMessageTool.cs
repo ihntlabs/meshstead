@@ -85,25 +85,7 @@ public sealed class ReactToMessageTool : ITool
         }
 
         var reactionNotice = new BroadcastMessageReactionsChanged(target.Id, ctx.Thread.Value);
-        var outboxEnrolled = false;
-        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-        {
-            await using var outboxScope = scopeFactory.CreateAsyncScope();
-            if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
-            {
-                outbox.Enroll(session);
-                await outbox.PublishAsync(reactionNotice);
-                await session.SaveChangesAsync(ct);
-                outboxEnrolled = true;
-            }
-        }
-
-        if (!outboxEnrolled)
-        {
-            await session.SaveChangesAsync(ct);
-            if (services.GetService<IMessageBus>() is { } bus)
-                await bus.PublishAsync(reactionNotice);
-        }
+        await MartenOutboxCommit.CommitWithMessageAsync(services, session, reactionNotice, ct);
 
         return ToolResult.Ok(action == "add" ? $"Reacted with {emoji}." : $"Removed {emoji} reaction.", roomVis);
     }

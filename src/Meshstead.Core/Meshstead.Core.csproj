@@ -10,6 +10,7 @@
     <PackageReference Include="Marten" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="PdfLexer" />
+    <PackageReference Include="WolverineFx.Marten" />
     <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>

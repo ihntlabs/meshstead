@@ -544,9 +544,7 @@ public static class RunSubagentStepHandler
         SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
@@ -575,47 +573,28 @@ public static class RunSubagentStepHandler
             session.Store(run);
             var childRuns = await session.LoadManyAsync<SubagentRun>(ct, spawnedChildren);
             var childById = childRuns.ToDictionary(c => c.Id);
-            if (outbox is not null)
-            {
-                foreach (var childId in spawnedChildren)
-                {
-                    if (childById.TryGetValue(childId, out var child) && child.CanResume)
-                    {
-                        await outbox.PublishAsync(new ResumeSubagentRun(childId));
-                        continue;
-                    }
-                    var delay = child is not null
-                        ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
-                        : TimeSpan.Zero;
-                    if (delay > TimeSpan.Zero)
-                        await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
-                    else
-                        await outbox.PublishAsync(new StartSubagentRun(childId));
-                }
-                await session.SaveChangesAsync(ct);
-            }
-            else
-            {
-                await session.SaveChangesAsync(ct);
-                if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                scopes,
+                session,
+                async outbox =>
                 {
                     foreach (var childId in spawnedChildren)
                     {
                         if (childById.TryGetValue(childId, out var child) && child.CanResume)
                         {
-                            await bus.PublishAsync(new ResumeSubagentRun(childId));
+                            await outbox.PublishAsync(new ResumeSubagentRun(childId));
                             continue;
                         }
                         var delay = child is not null
                             ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
                             : TimeSpan.Zero;
                         if (delay > TimeSpan.Zero)
-                            await bus.ScheduleAsync(new StartSubagentRun(childId), delay);
+                            await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
                         else
-                            await bus.PublishAsync(new StartSubagentRun(childId));
+                            await outbox.PublishAsync(new StartSubagentRun(childId));
                     }
-                }
-            }
+                },
+                ct);
             if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } childNotifier)
                 await childNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
             return;
@@ -629,21 +608,15 @@ public static class RunSubagentStepHandler
 
         var next = new RunSubagentStep(run.Id, cmd.Step + 1, LeaseId: newLeaseId);
         var check = new CheckSubagentRun(run.Id, cmd.Step + 1, newLeaseId, newLeaseExpiresAt);
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(next);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.PublishAsync(next);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-            }
-        }
+                await outbox.PublishAsync(next);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+            },
+            ct);
         if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } stepNotifier)
             await stepNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
@@ -658,10 +631,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -682,23 +652,16 @@ public static class RunSubagentStepHandler
         var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
         var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.ScheduleAsync(next, delay);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await outbox.PublishAsync(notice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.ScheduleAsync(next, delay);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-                await bus.PublishAsync(notice);
-            }
-        }
+                await outbox.ScheduleAsync(next, delay);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+                await outbox.PublishAsync(notice);
+            },
+            ct);
     }
 
     private static async Task<bool> MoveProviderAsync(
@@ -710,10 +673,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -735,23 +695,16 @@ public static class RunSubagentStepHandler
         var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
         var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(next);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await outbox.PublishAsync(notice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.PublishAsync(next);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-                await bus.PublishAsync(notice);
-            }
-        }
+                await outbox.PublishAsync(next);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+                await outbox.PublishAsync(notice);
+            },
+            ct);
 
         return true;
     }
@@ -765,10 +718,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(runId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -789,21 +739,11 @@ public static class RunSubagentStepHandler
         var parentNotice = new SubagentRunCompleted(run.Id, run.ParentThreadId);
         var activityNotice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(parentNotice);
-            await outbox.PublishAsync(activityNotice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-            {
-                await bus.PublishAsync(parentNotice);
-                await bus.PublishAsync(activityNotice);
-            }
-        }
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            [parentNotice, activityNotice],
+            ct);
     }
 
     private static async Task FinishRunAsync(
@@ -822,9 +762,7 @@ public static class RunSubagentStepHandler
         SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(runId, ct);
         if (run is null || run.Status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled)
@@ -863,17 +801,10 @@ public static class RunSubagentStepHandler
         session.Store(run);
 
         var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled;
-        if (publishCompletion && outbox is not null)
-        {
-            await outbox.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));
-            await session.SaveChangesAsync(ct);
-        }
+        if (publishCompletion)
+            await MartenOutboxCommit.CommitWithMessageAsync(scopes, session, new SubagentRunCompleted(run.Id, run.ParentThreadId), ct);
         else
-        {
             await session.SaveChangesAsync(ct);
-            if (publishCompletion && scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-                await bus.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));
-        }
         if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } notifier)
             await notifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }

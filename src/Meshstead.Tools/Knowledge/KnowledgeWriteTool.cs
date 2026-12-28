@@ -222,25 +222,7 @@ public sealed class KnowledgeWriteTool : ITool
             await store.UpsertDocumentAsync(session, doc, drafts, now, ct);
 
             var embedMsg = new EmbedKnowledgeDocument(ctx.Org.Value, col.Id, doc.Id, doc.ContentHash);
-            var outboxEnrolled = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
-                {
-                    outbox.Enroll(session);
-                    await outbox.PublishAsync(embedMsg);
-                    await session.SaveChangesAsync(ct);
-                    outboxEnrolled = true;
-                }
-            }
-
-            if (!outboxEnrolled)
-            {
-                await session.SaveChangesAsync(ct);
-                if (services.GetService<IMessageBus>() is { } bus)
-                    await bus.PublishAsync(embedMsg);
-            }
+            await MartenOutboxCommit.CommitWithMessageAsync(services, session, embedMsg, ct);
 
             KnowledgeWritebackResult? writeback = null;
             if (services.GetService<IKnowledgeWriteback>() is { } wb)

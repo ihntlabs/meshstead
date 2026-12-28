@@ -178,7 +178,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         CheckpointState? state,
         bool firstChange,
         CancellationToken ct,
-        Func<IDocumentSession, Task>? beforeSaveWhenSettling = null)
+        Func<IDocumentSession, Task<IAsyncDisposable?>>? beforeSaveWhenSettling = null)
     {
         var made = state is CheckpointState.Created or CheckpointState.CreatedWhileBusy && firstChange;
         var point = state switch
@@ -197,8 +197,9 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             record.Running.Remove(callId);
             session.Update(record);
             var shouldSettle = record.Running.Count == 0 && record.EndedAt is not null && record.Changes == FileChanges.Unmeasured;
-            if (shouldSettle && beforeSaveWhenSettling is not null)
-                await beforeSaveWhenSettling(session);
+            await using var settleScope = shouldSettle && beforeSaveWhenSettling is not null
+                ? await beforeSaveWhenSettling(session)
+                : null;
             try
             {
                 await session.SaveChangesAsync(ct);
