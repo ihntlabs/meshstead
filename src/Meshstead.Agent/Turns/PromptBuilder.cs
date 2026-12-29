@@ -348,7 +348,7 @@ public static partial class PromptBuilder
             if (s.AllowedHosts is { Count: > 0 })
                 sb.Append(" [host-bound placeholder for ")
                   .Append(string.Join(", ", s.AllowedHosts))
-                  .Append(" — send requests to http://<host>:443/... via the workspace proxy so core injects the real value over HTTPS]");
+                  .Append(" — send requests to http://<host>:443/... via the workspace proxy so core injects the real value over HTTPS; substitutes in request headers by default (URL/body only when opted in)]");
             if (s.PreAuthorized)
                 sb.Append(" [pre-authorized for this job]");
             sb.Append('\n');

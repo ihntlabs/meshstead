@@ -16,7 +16,9 @@ public sealed record UserSecretView(
     IReadOnlyList<string> EnvVars,
     DateTimeOffset UpdatedAt,
     string? PublicKey = null,
-    IReadOnlyList<string>? AllowedHosts = null);
+    IReadOnlyList<string>? AllowedHosts = null,
+    bool AllowUrlSubstitution = false,
+    bool AllowBodySubstitution = false);
 
 public sealed record SecretsListView(
     bool KeyConfigured,
@@ -27,7 +29,9 @@ public sealed record SaveUserSecretRequest(
     string? Description = null,
     string? Username = null,
     string? Value = null,
-    IReadOnlyList<string>? AllowedHosts = null);
+    IReadOnlyList<string>? AllowedHosts = null,
+    bool? AllowUrlSubstitution = null,
+    bool? AllowBodySubstitution = null);
 
 public sealed record GenerateSshKeyRequest(
     string? Description = null,
@@ -43,7 +47,9 @@ internal static class UserSecretViewMapper
         UserSecretRules.EnvVarsFor(s.Name, s.Kind, s.Username),
         s.UpdatedAt,
         s.PublicKey,
-        s.AllowedHosts is { Count: > 0 } ? s.AllowedHosts : null);
+        s.AllowedHosts is { Count: > 0 } ? s.AllowedHosts : null,
+        s.AllowUrlSubstitution,
+        s.AllowBodySubstitution);
 
     public static ProblemDetails ServiceUnavailable(string title) => new()
     {
@@ -74,7 +80,9 @@ public static class PutUserSecretEndpoint
         string Description,
         string? Username,
         string? Value,
-        IReadOnlyList<string>? AllowedHosts);
+        IReadOnlyList<string>? AllowedHosts,
+        bool? AllowUrlSubstitution,
+        bool? AllowBodySubstitution);
 
     public static (ProblemDetails, Plan?) Validate(
         string name,
@@ -124,8 +132,17 @@ public static class PutUserSecretEndpoint
             allowedHosts = normalizedHosts;
         }
 
+        if (body.AllowUrlSubstitution == true || body.AllowBodySubstitution == true)
+        {
+            if (kind == UserSecretKind.SshKey)
+                return (Refusals.BadRequest("URL and body substitution apply only to host-bound token and login secrets."), null);
+            if (allowedHosts is { Count: 0 })
+                return (Refusals.BadRequest("Pin at least one allowed host before enabling URL or body substitution."), null);
+        }
+
         var value = string.IsNullOrEmpty(body.Value) ? null : body.Value;
-        return (WolverineContinue.NoProblems, new Plan(normalized, kind, desc, username, value, allowedHosts));
+        return (WolverineContinue.NoProblems, new Plan(
+            normalized, kind, desc, username, value, allowedHosts, body.AllowUrlSubstitution, body.AllowBodySubstitution));
     }
 
     [WolverinePut("/api/me/secrets/{name}")]
@@ -150,6 +167,8 @@ public static class PutUserSecretEndpoint
                 plan.Value,
                 publicKey: null,
                 plan.AllowedHosts,
+                plan.AllowUrlSubstitution,
+                plan.AllowBodySubstitution,
                 clock.GetUtcNow(),
                 ct);
             return TypedResults.Ok(UserSecretViewMapper.ToView(saved));

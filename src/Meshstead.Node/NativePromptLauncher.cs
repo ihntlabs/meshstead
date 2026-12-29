@@ -81,7 +81,12 @@ public sealed class NativePromptLauncher
 
         var finder = commandExists ?? FindExecutable;
         var title = FormatTitle(prompt);
-        var body = FormatBody(prompt);
+        var fullBody = FormatBody(prompt, truncate: false);
+        // Never display a truncated clickable OS approval dialog; fall back to the foreground CLI prompt
+        // which prints the full command verbatim. Informational desktop notifications still use a preview.
+        if (backend != NativePromptBackend.LinuxNotifySend && fullBody.Length > MaxDialogBodyChars)
+            return null;
+        var body = backend == NativePromptBackend.LinuxNotifySend ? FormatBody(prompt, truncate: true) : fullBody;
         var clampedTimeout = Math.Clamp(timeoutSeconds, 15, 300);
 
         return backend switch
@@ -108,7 +113,14 @@ public sealed class NativePromptLauncher
         var remaining = (int)Math.Ceiling(Math.Max(15, (prompt.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds));
         var invocation = BuildInvocation(backend, prompt, remaining);
         if (invocation is null)
+        {
+            if (backend != NativePromptBackend.LinuxNotifySend && FormatBody(prompt, truncate: false).Length > MaxDialogBodyChars)
+            {
+                Console.Error.WriteLine(
+                    $"  [notice] Native OS approval dialog skipped because details exceed {MaxDialogBodyChars} chars; review the full command above and run: meshstead-node approve {prompt.ApprovalId}");
+            }
             return null;
+        }
 
         var psi = new ProcessStartInfo
         {
@@ -279,7 +291,7 @@ public sealed class NativePromptLauncher
         return $"Meshstead Local Approval — {agent} ({prompt.Tool})";
     }
 
-    internal static string FormatBody(NodeApprovalPrompt prompt)
+    internal static string FormatBody(NodeApprovalPrompt prompt, bool truncate = true)
     {
         var sb = new StringBuilder();
         sb.AppendLine(prompt.Summary);
@@ -297,7 +309,7 @@ public sealed class NativePromptLauncher
         sb.Append($"Approval ID: {prompt.ApprovalId}");
 
         var text = sb.ToString();
-        return text.Length <= MaxDialogBodyChars ? text : text[..MaxDialogBodyChars] + "\n… [truncated]";
+        return !truncate || text.Length <= MaxDialogBodyChars ? text : text[..MaxDialogBodyChars] + "\n… [truncated]";
     }
 
     private static bool HasLinuxDisplay() =>

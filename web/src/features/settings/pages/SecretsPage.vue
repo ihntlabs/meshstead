@@ -2,7 +2,7 @@
 import { Check, Copy, KeyRound, Pencil, Plus, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refAutoReset, useClipboard } from '@vueuse/core'
-import { computed, ref, shallowRef, useId } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
@@ -10,6 +10,7 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
@@ -35,6 +36,8 @@ const description = ref('')
 const username = ref('')
 const value = ref('')
 const allowedHostsText = ref('')
+const allowUrlSubstitution = ref(false)
+const allowBodySubstitution = ref(false)
 const generatedPublicKey = ref<{ name: string; publicKey: string } | null>(null)
 const { copy } = useClipboard({ copiedDuring: 2000 })
 const copiedKeyName = refAutoReset<string | null>(null, 2000)
@@ -59,6 +62,8 @@ function resetForm() {
   username.value = ''
   value.value = ''
   allowedHostsText.value = ''
+  allowUrlSubstitution.value = false
+  allowBodySubstitution.value = false
 }
 
 function startEdit(s: UserSecretView) {
@@ -70,6 +75,8 @@ function startEdit(s: UserSecretView) {
   username.value = s.username ?? ''
   value.value = ''
   allowedHostsText.value = (s.allowedHosts ?? []).join('\n')
+  allowUrlSubstitution.value = Boolean(s.allowedHosts?.length && s.allowUrlSubstitution)
+  allowBodySubstitution.value = Boolean(s.allowedHosts?.length && s.allowBodySubstitution)
   generatedPublicKey.value = null
 }
 
@@ -79,9 +86,19 @@ const parseAllowedHosts = () =>
     .map((h) => h.trim())
     .filter(Boolean)
 
+const hasAllowedHosts = computed(() => kind.value !== 'ssh_key' && parseAllowedHosts().length > 0)
+
+watch(hasAllowedHosts, (pinned) => {
+  if (!pinned) {
+    allowUrlSubstitution.value = false
+    allowBodySubstitution.value = false
+  }
+})
+
 const save = useMutation({
   mutationFn: () => {
     const parsedHosts = parseAllowedHosts()
+    const pinned = kind.value !== 'ssh_key' && parsedHosts.length > 0
     return saveSecret({
       name: (editingName.value ?? name.value).trim().toUpperCase(),
       kind: kind.value,
@@ -91,6 +108,8 @@ const save = useMutation({
       allowedHosts: kind.value === 'ssh_key'
         ? undefined
         : (editingName.value !== null || parsedHosts.length > 0 ? parsedHosts : undefined),
+      allowUrlSubstitution: pinned ? allowUrlSubstitution.value : undefined,
+      allowBodySubstitution: pinned ? allowBodySubstitution.value : undefined,
     })
   },
   onSuccess: (saved) => {
@@ -156,6 +175,12 @@ const loadError = computed(() => {
 })
 
 const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' ? 'SSH key' : 'Token')
+const substitutionScopeLabel = (s: UserSecretView) => {
+  if (s.allowUrlSubstitution && s.allowBodySubstitution) return 'Headers + URL + Body'
+  if (s.allowBodySubstitution) return 'Headers + Body'
+  if (s.allowUrlSubstitution) return 'Headers + URL'
+  return 'Headers only'
+}
 </script>
 
 <template>
@@ -215,6 +240,7 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
               <span class="font-mono text-sm font-semibold text-card-foreground">{{ s.name }}</span>
               <Badge variant="outline">{{ kindLabel(s.kind) }}</Badge>
               <Badge v-if="s.allowedHosts?.length" :data-secret-host-bound="s.name" variant="outline" class="border-primary/40 text-primary">Host-bound</Badge>
+              <Badge v-if="s.allowedHosts?.length" :data-secret-scope="s.name" variant="outline" class="text-xs text-muted-foreground">{{ substitutionScopeLabel(s) }}</Badge>
               <Badge v-for="env in s.envVars" :key="env" variant="secondary" class="font-mono text-xs">{{ env }}</Badge>
             </div>
             <p v-if="s.username" data-secret-row-username class="text-xs text-muted-foreground">Username: {{ s.username }}</p>
@@ -335,6 +361,22 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
             <p class="text-xs text-muted-foreground">
               When pinned, commands receive an opaque placeholder instead of the real secret; core injects the real credential only on outbound HTTPS requests matching these host(s).
             </p>
+            <div v-if="hasAllowedHosts" data-secret-substitution-options class="mt-1 flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-3">
+              <label :for="`${idPrefix}-allow-body`" class="flex cursor-pointer items-start gap-2.5 text-sm">
+                <Checkbox :id="`${idPrefix}-allow-body`" data-secret-allow-body class="mt-0.5" :model-value="allowBodySubstitution" :disabled="pending || !keyConfigured" @update:model-value="(v) => { allowBodySubstitution = v === true }" />
+                <span class="min-w-0">
+                  <span class="block font-medium text-foreground">Allow substitution in request bodies</span>
+                  <span class="block text-xs text-muted-foreground">Enable for APIs that require credentials in JSON or form bodies.</span>
+                </span>
+              </label>
+              <label :for="`${idPrefix}-allow-url`" class="flex cursor-pointer items-start gap-2.5 text-sm">
+                <Checkbox :id="`${idPrefix}-allow-url`" data-secret-allow-url class="mt-0.5" :model-value="allowUrlSubstitution" :disabled="pending || !keyConfigured" @update:model-value="(v) => { allowUrlSubstitution = v === true }" />
+                <span class="min-w-0">
+                  <span class="block font-medium text-foreground">Allow substitution in URL paths and query strings</span>
+                  <span class="block text-xs text-muted-foreground">Less secure because URLs commonly appear in logs and proxies.</span>
+                </span>
+              </label>
+            </div>
           </div>
 
           <p class="text-xs text-muted-foreground">

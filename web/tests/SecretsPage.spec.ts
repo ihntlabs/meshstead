@@ -201,7 +201,12 @@ describe('SecretsPage', () => {
     await wrapper.get('[data-secret-name]').setValue('stripe_key')
     await wrapper.get('[data-secret-value]').setValue('sk_live_999')
     await wrapper.get('[data-secret-description]').setValue('Stripe billing')
+    expect(wrapper.find('[data-secret-substitution-options]').exists()).toBe(false)
     await wrapper.get('[data-secret-allowed-hosts]').setValue('api.stripe.com')
+    await flush()
+    expect(wrapper.find('[data-secret-substitution-options]').exists()).toBe(true)
+    expect(wrapper.get('[data-secret-allow-body]').attributes('data-state')).toBe('unchecked')
+    expect(wrapper.get('[data-secret-allow-url]').attributes('data-state')).toBe('unchecked')
     await wrapper.get('form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -213,8 +218,100 @@ describe('SecretsPage', () => {
       username: null,
       value: 'sk_live_999',
       allowedHosts: ['api.stripe.com'],
+      allowUrlSubstitution: false,
+      allowBodySubstitution: false,
     })
     expect(wrapper.get('[data-secret-host-bound="STRIPE_KEY"]').text()).toContain('Host-bound')
+    expect(wrapper.get('[data-secret-scope="STRIPE_KEY"]').text()).toContain('Headers only')
     expect(wrapper.get('[data-secret-row-hosts="STRIPE_KEY"]').text()).toContain('api.stripe.com')
+  })
+
+  it('opts_in_to_url_and_body_substitution_and_renders_scope_badges', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const savedSecret = {
+      name: 'LEGACY_API',
+      kind: 'token' as const,
+      description: 'Legacy API',
+      username: null,
+      envVars: ['LEGACY_API'],
+      updatedAt: '2026-12-29T12:00:00Z',
+      allowedHosts: ['legacy.example.com'],
+      allowUrlSubstitution: true,
+      allowBodySubstitution: true,
+    }
+    const existingBodyOnly = {
+      name: 'BODY_ONLY',
+      kind: 'token' as const,
+      description: 'Body auth',
+      username: null,
+      envVars: ['BODY_ONLY'],
+      updatedAt: '2026-12-29T12:00:00Z',
+      allowedHosts: ['body.example.com'],
+      allowUrlSubstitution: false,
+      allowBodySubstitution: true,
+    }
+    const existingUrlOnly = {
+      name: 'URL_ONLY',
+      kind: 'token' as const,
+      description: 'Query auth',
+      username: null,
+      envVars: ['URL_ONLY'],
+      updatedAt: '2026-12-29T12:00:00Z',
+      allowedHosts: ['url.example.com'],
+      allowUrlSubstitution: true,
+      allowBodySubstitution: false,
+    }
+    const listRoute: Route = { status: 200, body: { keyConfigured: true, secrets: [existingBodyOnly, existingUrlOnly] } }
+    const { wrapper, fetchMock } = await mountSecrets(listRoute.body as SecretsListView, {
+      'GET /api/me/secrets': listRoute,
+      'PUT /api/me/secrets/LEGACY_API': { status: 200, body: savedSecret },
+    })
+
+    expect(wrapper.get('[data-secret-scope="BODY_ONLY"]').text()).toBe('Headers + Body')
+    expect(wrapper.get('[data-secret-scope="URL_ONLY"]').text()).toBe('Headers + URL')
+
+    listRoute.body = { keyConfigured: true, secrets: [existingBodyOnly, existingUrlOnly, savedSecret] }
+
+    await wrapper.get('[data-toggle-secret-form]').trigger('click')
+    await flush()
+    await wrapper.get('[data-secret-name]').setValue('legacy_api')
+    await wrapper.get('[data-secret-value]').setValue('tok_legacy_999')
+    await wrapper.get('[data-secret-description]').setValue('Legacy API')
+    await wrapper.get('[data-secret-allowed-hosts]').setValue('legacy.example.com')
+    await flush()
+
+    await wrapper.get('[data-secret-allow-body]').trigger('click')
+    await wrapper.get('[data-secret-allow-url]').trigger('click')
+    await flush()
+
+    // Clearing hosts hides and resets both opt-in checkboxes
+    await wrapper.get('[data-secret-allowed-hosts]').setValue('')
+    await flush()
+    expect(wrapper.find('[data-secret-substitution-options]').exists()).toBe(false)
+
+    // Re-entering hosts shows checkboxes unchecked again
+    await wrapper.get('[data-secret-allowed-hosts]').setValue('legacy.example.com')
+    await flush()
+    expect(wrapper.get('[data-secret-allow-body]').attributes('data-state')).toBe('unchecked')
+    expect(wrapper.get('[data-secret-allow-url]').attributes('data-state')).toBe('unchecked')
+
+    await wrapper.get('[data-secret-allow-body]').trigger('click')
+    await wrapper.get('[data-secret-allow-url]').trigger('click')
+    await flush()
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/secrets/LEGACY_API'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'token',
+      description: 'Legacy API',
+      username: null,
+      value: 'tok_legacy_999',
+      allowedHosts: ['legacy.example.com'],
+      allowUrlSubstitution: true,
+      allowBodySubstitution: true,
+    })
+    expect(wrapper.get('[data-secret-scope="LEGACY_API"]').text()).toBe('Headers + URL + Body')
   })
 })

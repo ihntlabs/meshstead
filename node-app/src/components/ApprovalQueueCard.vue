@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Check, Clock, ShieldAlert, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronUp, Clock, ShieldAlert, X } from '@lucide/vue'
 import { useTimestamp } from '@vueuse/core'
+import { shallowRef } from 'vue'
 import type { NodeApprovalDecision, NodeApprovalPrompt } from '@/lib/bridgeTypes'
 
 defineProps<{
@@ -14,6 +15,22 @@ const emit = defineEmits<{
 }>()
 
 const now = useTimestamp()
+const expandedIds = shallowRef<ReadonlySet<string>>(new Set())
+
+function isLongDetail(detail: string): boolean {
+  return detail.length > 400 || detail.includes('\n')
+}
+
+function isExpanded(approvalId: string): boolean {
+  return expandedIds.value.has(approvalId)
+}
+
+function toggleExpanded(approvalId: string) {
+  const next = new Set(expandedIds.value)
+  if (next.has(approvalId)) next.delete(approvalId)
+  else next.add(approvalId)
+  expandedIds.value = next
+}
 
 function remainingSeconds(expiresAt: string): number {
   const ms = Date.parse(expiresAt) - now.value
@@ -57,9 +74,29 @@ function remainingSeconds(expiresAt: string): number {
         <p v-if="item.path" class="break-all font-mono text-xs opacity-90">
           {{ item.path }}
         </p>
+        <div v-if="item.detail && isLongDetail(item.detail)" class="flex items-center justify-between gap-2 pt-0.5">
+          <span data-approval-detail-meta class="text-xs text-notice-foreground/80">
+            Full details ({{ item.detail.length.toLocaleString() }} chars)
+          </span>
+          <button
+            type="button"
+            data-approval-toggle-expand
+            :aria-expanded="isExpanded(item.approvalId)"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-card px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            @click="toggleExpanded(item.approvalId)"
+          >
+            <ChevronUp v-if="isExpanded(item.approvalId)" class="size-3" aria-hidden="true" />
+            <ChevronDown v-else class="size-3" aria-hidden="true" />
+            {{ isExpanded(item.approvalId) ? 'Collapse' : 'Expand' }}
+          </button>
+        </div>
         <pre
           v-if="item.detail"
-          class="max-h-24 overflow-auto rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-xs text-foreground select-text"
+          data-approval-detail
+          :class="[
+            'whitespace-pre-wrap break-all overflow-auto select-text rounded-lg border border-border/70 bg-card px-2.5 py-1.5 font-mono text-xs text-foreground',
+            isExpanded(item.approvalId) ? 'max-h-[60vh]' : 'max-h-48',
+          ]"
         ><code>{{ item.detail }}</code></pre>
       </div>
 

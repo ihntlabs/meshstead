@@ -1,7 +1,9 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 
 namespace Meshstead.Tools.Git;
 
@@ -131,6 +133,239 @@ public sealed class GitResponseWriter
 
         var source = await upstream.Content.ReadAsStreamAsync(ct);
         return chunked ? await CopyChunkedAsync(source, workspace, ct) : await CopyDeclaredAsync(source, workspace, declared!.Value, ct);
+    }
+
+    /// <summary>
+    /// Writes <paramref name="upstream"/>'s final response to <paramref name="workspace"/> while scrubbing every pattern in
+    /// <paramref name="scrubber"/> from status reason phrases, forwarded headers, and the (decompressed if needed) streaming
+    /// body emitted with <c>Transfer-Encoding: chunked</c> and <c>Connection: close</c>. Fails closed with <c>502 Bad Gateway</c>
+    /// if the response carries an unrecognized <c>Content-Encoding</c> or lacks both <c>Content-Length</c> and chunked framing.
+    /// </summary>
+    public async Task<EgressEnd> WriteScrubbedAsync(
+        HttpResponseMessage upstream,
+        Uri upstreamUri,
+        Stream workspace,
+        HttpMethod method,
+        SecretResponseScrubber scrubber,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(upstream);
+        ArgumentNullException.ThrowIfNull(upstreamUri);
+        ArgumentNullException.ThrowIfNull(workspace);
+        ArgumentNullException.ThrowIfNull(scrubber);
+
+        var status = (int)upstream.StatusCode;
+        var bodyless = status is >= 100 and < 200 or 204 or 304;
+        long? declared = bodyless ? null : upstream.Content.Headers.ContentLength;
+        bodyless |= method == HttpMethod.Head;
+        var chunked = !bodyless && declared is null && upstream.Headers.TransferEncodingChunked == true;
+        if (!bodyless && declared is null && !chunked)
+        {
+            await RefuseAsync(workspace, "502 Bad Gateway", _upstreamFailed, ct);
+            return EgressEnd.Closed;
+        }
+
+        List<string>? encodings = null;
+        if (!bodyless && upstream.Content is not null && upstream.Content.Headers.TryGetValues("Content-Encoding", out var rawEncodings))
+        {
+            encodings = [];
+            foreach (var raw in rawEncodings)
+            {
+                foreach (var token in raw.Split(','))
+                {
+                    var norm = token.Trim().ToLowerInvariant();
+                    if (norm.Length == 0 || norm == "identity") continue;
+                    if (norm is not ("gzip" or "x-gzip" or "deflate" or "br"))
+                    {
+                        // Fail closed: cannot safely inspect/scrub an unknown encoding.
+                        await RefuseAsync(workspace, "502 Bad Gateway", _upstreamFailed, ct);
+                        return EgressEnd.Closed;
+                    }
+                    encodings.Add(norm);
+                }
+            }
+        }
+
+        var reason = scrubber.ScrubHeaderValue(upstream.ReasonPhrase ?? upstream.StatusCode.ToString());
+        var head = new StringBuilder();
+        head.Append($"HTTP/1.1 {status} {reason}\r\n");
+
+        HashSet<string>? nominated = null;
+        if (upstream.Headers.TryGetValues("Connection", out var connectionValues))
+        {
+            foreach (var value in connectionValues)
+            {
+                foreach (var token in value.Split(','))
+                {
+                    var name = token.Trim();
+                    if (name.Length > 0) (nominated ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(name);
+                }
+            }
+        }
+
+        foreach (var (name, values) in upstream.Headers)
+        {
+            if (IsHopByHop(name) || nominated?.Contains(name) == true) continue;
+            foreach (var value in values)
+                head.Append(name).Append(": ").Append(scrubber.ScrubHeaderValue(value)).Append("\r\n");
+        }
+
+        if (upstream.Content is { } content)
+        {
+            foreach (var (name, values) in content.Headers)
+            {
+                if (IsHopByHop(name) || nominated?.Contains(name) == true
+                    || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)
+                    || (!bodyless && name.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                foreach (var value in values)
+                    head.Append(name).Append(": ").Append(scrubber.ScrubHeaderValue(value)).Append("\r\n");
+            }
+        }
+
+        if (bodyless)
+        {
+            if (declared is { } headLength) head.Append($"Content-Length: {headLength}\r\n");
+        }
+        else
+        {
+            head.Append("Transfer-Encoding: chunked\r\n");
+        }
+
+        head.Append("Connection: close\r\n\r\n");
+        await WriteAllAsync(workspace, Encoding.ASCII.GetBytes(head.ToString()), ct);
+        if (bodyless) return EgressEnd.Closed;
+
+        var rawSource = await upstream.Content!.ReadAsStreamAsync(ct);
+        SecretResponseScrubber.ExactLengthStream? exact = null;
+        Stream decoded = rawSource;
+        List<Stream>? wrappers = null;
+
+        try
+        {
+            if (declared is { } expectedBytes)
+            {
+                exact = new SecretResponseScrubber.ExactLengthStream(rawSource, expectedBytes);
+                decoded = exact;
+            }
+
+            if (encodings is { Count: > 0 })
+            {
+                wrappers = new List<Stream>(encodings.Count * 2);
+                // Unwrap encodings in reverse order of application (last applied is outermost).
+                for (var i = encodings.Count - 1; i >= 0; i--)
+                {
+                    Stream next;
+                    switch (encodings[i])
+                    {
+                        case "gzip" or "x-gzip":
+                            next = new SecretResponseScrubber.StrictGZipStream(decoded);
+                            break;
+                        case "deflate":
+                        {
+                            // HTTP Content-Encoding: deflate is RFC 1950 (zlib-wrapped) by spec, though some servers
+                            // emit raw RFC 1951 deflate. Peek up to 2 bytes to detect a valid zlib header.
+                            var peek = new byte[2];
+                            var peeked = 0;
+                            while (peeked < 2)
+                            {
+                                using var idleOut = new CancellationTokenSource(_idle, _time);
+                                using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+                                int n;
+                                try
+                                {
+                                    n = await decoded.ReadAsync(peek.AsMemory(peeked, 2 - peeked), read.Token);
+                                }
+                                catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+                                {
+                                    return EgressEnd.Idle;
+                                }
+                                catch (Exception e) when (e is IOException or InvalidDataException)
+                                {
+                                    return EgressEnd.Closed;
+                                }
+                                if (n == 0) break;
+                                peeked += n;
+                            }
+                            var prefixed = new SecretResponseScrubber.PrefixedStream(peek, peeked, decoded);
+                            wrappers.Add(prefixed);
+                            var isZlib = peeked == 2
+                                && (peek[0] & 0x0F) == 0x08
+                                && (peek[0] >> 4) <= 7
+                                && (((peek[0] << 8) + peek[1]) % 31) == 0;
+                            next = isZlib
+                                ? new SecretResponseScrubber.StrictZLibStream(prefixed)
+                                : new DeflateStream(prefixed, CompressionMode.Decompress, leaveOpen: true);
+                            break;
+                        }
+                        case "br":
+                            next = new SecretResponseScrubber.StrictBrotliStream(decoded);
+                            break;
+                        default:
+                            throw new InvalidOperationException($"Unsupported encoding '{encodings[i]}'.");
+                    }
+                    wrappers.Add(next);
+                    decoded = next;
+                }
+            }
+
+            var outcome = await scrubber.ScrubToChunksAsync(
+                decoded,
+                async (chunkBytes, token) =>
+                {
+                    var chunkHead = Encoding.ASCII.GetBytes($"{chunkBytes.Length:x}\r\n");
+                    await workspace.WriteAsync(chunkHead, token);
+                    await workspace.WriteAsync(chunkBytes, token);
+                    await workspace.WriteAsync("\r\n"u8.ToArray(), token);
+                    await workspace.FlushAsync(token);
+                },
+                _time,
+                _idle,
+                ct);
+
+            if (outcome == SecretResponseScrubber.ScrubStreamOutcome.Idle)
+                return EgressEnd.Idle;
+            if (outcome != SecretResponseScrubber.ScrubStreamOutcome.Completed)
+                return EgressEnd.Closed;
+
+            // If a decompressor stopped before exhausting a declared Content-Length (e.g. truncated after a member),
+            // verify the remaining raw bytes exist before writing the terminating zero chunk.
+            if (exact is not null && exact.Remaining > 0)
+            {
+                var drainBuf = new byte[4096];
+                while (exact.Remaining > 0)
+                {
+                    using var idleOut = new CancellationTokenSource(_idle, _time);
+                    using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+                    try
+                    {
+                        var n = await exact.ReadAsync(drainBuf, read.Token);
+                        if (n == 0) break;
+                    }
+                    catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        return EgressEnd.Idle;
+                    }
+                    catch (IOException)
+                    {
+                        return EgressEnd.Closed;
+                    }
+                }
+            }
+
+            await WriteAllAsync(workspace, "0\r\n\r\n"u8.ToArray(), ct);
+            return EgressEnd.Closed;
+        }
+        finally
+        {
+            if (wrappers is not null)
+            {
+                for (var i = wrappers.Count - 1; i >= 0; i--)
+                    await wrappers[i].DisposeAsync();
+            }
+            if (exact is not null)
+                await exact.DisposeAsync();
+        }
     }
 
     /// <summary>
