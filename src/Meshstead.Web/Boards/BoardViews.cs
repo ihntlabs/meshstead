@@ -15,6 +15,7 @@ public sealed record AcceptanceCriterionView(Guid Id, string Text, bool Checked)
 public sealed record CardCommentView(Guid Id, string AuthorKind, string AuthorId, string AuthorName, string Body, DateTimeOffset CreatedAt)
 {
     public static CardCommentView Of(CardComment c) => new(c.Id, c.AuthorKind, c.AuthorId, c.AuthorName, c.Body, c.CreatedAt);
+    public static CardCommentView Of(WorkCardCommentRecord c) => new(c.Id, c.AuthorKind, c.AuthorId, c.AuthorName, c.Body, c.CreatedAt);
 }
 
 public sealed record CardAuditView(Guid Id, string Action, string ActorKind, string ActorId, string ActorName, string Summary, DateTimeOffset At)
@@ -50,7 +51,7 @@ public sealed record WorkCardView(
     IReadOnlyList<CardCommentView> Comments,
     IReadOnlyList<CardAuditView> AuditTrail)
 {
-    public static WorkCardView Of(WorkCard c) => new(
+    public static WorkCardView Of(WorkCard c, IReadOnlyList<WorkCardCommentRecord>? comments = null) => new(
         c.Id,
         c.BoardId,
         c.Number,
@@ -75,7 +76,11 @@ public sealed record WorkCardView(
         c.CreatedByName,
         c.CreatedAt,
         c.UpdatedAt,
-        [.. c.Comments.Select(CardCommentView.Of)],
+        comments is not null
+            ? [.. comments.Select(CardCommentView.Of)]
+            : c.Comments.Count > 0
+                ? [.. c.Comments.Select(CardCommentView.Of)]
+                : [],
         [.. c.AuditTrail.Select(CardAuditView.Of)]);
 }
 

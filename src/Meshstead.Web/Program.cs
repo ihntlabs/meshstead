@@ -746,6 +746,11 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.BoardId)
             .Index(c => new { c.BoardId, c.Column })
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkCardCommentRecord>()
+            .Index(c => c.OrgId)
+            .Index(c => c.BoardId)
+            .Index(c => c.CardId)
+            .Index(c => new { c.CardId, c.CreatedAt });
         // Wolverine.Saga declares `int Version`, so Marten enforces numeric-revision optimistic concurrency automatically
         // (calling UseOptimisticConcurrency(true) on a Saga throws InvalidDocumentException in Marten 9).
         opts.Schema.For<CardWorkflowSaga>();
@@ -854,6 +859,7 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<AppsToolsUpgradeInitialData>()
     .InitializeWith<AgentEscalationUpgrade>()
     .InitializeWith<SubagentStepsUpgradeInitialData>()
+    .InitializeWith<Meshstead.Web.Boards.WorkCardCommentsUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 

@@ -6,7 +6,7 @@ using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
-using Wolverine.Persistence;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Boards;
 
@@ -14,7 +14,11 @@ public sealed record CommentCard(string Body, bool NotifyAssignee = true);
 
 public static class CommentCardEndpoint
 {
-    public sealed record LoadedComment(WorkBoard Board, WorkCard Card, IReadOnlyList<Person> OrgPeople);
+    public sealed record LoadedComment(
+        WorkBoard Board,
+        WorkCard Card,
+        IReadOnlyList<WorkCardCommentRecord> Comments,
+        IReadOnlyList<Person> OrgPeople);
 
     public static async Task<(ProblemDetails, LoadedComment?)> LoadAsync(
         Guid boardId,
@@ -28,41 +32,44 @@ public static class CommentCardEndpoint
         if (board is null || card is null)
             return (problem, null);
 
+        var comments = await BoardStore.LoadCommentsForCardAsync(session, card.Id, ct);
         var orgPeople = await session.Query<Person>()
             .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null)
             .ToListAsync(ct);
 
-        return (WolverineContinue.NoProblems, new LoadedComment(board, card, orgPeople));
+        return (WolverineContinue.NoProblems, new LoadedComment(board, card, comments, orgPeople));
     }
 
     public static ProblemDetails Validate(
         CommentCard cmd,
-        [NotBody] LoadedComment loaded,
-        [NotBody] Person caller,
-        TimeProvider clock)
+        [NotBody] LoadedComment loaded)
     {
         if (cmd is null || string.IsNullOrWhiteSpace(cmd.Body))
             return Refusals.BadRequest("Comment body is required.");
 
-        var err = BoardStore.ApplyComment(
-            loaded.Card,
-            cmd.Body,
-            CardActor.Person(caller.Id, caller.DisplayName),
-            clock.GetUtcNow());
+        var err = BoardStore.ValidateComment(loaded.Card, cmd.Body);
         return err is null ? WolverineContinue.NoProblems : Refusals.BadRequest(err);
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards/{cardId:guid}/comments")]
-    public static (WorkCardView, Update<WorkCard>, OutgoingMessages) Post(
+    public static (WorkCardView, IEnumerable<IMartenOp>, OutgoingMessages) Post(
         Guid boardId,
         Guid cardId,
         CommentCard cmd,
         [NotBody] Person caller,
-        [NotBody] LoadedComment loaded)
+        [NotBody] LoadedComment loaded,
+        TimeProvider clock)
     {
         var card = loaded.Card;
         var board = loaded.Board;
-        var comment = card.Comments[^1];
+        var (comment, err) = BoardStore.CreateComment(
+            card,
+            cmd.Body,
+            CardActor.Person(caller.Id, caller.DisplayName),
+            clock.GetUtcNow());
+        if (err is not null || comment is null)
+            throw new InvalidOperationException(err ?? "Comment validation failed after Validate.");
+
         var cascade = new OutgoingMessages
         {
             new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardCommented, card.Id),
@@ -100,6 +107,7 @@ public static class CommentCardEndpoint
                 comment.Body));
         }
 
-        return (WorkCardView.Of(card), Storage.Update(card), cascade);
+        IMartenOp[] ops = [MartenOps.Insert(comment), MartenOps.Update(card)];
+        return (WorkCardView.Of(card, [.. loaded.Comments, comment]), ops, cascade);
     }
 }

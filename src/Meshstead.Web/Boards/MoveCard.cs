@@ -13,7 +13,11 @@ public sealed record MoveCard(CardColumn Column, int? Position = null, string? R
 
 public static class MoveCardEndpoint
 {
-    public sealed record LoadedMove(WorkBoard Board, WorkCard Card, IReadOnlyList<WorkCard> TargetSiblings);
+    public sealed record LoadedMove(
+        WorkBoard Board,
+        WorkCard Card,
+        IReadOnlyList<WorkCard> TargetSiblings,
+        IReadOnlyList<WorkCardCommentRecord> Comments);
 
     public static async Task<(ProblemDetails, LoadedMove?)> LoadAsync(
         Guid boardId,
@@ -34,7 +38,8 @@ public static class MoveCardEndpoint
                 .ToListAsync(ct)
             : [];
 
-        return (WolverineContinue.NoProblems, new LoadedMove(board, card, siblings));
+        var comments = await BoardStore.LoadCommentsForCardAsync(session, card.Id, ct);
+        return (WolverineContinue.NoProblems, new LoadedMove(board, card, siblings, comments));
     }
 
     public static ProblemDetails Validate(
@@ -85,6 +90,6 @@ public static class MoveCardEndpoint
             cascade.Add(new DispatchCard(card.Id, card.BoardId, caller.Id, Manual: false));
         }
 
-        return (WorkCardView.Of(card), ops, cascade);
+        return (WorkCardView.Of(card, loaded.Comments), ops, cascade);
     }
 }

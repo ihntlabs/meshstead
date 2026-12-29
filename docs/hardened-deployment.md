@@ -187,3 +187,75 @@ Meshstead runs one organization per self-hosted instance. To erase an entire org
 - Set `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC `:4317` or HTTP `:4318`) to export Wolverine, Marten, and ASP.NET Core spans/metrics without message content, prompts, tool arguments, or secrets.
 - Meshstead runs in single-instance `DurabilityMode.Solo`; multi-node scaling would require an external broker and SignalR backplane.
 - See [docs/deployment.md](deployment.md) for the production deployment and rollback routine.
+
+## PostgreSQL Storage Monitoring & Autovacuum Tuning
+
+Open **Admin -> Infrastructure -> Sandbox** (backed by `GET /api/admin/storage`) to inspect total database size, measured user-table size, table count, live and dead row estimates, and `last_autovacuum` timestamps for the largest tables.
+
+PostgreSQL's default autovacuum settings are fine for small homelab installs. On busy teams where dead tuples build up or table sizes grow faster than row counts, set `search_path` to your Meshstead schema (`meshstead` by default, matching `Meshstead:Database:Schema`) and apply tighter per-table autovacuum thresholds to churn-heavy Wolverine and Marten tables:
+
+```sql
+SET search_path TO meshstead;
+
+-- High-churn Wolverine envelope queues (delete-heavy): vacuum and analyze early.
+ALTER TABLE wolverine_incoming_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_outgoing_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_scheduled_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+
+-- Frequently updated/pruned Marten documents.
+ALTER TABLE mt_doc_turnleaserecord SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_delivery SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 200,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 200
+);
+ALTER TABLE mt_doc_artifact SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 100,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 100
+);
+
+-- High-volume telemetry, step records, and event stream tables.
+ALTER TABLE mt_doc_providercallrecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_doc_turnsteprecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_events SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 1000
+);
+```
+
+Check `pg_stat_user_tables` (or refresh **Database storage** in Admin) after a few days of traffic. If a table still shows high `n_dead_tup` with old `last_autovacuum`, lower `autovacuum_vacuum_scale_factor` further or raise `autovacuum_vacuum_cost_limit` on the instance.

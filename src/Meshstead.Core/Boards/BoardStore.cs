@@ -484,8 +484,98 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             return null;
         }, ct);
 
-    public Task<BoardResult<WorkCard>> AddCommentAsync(Guid cardId, string body, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
-        MutateCardAsync(cardId, card => ApplyComment(card, body, actor, now), ct);
+    public async Task<BoardResult<(WorkCard Card, WorkCardCommentRecord Comment)>> AddCommentAsync(
+        Guid cardId,
+        string body,
+        CardActor actor,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var card = await session.LoadAsync<WorkCard>(cardId, ct);
+            if (card is null) return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail("Card not found.");
+
+            var (comment, err) = CreateComment(card, body, actor, now);
+            if (err is not null) return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail(err);
+
+            session.Insert(comment!);
+            session.Update(card);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<(WorkCard, WorkCardCommentRecord)>.Success((card, comment!));
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail("Card was busy with concurrent updates; try again.");
+            }
+        }
+    }
+
+    public static async Task<IReadOnlyList<WorkCardCommentRecord>> LoadCommentsForCardAsync(
+        IQuerySession session,
+        Guid cardId,
+        CancellationToken ct)
+    {
+        var comments = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.CardId == cardId)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .ToListAsync(ct);
+        return comments;
+    }
+
+    public static async Task<Dictionary<Guid, List<WorkCardCommentRecord>>> LoadCommentsForBoardAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid boardId,
+        CancellationToken ct)
+    {
+        var rows = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.OrgId == orgId && c.BoardId == boardId)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .ToListAsync(ct);
+
+        var map = new Dictionary<Guid, List<WorkCardCommentRecord>>();
+        foreach (var row in rows)
+        {
+            if (!map.TryGetValue(row.CardId, out var list))
+            {
+                list = [];
+                map[row.CardId] = list;
+            }
+            list.Add(row);
+        }
+        return map;
+    }
+
+    public static async Task<IReadOnlyList<WorkCardCommentRecord>> LoadRecentCommentsForCardAsync(
+        IQuerySession session,
+        Guid cardId,
+        int count,
+        CancellationToken ct)
+    {
+        if (count <= 0)
+            return [];
+
+        var newestFirst = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.CardId == cardId)
+            .OrderByDescending(c => c.CreatedAt)
+            .ThenByDescending(c => c.Id)
+            .Take(count)
+            .ToListAsync(ct);
+
+        if (newestFirst.Count <= 1)
+            return newestFirst;
+
+        var list = newestFirst.ToList();
+        list.Reverse();
+        return list;
+    }
 
     public static string? ApplyUpdate(WorkCard card, CardUpdateSpec spec, CardActor actor, DateTimeOffset now)
     {
@@ -719,26 +809,43 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         return null;
     }
 
-    public static string? ApplyComment(WorkCard card, string body, CardActor actor, DateTimeOffset now)
+    public static string? ValidateComment(WorkCard card, string? body)
     {
-        var trimmed = body.Trim();
+        var trimmed = body?.Trim() ?? "";
         if (trimmed.Length is 0 or > WorkCard.MaxCommentChars)
             return $"Comment must be 1 to {WorkCard.MaxCommentChars} characters.";
-        if (card.Comments.Count >= WorkCard.MaxComments)
+        if (card.CommentCount >= WorkCard.MaxComments)
             return $"A card can have at most {WorkCard.MaxComments} comments.";
+        return null;
+    }
 
-        card.Comments.Add(new CardComment
+    public static (WorkCardCommentRecord? Comment, string? Error) CreateComment(
+        WorkCard card,
+        string body,
+        CardActor actor,
+        DateTimeOffset now)
+    {
+        var err = ValidateComment(card, body);
+        if (err is not null)
+            return (null, err);
+
+        var trimmed = body.Trim();
+        var comment = new WorkCardCommentRecord
         {
             Id = Guid.NewGuid(),
+            OrgId = card.OrgId,
+            BoardId = card.BoardId,
+            CardId = card.Id,
             AuthorKind = actor.Kind,
             AuthorId = actor.Id,
             AuthorName = actor.DisplayName,
             Body = trimmed,
             CreatedAt = now,
-        });
+        };
+        card.CommentCount++;
         card.UpdatedAt = now;
         card.RecordAudit("commented", actor, $"Commented: {(trimmed.Length <= 80 ? trimmed : trimmed[..80] + "...")}", now);
-        return null;
+        return (comment, null);
     }
 
     private static void ToggleCriteria(List<AcceptanceCriterion> criteria, IReadOnlyList<string> selectors, bool check)
@@ -905,6 +1012,21 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             {
                 card.UpdatedAt = now;
                 session.Update(card);
+            }
+        }
+
+        var commentRecords = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.OrgId == orgId)
+            .ToListAsync(ct);
+
+        foreach (var comment in commentRecords)
+        {
+            if (erasedBoardIds.Contains(comment.BoardId)) continue;
+            if (IsPersonMatch(comment.AuthorKind, comment.AuthorId, personIdStr)
+                && !string.Equals(comment.AuthorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                comment.AuthorName = Person.ErasedDisplayName;
+                session.Update(comment);
             }
         }
     }

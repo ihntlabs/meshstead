@@ -145,6 +145,6 @@ public static class CreateCardEndpoint
                 card.Number,
                 $"{input.Board.Name}: {card.Title}"));
         }
-        return (new CardCreatedResponse(WorkCardView.Of(card)), cascade);
+        return (new CardCreatedResponse(WorkCardView.Of(card, [])), cascade);
     }
 }

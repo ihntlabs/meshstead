@@ -22,9 +22,24 @@ type View = { configured: boolean; reachable: boolean; imagePresent: boolean; wa
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
 
-async function mountPage(view: View) {
+const defaultStorage = {
+  databaseTotalBytes: 12_582_912,
+  measuredTablesBytes: 8_388_608,
+  tableCount: 6,
+  tables: [
+    { tableName: 'mt_events', totalBytes: 4_194_304, tableBytes: 3_145_728, indexBytes: 1_048_576, liveRows: 1200, deadRows: 42, lastAutovacuum: '2026-12-29T04:00:00Z' },
+    { tableName: 'mt_doc_artifact', totalBytes: 1_572_864, tableBytes: 1_048_576, indexBytes: 524_288, liveRows: 300, deadRows: 10, lastAutovacuum: null },
+    { tableName: 'mt_doc_turnsteprecord', totalBytes: 1_048_576, tableBytes: 786_432, indexBytes: 262_144, liveRows: 800, deadRows: 5, lastAutovacuum: null },
+    { tableName: 'mt_doc_providercallrecord', totalBytes: 786_432, tableBytes: 524_288, indexBytes: 262_144, liveRows: 400, deadRows: 2, lastAutovacuum: null },
+    { tableName: 'mt_doc_delivery', totalBytes: 524_288, tableBytes: 393_216, indexBytes: 131_072, liveRows: 150, deadRows: 12, lastAutovacuum: null },
+    { tableName: 'mt_doc_workcardcommentrecord', totalBytes: 262_144, tableBytes: 131_072, indexBytes: 131_072, liveRows: 80, deadRows: 0, lastAutovacuum: null },
+  ],
+}
+
+async function mountPage(view: View, storage = defaultStorage) {
   const stub = stubApi({
     'GET /api/admin/sandbox': { status: 200, body: { network: untouched, ...view } },
+    'GET /api/admin/storage': { status: 200, body: storage },
     'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
     'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
     // The page sits inside the app shell, which loads the room directory.
@@ -46,7 +61,7 @@ const healthy = { configured: true, reachable: true, imagePresent: true, warning
 /** Mounts the page with the switch as given; the next read of the sandbox view answers `after`, and the PUT answers `put`. */
 async function mountSwitch(network: Network, put: Route, after: Network = network) {
   let reads = 0
-  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, [PUT]: put })
+  const stub = stubApi({ 'GET /api/admin/storage': { status: 200, body: defaultStorage }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, [PUT]: put })
   const base = stub.fetchMock.getMockImplementation()!
   stub.fetchMock.mockImplementation(async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
@@ -158,6 +173,7 @@ describe('SandboxPage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 500, body: { title: 'The status could not be read.' } },
+      'GET /api/admin/storage': { status: 200, body: defaultStorage },
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
@@ -225,7 +241,7 @@ describe('SandboxPage', () => {
 
   it('the_button_is_disabled_while_the_request_is_pending', async () => {
     const stub = stubApiDeferred(
-      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
+      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/admin/storage': { status: 200, body: defaultStorage }, 'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
       PUT,
     )
     const pinia = createPinia()
@@ -442,5 +458,25 @@ describe('SandboxPage', () => {
     })
     expect(secureNoPreview.find('[data-insecure-context-notice]').exists()).toBe(false)
     expect(secureNoPreview.get('[data-preview-disabled-hint]').text()).toContain('Meshstead:Preview:PublicUrl')
+  })
+
+  it('renders DatabaseStorageCard, expands past top 5 tables, and refreshes on demand', async () => {
+    const { wrapper, fetchMock } = await mountPage(healthy)
+
+    expect(wrapper.get('[data-storage-db-total]').text()).toBe('12.0 MB')
+    expect(wrapper.get('[data-storage-tables-total]').text()).toBe('8.00 MB')
+    expect(wrapper.get('[data-storage-table-count]').text()).toBe('6')
+    expect(wrapper.findAll('[data-storage-row]')).toHaveLength(5)
+    expect(wrapper.get('[data-storage-expand]').text()).toBe('Show all 6 tables')
+
+    await wrapper.get('[data-storage-expand]').trigger('click')
+    expect(wrapper.findAll('[data-storage-row]')).toHaveLength(6)
+    expect(wrapper.get('[data-storage-expand]').text()).toBe('Show top 5 tables')
+
+    const beforeCalls = fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/admin/storage')).length
+    await wrapper.get('[data-storage-refresh]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    const afterCalls = fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/admin/storage')).length
+    expect(afterCalls).toBe(beforeCalls + 1)
   })
 })

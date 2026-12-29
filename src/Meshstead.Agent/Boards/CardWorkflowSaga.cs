@@ -759,9 +759,12 @@ public sealed class CardWorkflowSaga : Saga
         var isReviewHandoff = card.Column == CardColumn.InReview;
         var messageId = Guid.NewGuid();
         var turnId = TurnIds.ForTrigger(messageId, agent.Id).Value;
+        var recentComments = card.CommentCount > 0
+            ? await BoardStore.LoadRecentCommentsForCardAsync(session, card.Id, existingThread ? 3 : 5, ct)
+            : [];
         var promptText = existingThread
-            ? BuildResumePrompt(board, card, isReviewHandoff, isCoordinatorTriage)
-            : BuildDispatchPrompt(board, card, isReviewHandoff, isCoordinatorTriage);
+            ? BuildResumePrompt(board, card, recentComments, isReviewHandoff, isCoordinatorTriage)
+            : BuildDispatchPrompt(board, card, recentComments, isReviewHandoff, isCoordinatorTriage);
         var posted = new MessagePosted(
             messageId,
             threadId,
@@ -924,7 +927,12 @@ public sealed class CardWorkflowSaga : Saga
         card.WorkspaceKey = defaultKey;
     }
 
-    private static string BuildDispatchPrompt(WorkBoard board, WorkCard card, bool isReviewHandoff, bool isCoordinatorTriage)
+    private static string BuildDispatchPrompt(
+        WorkBoard board,
+        WorkCard card,
+        IReadOnlyList<WorkCardCommentRecord> recentComments,
+        bool isReviewHandoff,
+        bool isCoordinatorTriage)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Kanban Card Dispatched — **{board.Name}** (#{card.Number}: {card.Title})");
@@ -944,11 +952,11 @@ public sealed class CardWorkflowSaga : Saga
             foreach (var c in card.AcceptanceCriteria)
                 sb.AppendLine($"- [{(c.Checked ? "x" : " ")}] {c.Text} (id: `{c.Id}`)");
         }
-        if (card.Comments.Count > 0)
+        if (recentComments.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("**Recent Comments:**");
-            foreach (var comment in card.Comments.TakeLast(5))
+            foreach (var comment in recentComments)
                 sb.AppendLine($"- **{comment.AuthorName}**: {comment.Body}");
         }
         sb.AppendLine();
@@ -956,15 +964,20 @@ public sealed class CardWorkflowSaga : Saga
         return sb.ToString();
     }
 
-    private static string BuildResumePrompt(WorkBoard board, WorkCard card, bool isReviewHandoff, bool isCoordinatorTriage)
+    private static string BuildResumePrompt(
+        WorkBoard board,
+        WorkCard card,
+        IReadOnlyList<WorkCardCommentRecord> recentComments,
+        bool isReviewHandoff,
+        bool isCoordinatorTriage)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Kanban Card Update — **{board.Name}** (#{card.Number}: {card.Title}) | Column: `{card.Column}`");
-        if (card.Comments.Count > 0)
+        if (recentComments.Count > 0)
         {
             sb.AppendLine();
             sb.AppendLine("**Latest Comments:**");
-            foreach (var comment in card.Comments.TakeLast(3))
+            foreach (var comment in recentComments)
                 sb.AppendLine($"- **{comment.AuthorName}**: {comment.Body}");
         }
         sb.AppendLine();

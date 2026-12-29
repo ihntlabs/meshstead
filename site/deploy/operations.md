@@ -124,3 +124,70 @@ Meshstead runs one organization per self-hosted instance. To erase an entire org
    sudo shred -u /etc/meshstead/keys/kek 2>/dev/null || sudo rm -f /etc/meshstead/keys/kek
    shred -u deploy/.env deploy/.env.bak-* 2>/dev/null || rm -f deploy/.env deploy/.env.bak-*
    ```
+
+## PostgreSQL Storage Monitoring & Autovacuum Tuning
+
+Check PostgreSQL growth from **Admin -> Infrastructure -> Sandbox** (backed by `GET /api/admin/storage`). The card reports total database size, measured user-table size, table count, and the largest tables with data/index size, live rows, dead rows, and `last_autovacuum`.
+
+Default PostgreSQL autovacuum settings work fine for small homelab installs. On larger or busier instances where dead tuples accumulate on queue and retention-swept tables, set `search_path` to your Meshstead schema (`meshstead` by default, matching `Meshstead:Database:Schema`) and apply tighter per-table settings:
+
+```sql
+SET search_path TO meshstead;
+
+ALTER TABLE wolverine_incoming_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_outgoing_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_scheduled_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_turnleaserecord SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_delivery SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 200,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 200
+);
+ALTER TABLE mt_doc_artifact SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 100,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 100
+);
+ALTER TABLE mt_doc_providercallrecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_doc_turnsteprecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_events SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 1000
+);
+```
+
+See `docs/hardened-deployment.md` for additional tuning notes if `n_dead_tup` stays elevated after a few days.
