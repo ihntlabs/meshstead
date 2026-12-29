@@ -168,7 +168,7 @@ public class McpRegistryClientTests
         playwright.Command.ShouldBe("npx");
         playwright.Args.ShouldBe([
             "-y",
-            "@playwright/mcp@latest",
+            "@playwright/mcp@0.0.88",
             "--headless",
             "--browser",
             "chromium",

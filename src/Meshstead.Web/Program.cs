@@ -226,7 +226,7 @@ builder.Services.AddSingleton<Meshstead.Advisors.IAdvisorService, Meshstead.Agen
 builder.Services.AddSingleton<Meshstead.Tools.Mcp.IMcpElicitationNotifier, Meshstead.Web.Mcp.HubMcpElicitationNotifier>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.Web.ImageGen.ChatGptAccountImageGenAccess>();
-builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Decisions.DecisionTransport>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Tools.GuardedDecisionTransport>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.GeminiDecisionProvider>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.JevDecisionProvider>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProviderResolver, Meshstead.Web.Decisions.ProviderDirectoryDecisionResolver>();

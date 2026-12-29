@@ -3,7 +3,8 @@
 # Build from the repo root:  docker build -f deploy/sandbox.Dockerfile -t meshstead-sandbox:local .
 
 # --- .NET ---------------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# mcr.microsoft.com/dotnet/sdk:10.0 (multi-arch index digest; update tag comment and digest together).
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props ./
 # Only the sandbox and the projects it references (its protocol, the backend seam, the microVM backend, the guest
@@ -27,7 +28,8 @@ FROM docker.io/library/node@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c
 FROM ghcr.io/astral-sh/uv@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
 
 # --- runtime ------------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# mcr.microsoft.com/dotnet/aspnet:10.0 (multi-arch index digest; update tag comment and digest together).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS runtime
 WORKDIR /app
 # e2fsprogs + zstd for microVM workspace disks; workspace toolchains (python3, git, ripgrep, etc.) for in-sandbox container mode.
 RUN apt-get update \
@@ -49,8 +51,8 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
         xvfb openbox x11vnc novnc websockify \
-    && npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp \
-    && npx --yes playwright-core install --with-deps chromium \
+    && npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp@0.0.88 \
+    && node "$(npm root -g)/@playwright/mcp/node_modules/playwright-core/cli.js" install --with-deps chromium \
     && CHROME_BIN="$(find /opt/playwright-browsers -type f -path '*/chrome-linux*/chrome' | head -n1)" \
     && test -n "$CHROME_BIN" \
     && ln -sf "$CHROME_BIN" /usr/bin/chromium \

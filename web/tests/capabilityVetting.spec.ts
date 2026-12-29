@@ -406,6 +406,7 @@ describe('McpServerFormDialog dirty-state & zero-secret vetting', () => {
     apiRef.openCreate()
     apiRef.setTransport('stdio')
     apiRef.form.name = 'Demo Stdio'
+    apiRef.form.trust = 'untrusted'
     apiRef.form.command = 'python3'
     apiRef.form.argsText = 'server.py'
     apiRef.form.secret = 'top-secret-bearer'
@@ -767,6 +768,7 @@ describe('Carbon review regressions (non-canary label, HTTP MCP, stale clear)', 
     apiRef.openCreate()
     apiRef.setTransport('http')
     apiRef.form.name = 'Meta'
+    apiRef.form.trust = 'untrusted'
     apiRef.form.url = 'http://169.254.169.254/latest/meta-data'
     await flush()
 

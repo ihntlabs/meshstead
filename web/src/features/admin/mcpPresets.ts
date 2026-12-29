@@ -117,7 +117,7 @@ export const mcpPresets: McpPreset[] = [
     url: '',
     authKind: 'none',
     command: 'npx',
-    args: ['-y', '@playwright/mcp@latest'],
+    args: ['-y', '@playwright/mcp@0.0.88'],
     description: 'Headless browser automation running inside an isolated microVM sandbox.',
   },
 ]

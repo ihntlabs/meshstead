@@ -23,6 +23,7 @@ export type McpToolView = {
   uiResourceUri?: string | null
   modelVisible?: boolean
   appVisible?: boolean
+  downgradedFromDestructive?: boolean
 }
 
 export type McpServerHealthView = {
@@ -197,7 +198,7 @@ export const vetMcpServer = (input: VetMcpServerInput) =>
       args: input.args ?? [],
       plainEnv: input.plainEnv ?? {},
       secretEnvKeys: input.secretEnvKeys ?? [],
-      trust: input.trust ?? 'trusted',
+      trust: input.trust ?? 'untrusted',
       dryRun: input.dryRun ?? true,
     },
   })

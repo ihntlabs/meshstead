@@ -336,6 +336,33 @@ function onSubmit() {
       </code>
     </div>
 
+    <!-- MCP trust policy disclosure -->
+    <div
+      v-if="configRequest.target === 'mcp_server'"
+      :data-admin-config-mcp-trust="configRequest.mcpTrust ?? 'default'"
+      :class="[
+        'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs',
+        configRequest.mcpTrust === 'trusted'
+          ? 'border-status-warning/40 bg-status-warning/15 text-status-warning'
+          : 'border-notice-border/70 bg-card/70 text-card-foreground',
+      ]"
+    >
+      <AlertTriangle v-if="configRequest.mcpTrust === 'trusted'" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <p class="min-w-0 break-words">
+        <template v-if="configRequest.mcpTrust === 'trusted'">
+          <span class="font-semibold">Trust: trusted</span> — follows tool read/write hints (tools reporting
+          <code class="font-mono">destructiveHint: true</code> without a destructive verb are downgraded to Write).
+        </template>
+        <template v-else-if="configRequest.mcpTrust === 'untrusted'">
+          <span class="font-semibold">Trust: untrusted</span> — requires single-call approval for every tool.
+        </template>
+        <template v-else>
+          <span class="font-semibold">Trust: default</span> — new servers start <span class="font-medium">untrusted</span>;
+          updates preserve the server's existing trust level.
+        </template>
+      </p>
+    </div>
+
     <form
       v-if="configRequest.status === 'pending' && configRequest.canSubmit"
       data-admin-config-form

@@ -26,7 +26,7 @@ const inputId = useId()
       v-model="snippet"
       rows="4"
       class="font-mono text-xs"
-      :placeholder="'{&quot;mcpServers&quot;:{&quot;playwright&quot;:{&quot;command&quot;:&quot;npx&quot;,&quot;args&quot;:[&quot;-y&quot;,&quot;@playwright/mcp@latest&quot;]}}}'"
+      :placeholder="'{&quot;mcpServers&quot;:{&quot;playwright&quot;:{&quot;command&quot;:&quot;npx&quot;,&quot;args&quot;:[&quot;-y&quot;,&quot;@playwright/mcp@0.0.88&quot;]}}}'"
       data-mcp-json-input
     />
     <p v-if="error" role="alert" class="text-xs font-medium text-destructive" data-mcp-json-error>

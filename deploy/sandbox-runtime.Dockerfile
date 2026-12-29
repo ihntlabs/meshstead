@@ -121,7 +121,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
       xvfb openbox x11vnc novnc websockify \
  && /usr/bin/chromium --headless --no-sandbox --version \
- && NPM_CONFIG_PREFIX=/usr/local npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp \
+ && NPM_CONFIG_PREFIX=/usr/local npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp@0.0.88 \
  && which playwright-mcp \
  && rm -rf /var/lib/apt/lists/* /tmp/* /tmp/.[!.]* /root/.npm
 

@@ -141,4 +141,43 @@ public class AdminMcpHardeningTests(MeshsteadFixture f) : IAsyncLifetime
             doc.RootElement.GetProperty("health").GetProperty("status").GetString().ShouldBe("healthy");
         }
     }
+
+    [Fact]
+    public void mcp_server_view_reports_downgraded_from_destructive_accurately()
+    {
+        var sendInvoice = new Meshstead.Mcp.McpToolSpec("send_invoice", "mcp_bill_send_invoice", "Send", "{}", Meshstead.Tools.ToolEffect.Destructive, ReadOnlyHint: false, DestructiveHint: true);
+        var deleteInvoice = new Meshstead.Mcp.McpToolSpec("delete_invoice", "mcp_bill_delete_invoice", "Delete", "{}", Meshstead.Tools.ToolEffect.Destructive, ReadOnlyHint: false, DestructiveHint: true);
+        var updateInvoice = new Meshstead.Mcp.McpToolSpec("update_invoice", "mcp_bill_update_invoice", "Update", "{}", Meshstead.Tools.ToolEffect.Destructive, ReadOnlyHint: false, DestructiveHint: true);
+
+        var trusted = new Meshstead.Mcp.McpServer
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Guid.NewGuid(),
+            Slug = "bill",
+            Name = "Billing",
+            Trust = Meshstead.Mcp.McpTrustLevel.Trusted,
+            Tools = [sendInvoice, deleteInvoice, updateInvoice],
+            ToolEffectOverrides = new Dictionary<string, Meshstead.Tools.ToolEffect>
+            {
+                ["update_invoice"] = Meshstead.Tools.ToolEffect.Destructive,
+            },
+        };
+
+        var trustedView = Meshstead.Web.Admin.McpServerView.Of(trusted);
+        trustedView.Tools.Single(t => t.RemoteName == "send_invoice").DowngradedFromDestructive.ShouldBeTrue();
+        trustedView.Tools.Single(t => t.RemoteName == "send_invoice").Effect.ShouldBe(Meshstead.Tools.ToolEffect.Write);
+        trustedView.Tools.Single(t => t.RemoteName == "delete_invoice").DowngradedFromDestructive.ShouldBeFalse();
+        trustedView.Tools.Single(t => t.RemoteName == "update_invoice").DowngradedFromDestructive.ShouldBeFalse();
+
+        var untrusted = new Meshstead.Mcp.McpServer
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Guid.NewGuid(),
+            Slug = "bill",
+            Name = "Billing",
+            Trust = Meshstead.Mcp.McpTrustLevel.Untrusted,
+            Tools = [sendInvoice],
+        };
+        Meshstead.Web.Admin.McpServerView.Of(untrusted).Tools.Single().DowngradedFromDestructive.ShouldBeFalse();
+    }
 }

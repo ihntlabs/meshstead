@@ -71,7 +71,8 @@ public class McpOAuthTests(MeshsteadFixture f) : IAsyncLifetime
             enabled: true,
             [new McpToolSpec("search_pages", "mcp_notion_mcp_search_pages", "Search", "{}", ToolEffect.Read, true, false)],
             now,
-            CancellationToken.None);
+            CancellationToken.None,
+            trust: McpTrustLevel.Trusted);
 
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {

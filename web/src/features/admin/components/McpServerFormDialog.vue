@@ -39,7 +39,6 @@ watch(formOpen, (open) => {
   }
   advancedOpen.value =
     form.value.envRows.length > 0
-    || form.value.trust === 'untrusted'
     || form.value.oauthClientId.trim().length > 0
     || form.value.oauthScopes.trim().length > 0
 })
@@ -56,7 +55,6 @@ const dialogOpen = computed({
 const advancedBadgeText = computed(() => {
   const parts: string[] = []
   if (form.value.transport === 'stdio' && form.value.envRows.length > 0) parts.push(`${form.value.envRows.length} env`)
-  if (form.value.trust === 'untrusted') parts.push('untrusted')
   if (form.value.transport === 'http' && form.value.authKind === 'oauth' && (form.value.oauthClientId.trim() || form.value.oauthScopes.trim())) {
     parts.push('OAuth overrides')
   }
@@ -213,7 +211,7 @@ const advancedBadgeText = computed(() => {
             </Field>
             <Field>
               <FieldLabel :for="`${idPrefix}-args`">Arguments</FieldLabel>
-              <Textarea :id="`${idPrefix}-args`" v-model="form.argsText" rows="3" autocorrect="off" autocapitalize="off" spellcheck="false" class="font-mono text-xs" placeholder="-y&#10;@playwright/mcp@latest" data-mcp-args />
+              <Textarea :id="`${idPrefix}-args`" v-model="form.argsText" rows="3" autocorrect="off" autocapitalize="off" spellcheck="false" class="font-mono text-xs" placeholder="-y&#10;@playwright/mcp@0.0.88" data-mcp-args />
               <FieldDescription>Space- or newline-separated arguments. Quote values with spaces.</FieldDescription>
               <div v-if="form.command.trim() || parsedArgsPreview.length" data-mcp-command-preview class="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
                 <span>Command:</span>
@@ -224,6 +222,26 @@ const advancedBadgeText = computed(() => {
           </FieldGroup>
         </template>
 
+        <Field>
+          <FieldLabel :for="`${idPrefix}-trust`">Trust level</FieldLabel>
+          <Select v-model="form.trust">
+            <SelectTrigger :id="`${idPrefix}-trust`" data-mcp-trust>
+              <SelectValue placeholder="Select trust level…" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="untrusted">Untrusted — require approval for every tool (recommended for third-party servers)</SelectItem>
+              <SelectItem value="trusted">Trusted — follow tool read/write hints</SelectItem>
+            </SelectContent>
+          </Select>
+          <FieldDescription>
+            Choose whether to trust this server's tool hints. Untrusted servers always require single-call approval (never auto-approved).
+          </FieldDescription>
+          <p v-if="form.trust === 'trusted'" data-mcp-trust-downgrade-note class="text-xs text-muted-foreground">
+            Tools reporting <code class="font-mono">destructiveHint: true</code> whose names lack a destructive verb are downgraded to
+            <span class="font-medium text-foreground">Write</span> (standing approvals allowed) and highlighted on the server card.
+          </p>
+        </Field>
+
         <details
           data-mcp-advanced
           :open="advancedOpen"
@@ -232,7 +250,7 @@ const advancedBadgeText = computed(() => {
         >
           <summary class="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-foreground pointer-coarse:min-h-11">
             <span>Advanced options</span>
-            <span class="text-[11px] font-normal text-muted-foreground">{{ advancedBadgeText || 'Slug, trust, OAuth overrides, env' }}</span>
+            <span class="text-[11px] font-normal text-muted-foreground">{{ advancedBadgeText || 'Slug, OAuth overrides, env' }}</span>
           </summary>
 
           <div class="mt-3 flex flex-col gap-4 border-t border-border/60 pt-3">
@@ -254,20 +272,6 @@ const advancedBadgeText = computed(() => {
             </template>
 
             <McpEnvEditor v-if="form.transport === 'stdio'" :rows="form.envRows" @add="addEnvRow" @remove="removeEnvRow" @key-input="onEnvKeyInput" @toggle-secret="toggleEnvSecret" />
-
-            <Field>
-              <FieldLabel :for="`${idPrefix}-trust`">Trust level</FieldLabel>
-              <Select v-model="form.trust">
-                <SelectTrigger :id="`${idPrefix}-trust`" data-mcp-trust>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="trusted">Trusted: follow tool read/write hints</SelectItem>
-                  <SelectItem value="untrusted">Untrusted: require approval for every tool</SelectItem>
-                </SelectContent>
-              </Select>
-              <FieldDescription>Untrusted servers always require single-call human approval (never auto-approved).</FieldDescription>
-            </Field>
 
             <div class="flex flex-col gap-2 rounded-lg border bg-background/60 px-3 py-2 text-xs">
               <div class="flex flex-wrap items-center justify-between gap-2">
