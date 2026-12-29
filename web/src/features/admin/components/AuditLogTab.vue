@@ -65,6 +65,7 @@ const kindLabels: Record<string, string> = {
   CostGovernanceUpdated: 'Updated cost governance',
   SkillReviewModelUpdated: 'Updated skill review model',
   ToolOutputRetentionUpdated: 'Updated tool output retention',
+  AuditRetentionUpdated: 'Updated audit log retention',
   PersonErased: 'Erased member data',
   Created: 'Created',
   OwnerChanged: 'Changed owner',

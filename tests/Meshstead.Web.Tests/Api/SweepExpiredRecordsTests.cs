@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Channels;
 using Meshstead.Egress;
 using Meshstead.Messages;
@@ -244,5 +245,70 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         remainingIds.ShouldNotContain("default-expired");
         remainingIds.ShouldContain("orphan-fresh");
         remainingIds.ShouldNotContain("orphan-expired");
+    }
+
+    [Fact]
+    public async Task sweep_keeps_audit_rows_by_default_and_prunes_only_orgs_with_audit_retention_set()
+    {
+        var now = f.Clock.GetUtcNow();
+        var actor = Guid.NewGuid();
+        var roomId = Guid.NewGuid();
+
+        var orgDefault = new Organization { Id = Guid.NewGuid(), Name = "DefaultKeepAuditOrg", AuditRetentionDays = null };
+        var orgZero = new Organization { Id = Guid.NewGuid(), Name = "ExplicitKeepAuditOrg", AuditRetentionDays = 0 };
+        var org90 = new Organization { Id = Guid.NewGuid(), Name = "Prune90AuditOrg", AuditRetentionDays = 90 };
+
+        var oldAt = now - TimeSpan.FromDays(95);
+        var freshAt = now - TimeSpan.FromDays(30);
+
+        var defaultOrgAudit = OrgAudit.Of(orgDefault.Id, OrgAuditKind.OrgRenamed, actor, oldAt);
+        var zeroOrgAudit = OrgAudit.Of(orgZero.Id, OrgAuditKind.OrgRenamed, actor, oldAt);
+        var zeroRoomAudit = new RoomAudit { Id = Guid.NewGuid(), OrgId = orgZero.Id, RoomId = roomId, Kind = RoomEventKind.Created, Actor = actor, At = oldAt };
+        var zeroAgentAudit = AgentAudit.Of(orgZero.Id, "jules", AgentAuditKind.Created, actor, oldAt);
+        var zeroDestAudit = DestinationAudit.Of(orgZero.Id, DestinationAuditKind.Allowed, actor, "api.internal", 443, oldAt);
+
+        var prunedOrgAudit = OrgAudit.Of(org90.Id, OrgAuditKind.OrgRenamed, actor, oldAt);
+        var prunedRoomAudit = new RoomAudit { Id = Guid.NewGuid(), OrgId = org90.Id, RoomId = roomId, Kind = RoomEventKind.Created, Actor = actor, At = oldAt };
+        var prunedAgentAudit = AgentAudit.Of(org90.Id, "jules", AgentAuditKind.Created, actor, oldAt);
+        var prunedDestAudit = DestinationAudit.Of(org90.Id, DestinationAuditKind.Allowed, actor, "old.internal", 443, oldAt);
+
+        var freshOrgAudit = OrgAudit.Of(org90.Id, OrgAuditKind.OrgRenamed, actor, freshAt);
+        var freshRoomAudit = new RoomAudit { Id = Guid.NewGuid(), OrgId = org90.Id, RoomId = roomId, Kind = RoomEventKind.Renamed, Actor = actor, At = freshAt };
+        var freshAgentAudit = AgentAudit.Of(org90.Id, "jules", AgentAuditKind.Updated, actor, freshAt);
+        var freshDestAudit = DestinationAudit.Of(org90.Id, DestinationAuditKind.Allowed, actor, "new.internal", 443, freshAt);
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(orgDefault, orgZero, org90);
+            session.Store(defaultOrgAudit, zeroOrgAudit, prunedOrgAudit, freshOrgAudit);
+            session.Store(zeroRoomAudit, prunedRoomAudit, freshRoomAudit);
+            session.Store(zeroAgentAudit, prunedAgentAudit, freshAgentAudit);
+            session.Store(zeroDestAudit, prunedDestAudit, freshDestAudit);
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .SendMessageAndWaitAsync(new SweepExpiredRecords(now));
+
+        await using var q = store.QuerySession();
+        // Default (null) and explicit 0 orgs keep all audit rows indefinitely
+        (await q.LoadAsync<OrgAudit>(defaultOrgAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<OrgAudit>(zeroOrgAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<RoomAudit>(zeroRoomAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<AgentAudit>(zeroAgentAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<DestinationAudit>(zeroDestAudit.Id)).ShouldNotBeNull();
+
+        // Org with 90-day retention prunes >90d rows across all 4 audit families
+        (await q.LoadAsync<OrgAudit>(prunedOrgAudit.Id)).ShouldBeNull();
+        (await q.LoadAsync<RoomAudit>(prunedRoomAudit.Id)).ShouldBeNull();
+        (await q.LoadAsync<AgentAudit>(prunedAgentAudit.Id)).ShouldBeNull();
+        (await q.LoadAsync<DestinationAudit>(prunedDestAudit.Id)).ShouldBeNull();
+
+        // Org with 90-day retention keeps fresh rows
+        (await q.LoadAsync<OrgAudit>(freshOrgAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<RoomAudit>(freshRoomAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<AgentAudit>(freshAgentAudit.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<DestinationAudit>(freshDestAudit.Id)).ShouldNotBeNull();
     }
 }

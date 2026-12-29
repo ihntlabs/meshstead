@@ -717,12 +717,15 @@ export type OrgSettingsView = {
   allowPersonalSshWorkspaces?: boolean
   skillReviewModel?: SkillReviewModel | null
   toolOutputRetentionDays?: number
+  auditRetentionDays?: number
 }
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
 export const renameAdminOrg = (name: string) =>
   api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
 export const updateAdminOrgRetention = (days: number) =>
   api<{ toolOutputRetentionDays: number }>('/api/admin/org/tool-output-retention', { method: 'PUT', body: { days } })
+export const updateAdminOrgAuditRetention = (days: number) =>
+  api<{ auditRetentionDays: number }>('/api/admin/org/audit-retention', { method: 'PUT', body: { days } })
 export const setAdminPersonalDevices = (allowPersonalDevices: boolean) =>
   api<{ allowPersonalDevices: boolean }>('/api/admin/personal-devices', {
     method: 'PUT',

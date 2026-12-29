@@ -152,6 +152,7 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.WorkspaceEgressGrantRevoked, 19)]
     [InlineData(OrgAuditKind.ToolOutputRetentionUpdated, 20)]
     [InlineData(OrgAuditKind.PersonErased, 21)]
+    [InlineData(OrgAuditKind.AuditRetentionUpdated, 22)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]

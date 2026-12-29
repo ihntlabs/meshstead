@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Channels;
 using Meshstead.Egress;
 using Meshstead.Messages;
@@ -51,12 +52,22 @@ public static class SweepExpiredRecordsHandler
         var knownOrgIds = orgs.Select(o => o.Id).ToArray();
         foreach (var org in orgs)
         {
-            var days = org.ToolOutputRetentionDays ?? Organization.DefaultToolOutputRetentionDays;
-            if (days <= 0)
-                continue;
             var orgId = org.Id;
-            var cutoff = now - TimeSpan.FromDays(days);
-            ops.Add(MartenOps.DeleteWhere<Artifact>(a => a.OrgId == orgId && a.CreatedAt <= cutoff));
+            var days = org.ToolOutputRetentionDays ?? Organization.DefaultToolOutputRetentionDays;
+            if (days > 0)
+            {
+                var cutoff = now - TimeSpan.FromDays(days);
+                ops.Add(MartenOps.DeleteWhere<Artifact>(a => a.OrgId == orgId && a.CreatedAt <= cutoff));
+            }
+
+            if ((org.AuditRetentionDays ?? Organization.DefaultAuditRetentionDays) is > 0 and var auditDays)
+            {
+                var auditCutoff = now - TimeSpan.FromDays(auditDays);
+                ops.Add(MartenOps.DeleteWhere<OrgAudit>(a => a.OrgId == orgId && a.At <= auditCutoff));
+                ops.Add(MartenOps.DeleteWhere<RoomAudit>(a => a.OrgId == orgId && a.At <= auditCutoff));
+                ops.Add(MartenOps.DeleteWhere<AgentAudit>(a => a.OrgId == orgId && a.At <= auditCutoff));
+                ops.Add(MartenOps.DeleteWhere<DestinationAudit>(a => a.OrgId == orgId && a.At <= auditCutoff));
+            }
         }
 
         var defaultCutoff = now - TimeSpan.FromDays(Organization.DefaultToolOutputRetentionDays);

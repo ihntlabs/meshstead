@@ -339,7 +339,8 @@ public static class CompactThreadHandler
                     CacheTier: hasCacheActivity ? PromptCacheTier.Background : null),
                 clock.GetUtcNow(),
                 archivedRefs,
-                activeChecklist);
+                activeChecklist,
+                PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {
