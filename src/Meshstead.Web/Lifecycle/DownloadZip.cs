@@ -89,85 +89,153 @@ internal static class DownloadZip
         OrgSnapshot org, IQuerySession query, ChatArtifactStore artifacts, IConversationReader reader, Room room, ILogger logger, CancellationToken ct)
     {
         var authors = await AuthorNames.LoadAsync(query, org.Id.Value, ct);
-        var viewerSet = new HashSet<PersonId> { viewer };
         var folders = new List<Chat>(chats.Count);
         foreach (var chat in chats)
-        {
-            var chatFiles = await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct);
-            var messages = new List<MessageRecord>();
-            long afterVersion = 0;
-            while (true)
-            {
-                var batch = await reader.ReadSinceAsync(new ThreadId(chat.Id), viewerSet, org, afterVersion, MartenConversationReader.MaxLast, ct);
-                if (batch.Count == 0) break;
-                foreach (var msg in batch)
-                {
-                    if (!msg.OffRecord)
-                        messages.Add(msg);
-                }
-                if (batch.Count < MartenConversationReader.MaxLast) break;
-                afterVersion = batch[^1].Version;
-            }
-
-            var exportedAttachments = new List<ExportedAttachment>();
-            var attachmentsByMessage = new Dictionary<Guid, List<ExportedAttachment>>();
-            if (messages.Count > 0)
-            {
-                var exportedMessageIds = messages.Select(m => m.Id).ToHashSet();
-                var postedAttachments = await query.Query<ChatAttachment>()
-                    .Where(a => a.ThreadId == chat.Id && a.MessageId != null)
-                    .OrderBy(a => a.CreatedAt)
-                    .ToListAsync(ct);
-
-                var attachmentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var att in postedAttachments)
-                {
-                    if (att.MessageId is not { } msgId || !exportedMessageIds.Contains(msgId))
-                        continue;
-                    if (!AttachmentAuthority.CanRead(viewer, att, chat, room, org))
-                        continue;
-
-                    var entryName = EntryName("attachments", att.FileName, attachmentNames, att.FileExtension);
-                    var exported = new ExportedAttachment(att, entryName);
-                    exportedAttachments.Add(exported);
-                    if (!attachmentsByMessage.TryGetValue(msgId, out var list))
-                    {
-                        list = [];
-                        attachmentsByMessage[msgId] = list;
-                    }
-                    list.Add(exported);
-                }
-            }
-
-            string? transcript = null;
-            if (messages.Count > 0)
-            {
-                var sb = new System.Text.StringBuilder();
-                sb.Append("# ").AppendLine(chat.Title);
-                foreach (var msg in messages)
-                {
-                    sb.AppendLine();
-                    var author = authors.For(msg);
-                    var timestamp = msg.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
-                    var edited = msg.EditedAt is not null ? " (edited)" : "";
-                    sb.Append("## ").Append(author).Append(" — ").Append(timestamp).AppendLine(edited);
-                    if (!string.IsNullOrEmpty(msg.Text))
-                        sb.AppendLine(msg.Text);
-                    if (attachmentsByMessage.TryGetValue(msg.Id, out var msgAtts))
-                    {
-                        foreach (var exported in msgAtts)
-                            sb.Append("- [").Append(exported.Attachment.FileName).Append("](attachments/").Append(exported.EntryName).AppendLine(")");
-                    }
-                }
-                transcript = sb.ToString();
-            }
-
-            folders.Add(new Chat(chat.Title, chatFiles, transcript, exportedAttachments));
-        }
+            folders.Add(await PlanThreadAsync(chat, room, viewer, org, authors, query, artifacts, reader, ct));
         var lists = listsOf is { } listRoom ? await ListStore.InRoomForViewerAsync(query, listRoom, viewer, org, ct) : [];
 
         var readable = workspaces?.Where(w => Workspaces.ViewerMayRead(w, viewer, org)).ToList() ?? [];
         return new Plan(folders, lists, readable);
+    }
+
+    /// <summary>
+    /// Plans a single thread's exportable transcript, visible non-off-record <see cref="ChatArtifact"/> files, and readable
+    /// <see cref="ChatAttachment"/> records for <paramref name="viewer"/>. Shared by room/thread downloads and streaming
+    /// personal data export so callers can export one thread at a time without buffering all transcripts in memory.
+    /// </summary>
+    internal static async Task<Chat> PlanThreadAsync(
+        ConversationThread chat,
+        Room room,
+        PersonId viewer,
+        OrgSnapshot org,
+        AuthorNames authors,
+        IQuerySession query,
+        ChatArtifactStore artifacts,
+        IConversationReader reader,
+        CancellationToken ct)
+    {
+        var viewerSet = new HashSet<PersonId> { viewer };
+        var rawChatFiles = await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct);
+        var messages = new List<MessageRecord>();
+        var offRecordTurnIds = new HashSet<Guid>();
+        var offRecordMessageIds = new HashSet<Guid>();
+        long afterVersion = 0;
+        while (true)
+        {
+            var batch = await reader.ReadSinceAsync(new ThreadId(chat.Id), viewerSet, org, afterVersion, MartenConversationReader.MaxLast, ct);
+            if (batch.Count == 0) break;
+            foreach (var msg in batch)
+            {
+                if (msg.OffRecord)
+                {
+                    offRecordMessageIds.Add(msg.Id);
+                    if (msg.TurnId is { } tid) offRecordTurnIds.Add(tid);
+                }
+                else
+                {
+                    messages.Add(msg);
+                }
+            }
+            if (batch.Count < MartenConversationReader.MaxLast) break;
+            afterVersion = batch[^1].Version;
+        }
+
+        var chatFiles = await FilterOffRecordArtifactsAsync(query, rawChatFiles, offRecordTurnIds, offRecordMessageIds, ct);
+
+        var exportedAttachments = new List<ExportedAttachment>();
+        var attachmentsByMessage = new Dictionary<Guid, List<ExportedAttachment>>();
+        if (messages.Count > 0)
+        {
+            var exportedMessageIds = messages.Select(m => m.Id).ToHashSet();
+            var postedAttachments = await query.Query<ChatAttachment>()
+                .Where(a => a.ThreadId == chat.Id && a.MessageId != null)
+                .OrderBy(a => a.CreatedAt)
+                .ToListAsync(ct);
+
+            var attachmentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var att in postedAttachments)
+            {
+                if (att.MessageId is not { } msgId || !exportedMessageIds.Contains(msgId))
+                    continue;
+                if (!AttachmentAuthority.CanRead(viewer, att, chat, room, org))
+                    continue;
+
+                var entryName = EntryName("attachments", att.FileName, attachmentNames, att.FileExtension);
+                var exported = new ExportedAttachment(att, entryName);
+                exportedAttachments.Add(exported);
+                if (!attachmentsByMessage.TryGetValue(msgId, out var list))
+                {
+                    list = [];
+                    attachmentsByMessage[msgId] = list;
+                }
+                list.Add(exported);
+            }
+        }
+
+        string? transcript = null;
+        if (messages.Count > 0)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("# ").AppendLine(chat.Title);
+            foreach (var msg in messages)
+            {
+                sb.AppendLine();
+                var author = authors.For(msg);
+                var timestamp = msg.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+                var edited = msg.EditedAt is not null ? " (edited)" : "";
+                sb.Append("## ").Append(author).Append(" — ").Append(timestamp).AppendLine(edited);
+                if (!string.IsNullOrEmpty(msg.Text))
+                    sb.AppendLine(msg.Text);
+                if (attachmentsByMessage.TryGetValue(msg.Id, out var msgAtts))
+                {
+                    foreach (var exported in msgAtts)
+                        sb.Append("- [").Append(exported.Attachment.FileName).Append("](attachments/").Append(exported.EntryName).AppendLine(")");
+                }
+            }
+            transcript = sb.ToString();
+        }
+
+        return new Chat(chat.Title, chatFiles, transcript, exportedAttachments);
+    }
+
+    /// <summary>
+    /// Excludes any <see cref="ChatArtifact"/> produced during an off-the-record turn (either directly matching an
+    /// off-the-record message's <see cref="MessageRecord.TurnId"/> or a <see cref="TurnRecord"/> triggered by an
+    /// off-the-record message).
+    /// </summary>
+    internal static async Task<IReadOnlyList<ChatArtifact>> FilterOffRecordArtifactsAsync(
+        IQuerySession query,
+        IReadOnlyList<ChatArtifact> artifacts,
+        IReadOnlyCollection<Guid> offRecordTurnIds,
+        IReadOnlyCollection<Guid> offRecordMessageIds,
+        CancellationToken ct)
+    {
+        if (artifacts.Count == 0 || (offRecordTurnIds.Count == 0 && offRecordMessageIds.Count == 0))
+            return artifacts;
+
+        var excludedTurns = new HashSet<Guid>(offRecordTurnIds);
+        if (offRecordMessageIds.Count > 0)
+        {
+            var offRecordMsgSet = offRecordMessageIds as IReadOnlySet<Guid> ?? offRecordMessageIds.ToHashSet();
+            var candidateTurnIds = artifacts
+                .Select(a => a.TurnId)
+                .Where(id => id != Guid.Empty && !excludedTurns.Contains(id))
+                .Distinct()
+                .ToArray();
+            if (candidateTurnIds.Length > 0)
+            {
+                var turns = await query.LoadManyAsync<TurnRecord>(ct, candidateTurnIds);
+                foreach (var turn in turns)
+                {
+                    if (offRecordMsgSet.Contains(turn.TriggerMessageId))
+                        excludedTurns.Add(turn.Id);
+                }
+            }
+        }
+
+        return excludedTurns.Count == 0
+            ? artifacts
+            : [.. artifacts.Where(a => !excludedTurns.Contains(a.TurnId))];
     }
 
     /// <summary>
@@ -293,7 +361,7 @@ internal static class DownloadZip
         await stream.DisposeAsync();
     }
 
-    private static async Task WriteTextAsync(ZipArchive archive, string name, string text, CancellationToken ct)
+    internal static async Task WriteTextAsync(ZipArchive archive, string name, string text, CancellationToken ct)
     {
         var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
         var stream = await entry.OpenAsync(ct);

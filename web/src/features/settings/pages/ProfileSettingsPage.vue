@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
+import DownloadMyDataCard from '../components/DownloadMyDataCard.vue'
 import ProfileEmailCard from '../components/ProfileEmailCard.vue'
 import { getMyProfile, updateMyProfile, type UnitPreference } from '../profileApi'
 
@@ -358,5 +359,7 @@ function submit() {
   </Card>
 
     <ProfileEmailCard />
+
+    <DownloadMyDataCard />
   </div>
 </template>

@@ -181,11 +181,14 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>A person's own memories that they may see, newest first.</summary>
-    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct)
+    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct) =>
+        await ListForAsync(session, org, person, await snapshots.GetAsync(org, ct), ct);
+
+    /// <summary>A person's own memories that they may see, newest first, using a read-only <see cref="IQuerySession"/> and preloaded <see cref="OrgSnapshot"/>.</summary>
+    public static async Task<IReadOnlyList<Memory>> ListForAsync(IQuerySession query, OrgId org, PersonId person, OrgSnapshot snapshot, CancellationToken ct)
     {
-        var snapshot = await snapshots.GetAsync(org, ct);
         var key = Scope.Person(person).ToString();
-        var all = await session.Query<Memory>().Where(m => m.OrgId == org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
+        var all = await query.Query<Memory>().Where(m => m.OrgId == org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
         return [.. all.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
     }
 

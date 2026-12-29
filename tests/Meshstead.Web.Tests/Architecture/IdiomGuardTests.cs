@@ -766,6 +766,119 @@ public class IdiomGuardTests
             "Every PersonDataDisposition.EraseOwned entry in PersonDataCatalog must be deleted in ErasePersonHandler or a delegated store helper:\n");
     }
 
+    // ---- 9c. PersonalDataExport covers every IncludeInPersonalExport PersonDataCatalog entry ----
+
+    private static readonly (Type CalledType, Type ReaderType)[] PersonalExportDelegatedStores =
+    [
+        (typeof(Meshstead.MailCalendar.MailCalAccountStore), typeof(Meshstead.MailCalendar.MailCalAccountStore)),
+        (typeof(Meshstead.Devices.UserDeviceStore), typeof(Meshstead.Devices.UserDeviceStore)),
+        (typeof(Meshstead.Jobs.JobStore), typeof(Meshstead.Jobs.JobStore)),
+        (typeof(Meshstead.Memories.MemoryStore), typeof(Meshstead.Memories.MemoryStore)),
+        (typeof(Meshstead.Memories.LearnedStore), typeof(Meshstead.Memories.LearnedStore)),
+        (typeof(Meshstead.Skills.SkillStore), typeof(Meshstead.Skills.SkillStore)),
+        (typeof(Meshstead.Apps.AppStore), typeof(Meshstead.Apps.AppStore)),
+        (typeof(Meshstead.Knowledge.KnowledgeStore), typeof(Meshstead.Knowledge.KnowledgeStore)),
+        (typeof(Meshstead.WorkspaceBindings.SshWorkspaceTargetStore), typeof(Meshstead.WorkspaceBindings.SshWorkspaceTargetStore)),
+        (typeof(Meshstead.WorkspaceBindings.WorkspaceBindingStore), typeof(Meshstead.WorkspaceBindings.WorkspaceBindingStore)),
+        (typeof(Meshstead.Tools.ListStore), typeof(Meshstead.Tools.ListStore)),
+        (typeof(Meshstead.Boards.BoardStore), typeof(Meshstead.Boards.BoardStore)),
+        (typeof(Meshstead.Artifacts.ChatArtifactStore), typeof(Meshstead.Artifacts.ChatArtifactStore)),
+        (typeof(Meshstead.Rooms.IConversationReader), typeof(Meshstead.Rooms.MartenConversationReader)),
+    ];
+
+    [Fact]
+    public void personal_export_covers_every_exportable_person_data_entry()
+    {
+        var exportable = Meshstead.Orgs.PersonDataCatalog.Entries
+            .Where(e => e.IncludeInPersonalExport)
+            .Select(e => e.DocumentTypeName)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        exportable.ShouldNotBeEmpty();
+
+        var coveredSet = Meshstead.Web.Lifecycle.PersonalDataExport.CoveredDocumentTypes;
+
+        var missingFromCovered = exportable
+            .Where(name => !coveredSet.Contains(name))
+            .ToList();
+        missingFromCovered.ShouldBeEmpty(
+            "PersonalDataExport.CoveredDocumentTypes is missing PersonDataCatalog entries marked IncludeInPersonalExport=true:\n");
+
+        var extraInCovered = coveredSet
+            .Where(name => !exportable.Contains(name, StringComparer.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        extraInCovered.ShouldBeEmpty(
+            "PersonalDataExport.CoveredDocumentTypes contains entries that are not marked IncludeInPersonalExport=true in PersonDataCatalog:\n");
+
+        // Verify via compiled IL that PersonalDataExport (+ DownloadZip) actually reads or delegates reads for every exportable family.
+        var exportRoots = new[] { typeof(Meshstead.Web.Lifecycle.PersonalDataExport), typeof(Meshstead.Web.Lifecycle.DownloadZip) }
+            .SelectMany(root => ArchitectureModel.Source.Types
+                .Where(t => t.FullName == root.FullName || t.FullName.StartsWith(root.FullName + "+", StringComparison.Ordinal)))
+            .ToArray();
+
+        var actuallyRead = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var call in StoreReads.In(exportRoots, StoreReads.AnyRead))
+        {
+            foreach (var docType in call.DocumentTypes)
+                actuallyRead.Add(docType.Name);
+        }
+
+        // Collect all Meshstead types actually invoked from PersonalDataExport / DownloadZip.
+        var calledDeclaringTypes = exportRoots
+            .SelectMany(t => t.Members)
+            .SelectMany(m => m.Dependencies.OfType<MethodCallDependency>())
+            .Select(d => d.TargetMember.DeclaringType?.FullName)
+            .Where(n => n is not null)
+            .Cast<string>()
+            .ToHashSet(StringComparer.Ordinal);
+
+        var uncalledHelpers = new List<string>();
+        foreach (var (calledType, readerType) in PersonalExportDelegatedStores)
+        {
+            if (!calledDeclaringTypes.Contains(calledType.FullName!))
+            {
+                uncalledHelpers.Add(calledType.Name);
+                continue;
+            }
+
+            var readerArchTypes = ArchitectureModel.Source.Types
+                .Where(t => t.FullName == readerType.FullName || t.FullName.StartsWith(readerType.FullName + "+", StringComparison.Ordinal))
+                .ToArray();
+            foreach (var call in StoreReads.In(readerArchTypes, StoreReads.AnyRead))
+            {
+                foreach (var docType in call.DocumentTypes)
+                    actuallyRead.Add(docType.Name);
+            }
+        }
+
+        uncalledHelpers.ShouldBeEmpty(
+            "PersonalExportDelegatedStores lists store(s) that PersonalDataExport / DownloadZip does not actually call:\n");
+
+        // Person is supplied as [NotBody] Person caller by CallerMiddleware (which loads Person via IQuerySession.LoadAsync<Person>).
+        var planMethod = typeof(Meshstead.Web.Lifecycle.PersonalDataExport)
+            .GetMethod("PlanAsync", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
+        planMethod.ShouldNotBeNull();
+        if (planMethod!.GetParameters().Any(p => p.ParameterType == typeof(Meshstead.Orgs.Person)))
+        {
+            var callerArchTypes = ArchitectureModel.Source.Types
+                .Where(t => t.FullName == typeof(Meshstead.Web.Auth.CallerMiddleware).FullName)
+                .ToArray();
+            foreach (var call in StoreReads.In(callerArchTypes, StoreReads.AnyRead))
+            {
+                foreach (var docType in call.DocumentTypes)
+                    actuallyRead.Add(docType.Name);
+            }
+        }
+
+        var unreadExportable = exportable
+            .Where(name => !actuallyRead.Contains(name))
+            .ToList();
+        unreadExportable.ShouldBeEmpty(
+            "Every IncludeInPersonalExport entry in PersonDataCatalog must actually be read by PersonalDataExport (directly or via a called store/reader):\n");
+    }
+
     private static bool IsPersonGuidType(Type type) =>
         type == typeof(Guid)
         || type == typeof(Guid?)
