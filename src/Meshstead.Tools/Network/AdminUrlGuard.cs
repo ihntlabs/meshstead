@@ -112,7 +112,7 @@ public static class AdminUrlGuard
         }
     }
 
-    private static bool IsExplicitLoopbackHost(string host, out IPAddress? literal)
+    internal static bool IsExplicitLoopbackHost(string host, out IPAddress? literal)
     {
         literal = null;
         if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
@@ -131,11 +131,11 @@ public static class AdminUrlGuard
         return true;
     }
 
-    private static bool IsContainerHostGateway(string host) =>
+    internal static bool IsContainerHostGateway(string host) =>
         string.Equals(host, "host.docker.internal", StringComparison.OrdinalIgnoreCase)
         || string.Equals(host, "host.containers.internal", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsInFloorSubnets(IPAddress address, GuardFloor floor)
+    internal static bool IsInFloorSubnets(IPAddress address, GuardFloor floor)
     {
         var a = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
         foreach (var (network, prefix) in floor.Subnets)
@@ -159,7 +159,7 @@ public static class AdminUrlGuard
         return (x[whole] & mask) == (n[whole] & mask);
     }
 
-    private static bool IsBlockedMetadataHost(string host) =>
+    internal static bool IsBlockedMetadataHost(string host) =>
         BlockedMetadataHosts.Contains(host)
         || host.EndsWith(".metadata.google.internal", StringComparison.OrdinalIgnoreCase);
 }

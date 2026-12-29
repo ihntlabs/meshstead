@@ -110,15 +110,15 @@ public static class ToolsServices
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();
-        // web_search, always (an admin ticks it per agent; with no org setting it answers that search isn't set up). Its own
-        // transport, not web_fetch's guarded one: the admin chooses the service's address, which may be on the LAN.
+        // web_search, always (an admin ticks it per agent; with no org setting it answers that search isn't set up). Uses
+        // AdminGuardedConnector for live DNS pinning while allowing explicit loopback/container-gateway/LAN SearXNG endpoints.
         services.TryAddSingleton<ISearchTransport, SearchTransport>();
         services.AddSingleton<ISearchProvider, BraveSearch>();
         services.AddSingleton<ISearchProvider, SearxngSearch>();
         services.AddSingleton<ITool, WebSearchTool>();
 
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.ImageGen.ImageGenKeySecret>();
-        services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, Meshstead.ImageGen.ImageGenTransport>();
+        services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, GuardedImageGenTransport>();
         services.TryAddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.ImageGen.NoImageGenProviderResolver>();
         services.TryAddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.ImageGen.NoChatGptImageGenAccess>();
         services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.OpenAiImageGenProvider>();

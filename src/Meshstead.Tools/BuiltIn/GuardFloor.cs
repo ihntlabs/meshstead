@@ -82,7 +82,7 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
 
     private static IPAddress AsIPv4IfMapped(IPAddress a) => a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a;
 
-    private static bool IsSpecial(IPAddress a)
+    internal static bool IsSpecial(IPAddress a)
     {
         if (Metadata.Contains(a)) return true;
         var b = a.GetAddressBytes();

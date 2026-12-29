@@ -32,7 +32,8 @@ public sealed record McpToolView(
     bool DestructiveHint = false,
     string? UiResourceUri = null,
     bool ModelVisible = true,
-    bool AppVisible = false);
+    bool AppVisible = false,
+    bool DowngradedFromDestructive = false);
 
 public sealed record McpServerHealthView(
     string Status,
@@ -127,7 +128,8 @@ public sealed record McpServerView(
                 t.DestructiveHint,
                 t.UiResourceUri,
                 t.ModelVisible,
-                t.AppVisible))],
+                t.AppVisible,
+                McpRules.IsDowngradedDestructive(s, t)))],
             entries,
             McpServerHealthView.From(health ?? McpServerHealth.Healthy),
             McpOAuthConfigView.Of(s));
@@ -219,6 +221,8 @@ public static class AdminPutMcpEndpoint
 
         var org = new OrgId(caller.OrgId);
         var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
+        if (existing is null && trust is null)
+            return (Refusals.BadRequest("Select a trust level ('trusted' or 'untrusted') when adding an MCP server."), null);
 
         if (transport == McpTransportKind.Stdio)
             return await LoadStdioAsync(normalizedSlug, trimmedName, input, org, existing, trust, store, stdioClient, key, clock, ct);

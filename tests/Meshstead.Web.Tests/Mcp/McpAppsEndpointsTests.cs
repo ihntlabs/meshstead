@@ -553,7 +553,8 @@ public class McpAppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
             enabled: true,
             tools: [new McpToolSpec("fetch_notes", "mcp_oauth_app_fetch_notes", "Fetch notes", "{}", ToolEffect.Read, true, false, UiResourceUri: "ui://oauth/notes")],
             now,
-            CancellationToken.None);
+            CancellationToken.None,
+            trust: McpTrustLevel.Trusted);
 
         var stdioPrepared = await serverStore.PrepareStdioUpsertAsync(
             new OrgId(orgId),
@@ -565,7 +566,8 @@ public class McpAppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
             enabled: true,
             tools: [new McpToolSpec("ping_widget", "mcp_stdio_app_ping_widget", "Ping widget", "{}", ToolEffect.Read, true, false, UiResourceUri: "ui://stdio/widget")],
             now,
-            CancellationToken.None);
+            CancellationToken.None,
+            trust: McpTrustLevel.Trusted);
 
         var oauthPart = McpAppPartData.CreateValidated(
             oauthPrepared.Server.Id, oauthPrepared.Server.Slug, oauthPrepared.Server.Name,

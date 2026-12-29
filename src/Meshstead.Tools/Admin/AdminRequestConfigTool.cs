@@ -115,7 +115,7 @@ public sealed partial class AdminRequestConfigTool : ITool
             "trust": {
               "type": "string",
               "enum": ["trusted", "untrusted"],
-              "description": "For mcp_server: trusted or untrusted (default trusted)."
+              "description": "For mcp_server: trusted or untrusted (new servers default to untrusted; omitted preserves existing trust on update)."
             },
             "command": {
               "type": "string",
@@ -609,7 +609,6 @@ public sealed partial class AdminRequestConfigTool : ITool
         if (!AdminToolHelpers.TryGetOptionalString(root, "base_url", out _, out var rawUrl, out err)) return err;
         if (!AdminToolHelpers.TryGetOptionalString(root, "auth_kind", out _, out var rawAuth, out err)) return err;
         if (!AdminToolHelpers.TryGetOptionalString(root, "auth_header_name", out _, out var rawHeader, out err)) return err;
-        if (!AdminToolHelpers.TryGetOptionalString(root, "trust", out _, out var rawTrust, out err)) return err;
         if (!AdminToolHelpers.TryGetOptionalString(root, "command", out _, out var rawCmd, out err)) return err;
         if (!AdminToolHelpers.TryGetOptionalStringList(root, "args", out _, out var rawArgs, out err)) return err;
         if (!AdminToolHelpers.TryGetOptionalStringList(root, "secret_env_keys", out _, out var rawSecretEnvKeys, out err)) return err;
@@ -628,14 +627,20 @@ public sealed partial class AdminRequestConfigTool : ITool
         if (!McpRules.TryParseTransportKind(transportRaw, out var transport))
             return "Parameter \"transport\" must be \"http\" or \"stdio\".";
 
-        if (!McpRules.TryParseTrustLevel(rawTrust, out var trust))
-            return "Parameter \"trust\" must be \"trusted\" or \"untrusted\".";
+        McpTrustLevel? trust = null;
+        if (root.TryGetProperty("trust", out var trustProp) && trustProp.ValueKind != System.Text.Json.JsonValueKind.Null)
+        {
+            if (trustProp.ValueKind != System.Text.Json.JsonValueKind.String
+                || !McpRules.TryParseTrustLevel(trustProp.GetString(), out var parsedTrust))
+                return "Parameter \"trust\" must be \"trusted\" or \"untrusted\".";
+            trust = parsedTrust;
+        }
 
         req.McpName = name;
         req.McpSlug = slug;
         req.McpTransport = McpRules.ToWireTransportKind(transport);
         req.PresetId = req.McpTransport;
-        req.McpTrust = McpRules.ToWireTrustLevel(trust);
+        req.McpTrust = trust is { } resolvedTrust ? McpRules.ToWireTrustLevel(resolvedTrust) : null;
         req.McpAutoEnableTools = hasAutoEnable && autoEnable is { } ae ? ae : true;
 
         if (transport == McpTransportKind.Stdio)

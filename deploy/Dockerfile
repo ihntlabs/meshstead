@@ -3,7 +3,8 @@
 # Build from the repo root:  docker build -f deploy/Dockerfile -t meshstead:local .
 
 # --- web app ------------------------------------------------------------------------------------
-FROM node:24-bookworm-slim AS web
+# node:24-bookworm-slim (multi-arch index digest; update tag comment and digest together).
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web
 WORKDIR /src
 RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml web/
@@ -13,7 +14,8 @@ COPY web/ web/
 RUN mkdir -p src/Meshstead.Web && cd web && pnpm build
 
 # --- .NET ---------------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# mcr.microsoft.com/dotnet/sdk:10.0 (multi-arch index digest; update tag comment and digest together).
+FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 WORKDIR /src
 ARG SOURCE_REVISION=""
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props Meshstead.slnx REVISION* ./
@@ -44,7 +46,8 @@ RUN REV="${SOURCE_REVISION}"; \
     fi
 
 # --- runtime ------------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# mcr.microsoft.com/dotnet/aspnet:10.0 (multi-arch index digest; update tag comment and digest together).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates openssh-client && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
