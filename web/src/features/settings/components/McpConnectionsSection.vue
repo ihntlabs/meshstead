@@ -63,6 +63,12 @@ function formatDate(iso: string | null) {
   if (!iso) return null
   return new Date(iso).toLocaleString()
 }
+
+const disconnectDialogDescription = computed(() =>
+  confirmingDisconnect.value?.supportsUpstreamRevocation
+    ? "Your saved OAuth tokens will be deleted, Meshstead will revoke this grant with the MCP server's authorization server, and agents will stop accessing it in your private chats until you reconnect."
+    : "Your saved OAuth tokens will be removed from Meshstead and agents will stop accessing this MCP server in your private chats until you reconnect. This server does not advertise an OAuth revocation endpoint, so revoke the app in the provider's account settings if you want to cancel upstream access.",
+)
 </script>
 
 <template>
@@ -185,7 +191,7 @@ function formatDate(iso: string | null) {
     <ConfirmDialog
       :open="confirmingDisconnect !== null"
       :title="`Disconnect ${confirmingDisconnect?.name ?? 'MCP server'}?`"
-      description="Your OAuth tokens for this MCP server will be revoked and agents will stop accessing it in your private chats until you reconnect."
+      :description="disconnectDialogDescription"
       confirm-label="Disconnect"
       confirming-label="Disconnecting…"
       confirm-test-id="confirm-disconnect-mcp-oauth"

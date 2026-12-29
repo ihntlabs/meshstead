@@ -532,4 +532,38 @@ describe('MailCalPage', () => {
     expect(cached).not.toContain(TOKEN)
     expect(wrapper.html()).not.toContain(TOKEN)
   })
+
+  it('shows_google_access_link_and_revocation_copy_on_google_mail_delete', async () => {
+    const googleAcct: MailCalAccountView = {
+      ...jmapAccount(),
+      id: 'mc-google',
+      label: 'gmail',
+      kind: 'google',
+      accountAddress: 'alice@gmail.com',
+      endpoint: 'https://gmail.googleapis.com:443',
+      supportsUpstreamRevocation: true,
+      connectedAppsUrl: 'https://myaccount.google.com/permissions',
+    }
+    const { wrapper } = await mountMailCal([googleAcct, jmapAccount()])
+
+    const googleCard = wrapper.get('[data-mail-cal-account="mc-google"]')
+    const accessLink = googleCard.get('a[data-connected-apps-link]')
+    expect(accessLink.attributes('href')).toBe('https://myaccount.google.com/permissions')
+    expect(accessLink.attributes('target')).toBe('_blank')
+    expect(accessLink.attributes('rel')).toContain('noopener')
+    expect(accessLink.text()).toContain('Manage Google access')
+
+    const jmapCard = wrapper.get('[data-mail-cal-account="mc-1"]')
+    expect(jmapCard.find('a[data-connected-apps-link]').exists()).toBe(false)
+
+    await googleCard.get('[data-mail-cal-delete="mc-google"]').trigger('click')
+    await flushPromises()
+    expect(dialog()?.textContent).toContain('revoke this Google OAuth grant')
+    dialogButton('Cancel').click()
+    await flushPromises()
+
+    await jmapCard.get('[data-mail-cal-delete="mc-1"]').trigger('click')
+    await flushPromises()
+    expect(dialog()?.textContent).not.toContain('revoke this Google OAuth grant')
+  })
 })

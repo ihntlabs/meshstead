@@ -54,6 +54,9 @@ public sealed class Connection
     /// <summary>When the access token was last successfully refreshed.</summary>
     public DateTimeOffset? LastRefreshedAt { get; set; }
 
+    /// <summary>True when this connection was created through an OAuth 2.0 flow (as opposed to a manual token/PAT).</summary>
+    public bool ConnectedViaOAuth { get; set; }
+
     [Marten.Schema.Version, System.Text.Json.Serialization.JsonIgnore]
     public Guid Version { get; set; }
 

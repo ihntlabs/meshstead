@@ -306,6 +306,16 @@ function handleCancelAdminEdit() {
   showAdminForm.value = false
   saveAdmin.reset()
 }
+const deleteDialogDescription = computed(() =>
+  deleting.value?.supportsUpstreamRevocation
+    ? 'Saved credentials will be deleted, Meshstead will revoke this Google OAuth grant, and agents and arrival jobs referencing this account will no longer be able to read or send mail or calendar events with it.'
+    : 'Saved credentials will be deleted and agents and arrival jobs referencing this account will no longer be able to read or send mail or calendar events with it.',
+)
+const adminDeleteDialogDescription = computed(() =>
+  adminDeleting.value?.supportsUpstreamRevocation
+    ? 'Saved credentials will be deleted, Meshstead will revoke this Google OAuth grant, and agents and shared arrival jobs referencing this organization or agent account will no longer be able to use it.'
+    : 'Saved credentials will be deleted and agents and shared arrival jobs referencing this organization or agent account will no longer be able to use it.',
+)
 </script>
 
 <template>
@@ -429,7 +439,7 @@ function handleCancelAdminEdit() {
     <ConfirmDialog
       v-model:open="deleteDialogOpen"
       :title="`Delete '${deleting?.label ?? ''}'?`"
-      description="Agents and arrival jobs referencing this account will no longer be able to read or send mail or calendar events with it."
+      :description="deleteDialogDescription"
       confirm-label="Delete account"
       confirming-label="Deleting…"
       confirm-test-id="mail-cal-confirm-delete"
@@ -440,7 +450,7 @@ function handleCancelAdminEdit() {
     <ConfirmDialog
       v-model:open="adminDeleteDialogOpen"
       :title="`Delete '${adminDeleting?.label ?? ''}'?`"
-      description="Agents and shared arrival jobs referencing this organization or agent account will no longer be able to use it."
+      :description="adminDeleteDialogDescription"
       confirm-label="Delete account"
       confirming-label="Deleting…"
       confirm-test-id="mail-cal-admin-confirm-delete"

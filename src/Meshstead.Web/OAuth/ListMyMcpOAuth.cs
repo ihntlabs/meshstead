@@ -15,7 +15,8 @@ public sealed record McpOAuthConnectionView(
     DateTimeOffset? AccessTokenExpiresAt,
     bool HasRefreshToken,
     string? GrantedScopes,
-    bool NeedsReconnect);
+    bool NeedsReconnect,
+    bool SupportsUpstreamRevocation = false);
 
 public static class ListMyMcpOAuthEndpoint
 {
@@ -50,7 +51,8 @@ public static class ListMyMcpOAuthEndpoint
                 token?.AccessTokenExpiresAt,
                 token?.HasRefreshToken ?? false,
                 token?.GrantedScopes,
-                token?.NeedsReconnect ?? false);
+                token?.NeedsReconnect ?? false,
+                !string.IsNullOrWhiteSpace(s.OAuth?.RevocationEndpoint));
         }).ToList();
     }
 }

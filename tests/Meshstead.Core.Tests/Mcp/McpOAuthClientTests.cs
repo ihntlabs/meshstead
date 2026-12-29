@@ -203,4 +203,163 @@ public class McpOAuthClientTests
 
         health.GetServerHealth(new OrgId(server.OrgId), server.Slug).Status.ShouldBe(McpHealthStatus.Healthy);
     }
+
+    [Fact]
+    public async Task discovers_valid_https_revocation_endpoint_and_ignores_invalid_or_insecure_ones()
+    {
+        var validTransport = new StubTransport(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://mcp.example.com/mcp")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            if (url == "https://mcp.example.com/.well-known/oauth-protected-resource")
+                return Task.FromResult(JsonResp(new
+                {
+                    resource = "https://mcp.example.com/mcp",
+                    authorization_servers = new[] { "https://auth.example.com" },
+                }));
+            if (url == "https://auth.example.com/.well-known/oauth-authorization-server")
+                return Task.FromResult(JsonResp(new
+                {
+                    issuer = "https://auth.example.com",
+                    authorization_endpoint = "https://auth.example.com/authorize",
+                    token_endpoint = "https://auth.example.com/token",
+                    revocation_endpoint = "https://auth.example.com/revoke",
+                }));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var validResult = await new McpOAuthClient(validTransport)
+            .DiscoverAsync(new Uri("https://mcp.example.com/mcp"), [], CancellationToken.None);
+        validResult.RevocationEndpoint.ShouldBe("https://auth.example.com/revoke");
+
+        // Insecure http:// (non-loopback) revocation_endpoint is ignored silently instead of failing discovery
+        var insecureTransport = new StubTransport(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://mcp.example.com/mcp")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            if (url == "https://mcp.example.com/.well-known/oauth-protected-resource")
+                return Task.FromResult(JsonResp(new
+                {
+                    resource = "https://mcp.example.com/mcp",
+                    authorization_servers = new[] { "https://auth.example.com" },
+                }));
+            if (url == "https://auth.example.com/.well-known/oauth-authorization-server")
+                return Task.FromResult(JsonResp(new
+                {
+                    issuer = "https://auth.example.com",
+                    authorization_endpoint = "https://auth.example.com/authorize",
+                    token_endpoint = "https://auth.example.com/token",
+                    revocation_endpoint = "http://auth.example.com/revoke",
+                }));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var insecureResult = await new McpOAuthClient(insecureTransport)
+            .DiscoverAsync(new Uri("https://mcp.example.com/mcp"), [], CancellationToken.None);
+        insecureResult.RevocationEndpoint.ShouldBeNull();
+
+        // Malformed revocation_endpoint is ignored silently
+        var badUrlTransport = new StubTransport(req =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url == "https://mcp.example.com/mcp")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            if (url == "https://mcp.example.com/.well-known/oauth-protected-resource")
+                return Task.FromResult(JsonResp(new
+                {
+                    resource = "https://mcp.example.com/mcp",
+                    authorization_servers = new[] { "https://auth.example.com" },
+                }));
+            if (url == "https://auth.example.com/.well-known/oauth-authorization-server")
+                return Task.FromResult(JsonResp(new
+                {
+                    issuer = "https://auth.example.com",
+                    authorization_endpoint = "https://auth.example.com/authorize",
+                    token_endpoint = "https://auth.example.com/token",
+                    revocation_endpoint = "not a valid url",
+                }));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        var badUrlResult = await new McpOAuthClient(badUrlTransport)
+            .DiscoverAsync(new Uri("https://mcp.example.com/mcp"), [], CancellationToken.None);
+        badUrlResult.RevocationEndpoint.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task revoke_token_sends_rfc7009_form_and_classifies_outcomes()
+    {
+        string? capturedForm = null;
+        HttpMethod? capturedMethod = null;
+        var okTransport = new StubTransport(async req =>
+        {
+            capturedMethod = req.Method;
+            capturedForm = await req.Content!.ReadAsStringAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var outcome = await new McpOAuthClient(okTransport).RevokeTokenAsync(
+            new Uri("https://auth.example.com/revoke"),
+            "cid-1",
+            "csec-1",
+            "rt-secret-123",
+            "refresh_token",
+            [],
+            CancellationToken.None);
+        outcome.ShouldBe(OAuthRevocationOutcome.Revoked);
+        capturedMethod.ShouldBe(HttpMethod.Post);
+        capturedForm.ShouldNotBeNull();
+        capturedForm!.ShouldContain("token=rt-secret-123");
+        capturedForm.ShouldContain("token_type_hint=refresh_token");
+        capturedForm.ShouldContain("client_id=cid-1");
+        capturedForm.ShouldContain("client_secret=csec-1");
+
+        // Permanent failures: 400, 401, 403, 404, 405, 422, 501
+        foreach (var status in new[]
+        {
+            HttpStatusCode.BadRequest,
+            HttpStatusCode.Unauthorized,
+            HttpStatusCode.Forbidden,
+            HttpStatusCode.NotFound,
+            HttpStatusCode.MethodNotAllowed,
+            HttpStatusCode.UnprocessableEntity,
+            HttpStatusCode.NotImplemented,
+        })
+        {
+            var permTransport = new StubTransport(_ => Task.FromResult(new HttpResponseMessage(status)));
+            var perm = await new McpOAuthClient(permTransport).RevokeTokenAsync(
+                new Uri("https://auth.example.com/revoke"), "cid", null, "tok", "access_token", [], CancellationToken.None);
+            perm.ShouldBe(OAuthRevocationOutcome.PermanentFailure, $"Expected PermanentFailure for HTTP {(int)status}");
+        }
+
+        // Transient failures: 408, 429, 500, 503, HttpRequestException
+        foreach (var status in new[]
+        {
+            HttpStatusCode.RequestTimeout,
+            HttpStatusCode.TooManyRequests,
+            HttpStatusCode.InternalServerError,
+            HttpStatusCode.ServiceUnavailable,
+        })
+        {
+            var transTransport = new StubTransport(_ => Task.FromResult(new HttpResponseMessage(status)));
+            var ex = await Should.ThrowAsync<OAuthRevocationTransientException>(() =>
+                new McpOAuthClient(transTransport).RevokeTokenAsync(
+                    new Uri("https://auth.example.com/revoke"), "cid", "csec-never-leak", "tok-never-leak", null, [], CancellationToken.None));
+            ex.Message.ShouldNotContain("tok-never-leak");
+            ex.Message.ShouldNotContain("csec-never-leak");
+        }
+
+        var netTransport = new StubTransport(_ => throw new HttpRequestException("dns failed"));
+        await Should.ThrowAsync<OAuthRevocationTransientException>(() =>
+            new McpOAuthClient(netTransport).RevokeTokenAsync(
+                new Uri("https://auth.example.com/revoke"), "cid", null, "tok", null, [], CancellationToken.None));
+
+        // SSRF FetchRefusedException -> PermanentFailure (never throws or leaks)
+        var ssrfTransport = new StubTransport(_ => throw new FetchRefusedException("169.254.169.254 is blocked", FetchRefusal.Local));
+        var ssrfOutcome = await new McpOAuthClient(ssrfTransport).RevokeTokenAsync(
+            new Uri("https://auth.example.com/revoke"), "cid", null, "tok", null, [], CancellationToken.None);
+        ssrfOutcome.ShouldBe(OAuthRevocationOutcome.PermanentFailure);
+    }
 }

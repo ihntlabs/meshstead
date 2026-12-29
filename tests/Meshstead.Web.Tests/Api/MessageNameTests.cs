@@ -82,6 +82,7 @@ public class MessageNameTests
     [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppBundles), "meshstead.apps.delete-bundles.v1")]
     [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppFileBlob), "meshstead.apps.delete-file-blob.v1")]
     [InlineData(typeof(CardDeleted), "meshstead.board.card-deleted.v1")]
+    [InlineData(typeof(RevokeUpstreamOAuthGrant), "meshstead.oauth.revoke-upstream.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

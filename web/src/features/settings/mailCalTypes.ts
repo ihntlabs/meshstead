@@ -29,6 +29,8 @@ export type MailCalAccountView = {
   mailAccessMode?: MailAccessMode
   connectedAt: string
   updatedAt: string
+  supportsUpstreamRevocation?: boolean
+  connectedAppsUrl?: string | null
 }
 
 /** Write-only payload for `PUT /api/me/mail-calendar/{label}`. */

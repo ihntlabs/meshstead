@@ -48,6 +48,14 @@ public sealed class McpOAuthTokenStore(IDocumentStore store, SecretKey key)
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<McpOAuthToken>> ListForServerAsync(OrgId org, Guid serverId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        return await q.Query<McpOAuthToken>()
+            .Where(t => t.OrgId == org.Value && t.ServerId == serverId)
+            .ToListAsync(ct);
+    }
+
     public async Task<McpOAuthTokenPayload?> OpenPayloadAsync(McpOAuthToken token, McpServer server, CancellationToken ct)
     {
         if (!key.Present || token.SecretBlobId == Guid.Empty) return null;

@@ -221,17 +221,20 @@ public sealed class AdminManageMcpTool : ITool
             case "delete":
             {
                 var tokenStore = services.GetRequiredService<McpOAuthTokenStore>();
+                var revocations = services.GetRequiredService<OAuthRevocationStore>();
                 await using var session = db.LightweightSession();
                 var server = await mcpStore.FindBySlugAsync(ctx.Org, p.Server.Slug, ct);
                 if (server is null) return ToolResult.Fail($"MCP server '{p.Server.Slug}' no longer exists.", vis);
 
-                var strippedAgents = await McpServerDeletion.StageAsync(session, tokenStore, server, ct);
-                var removeMsg = server.Transport == McpTransportKind.Stdio
-                    ? new RemoveWorkspace(WorkspaceKey.ForMcp(ctx.Org.Value, server.Slug))
-                    : null;
+                var deletion = await McpServerDeletion.StageAsync(session, tokenStore, mcpStore, revocations, server, now, ct);
+                var outgoing = new List<object>(deletion.RevocationMessages.Count + 1);
+                foreach (var msg in deletion.RevocationMessages)
+                    outgoing.Add(msg);
+                if (server.Transport == McpTransportKind.Stdio)
+                    outgoing.Add(new RemoveWorkspace(WorkspaceKey.ForMcp(ctx.Org.Value, server.Slug)));
 
-                if (removeMsg is not null)
-                    await MartenOutboxCommit.CommitWithMessageAsync(services, session, removeMsg, ct);
+                if (outgoing.Count > 0)
+                    await MartenOutboxCommit.CommitWithMessagesAsync(services, session, outgoing, ct);
                 else
                     await session.SaveChangesAsync(ct);
 
@@ -244,7 +247,7 @@ public sealed class AdminManageMcpTool : ITool
                     action = "delete",
                     slug = server.Slug,
                     deleted = true,
-                    agents_updated = strippedAgents,
+                    agents_updated = deletion.StrippedAgents,
                 }, AdminToolHelpers.JsonOptions), vis);
             }
 

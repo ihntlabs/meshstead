@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Channels;
+using Meshstead.Connections;
 using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -46,6 +47,25 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         var freshEmailTokenId = $"et-fresh-{Guid.NewGuid():N}";
         var expiredTurnLeaseId = Guid.NewGuid();
         var freshTurnLeaseId = Guid.NewGuid();
+
+        using var revScope = f.Host.Services.CreateScope();
+        var revStore = revScope.ServiceProvider.GetRequiredService<OAuthRevocationStore>();
+        var expiredRev = revStore.Prepare(
+            new OrgId(orgId),
+            "google",
+            OAuthRevocationProtocol.Rfc7009,
+            "https://oauth2.googleapis.com/revoke",
+            useGuardedTransport: false,
+            new PendingOAuthRevocationPayload(RefreshToken: "rt-expired-sweep"),
+            now - TimeSpan.FromDays(8))!;
+        var freshRev = revStore.Prepare(
+            new OrgId(orgId),
+            "google",
+            OAuthRevocationProtocol.Rfc7009,
+            "https://oauth2.googleapis.com/revoke",
+            useGuardedTransport: false,
+            new PendingOAuthRevocationPayload(RefreshToken: "rt-fresh-sweep"),
+            now - TimeSpan.FromDays(2))!;
 
         var store = f.Host.Services.GetRequiredService<IDocumentStore>();
         await using (var session = store.LightweightSession())
@@ -164,6 +184,8 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
                 LastActivityAt = now - TimeSpan.FromMinutes(5),
                 UpdatedAt = now - TimeSpan.FromMinutes(5),
             });
+            expiredRev.Execute(session);
+            freshRev.Execute(session);
             await session.SaveChangesAsync();
         }
 
@@ -190,6 +212,10 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<EmailVerificationToken>(freshEmailTokenId)).ShouldNotBeNull();
         (await q.LoadAsync<TurnLeaseRecord>(expiredTurnLeaseId)).ShouldBeNull();
         (await q.LoadAsync<TurnLeaseRecord>(freshTurnLeaseId)).ShouldNotBeNull();
+        (await q.LoadAsync<PendingOAuthRevocation>(expiredRev.Record.Id)).ShouldBeNull();
+        (await q.LoadAsync<SecretBlob>(expiredRev.Blob.Id)).ShouldBeNull();
+        (await q.LoadAsync<PendingOAuthRevocation>(freshRev.Record.Id)).ShouldNotBeNull();
+        (await q.LoadAsync<SecretBlob>(freshRev.Blob.Id)).ShouldNotBeNull();
     }
 
     [Fact]

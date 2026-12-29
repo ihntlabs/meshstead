@@ -447,6 +447,7 @@ builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeS
     })
     .RemoveAllLoggers();
 builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
+builder.Services.AddScoped<Meshstead.Web.OAuth.IOAuthTokenRevoker, Meshstead.Web.OAuth.HttpOAuthTokenRevoker>();
 builder.Services.AddSingleton<Meshstead.Secrets.EphemeralSecretRefresher>();
 builder.Services.AddSingleton<Meshstead.Connections.IConnectionOAuthRefresher, Meshstead.Web.OAuth.OAuthCodeExchangerAdapter>();
 builder.Services.AddSingleton<Meshstead.Connections.ConnectionTokenRefresher>();
@@ -541,6 +542,9 @@ builder.Services.AddMarten(sp =>
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Connections.PendingOAuthRevocation>()
+            .Index(r => r.CreatedAt)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
@@ -885,6 +889,7 @@ builder.Host.UseWolverine(opts =>
         typeof(Meshstead.Web.Lifecycle.EraseIdentityUser)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RevokeUpstreamOAuthGrant)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));

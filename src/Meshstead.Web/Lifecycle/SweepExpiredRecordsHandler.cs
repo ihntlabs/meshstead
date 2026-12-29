@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Channels;
+using Meshstead.Connections;
 using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -9,6 +10,10 @@ using Meshstead.Tools;
 using Wolverine.Marten;
 
 namespace Meshstead.Web.Lifecycle;
+
+public sealed record SweepExpiredRecordsLoaded(
+    IReadOnlyList<Organization> Orgs,
+    IReadOnlyList<PendingOAuthRevocation> ExpiredRevocations);
 
 /// <summary>
 /// Daily retention sweep for operational records and offloaded tool-output artifacts that outlive their active window.
@@ -22,12 +27,22 @@ public static class SweepExpiredRecordsHandler
     public static readonly TimeSpan BackgroundWatchRetention = TimeSpan.FromDays(7);
     public static readonly TimeSpan TokenRetention = TimeSpan.FromDays(30);
     public static readonly TimeSpan TurnLeaseRetention = TimeSpan.FromDays(1);
+    public static readonly TimeSpan OAuthRevocationRetention = TimeSpan.FromDays(7);
 
-    public static Task<IReadOnlyList<Organization>> LoadAsync(IQuerySession session, CancellationToken ct) =>
-        session.Query<Organization>().ToListAsync(ct);
-
-    public static IEnumerable<IMartenOp> Handle(SweepExpiredRecords m, IReadOnlyList<Organization> orgs)
+    public static async Task<SweepExpiredRecordsLoaded> LoadAsync(
+        SweepExpiredRecords m,
+        IQuerySession session,
+        OAuthRevocationStore revocations,
+        CancellationToken ct)
     {
+        var orgs = await session.Query<Organization>().ToListAsync(ct);
+        var expiredRevocations = await revocations.ListExpiredAsync(m.Occurrence - OAuthRevocationRetention, ct);
+        return new SweepExpiredRecordsLoaded(orgs, expiredRevocations);
+    }
+
+    public static IEnumerable<IMartenOp> Handle(SweepExpiredRecords m, SweepExpiredRecordsLoaded loaded)
+    {
+        var orgs = loaded.Orgs;
         var now = m.Occurrence;
         var deliveryCutoff = now - DeliveryRetention;
         var egressApprovalCutoff = now - EgressApprovalRetention;
@@ -48,6 +63,7 @@ public static class SweepExpiredRecordsHandler
             MartenOps.DeleteWhere<EmailVerificationToken>(t => (t.UsedAt != null && t.UsedAt <= tokenCutoff) || t.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<TurnLeaseRecord>(l => l.UpdatedAt <= turnLeaseCutoff),
         };
+        ops.AddRange(OAuthRevocationStore.DeleteOps(loaded.ExpiredRevocations));
 
         var knownOrgIds = orgs.Select(o => o.Id).ToArray();
         foreach (var org in orgs)

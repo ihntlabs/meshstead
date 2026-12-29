@@ -37,11 +37,11 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     /// <see cref="Connection.BindRefresh"/> and recording <paramref name="accessTokenExpiresAt"/>.
     /// </summary>
     public async Task<Connection> SaveAsync(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
-        string? commitName, string? commitEmail, string? refreshToken, DateTimeOffset? accessTokenExpiresAt, CancellationToken ct)
+        string? commitName, string? commitEmail, string? refreshToken, DateTimeOffset? accessTokenExpiresAt, CancellationToken ct, bool connectedViaOAuth = false)
     {
         // The candidate is prepared and sealed before any session opens: what the store can refuse (a bad kind, secret or
         // origins, no key) is refused without the database being asked anything, exactly as this method always behaved.
-        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail, refreshToken, accessTokenExpiresAt);
+        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail, refreshToken, accessTokenExpiresAt, connectedViaOAuth);
         await using var session = store.LightweightSession();
         var earlier = await session.Query<Connection>()
             .Where(c => c.OrgId == org.Value && c.Owner == owner.Value && c.Kind == kind.Id)
@@ -76,16 +76,16 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     /// and stores <paramref name="accessTokenExpiresAt"/>.
     /// </summary>
     public ConnectionChange Replacement(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
-        string? commitName, string? commitEmail, Connection? earlier, string? refreshToken, DateTimeOffset? accessTokenExpiresAt)
+        string? commitName, string? commitEmail, Connection? earlier, string? refreshToken, DateTimeOffset? accessTokenExpiresAt, bool connectedViaOAuth = false)
     {
-        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail, refreshToken, accessTokenExpiresAt);
+        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail, refreshToken, accessTokenExpiresAt, connectedViaOAuth);
         return new ConnectionChange(prepared.Connection, earlier?.Id, prepared.Op(earlier));
     }
 
     // Everything a save can be refused for, checked and sealed with no database in sight: what SaveAsync and Replacement share,
     // so the two never disagree about what a candidate is. Throws exactly what SaveAsync always threw, before it asks anything.
     private Prepared Prepare(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
-        string? commitName, string? commitEmail, string? refreshToken, DateTimeOffset? accessTokenExpiresAt)
+        string? commitName, string? commitEmail, string? refreshToken, DateTimeOffset? accessTokenExpiresAt, bool connectedViaOAuth = false)
     {
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(account);
@@ -100,7 +100,7 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
         {
             Id = Guid.NewGuid(), OrgId = org.Value, Owner = owner.Value, Kind = kind.Id, Account = account, Origins = recorded,
             CommitName = commitName, CommitEmail = commitEmail, SecretBlobId = Guid.NewGuid(), ConnectedAt = DateTimeOffset.UtcNow,
-            AccessTokenExpiresAt = accessTokenExpiresAt,
+            AccessTokenExpiresAt = accessTokenExpiresAt, ConnectedViaOAuth = connectedViaOAuth,
         };
         var sealedSecret = SecretBox.Seal(secret, connection.Bind(), key);
         var blob = new SecretBlob

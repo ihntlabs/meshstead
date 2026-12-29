@@ -188,7 +188,8 @@ public static class ConnectionOAuthCallbackEndpoint
             check.CommitEmail,
             earlier,
             tokens.RefreshToken,
-            accessTokenExpiresAt);
+            accessTokenExpiresAt,
+            connectedViaOAuth: true);
 
         OutgoingMessages cascade = change.ReplacedId is { } replaced ? [new GitConnectionRevoked(replaced)] : [];
         var successUrl = OAuthHelpers.AppendQuery(returnBase, "oauth_connected", connectionKind.Id);
