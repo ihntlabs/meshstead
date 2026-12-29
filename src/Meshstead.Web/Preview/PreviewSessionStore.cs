@@ -82,6 +82,24 @@ public sealed class PreviewSessionStore(TimeProvider clock)
         return session;
     }
 
+    public PreviewSession? PeekSession(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || !_sessions.TryGetValue(sessionId, out var session)) return null;
+        var now = clock.GetUtcNow();
+        if (session.ExpiresAt <= now || session.CreatedAt + MaxLifetime <= now)
+        {
+            _sessions.TryRemove(sessionId, out _);
+            return null;
+        }
+        return session;
+    }
+
+    public void RevokeSession(string? sessionId)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+            _sessions.TryRemove(sessionId, out _);
+    }
+
     public PreviewSession? TryGetSession(string? sessionId, string? hostSlug)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || !_sessions.TryGetValue(sessionId, out var session)) return null;

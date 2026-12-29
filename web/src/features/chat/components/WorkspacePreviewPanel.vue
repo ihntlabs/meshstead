@@ -9,8 +9,10 @@ import { useResizablePanel } from '../composables/useResizablePanel'
 import type { PreviewTarget } from '../types'
 
 const props = defineProps<{ threadId: string; wide: boolean; target: PreviewTarget | null; stopping?: boolean; refreshKey?: number }>()
-const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ close: []; openTab: [target: PreviewTarget]; stop: [] }>()
+const open = defineModel<boolean>('open', { required: true })
+
+const PREVIEW_IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads'
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
 const {
@@ -149,6 +151,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
         :key="renderKey"
         :src="url"
         title="Workspace live preview"
+        :sandbox="PREVIEW_IFRAME_SANDBOX"
         referrerpolicy="no-referrer"
         data-preview-iframe
         :class="['h-full w-full flex-1 border-0 bg-canvas', dragging && 'pointer-events-none']"
@@ -194,6 +197,7 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
           :key="renderKey"
           :src="url"
           title="Workspace live preview"
+          :sandbox="PREVIEW_IFRAME_SANDBOX"
           referrerpolicy="no-referrer"
           data-preview-iframe
           class="h-full w-full flex-1 border-0 bg-canvas"

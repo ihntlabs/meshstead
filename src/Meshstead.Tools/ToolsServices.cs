@@ -90,12 +90,12 @@ public static class ToolsServices
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 
-        services.AddOptions<WebFetchOptions>().BindConfiguration(WebFetchOptions.Section);
+        services.AddOptions<WebFetchOptions>().Bind(config.GetSection(WebFetchOptions.Section));
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IHostResolver, DnsHostResolver>();
         // Read once: the subnets of this machine's interfaces only when Meshstead:Egress:FloorFromInterfaces says so. A bad
         // Meshstead:Egress:HostAddresses stops the host at start (every tool depends on the floor through web_fetch).
-        services.AddOptions<GuardFloorOptions>().BindConfiguration(GuardFloor.Section).ValidateOnStart();
+        services.AddOptions<GuardFloorOptions>().Bind(config.GetSection(GuardFloor.Section)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<GuardFloorOptions>, GuardFloorOptionsCheck>();
         services.TryAddSingleton(sp => GuardFloor.From(sp.GetRequiredService<IOptions<GuardFloorOptions>>().Value));
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
@@ -225,7 +225,7 @@ public static class ToolsServices
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
         // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.
-        services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section).ValidateOnStart();
+        services.AddOptions<EgressOptions>().Bind(config.GetSection(EgressOptions.Section)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<EgressOptions>, EgressOptionsCheck>();
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();

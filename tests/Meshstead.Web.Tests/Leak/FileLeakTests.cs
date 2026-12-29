@@ -192,7 +192,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         malformed.Status().ShouldBe(404);
         (await malformed.ReadAsTextAsync()).ShouldBeEmpty();
         malformed.Context.Response.Headers.Keys.Where(h => h != "Date").Order(StringComparer.OrdinalIgnoreCase)
-            .ShouldBe(new[] { "Permissions-Policy", "Referrer-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options" });
+            .ShouldBe(new[] { "Content-Security-Policy", "Content-Security-Policy-Report-Only", "Permissions-Policy", "Referrer-Policy", "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options" });
     }
 
     [Fact]
