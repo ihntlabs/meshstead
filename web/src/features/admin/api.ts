@@ -28,6 +28,9 @@ export const deactivatePerson = (personId: string) =>
   api(`/api/admin/people/${encodeURIComponent(personId)}/deactivate`, { method: 'POST' })
 export const reactivatePerson = (personId: string) =>
   api(`/api/admin/people/${encodeURIComponent(personId)}/reactivate`, { method: 'POST' })
+export type PersonErasureAccepted = { personId: string; requestedAt: string; completedAt: string | null }
+export const erasePerson = (personId: string) =>
+  api<PersonErasureAccepted>(`/api/admin/people/${encodeURIComponent(personId)}/erase`, { method: 'POST' })
 
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const listProviders = () => api<string[]>('/api/admin/providers')

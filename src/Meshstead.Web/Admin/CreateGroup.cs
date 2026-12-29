@@ -27,7 +27,7 @@ public static class CreateGroupEndpoint
         var peopleRead = batch.Query<Person>().Where(p => p.OrgId == caller.OrgId).ToList();
         await batch.Execute(ct);
         var slugs = (await slugsRead).ToHashSet(StringComparer.Ordinal);
-        var personIds = (await peopleRead).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToHashSet();
+        var personIds = (await peopleRead).Where(p => Enum.IsDefined(p.Role) && p.ErasedAt == null).Select(p => p.Id).ToHashSet();
         return new CreateGroupContext(slugs, personIds);
     }
 

@@ -637,7 +637,7 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         stripped = Regex.Replace(stripped, @"`[^`]*`", " ");
 
         var active = orgPeople
-            .Where(p => p.DisabledAt is null && !string.IsNullOrWhiteSpace(p.DisplayName))
+            .Where(p => p.IsActive && !string.IsNullOrWhiteSpace(p.DisplayName))
             .ToList();
         if (active.Count == 0)
             return [];
@@ -786,4 +786,132 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             }
         }
     }
+
+    public static Task<long> CountPersonal(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, Guid personId)
+    {
+        var scope = Scope.Person(new PersonId(personId)).ToString();
+        return batch.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope == scope)
+            .Count();
+    }
+
+    public static Task<IReadOnlyList<WorkBoard>> ListPersonalForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct)
+    {
+        var scope = Scope.Person(new PersonId(personId)).ToString();
+        return session.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope == scope)
+            .ToListAsync(ct);
+    }
+
+    public static async Task<IReadOnlyList<WorkCard>> ListCardsForBoardsAsync(
+        IQuerySession session,
+        Guid orgId,
+        IReadOnlyCollection<Guid> boardIds,
+        CancellationToken ct)
+    {
+        if (boardIds.Count == 0) return [];
+        var ids = boardIds.ToArray();
+        return await session.Query<WorkCard>()
+            .Where(c => c.OrgId == orgId && ids.Contains(c.BoardId))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Anonymizes cached display names for an erased person on surviving shared <see cref="WorkBoard"/> and <see cref="WorkCard"/>
+    /// documents, clearing person assignment on non-terminal cards and replacing cached names with <see cref="Person.ErasedDisplayName"/>.
+    /// </summary>
+    public static async Task ScrubErasedPersonAsync(
+        IDocumentSession session,
+        Guid orgId,
+        Guid personId,
+        IReadOnlySet<Guid> erasedBoardIds,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var personScope = Scope.Person(new PersonId(personId)).ToString();
+        var personIdStr = personId.ToString();
+
+        var sharedBoards = await session.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope != personScope)
+            .ToListAsync(ct);
+
+        foreach (var board in sharedBoards)
+        {
+            if (erasedBoardIds.Contains(board.Id)) continue;
+            if (IsPersonMatch(board.CreatedByKind, board.CreatedById, personIdStr)
+                && !string.Equals(board.CreatedByName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                board.CreatedByName = Person.ErasedDisplayName;
+                board.UpdatedAt = now;
+                session.Update(board);
+            }
+        }
+
+        var cards = await session.Query<WorkCard>()
+            .Where(c => c.OrgId == orgId)
+            .ToListAsync(ct);
+
+        foreach (var card in cards)
+        {
+            if (erasedBoardIds.Contains(card.BoardId)) continue;
+            var changed = false;
+
+            if (IsPersonMatch(card.CreatedByKind, card.CreatedById, personIdStr)
+                && !string.Equals(card.CreatedByName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                card.CreatedByName = Person.ErasedDisplayName;
+                changed = true;
+            }
+
+            if (TryParsePersonAssignee(card.Assignee, out var assigneePid) && assigneePid == personId)
+            {
+                if (card.Column != CardColumn.Done)
+                {
+                    card.Assignee = null;
+                    changed = true;
+                }
+                else if (!string.Equals(card.Assignee!.DisplayName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    card.Assignee = card.Assignee with { DisplayName = Person.ErasedDisplayName };
+                    changed = true;
+                }
+            }
+
+            foreach (var comment in card.Comments)
+            {
+                if (IsPersonMatch(comment.AuthorKind, comment.AuthorId, personIdStr)
+                    && !string.Equals(comment.AuthorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    comment.AuthorName = Person.ErasedDisplayName;
+                    changed = true;
+                }
+            }
+
+            foreach (var entry in card.AuditTrail)
+            {
+                if (IsPersonMatch(entry.ActorKind, entry.ActorId, personIdStr)
+                    && !string.Equals(entry.ActorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    entry.ActorName = Person.ErasedDisplayName;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                card.UpdatedAt = now;
+                session.Update(card);
+            }
+        }
+    }
+
+    private static bool IsPersonMatch(string? kind, string? id, string personIdStr) =>
+        string.Equals(kind, "Person", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(id)
+        && (string.Equals(id, personIdStr, StringComparison.OrdinalIgnoreCase)
+            || (Guid.TryParse(id, out var parsed) && string.Equals(parsed.ToString(), personIdStr, StringComparison.OrdinalIgnoreCase)));
 }

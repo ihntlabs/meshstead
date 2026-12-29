@@ -48,7 +48,7 @@ public sealed class ApiKeyAuthenticationHandler(
             return AuthenticateResult.Fail("Invalid or revoked API key.");
 
         var person = await query.LoadAsync<Person>(key.PersonId, Context.RequestAborted);
-        if (person is null || person.DisabledAt is not null || person.OrgId != key.OrgId || !Enum.IsDefined(person.Role))
+        if (person is null || person.DisabledAt is not null || person.ErasedAt is not null || person.OrgId != key.OrgId || !Enum.IsDefined(person.Role))
             return AuthenticateResult.Fail("API key owner is not an active person in the org.");
 
         var now = clock.GetUtcNow();

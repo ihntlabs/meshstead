@@ -91,6 +91,12 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
             return false;
         }
 
+        if (person.ErasedAt is not null)
+        {
+            Output.WriteLine("This account has been erased and cannot be recovered.");
+            return false;
+        }
+
         if (person.DisabledAt is not null)
         {
             Output.WriteLine("This account is deactivated; reactivate it in Admin first.");

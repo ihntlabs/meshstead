@@ -100,3 +100,27 @@ Restore the pre-upgrade database dump and key/artifact archives while `core` is 
 ```bash
 docker compose --project-directory deploy up -d
 ```
+
+## Destroying an Instance (Organization Erasure)
+
+Meshstead runs one organization per self-hosted instance. To erase an entire organization and decommission an install, tear down external integrations, volumes, backups, and host keys in order:
+
+1. **Revoke external ingress and upstream credentials first:** delete Telegram, Slack, Discord, and bridge webhooks, remove OAuth or OIDC client registrations at your identity provider, and revoke LLM, search, voice, image, and MCP API keys at upstream providers.
+2. **Stop containers and remove volumes and sandbox state:**
+   - Production `deploy/` stack (`pg-data`, `core-data`, optional `caddy-data` and `caddy-config` when `compose.https.yaml` is active, and `/var/lib/meshstead/sandbox`):
+     ```bash
+     docker compose --project-directory deploy down -v --remove-orphans
+     sudo rm -rf "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
+     ```
+   - Quickstart stack (`pg-data`, `core-data`, `sandbox-data`, `quickstart-secrets`):
+     ```bash
+     docker compose -f deploy/compose.quickstart.yaml down -v --remove-orphans
+     ```
+3. **Purge S3 object storage and backup archives:** if `Meshstead__Artifacts__S3__*` is configured, empty and delete the bucket or prefix (including versioned objects and delete markers), delete `deploy/backup.sh` archives in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`) plus any `MESHSTEAD_BACKUP_OFFBOX` copies, and delete any `deploy/backup-workspaces.sh` workspace volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
+4. **Purge external memory banks:** if Hindsight or an MCP memory provider was configured, delete every `org:<orgId>:*` bank (or `<bankPrefix>:org:<orgId>:*` when `BankPrefix` was set) on the external memory server, or remove its dedicated volume.
+5. **Unpair remote `meshstead-node` daemons and SSH workspace roots:** stop `meshstead-node` on paired hosts and remove local `--clone` or worktree directories and remote SSH `RootPath` folders if they contain organization files you do not intend to keep.
+6. **Destroy host secrets (cryptographic erasure):** shred or delete `/etc/meshstead/keys/kek` (`$MESHSTEAD_KEY_DIR/kek`), `deploy/.env`, and `deploy/.env.bak-*`. Destroying `/etc/meshstead/keys/kek` renders any residual `SecretBlob` ciphertext unrecoverable:
+   ```bash
+   sudo shred -u /etc/meshstead/keys/kek 2>/dev/null || sudo rm -f /etc/meshstead/keys/kek
+   shred -u deploy/.env deploy/.env.bak-* 2>/dev/null || rm -f deploy/.env deploy/.env.bak-*
+   ```

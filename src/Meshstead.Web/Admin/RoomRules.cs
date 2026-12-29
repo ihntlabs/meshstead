@@ -15,7 +15,7 @@ internal static class RoomRules
     /// another (not in the org) cannot be put in a room.
     /// </summary>
     public static async Task<IReadOnlyList<Guid>> OrgPersonIdsAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
-        (await session.Query<Person>().Where(p => p.OrgId == orgId && p.DisabledAt == null).ToListAsync(ct)).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToList();
+        (await session.Query<Person>().Where(p => p.OrgId == orgId && p.DisabledAt == null && p.ErasedAt == null).ToListAsync(ct)).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToList();
 
     /// <summary>Pure: null when everyone listed is among <paramref name="known"/>, otherwise the 400's title.</summary>
     public static string? CheckPeople(IReadOnlyCollection<Guid> known, IReadOnlyCollection<Guid> people) =>

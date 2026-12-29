@@ -159,7 +159,7 @@ public static class VerifyEmailEndpoint
         await batch.Execute(ct);
 
         var person = await personTask;
-        if (person is null || person.OrgId != token.OrgId || person.DisabledAt is not null)
+        if (person is null || person.OrgId != token.OrgId || person.DisabledAt is not null || person.ErasedAt is not null)
             return new(null, null, false);
 
         return new(token, person, await takenTask);

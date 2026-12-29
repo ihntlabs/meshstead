@@ -71,4 +71,24 @@ public sealed class ChatArtifactStore(IQuerySession session)
     /// <summary>Who may see <paramref name="artifact"/>, from its stored scope. A scope that can't be read is visible to nobody.</summary>
     public static Visibility VisibilityOf(ChatArtifact artifact) =>
         RecordVisibility.From(artifact.Scope);
+
+    /// <summary>Lists person-scoped <see cref="ChatArtifact"/> entries in <paramref name="orgId"/> so their backing files can be deleted during account erasure.</summary>
+    public static async Task<IReadOnlyList<ChatArtifact>> ListInScopeForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        string scope,
+        CancellationToken ct)
+    {
+        var candidates = await session.Query<ChatArtifact>()
+            .Where(a => a.Scope == scope)
+            .ToListAsync(ct);
+        if (candidates.Count == 0) return [];
+        var threadIds = candidates.Select(a => a.ThreadId).Distinct().ToArray();
+        var orgThreadIds = (await session.Query<ConversationThread>()
+            .Where(t => t.OrgId == orgId && threadIds.Contains(t.Id))
+            .Select(t => t.Id)
+            .ToListAsync(ct))
+            .ToHashSet();
+        return [.. candidates.Where(a => orgThreadIds.Contains(a.ThreadId))];
+    }
 }

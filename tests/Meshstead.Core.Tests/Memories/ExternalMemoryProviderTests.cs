@@ -289,6 +289,78 @@ public sealed class ExternalMemoryProviderTests
         handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath.ShouldBe($"/v1/default/banks/shared-custom-bank/documents/{Uri.EscapeDataString(docId)}");
     }
 
+    [Fact]
+    public async Task forget_deletes_entire_dedicated_private_and_private_agent_banks_and_falls_back_when_mapped()
+    {
+        var orgId = Guid.NewGuid();
+        var personId = Guid.NewGuid();
+        var config = new ExternalMemoryConfig
+        {
+            OrgId = orgId,
+            ProviderKind = ExternalMemoryProviderKind.Hindsight,
+            BaseUrl = "https://hindsight.test",
+            BankPrefix = "acme",
+            EncryptedApiKey = "enc:hs-secret-key",
+            Mode = ExternalMemoryMode.Augment,
+            TimeoutSeconds = 3,
+        };
+
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        var provider = new HttpExternalMemoryProvider(
+            (_, _) => Task.FromResult<ExternalMemoryConfig?>(config),
+            new StubProtector(),
+            () => new HttpClient(handler),
+            TimeProvider.System,
+            NullLogger<HttpExternalMemoryProvider>.Instance);
+
+        var privateScopeKey = ExternalMemoryScopeKey.ForPrivate(orgId, personId);
+        var docId = ExternalMemoryDocumentId.ForNote(Guid.NewGuid());
+
+        // 1. Unmapped dedicated person-wide private bank deletes the whole bank URL.
+        var wholePrivate = await provider.ForgetAsync(
+            new ExternalMemoryForgetRequest(orgId, privateScopeKey, [docId], PersonId: personId, IsPrivateChat: true, DeleteEntireBank: true),
+            CancellationToken.None);
+        wholePrivate.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath
+            .ShouldBe($"/v1/default/banks/{Uri.EscapeDataString($"acme:{privateScopeKey}")}");
+
+        // 2. Unmapped dedicated per-agent private bank (IsolatePrivateByAgent) deletes the whole agent-scoped private bank URL.
+        config.IsolatePrivateByAgent = true;
+        handler.Requests.Clear();
+        var privateAgentScopeKey = ExternalMemoryScopeKey.ForPrivateAgent(orgId, personId, "coder");
+        var wholePrivateAgent = await provider.ForgetAsync(
+            new ExternalMemoryForgetRequest(
+                orgId,
+                privateAgentScopeKey,
+                [docId],
+                AgentId: "coder",
+                PersonId: personId,
+                IsPrivateChat: true,
+                DeleteEntireBank: true),
+            CancellationToken.None);
+        wholePrivateAgent.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath
+            .ShouldBe($"/v1/default/banks/{Uri.EscapeDataString($"acme:{privateAgentScopeKey}")}");
+
+        // 3. Admin-mapped private bank MUST NOT delete the mapped bank; falls back to per-document deletion.
+        config.IsolatePrivateByAgent = false;
+        config.BankMappings.Add(new ExternalMemoryBankMapping
+        {
+            Id = "priv-map",
+            TargetKind = "private",
+            TargetId = personId,
+            BankId = "shared-vip-bank",
+            ReadOnly = false,
+        });
+        handler.Requests.Clear();
+        var mappedPrivate = await provider.ForgetAsync(
+            new ExternalMemoryForgetRequest(orgId, privateScopeKey, [docId], PersonId: personId, IsPrivateChat: true, DeleteEntireBank: true),
+            CancellationToken.None);
+        mappedPrivate.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath
+            .ShouldBe($"/v1/default/banks/shared-vip-bank/documents/{Uri.EscapeDataString(docId)}");
+    }
+
     private sealed class StubExternalMemoryProvider(ExternalMemoryForgetResult forgetResult) : IExternalMemoryProvider
     {
         public Task<ExternalMemoryRecallResult> RecallAsync(ExternalMemoryRecallRequest request, CancellationToken ct) =>

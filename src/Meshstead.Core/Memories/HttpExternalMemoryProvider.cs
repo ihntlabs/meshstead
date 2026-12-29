@@ -261,12 +261,17 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        // Delete an entire bank only when erasing a room that still uses its dedicated unmapped room bank.
+        // Delete an entire bank only when erasing a room or private person scope that still uses its dedicated unmapped bank.
         var isDedicatedRoomBank = request.RoomId is { } roomId
             && request.IsPrivateChat != true
             && string.Equals(bankKey, ExternalMemoryScopeKey.ForRoom(request.OrgId, roomId, config.BankPrefix), StringComparison.Ordinal);
+        var isDedicatedPrivateBank = request.IsPrivateChat == true
+            && request.PersonId is { } personId
+            && (string.Equals(bankKey, ExternalMemoryScopeKey.ForPrivate(request.OrgId, personId, config.BankPrefix), StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(request.AgentId)
+                    && string.Equals(bankKey, ExternalMemoryScopeKey.ForPrivateAgent(request.OrgId, personId, request.AgentId.Trim(), config.BankPrefix), StringComparison.Ordinal)));
 
-        if (request.DeleteEntireBank && isDedicatedRoomBank)
+        if (request.DeleteEntireBank && (isDedicatedRoomBank || isDedicatedPrivateBank))
         {
             var bankUrl = $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}";
             return await SendDeleteAsync(config, request.OrgId, bankUrl, apiKey, Math.Max(1, distinctIds.Count), ct);

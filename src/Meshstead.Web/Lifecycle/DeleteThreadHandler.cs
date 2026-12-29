@@ -136,6 +136,14 @@ public static class DeleteThreadHandler
         messages.Add(new SweepDeletedThread(threadId, erased.TurnIds, keptFiles).DelayedFor(SweepDelay));
         // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
         if (room is { Gone: true }) messages.Add(new DeleteRoom(room.Id));
+        if (room is { Gone: true, Kind: RoomKind.Private or RoomKind.Direct })
+        {
+            foreach (var memberId in room.People)
+            {
+                if (await session.LoadAsync<PersonErasure>(memberId, ct) is { CompletedAt: null })
+                    messages.Add(new ErasePerson(memberId));
+            }
+        }
         return messages;
     }
 

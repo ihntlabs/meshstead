@@ -35,6 +35,9 @@ public static class UpdatePersonEmailEndpoint
         if (target.Person is null)
             return Refusals.NotFound();
 
+        if (target.Person.ErasedAt is not null)
+            return Refusals.Conflict(UpdatePersonRoleEndpoint.ErasedAccountTitle);
+
         if (!string.IsNullOrWhiteSpace(cmd?.Email) && !Person.IsValidEmail(cmd.Email))
             return Refusals.BadRequest("Please enter a valid email address.");
 

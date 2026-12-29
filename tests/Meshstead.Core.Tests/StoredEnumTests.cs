@@ -80,6 +80,7 @@ public class StoredEnumTests
     [Theory]
     [InlineData(RoomKind.Private, 0)] // Room
     [InlineData(RoomKind.Shared, 1)]
+    [InlineData(RoomKind.Direct, 2)]
     public void room_kind_numbers_never_change(RoomKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -150,6 +151,7 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.WorkspaceEgressGranted, 18)]
     [InlineData(OrgAuditKind.WorkspaceEgressGrantRevoked, 19)]
     [InlineData(OrgAuditKind.ToolOutputRetentionUpdated, 20)]
+    [InlineData(OrgAuditKind.PersonErased, 21)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]

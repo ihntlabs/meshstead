@@ -60,6 +60,7 @@ public static class PasswordSignInEndpoint
                 .Where(p => p.Email != null
                     && p.EmailVerifiedAt != null
                     && p.DisabledAt == null
+                    && p.ErasedAt == null
                     && p.Email.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
                 .Take(2)
                 .ToListAsync(ct);
@@ -85,7 +86,7 @@ public static class PasswordSignInEndpoint
             return Failed();
 
         var person = await session.LoadAsync<Meshstead.Orgs.Person>(user.PersonId, ct);
-        if (person?.DisabledAt is not null)
+        if (person is { DisabledAt: not null } or { ErasedAt: not null })
             return Failed();
 
         await SignIns.SignInNewSessionAsync(context, store, signIn, user, person?.OrgId ?? Guid.Empty, "pwd", clock, persistent: true, ct);

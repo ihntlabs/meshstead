@@ -485,6 +485,19 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     public static void EraseHome(IDocumentSession s, Guid org, string home) =>
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
 
+    public static void EraseAboutPerson(IDocumentSession s, Guid org, Guid personId) =>
+        s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.About == personId);
+
+    /// <summary>Counts learned memories belonging to <paramref name="personHome"/> or about <paramref name="personId"/> inside a batch query.</summary>
+    public static Task<long> CountForPersonErase(
+        Marten.Services.BatchQuerying.IBatchedQuery batch,
+        Guid orgId,
+        string personHome,
+        Guid personId) =>
+        batch.Query<LearnedMemory>()
+            .Where(m => m.OrgId == orgId && (m.Home == personHome || m.About == personId))
+            .Count();
+
     /// <summary>Lists all learned memories belonging to <paramref name="thread"/> for external deletion cascades before erasure.</summary>
     public static Task<IReadOnlyList<LearnedMemory>> ListForThreadEraseAsync(IQuerySession session, Guid thread, CancellationToken ct) =>
         session.Query<LearnedMemory>()
@@ -495,6 +508,12 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     public static Task<IReadOnlyList<LearnedMemory>> ListForHomeEraseAsync(IQuerySession session, Guid org, string home, CancellationToken ct) =>
         session.Query<LearnedMemory>()
             .Where(m => m.OrgId == org && m.Home == home)
+            .ToListAsync(ct);
+
+    /// <summary>Lists all learned memories across any scope with <see cref="LearnedMemory.About"/> == <paramref name="personId"/> for person erasure cascades.</summary>
+    public static Task<IReadOnlyList<LearnedMemory>> ListAboutPersonForEraseAsync(IQuerySession session, Guid org, Guid personId, CancellationToken ct) =>
+        session.Query<LearnedMemory>()
+            .Where(m => m.OrgId == org && m.About == personId)
             .ToListAsync(ct);
 
     /// <summary>Loads all active (non-superseded) <see cref="LearnedMemory"/> rows for an organization (for nightly reconciliation).</summary>

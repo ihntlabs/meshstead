@@ -44,8 +44,8 @@ public static class AdminPeopleSignInEndpoint
 
         return people.Select(p =>
         {
-            if (!logins.TryGetValue(p.Id, out var login))
-                return new PersonSignIn(p.Id, null, false, false, p.Email);
+            if (p.ErasedAt is not null || !logins.TryGetValue(p.Id, out var login))
+                return new PersonSignIn(p.Id, null, false, false, p.ErasedAt is not null ? null : p.Email);
             var name = SignInRules.HasChosenName(login.UserName, login.PersonId) ? login.UserName : null;
             return new PersonSignIn(p.Id, name, withPasskey.Contains(p.Id), login.HasPassword, p.Email);
         }).ToList();

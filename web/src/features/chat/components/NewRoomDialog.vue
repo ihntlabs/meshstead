@@ -46,7 +46,7 @@ const groupSelectValue = computed({
 })
 const picked = ref<string[]>([])
 const pickedAgents = ref<string[]>([])
-const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
+const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId && !p.disabledAt && !p.erasedAt))
 const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
 const groups = computed(() => groupsQuery.data.value ?? [])
 

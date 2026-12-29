@@ -49,6 +49,7 @@ public static class DeactivatePersonEndpoint
 {
     public const string SelfDeactivateTitle = "You cannot deactivate yourself.";
     public const string LastAdminTitle = "Cannot deactivate the last active admin.";
+    public const string AlreadyErasedTitle = "This account has already been erased.";
 
     public static async Task<(ProblemDetails, TargetPerson?, DeactivatePersonContext?)> LoadAsync(
         Guid personId,
@@ -70,7 +71,7 @@ public static class DeactivatePersonEndpoint
 
         var batch = session.CreateBatchQuery();
         var activePeopleRead = batch.Query<Person>()
-            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null)
+            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null && p.ErasedAt == null)
             .ToList();
         var activeKeysRead = batch.Query<PersonalApiKey>()
             .Where(k => k.OrgId == caller.OrgId && k.PersonId == target.Id && k.RevokedAt == null)
@@ -125,6 +126,9 @@ public static class DeactivatePersonEndpoint
     {
         if (target.Value.Id == caller.Id)
             return Refusals.Conflict(SelfDeactivateTitle);
+
+        if (target.Value.ErasedAt is not null)
+            return Refusals.Conflict(AlreadyErasedTitle);
 
         var activeAdmins = ctx.ActivePeople.Count(p => p.Role == OrgRole.Admin && Enum.IsDefined(p.Role));
         if (target.Value.Role == OrgRole.Admin && target.Value.DisabledAt is null && activeAdmins <= 1)

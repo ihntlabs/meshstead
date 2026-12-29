@@ -35,6 +35,11 @@ public static class DirectRoomEndpoint
         return (WolverineContinue.NoProblems, new DirectRoomTarget(target), await roomRead);
     }
 
+    public static ProblemDetails Validate([NotBody] DirectRoomTarget target, [NotBody] Room? existing) =>
+        existing is null && (target.Person.DisabledAt is not null || target.Person.ErasedAt is not null)
+            ? Refusals.Conflict("Cannot start a direct chat with a deactivated or erased member.")
+            : WolverineContinue.NoProblems;
+
     /// <summary>
     /// Opens (creating on first call) the caller's deterministic 1:1 direct room with another person in the org.
     /// </summary>

@@ -38,7 +38,7 @@ public static class PasskeySignInEndpoint
                 return StatusCodes.Status401Unauthorized;
 
             var person = await session.LoadAsync<Meshstead.Orgs.Person>(assertion.User.PersonId, ct);
-            if (person?.DisabledAt is not null)
+            if (person is { DisabledAt: not null } or { ErasedAt: not null })
                 return StatusCodes.Status401Unauthorized;
 
             var stored = await signIn.UserManager.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);
