@@ -22,7 +22,9 @@ public sealed record UpdateCard(
 
 public static class UpdateCardEndpoint
 {
-    public static async Task<(ProblemDetails, WorkCard?)> LoadAsync(
+    public sealed record LoadedUpdate(WorkCard Card, IReadOnlyList<WorkCardCommentRecord> Comments);
+
+    public static async Task<(ProblemDetails, LoadedUpdate?)> LoadAsync(
         Guid boardId,
         Guid cardId,
         [NotBody] Person caller,
@@ -31,15 +33,19 @@ public static class UpdateCardEndpoint
         CancellationToken ct)
     {
         var (problem, _, card) = await BoardAccess.LoadCardAsync(boardId, cardId, caller, session, snapshots, ct);
-        return (problem, card);
+        if (card is null)
+            return (problem, null);
+        var comments = await BoardStore.LoadCommentsForCardAsync(session, card.Id, ct);
+        return (problem, new LoadedUpdate(card, comments));
     }
 
     public static ProblemDetails Validate(
         UpdateCard cmd,
-        [NotBody] WorkCard card,
+        [NotBody] LoadedUpdate loaded,
         [NotBody] Person caller,
         TimeProvider clock)
     {
+        var card = loaded.Card;
         if (cmd is null)
             return Refusals.BadRequest("Update body is required.");
         if (cmd.Priority is { } p && !Enum.IsDefined(p))
@@ -90,6 +96,6 @@ public static class UpdateCardEndpoint
         Guid cardId,
         UpdateCard cmd,
         [NotBody] Person caller,
-        [NotBody] WorkCard card) =>
-        (WorkCardView.Of(card), Storage.Update(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        [NotBody] LoadedUpdate loaded) =>
+        (WorkCardView.Of(loaded.Card, loaded.Comments), Storage.Update(loaded.Card), new BoardChangedNotice(loaded.Card.OrgId, loaded.Card.BoardId, BoardChangeKinds.CardUpdated, loaded.Card.Id));
 }

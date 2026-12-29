@@ -113,6 +113,7 @@ describe('WorkspaceHostsPanel on ExternalHostsTab', () => {
   it('keeps InfrastructureSafetyPage tabs exact at 4', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 200, body: healthySandbox },
+      'GET /api/admin/storage': { status: 200, body: { databaseTotalBytes: 1024, measuredTablesBytes: 512, tableCount: 1, tables: [] } },
       'GET /api/admin/workspace-hosts': { status: 200, body: { allowWorkspaceHosts: true, hosts: [] } },
       'GET /api/admin/network': { status: 200, body: [] },
       'GET /api/admin/standing-approvals': { status: 200, body: [] },
@@ -149,6 +150,7 @@ describe('WorkspaceHostsPanel on ExternalHostsTab', () => {
   it('keeps SandboxPage focused on Sandbox and links to Hosts & bridges', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 200, body: healthySandbox },
+      'GET /api/admin/storage': { status: 200, body: { databaseTotalBytes: 1024, measuredTablesBytes: 512, tableCount: 1, tables: [] } },
       'GET /api/admin/workspace-network/grants': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },

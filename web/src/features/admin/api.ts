@@ -917,3 +917,22 @@ export const discoverLocalProviders = (customBaseUrl?: string | null) =>
     method: 'POST',
     body: { customBaseUrl: customBaseUrl?.trim() || null },
   })
+
+export type TableStorageRow = {
+  tableName: string
+  totalBytes: number
+  tableBytes: number
+  indexBytes: number
+  liveRows: number
+  deadRows: number
+  lastAutovacuum: string | null
+}
+
+export type DatabaseStorageView = {
+  databaseTotalBytes: number
+  measuredTablesBytes: number
+  tableCount: number
+  tables: TableStorageRow[]
+}
+
+export const getAdminStorage = () => api<DatabaseStorageView>('/api/admin/storage')

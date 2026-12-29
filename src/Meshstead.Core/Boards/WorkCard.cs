@@ -114,6 +114,12 @@ public sealed class WorkCard
     public string CreatedByName { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    /// <summary>Total number of standalone <see cref="WorkCardCommentRecord"/> rows associated with this card.</summary>
+    public int CommentCount { get; set; }
+    /// <summary>
+    /// Legacy migration carrier for comments embedded before <see cref="WorkCardCommentRecord"/> was introduced.
+    /// New comments are never appended here; <c>WorkCardCommentsUpgradeInitialData</c> extracts and clears this list on startup.
+    /// </summary>
     public List<CardComment> Comments { get; set; } = [];
     public List<CardAuditEntry> AuditTrail { get; set; } = [];
 

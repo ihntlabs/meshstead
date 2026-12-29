@@ -48,6 +48,9 @@ export const keys = {
     onboarding: () => ['admin', 'org', 'onboarding'] as const,
     systemEmail: () => ['admin', 'org', 'system-email'] as const,
   },
+  adminStorage: {
+    root: () => ['admin', 'storage'] as const,
+  },
   oidcAdmin: {
     root: () => ['oidc-admin'] as const,
     config: () => ['oidc-admin', 'config'] as const,

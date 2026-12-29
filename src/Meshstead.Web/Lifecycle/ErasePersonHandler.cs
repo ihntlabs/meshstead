@@ -333,7 +333,10 @@ public static class ErasePersonHandler
 
         var personalBoards = await BoardStore.ListPersonalForEraseAsync(session, orgId, personId, ct);
         var personalBoardIds = personalBoards.Select(b => b.Id).ToHashSet();
+        var personalBoardIdArray = personalBoardIds.ToArray();
         var personalCards = await BoardStore.ListCardsForBoardsAsync(session, orgId, personalBoardIds, ct);
+        if (personalBoardIdArray.Length > 0)
+            session.DeleteWhere<WorkCardCommentRecord>(c => c.OrgId == orgId && personalBoardIdArray.Contains(c.BoardId));
         foreach (var card in personalCards)
         {
             messages.Add(new CardDeleted(card.Id));

@@ -160,6 +160,7 @@ public static class PersonDataCatalog
         new(typeof(Room), PersonDataDisposition.AnonymizeShared, true, "Private and all-erased Direct rooms deleted; Shared rooms remove member and hand on Owner; surviving Direct rooms archived"),
         new(typeof(WorkBoard), PersonDataDisposition.AnonymizeShared, true, "Personal Scope == person:<id> deleted; shared CreatedByName scrubbed to Deleted user"),
         new(typeof(WorkCard), PersonDataDisposition.AnonymizeShared, true, "Personal board cards deleted; shared CreatedByName, Assignee, Comments, and AuditTrail scrubbed"),
+        new(typeof(WorkCardCommentRecord), PersonDataDisposition.AnonymizeShared, true, "Personal board comments deleted; shared AuthorName scrubbed to Deleted user"),
         new(typeof(ExternalMemoryConfig), PersonDataDisposition.AnonymizeShared, false, "Sweep pass removes BankMappings for erased private personId and ErasedRoomIds after ForgetExternalMemory drains"),
 
         // ---- KeepAuditOrUsage: Opaque Guid audit, cost & shared conversation records ----

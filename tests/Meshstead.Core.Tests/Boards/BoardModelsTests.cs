@@ -82,8 +82,12 @@ public class BoardModelsTests
         card.Column.ShouldBe(CardColumn.InReview);
         card.BlockedReason.ShouldBeNull();
 
-        BoardStore.ApplyComment(card, "Ready for QA verification", coder, now.AddMinutes(4)).ShouldBeNull();
-        card.Comments.ShouldHaveSingleItem().Body.ShouldBe("Ready for QA verification");
+        var (comment, commentErr) = BoardStore.CreateComment(card, "Ready for QA verification", coder, now.AddMinutes(4));
+        commentErr.ShouldBeNull();
+        comment.ShouldNotBeNull().Body.ShouldBe("Ready for QA verification");
+        comment.CardId.ShouldBe(card.Id);
+        card.CommentCount.ShouldBe(1);
+        card.Comments.ShouldBeEmpty();
 
         card.AuditTrail.Select(a => a.Action).ShouldBe(["updated", "assigned", "moved", "moved", "commented"]);
     }

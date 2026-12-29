@@ -11,7 +11,10 @@ namespace Meshstead.Web.Boards;
 
 public static class DispatchCardEndpoint
 {
-    public sealed record LoadedDispatch(WorkBoard Board, WorkCard Card);
+    public sealed record LoadedDispatch(
+        WorkBoard Board,
+        WorkCard Card,
+        IReadOnlyList<WorkCardCommentRecord> Comments);
 
     public static async Task<(ProblemDetails, LoadedDispatch?)> LoadAsync(
         Guid boardId,
@@ -22,7 +25,10 @@ public static class DispatchCardEndpoint
         CancellationToken ct)
     {
         var (problem, board, card) = await BoardAccess.LoadCardAsync(boardId, cardId, caller, session, snapshots, ct);
-        return board is null || card is null ? (problem, null) : (WolverineContinue.NoProblems, new LoadedDispatch(board, card));
+        if (board is null || card is null)
+            return (problem, null);
+        var comments = await BoardStore.LoadCommentsForCardAsync(session, card.Id, ct);
+        return (WolverineContinue.NoProblems, new LoadedDispatch(board, card, comments));
     }
 
     public static ProblemDetails Validate([NotBody] LoadedDispatch loaded)
@@ -56,6 +62,6 @@ public static class DispatchCardEndpoint
             new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id),
             new DispatchCard(card.Id, card.BoardId, caller.Id, Manual: true),
         };
-        return (WorkCardView.Of(card), Storage.Update(card), cascade);
+        return (WorkCardView.Of(card, loaded.Comments), Storage.Update(card), cascade);
     }
 }
