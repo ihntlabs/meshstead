@@ -489,6 +489,8 @@ builder.Services.AddMarten(sp =>
         opts.Events.UseMandatoryStreamTypeDeclaration = true;
         // Rich append: inline projections need IEvent.Version (MessageRecord.Version is the thread order).
         opts.Events.AppendMode = EventAppendMode.Rich;
+        opts.Events.AddMaskingRuleForProtectedInformation<MessagePosted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<MessageEdited>(MessageRedaction.Mask);
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
@@ -750,7 +752,11 @@ builder.Services.AddMarten(sp =>
         // Delivery & Web Push: install-wide VAPID keys, per-browser push devices, and channel-agnostic delivery records.
         opts.Schema.For<VapidKeys>();
         opts.Schema.For<PushDevice>().Index(d => d.PersonId);
-        opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt).UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Delivery.Delivery>()
+            .Index(d => d.PersonId)
+            .Index(d => d.CreatedAt)
+            .Index(d => new { d.ThreadId, d.MessageId })
+            .UseOptimisticConcurrency(true);
         // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
         opts.Schema.For<ChannelBridgeConfig>()
@@ -857,6 +863,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
     opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -904,6 +911,7 @@ builder.Host.UseWolverine(opts =>
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<IThreadBroadcast>().Audit(x => x.ThreadId);
     opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<RedactMessage>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
@@ -1054,6 +1062,13 @@ builder.Host.UseWolverine(opts =>
         .PublishToPartitionedLocalMessaging(BroadcastMessageHandler.Queue, BroadcastMessageHandler.Queues, topology =>
         {
             topology.MessagesImplementing<IThreadBroadcast>();
+            topology.ConfigureQueues(queue => queue.UseDurableInbox());
+        });
+    opts.MessagePartitioning
+        .ByMessage<RedactMessage>(m => m.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging(RedactMessage.Queue, RedactMessage.Queues, topology =>
+        {
+            topology.Message<RedactMessage>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
 

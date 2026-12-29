@@ -21,6 +21,7 @@ public class MessageNameTests
     [InlineData(typeof(ExpireApproval), "meshstead.approval.expire.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.RoomPeopleChanged), "meshstead.room.people-changed.v1")]
     [InlineData(typeof(BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
+    [InlineData(typeof(RedactMessage), "meshstead.chat.redact-message.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.LifecycleNotice), "meshstead.lifecycle.notice.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.StandingApprovalTakenBackNotice), "meshstead.standing-approval.taken-back.v1")]
@@ -115,6 +116,7 @@ public class MessageNameTests
         durable.ShouldContain(typeof(ExpireApproval));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.RoomPeopleChanged));
         durable.ShouldContain(typeof(BroadcastMessage));
+        durable.ShouldContain(typeof(RedactMessage));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
         durable.ShouldNotContain(typeof(Meshstead.Web.Auth.OrgPersonRequirement));
 
