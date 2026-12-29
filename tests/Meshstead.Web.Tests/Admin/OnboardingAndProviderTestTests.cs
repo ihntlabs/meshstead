@@ -59,6 +59,35 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         var initial = await getRes.ReadAsJsonAsync<OrgSettingsView>();
         initial.ShouldNotBeNull();
         initial.Name.ShouldBe("Initial Org");
+        initial.ToolOutputRetentionDays.ShouldBe(Organization.DefaultToolOutputRetentionDays);
+
+        // Non-admin is forbidden on dedicated retention endpoint too
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(90)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Missing or out-of-range tool output retention (null, < 0, > 3650) is refused with 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(null)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(-1)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(3651)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(400);
+        });
 
         // Blank name is refused with 400
         await f.Host.Scenario(s =>
@@ -68,7 +97,17 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(400);
         });
 
-        // Admin renames org (trimmed)
+        // Admin updates tool output retention via dedicated endpoint -> records ToolOutputRetentionUpdated without touching org name
+        var putRetRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(90)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(200);
+        });
+        var afterRet = (await putRetRes.ReadAsJsonAsync<ToolOutputRetentionView>()).ShouldNotBeNull();
+        afterRet.ToolOutputRetentionDays.ShouldBe(90);
+
+        // Admin renames org -> leaves retention at 90 days
         var putRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -79,6 +118,17 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         updated.ShouldNotBeNull();
         updated.Id.ShouldBe(initial.Id);
         updated.Name.ShouldBe("Acme Workspace");
+        updated.ToolOutputRetentionDays.ShouldBe(90);
+
+        // Admin sets retention to 0 (keep until chat deletion)
+        var putZeroRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new ToolOutputRetentionRequest(0)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(200);
+        });
+        var afterZero = (await putZeroRes.ReadAsJsonAsync<ToolOutputRetentionView>()).ShouldNotBeNull();
+        afterZero.ToolOutputRetentionDays.ShouldBe(0);
 
         await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
         var audits = await q.Query<OrgAudit>()
@@ -86,6 +136,12 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             .ToListAsync();
         audits.Count.ShouldBe(1);
         audits[0].Actor.ShouldBe(setup.PersonId);
+
+        var retentionAudits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == initial.Id && a.Kind == OrgAuditKind.ToolOutputRetentionUpdated)
+            .ToListAsync();
+        retentionAudits.Count.ShouldBe(2);
+        retentionAudits.ShouldAllBe(a => a.Actor == setup.PersonId);
     }
 
     [Fact]

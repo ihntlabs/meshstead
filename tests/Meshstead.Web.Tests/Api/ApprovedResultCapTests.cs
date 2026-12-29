@@ -15,7 +15,7 @@ public class ApprovedResultCapTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private async Task<(ExecuteTool Sent, string Content)> ApprovedResultAsync(int window, int length)
+    private async Task<(ExecuteTool Sent, ToolCallCompleted Done, string PromptSeenByModel)> ApprovedResultAsync(int window, int length)
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["ask_echo_tool"]);
         await f.SetContextWindowAsync(window);
@@ -23,6 +23,7 @@ public class ApprovedResultCapTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Reply = _ => "all done";
         await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "do it");
         var asked = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        var callsBeforeGrant = f.Model.Calls.Count;
 
         var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             await f.Host.Scenario(s =>
@@ -34,24 +35,29 @@ public class ApprovedResultCapTests(MeshsteadFixture f) : IAsyncLifetime
         var sent = tracked.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
         sent.Approved.ShouldBeTrue();
         var done = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        return (sent, done.Content);
+        var modelPrompt = string.Join("\n", f.Model.Calls[callsBeforeGrant].Everything());
+        return (sent, done, modelPrompt);
     }
 
     [Fact]
     public async Task an_approved_call_on_a_small_window_is_cut_at_the_window_cap()
     {
-        var (sent, content) = await ApprovedResultAsync(window: 20_000, length: 30_000);
+        var (sent, done, modelPrompt) = await ApprovedResultAsync(window: 20_000, length: 30_000);
 
         sent.MaxResultChars.ShouldBe(20_000);
-        content.ShouldStartWith(new string('x', 20_000) + "\n[Result cut at 20,000 characters.");
+        done.CutAtChars.ShouldBe(20_000);
+        done.Content.ShouldStartWith(new string('x', 1_024) + "\n[Result cut at 20,000 characters.");
+        modelPrompt.ShouldContain(new string('x', 20_000) + "\n[Result cut at 20,000 characters.");
     }
 
     [Fact]
     public async Task an_approved_call_on_a_large_window_keeps_sixty_four_thousand()
     {
-        var (sent, content) = await ApprovedResultAsync(window: 1_000_000, length: 70_000);
+        var (sent, done, modelPrompt) = await ApprovedResultAsync(window: 1_000_000, length: 70_000);
 
         sent.MaxResultChars.ShouldBe(1_000_000); // the window's share; the tools module's 64,000 is the ceiling
-        content.ShouldStartWith(new string('x', 64_000) + "\n[Result cut at 64,000 characters.");
+        done.CutAtChars.ShouldBe(64_000);
+        done.Content.ShouldStartWith(new string('x', 1_024) + "\n[Result cut at 64,000 characters.");
+        modelPrompt.ShouldContain(new string('x', 64_000) + "\n[Result cut at 64,000 characters.");
     }
 }

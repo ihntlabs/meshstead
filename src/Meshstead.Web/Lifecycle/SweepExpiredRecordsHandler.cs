@@ -1,14 +1,16 @@
+using Marten;
 using Meshstead.Channels;
 using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Wolverine.Marten;
 
 namespace Meshstead.Web.Lifecycle;
 
 /// <summary>
-/// Daily retention sweep for operational records that outlive their active window.
+/// Daily retention sweep for operational records and offloaded tool-output artifacts that outlive their active window.
 /// Idempotent: deleting rows that are already gone is a no-op.
 /// </summary>
 public static class SweepExpiredRecordsHandler
@@ -19,7 +21,10 @@ public static class SweepExpiredRecordsHandler
     public static readonly TimeSpan BackgroundWatchRetention = TimeSpan.FromDays(7);
     public static readonly TimeSpan TokenRetention = TimeSpan.FromDays(30);
 
-    public static IEnumerable<IMartenOp> Handle(SweepExpiredRecords m)
+    public static Task<IReadOnlyList<Organization>> LoadAsync(IQuerySession session, CancellationToken ct) =>
+        session.Query<Organization>().ToListAsync(ct);
+
+    public static IEnumerable<IMartenOp> Handle(SweepExpiredRecords m, IReadOnlyList<Organization> orgs)
     {
         var now = m.Occurrence;
         var deliveryCutoff = now - DeliveryRetention;
@@ -28,8 +33,8 @@ public static class SweepExpiredRecordsHandler
         var watchCutoff = now - BackgroundWatchRetention;
         var tokenCutoff = now - TokenRetention;
 
-        return
-        [
+        var ops = new List<IMartenOp>
+        {
             MartenOps.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.CreatedAt <= deliveryCutoff),
             MartenOps.DeleteWhere<ChannelApprovalAction>(a => a.ExpiresAt <= now),
             MartenOps.DeleteWhere<EgressApprovalRequest>(r => r.Status != EgressApprovalStatus.Pending && r.DecidedAt != null && r.DecidedAt <= egressApprovalCutoff),
@@ -38,6 +43,29 @@ public static class SweepExpiredRecordsHandler
             MartenOps.DeleteWhere<Invite>(i => (i.UsedAt != null && i.UsedAt <= tokenCutoff) || i.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<ChannelLinkCode>(c => (c.UsedAt != null && c.UsedAt <= tokenCutoff) || c.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<EmailVerificationToken>(t => (t.UsedAt != null && t.UsedAt <= tokenCutoff) || t.ExpiresAt <= tokenCutoff),
-        ];
+        };
+
+        var knownOrgIds = orgs.Select(o => o.Id).ToArray();
+        foreach (var org in orgs)
+        {
+            var days = org.ToolOutputRetentionDays ?? Organization.DefaultToolOutputRetentionDays;
+            if (days <= 0)
+                continue;
+            var orgId = org.Id;
+            var cutoff = now - TimeSpan.FromDays(days);
+            ops.Add(MartenOps.DeleteWhere<Artifact>(a => a.OrgId == orgId && a.CreatedAt <= cutoff));
+        }
+
+        var defaultCutoff = now - TimeSpan.FromDays(Organization.DefaultToolOutputRetentionDays);
+        if (knownOrgIds.Length == 0)
+        {
+            ops.Add(MartenOps.DeleteWhere<Artifact>(a => a.CreatedAt <= defaultCutoff));
+        }
+        else
+        {
+            ops.Add(MartenOps.DeleteWhere<Artifact>(a => !a.OrgId.IsOneOf(knownOrgIds) && a.CreatedAt <= defaultCutoff));
+        }
+
+        return ops;
     }
 }

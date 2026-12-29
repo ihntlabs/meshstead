@@ -69,6 +69,7 @@ public sealed class TestTools
         Target.Resolves = null;
         Target.ResolvesFor.Clear();
         Write.Runs = 0;
+        Write.Content = "written";
         Write.ThrowAfterCounting = false;
         Write.BeforeApprovalCheck = null;
         EchoWrite.Runs = 0;
@@ -267,6 +268,7 @@ public sealed class TestTools
     public sealed class WriteTool() : TestTool("write_tool", ToolEffect.Write)
     {
         public int Runs;
+        public string Content = "written";
         public bool ThrowAfterCounting;
         public Func<Task>? BeforeApprovalCheck;
 
@@ -280,7 +282,7 @@ public sealed class TestTools
         {
             Interlocked.Increment(ref Runs);
             if (ThrowAfterCounting) throw new InvalidOperationException("crashed mid-run");
-            return Task.FromResult(ToolResult.Ok("written", Room(ctx)));
+            return Task.FromResult(ToolResult.Ok(Content, Room(ctx)));
         }
     }
 

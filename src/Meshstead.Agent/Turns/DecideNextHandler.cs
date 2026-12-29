@@ -609,7 +609,28 @@ public static class DecideNextHandler
             var ownTurnExempt = record.Audience is not null;
             var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, org, timeout.Token, ownTurnExempt ? ctx.Turn : null);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
-            var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
+            var agentSteps = context.Steps.Where(s => s.Agent == agent.Id).ToList();
+            IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs =
+                new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+            IReadOnlyList<ArchivedToolOutputRef>? liveArchivedOutputs = context.Summary?.ArchivedOutputs;
+            if (artifacts is not null)
+            {
+                var stepContentIds = agentSteps.Count > 0 ? ToolOutputHydrator.CollectContentIds(agentSteps) : [];
+                var summaryIds = context.Summary?.ArchivedOutputs?.Select(a => a.ArtifactId) ?? [];
+                var batchIds = stepContentIds.Concat(summaryIds).Distinct(StringComparer.Ordinal).ToArray();
+                if (batchIds.Length > 0)
+                    hydratedOutputs = await artifacts.ReadBatchForAsync(batchIds, ctx, timeout.Token);
+
+                if (agentSteps.Count > 0)
+                    agentSteps = ToolOutputHydrator.HydrateSteps(agentSteps, hydratedOutputs);
+
+                if (context.Summary?.ArchivedOutputs is { Count: > 0 } summaryRefs)
+                {
+                    var filteredRefs = summaryRefs.Where(a => hydratedOutputs.ContainsKey(a.ArtifactId)).ToList();
+                    liveArchivedOutputs = filteredRefs.Count > 0 ? filteredRefs : null;
+                }
+            }
+            var woven = PromptHistory.Weave(history, agentSteps);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
             currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
 
@@ -933,7 +954,7 @@ public static class DecideNextHandler
                     knowledgeCollections: knowledgeCollections,
                     speakerProfile: loaded.SpeakerProfile,
                     networkDestinations: networkDestinations,
-                    archivedOutputs: context.Summary?.ArchivedOutputs,
+                    archivedOutputs: liveArchivedOutputs,
                     verificationNudgeNote: verificationNudgeNote,
                     stepImages: stepImages,
                     escalationNote: escalationNote);
@@ -980,6 +1001,7 @@ public static class DecideNextHandler
                         excludeTurnId: pruneExcludeTurnId);
                     if (prunable.Count > 0)
                     {
+                        var liveArtifactIds = new HashSet<string>(StringComparer.Ordinal);
                         var toArchive = new List<ArchivedToolOutput>(prunable.Count);
                         foreach (var (step, call) in prunable)
                         {
@@ -987,6 +1009,12 @@ public static class DecideNextHandler
                             if (!Scope.TryParse(call.Scope, out var parsedScope)
                                 || !VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(parsedScope), org))
                                 continue;
+                            if (!string.IsNullOrEmpty(call.ContentId))
+                            {
+                                if (hydratedOutputs.ContainsKey(call.ContentId))
+                                    liveArtifactIds.Add(call.ContentId);
+                                continue;
+                            }
                             toArchive.Add(new ArchivedToolOutput(
                                 ArchivedToolOutput.IdFor(step.TurnId, call.CallId),
                                 ctx.Org.Value,
@@ -1002,12 +1030,8 @@ public static class DecideNextHandler
                             try
                             {
                                 await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
-                                var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                                resolveArtifactId = (step, call) =>
-                                {
-                                    var id = ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
-                                    return archivedIds.Contains(id) ? id : null;
-                                };
+                                foreach (var a in toArchive)
+                                    liveArtifactIds.Add(a.Id);
                             }
                             catch (Exception e) when (e is not OperationCanceledException)
                             {
@@ -1017,6 +1041,16 @@ public static class DecideNextHandler
                                     string.Join(", ", toArchive.Select(a => a.Id)),
                                     e.GetType().Name);
                             }
+                        }
+                        if (liveArtifactIds.Count > 0)
+                        {
+                            resolveArtifactId = (step, call) =>
+                            {
+                                var id = !string.IsNullOrEmpty(call.ContentId)
+                                    ? call.ContentId
+                                    : ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
+                                return liveArtifactIds.Contains(id) ? id : null;
+                            };
                         }
                     }
                 }

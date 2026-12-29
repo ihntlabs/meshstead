@@ -624,8 +624,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
         // User-uploaded multimodal chat attachments: indexed by thread, message, and creation time (for draft sweeping), version-checked so claims cannot race.
         opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).Index(a => a.CreatedAt).UseOptimisticConcurrency(true);
-        // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
-        opts.Schema.For<Artifact>().Index(a => a.ThreadId);
+        // A tool result too long to inline on events/steps, kept once here and read only through ArtifactStore.
+        opts.Schema.For<Artifact>().Index(a => a.ThreadId).Index(a => new { a.OrgId, a.CreatedAt });
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);

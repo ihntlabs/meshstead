@@ -4,6 +4,7 @@ using Meshstead.Egress;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Meshstead.Web.Lifecycle;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
@@ -170,5 +171,60 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<ChannelLinkCode>(freshLinkCodeId)).ShouldNotBeNull();
         (await q.LoadAsync<EmailVerificationToken>(oldEmailTokenId)).ShouldBeNull();
         (await q.LoadAsync<EmailVerificationToken>(freshEmailTokenId)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task sweep_respects_per_org_tool_output_retention_days_and_zero_indefinite_keep()
+    {
+        var now = f.Clock.GetUtcNow();
+        var org7 = new Organization { Id = Guid.NewGuid(), Name = "SevenDayOrg", ToolOutputRetentionDays = 7 };
+        var org90 = new Organization { Id = Guid.NewGuid(), Name = "NinetyDayOrg", ToolOutputRetentionDays = 90 };
+        var orgIndefinite = new Organization { Id = Guid.NewGuid(), Name = "KeepUntilDeleteOrg", ToolOutputRetentionDays = 0 };
+        var orgDefault = new Organization { Id = Guid.NewGuid(), Name = "DefaultOrg", ToolOutputRetentionDays = null };
+        var orphanOrgId = Guid.NewGuid();
+
+        static Artifact MakeArtifact(string id, Guid orgId, DateTimeOffset createdAt) => new()
+        {
+            Id = id,
+            OrgId = orgId,
+            Kind = Artifact.ToolResult,
+            Name = "terminal",
+            Scope = $"org:{orgId}",
+            Text = "payload",
+            Length = 7,
+            CreatedInTurn = Guid.NewGuid(),
+            CreatedAt = createdAt,
+        };
+
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(org7, org90, orgIndefinite, orgDefault);
+            session.Store(
+                MakeArtifact("org7-expired", org7.Id, now - TimeSpan.FromDays(8)),
+                MakeArtifact("org7-fresh", org7.Id, now - TimeSpan.FromDays(5)),
+                MakeArtifact("org90-active", org90.Id, now - TimeSpan.FromDays(45)),
+                MakeArtifact("org90-expired", org90.Id, now - TimeSpan.FromDays(91)),
+                MakeArtifact("org0-ancient", orgIndefinite.Id, now - TimeSpan.FromDays(400)),
+                MakeArtifact("default-expired", orgDefault.Id, now - TimeSpan.FromDays(31)),
+                MakeArtifact("default-fresh", orgDefault.Id, now - TimeSpan.FromDays(20)),
+                MakeArtifact("orphan-expired", orphanOrgId, now - TimeSpan.FromDays(31)),
+                MakeArtifact("orphan-fresh", orphanOrgId, now - TimeSpan.FromDays(10)));
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .SendMessageAndWaitAsync(new SweepExpiredRecords(now));
+
+        var remainingIds = (await f.AllArtifactsAsync()).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        remainingIds.ShouldContain("org7-fresh");
+        remainingIds.ShouldNotContain("org7-expired");
+        remainingIds.ShouldContain("org90-active");
+        remainingIds.ShouldNotContain("org90-expired");
+        remainingIds.ShouldContain("org0-ancient");
+        remainingIds.ShouldContain("default-fresh");
+        remainingIds.ShouldNotContain("default-expired");
+        remainingIds.ShouldContain("orphan-fresh");
+        remainingIds.ShouldNotContain("orphan-expired");
     }
 }

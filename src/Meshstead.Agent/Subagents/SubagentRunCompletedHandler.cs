@@ -155,6 +155,9 @@ public static class SubagentRunCompletedHandler
             if (call is not null)
             {
                 call.Content = summary;
+                call.ContentId = null;
+                call.ContentLength = null;
+                call.CutAtChars = null;
                 call.Outcome = child.Status == SubagentStatus.Completed ? ToolOutcome.Succeeded : ToolOutcome.Failed;
                 session.Store(parentCallStep);
             }
