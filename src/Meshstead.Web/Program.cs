@@ -599,6 +599,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         // Erased by thread when a chat is deleted.
         opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
+        opts.Schema.For<TurnLeaseRecord>()
+            .Index(l => l.ThreadId)
+            .Index(l => l.UpdatedAt)
+            .UseOptimisticConcurrency(true);
         // A person's "Hide for me": deleted with the chat.
         opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
         opts.Schema.For<ThreadReadCursor>().Index(c => c.ThreadId).Index(c => c.PersonId).Index(c => new { c.PersonId, c.RoomId });

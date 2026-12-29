@@ -47,6 +47,12 @@ public static class ThreadPosting
         CancellationToken ct,
         ReasoningEffort? reasoningEffort = null)
     {
+        var org = attachmentIds is { Count: > 0 } && snapshots is not null
+            ? await snapshots.GetAsync(new OrgId(room.OrgId), ct)
+            : null;
+        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+        var accessibleAgents = await AccessibleRoomAgentsAsync(session, room, caller, ct);
+
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
             return new ThreadPostResult(ThreadPostStatus.ThreadNotFound, null, [], 0);
@@ -55,10 +61,9 @@ public static class ThreadPosting
         List<MessageAttachment>? messageAttachments = null;
         if (attachmentIds is { Count: > 0 })
         {
-            if (snapshots is null)
+            if (org is null)
                 return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
 
-            var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
             var loaded = (await session.LoadManyAsync<ChatAttachment>(ct, attachmentIds)).ToDictionary(a => a.Id, StringComparer.Ordinal);
             var actor = new PersonId(caller.Id);
             var resolved = new List<ChatAttachment>(attachmentIds.Count);
@@ -84,8 +89,6 @@ public static class ThreadPosting
         }
 
         var now = clock.GetUtcNow();
-        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
-        var accessibleAgents = await AccessibleRoomAgentsAsync(session, room, caller, ct);
         var events = new List<object>();
         var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments, accessibleAgents, reasoningEffort);
         stream.AppendMany(events.ToArray());

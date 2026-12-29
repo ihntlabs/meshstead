@@ -94,6 +94,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             foreach (var ended in settled)
             {
                 await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
+                session.Delete<TurnLeaseRecord>(ended);
                 // Ephemeral reasoning is only replayed on later steps of the same turn (PromptBuilder.AddStep).
                 // Clear it from TurnStepRecord once the turn settles so thinking/encrypted blobs are not kept indefinitely.
                 session.Patch<TurnStepRecord>(s => s.ThreadId == threadId && s.TurnId == ended)

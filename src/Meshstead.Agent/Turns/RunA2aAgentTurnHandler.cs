@@ -12,7 +12,7 @@ namespace Meshstead.Turns;
 /// Executes an external HTTP A2A v1.0 peer agent turn (<see cref="AgentRuntimeKind.ExternalA2a"/>):
 /// re-verifies Wall-1 access (<see cref="GroupAccess.CanAccessAgent"/>), sends only scrubbed prompt text
 /// (plus a bounded scrubbed history summary on the first turn before a <c>contextId</c> exists),
-/// keeps the turn lease alive with <see cref="TurnLeaseExtended"/> heartbeats, registers cancellation in
+/// keeps the turn lease alive with <see cref="TurnLeaseRecord"/> heartbeats, registers cancellation in
 /// <see cref="A2aTurnCancellationRegistry"/> for remote <c>tasks/cancel</c>, scrubs every streamed delta,
 /// status message, artifact chunk, and error through <c>WithoutAnsi -&gt; InvisibleUnicode -&gt; AnswerText.Clean -&gt; InvisibleUnicode</c>,
 /// and persists <c>A2aContextId</c>/<c>A2aLastTaskId</c> in <see cref="ExternalAgentSession"/> (<c>DeviceId = Guid.Empty</c>).
@@ -35,7 +35,8 @@ public static class RunA2aAgentTurnHandler
         TurnSettings Settings,
         TimeProvider Clock,
         ILogger Logger,
-        TimeSpan? HeartbeatInterval = null);
+        TimeSpan? HeartbeatInterval = null,
+        Func<Guid, Guid, DateTimeOffset, CancellationToken, Task<bool>>? HeartbeatLeaseAsync = null);
 
     public static async Task Handle(
         RunA2aAgentTurn cmd,
@@ -87,7 +88,8 @@ public static class RunA2aAgentTurnHandler
                 CancellationRegistry: cancellationRegistry ?? new A2aTurnCancellationRegistry(),
                 Settings: settings,
                 Clock: clock,
-                Logger: logger);
+                Logger: logger,
+                HeartbeatLeaseAsync: (threadId, turnId, at, token) => TurnLease.HeartbeatAsync(store, threadId, turnId, at, token));
 
             await ExecuteCoreAsync(cmd, ops, ct);
         }
@@ -404,22 +406,14 @@ public static class RunA2aAgentTurnHandler
 
     private static async Task RunLeaseHeartbeatAsync(RunA2aAgentTurn cmd, A2aTurnOps ops, TimeSpan interval, CancellationToken ct)
     {
-        if (interval <= TimeSpan.Zero) return;
+        if (interval <= TimeSpan.Zero || ops.HeartbeatLeaseAsync is null) return;
         try
         {
             using var timer = new PeriodicTimer(interval);
             while (await timer.WaitForNextTickAsync(ct))
             {
-                await ops.WriteAsync(
-                    cmd.ThreadId,
-                    cmd.TurnId,
-                    r => r is { Status: TurnStatus.Started },
-                    (events, _, _) =>
-                    {
-                        events.Add(new TurnLeaseExtended(cmd.TurnId, ops.Clock.GetUtcNow()));
-                        return ValueTask.CompletedTask;
-                    },
-                    ct);
+                if (!await ops.HeartbeatLeaseAsync(cmd.ThreadId, cmd.TurnId, ops.Clock.GetUtcNow(), ct))
+                    return;
             }
         }
         catch (OperationCanceledException)

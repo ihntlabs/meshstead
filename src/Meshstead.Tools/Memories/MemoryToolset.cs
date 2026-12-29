@@ -56,25 +56,35 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
-        var agent = await q.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
+        var store = services.GetRequiredService<IDocumentStore>();
+        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
+        AgentDefinition? agent;
+        await using (var q = store.QuerySession())
+            agent = await q.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
+
         var isPrivate = JobTools.InPrivateChat(ctx);
         var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, isPrivate);
         var home = writeShared ? Visibility.Of(Scope.Agent(ctx.Agent)) : MemoryToolset.Home(ctx);
         var text = MemoryToolset.Text(call, "text")!;
+        var line = MemoryStore.Line(text);
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        var precheckUsable = writeShared
+            ? AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
+            : VisibilityPolicy.UsableFor(ctx.Audience, home, org);
+        var scrubbed = precheckUsable
+            ? await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct)
+            : null;
+
         var now = clock.GetUtcNow();
-        await using var writeSession = services.GetRequiredService<IDocumentStore>().LightweightSession();
-        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
-        var (saved, savedMemoryId) = await new MemoryStore(writeSession, snapshots).SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges: false);
+        await using var writeSession = store.LightweightSession();
+        var (saved, savedMemoryId) = await new MemoryStore(writeSession, snapshots)
+            .SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges: false, orgSnapshot: org);
         // The chat's line for it: staged in the outbox with the insert so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
         {
             var outgoing = new List<object> { new MemoryAdded(ctx.Room.Value, ctx.Thread.Value) };
-            var line = MemoryStore.Line(text);
-            var scrubbed = await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct);
             if (scrubbed is not null)
             {
-                var org = await snapshots.GetAsync(ctx.Org, ct);
                 var scopeKey = writeShared
                     ? ExternalMemoryScopeKey.ForAgent(ctx.Org.Value, ctx.Agent.Value)
                     : ExternalMemoryScopeKey.ForTurn(ctx);
@@ -268,23 +278,26 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
         if (await learned.FindUsableForTurnAsync(session, ctx, org, id, ct, agent) is not { } found)
             return ToolResult.Fail("There is no memory with that id here.", home);
 
+        var learnedExtConfig = await session.LoadAsync<ExternalMemoryConfig>(found.OrgId, ct);
+
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
         if (stream.Aggregate is not { Closed: false })
             return ToolResult.Fail("There is no memory with that id here.", home);
 
-        var freshOrg = await snapshots.GetAsync(ctx.Org, ct);
-        if (await learned.FindUsableForTurnAsync(session, ctx, freshOrg, id, ct, agent) is not { } current)
+        if (!await IsAudienceStillEligibleForLearnedAsync(session, ctx, found.Home, agent, ct)
+            || await learned.FindUsableForTurnAsync(session, ctx, org, id, ct, agent) is not { } current)
+        {
             return ToolResult.Fail("There is no memory with that id here.", home);
+        }
 
         await LearnedStore.ForgetAsync(session, current, clock.GetUtcNow(), ct);
-        var learnedExtConfig = await session.LoadAsync<ExternalMemoryConfig>(current.OrgId, ct);
         if (learnedExtConfig is { ProviderKind: not ExternalMemoryProviderKind.None })
         {
             var target = ExternalMemoryBankResolver.ResolveTarget(
                 current.OrgId,
                 current.Home,
                 current.Agent,
-                ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, freshOrg));
+                ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org));
             if (target is not null)
             {
                 await MartenOutboxCommit.CommitWithMessageAsync(
@@ -307,5 +320,76 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
         }
         await session.SaveChangesAsync(ct);
         return ToolResult.Ok("Forgotten.", home);
+    }
+
+    private static async Task<bool> IsAudienceStillEligibleForLearnedAsync(
+        IQuerySession session,
+        TurnContext ctx,
+        string memoryHome,
+        AgentDefinition? agent,
+        CancellationToken ct)
+    {
+        var audienceIds = ctx.Audience.Select(p => p.Value).Distinct().ToArray();
+        if (audienceIds.Length == 0) return false;
+
+        var inPrivateChat = JobTools.InPrivateChat(ctx);
+        Guid? homeRoomId = Scope.TryParse(memoryHome, out var homeScope)
+            && homeScope.Kind == ScopeKind.Room
+            && Guid.TryParse(homeScope.Id, out var parsedRoomId)
+            ? parsedRoomId
+            : null;
+        var checkSharedAgentGroups = memoryHome.StartsWith("agent:", StringComparison.Ordinal)
+            && agent is { GroupIds.Count: > 0 };
+
+        var batch = session.CreateBatchQuery();
+        var peopleRead = batch.LoadMany<Person>().ById<Guid>(audienceIds);
+        var chatRoomRead = !inPrivateChat ? batch.Load<Room>(ctx.Room.Value) : null;
+        var homeRoomRead = homeRoomId is { } hrid && (inPrivateChat || hrid != ctx.Room.Value)
+            ? batch.Load<Room>(hrid)
+            : null;
+        var groupsRead = checkSharedAgentGroups ? batch.LoadMany<OrgGroup>().ById<Guid>(agent!.GroupIds.ToArray()) : null;
+        await batch.Execute(ct);
+
+        var livePeople = await peopleRead;
+        if (livePeople.Count != audienceIds.Length
+            || livePeople.Any(p => p.DisabledAt is not null || !Enum.IsDefined(p.Role) || p.OrgId != ctx.Org.Value))
+        {
+            return false;
+        }
+
+        if (chatRoomRead is not null)
+        {
+            var chatRoom = await chatRoomRead;
+            if (chatRoom is null || chatRoom.Gone || chatRoom.DeletingAt is not null
+                || chatRoom.OrgId != ctx.Org.Value
+                || !ctx.Audience.All(p => chatRoom.People.Contains(p.Value)))
+            {
+                return false;
+            }
+        }
+
+        if (homeRoomId is not null)
+        {
+            var homeRoom = homeRoomRead is not null ? await homeRoomRead : await chatRoomRead!;
+            if (homeRoom is null || homeRoom.Gone || homeRoom.DeletingAt is not null
+                || homeRoom.OrgId != ctx.Org.Value
+                || !ctx.Audience.All(p => homeRoom.People.Contains(p.Value)))
+            {
+                return false;
+            }
+        }
+
+        if (groupsRead is not null)
+        {
+            var liveGroups = (await groupsRead).Where(g => g.OrgId == ctx.Org.Value).ToList();
+            foreach (var person in livePeople)
+            {
+                var personGroups = liveGroups.Where(g => g.Members.Contains(person.Id)).Select(g => g.Id).ToHashSet();
+                if (!GroupAccess.CanAccessAgent(agent!, person.Id, person.Role, personGroups))
+                    return false;
+            }
+        }
+
+        return true;
     }
 }

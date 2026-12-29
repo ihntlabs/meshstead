@@ -70,7 +70,10 @@ public sealed record TurnStepDecided(
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
 
-/// <summary>Heartbeat keeping an active long-running turn's lease alive (e.g. a bridged external ACP turn).</summary>
+/// <summary>
+/// Historical heartbeat event that kept an active long-running turn's lease alive before heartbeats moved to
+/// <see cref="TurnLeaseRecord"/>. Retained for stream deserialization and projection replay compatibility only.
+/// </summary>
 public sealed record TurnLeaseExtended(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 
 /// <summary>

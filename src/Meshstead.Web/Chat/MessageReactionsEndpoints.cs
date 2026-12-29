@@ -18,28 +18,50 @@ internal static class MessageReactionEndpointHelpers
     public const string InvalidEmojiTitle = "Invalid emoji reaction.";
     public const string TooManyReactionsTitle = "Too many distinct reactions on this message.";
 
-    public static async Task<(ProblemDetails? Error, IEventStream<ConversationThread>? Stream, Room? Room, MessageRecord? Message)>
+    public static async Task<(ProblemDetails? Error, IEventStream<ConversationThread>? Stream, Room? Room, MessageRecord? Message, AuthorNames? Names)>
         LoadForMutationAsync(Guid threadId, Guid messageId, Person caller, IDocumentSession session, IOrgSnapshotSource snapshots, CancellationToken ct)
     {
+        var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
+        var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
+
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread)
-            return (Refusals.NotFound(), null, null, null);
+            return (Refusals.NotFound(), null, null, null, null);
 
-        var currentRoom = await session.LoadAsync<Room>(thread.RoomId, ct);
-        if (currentRoom is null || currentRoom.Gone || currentRoom.OrgId != caller.OrgId || !currentRoom.People.Contains(caller.Id))
-            return (Refusals.NotFound(), null, null, null);
+        var batch = session.CreateBatchQuery();
+        var roomRead = batch.Load<Room>(thread.RoomId);
+        var messageRead = batch.Load<MessageRecord>(messageId);
+        var callerRead = batch.Load<Person>(caller.Id);
+        await batch.Execute(ct);
+
+        var currentCaller = await callerRead;
+        if (currentCaller is not { DisabledAt: null } || !Enum.IsDefined(currentCaller.Role) || currentCaller.OrgId != caller.OrgId)
+            return (Refusals.NotFound(), null, null, null, null);
+
+        var currentRoom = await roomRead;
+        if (currentRoom is null || currentRoom.Gone || currentRoom.DeletingAt is not null || currentRoom.OrgId != caller.OrgId || !currentRoom.People.Contains(caller.Id))
+            return (Refusals.NotFound(), null, null, null, null);
         if (currentRoom.Archived)
-            return (Refusals.Conflict(RoomAccess.ArchivedTitle), null, null, null);
+            return (Refusals.Conflict(RoomAccess.ArchivedTitle), null, null, null, null);
 
-        var message = await session.LoadAsync<MessageRecord>(messageId, ct);
+        var message = await messageRead;
         if (message is null || message.ThreadId != threadId)
-            return (Refusals.NotFound(), null, null, null);
+            return (Refusals.NotFound(), null, null, null, null);
 
-        var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        if (!VisibilityPolicy.CanSee(new PersonId(caller.Id), message.ToVisibility(), org))
-            return (Refusals.NotFound(), null, null, null);
+        var visibility = message.ToVisibility();
+        if (!VisibilityPolicy.CanSee(new PersonId(caller.Id), visibility, org))
+            return (Refusals.NotFound(), null, null, null, null);
 
-        return (null, stream, currentRoom, message);
+        if (visibility.Scope.Kind == ScopeKind.Room
+            && Guid.TryParse(visibility.Scope.Id, out var scopedRoomId)
+            && scopedRoomId != currentRoom.Id)
+        {
+            var scopedRoom = await session.LoadAsync<Room>(scopedRoomId, ct);
+            if (scopedRoom is null || scopedRoom.Gone || scopedRoom.DeletingAt is not null || scopedRoom.OrgId != caller.OrgId || !scopedRoom.People.Contains(caller.Id))
+                return (Refusals.NotFound(), null, null, null, null);
+        }
+
+        return (null, stream, currentRoom, message, names);
     }
 
     public static bool MatchesPerson(MessageReaction r, string emoji, string personId) =>
@@ -73,17 +95,16 @@ public static class AddMessageReactionEndpoint
     {
         EmojiReactions.TryNormalize(cmd.Emoji, out var emoji);
 
-        var (error, stream, currentRoom, message) = await MessageReactionEndpointHelpers.LoadForMutationAsync(
+        var (error, stream, currentRoom, message, names) = await MessageReactionEndpointHelpers.LoadForMutationAsync(
             threadId, messageId, caller, session, snapshots, ct);
         if (error is not null) return (TypedResults.Problem(error), []);
 
         var reactorId = caller.Id.ToString();
         var existing = message!.Reactions ?? [];
-        var names = await AuthorNames.LoadAsync(session, currentRoom!.OrgId, ct);
 
         if (existing.Any(r => MessageReactionEndpointHelpers.MatchesPerson(r, emoji, reactorId)))
         {
-            return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(existing, names) ?? [])), []);
+            return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(existing, names!) ?? [])), []);
         }
 
         var distinctEmojis = existing.Select(r => r.Emoji).Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
@@ -91,10 +112,10 @@ public static class AddMessageReactionEndpoint
             return (TypedResults.Problem(Refusals.Conflict(MessageReactionEndpointHelpers.TooManyReactionsTitle)), []);
 
         var now = clock.GetUtcNow();
-        stream!.AppendOne(new MessageReactionAdded(messageId, threadId, currentRoom.Id, currentRoom.OrgId, emoji, AuthorKind.Person, reactorId, now));
+        stream!.AppendOne(new MessageReactionAdded(messageId, threadId, currentRoom!.Id, currentRoom.OrgId, emoji, AuthorKind.Person, reactorId, now));
 
         List<MessageReaction> updated = [.. existing, new MessageReaction(emoji, AuthorKind.Person, reactorId, now)];
-        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
+        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names!) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
     }
 }
 
@@ -123,23 +144,22 @@ public static class RemoveMessageReactionEndpoint
     {
         EmojiReactions.TryNormalize(emoji, out var normalized);
 
-        var (error, stream, currentRoom, message) = await MessageReactionEndpointHelpers.LoadForMutationAsync(
+        var (error, stream, currentRoom, message, names) = await MessageReactionEndpointHelpers.LoadForMutationAsync(
             threadId, messageId, caller, session, snapshots, ct);
         if (error is not null) return (TypedResults.Problem(error), []);
 
         var reactorId = caller.Id.ToString();
         var existing = message!.Reactions ?? [];
-        var names = await AuthorNames.LoadAsync(session, currentRoom!.OrgId, ct);
 
         if (!existing.Any(r => MessageReactionEndpointHelpers.MatchesPerson(r, normalized, reactorId)))
         {
-            return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(existing, names) ?? [])), []);
+            return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(existing, names!) ?? [])), []);
         }
 
         var now = clock.GetUtcNow();
-        stream!.AppendOne(new MessageReactionRemoved(messageId, threadId, currentRoom.Id, currentRoom.OrgId, normalized, AuthorKind.Person, reactorId, now));
+        stream!.AppendOne(new MessageReactionRemoved(messageId, threadId, currentRoom!.Id, currentRoom.OrgId, normalized, AuthorKind.Person, reactorId, now));
 
         var updated = existing.Where(r => !MessageReactionEndpointHelpers.MatchesPerson(r, normalized, reactorId)).ToList();
-        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
+        return (TypedResults.Ok(new MessageReactionsResult(messageId, threadId, MessageReactionGroupView.ListOf(updated, names!) ?? [])), [new BroadcastMessageReactionsChanged(messageId, threadId)]);
     }
 }

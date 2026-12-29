@@ -38,11 +38,12 @@ public sealed record RunningTurnView(
         TurnSettings settings,
         DateTimeOffset now,
         IReadOnlyDictionary<Guid, string>? personNames = null,
-        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null)
+        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null,
+        TurnLeaseRecord? lease = null)
     {
         if (r.StartedAt is not { } startedAt) return null;
         var running = r.Status == TurnStatus.AwaitingApproval
-            || (r.Status == TurnStatus.Started && TurnLease.End(r, settings) is { } end && end > now);
+            || (r.Status == TurnStatus.Started && TurnLease.End(r, settings, lease) is { } end && end > now);
         if (!running) return null;
         var listening = r.Mode == TurnMode.Optional;
         if (listening && r.CallIds.Count == 0) return null;
@@ -73,8 +74,12 @@ public sealed record RunningTurnView(
         TurnSettings settings,
         DateTimeOffset now,
         IReadOnlyDictionary<Guid, string>? personNames = null,
-        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null) =>
-        records.Select(r => For(r, settings, now, personNames, activeChecklists)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
+        IReadOnlyDictionary<string, ActiveChecklist>? activeChecklists = null,
+        IReadOnlyDictionary<Guid, TurnLeaseRecord>? leases = null) =>
+        records.Select(r => For(r, settings, now, personNames, activeChecklists, leases is not null && leases.TryGetValue(r.Id, out var lease) ? lease : null))
+            .OfType<RunningTurnView>()
+            .OrderBy(v => v.StartedAt)
+            .ToList();
 }
 
 public static class ListRunningTurnsEndpoint
@@ -102,10 +107,15 @@ public static class ListRunningTurnsEndpoint
     public static async Task<IReadOnlyList<RunningTurnView>> Get([NotBody] ConversationThread thread, [NotBody] Person caller, IQuerySession session,
         TurnSettings settings, TimeProvider clock, CancellationToken ct)
     {
-        var ids = (thread.ActiveTurn is { } active ? new[] { active } : []).Concat(thread.PendingApprovals.Values.Select(a => a.TurnId)).Distinct().ToList();
-        if (ids.Count == 0) return [];
+        var ids = (thread.ActiveTurn is { } active ? new[] { active } : []).Concat(thread.PendingApprovals.Values.Select(a => a.TurnId)).Distinct().ToArray();
+        if (ids.Length == 0) return [];
         var now = clock.GetUtcNow();
-        var records = await session.LoadManyAsync<TurnRecord>(ct, ids);
+        var batch = session.CreateBatchQuery();
+        var recordsRead = batch.LoadMany<TurnRecord>().ById<Guid>(ids);
+        var leasesRead = batch.LoadMany<TurnLeaseRecord>().ById<Guid>(ids);
+        await batch.Execute(ct);
+        var records = await recordsRead;
+        var leases = (await leasesRead).ToDictionary(l => l.Id);
         // The gate has found the caller in the room now; the turn's pin is read by the rule its prompt is built with.
         var visible = records.Where(r => TurnContextBuilder.Pins(r.Audience, caller.Id)).ToList();
         var steerers = visible.SelectMany(r => r.SteeringNotes).Select(n => n.By).Distinct().ToList();
@@ -115,6 +125,6 @@ public static class ListRunningTurnsEndpoint
             var people = await session.LoadManyAsync<Person>(ct, steerers);
             personNames = people.ToDictionary(p => p.Id, p => p.DisplayName);
         }
-        return RunningTurnView.Running(visible, settings, now, personNames, thread.ActiveChecklists);
+        return RunningTurnView.Running(visible, settings, now, personNames, thread.ActiveChecklists, leases);
     }
 }

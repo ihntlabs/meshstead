@@ -43,6 +43,8 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         var freshLinkCodeId = $"lc-fresh-{Guid.NewGuid():N}";
         var oldEmailTokenId = $"et-old-{Guid.NewGuid():N}";
         var freshEmailTokenId = $"et-fresh-{Guid.NewGuid():N}";
+        var expiredTurnLeaseId = Guid.NewGuid();
+        var freshTurnLeaseId = Guid.NewGuid();
 
         var store = f.Host.Services.GetRequiredService<IDocumentStore>();
         await using (var session = store.LightweightSession())
@@ -147,6 +149,20 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
                 CreatedAt = now,
                 ExpiresAt = now + TimeSpan.FromHours(24),
             });
+            session.Store(new TurnLeaseRecord
+            {
+                Id = expiredTurnLeaseId,
+                ThreadId = threadId,
+                LastActivityAt = now - TimeSpan.FromHours(25),
+                UpdatedAt = now - TimeSpan.FromHours(25),
+            });
+            session.Store(new TurnLeaseRecord
+            {
+                Id = freshTurnLeaseId,
+                ThreadId = threadId,
+                LastActivityAt = now - TimeSpan.FromMinutes(5),
+                UpdatedAt = now - TimeSpan.FromMinutes(5),
+            });
             await session.SaveChangesAsync();
         }
 
@@ -171,6 +187,8 @@ public class SweepExpiredRecordsTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<ChannelLinkCode>(freshLinkCodeId)).ShouldNotBeNull();
         (await q.LoadAsync<EmailVerificationToken>(oldEmailTokenId)).ShouldBeNull();
         (await q.LoadAsync<EmailVerificationToken>(freshEmailTokenId)).ShouldNotBeNull();
+        (await q.LoadAsync<TurnLeaseRecord>(expiredTurnLeaseId)).ShouldBeNull();
+        (await q.LoadAsync<TurnLeaseRecord>(freshTurnLeaseId)).ShouldNotBeNull();
     }
 
     [Fact]
