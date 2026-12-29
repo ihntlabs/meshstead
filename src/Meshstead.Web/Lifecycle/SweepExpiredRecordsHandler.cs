@@ -20,6 +20,7 @@ public static class SweepExpiredRecordsHandler
     public static readonly TimeSpan ExpiredGrantGrace = TimeSpan.FromDays(1);
     public static readonly TimeSpan BackgroundWatchRetention = TimeSpan.FromDays(7);
     public static readonly TimeSpan TokenRetention = TimeSpan.FromDays(30);
+    public static readonly TimeSpan TurnLeaseRetention = TimeSpan.FromDays(1);
 
     public static Task<IReadOnlyList<Organization>> LoadAsync(IQuerySession session, CancellationToken ct) =>
         session.Query<Organization>().ToListAsync(ct);
@@ -32,6 +33,7 @@ public static class SweepExpiredRecordsHandler
         var expiredGrantCutoff = now - ExpiredGrantGrace;
         var watchCutoff = now - BackgroundWatchRetention;
         var tokenCutoff = now - TokenRetention;
+        var turnLeaseCutoff = now - TurnLeaseRetention;
 
         var ops = new List<IMartenOp>
         {
@@ -43,6 +45,7 @@ public static class SweepExpiredRecordsHandler
             MartenOps.DeleteWhere<Invite>(i => (i.UsedAt != null && i.UsedAt <= tokenCutoff) || i.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<ChannelLinkCode>(c => (c.UsedAt != null && c.UsedAt <= tokenCutoff) || c.ExpiresAt <= tokenCutoff),
             MartenOps.DeleteWhere<EmailVerificationToken>(t => (t.UsedAt != null && t.UsedAt <= tokenCutoff) || t.ExpiresAt <= tokenCutoff),
+            MartenOps.DeleteWhere<TurnLeaseRecord>(l => l.UpdatedAt <= turnLeaseCutoff),
         };
 
         var knownOrgIds = orgs.Select(o => o.Id).ToArray();

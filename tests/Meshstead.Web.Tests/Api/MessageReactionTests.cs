@@ -211,5 +211,106 @@ public class MessageReactionTests(MeshsteadFixture f) : IAsyncLifetime
             && idProp.GetGuid() == hiddenMsgId).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task under_lock_recheck_rejects_caller_removed_from_room_or_cross_room_message_scope()
+    {
+        var fam = await f.FamilyAsync();
+        var msgId = await PostPersonMessageAsync(fam.Jeff, fam.GThread, "Hello");
+        await AddReactionAsync(fam.Amanda, fam.GThread, msgId, "👍", expect: 200);
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var snapshots = scope.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>();
+        var eventsBefore = (await f.ThreadEventsAsync(fam.GThread)).Count;
+
+        // 1. Caller removed from room after LoadAsync (calling Put/Delete directly) gets 404 under the stream lock.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var amanda = (await session.LoadAsync<Meshstead.Orgs.Person>(fam.Amanda))!;
+            var room = (await session.LoadAsync<Room>(fam.G))!;
+            room.People.Remove(fam.Amanda);
+            session.Update(room);
+            await session.SaveChangesAsync();
+
+            var (putResult, putOutgoing) = await AddMessageReactionEndpoint.Put(
+                fam.GThread, msgId, new AddMessageReaction("🔥"), amanda, session, snapshots, f.Clock, CancellationToken.None);
+            ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)putResult).StatusCode.ShouldBe(404);
+            putOutgoing.ShouldBeEmpty();
+
+            var (delResult, delOutgoing) = await RemoveMessageReactionEndpoint.Delete(
+                fam.GThread, msgId, "👍", amanda, session, snapshots, f.Clock, CancellationToken.None);
+            ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)delResult).StatusCode.ShouldBe(404);
+            delOutgoing.ShouldBeEmpty();
+        }
+
+        (await f.ThreadEventsAsync(fam.GThread)).Count.ShouldBe(eventsBefore);
+
+        // 2. Message in fam.GThread scoped to room:<otherRoomId> refuses a caller who belongs to fam.G but left <otherRoomId>
+        // (both via normal HTTP snapshot check and under-lock scopedRoom recheck against a pre-removal OrgSnapshot).
+        var otherRoomId = Guid.NewGuid();
+        var crossRoomMsgId = Guid.NewGuid();
+        Guid gRoomOrgId;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var gRoom = (await session.LoadAsync<Room>(fam.G))!;
+            gRoomOrgId = gRoom.OrgId;
+            gRoom.People.Add(fam.Amanda);
+            session.Update(gRoom);
+
+            session.Store(new Room
+            {
+                Id = otherRoomId,
+                OrgId = gRoom.OrgId,
+                Name = "Other Room",
+                Kind = RoomKind.Shared,
+                Owner = fam.Jeff,
+                People = [fam.Jeff, fam.Amanda],
+            });
+            session.Events.Append(fam.GThread, new MessagePosted(
+                crossRoomMsgId,
+                fam.GThread,
+                fam.G,
+                gRoom.OrgId,
+                AuthorKind.Person,
+                fam.Jeff.ToString(),
+                "Cross-room scoped message",
+                Scope.Room(new RoomId(otherRoomId)).ToString(),
+                DateTimeOffset.UtcNow,
+                null));
+            await session.SaveChangesAsync();
+        }
+
+        await using var staleScope = f.Host.Services.CreateAsyncScope();
+        var staleSnapshot = await staleScope.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>()
+            .GetAsync(new OrgId(gRoomOrgId), CancellationToken.None);
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var otherRoom = (await session.LoadAsync<Room>(otherRoomId))!;
+            otherRoom.People.Remove(fam.Amanda);
+            session.Update(otherRoom);
+            await session.SaveChangesAsync();
+        }
+
+        var eventsAfterCrossSeed = (await f.ThreadEventsAsync(fam.GThread)).Count;
+        await AddReactionAsync(fam.Amanda, fam.GThread, crossRoomMsgId, "👍", expect: 404);
+        await RemoveReactionAsync(fam.Amanda, fam.GThread, crossRoomMsgId, "👍", expect: 404);
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var amanda = (await session.LoadAsync<Meshstead.Orgs.Person>(fam.Amanda))!;
+            var (putCrossResult, putCrossOutgoing) = await AddMessageReactionEndpoint.Put(
+                fam.GThread, crossRoomMsgId, new AddMessageReaction("👍"), amanda, session, new FixedSnapshotSource(staleSnapshot), f.Clock, CancellationToken.None);
+            ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)putCrossResult).StatusCode.ShouldBe(404);
+            putCrossOutgoing.ShouldBeEmpty();
+        }
+
+        (await f.ThreadEventsAsync(fam.GThread)).Count.ShouldBe(eventsAfterCrossSeed);
+    }
+
+    private sealed class FixedSnapshotSource(Meshstead.Orgs.OrgSnapshot snapshot) : Meshstead.Orgs.IOrgSnapshotSource
+    {
+        public Task<Meshstead.Orgs.OrgSnapshot> GetAsync(OrgId id, CancellationToken ct) => Task.FromResult(snapshot);
+    }
+
     private sealed record PostAccepted(Guid MessageId);
 }

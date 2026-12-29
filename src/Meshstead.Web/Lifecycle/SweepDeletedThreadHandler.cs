@@ -42,6 +42,7 @@ public static class SweepDeletedThreadHandler
         var late = await checkpoints.FilesOfThreadAsync(m.ThreadId, ct);
         session.DeleteWhere<ToolRun>(r => r.ThreadId == m.ThreadId);
         session.DeleteWhere<Artifact>(a => a.ThreadId == m.ThreadId);
+        session.DeleteWhere<TurnLeaseRecord>(l => l.ThreadId == m.ThreadId);
         ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
         // The late checkpoints and their baselines go as one statement, as in the erase.

@@ -53,28 +53,63 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
     /// <summary>Saves <paramref name="text"/> in the turn's scope (or the agent's shared scope when enabled).</summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true) =>
-        (await SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges)).Status;
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true, OrgSnapshot? orgSnapshot = null) =>
+        (await SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges, orgSnapshot)).Status;
 
     /// <summary>Saves <paramref name="text"/> in the turn's scope and returns the inserted <see cref="Memory.Id"/> when saved.</summary>
-    public async Task<(MemorySave Status, Guid? MemoryId)> SaveWithIdAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true)
+    public async Task<(MemorySave Status, Guid? MemoryId)> SaveWithIdAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true, OrgSnapshot? orgSnapshot = null)
     {
+        var inPrivateChat = JobTools.InPrivateChat(ctx);
+        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, inPrivateChat);
+        var scope = writeShared ? Scope.Agent(ctx.Agent) : ScopeOf(ctx);
+        var line = Line(text);
+        var org = orgSnapshot ?? await snapshots.GetAsync(ctx.Org, ct);
+
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return (MemorySave.NotHere, null);
         if (thread.OffRecord) return (MemorySave.OffRecord, null);
+
+        var audienceIds = ctx.Audience.Select(p => p.Value).Distinct().ToArray();
+        var batch = session.CreateBatchQuery();
+        var turnRead = batch.Load<TurnRecord>(ctx.Turn.Value);
+        var roomRead = batch.Load<Room>(ctx.Room.Value);
+        var peopleRead = audienceIds.Length > 0 ? batch.LoadMany<Person>().ById<Guid>(audienceIds) : null;
+        var groupsRead = writeShared && agent is { GroupIds.Count: > 0 }
+            ? batch.LoadMany<OrgGroup>().ById<Guid>(agent.GroupIds.ToArray())
+            : null;
+        await batch.Execute(ct);
+
         // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
-        if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
-            && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
+        var turn = await turnRead;
+        if (turn is not null && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
             return (MemorySave.OffRecord, null);
-        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, JobTools.InPrivateChat(ctx));
-        var scope = writeShared ? Scope.Agent(ctx.Agent) : ScopeOf(ctx);
-        var line = Line(text);
-        var org = await snapshots.GetAsync(ctx.Org, ct);
-        // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
+
+        // Fail closed: a room that is gone, or that the speaker/audience left or was deactivated since the call was made, keeps nothing.
         var usable = writeShared
             ? AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
             : VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org);
         if (!usable) return (MemorySave.NotHere, null);
+
+        var livePeople = peopleRead is not null ? await peopleRead : [];
+        if (livePeople.Count != audienceIds.Length || livePeople.Any(p => p.DisabledAt is not null || !Enum.IsDefined(p.Role) || p.OrgId != ctx.Org.Value))
+            return (MemorySave.NotHere, null);
+
+        if (groupsRead is not null)
+        {
+            var liveGroups = (await groupsRead).Where(g => g.OrgId == ctx.Org.Value).ToList();
+            foreach (var person in livePeople)
+            {
+                var personGroups = liveGroups.Where(g => g.Members.Contains(person.Id)).Select(g => g.Id).ToHashSet();
+                if (!GroupAccess.CanAccessAgent(agent!, person.Id, person.Role, personGroups))
+                    return (MemorySave.NotHere, null);
+            }
+        }
+
+        var currentRoom = await roomRead;
+        if (currentRoom is not null && (currentRoom.Gone || currentRoom.DeletingAt is not null || currentRoom.OrgId != ctx.Org.Value))
+            return (MemorySave.NotHere, null);
+        if (!writeShared && scope.Kind == ScopeKind.Room && (currentRoom is null || !ctx.Audience.All(p => currentRoom.People.Contains(p.Value))))
+            return (MemorySave.NotHere, null);
         // Only this chat's own scope: a matching note from another room must not stand in for saving here.
         if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return (MemorySave.Same, null);
         var key = scope.ToString();

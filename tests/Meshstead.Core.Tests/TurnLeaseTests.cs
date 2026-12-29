@@ -38,5 +38,22 @@ public class TurnLeaseTests
     {
         TurnLease.End(null, Settings).ShouldBeNull();
         TurnLease.End(new TurnRecord(), Settings).ShouldBeNull();
+        TurnLease.End(new TurnRecord(), Settings, new TurnLeaseRecord()).ShouldBeNull();
+    }
+
+    [Fact]
+    public void lease_record_advances_expiry_without_ever_rolling_back_newer_turn_record_timestamps()
+    {
+        var record = new TurnRecord { StartedAt = At(0), LastActivityAt = At(40) };
+        var newerHeartbeat = new TurnLeaseRecord { LastActivityAt = At(100), UpdatedAt = At(100) };
+        TurnLease.End(record, Settings, newerHeartbeat).ShouldBe(At(280));
+
+        // If a real turn event (e.g. checklist/approval) advanced TurnRecord.LastActivityAt past the last heartbeat, Later wins.
+        var newerEventRecord = new TurnRecord { StartedAt = At(0), LastActivityAt = At(150) };
+        TurnLease.End(newerEventRecord, Settings, newerHeartbeat).ShouldBe(At(330));
+
+        // Longer on-stream TurnRecord.CallsEndBy still wins over heartbeat activity + Lease.
+        var longerRecordCall = new TurnRecord { StartedAt = At(0), LastActivityAt = At(40), CallsEndBy = At(500) };
+        TurnLease.End(longerRecordCall, Settings, newerHeartbeat).ShouldBe(At(500));
     }
 }

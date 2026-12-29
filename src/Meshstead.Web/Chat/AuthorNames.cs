@@ -13,8 +13,12 @@ public sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<stri
 {
     public static async Task<AuthorNames> LoadAsync(IQuerySession session, Guid orgId, CancellationToken ct)
     {
-        var people = await session.Query<Person>().Where(p => p.OrgId == orgId).ToListAsync(ct);
-        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct);
+        var batch = session.CreateBatchQuery();
+        var peopleRead = batch.Query<Person>().Where(p => p.OrgId == orgId).ToList();
+        var agentsRead = batch.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToList();
+        await batch.Execute(ct);
+        var people = await peopleRead;
+        var agents = await agentsRead;
         return new AuthorNames(people.ToDictionary(p => p.Id, p => p.DisplayName), agents.ToDictionary(a => a.Id, a => a.DisplayName));
     }
 

@@ -31,8 +31,9 @@ public static class CheckTurnHandler
         {
             closed = false;
             record = w.Record!;
+            var lease = await w.Outbox.Session!.LoadAsync<TurnLeaseRecord>(cmd.TurnId, ct);
             // No time at all means the turn started before turns had a lease: it is long gone.
-            if (TurnLease.End(record, settings) is { } end && end > clock.GetUtcNow())
+            if (TurnLease.End(record, settings, lease) is { } end && end > clock.GetUtcNow())
             {
                 await w.Outbox.ScheduleAsync(cmd, end);
                 return;

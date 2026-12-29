@@ -350,6 +350,7 @@ public sealed class A2aTurnAndSecretTests
         var sessions = new FakeSessionAccess();
         var registry = new A2aTurnCancellationRegistry();
         var events = new List<object>();
+        var heartbeats = new List<(Guid ThreadId, Guid TurnId, DateTimeOffset At)>();
         var started = new TaskCompletionSource();
 
         var client = new FakeA2aClient(async (_, onUpdate, ct) =>
@@ -377,7 +378,12 @@ public sealed class A2aTurnAndSecretTests
             Settings: new TurnSettings { Timeout = TimeSpan.FromSeconds(60) },
             Clock: TimeProvider.System,
             Logger: NullLogger.Instance,
-            HeartbeatInterval: TimeSpan.FromMilliseconds(25));
+            HeartbeatInterval: TimeSpan.FromMilliseconds(25),
+            HeartbeatLeaseAsync: (hbThreadId, hbTurnId, hbAt, _) =>
+            {
+                lock (heartbeats) heartbeats.Add((hbThreadId, hbTurnId, hbAt));
+                return Task.FromResult(true);
+            });
 
         var runTask = RunA2aAgentTurnHandler.ExecuteCoreAsync(new RunA2aAgentTurn(threadId, turnId), ops, CancellationToken.None);
         await started.Task;
@@ -387,7 +393,8 @@ public sealed class A2aTurnAndSecretTests
         cancelled.ShouldBeTrue();
         await runTask;
 
-        events.OfType<TurnLeaseExtended>().Count().ShouldBeGreaterThan(0);
+        heartbeats.Count.ShouldBeGreaterThan(0);
+        events.OfType<TurnLeaseExtended>().ShouldBeEmpty();
         client.CancelledTaskIds.ShouldBe(["task-h"]);
         events.OfType<TurnPassed>().Any(p => p.Reason == StopReasons.Stopped).ShouldBeTrue();
         registry.ActiveCount.ShouldBe(0);
