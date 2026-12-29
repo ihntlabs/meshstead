@@ -772,20 +772,22 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         ReadOnlyMemory<byte> trailingBytes,
         out HttpRequestMessage? request,
         out Uri? upstreamUri,
-        out bool hostMismatch,
+        out SecretPlaceholderCheckResult failure,
+        out SecretResponseScrubber? responseScrubber,
         IReadOnlyDictionary<string, string>? resolvedSecrets = null)
     {
         lock (_gate)
         {
             request = null;
             upstreamUri = null;
-            hostMismatch = false;
+            failure = SecretPlaceholderCheckResult.Ok;
+            responseScrubber = null;
             if (c.Stage != Stage.Open || IsCut(c)) return false;
             var entries = CollectSecretEntriesLocked(c);
             if (entries.Count == 0) return false;
             return SecretPlaceholderSubstitution.TryBuildUpstreamRequest(
                 admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
-                entries, out request, out upstreamUri, out hostMismatch, resolvedSecrets);
+                entries, out request, out upstreamUri, out failure, out responseScrubber, resolvedSecrets);
         }
     }
 
@@ -1273,11 +1275,12 @@ public sealed class EgressConnection : IDisposable
         ReadOnlyMemory<byte> trailingBytes,
         out HttpRequestMessage? request,
         out Uri? upstreamUri,
-        out bool hostMismatch,
+        out SecretPlaceholderCheckResult failure,
+        out SecretResponseScrubber? responseScrubber,
         IReadOnlyDictionary<string, string>? resolvedSecrets = null) =>
         _owner.TryBuildSubstitutedSecretRequest(
             this, admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, bodyStream, trailingBytes,
-            out request, out upstreamUri, out hostMismatch, resolvedSecrets);
+            out request, out upstreamUri, out failure, out responseScrubber, resolvedSecrets);
 
     internal bool IsUnattendedGuarded() => _owner.IsUnattendedGuarded(this);
 

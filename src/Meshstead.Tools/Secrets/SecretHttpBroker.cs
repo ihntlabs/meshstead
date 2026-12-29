@@ -8,11 +8,19 @@ using Meshstead.Tools.Git;
 
 namespace Meshstead.Secrets;
 
+internal enum SecretSubstitutionLocation
+{
+    Header = 0,
+    Url = 1,
+    Body = 2,
+}
+
 internal enum SecretPlaceholderCheckResult
 {
     Ok = 0,
     NoLease = 1,
     HostMismatch = 2,
+    LocationNotAllowed = 3,
 }
 
 internal sealed record ParsedSecretRequestHead(
@@ -35,21 +43,26 @@ internal static class SecretPlaceholderSubstitution
         string input,
         string admittedHost,
         IReadOnlyList<SecretInjectionEntry> entries,
+        SecretSubstitutionLocation location,
         out string output,
-        out bool hostMismatch) =>
-        TrySubstituteText(input, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: false, out output, out hostMismatch);
+        out SecretPlaceholderCheckResult failure) =>
+        TrySubstituteText(
+            input, admittedHost, entries, location, resolvedSecrets: null, allowUnresolvedEphemeral: false,
+            substitutedValues: null, out output, out failure);
 
     private static bool TrySubstituteText(
         string input,
         string admittedHost,
         IReadOnlyList<SecretInjectionEntry> entries,
+        SecretSubstitutionLocation location,
         IReadOnlyDictionary<string, string>? resolvedSecrets,
         bool allowUnresolvedEphemeral,
+        List<string>? substitutedValues,
         out string output,
-        out bool hostMismatch)
+        out SecretPlaceholderCheckResult failure)
     {
         output = input;
-        hostMismatch = false;
+        failure = SecretPlaceholderCheckResult.Ok;
         if (string.IsNullOrEmpty(input) || !input.Contains(UserSecretRules.PlaceholderPrefix, StringComparison.Ordinal))
             return true;
 
@@ -60,7 +73,12 @@ internal static class SecretPlaceholderSubstitution
                 continue;
             if (!entry.AllowsHost(admittedHost))
             {
-                hostMismatch = true;
+                failure = SecretPlaceholderCheckResult.HostMismatch;
+                return false;
+            }
+            if (!entry.AllowsLocation(location))
+            {
+                failure = SecretPlaceholderCheckResult.LocationNotAllowed;
                 return false;
             }
             if (entry.IsEphemeral)
@@ -71,10 +89,12 @@ internal static class SecretPlaceholderSubstitution
                     return false;
                 }
                 current = current.Replace(entry.Placeholder, resolvedValue, StringComparison.Ordinal);
+                substitutedValues?.Add(resolvedValue);
             }
             else
             {
                 current = current.Replace(entry.Placeholder, entry.RealValue, StringComparison.Ordinal);
+                substitutedValues?.Add(entry.RealValue);
             }
         }
 
@@ -107,8 +127,10 @@ internal static class SecretPlaceholderSubstitution
         string admittedHost,
         IReadOnlyList<SecretInjectionEntry> entries,
         out string output,
-        out bool hostMismatch) =>
-        TrySubstituteHeaderValue(headerName, headerValue, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: false, out output, out hostMismatch);
+        out SecretPlaceholderCheckResult failure) =>
+        TrySubstituteHeaderValue(
+            headerName, headerValue, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: false,
+            substitutedValues: null, substitutedBasicCredentials: null, out output, out failure);
 
     private static bool TrySubstituteHeaderValue(
         string headerName,
@@ -117,24 +139,31 @@ internal static class SecretPlaceholderSubstitution
         IReadOnlyList<SecretInjectionEntry> entries,
         IReadOnlyDictionary<string, string>? resolvedSecrets,
         bool allowUnresolvedEphemeral,
+        List<string>? substitutedValues,
+        List<string>? substitutedBasicCredentials,
         out string output,
-        out bool hostMismatch)
+        out SecretPlaceholderCheckResult failure)
     {
         output = headerValue;
-        hostMismatch = false;
+        failure = SecretPlaceholderCheckResult.Ok;
 
         if (TryDecodeBasicAuth(headerName, headerValue, out var decoded))
         {
-            if (!TrySubstituteText(decoded, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral, out var substitutedDecoded, out hostMismatch))
+            if (!TrySubstituteText(
+                    decoded, admittedHost, entries, SecretSubstitutionLocation.Header, resolvedSecrets,
+                    allowUnresolvedEphemeral, substitutedValues, out var substitutedDecoded, out failure))
                 return false;
             if (!string.Equals(decoded, substitutedDecoded, StringComparison.Ordinal))
             {
+                substitutedBasicCredentials?.Add(substitutedDecoded);
                 output = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(substitutedDecoded));
                 return true;
             }
         }
 
-        return TrySubstituteText(headerValue, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral, out output, out hostMismatch);
+        return TrySubstituteText(
+            headerValue, admittedHost, entries, SecretSubstitutionLocation.Header, resolvedSecrets,
+            allowUnresolvedEphemeral, substitutedValues, out output, out failure);
     }
 
     public static IReadOnlyList<SecretInjectionEntry> FindMatchedEphemeralEntries(
@@ -146,13 +175,13 @@ internal static class SecretPlaceholderSubstitution
         List<SecretInjectionEntry>? matched = null;
         HashSet<string>? seen = null;
 
-        void Scan(string? text)
+        void Scan(string? text, SecretSubstitutionLocation location)
         {
             if (string.IsNullOrEmpty(text) || !text.Contains(UserSecretRules.PlaceholderPrefix, StringComparison.Ordinal))
                 return;
             foreach (var entry in entries)
             {
-                if (!entry.IsEphemeral) continue;
+                if (!entry.IsEphemeral || !entry.AllowsLocation(location)) continue;
                 if (seen?.Contains(entry.Placeholder) == true) continue;
                 if (!text.Contains(entry.Placeholder, StringComparison.Ordinal)) continue;
                 matched ??= [];
@@ -162,14 +191,15 @@ internal static class SecretPlaceholderSubstitution
             }
         }
 
-        Scan(pathAndQuery);
+        // Ephemeral OAuth entries are strictly header-only; scan headers (and keep location guard on all calls).
+        Scan(pathAndQuery, SecretSubstitutionLocation.Url);
         foreach (var (name, value) in headers)
         {
             if (TryDecodeBasicAuth(name, value, out var decoded))
-                Scan(decoded);
-            Scan(value);
+                Scan(decoded, SecretSubstitutionLocation.Header);
+            Scan(value, SecretSubstitutionLocation.Header);
         }
-        Scan(bodyText);
+        Scan(bodyText, SecretSubstitutionLocation.Body);
 
         return matched ?? [];
     }
@@ -184,17 +214,27 @@ internal static class SecretPlaceholderSubstitution
         if (entries.Count == 0)
             return SecretPlaceholderCheckResult.NoLease;
 
-        if (!TrySubstituteText(pathAndQuery, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: true, out _, out var mismatch) && mismatch)
-            return SecretPlaceholderCheckResult.HostMismatch;
+        if (!TrySubstituteText(
+                pathAndQuery, admittedHost, entries, SecretSubstitutionLocation.Url, resolvedSecrets: null,
+                allowUnresolvedEphemeral: true, substitutedValues: null, out _, out var failure)
+            && failure != SecretPlaceholderCheckResult.Ok)
+            return failure;
 
         foreach (var (name, value) in headers)
         {
-            if (!TrySubstituteHeaderValue(name, value, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: true, out _, out mismatch) && mismatch)
-                return SecretPlaceholderCheckResult.HostMismatch;
+            if (!TrySubstituteHeaderValue(
+                    name, value, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: true,
+                    substitutedValues: null, substitutedBasicCredentials: null, out _, out failure)
+                && failure != SecretPlaceholderCheckResult.Ok)
+                return failure;
         }
 
-        if (bodyText is not null && !TrySubstituteText(bodyText, admittedHost, entries, resolvedSecrets: null, allowUnresolvedEphemeral: true, out _, out mismatch) && mismatch)
-            return SecretPlaceholderCheckResult.HostMismatch;
+        if (bodyText is not null
+            && !TrySubstituteText(
+                bodyText, admittedHost, entries, SecretSubstitutionLocation.Body, resolvedSecrets: null,
+                allowUnresolvedEphemeral: true, substitutedValues: null, out _, out failure)
+            && failure != SecretPlaceholderCheckResult.Ok)
+            return failure;
 
         return SecretPlaceholderCheckResult.Ok;
     }
@@ -209,14 +249,21 @@ internal static class SecretPlaceholderSubstitution
         IReadOnlyList<SecretInjectionEntry> entries,
         out HttpRequestMessage? request,
         out Uri? upstreamUri,
-        out bool hostMismatch,
+        out SecretPlaceholderCheckResult failure,
+        out SecretResponseScrubber? responseScrubber,
         IReadOnlyDictionary<string, string>? resolvedSecrets = null)
     {
         request = null;
         upstreamUri = null;
-        hostMismatch = false;
+        failure = SecretPlaceholderCheckResult.Ok;
+        responseScrubber = null;
 
-        if (!TrySubstituteText(parsed.PathAndQuery, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral: false, out var subPathAndQuery, out hostMismatch))
+        var substitutedValues = new List<string>();
+        var substitutedBasicCredentials = new List<string>();
+
+        if (!TrySubstituteText(
+                parsed.PathAndQuery, admittedHost, entries, SecretSubstitutionLocation.Url, resolvedSecrets,
+                allowUnresolvedEphemeral: false, substitutedValues, out var subPathAndQuery, out failure))
             return false;
         if (subPathAndQuery.IndexOfAny(['\r', '\n']) >= 0)
             return false;
@@ -234,7 +281,9 @@ internal static class SecretPlaceholderSubstitution
         HttpContent? content = null;
         if (bufferedBodyText is not null)
         {
-            if (!TrySubstituteText(bufferedBodyText, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral: false, out var subBodyText, out hostMismatch))
+            if (!TrySubstituteText(
+                    bufferedBodyText, admittedHost, entries, SecretSubstitutionLocation.Body, resolvedSecrets,
+                    allowUnresolvedEphemeral: false, substitutedValues, out var subBodyText, out failure))
             {
                 message.Dispose();
                 return false;
@@ -256,7 +305,9 @@ internal static class SecretPlaceholderSubstitution
 
         foreach (var (name, value) in parsed.ForwardHeaders)
         {
-            if (!TrySubstituteHeaderValue(name, value, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral: false, out var subVal, out hostMismatch)
+            if (!TrySubstituteHeaderValue(
+                    name, value, admittedHost, entries, resolvedSecrets, allowUnresolvedEphemeral: false,
+                    substitutedValues, substitutedBasicCredentials, out var subVal, out failure)
                 || subVal.IndexOfAny(['\r', '\n']) >= 0)
             {
                 content?.Dispose();
@@ -269,6 +320,14 @@ internal static class SecretPlaceholderSubstitution
 
             content ??= new ByteArrayContent([]);
             content.Headers.TryAddWithoutValidation(name, subVal);
+        }
+
+        responseScrubber = SecretResponseScrubber.TryCreate(substitutedValues, substitutedBasicCredentials);
+        if (responseScrubber is not null)
+        {
+            // Ask upstream for uncompressed responses when secrets were substituted so scrubbing stays transparent.
+            message.Headers.Remove("Accept-Encoding");
+            message.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
         }
 
         message.Content = content;
@@ -355,6 +414,13 @@ public sealed class SecretHttpBroker(IGitUpstreamTransport transport, TimeProvid
                 responded = true;
                 return;
             }
+            if (check == SecretPlaceholderCheckResult.LocationNotAllowed)
+            {
+                GitHttpBroker.RecordRefusal(connection, EgressRefusal.SecretLocationNotAllowed);
+                await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.SecretLocationNotAllowed), stopping);
+                responded = true;
+                return;
+            }
             if (check == SecretPlaceholderCheckResult.NoLease)
             {
                 GitHttpBroker.RecordRefusal(connection, EgressRefusal.HttpNotOpen);
@@ -393,13 +459,17 @@ public sealed class SecretHttpBroker(IGitUpstreamTransport transport, TimeProvid
 
             if (!connection.TryBuildSubstitutedSecretRequest(
                     admittedHost, parsed, bufferedBodyBytes, bufferedBodyText, io, head.After,
-                    out var upstreamRequest, out var upstreamUri, out var hostMismatch, resolvedSecrets)
+                    out var upstreamRequest, out var upstreamUri, out var failure, out var responseScrubber, resolvedSecrets)
                 || upstreamRequest is null
                 || upstreamUri is null)
             {
-                if (hostMismatch)
+                if (failure == SecretPlaceholderCheckResult.HostMismatch)
                 {
                     await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.SecretHostMismatch), stopping);
+                }
+                else if (failure == SecretPlaceholderCheckResult.LocationNotAllowed)
+                {
+                    await writer.RefuseAsync(io, Forbidden, EgressWire.Says(EgressRefusal.SecretLocationNotAllowed), stopping);
                 }
                 else
                 {
@@ -443,7 +513,9 @@ public sealed class SecretHttpBroker(IGitUpstreamTransport transport, TimeProvid
 
                 using (response)
                 {
-                    end = await writer.WriteAsync(response, upstreamUri, io, upstreamRequest.Method, rewriteLocationTo: null, bound.Token);
+                    end = responseScrubber is not null
+                        ? await writer.WriteScrubbedAsync(response, upstreamUri, io, upstreamRequest.Method, responseScrubber, bound.Token)
+                        : await writer.WriteAsync(response, upstreamUri, io, upstreamRequest.Method, rewriteLocationTo: null, bound.Token);
                     responded = true;
                 }
             }

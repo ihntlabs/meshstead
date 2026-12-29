@@ -118,6 +118,124 @@ public class SecretPlaceholderAndApprovalTests(MeshsteadFixture f) : IAsyncLifet
     }
 
     [Fact]
+    public async Task host_bound_secret_url_and_body_opt_in_validation_persistence_aad_tamper_and_clear()
+    {
+        var fam = await f.FamilyAsync();
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+
+        // 1. Defaults to false/false on both unpinned and host-bound secrets
+        var defaultRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                kind = "token",
+                description = "Header only",
+                value = "tok_default_123",
+                allowedHosts = new[] { "api.stripe.com" },
+            }).ToUrl("/api/me/secrets/stripe_default");
+            s.StatusCodeShouldBe(200);
+        });
+        var defaultJson = JsonDocument.Parse(await defaultRes.ReadAsTextAsync()).RootElement;
+        defaultJson.GetProperty("allowUrlSubstitution").GetBoolean().ShouldBeFalse();
+        defaultJson.GetProperty("allowBodySubstitution").GetBoolean().ShouldBeFalse();
+
+        // 2. Rejects opt-in without hosts (omitted or empty) and on ssh_key
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", value = "abc", allowUrlSubstitution = true })
+                .ToUrl("/api/me/secrets/no_hosts_url");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", value = "abc", allowedHosts = Array.Empty<string>(), allowBodySubstitution = true })
+                .ToUrl("/api/me/secrets/empty_hosts_body");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "ssh_key", value = "abc", allowBodySubstitution = true })
+                .ToUrl("/api/me/secrets/ssh_opt_in");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // 3. Toggle opt-in flags on existing host-bound secret without resending value -> re-seals under updated AAD
+        var optInRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                kind = "token",
+                description = "Opted in",
+                allowUrlSubstitution = true,
+                allowBodySubstitution = true,
+            }).ToUrl("/api/me/secrets/STRIPE_DEFAULT");
+            s.StatusCodeShouldBe(200);
+        });
+        var optInJson = JsonDocument.Parse(await optInRes.ReadAsTextAsync()).RootElement;
+        optInJson.GetProperty("allowUrlSubstitution").GetBoolean().ShouldBeTrue();
+        optInJson.GetProperty("allowBodySubstitution").GetBoolean().ShouldBeTrue();
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<UserSecretStore>();
+            using var resolved = await store.ResolveCommandSecretsAsync(
+                new OrgId(orgId), new PersonId(fam.Jeff), ["STRIPE_DEFAULT"], CancellationToken.None);
+            resolved.MissingName.ShouldBeNull();
+            resolved.RawSecrets.ShouldBe(["tok_default_123"]);
+            var entry = resolved.SecretInjectionLease!.EntriesSnapshot().ShouldHaveSingleItem();
+            entry.AllowUrlSubstitution.ShouldBeTrue();
+            entry.AllowBodySubstitution.ShouldBeTrue();
+        }
+
+        // 4. Clearing allowedHosts clears both opt-in flags to false and re-seals cleanly
+        var clearedRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                kind = "token",
+                description = "Unpinned now",
+                allowedHosts = Array.Empty<string>(),
+            }).ToUrl("/api/me/secrets/STRIPE_DEFAULT");
+            s.StatusCodeShouldBe(200);
+        });
+        var clearedJson = JsonDocument.Parse(await clearedRes.ReadAsTextAsync()).RootElement;
+        clearedJson.GetProperty("allowUrlSubstitution").GetBoolean().ShouldBeFalse();
+        clearedJson.GetProperty("allowBodySubstitution").GetBoolean().ShouldBeFalse();
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<UserSecretStore>();
+            var (plain, reason) = await store.TryOpenSecretValueAsync(new OrgId(orgId), new PersonId(fam.Jeff), "STRIPE_DEFAULT", CancellationToken.None);
+            reason.ShouldBeNull();
+            plain.ShouldBe("tok_default_123");
+        }
+
+        // 5. Tampering with opt-in flag directly in Postgres breaks AAD and prevents opening the secret
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var doc = await s.Query<UserSecret>()
+                .SingleAsync(x => x.OrgId == orgId && x.Owner == fam.Jeff && x.Name == "STRIPE_DEFAULT");
+            doc.AllowBodySubstitution = true;
+            s.Store(doc);
+            await s.SaveChangesAsync();
+        }
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<UserSecretStore>();
+            var (plain, reason) = await store.TryOpenSecretValueAsync(new OrgId(orgId), new PersonId(fam.Jeff), "STRIPE_DEFAULT", CancellationToken.None);
+            plain.ShouldBeNull();
+            reason.ShouldNotBeNull();
+        }
+    }
+
+    [Fact]
     public async Task interactive_egress_approval_lifecycle_enforces_admin_only_and_updates_policy_and_audit()
     {
         var admin = (await f.SetupOrgAsync("Admin")).PersonId;

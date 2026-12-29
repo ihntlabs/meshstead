@@ -1481,7 +1481,11 @@ public static class Program
                 return 0;
             }
             foreach (var p in list)
+            {
                 Console.WriteLine($"{p.ApprovalId}  [{p.Tool}]  {p.Summary}  (expires {p.ExpiresAt:HH:mm:ss})");
+                if (!string.IsNullOrWhiteSpace(p.Detail))
+                    Console.WriteLine($"  {p.Detail.Replace("\n", "\n  ", StringComparison.Ordinal)}");
+            }
             return 0;
         }
 

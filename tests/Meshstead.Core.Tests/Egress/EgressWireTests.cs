@@ -154,6 +154,7 @@ public class EgressWireTests
             (EgressAnswer.No(EgressRefusal.UnattendedGuard), "NO UnattendedGuard\n", "blocked by the unattended code-ship guard (protected branch push, PR merge, release, or restricted repo write)"),
             (EgressAnswer.No(EgressRefusal.SecretHostMismatch), "NO SecretHostMismatch\n", "a host-bound secret cannot be sent to this host"),
             (EgressAnswer.No(EgressRefusal.SecretRefreshFailed), "NO SecretRefreshFailed\n", "the connected account token expired and could not be refreshed; reconnect it in Settings → Integrations"),
+            (EgressAnswer.No(EgressRefusal.SecretLocationNotAllowed), "NO SecretLocationNotAllowed\n", "a host-bound secret can only be sent in request headers unless URL or body substitution is enabled for it"),
         ];
 
         // One row for OK and one for every code.
