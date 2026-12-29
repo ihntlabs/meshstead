@@ -28,6 +28,7 @@ public enum OrgAuditKind
     WorkspaceEgressGranted = 18,
     WorkspaceEgressGrantRevoked = 19,
     ToolOutputRetentionUpdated = 20,
+    PersonErased = 21,
 }
 
 /// <summary>

@@ -436,6 +436,22 @@ public sealed class KnowledgeStore(IQuerySession q)
             .Where(c => c.OrgId == orgId && c.GroupIds.Contains(groupId))
             .ToListAsync(ct);
 
+    /// <summary>Counts personal knowledge collections owned by <paramref name="personId"/> inside a batch query.</summary>
+    public static Task<long> CountPersonal(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, Guid personId) =>
+        batch.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.ScopeKind == KnowledgeScopeKind.Personal && c.OwnerPersonId == personId)
+            .Count();
+
+    /// <summary>Lists all personal knowledge collections owned by <paramref name="personId"/> for account erasure.</summary>
+    public static Task<IReadOnlyList<KnowledgeCollection>> ListPersonalForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct) =>
+        session.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.ScopeKind == KnowledgeScopeKind.Personal && c.OwnerPersonId == personId)
+            .ToListAsync(ct);
+
     /// <summary>Stages deletion of a collection, all of its documents, and all of its chunks in the caller's session.</summary>
     public static void StageDeleteCollection(IDocumentSession session, Guid collectionId)
     {

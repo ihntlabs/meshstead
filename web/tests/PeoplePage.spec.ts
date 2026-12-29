@@ -6,14 +6,25 @@ import { useChat } from '@/features/chat/store'
 import { SelectItem } from '@/shared/ui/select'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
-type Person = { id: string; displayName: string; role: 'Admin' | 'Member' }
+type Person = {
+  id: string
+  displayName: string
+  role: 'Admin' | 'Member'
+  disabledAt?: string | null
+  erasedAt?: string | null
+}
 
 const gardener: Person = { id: 'p1', displayName: 'The gardener', role: 'Admin' }
 const reader: Person = { id: 'p2', displayName: 'The reader', role: 'Member' }
 
 type SignIn = { personId: string; name: string | null; passkey: boolean; password: boolean }
 
-async function mountPage(people: Person[], peopleRoute: Route = { status: 200, body: people }, signIns: SignIn[] = []) {
+async function mountPage(
+  people: Person[],
+  peopleRoute: Route = { status: 200, body: people },
+  signIns: SignIn[] = [],
+  extraRoutes: Record<string, Route> = {},
+) {
   const stub = stubApi({
     'GET /api/people': peopleRoute,
     'GET /api/admin/people/sign-in': { status: 200, body: signIns },
@@ -21,6 +32,7 @@ async function mountPage(people: Person[], peopleRoute: Route = { status: 200, b
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
+    ...extraRoutes,
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -107,5 +119,68 @@ describe('PeoplePage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
     expect(wrapper.findAll('li')).toHaveLength(0)
+  })
+
+  it('shows_erase_data_only_after_deactivation_and_confirms_permanent_erasure', async () => {
+    const activeMember: Person = { id: 'p2', displayName: 'Active member', role: 'Member', disabledAt: null, erasedAt: null }
+    const disabledMember: Person = {
+      id: 'p3',
+      displayName: 'Former member',
+      role: 'Member',
+      disabledAt: '2026-12-28T00:00:00Z',
+      erasedAt: null,
+    }
+    const erasedMember: Person = {
+      id: 'p4',
+      displayName: 'Deleted user',
+      role: 'Member',
+      disabledAt: '2026-12-28T00:00:00Z',
+      erasedAt: '2026-12-28T01:00:00Z',
+    }
+
+    const { wrapper, calls } = await mountPage(
+      [gardener, activeMember, disabledMember, erasedMember],
+      undefined,
+      [],
+      {
+        'POST /api/admin/people/p3/erase': {
+          status: 202,
+          body: { personId: 'p3', requestedAt: '2026-12-28T02:00:00Z', completedAt: null },
+        },
+      },
+    )
+
+    const activeRow = wrapper.get('[data-person-row="p2"]')
+    expect(activeRow.find('[data-testid="person-erase"]').exists()).toBe(false)
+    expect(activeRow.text()).toContain('Deactivate')
+
+    const disabledRow = wrapper.get('[data-person-row="p3"]')
+    expect(disabledRow.text()).toContain('Disabled')
+    expect(disabledRow.text()).toContain('Reactivate')
+    const eraseBtn = disabledRow.get('[data-testid="person-erase"]')
+    expect(eraseBtn.text()).toBe('Erase data')
+
+    const erasedRow = wrapper.get('[data-person-row="p4"]')
+    expect(erasedRow.get('[data-erased-badge]').text()).toBe('Erased')
+    expect(erasedRow.find('[data-testid="person-erase"]').exists()).toBe(false)
+    expect(erasedRow.text()).not.toContain('Reactivate')
+    expect(erasedRow.text()).not.toContain('Deactivate')
+
+    await eraseBtn.trigger('click')
+    for (let i = 0; i < 3; i++) await flush()
+
+    const dialogText = document.body.textContent ?? ''
+    expect(dialogText).toContain("Erase Former member's data?")
+    expect(dialogText).toContain('Deleted user')
+    expect(dialogText).toContain('direct chats with remaining members are kept archived')
+    expect(dialogText).toContain('standard pg_dump')
+
+    const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="confirm-erase-person"]')
+    expect(confirmBtn).not.toBeNull()
+    confirmBtn!.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(calls).toContain('POST /api/admin/people/p3/erase')
+    expect(calls.lastIndexOf('GET /api/people')).toBeGreaterThan(calls.indexOf('POST /api/admin/people/p3/erase'))
   })
 })

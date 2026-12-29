@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { signInWays } from '@/features/auth/messages'
+import { useSession } from '@/features/auth/store'
 import type { PersonSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { nouns } from '@/shared/nouns'
@@ -16,11 +17,12 @@ import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { addPerson, deactivatePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonEmail, updatePersonRole } from '../api'
+import { addPerson, deactivatePerson, erasePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonEmail, updatePersonRole } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
 
 const queryClient = useQueryClient()
+const session = useSession()
 
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
@@ -154,6 +156,28 @@ const reactivateMutation = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reactivate member.'),
 })
+
+const confirmErase = ref<PersonSummary | null>(null)
+
+const eraseMutation = useMutation({
+  mutationFn: (personId: string) => erasePerson(personId),
+  onSuccess: () => {
+    confirmErase.value = null
+    toast.success('Erasure started. Private data is being removed.')
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.groups.all() })
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
+    void queryClient.invalidateQueries({ queryKey: keys.adminAudit.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not erase member data.'),
+})
+
+const confirmEraseOpen = computed({
+  get: () => confirmErase.value !== null,
+  set: (value: boolean) => {
+    if (!value && !eraseMutation.isPending.value) confirmErase.value = null
+  },
+})
 </script>
 
 <template>
@@ -222,17 +246,22 @@ const reactivateMutation = useMutation({
         </li>
       </ul>
       <ul v-else class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft">
-        <li v-for="{ person, ways, signInName, email: personEmail } in rows" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+        <li
+          v-for="{ person, ways, signInName, email: personEmail } in rows"
+          :key="person.id"
+          :data-person-row="person.id"
+          :class="['flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5', person.erasedAt ? 'opacity-60' : '']"
+        >
           <SpeakerAvatar :name="person.displayName" />
           <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate font-semibold">{{ person.displayName }}</span>
-            <span v-if="ways" class="text-sm text-muted-foreground">
+            <span v-if="ways && !person.erasedAt" class="text-sm text-muted-foreground">
               <span data-sign-in>Signs in with: {{ ways }}</span>
               <template v-if="signInName">
                 · <span data-sign-in-name class="font-mono">{{ signInName }}</span>
               </template>
             </span>
-            <form v-if="editingEmailFor === person.id" class="mt-1 flex flex-wrap items-center gap-1.5" @submit.prevent="saveEmail(person.id)">
+            <form v-if="editingEmailFor === person.id && !person.erasedAt" class="mt-1 flex flex-wrap items-center gap-1.5" @submit.prevent="saveEmail(person.id)">
               <Input
                 v-model="emailDraft"
                 type="email"
@@ -246,15 +275,17 @@ const reactivateMutation = useMutation({
               <Button type="submit" size="sm" :disabled="emailMutation.isPending.value">Save</Button>
               <Button type="button" variant="ghost" size="sm" @click="editingEmailFor = null">Cancel</Button>
             </form>
-            <span v-else-if="personEmail" data-person-email class="text-sm text-muted-foreground">{{ personEmail }}</span>
+            <span v-else-if="personEmail && !person.erasedAt" data-person-email class="text-sm text-muted-foreground">{{ personEmail }}</span>
           </span>
           <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
-          <Badge v-if="person.disabledAt" variant="destructive">Disabled</Badge>
-          <div class="flex flex-wrap items-center gap-1 max-sm:basis-full max-sm:pl-12">
+          <Badge v-if="person.erasedAt" data-erased-badge variant="outline" class="border-border bg-muted text-muted-foreground">Erased</Badge>
+          <Badge v-else-if="person.disabledAt" variant="destructive">Disabled</Badge>
+          <div v-if="!person.erasedAt" class="flex flex-wrap items-center gap-1 max-sm:basis-full max-sm:pl-12">
             <Button
               v-if="!person.disabledAt"
               variant="ghost"
               size="sm"
+              class="pointer-coarse:min-h-11"
               :disabled="roleMutation.isPending.value"
               @click="roleMutation.mutate({ personId: person.id, nextRole: person.role === 'Admin' ? 'Member' : 'Admin' })"
             >
@@ -264,31 +295,45 @@ const reactivateMutation = useMutation({
               v-if="!person.disabledAt && editingEmailFor !== person.id"
               variant="ghost"
               size="sm"
+              class="pointer-coarse:min-h-11"
               @click="startEditEmail(person.id, personEmail)"
             >
               {{ personEmail ? 'Edit email' : 'Add email' }}
             </Button>
-            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person, false)">New invite link</Button>
-            <Button v-if="!person.disabledAt && personEmail" variant="ghost" size="sm" @click="newLink(person, true)">Send invite email</Button>
+            <Button v-if="!person.disabledAt" variant="ghost" size="sm" class="pointer-coarse:min-h-11" @click="newLink(person, false)">New invite link</Button>
+            <Button v-if="!person.disabledAt && personEmail" variant="ghost" size="sm" class="pointer-coarse:min-h-11" @click="newLink(person, true)">Send invite email</Button>
             <Button
               v-if="!person.disabledAt"
               variant="ghost"
               size="sm"
-              class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
               :disabled="deactivateMutation.isPending.value"
               @click="confirmDeactivate = person"
             >
               Deactivate
             </Button>
-            <Button
-              v-else
-              variant="ghost"
-              size="sm"
-              :disabled="reactivateMutation.isPending.value"
-              @click="reactivateMutation.mutate(person.id)"
-            >
-              Reactivate
-            </Button>
+            <template v-else>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="pointer-coarse:min-h-11"
+                :disabled="reactivateMutation.isPending.value"
+                @click="reactivateMutation.mutate(person.id)"
+              >
+                Reactivate
+              </Button>
+              <Button
+                v-if="person.id !== session.me?.personId"
+                variant="ghost"
+                size="sm"
+                data-testid="person-erase"
+                class="text-destructive hover:bg-destructive/10 hover:text-destructive pointer-coarse:min-h-11"
+                :disabled="eraseMutation.isPending.value"
+                @click="confirmErase = person"
+              >
+                Erase data
+              </Button>
+            </template>
           </div>
         </li>
       </ul>
@@ -304,6 +349,18 @@ const reactivateMutation = useMutation({
       :busy="deactivateMutation.isPending.value"
       confirm-test-id="confirm-deactivate-person"
       @confirm="confirmDeactivate && deactivateMutation.mutate(confirmDeactivate.id)"
+    />
+
+    <ConfirmDialog
+      v-model:open="confirmEraseOpen"
+      :title="`Erase ${confirmErase?.displayName ?? 'member'}'s data?`"
+      description="This permanently erases their private 1:1 chats, workspaces, memories, scheduled jobs, personal apps, knowledge collections, personal boards, paired personal devices, and sign-in credentials. In shared rooms, their message text and shared files remain visible to room members with the author shown as &quot;Deleted user&quot;; direct chats with remaining members are kept archived. Database and workspace backups (standard pg_dump and volume archives unless encrypted by your host) retain point-in-time snapshots until backup retention expires. This cannot be undone and the account cannot be reactivated."
+      confirm-label="Erase permanently"
+      confirming-label="Erasing…"
+      variant="destructive"
+      :busy="eraseMutation.isPending.value"
+      confirm-test-id="confirm-erase-person"
+      @confirm="confirmErase && eraseMutation.mutate(confirmErase.id)"
     />
   </AdminPage>
 </template>

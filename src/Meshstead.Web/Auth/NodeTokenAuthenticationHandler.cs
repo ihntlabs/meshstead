@@ -75,7 +75,7 @@ public sealed class NodeTokenAuthenticationHandler(
         }
         else
         {
-            if (person is null || person.DisabledAt is not null || person.OrgId != device.OrgId || !Enum.IsDefined(person.Role))
+            if (person is null || person.DisabledAt is not null || person.ErasedAt is not null || person.OrgId != device.OrgId || !Enum.IsDefined(person.Role))
                 return AuthenticateResult.Fail("Device owner is not an active person in the org.");
 
             if (!org.AllowPersonalDevices)

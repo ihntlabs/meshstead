@@ -10,6 +10,8 @@ namespace Meshstead.Web.Admin;
 
 public static class ReactivatePersonEndpoint
 {
+    public const string ErasedTitle = "An erased account cannot be reactivated.";
+
     public static async Task<(ProblemDetails, TargetPerson?)> LoadAsync(
         Guid personId,
         [NotBody] Person caller,
@@ -22,6 +24,11 @@ public static class ReactivatePersonEndpoint
 
         return (WolverineContinue.NoProblems, new TargetPerson(target));
     }
+
+    public static ProblemDetails Validate([NotBody] TargetPerson target) =>
+        target.Value.ErasedAt is not null
+            ? Refusals.Conflict(ErasedTitle)
+            : WolverineContinue.NoProblems;
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/people/{personId}/reactivate"), EmptyResponse]

@@ -152,6 +152,11 @@ public static class OidcCallbackEndpoint
 
         if (flow.LinkPersonId is { } linkPersonId)
         {
+            var linkPersonActive = await querySession.Query<Person>()
+                .AnyAsync(p => p.Id == linkPersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
+            if (!linkPersonActive)
+                return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
+
             if (existingLink is not null && existingLink.PersonId != linkPersonId)
                 return (RedirectError(OidcErrorCodes.AlreadyLinkedElsewhere), emptyOps, emptyCascade);
 
@@ -195,7 +200,7 @@ public static class OidcCallbackEndpoint
                 return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
 
             var personExists = await querySession.Query<Person>()
-                .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
+                .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
             if (!personExists)
                 return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
 
@@ -215,7 +220,7 @@ public static class OidcCallbackEndpoint
         if (existingLink is not null)
         {
             var personExists = await querySession.Query<Person>()
-                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
+                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
             if (!personExists)
                 return (RedirectError(OidcErrorCodes.NotProvisioned), emptyOps, emptyCascade);
 

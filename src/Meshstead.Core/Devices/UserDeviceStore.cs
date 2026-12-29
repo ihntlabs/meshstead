@@ -130,4 +130,13 @@ public sealed class UserDeviceStore(IQuerySession session)
             .ToListAsync(ct);
         return list;
     }
+
+    /// <summary>Lists all personal companion devices (active or revoked) belonging to <paramref name="personId"/> for account erasure, excluding org-wide bridges and workspace hosts.</summary>
+    public async Task<IReadOnlyList<UserDevice>> ListPersonalForEraseAsync(Guid orgId, Guid personId, CancellationToken ct)
+    {
+        var list = await session.Query<UserDevice>()
+            .Where(d => d.OrgId == orgId && d.PersonId == personId && d.Kind == NodeDeviceKind.Personal)
+            .ToListAsync(ct);
+        return list;
+    }
 }

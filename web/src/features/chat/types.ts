@@ -197,7 +197,13 @@ export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
 /** A chat's state changed (e.g. off the record): the room and the chat. */
 export type ThreadChangedEvent = { roomId: string; threadId: string }
-export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member'; disabledAt?: string | null }
+export type PersonSummary = {
+  id: string
+  displayName: string
+  role: 'Admin' | 'Member'
+  disabledAt?: string | null
+  erasedAt?: string | null
+}
 export type ModelRoutingPolicy = {
   enabled: boolean
   escalateOnHighEffort: boolean

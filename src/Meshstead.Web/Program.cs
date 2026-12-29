@@ -613,6 +613,7 @@ builder.Services.AddMarten(sp =>
         // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
         // Two closing steps at once must not write over each other's counts: the loser rolls back and finds it complete.
         opts.Schema.For<RoomDeletion>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
+        opts.Schema.For<PersonErasure>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
         // Idiom deviation: marten-advanced-indexes-and-query-optimization says a computed index does not work on a DateTimeOffset
         // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
@@ -866,6 +867,13 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
     opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
     opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
+    opts.Policies.Add(new StepTimeoutPolicy(
+        120,
+        typeof(Meshstead.Web.Lifecycle.DeleteThread),
+        typeof(Meshstead.Web.Lifecycle.SweepDeletedThread),
+        typeof(Meshstead.Web.Lifecycle.DeleteRoom),
+        typeof(Meshstead.Web.Lifecycle.ErasePerson),
+        typeof(Meshstead.Web.Lifecycle.EraseIdentityUser)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
@@ -1137,6 +1145,14 @@ app.Use(async (context, next) =>
         // Concurrent identical webhook delivery lost the atomic WebhookDeliveryReceipt insert race.
         context.Response.Clear();
         await Results.Ok(new { accepted = true, duplicate = true }).ExecuteAsync(context);
+    }
+    catch (JasperFx.DocumentAlreadyExistsException e) when (!context.Response.HasStarted)
+    {
+        // Concurrent deterministic-Id insert (e.g. ErasePerson, ExternalLoginLink) lost the race; answer 409 without leaking type/id.
+        app.Logger.LogInformation("Concurrent document insert raced ({Method} {Path}); answering 409",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(Refusals.ConcurrencyConflict(e)).ExecuteAsync(context);
     }
 });
 

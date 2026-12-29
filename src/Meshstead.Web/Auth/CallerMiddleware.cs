@@ -26,7 +26,7 @@ public static class CallerMiddleware
         var id = user.GetPersonId() ?? throw new UnauthorizedAccessException("No authenticated person.");
         var person = await session.LoadAsync<Person>(id.Value, ct)
             ?? throw new UnauthorizedAccessException("Caller is not a person in this org.");
-        if (person.DisabledAt is not null)
+        if (person.DisabledAt is not null || person.ErasedAt is not null)
             throw new UnauthorizedAccessException("Caller account is disabled.");
         return person;
     }

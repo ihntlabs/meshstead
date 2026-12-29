@@ -39,8 +39,14 @@ public static class ReissueInviteEndpoint
     /// Refuses with the fixed 404 (<see cref="Refusals.NotFound"/>) for a person who does not exist or belongs to another org (not
     /// told apart).
     /// </summary>
-    public static ProblemDetails Validate([NotBody] ReissueInviteTarget target) =>
-        target.Person is not null ? WolverineContinue.NoProblems : Refusals.NotFound();
+    public static ProblemDetails Validate([NotBody] ReissueInviteTarget target)
+    {
+        if (target.Person is null)
+            return Refusals.NotFound();
+        if (target.Person.ErasedAt is not null)
+            return Refusals.Conflict(UpdatePersonRoleEndpoint.ErasedAccountTitle);
+        return WolverineContinue.NoProblems;
+    }
 
     /// <summary>
     /// Issues a fresh invite and withdraws any unused ones in the endpoint's one commit, so a lost link stops working.

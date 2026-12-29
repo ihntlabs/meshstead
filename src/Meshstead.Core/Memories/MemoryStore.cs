@@ -161,6 +161,12 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
             .Select(m => m.Id)
             .ToListAsync(ct);
 
+    /// <summary>Counts memories in <paramref name="scope"/> inside a batch query.</summary>
+    public static Task<long> CountInScope(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, string scope) =>
+        batch.Query<Memory>()
+            .Where(m => m.OrgId == orgId && m.Scope == scope)
+            .Count();
+
     /// <summary>What a turn's prompt shows: the newest, within <see cref="MaxInPrompt"/> and <see cref="MaxPromptChars"/>.</summary>
     public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)
     {

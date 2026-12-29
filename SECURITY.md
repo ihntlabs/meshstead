@@ -33,3 +33,7 @@ Meshstead is designed around three structural security boundaries:
 3. **Credential Custody Wall (`core`):**
    - Model provider keys, sealed secrets, and personal service connections are encrypted at rest in `core` and never exposed to shared workspaces.
    - Outbound HTTP/Git connections from workspaces are checked against SSRF floors (blocking loopback, link-local, metadata `169.254.169.254`, and private ranges unless explicitly allowed by an admin).
+
+## Account & Instance Erasure
+
+Admins can permanently erase a deactivated member's private data and credentials from **Admin -> Members**, which deletes private 1-on-1 rooms, workspaces, memories, jobs, personal apps, personal knowledge collections, personal boards, paired personal devices, and ASP.NET Identity rows. In shared rooms, message text and shared files stay visible to room members with the author shown as `Deleted user`, direct chats with remaining members are kept archived, and database or workspace backups (`pg_dump` and volume archives unless encrypted by your host) retain point-in-time snapshots until backup retention expires. Because Meshstead runs one organization per self-hosted instance, full organization erasure is an operator teardown procedure documented in [docs/hardened-deployment.md](docs/hardened-deployment.md#destroying-an-instance-organization-erasure).

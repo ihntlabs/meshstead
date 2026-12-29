@@ -616,6 +616,166 @@ public class IdiomGuardTests
             "Thread-keyed Marten documents must be deleted/patched in ThreadEraser (or a delegated store helper) or explicitly allowlisted:\n");
     }
 
+    // ---- 9b. ErasePersonHandler + PersonDataCatalog cover every person-keyed Marten document ----
+
+    private static readonly HashSet<string> PersonEraserNonMartenAllowlist = new(StringComparer.Ordinal)
+    {
+        // ASP.NET Identity EF Core entity (not a Marten document), erased durably by EraseIdentityUserHandler.
+        "MeshsteadUser",
+        // In-memory short-lived preview proxy session, not persisted in Marten (revoked via PreviewSessionStore.RevokeForWorkspace).
+        "PreviewSession",
+    };
+
+    private static readonly Type[] PersonEraserHelpers =
+    [
+        typeof(Meshstead.Web.Lifecycle.ErasePersonHandler),
+        typeof(Meshstead.Apps.AppStore),
+        typeof(Meshstead.Knowledge.KnowledgeStore),
+        typeof(Meshstead.Boards.BoardStore),
+        typeof(Meshstead.Memories.MemoryStore),
+        typeof(Meshstead.Memories.LearnedStore),
+        typeof(Meshstead.Skills.SkillStore),
+        typeof(Meshstead.Connections.ConnectionStore),
+        typeof(Meshstead.Secrets.UserSecretStore),
+        typeof(Meshstead.Tools.Mcp.McpOAuthTokenStore),
+        typeof(Meshstead.MailCalendar.MailCalAccountStore),
+        typeof(Meshstead.Tools.BrowserProfiles.BrowserProfileStore),
+        typeof(Meshstead.WorkspaceBindings.SshWorkspaceTargetStore),
+        typeof(Meshstead.WorkspaceBindings.WorkspaceBindingStore),
+        typeof(Meshstead.Agents.ExternalAgentSessionStore),
+        typeof(Meshstead.Devices.UserDeviceStore),
+        typeof(Meshstead.Tools.CheckpointStore),
+        typeof(Meshstead.Artifacts.ChatArtifactStore),
+    ];
+
+    private static readonly string[] PersonForeignKeyNames =
+    [
+        "PersonId",
+        "OwnerPersonId",
+        "TargetPersonId",
+        "UpdatedByPersonId",
+        "AssigneePersonId",
+        "LinkPersonId",
+        "ReauthPersonId",
+        "PrivateTo",
+        "Person",
+        "People",
+        "Members",
+        "Managers",
+        "ExternalMembers",
+        "Owner",
+        "SavedBy",
+        "UploadedBy",
+        "RequestedBy",
+        "CreatedBy",
+        "UpdatedBy",
+        "Actor",
+        "Subject",
+        "Speaker",
+        "SpeakerId",
+        "StartedBy",
+        "DecidedBy",
+        "RevokedBy",
+        "GrantedBy",
+        "About",
+        "TriggerPersonId",
+        "ArchivedBy",
+        "UndoneBy",
+    ];
+
+    [Fact]
+    public void person_eraser_covers_every_person_keyed_document()
+    {
+        var allAssemblyTypes = ArchitectureModel.Assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false, IsNested: false })
+            .Where(t => t.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
+            .ToList();
+
+        var typesByName = allAssemblyTypes
+            .GroupBy(t => t.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+
+        // 1. Every entry in PersonDataCatalog must resolve to a real compiled document type.
+        var unresolvedCatalogEntries = Meshstead.Orgs.PersonDataCatalog.Entries
+            .Where(e => !typesByName.ContainsKey(e.DocumentTypeName))
+            .Select(e => e.DocumentTypeName)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        unresolvedCatalogEntries.ShouldBeEmpty(
+            "PersonDataCatalog.Entries contains document type names that do not exist in compiled Meshstead assemblies:\n");
+
+        // 2. Discover every person-keyed Marten document across product assemblies and assert catalog coverage.
+        var excludedSuffixes = new[] { "Event", "Events", "View", "Dto", "Result", "Response", "Command", "Query", "Notice", "Exception", "Info", "Row", "Entry", "Item", "Line", "Snapshot", "Context", "Payload", "Draft", "Args", "Options", "Config" };
+        var excludedNamespaces = new[] { "Meshstead.Messages", "Meshstead.Abstractions", "Meshstead.Web.Chat", "Meshstead.Turns" };
+
+        var personKeyedDocuments = allAssemblyTypes
+            .Where(t => !typeof(Exception).IsAssignableFrom(t) && !typeof(System.Attribute).IsAssignableFrom(t))
+            .Where(t => t.Namespace is { } ns && !excludedNamespaces.Any(prefix => ns == prefix || ns.StartsWith(prefix + ".", StringComparison.Ordinal)))
+            .Where(t => !excludedSuffixes.Any(s => t.Name.EndsWith(s, StringComparison.Ordinal)))
+            .Where(t => t.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance) is not null)
+            .Where(t => t == typeof(Meshstead.Orgs.Person)
+                || t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .Any(p => PersonForeignKeyNames.Contains(p.Name) && IsPersonGuidType(p.PropertyType)))
+            .Select(t => t.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        var catalogByName = Meshstead.Orgs.PersonDataCatalog.Entries
+            .ToDictionary(e => e.DocumentTypeName, StringComparer.Ordinal);
+
+        var staleNonMarten = PersonEraserNonMartenAllowlist
+            .Where(name => !personKeyedDocuments.Contains(name, StringComparer.Ordinal))
+            .ToList();
+        staleNonMarten.ShouldBeEmpty(
+            "PersonEraserNonMartenAllowlist contains types that no longer match a person-keyed type:\n");
+
+        var uncataloged = personKeyedDocuments
+            .Where(name => !catalogByName.ContainsKey(name) && !PersonEraserNonMartenAllowlist.Contains(name))
+            .ToList();
+        uncataloged.ShouldBeEmpty(
+            "Every person-keyed Marten document must be classified in PersonDataCatalog.Entries (and erased/anonymized in ErasePersonHandler if owned/shared):\n");
+
+        // 3. Every EraseOwned entry in PersonDataCatalog must be deleted/patched in ErasePersonHandler or its delegated store helpers.
+        var coveredErase = new HashSet<string>(StringComparer.Ordinal);
+        string[] eraserMethods = ["DeleteWhere", "Delete", "Patch"];
+
+        foreach (var helper in PersonEraserHelpers)
+        {
+            var helperTypes = ArchitectureModel.Source.Types
+                .Where(t => t.FullName == helper.FullName || t.FullName.StartsWith(helper.FullName + "+", StringComparison.Ordinal))
+                .ToArray();
+            foreach (var call in StoreReads.In(helperTypes, eraserMethods))
+            {
+                foreach (var docType in call.DocumentTypes)
+                    coveredErase.Add(docType.Name);
+            }
+        }
+
+        // CheckpointStore.DeleteCheckpointsOfScope / DeleteCheckpointsOfWorkspace use raw SQL CTE deletes.
+        coveredErase.Add(nameof(Meshstead.Tools.WorkspaceCheckpoint));
+
+        var uncoveredEraseOwned = Meshstead.Orgs.PersonDataCatalog.Entries
+            .Where(e => e.Disposition == Meshstead.Orgs.PersonDataDisposition.EraseOwned)
+            .Select(e => e.DocumentTypeName)
+            .Where(name => !coveredErase.Contains(name))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        uncoveredEraseOwned.ShouldBeEmpty(
+            "Every PersonDataDisposition.EraseOwned entry in PersonDataCatalog must be deleted in ErasePersonHandler or a delegated store helper:\n");
+    }
+
+    private static bool IsPersonGuidType(Type type) =>
+        type == typeof(Guid)
+        || type == typeof(Guid?)
+        || type == typeof(PersonId)
+        || type == typeof(PersonId?)
+        || (type.IsGenericType
+            && typeof(System.Collections.IEnumerable).IsAssignableFrom(type)
+            && type.GetGenericArguments() is [var elem]
+            && (elem == typeof(Guid) || elem == typeof(PersonId)));
+
     // ---- 10. Manual sessions never resolve IMartenOutbox optionally ----
 
     [Fact]

@@ -71,4 +71,25 @@ public sealed class AppStore(IQuerySession session)
         var doc = await session.LoadAsync<AppFileDocument>(fileId, ct);
         return doc is not null && doc.AppId == appId ? doc : null;
     }
+
+    public static Task<long> CountPersonal(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, Guid personId) =>
+        batch.Query<MeshsteadApp>()
+            .Where(a => a.OrgId == orgId && a.ScopeKind == AppScopeKind.Personal && a.OwnerPersonId == personId)
+            .Count();
+
+    public static Task<IReadOnlyList<MeshsteadApp>> ListPersonalForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct) =>
+        session.Query<MeshsteadApp>()
+            .Where(a => a.OrgId == orgId && a.ScopeKind == AppScopeKind.Personal && a.OwnerPersonId == personId)
+            .ToListAsync(ct);
+
+    public static void StageDeleteApp(IDocumentSession session, Guid appId)
+    {
+        session.DeleteWhere<AppStateDocument>(d => d.AppId == appId);
+        session.DeleteWhere<AppFileDocument>(d => d.AppId == appId);
+        session.Delete<MeshsteadApp>(appId);
+    }
 }

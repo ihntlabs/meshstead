@@ -139,6 +139,40 @@ docker compose --project-directory deploy up -d sandbox
 
 ---
 
+## Destroying an Instance (Organization Erasure)
+
+Meshstead runs one organization per self-hosted instance. To erase an entire organization and decommission an install, destroy the host state and any external stores in the order below so webhooks stop delivering, upstream providers stop billing, and sealed secret ciphertexts in any residual backups become unrecoverable.
+
+1. **Revoke external ingress and upstream credentials first:**
+   - Remove Telegram, Slack, Discord, and custom HTTP bridge webhooks, and delete OAuth or OIDC client registrations at your identity provider.
+   - Revoke LLM, web search, voice, image generation, and MCP API keys at their upstream providers so nothing can keep billing after teardown.
+2. **Stop containers and remove Docker volumes and host sandbox state:**
+   - On a `deploy/` install, bring down the stack with `-v` to delete `pg-data` (Marten documents, event streams, and ASP.NET Identity tables), `core-data` (`/data/keys`, `/data/artifacts`, app SQLite databases, and knowledge clones), and `caddy-data` / `caddy-config` if `compose.https.yaml` is active, then remove the host sandbox directory (`/var/lib/meshstead/sandbox` or `$MESHSTEAD_SANDBOX_DIR`, including `vm/` disks and `vm/backups/`):
+     ```bash
+     docker compose --project-directory deploy down -v --remove-orphans
+     sudo rm -rf "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
+     ```
+   - On a quickstart install (`deploy/compose.quickstart.yaml`), remove the quickstart containers and named volumes (`pg-data`, `core-data`, `sandbox-data`, `quickstart-secrets`):
+     ```bash
+     docker compose -f deploy/compose.quickstart.yaml down -v --remove-orphans
+     ```
+3. **Purge S3 object storage and backup archives (if configured):**
+   - If `Meshstead__Artifacts__S3__*` is configured, empty and delete the bucket or prefix, including object-versioning delete markers and noncurrent versions.
+   - Delete `deploy/backup.sh` archives (`meshstead-*.dump`, `meshstead-keys-*.tar.gz`, `meshstead-artifacts-*.tar.gz`) in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`), any off-host `MESHSTEAD_BACKUP_OFFBOX` copies, and any `deploy/backup-workspaces.sh` volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
+4. **Purge external memory banks (if configured):**
+   - If Hindsight or an MCP memory server was connected, delete every `org:<orgId>:*` bank (or `<bankPrefix>:org:<orgId>:*` when `BankPrefix` was set) on the external memory server, or destroy its dedicated volume.
+5. **Unpair remote `meshstead-node` daemons and SSH workspace roots:**
+   - Stop `meshstead-node` services on paired machines and delete local `--clone` or worktree checkouts and remote SSH `RootPath` directories if those folders hold organization data you no longer want to keep.
+6. **Destroy host secrets and environment files (cryptographic erasure):**
+   - Shred and remove the master key-encryption key (`/etc/meshstead/keys/kek` or `$MESHSTEAD_KEY_DIR/kek`) along with `deploy/.env` and `deploy/.env.bak-*`:
+     ```bash
+     sudo shred -u /etc/meshstead/keys/kek 2>/dev/null || sudo rm -f /etc/meshstead/keys/kek
+     shred -u deploy/.env deploy/.env.bak-* 2>/dev/null || rm -f deploy/.env deploy/.env.bak-*
+     ```
+   - Once `/etc/meshstead/keys/kek` and the Data Protection key ring are destroyed, any `SecretBlob` or provider-key ciphertext in forgotten backups cannot be decrypted.
+
+---
+
 ## MicroVM Sandbox Security Notes
 
 - `sandbox` runs as an unprivileged UID/GID (`10002` by default) with `cap_drop: [ALL]`, `no-new-privileges:true`, `read_only: true`, and `init: false` (PID 1 is `Meshstead.Sandbox`, marked non-dumpable).

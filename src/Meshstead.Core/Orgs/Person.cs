@@ -16,6 +16,7 @@ public sealed record SpeakerProfile(string? Location, UnitPreference Units, stri
 /// <summary>A human in an org. May exist without a login (for example a child who is only a subject of reminders).</summary>
 public sealed class Person
 {
+    public const string ErasedDisplayName = "Deleted user";
     public const int MaxLocationLength = 120;
     public const int MaxAboutLength = 500;
     public const int MaxEmailLength = 254;
@@ -38,9 +39,14 @@ public sealed class Person
     public DateTimeOffset? CreatedAt { get; set; }
     /// <summary>When the person was deactivated by an admin, or null if active.</summary>
     public DateTimeOffset? DisabledAt { get; set; }
+    /// <summary>When the person's personal data and credentials were permanently erased, leaving an anonymized tombstone.</summary>
+    public DateTimeOffset? ErasedAt { get; set; }
 
     [JsonIgnore]
-    public bool IsActive => DisabledAt is null;
+    public bool IsErased => ErasedAt is not null;
+
+    [JsonIgnore]
+    public bool IsActive => DisabledAt is null && ErasedAt is null;
 
     /// <summary>True when <paramref name="zone"/> is a valid IANA/system time zone identifier known to this host.</summary>
     public static bool IsValidTimeZone(string? zone) =>

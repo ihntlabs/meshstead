@@ -24,6 +24,12 @@ const peopleQuery = useQuery({ queryKey: keys.people.all(), queryFn: listPeople 
 const groups = computed(() => groupsQuery.data.value ?? [])
 const people = computed(() => peopleQuery.data.value ?? [])
 const peopleById = computed(() => new Map(people.value.map((p) => [p.id, p])))
+const selectableMembers = computed(() =>
+  people.value.filter((p) => (!p.disabledAt && !p.erasedAt) || formMembers.value.includes(p.id)),
+)
+const selectableManagers = computed(() =>
+  people.value.filter((p) => (!p.disabledAt && !p.erasedAt) || formManagers.value.includes(p.id)),
+)
 
 const loading = computed(() => groupsQuery.isPending.value)
 const loadError = computed(() => {
@@ -183,9 +189,9 @@ function memberNamesPreview(ids: string[]) {
             <fieldset class="grid gap-2">
               <legend class="text-sm font-semibold">Members ({{ formMembers.length }})</legend>
               <div class="grid max-h-48 gap-1.5 overflow-y-auto rounded-xl border p-2.5">
-                <p v-if="people.length === 0" class="text-xs text-muted-foreground">No people in organization yet.</p>
+                <p v-if="selectableMembers.length === 0" class="text-xs text-muted-foreground">No people in organization yet.</p>
                 <label
-                  v-for="p in people"
+                  v-for="p in selectableMembers"
                   :key="p.id"
                   class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
                 >
@@ -201,9 +207,9 @@ function memberNamesPreview(ids: string[]) {
             <fieldset class="grid gap-2">
               <legend class="text-sm font-semibold">Group managers ({{ formManagers.length }})</legend>
               <div class="grid max-h-48 gap-1.5 overflow-y-auto rounded-xl border p-2.5">
-                <p v-if="people.length === 0" class="text-xs text-muted-foreground">No people in organization yet.</p>
+                <p v-if="selectableManagers.length === 0" class="text-xs text-muted-foreground">No people in organization yet.</p>
                 <label
-                  v-for="p in people"
+                  v-for="p in selectableManagers"
                   :key="p.id"
                   class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-muted/60"
                 >
