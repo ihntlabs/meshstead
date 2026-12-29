@@ -65,7 +65,9 @@ public sealed record TurnStepDecided(
     string? ReasoningSource = null,
     bool VerificationNudge = false,
     bool AdvisorInterjected = false,
-    string? AdvisorGuidance = null) : ITurnStepEvent;
+    string? AdvisorGuidance = null,
+    Guid? OrgId = null,
+    Guid? PersonId = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
@@ -200,7 +202,8 @@ public sealed record ThreadCompacted(
     TokenUsage? Usage,
     DateTimeOffset At,
     List<ArchivedToolOutputRef>? ArchivedOutputs = null,
-    List<ChecklistItem>? ActiveChecklist = null) : ITurnEvent;
+    List<ChecklistItem>? ActiveChecklist = null,
+    Guid? PersonId = null) : ITurnEvent;
 
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.

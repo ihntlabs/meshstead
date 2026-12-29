@@ -110,7 +110,8 @@ internal static class CostComputation
         string Model,
         long InputTokens,
         long OutputTokens,
-        long CachedInputTokens);
+        long CachedInputTokens,
+        int Calls = 1);
 
     public static async Task<(Organization? Org, CostGovernanceConfig? Config, Dictionary<Guid, string> People, List<CallEntry> Calls)> LoadOrgUsageAsync(
         IQuerySession session,
@@ -127,16 +128,20 @@ internal static class CostComputation
             .ToList();
         var turnCallsTask = batch.Query<ProviderCallRecord>()
             .Where(c => c.OrgId == orgId && c.At >= since)
-            .Select(c => new CallEntry(c.At, c.PersonId, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0))
+            .Select(c => new CallEntry(c.At, c.PersonId, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0, 1))
             .ToList();
         var bgCallsTask = batch.Query<BackgroundProviderCallRecord>()
             .Where(c => c.OrgId == orgId && c.At >= since)
-            .Select(c => new CallEntry(c.At, null, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0))
+            .Select(c => new CallEntry(c.At, null, c.Provider, c.Model, c.InputTokens ?? 0, c.OutputTokens ?? 0, c.CachedInputTokens ?? 0, 1))
+            .ToList();
+        var rollupsTask = batch.Query<ProviderCallDailyRollup>()
+            .Where(r => r.OrgId == orgId && r.DayStartUtc >= since)
+            .Select(r => new CallEntry(r.DayStartUtc, r.PersonId, r.Provider, r.Model, r.InputTokens, r.OutputTokens, r.CachedInputTokens, r.Calls))
             .ToList();
         await batch.Execute(ct);
 
         var people = (await peopleTask).ToDictionary(p => p.Id, p => p.DisplayName);
-        var calls = (await turnCallsTask).Concat(await bgCallsTask).ToList();
+        var calls = (await turnCallsTask).Concat(await bgCallsTask).Concat(await rollupsTask).ToList();
         return (await orgTask, await configTask, people, calls);
     }
 
@@ -201,7 +206,7 @@ internal static class CostComputation
                 return new ModelCostRow(
                     g.Key.Provider,
                     g.Key.Model,
-                    g.Count(),
+                    g.Sum(x => x.Call.Calls),
                     g.Sum(x => x.Call.InputTokens),
                     g.Sum(x => x.Call.OutputTokens),
                     g.Sum(x => x.Call.CachedInputTokens),
@@ -227,7 +232,7 @@ internal static class CostComputation
                 return new PersonCostRow(
                     g.Key,
                     name,
-                    g.Count(),
+                    g.Sum(x => x.Call.Calls),
                     g.Sum(x => x.Call.InputTokens),
                     g.Sum(x => x.Call.OutputTokens),
                     g.Sum(x => x.Call.CachedInputTokens),
@@ -242,7 +247,7 @@ internal static class CostComputation
             .GroupBy(x => DateOnly.FromDateTime(x.Call.At.UtcDateTime))
             .Select(g => new DayCostRow(
                 g.Key,
-                g.Count(),
+                g.Sum(x => x.Call.Calls),
                 g.Sum(x => x.Call.InputTokens),
                 g.Sum(x => x.Call.OutputTokens),
                 g.Sum(x => x.Call.CachedInputTokens),

@@ -60,8 +60,20 @@ public sealed partial class ProviderCallRecordProjection : EventProjection
     {
         if (e.Data.Usage is { } usage)
         {
-            var orgId = (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
-            var personId = await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            Guid orgId;
+            Guid? personId;
+            if (e.Data.OrgId is { } eventOrg && eventOrg != Guid.Empty)
+            {
+                orgId = eventOrg;
+                personId = e.Data.PersonId is { } p
+                    ? (p != Guid.Empty ? p : (Guid?)null)
+                    : await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            }
+            else
+            {
+                orgId = (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
+                personId = await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            }
             ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, personId, e.Data.Agent, "turn", usage, e.Data.At));
         }
     }
@@ -70,8 +82,12 @@ public sealed partial class ProviderCallRecordProjection : EventProjection
     {
         if (e.Data.Usage is { } usage)
         {
-            var orgId = (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
-            var personId = await ResolveSpeakerAsync(ops, e.Data.TurnId);
+            var orgId = e.Data.OrgId != Guid.Empty
+                ? e.Data.OrgId
+                : (await ops.LoadAsync<ConversationThread>(e.StreamId))?.OrgId ?? Guid.Empty;
+            var personId = e.Data.PersonId is { } p
+                ? (p != Guid.Empty ? p : (Guid?)null)
+                : await ResolveSpeakerAsync(ops, e.Data.TurnId);
             ops.Store(Record(e.Id, orgId, e.StreamId, e.Data.TurnId, personId, e.Data.Agent, "compaction", usage, e.Data.At));
         }
     }

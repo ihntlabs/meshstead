@@ -515,11 +515,11 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
         opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
-        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
+        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId).Index(a => a.At);
         // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
-        opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        opts.Schema.For<OrgAudit>().Index(a => a.OrgId).Index(a => a.At);
         // An admin's acts on one agent's settings (containers in its machine): ids only, never a name (see AgentAudit). Read by org.
-        opts.Schema.For<AgentAudit>().Index(a => a.OrgId);
+        opts.Schema.For<AgentAudit>().Index(a => a.OrgId).Index(a => a.At);
         // The addresses on an org's network Meshstead may reach: one per org, host and port, so of two admins listing one new address at
         // the same moment one loses (a 409), under a fixed index name so the writer can tell this violation from any other. Read by org
         // and by (org, host, port), both on this index, which leads with the org.
@@ -534,7 +534,7 @@ builder.Services.AddMarten(sp =>
             .Index(r => r.OrgId)
             .UseOptimisticConcurrency(true);
         // Who allowed or removed one, and when: kept after the entry goes. Read by org.
-        opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
+        opts.Schema.For<DestinationAudit>().Index(a => a.OrgId).Index(a => a.At);
         // A person's connection and its sealed secret: one connection per org, owner and kind, so connecting again replaces it and two
         // saves at the same moment leave one (the loser is a ConnectionRaceException, a 409), under a fixed index name so the writer can
         // tell this violation from any other. Found and listed by org and owner, both on this index. The blob has no
@@ -620,6 +620,7 @@ builder.Services.AddMarten(sp =>
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
         opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
+        opts.Schema.For<ProviderCallDailyRollup>().UseOptimisticConcurrency(true).Index(r => r.OrgId).Index(r => r.DayStartUtc);
         opts.Schema.For<CostGovernanceConfig>().Identity(c => c.OrgId).UseOptimisticConcurrency(true);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
@@ -993,6 +994,7 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredRecords.ScheduleName, "40 3 * * *", occurrence => new SweepExpiredRecords(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(RollupProviderCalls.ScheduleName, "42 3 * * *", occurrence => new RollupProviderCalls(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileOrphanedWorkspaces.ScheduleName, "50 3 * * *", occurrence => new ReconcileOrphanedWorkspaces(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();

@@ -1295,7 +1295,8 @@ public static class DecideNextHandler
                 : guardHit?.UserMessage ?? TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
-                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep));
+                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep,
+                OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
             return;
         }
 
@@ -1311,7 +1312,9 @@ public static class DecideNextHandler
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
             UnpostedText: reply is null ? unposted : null,
             AdvisorInterjected: advisorInterjectedThisStep,
-            AdvisorGuidance: advisorGuidanceThisStep);
+            AdvisorGuidance: advisorGuidanceThisStep,
+            OrgId: ctx.Org.Value,
+            PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null);
         var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
         var maxHopsForPost = postedBoardCardId is not null ? settings.MaxBoardCardAgentHops : settings.MaxAgentHops;
         var canMentionAgents = loaded.RoomKind == RoomKind.Shared
@@ -1691,7 +1694,8 @@ public static class DecideNextHandler
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, now,
                     CallsEndBy: callsEndBy, UnpostedText: unposted, Reasoning: keptReasoning,
                     ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source,
-                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance));
+                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance,
+                    OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)

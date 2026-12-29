@@ -20,6 +20,7 @@ import {
   setAdminSkillReviewModel,
   type SkillReviewModel,
 } from '../api'
+import AuditRetentionCard from './AuditRetentionCard.vue'
 import ToolOutputRetentionCard from './ToolOutputRetentionCard.vue'
 import WorkspaceGovernanceCard from './WorkspaceGovernanceCard.vue'
 
@@ -176,6 +177,8 @@ function submit() {
     <WorkspaceGovernanceCard :org="query.data.value" :loading="query.isPending.value" />
 
     <ToolOutputRetentionCard :org="query.data.value" :loading="query.isPending.value" />
+
+    <AuditRetentionCard :org="query.data.value" :loading="query.isPending.value" />
 
     <Card data-skill-review-model-card>
       <CardHeader>

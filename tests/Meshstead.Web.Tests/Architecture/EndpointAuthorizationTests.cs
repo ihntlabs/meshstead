@@ -574,6 +574,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/org"] = Audience.AdminPolicy,
         ["PUT /api/admin/org"] = Audience.AdminPolicy,
         ["PUT /api/admin/org/tool-output-retention"] = Audience.AdminPolicy,
+        ["PUT /api/admin/org/audit-retention"] = Audience.AdminPolicy,
         ["PUT /api/admin/skill-review-model"] = Audience.AdminPolicy,
         ["GET /api/admin/system-email"] = Audience.AdminPolicy,
         ["PUT /api/admin/system-email"] = Audience.AdminPolicy,

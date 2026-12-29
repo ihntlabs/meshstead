@@ -19,7 +19,8 @@ public sealed record OrgSettingsView(
     bool AllowExternalNodeAgents = true,
     bool AllowSshWorkspaces = true,
     bool AllowPersonalSshWorkspaces = true,
-    int ToolOutputRetentionDays = Organization.DefaultToolOutputRetentionDays)
+    int ToolOutputRetentionDays = Organization.DefaultToolOutputRetentionDays,
+    int AuditRetentionDays = Organization.DefaultAuditRetentionDays)
 {
     public static OrgSettingsView From(Guid orgId, Organization? org) => new(
         orgId,
@@ -30,7 +31,8 @@ public sealed record OrgSettingsView(
         org?.AllowExternalNodeAgents ?? true,
         org?.AllowSshWorkspaces ?? true,
         org?.AllowPersonalSshWorkspaces ?? true,
-        org?.ToolOutputRetentionDays ?? Organization.DefaultToolOutputRetentionDays);
+        org?.ToolOutputRetentionDays ?? Organization.DefaultToolOutputRetentionDays,
+        org?.AuditRetentionDays ?? Organization.DefaultAuditRetentionDays);
 }
 
 public sealed record RenameOrgRequest(string Name);
@@ -38,6 +40,10 @@ public sealed record RenameOrgRequest(string Name);
 public sealed record ToolOutputRetentionRequest(int? Days);
 
 public sealed record ToolOutputRetentionView(int ToolOutputRetentionDays);
+
+public sealed record AuditRetentionRequest(int? Days);
+
+public sealed record AuditRetentionView(int AuditRetentionDays);
 
 public static class GetOrgSettingsEndpoint
 {
@@ -115,5 +121,41 @@ public static class PutToolOutputRetentionEndpoint
         org.ToolOutputRetentionDays = days;
         var audit = OrgAudit.Of(org.Id, OrgAuditKind.ToolOutputRetentionUpdated, caller.Id, clock.GetUtcNow());
         return (new ToolOutputRetentionView(days), Storage.Update(org), Storage.Insert(audit));
+    }
+}
+
+public static class PutAuditRetentionEndpoint
+{
+    public const string InvalidRetentionMessage =
+        "Audit log retention must be between 1 and 3,650 days, or 0 to keep indefinitely.";
+
+    public static Task<Organization?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.LoadAsync<Organization>(caller.OrgId, ct);
+
+    public static ProblemDetails Validate(AuditRetentionRequest? cmd, [NotBody] Organization? org)
+    {
+        if (org is null)
+            return Refusals.NotFound();
+        if (cmd?.Days is not { } days || days < 0 || days > Organization.MaxAuditRetentionDays)
+            return Refusals.BadRequest(InvalidRetentionMessage);
+        return WolverineContinue.NoProblems;
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePut("/api/admin/org/audit-retention")]
+    public static (AuditRetentionView, IStorageAction<Organization>, IStorageAction<OrgAudit>) Put(
+        AuditRetentionRequest cmd,
+        [NotBody] Organization org,
+        [NotBody] Person caller,
+        TimeProvider clock)
+    {
+        var days = cmd.Days!.Value;
+        var current = org.AuditRetentionDays ?? Organization.DefaultAuditRetentionDays;
+        if (days == current)
+            return (new AuditRetentionView(current), Storage.Nothing<Organization>(), Storage.Nothing<OrgAudit>());
+
+        org.AuditRetentionDays = days;
+        var audit = OrgAudit.Of(org.Id, OrgAuditKind.AuditRetentionUpdated, caller.Id, clock.GetUtcNow());
+        return (new AuditRetentionView(days), Storage.Update(org), Storage.Insert(audit));
     }
 }

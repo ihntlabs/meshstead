@@ -303,7 +303,8 @@ public static class RunA2aAgentTurnHandler
                 }
 
                 postedOffRecord = thread?.OffRecord == true;
-                events.Add(new TurnStepDecided(cmd.TurnId, finalStep, triggerId, ctx.Agent.Value, finalText, [], null, now));
+                events.Add(new TurnStepDecided(cmd.TurnId, finalStep, triggerId, ctx.Agent.Value, finalText, [], null, now,
+                    OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
                 events.Add(new MessagePosted(
                     messageId,
                     ctx.Thread.Value,

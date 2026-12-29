@@ -60,12 +60,19 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         initial.ShouldNotBeNull();
         initial.Name.ShouldBe("Initial Org");
         initial.ToolOutputRetentionDays.ShouldBe(Organization.DefaultToolOutputRetentionDays);
+        initial.AuditRetentionDays.ShouldBe(Organization.DefaultAuditRetentionDays);
 
-        // Non-admin is forbidden on dedicated retention endpoint too
+        // Non-admin is forbidden on dedicated retention endpoints too
         await f.Host.Scenario(s =>
         {
             s.AsPerson(member.PersonId);
             s.Put.Json(new ToolOutputRetentionRequest(90)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member.PersonId);
+            s.Put.Json(new AuditRetentionRequest(90)).ToUrl("/api/admin/org/audit-retention");
             s.StatusCodeShouldBe(403);
         });
 
@@ -86,6 +93,26 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         {
             s.AsPerson(setup.PersonId);
             s.Put.Json(new ToolOutputRetentionRequest(3651)).ToUrl("/api/admin/org/tool-output-retention");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Missing or out-of-range audit retention (null, < 0, > 3650) is refused with 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new AuditRetentionRequest(null)).ToUrl("/api/admin/org/audit-retention");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new AuditRetentionRequest(-1)).ToUrl("/api/admin/org/audit-retention");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new AuditRetentionRequest(3651)).ToUrl("/api/admin/org/audit-retention");
             s.StatusCodeShouldBe(400);
         });
 
@@ -130,6 +157,25 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
         var afterZero = (await putZeroRes.ReadAsJsonAsync<ToolOutputRetentionView>()).ShouldNotBeNull();
         afterZero.ToolOutputRetentionDays.ShouldBe(0);
 
+        // Admin updates audit retention to 90 days, then back to 0 (keep indefinitely)
+        var putAudit90Res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new AuditRetentionRequest(90)).ToUrl("/api/admin/org/audit-retention");
+            s.StatusCodeShouldBe(200);
+        });
+        var afterAudit90 = (await putAudit90Res.ReadAsJsonAsync<AuditRetentionView>()).ShouldNotBeNull();
+        afterAudit90.AuditRetentionDays.ShouldBe(90);
+
+        var putAuditZeroRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new AuditRetentionRequest(0)).ToUrl("/api/admin/org/audit-retention");
+            s.StatusCodeShouldBe(200);
+        });
+        var afterAuditZero = (await putAuditZeroRes.ReadAsJsonAsync<AuditRetentionView>()).ShouldNotBeNull();
+        afterAuditZero.AuditRetentionDays.ShouldBe(0);
+
         await using var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
         var audits = await q.Query<OrgAudit>()
             .Where(a => a.OrgId == initial.Id && a.Kind == OrgAuditKind.OrgRenamed)
@@ -142,6 +188,12 @@ public class OnboardingAndProviderTestTests(MeshsteadFixture f) : IAsyncLifetime
             .ToListAsync();
         retentionAudits.Count.ShouldBe(2);
         retentionAudits.ShouldAllBe(a => a.Actor == setup.PersonId);
+
+        var auditRetentionAudits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == initial.Id && a.Kind == OrgAuditKind.AuditRetentionUpdated)
+            .ToListAsync();
+        auditRetentionAudits.Count.ShouldBe(2);
+        auditRetentionAudits.ShouldAllBe(a => a.Actor == setup.PersonId);
     }
 
     [Fact]
