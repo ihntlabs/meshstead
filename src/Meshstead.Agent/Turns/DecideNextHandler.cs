@@ -44,10 +44,11 @@ namespace Meshstead.Turns;
 /// not bought twice.
 /// </para>
 /// <para>
-/// The model is offered the agent's own tools and <see cref="IToolCatalog.AlwaysOffered"/>, as declarations only: nothing here invokes a function. A
+/// The model is offered the agent's own tools and <see cref="IToolCatalog.AlwaysOffered"/> as declarations (with specialty/MCP
+/// tools optionally folded behind <c>tool_search</c>, while all authorized tools remain callable): nothing here invokes a function. A
 /// decision with tool calls is stored with every call; the calls that may run go to the tools queue in the
 /// same transaction, and the rest are refused at once. Past <see cref="TurnSettings.MaxSteps"/> nothing is
-/// offered, calls are ignored, and the step is the turn's last.
+/// offered or callable, calls are ignored, and the step is the turn's last.
 /// </para>
 /// <para>
 /// Before the call, a prompt that would fill <see cref="CompactionSettings.Threshold"/> of the model's window sends
@@ -693,7 +694,8 @@ public static class DecideNextHandler
             string? deferredMcpNote = null;
             if (!atLimit && (baseTools.Count > 0 || mcpTicked.Count > 0))
             {
-                var toolSearchDef = catalog.For([McpToolSearch.ToolName]).FirstOrDefault(t => ToolAllowed(t.Name));
+                var toolSearchDef = JobTools.OfferedTo(catalog.For([McpToolSearch.ToolName]), ctx.InitiatedBy, gated)
+                    .FirstOrDefault(t => ToolAllowed(t.Name));
                 var fold = UnifiedToolFolding.Fold(
                     baseTools,
                     mcpServers,
@@ -1615,7 +1617,7 @@ public static class DecideNextHandler
     /// Stores a decision that asked for tool calls, with every call. Under the thread lock, each call is refused
     /// at once when its id was used before in the turn or appears twice in this response, when its arguments
     /// were cut off or are not valid JSON (or the whole response hit the output limit), or when its tool was
-    /// not offered; every other call goes on the outbox, committed with the decision (<see cref="ToolSends"/>: a long
+    /// not callable; every other call goes on the outbox, committed with the decision (<see cref="ToolSends"/>: a long
     /// tool's to its own queue). When nothing is left running (every call refused) the next step is sent in the same write.
     /// A listening turn whose agent a person sent away (<see cref="ConversationThread.SentAway"/>, read under that lock) has every
     /// call refused with <see cref="Approvals.SentAway"/> before any other reason, and passes (<see cref="Approvals.SentAwayReason"/>)
@@ -1638,13 +1640,13 @@ public static class DecideNextHandler
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
         (List<ReasoningItem> Items, string Source)? encrypted,
-        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
+        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> callable, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         IEnumerable<IKnownSecrets> secrets,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap,
         bool advisorInterjected = false, string? advisorGuidance = null)
     {
-        var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var tools = callable.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
         // The call id is the model's text too: scrubbed once, here, and that one id is used from now on, for the stored
         // call, its send, its run (ToolRun.IdFor), its result and the prompt. Unlisted secrets: every call is refused, each
@@ -1653,11 +1655,11 @@ public static class DecideNextHandler
             held is null ? $"{SecretForms.Unchecked}:{cmd.Step}:{i}" : SecretForms.ScrubText(c.CallId, held), c.Name, ArgumentsJson(c),
             tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null, resultCap)).ToList();
         // What is stored and sent: the same calls, held secrets taken out of their arguments, and of a tool name that isn't
-        // one offered (an offered name is ours). Unlisted secrets take every string with them, and every call is refused.
-        var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        // one callable (a callable name is ours). Unlisted secrets take every string with them, and every call is refused.
+        var callableNames = callable.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var stored = requested.Select(c => c with
         {
-            Tool = offeredNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),
+            Tool = callableNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),
             ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held),
         }).ToList();
         // Kept scrubbed like the arguments; when the held secrets can't be listed, not kept at all.
@@ -1690,7 +1692,7 @@ public static class DecideNextHandler
                     : held is null ? SecretForms.NotChecked
                     : used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
                     : calls[i].Exception is not null || cutOff ? CutOffArguments
-                    : !offeredNames.Contains(call.Tool) ? $"{stored[i].Tool} isn't available here."
+                    : !callableNames.Contains(call.Tool) ? $"{stored[i].Tool} isn't available here."
                     : null).ToList();
                 var sent = requested.Where((_, i) => refusals[i] is null).ToList();
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
