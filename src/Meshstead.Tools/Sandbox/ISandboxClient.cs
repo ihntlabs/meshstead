@@ -129,6 +129,13 @@ public interface ISandboxClient
     /// <summary>Deletes the checkpoints' files, in requests of at most <see cref="SandboxLimits.MaxCheckpointIds"/>. Ids that are not there are fine.</summary>
     Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct);
 
+    /// <summary>
+    /// Enumerates workspace keys stored on the managed sandbox for orphan reconciliation.
+    /// Returns <c>null</c> when unsupported (protocol &lt; 12 or no managed sandbox configured).
+    /// </summary>
+    Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(null);
+
     /// <summary>Lists listening TCP ports inside an already-running workspace machine without waking stopped machines.</summary>
     Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct) =>
         Task.FromResult(new ListeningPorts([], Running: false));

@@ -52,6 +52,9 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Every <see cref="DeleteWorkspaceAsync"/> call that reached the fake, in order: a repeat is listed again.</summary>
     public List<string> DeletedWorkspaces { get; } = new();
 
+    /// <summary>Additional workspace keys reported by <see cref="ListWorkspacesAsync"/> even without files, bytes, or checkpoints.</summary>
+    public HashSet<string> ExtraWorkspaces { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Every checkpoint <see cref="DeleteCheckpointsAsync"/> was asked to delete, in order.</summary>
     public List<(string Workspace, string Id)> DeletedCheckpoints { get; } = new();
 
@@ -211,6 +214,7 @@ public sealed class FakeSandbox : ISandboxClient
             ExportCalls.Clear();
             Stopped.Clear();
             DeletedWorkspaces.Clear();
+            ExtraWorkspaces.Clear();
             DeletedCheckpoints.Clear();
             Usage.Clear();
             Zips.Clear();
@@ -529,6 +533,7 @@ public sealed class FakeSandbox : ISandboxClient
             Files.Remove(workspace);
             Bytes.Remove(workspace);
             Checkpoints.Remove(workspace);
+            ExtraWorkspaces.Remove(workspace);
             Links.RemoveWhere(l => l.Workspace == workspace);
             _binary.Remove(workspace);
             _cut.Remove(workspace);
@@ -547,6 +552,22 @@ public sealed class FakeSandbox : ISandboxClient
                 DeletedCheckpoints.Add((workspace, id));
                 Checkpoints.GetValueOrDefault(workspace)?.Remove(id);
             }
+    }
+
+    public async Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ListWorkspacesAsync(ct);
+        await Guard();
+        if (Protocol < SandboxClient.ListWorkspacesProtocol) return null;
+        lock (Gate)
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            keys.UnionWith(Files.Keys);
+            keys.UnionWith(Bytes.Keys);
+            keys.UnionWith(Checkpoints.Keys);
+            keys.UnionWith(ExtraWorkspaces);
+            return [.. keys.Order(StringComparer.Ordinal)];
+        }
     }
 
     public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)

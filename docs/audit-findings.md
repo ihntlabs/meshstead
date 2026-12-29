@@ -12,7 +12,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Security (`S1`-`S28`) | 20 | 8 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 7 | 5 | 12 |
-| Deletion Management (`D1`-`D12`) | 10 | 3 | 13 |
+| Deletion Management (`D1`-`D12`) | 11 | 2 | 13 |
 | Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
@@ -32,7 +32,8 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #470:** Added Marten event data masking rules for `MessagePosted` and `MessageEdited`, durable `RedactMessage` cascades on message edit and delete, `Delivery` cleanup/preview scrubbing, and `(ThreadId, MessageId)` `Delivery` index (`D2`).
 - **PR #471:** Offloaded large tool outputs (`> 4,096` chars) to `Artifact` keyed by turn and call, keeping a surrogate-safe preview + length + content ID on `ToolExecuted`, `ToolRun`, `ToolCallCompleted`, `TurnStepRecord`, and `SubagentStepRecord`, with configurable per-org retention (`Organization.ToolOutputRetentionDays`, default 30 days) enforced by `SweepExpiredRecordsHandler` (`M-S1`).
 - **PR #472:** Moved external ACP and A2A turn lease heartbeats from permanent `TurnLeaseExtended` stream events to an in-place `TurnLeaseRecord` document (`M-S5`), and moved org snapshot loads, batched `AuthorNames` lookups, and known-secret scrubbing ahead of `FetchForExclusiveWriting<ConversationThread>` across `ThreadPosting`, `MessageReactionsEndpoints`, `MemoryToolset`, and `MemoryStore` (`M-S11`).
-- **This PR:** Added durable `ErasePerson` and `EraseIdentityUser` account-erasure workflows (`POST /api/admin/people/{personId}/erase`), `PersonErasure` progress tracking, reusable `PersonDataCatalog` manifest (shared with `D12`), private-bank `HttpExternalMemoryProvider.ForgetAsync` support, `ErasedAt` refusal guards across auth/admin/recovery/channels, Admin People two-step permanent erasure UI, and the instance-destroy operator runbook (`D1 Step 2`).
+- **This PR:** Added daily managed-sandbox orphaned workspace reconciler (`ReconcileOrphanedWorkspaces`, `03:50 UTC`) backed by sandbox protocol 12 (`GET /v1/workspaces`), `OrphanedWorkspaceRecord` 48h grace period with 25h requeue cooldown, `WorkspaceKey.TryParseMcp`, and `WorkspaceBinding` defense-in-depth (`D10`).
+- **PR #473:** Added durable `ErasePerson` and `EraseIdentityUser` account-erasure workflows (`POST /api/admin/people/{personId}/erase`), `PersonErasure` progress tracking, reusable `PersonDataCatalog` manifest (shared with `D12`), private-bank `HttpExternalMemoryProvider.ForgetAsync` support, `ErasedAt` refusal guards across auth/admin/recovery/channels, Admin People two-step permanent erasure UI, and the instance-destroy operator runbook (`D1 Step 2`).
 
 ---
 
@@ -133,7 +134,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [x] **D7 (PR #460):** Extracted `McpServerDeletion.StageAsync` so both HTTP and admin-tool MCP deletes strip `mcp_{slug}_*` tools and cascade durable `RemoveWorkspace`.
 - [ ] **D8 (P2):** Disconnecting service connections, MCP OAuth tokens, and Google mail accounts does not revoke upstream grants (`ConnectionStore.cs`, `McpOAuthTokenStore.cs`, `MailCalAccountStore.cs`). **Next step:** cascade durable upstream revocation where supported, or link to the provider's connected-apps page.
 - [x] **D9 (PR #460):** `DeleteRoomHandler` cleans `RoomNotificationPref`, `WorkspaceBinding`, `ChannelTopicLink`, `WorkspaceEgressGrant`, `MeshsteadApp.SourceRoomId`, and room/workflow `WorkBoard` references; `DeleteGroupEndpoint` scrubs `MeshsteadApp.GroupIds`, `KnowledgeCollection.GroupIds`, and `WorkBoard.GroupId`.
-- [ ] **D10 (P2):** Sandbox workspace can be orphaned if the sandbox is unreachable past the ~24h retry window (`WorkspaceMessages.cs:33-58`). **Next step:** add a daily reconciler comparing sandbox workspaces against live rooms, people, and MCP servers and removing unknown ones after a grace period.
+- [x] **D10 (P2, this PR):** Added sandbox protocol 12 (`GET /v1/workspaces` scanning `MachineBackend.Workspaces.KeysAsync` and both `w/` and `c/` in `ContainerSandboxRunner`, returning 503 when `BackendKind.None`, and treating 404 from older sandboxes as unsupported/no-op), `WorkspaceKey.TryParseMcp`, optimistic-concurrency `OrphanedWorkspaceRecord` (no FK columns; self-prunes when gone), and daily `ReconcileOrphanedWorkspaces` (`meshstead.lifecycle.reconcile-orphaned-workspaces.v1`, `03:50 UTC`) comparing managed-sandbox keys against live rooms (`DeletingAt == null`), live people (`ErasedAt == null`, preserving deactivated and archived-agent people), stdio `McpServer` rows, and `WorkspaceBinding` rows (defense-in-depth against routing `RemoveWorkspace` to personal nodes or SSH hosts), queueing `RemoveWorkspace` only after a persistent 48h grace period with a 25h requeue cooldown.
 - [x] **D11 (PR #463):** Closed all four smaller deletion gaps: `DeleteCardEndpoint` cascades `CardDeleted` to complete `CardWorkflowSaga`; `DeleteAgent` clears `A2a.SecretBlobId` before storing; `DeactivatePerson` checks and logs `UpdateSecurityStampAsync` failures; `AppSqliteService.ExecAsync` re-checks app existence inside the per-app gate.
 - [ ] **D12 (P2):** Add a single "Download my data" personal export reusing existing zip streaming, driven from the same list of person-owned documents as `ErasePerson`.
 

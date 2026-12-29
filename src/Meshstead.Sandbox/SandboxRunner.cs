@@ -232,6 +232,13 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) =>
         Checkpoints.DeleteAsync(workspace, ids, ct);
 
+    public async Task<IReadOnlyList<string>> ListWorkspacesAsync(CancellationToken ct) =>
+        (await MachineBackend.Workspaces.KeysAsync(ct))
+            .Where(WorkspaceKey.IsValid)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
     public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
     {
         if (WorkspaceKey.IsScratch(workspace) || !Machines.TryGetRunning(workspace, out var id))

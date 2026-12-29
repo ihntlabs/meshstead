@@ -326,6 +326,38 @@ public class SandboxClientLifecycleTests
         (await ReadAll(whole.Content)).ShouldBe([1, 2, 3, 4, 5, 6]);
     }
 
+    [Fact]
+    public async Task list_workspaces_returns_keys_or_null_on_404_and_throws_on_503_or_null_body()
+    {
+        var k1 = WorkspaceKey.ForRoom(Guid.NewGuid());
+        var k2 = WorkspaceKey.ForPerson(Guid.NewGuid(), "jules");
+        var stub = new Stub((_, _) => Task.FromResult(Json(JsonSerializer.Serialize(new { workspaces = new[] { k1, k2 } }))));
+        var client = Client(stub);
+
+        var listed = await client.ListWorkspacesAsync(default);
+        listed.ShouldBe([k1, k2]);
+        var req = stub.Requests.ShouldHaveSingleItem();
+        req.Method.ShouldBe(HttpMethod.Get);
+        req.Uri.AbsolutePath.ShouldBe("/v1/workspaces");
+        req.Authorization.ShouldBe("Bearer " + Token);
+
+        var notFound = Client(new Stub((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));
+        (await notFound.ListWorkspacesAsync(default)).ShouldBeNull();
+
+        var noBackend = Client(new Stub((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent("""{"error":"No backend configured."}""", Encoding.UTF8, "application/json"),
+        })));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => noBackend.ListWorkspacesAsync(default));
+        ex.Message.ShouldBe("No backend configured.");
+
+        var missingList = Client(new Stub((_, _) => Task.FromResult(Json("{}"))));
+        (await Should.ThrowAsync<SandboxUnavailableException>(() => missingList.ListWorkspacesAsync(default)))
+            .Message.ShouldBe(SandboxClient.Refused);
+
+        (await new NoSandboxClient().ListWorkspacesAsync(default)).ShouldBeNull();
+    }
+
     private static async Task<byte[]> ReadAll(Stream stream)
     {
         using var copy = new MemoryStream();

@@ -62,4 +62,39 @@ public class WorkspaceKeyTests
         WorkspaceKey.AgentOf(key).ShouldBe(agent);
         if (agent is not null) WorkspaceKey.AgentOf(WorkspaceKey.ForPerson(Guid.NewGuid(), agent)).ShouldBe(agent);
     }
+
+    [Fact]
+    public void try_parse_mcp_parses_valid_and_normalized_keys_and_rejects_others()
+    {
+        var orgId = Guid.NewGuid();
+        var key = WorkspaceKey.ForMcp(orgId, "my_mcp_srv");
+        WorkspaceKey.TryParseMcp(key, out var parsedOrg, out var parsedSlug).ShouldBeTrue();
+        parsedOrg.ShouldBe(orgId);
+        parsedSlug.ShouldBe("my-mcp-srv");
+
+        var dashed = WorkspaceKey.ForMcp(orgId, "playwright");
+        WorkspaceKey.TryParseMcp(dashed, out parsedOrg, out parsedSlug).ShouldBeTrue();
+        parsedOrg.ShouldBe(orgId);
+        parsedSlug.ShouldBe("playwright");
+
+        foreach (var invalid in new[]
+        {
+            null,
+            "",
+            "m-",
+            $"m-{orgId:N}",
+            $"m-{orgId:N}-",
+            $"m-{orgId:N}-A",
+            $"m-{orgId:N}-my_srv",
+            WorkspaceKey.ForPerson(orgId, "jules"),
+            WorkspaceKey.ForRoom(orgId),
+            WorkspaceKey.ForRoom(orgId, "jules"),
+            WorkspaceKey.ForScratch(orgId),
+        })
+        {
+            WorkspaceKey.TryParseMcp(invalid, out parsedOrg, out parsedSlug).ShouldBeFalse();
+            parsedOrg.ShouldBe(Guid.Empty);
+            parsedSlug.ShouldBe("");
+        }
+    }
 }
