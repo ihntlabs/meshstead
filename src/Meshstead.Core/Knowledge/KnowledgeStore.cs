@@ -442,6 +442,14 @@ public sealed class KnowledgeStore(IQuerySession q)
             .Where(c => c.OrgId == orgId && c.ScopeKind == KnowledgeScopeKind.Personal && c.OwnerPersonId == personId)
             .Count();
 
+    /// <summary>Lists all personal knowledge collections owned by <paramref name="personId"/> for personal data export.</summary>
+    public static Task<IReadOnlyList<KnowledgeCollection>> ListPersonalForExportAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct) =>
+        ListPersonalForEraseAsync(session, orgId, personId, ct);
+
     /// <summary>Lists all personal knowledge collections owned by <paramref name="personId"/> for account erasure.</summary>
     public static Task<IReadOnlyList<KnowledgeCollection>> ListPersonalForEraseAsync(
         IQuerySession session,

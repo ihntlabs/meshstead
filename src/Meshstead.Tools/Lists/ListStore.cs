@@ -65,6 +65,20 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
     public static Task<long> CountInScopeAsync(Marten.Services.BatchQuerying.IBatchedQuery batch, string scope) =>
         batch.Query<SharedList>().Where(l => l.Scope == scope).Count();
 
+    /// <summary>The lists belonging directly to <paramref name="person"/>'s personal scope (<c>person:&lt;id&gt;</c>), by name.</summary>
+    public static async Task<IReadOnlyList<SharedList>> InPersonalScopeAsync(
+        IQuerySession q,
+        OrgId org,
+        PersonId person,
+        CancellationToken ct)
+    {
+        var scope = Scope.Person(person).ToString();
+        var all = await q.Query<SharedList>()
+            .Where(l => l.OrgId == org.Value && l.Scope == scope)
+            .ToListAsync(ct);
+        return [.. all.OrderBy(l => l.NameKey, StringComparer.Ordinal)];
+    }
+
     /// <summary>
     /// The lists that belong to <paramref name="room"/> and that <paramref name="viewer"/> may read, against <paramref name="org"/> as
     /// it is now: those whose <see cref="VisibilityOf"/> they pass. By name. For a download, which reads outside any turn.
