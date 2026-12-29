@@ -413,20 +413,46 @@ public sealed class SubagentToolRunner(
 
         var (cleaned, windowCut) = await CleanAsync(result.Content ?? "", services);
         var truncated = windowCut || cleaned.Length > cap;
+        var inlineCap = Math.Min(settings.InlineResultChars, cap);
+        var totalLength = windowCut ? (result.Content?.Length ?? cleaned.Length) : cleaned.Length;
         string finalText;
-        if (truncated)
+        string? contentId = null;
+        int? contentLength = null;
+        int? cutAtChars = null;
+        if (truncated || cleaned.Length > inlineCap)
         {
             var saved = await SpillAsync(
                 cleaned,
-                windowCut ? (result.Content?.Length ?? cleaned.Length) : cleaned.Length,
+                totalLength,
                 name,
                 resultScope,
                 request,
                 services,
                 ct);
-            finalText = cleaned.Length <= cap
-                ? (saved is null ? cleaned : $"{cleaned}\n{CutNotice(cap: null, saved)}")
-                : $"{Cut(cleaned, cap)}\n{CutNotice(cap, saved)}";
+            if (saved is not null)
+            {
+                var preview = Cut(cleaned, Math.Min(settings.PreviewChars, cap));
+                contentId = saved.Id;
+                contentLength = totalLength;
+                if (truncated)
+                {
+                    int? noticeCap = cleaned.Length <= cap ? null : cap;
+                    finalText = $"{preview}\n{CutNotice(noticeCap, saved)}";
+                    cutAtChars = noticeCap;
+                }
+                else
+                {
+                    finalText = preview;
+                }
+            }
+            else
+            {
+                finalText = !truncated
+                    ? cleaned
+                    : cleaned.Length <= cap
+                        ? cleaned
+                        : $"{Cut(cleaned, cap)}\n{CutNotice(cap, null)}";
+            }
         }
         else
         {
@@ -438,7 +464,10 @@ public sealed class SubagentToolRunner(
             finalText,
             resultScope,
             truncated,
-            callScope.LastSpawnedSubagentRunId);
+            callScope.LastSpawnedSubagentRunId,
+            ContentId: contentId,
+            ContentLength: contentLength,
+            CutAtChars: cutAtChars);
     }
 
     private async Task<bool> ClaimAsync(string runId, Guid threadId, string tool, CancellationToken ct)
@@ -468,7 +497,10 @@ public sealed class SubagentToolRunner(
                 reply.Content,
                 reply.Scope,
                 reply.Truncated,
-                Withheld: string.Equals(reply.Content, SubagentDelegationPolicy.WithheldResult, StringComparison.Ordinal));
+                Withheld: string.Equals(reply.Content, SubagentDelegationPolicy.WithheldResult, StringComparison.Ordinal),
+                ContentId: reply.ContentId,
+                ContentLength: reply.ContentLength,
+                CutAtChars: reply.CutAtChars);
         }
         return Uncertain(tool, roomScope);
     }
@@ -489,7 +521,10 @@ public sealed class SubagentToolRunner(
                 result.Outcome,
                 result.Content,
                 result.Scope,
-                result.Truncated);
+                result.Truncated,
+                ContentId: result.ContentId,
+                ContentLength: result.ContentLength,
+                CutAtChars: result.CutAtChars);
             session.Store(run);
             await session.SaveChangesAsync(CancellationToken.None);
         }

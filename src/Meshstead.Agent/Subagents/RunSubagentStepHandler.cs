@@ -196,9 +196,19 @@ public static class RunSubagentStepHandler
             var hasNextProvider = pick.Entry + 1 < baseAgent.Chain.Count;
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
+            IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs =
+                new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+            var hydratedSteps = steps;
+            if (artifacts is not null && steps.Count > 0)
+            {
+                var contentIds = ToolOutputHydrator.CollectSubagentContentIds(steps);
+                if (contentIds.Count > 0)
+                    hydratedOutputs = await artifacts.ReadBatchForAsync(contentIds, turnCtx, ct);
+                hydratedSteps = ToolOutputHydrator.HydrateSubagentSteps(steps, hydratedOutputs, includeReadHint: true);
+            }
             var prunedOutputs = await PruneAndArchiveStepsAsync(
-                run, steps, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
-            var prompt = BuildCleanPrompt(run, steps, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
+                run, hydratedSteps, hydratedOutputs, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
+            var prompt = BuildCleanPrompt(run, hydratedSteps, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
 
             IChatClient client;
             try
@@ -423,6 +433,9 @@ public static class RunSubagentStepHandler
                     Truncated = exec.Truncated,
                     Withheld = exec.Withheld,
                     SpawnedChildRunId = exec.SpawnedChildRunId,
+                    ContentId = exec.ContentId,
+                    ContentLength = exec.ContentLength,
+                    CutAtChars = exec.CutAtChars,
                 };
             }
 
@@ -831,6 +844,7 @@ public static class RunSubagentStepHandler
     private static async Task<IReadOnlyDictionary<(int Step, string CallId), string>?> PruneAndArchiveStepsAsync(
         SubagentRun run,
         IReadOnlyList<SubagentStepRecord> steps,
+        IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs,
         IReadOnlySet<PersonId> audience,
         OrgSnapshot orgSnapshot,
         CompactionSettings? compactionSettings,
@@ -861,6 +875,9 @@ public static class RunSubagentStepHandler
                 Scope = c.Scope,
                 Truncated = c.Truncated,
                 Withheld = c.Withheld,
+                ContentId = c.ContentId,
+                ContentLength = c.ContentLength,
+                CutAtChars = c.CutAtChars,
             })],
         }).ToList();
 
@@ -874,6 +891,7 @@ public static class RunSubagentStepHandler
         Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null;
         if (artifacts is not null)
         {
+            var liveArtifactIds = new HashSet<string>(StringComparer.Ordinal);
             var toArchive = new List<ArchivedToolOutput>(prunable.Count);
             foreach (var (_, call) in prunable)
             {
@@ -882,6 +900,13 @@ public static class RunSubagentStepHandler
                 if (!Scope.TryParse(call.Scope, out var parsedScope)
                     || !VisibilityPolicy.UsableFor(audience, Visibility.Of(parsedScope), orgSnapshot))
                     continue;
+
+                if (!string.IsNullOrEmpty(call.ContentId))
+                {
+                    if (hydratedOutputs.ContainsKey(call.ContentId))
+                        liveArtifactIds.Add(call.ContentId);
+                    continue;
+                }
 
                 toArchive.Add(new ArchivedToolOutput(
                     ArchivedToolOutput.IdFor(run.Id, call.CallId),
@@ -899,12 +924,8 @@ public static class RunSubagentStepHandler
                 try
                 {
                     await artifacts.EnsureArchivedBatchAsync(toArchive, ct);
-                    var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                    resolveArtifactId = (_, call) =>
-                    {
-                        var id = ArchivedToolOutput.IdFor(run.Id, call.CallId);
-                        return archivedIds.Contains(id) ? id : null;
-                    };
+                    foreach (var a in toArchive)
+                        liveArtifactIds.Add(a.Id);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -913,6 +934,17 @@ public static class RunSubagentStepHandler
                         string.Join(", ", toArchive.Select(a => a.Id)),
                         e.GetType().Name);
                 }
+            }
+
+            if (liveArtifactIds.Count > 0)
+            {
+                resolveArtifactId = (_, call) =>
+                {
+                    var id = !string.IsNullOrEmpty(call.ContentId)
+                        ? call.ContentId
+                        : ArchivedToolOutput.IdFor(run.Id, call.CallId);
+                    return liveArtifactIds.Contains(id) ? id : null;
+                };
             }
         }
 

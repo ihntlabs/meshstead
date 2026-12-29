@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Marten;
 using JasperFx;
+using Meshstead.Artifacts;
 using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -325,26 +326,29 @@ public static class ExecuteToolHandler
         // Cleaned before anything is cut, kept or sent: no cut can leave half a key, and no copy of it holds one.
         var (text, windowCut) = await CleanAsync(raw, cmd, services, settings, logger);
         var cap = ResultCap(settings, cmd);
-        if (text.Length <= cap && !windowCut)
+        var inlineCap = Math.Min(settings.InlineResultChars, cap);
+        var truncated = text.Length > cap || windowCut;
+        if (!truncated && text.Length <= inlineCap)
             return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown, Images = stepImages }, running);
 
-        // Too long for the prompt: cut, and kept whole as an artifact.
-        var cut = Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
+        // Exceeds inline threshold or prompt cap: store full text once in Artifact and keep only a surrogate-safe preview + ContentId on wire/events.
+        var totalLength = windowCut ? raw.Length : text.Length;
+        var baseReply = Reply(cmd, result.Outcome, "", result.Visibility, truncated: truncated)
             with { Parts = shown, Images = stepImages };
-        return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, settings, cap, clock, logger, ct), running);
+        return (await OffloadAsync(baseReply, text, totalLength, truncated, cmd, ctx, services, settings, cap, clock, logger, ct), running);
     }
 
     /// <summary>
-    /// Keeps <paramref name="whole"/> (up to <see cref="ToolSettings.MaxArtifactChars"/>; <paramref name="length"/> is how long the
-    /// result was, when <see cref="CleanAsync"/> scanned and kept only its start) as an artifact, and returns
-    /// <paramref name="cut"/> naming it. Its id is the call's (<see cref="ToolRun.IdFor"/>): a
-    /// call run again keeps one artifact. A write's run stores the answer that names it, so a later delivery gives the
-    /// same answer. When it can't be saved, the answer keeps the old notice, and only the artifact's id is logged.
+    /// Stores <paramref name="whole"/> (up to <see cref="ToolSettings.MaxArtifactChars"/>) once in <see cref="Artifact"/> and returns
+    /// <paramref name="baseReply"/> carrying only a surrogate-safe preview (<see cref="ToolSettings.PreviewChars"/>), <c>ContentId</c>,
+    /// <c>ContentLength</c>, and (when <paramref name="truncated"/>) <c>CutAtChars</c> + cut notice. If saving the artifact fails,
+    /// logs only the artifact ID and falls back to inline text so the call still answers.
     /// </summary>
-    private static async Task<ToolExecuted> SpillAsync(ToolExecuted cut, string whole, int length, ExecuteTool cmd, TurnContext ctx, IServiceProvider services,
-        ToolSettings settings, int cap, TimeProvider clock, ILogger logger, CancellationToken ct)
+    private static async Task<ToolExecuted> OffloadAsync(ToolExecuted baseReply, string whole, int length, bool truncated, ExecuteTool cmd,
+        TurnContext ctx, IServiceProvider services, ToolSettings settings, int cap, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
+        var previewCap = Math.Min(settings.PreviewChars, cap);
         try
         {
             var kept = Cut(whole, settings.MaxArtifactChars);
@@ -355,7 +359,7 @@ public static class ExecuteToolHandler
                 ThreadId = cmd.ThreadId,
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
-                Scope = cut.Scope,
+                Scope = baseReply.Scope,
                 Text = kept,
                 Length = length,
                 Cut = kept.Length < length,
@@ -363,13 +367,35 @@ public static class ExecuteToolHandler
                 CreatedAt = clock.GetUtcNow(),
             };
             await services.GetRequiredService<ArtifactStore>().SaveAsync(artifact, ct);
-            return cut with { Content = Cut(whole, cap) + "\n" + CutNotice(cap, artifact) };
+            var preview = Cut(whole, previewCap);
+            var content = truncated
+                ? $"{preview}\n{CutNotice(cap, artifact)}"
+                : preview;
+            return baseReply with
+            {
+                Content = content,
+                ContentId = artifact.Id,
+                ContentLength = length,
+                CutAtChars = truncated ? cap : null,
+            };
         }
         catch (Exception)
         {
             // The id only: never the result, nor an exception that might quote it.
-            logger.LogError("Artifact {ArtifactId} could not be saved; its result is answered cut, without it", id);
-            return cut;
+            if (truncated)
+                logger.LogError("Artifact {ArtifactId} could not be saved; its result is answered cut, without it", id);
+            else
+                logger.LogError("Artifact {ArtifactId} could not be saved; its result is answered inline, without it", id);
+            var fallbackContent = truncated
+                ? $"{Cut(whole, cap)}\n{CutNotice(cap, null)}"
+                : whole;
+            return baseReply with
+            {
+                Content = fallbackContent,
+                ContentId = null,
+                ContentLength = null,
+                CutAtChars = null,
+            };
         }
     }
 

@@ -101,6 +101,40 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
         }
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, HydratedToolOutput>> ReadBatchForAsync(
+        IReadOnlyCollection<string> ids,
+        TurnContext ctx,
+        CancellationToken ct)
+    {
+        var empty = new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+        if (ids.Count == 0 || ctx.Audience.Count == 0)
+            return empty;
+
+        var distinctIds = ids
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (distinctIds.Length == 0)
+            return empty;
+
+        await using var query = store.QuerySession();
+        var loaded = await query.LoadManyAsync<Artifact>(ct, distinctIds);
+        if (loaded.Count == 0)
+            return empty;
+
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        var result = new Dictionary<string, HydratedToolOutput>(loaded.Count, StringComparer.Ordinal);
+        foreach (var artifact in loaded)
+        {
+            if (artifact.OrgId != ctx.Org.Value || VisibilityOf(artifact) is not { } visibility)
+                continue;
+            if (VisibilityPolicy.UsableFor(ctx.Audience, visibility, org))
+                result[artifact.Id] = new HydratedToolOutput(artifact.Id, artifact.Text, artifact.Length, artifact.Cut);
+        }
+        return result;
+    }
+
     /// <summary>
     /// The artifact, or null when there is none with that id, it is in another org, or someone the turn speaks to may
     /// not see it. The three are never told apart.

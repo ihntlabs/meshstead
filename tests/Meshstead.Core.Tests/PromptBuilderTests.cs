@@ -1873,6 +1873,34 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void step_withholding_clears_offloaded_content_metadata_on_withheld_calls_while_preserving_visible_siblings()
+    {
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var withheld = Done("c1", "secret-preview");
+        withheld.Withheld = true;
+        withheld.ContentId = "turn1:c1";
+        withheld.ContentLength = 50_000;
+        withheld.CutAtChars = 64_000;
+
+        var visible = Done("c2", "public-preview");
+        visible.ContentId = "turn1:c2";
+        visible.ContentLength = 12_000;
+        visible.CutAtChars = null;
+
+        var step = Step(trigger, "jules", 1, withheld, visible);
+        var silenced = StepWithholding.Apply([step]).ShouldHaveSingleItem();
+
+        silenced.Calls[0].Content.ShouldBeNull();
+        silenced.Calls[0].ContentId.ShouldBeNull();
+        silenced.Calls[0].ContentLength.ShouldBeNull();
+        silenced.Calls[0].CutAtChars.ShouldBeNull();
+
+        silenced.Calls[1].Content.ShouldBe("public-preview");
+        silenced.Calls[1].ContentId.ShouldBe("turn1:c2");
+        silenced.Calls[1].ContentLength.ShouldBe(12_000);
+    }
+
+    [Fact]
     public void the_head_is_the_same_with_or_without_approvals()
     {
         var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");

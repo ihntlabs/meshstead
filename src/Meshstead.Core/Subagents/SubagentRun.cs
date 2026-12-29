@@ -35,6 +35,9 @@ public sealed class SubagentCall
     public bool Truncated { get; set; }
     public bool Withheld { get; set; }
     public Guid? SpawnedChildRunId { get; set; }
+    public string? ContentId { get; set; }
+    public int? ContentLength { get; set; }
+    public int? CutAtChars { get; set; }
 }
 
 /// <summary>

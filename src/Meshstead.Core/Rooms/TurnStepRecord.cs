@@ -32,6 +32,12 @@ public sealed class StepCall
     public string? ApprovedMode { get; set; }
     /// <summary>Validated image artifacts returned by this call for model vision inspection; null when none or withheld.</summary>
     public List<StepImageRef>? Images { get; set; }
+    /// <summary>Artifact ID (<c>"{turnId:N}:{callId}"</c>) holding full text when output exceeded inline threshold; null when inline or withheld.</summary>
+    public string? ContentId { get; set; }
+    /// <summary>Original character length of the full result before prompt/preview cuts; null when inline or withheld.</summary>
+    public int? ContentLength { get; set; }
+    /// <summary>Prompt cap (<c>MaxResultChars</c>) at which a truncated result was cut; null when not truncated or withheld.</summary>
+    public int? CutAtChars { get; set; }
 }
 
 /// <summary>
@@ -109,6 +115,9 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.Scope = c.Scope;
                 done.Truncated = c.Truncated;
                 done.Images = c.Images is { Count: > 0 } ? [.. c.Images] : null;
+                done.ContentId = c.ContentId;
+                done.ContentLength = c.ContentLength;
+                done.CutAtChars = c.CutAtChars;
                 break;
             case ApprovalRequested r when snapshot?.Calls.Find(x => x.CallId == r.CallId) is { } asked:
                 asked.State = StepCallState.AwaitingApproval;

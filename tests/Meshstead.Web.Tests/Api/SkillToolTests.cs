@@ -217,7 +217,7 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         viewed.Content.ShouldNotContain("THE-END");
         var artifact = ToolRun.IdFor(viewed.TurnId, "c1");
         viewed.Content.ShouldContain($"saved as artifact {artifact}");
-        var rest = await RanAsync(w.SkillCall(ArtifactReadTool.Name, new { id = artifact, offset = 72_000 }, w.Shared, audience,
+        var rest = await RanAsync(w.SkillCall(ArtifactReadTool.Name, new { id = artifact, offset = 78_000 }, w.Shared, audience,
             thread: thread, callId: "c2"));
         rest.Outcome.ShouldBe(ToolOutcome.Succeeded);
         rest.Content.ShouldContain("THE-END");

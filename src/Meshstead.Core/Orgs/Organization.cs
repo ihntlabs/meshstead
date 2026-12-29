@@ -5,8 +5,17 @@ namespace Meshstead.Orgs;
 /// <summary>Everyone sharing an install: the top level (a circle, a team). v1 serves one org per install.</summary>
 public sealed class Organization
 {
+    public const int DefaultToolOutputRetentionDays = 30;
+    public const int MaxToolOutputRetentionDays = 3650;
+
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
+
+    /// <summary>
+    /// Days before offloaded tool-output artifacts (<c>mt_doc_artifact</c>) are purged by the daily retention sweep.
+    /// <c>null</c> uses <see cref="DefaultToolOutputRetentionDays"/> (30 days); <c>0</c> keeps tool outputs until chat deletion.
+    /// </summary>
+    public int? ToolOutputRetentionDays { get; set; }
 
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
