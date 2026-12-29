@@ -154,4 +154,53 @@ describe('McpConnectionsSection', () => {
     expect(wrapper.get('[data-refresh-error]').text()).toBe('Grant revoked by provider.')
     expect(wrapper.get('[data-mcp-oauth-connect="slack"]').classes()).toContain('pointer-coarse:min-h-11')
   })
+
+  it('shows_accurate_revocation_copy_in_disconnect_confirm_dialog', async () => {
+    const { wrapper } = await mountSection({
+      'GET /api/me/mcp/oauth': {
+        status: 200,
+        body: [
+          {
+            slug: 'revocable',
+            name: 'Revocable MCP',
+            url: 'https://mcp.revocable.test/mcp',
+            ready: true,
+            connected: true,
+            connectedAt: '2026-12-10T10:00:00Z',
+            accessTokenExpiresAt: null,
+            hasRefreshToken: true,
+            grantedScopes: 'read',
+            needsReconnect: false,
+            supportsUpstreamRevocation: true,
+          },
+          {
+            slug: 'local_only',
+            name: 'No Revoke MCP',
+            url: 'https://mcp.norevoke.test/mcp',
+            ready: true,
+            connected: true,
+            connectedAt: '2026-12-10T10:00:00Z',
+            accessTokenExpiresAt: null,
+            hasRefreshToken: false,
+            grantedScopes: 'read',
+            needsReconnect: false,
+            supportsUpstreamRevocation: false,
+          },
+        ],
+      },
+    })
+
+    await wrapper.get('[data-mcp-oauth-disconnect="revocable"]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain('Meshstead will revoke this grant')
+    const cancelBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Cancel'))
+    cancelBtn?.click()
+    await flush()
+
+    await wrapper.get('[data-mcp-oauth-disconnect="local_only"]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain('does not advertise an OAuth revocation endpoint')
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
 })

@@ -68,6 +68,17 @@ const remove = useMutation({
 const busy = computed(() => connect.isPending.value || remove.isPending.value || startingOAuthKind.value !== null)
 const startingOAuthKind = shallowRef<string | null>(null)
 
+const removeDialogDescription = computed(() => {
+  const card = confirmingRemove.value
+  const revokesUpstream = typeof card?.supportsUpstreamRevocation === 'boolean'
+    ? card.supportsUpstreamRevocation
+    : Boolean(card?.connectedViaOAuth && card?.oauth?.supportsUpstreamRevocation)
+  if (revokesUpstream) {
+    return 'Your saved token will be deleted, Meshstead will revoke this OAuth grant with the provider, and agents will lose access to this service in your private chats until you reconnect.'
+  }
+  return "Your saved credentials will be removed and agents will lose access to this service in your private chats until you connect it again. Revoke the token in your provider's settings if it is no longer needed."
+})
+
 async function handleOAuthConnect(card: ServiceConnectionView, scopePreset: string | null) {
   startingOAuthKind.value = card.kind
   try {
@@ -144,7 +155,7 @@ function cardError(card: ServiceConnectionView): string | null {
     <ConfirmDialog
       :open="confirmingRemove !== null"
       :title="`Remove ${confirmingRemove?.displayName ?? 'service connection'}?`"
-      description="Agents will lose access to this service in your private chats until you connect it again."
+      :description="removeDialogDescription"
       confirm-label="Remove connection"
       confirming-label="Removing…"
       confirm-test-id="confirm-remove-service-connection"

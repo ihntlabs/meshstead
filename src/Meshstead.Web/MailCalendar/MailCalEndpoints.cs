@@ -4,6 +4,7 @@ using Marten;
 using Meshstead.Connections;
 using Meshstead.Jobs;
 using Meshstead.MailCalendar;
+using Meshstead.MailCalendar.Providers;
 using Meshstead.Orgs;
 using Meshstead.Tools;
 using Meshstead.Web.Connections;
@@ -34,26 +35,64 @@ public sealed record MailCalAccountView(
     bool SupportsCalendar,
     string MailAccessMode,
     DateTimeOffset ConnectedAt,
-    DateTimeOffset UpdatedAt)
+    DateTimeOffset UpdatedAt,
+    bool SupportsUpstreamRevocation = false,
+    string? ConnectedAppsUrl = null)
 {
-    public static MailCalAccountView Of(MailCalAccount a) => new(
-        a.Id,
-        a.Label,
-        a.Scope.ToString().ToLowerInvariant(),
-        a.AgentId,
-        a.AllowInSharedRoomsWithApproval,
-        a.Kind.ToString().ToLowerInvariant(),
-        a.AccountAddress,
-        a.Endpoint,
-        a.UseTls,
-        a.SmtpEndpoint,
-        a.SmtpUseTls,
-        a.DefaultCalendarId,
-        a.SupportsMail,
-        a.SupportsCalendar,
-        MailCalRules.FormatAccessMode(a.SupportsMail ? a.MailAccessMode : Meshstead.MailCalendar.MailAccessMode.Full),
-        a.ConnectedAt,
-        a.UpdatedAt);
+    public static MailCalAccountView Of(MailCalAccount a, bool hasSiblingGoogleAddress = false)
+    {
+        var isGoogle = a.Kind == MailCalAccountKind.Google;
+        return new(
+            a.Id,
+            a.Label,
+            a.Scope.ToString().ToLowerInvariant(),
+            a.AgentId,
+            a.AllowInSharedRoomsWithApproval,
+            a.Kind.ToString().ToLowerInvariant(),
+            a.AccountAddress,
+            a.Endpoint,
+            a.UseTls,
+            a.SmtpEndpoint,
+            a.SmtpUseTls,
+            a.DefaultCalendarId,
+            a.SupportsMail,
+            a.SupportsCalendar,
+            MailCalRules.FormatAccessMode(a.SupportsMail ? a.MailAccessMode : Meshstead.MailCalendar.MailAccessMode.Full),
+            a.ConnectedAt,
+            a.UpdatedAt,
+            SupportsUpstreamRevocation: isGoogle && !hasSiblingGoogleAddress && !string.IsNullOrWhiteSpace(GoogleMailCalOAuth.Descriptor.RevocationEndpoint),
+            ConnectedAppsUrl: isGoogle ? GoogleMailCalOAuth.Descriptor.ConnectedAppsUrl : null);
+    }
+
+    internal static async Task<IReadOnlyList<MailCalAccountView>> ListOfAsync(
+        OrgId org,
+        IReadOnlyList<MailCalAccount> accounts,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        if (accounts.Count == 0) return [];
+        Dictionary<string, int>? googleCounts = accounts.Any(a => a.Kind == MailCalAccountKind.Google)
+            ? await store.ListGoogleAddressCountsAsync(org, ct)
+            : null;
+        return [.. accounts.Select(a => Of(
+            a,
+            hasSiblingGoogleAddress: googleCounts is not null
+                && a.Kind == MailCalAccountKind.Google
+                && !string.IsNullOrWhiteSpace(a.AccountAddress)
+                && googleCounts.TryGetValue(a.AccountAddress.Trim(), out var count)
+                && count > 1))];
+    }
+
+    internal static async Task<bool> HasSiblingGoogleAddressAsync(
+        MailCalAccount account,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        if (account.Kind != MailCalAccountKind.Google || string.IsNullOrWhiteSpace(account.AccountAddress))
+            return false;
+        var others = await store.ListGoogleAddressesAsync(new OrgId(account.OrgId), [account.Id], ct);
+        return others.Contains(account.AccountAddress.Trim());
+    }
 }
 
 public sealed record MailCalAccountInput(
@@ -87,11 +126,14 @@ public sealed record MailCalNotifyAccepted(Guid AccountId) : AcceptResponse("/ap
 public sealed record PutMailCalPlan(
     MailCalAccountStore.PreparedUpsert Upsert,
     InternalDestination? NewDestination,
-    DestinationAudit? DestinationAudit);
+    DestinationAudit? DestinationAudit,
+    bool HasSiblingGoogleAddress = false);
+
+public sealed record LoadedMailCalAccount(MailCalAccount Account, bool HasSiblingGoogleAddress = false);
 
 public static class ListMailCalAccountsEndpoint
 {
-    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccountView>> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
         MailCalAccountStore store,
@@ -99,17 +141,18 @@ public static class ListMailCalAccountsEndpoint
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
         if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
-        return await store.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+        var orgId = new OrgId(caller.OrgId);
+        var accounts = await store.ListAsync(orgId, new PersonId(caller.Id), ct);
+        return await MailCalAccountView.ListOfAsync(orgId, accounts, store, ct);
     }
 
     [WolverineGet("/api/me/mail-calendar")]
-    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
-        [.. accounts.Select(MailCalAccountView.Of)];
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccountView> views) => views;
 }
 
 public static class ListSharedMailCalAccountsEndpoint
 {
-    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccountView>> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
         MailCalAccountStore store,
@@ -117,17 +160,18 @@ public static class ListSharedMailCalAccountsEndpoint
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
         if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
-        return await store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+        var orgId = new OrgId(caller.OrgId);
+        var accounts = await store.ListSharedInOrgAsync(orgId, ct);
+        return await MailCalAccountView.ListOfAsync(orgId, accounts, store, ct);
     }
 
     [WolverineGet("/api/mail-calendar/shared")]
-    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
-        [.. accounts.Select(MailCalAccountView.Of)];
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccountView> views) => views;
 }
 
 public static class SetMailCalSharedRoomsEndpoint
 {
-    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+    public static async Task<(ProblemDetails, LoadedMailCalAccount?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
         IQuerySession session,
@@ -138,24 +182,27 @@ public static class SetMailCalSharedRoomsEndpoint
         if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId))
             return (Refusals.NotFound(), null);
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
-        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+        if (account is null) return (Refusals.NotFound(), null);
+        var hasSibling = await MailCalAccountView.HasSiblingGoogleAddressAsync(account, store, ct);
+        return (WolverineContinue.NoProblems, new LoadedMailCalAccount(account, hasSibling));
     }
 
     [WolverinePut("/api/me/mail-calendar/{id}/shared-rooms")]
     public static (MailCalAccountView, Update<MailCalAccount>) Put(
         SetSharedRoomApprovalInput input,
-        [NotBody] MailCalAccount account,
+        [NotBody] LoadedMailCalAccount loaded,
         TimeProvider clock)
     {
+        var account = loaded.Account;
         account.AllowInSharedRoomsWithApproval = input.AllowInSharedRoomsWithApproval;
         account.UpdatedAt = clock.GetUtcNow();
-        return (MailCalAccountView.Of(account), Storage.Update(account));
+        return (MailCalAccountView.Of(account, loaded.HasSiblingGoogleAddress), Storage.Update(account));
     }
 }
 
 public static class SetMailCalAccessModeEndpoint
 {
-    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+    public static async Task<(ProblemDetails, LoadedMailCalAccount?)> LoadAsync(
         Guid id,
         SetMailAccessModeInput? input,
         [NotBody] Person caller,
@@ -172,19 +219,21 @@ public static class SetMailCalAccessModeEndpoint
             return (Refusals.BadRequest("Calendar-only accounts do not have a mail access mode."), null);
         if (input is null || !MailCalRules.TryParseAccessMode(input.MailAccessMode, out _))
             return (Refusals.BadRequest("Mail access mode must be 'full', 'draft_only', or 'read_only'."), null);
-        return (WolverineContinue.NoProblems, account);
+        var hasSibling = await MailCalAccountView.HasSiblingGoogleAddressAsync(account, store, ct);
+        return (WolverineContinue.NoProblems, new LoadedMailCalAccount(account, hasSibling));
     }
 
     [WolverinePut("/api/me/mail-calendar/{id}/access-mode")]
     public static (MailCalAccountView, Update<MailCalAccount>) Put(
         SetMailAccessModeInput input,
-        [NotBody] MailCalAccount account,
+        [NotBody] LoadedMailCalAccount loaded,
         TimeProvider clock)
     {
+        var account = loaded.Account;
         MailCalRules.TryParseAccessMode(input.MailAccessMode, out var mode);
         account.MailAccessMode = mode;
         account.UpdatedAt = clock.GetUtcNow();
-        return (MailCalAccountView.Of(account), Storage.Update(account));
+        return (MailCalAccountView.Of(account, loaded.HasSiblingGoogleAddress), Storage.Update(account));
     }
 }
 
@@ -225,7 +274,7 @@ public static class PutMailCalAccountEndpoint
         MailCalAccountInput input,
         [NotBody] PutMailCalPlan plan) =>
         (
-            MailCalAccountView.Of(plan.Upsert.Account),
+            MailCalAccountView.Of(plan.Upsert.Account, plan.HasSiblingGoogleAddress),
             plan.Upsert.ToOp(),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
             plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
@@ -360,7 +409,8 @@ internal static class MailCalPutHelper
                 return (Refusals.BadRequest(verify.Error ?? "Could not verify the mail/calendar credentials."), null);
         }
 
-        return (WolverineContinue.NoProblems, new PutMailCalPlan(candidate, newDest, audit));
+        var hasSiblingGoogle = await MailCalAccountView.HasSiblingGoogleAddressAsync(candidate.Account, store, ct);
+        return (WolverineContinue.NoProblems, new PutMailCalPlan(candidate, newDest, audit, hasSiblingGoogle));
     }
 
     private static async Task<ProblemDetails?> ClassifyAndPinHostAsync(
@@ -422,20 +472,39 @@ internal static class MailCalPutHelper
     }
 }
 
+public sealed record DeleteMailCalAccountPlan(MailCalAccount Account, PreparedOAuthRevocation? Revocation);
+
 public static class DeleteMailCalAccountEndpoint
 {
-    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+    public static async Task<(ProblemDetails, DeleteMailCalAccountPlan?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
         MailCalAccountStore store,
+        OAuthRevocationStore revocations,
+        IOAuthAppCatalog catalog,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
-        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+        if (account is null)
+            return (Refusals.NotFound(), null);
+
+        var revocation = await revocations.PrepareForMailCalAsync(account, store, catalog, clock.GetUtcNow(), ct);
+        return (WolverineContinue.NoProblems, new DeleteMailCalAccountPlan(account, revocation));
     }
 
     [WolverineDelete("/api/me/mail-calendar/{id}"), EmptyResponse]
-    public static IMartenOp Delete([NotBody] MailCalAccount account) => MailCalAccountStore.DeleteOp(account);
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Delete([NotBody] DeleteMailCalAccountPlan plan)
+    {
+        List<IMartenOp> ops = [MailCalAccountStore.DeleteOp(plan.Account)];
+        var cascade = new OutgoingMessages();
+        if (plan.Revocation is not null)
+        {
+            ops.Add(plan.Revocation.ToOp());
+            cascade.Add(plan.Revocation.Message);
+        }
+        return (ops, cascade);
+    }
 }
 
 public static class CheckMailCalAccountEndpoint

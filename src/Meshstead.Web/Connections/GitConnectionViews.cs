@@ -20,7 +20,11 @@ public sealed record GitConnectionInput(string Secret)
 /// </summary>
 public sealed record OAuthScopeOptionView(string Id, string Label);
 
-public sealed record ConnectionOAuthView(bool Available, IReadOnlyList<OAuthScopeOptionView> ScopeOptions);
+public sealed record ConnectionOAuthView(
+    bool Available,
+    IReadOnlyList<OAuthScopeOptionView> ScopeOptions,
+    bool SupportsUpstreamRevocation = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConnectedAppsUrl = null);
 
 public sealed record GitConnectionView(
     Guid? Id, string Kind, string DisplayName, string SecretLabel, string SecretHelp,
@@ -29,16 +33,36 @@ public sealed record GitConnectionView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReconnectRequired = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? AccessTokenExpiresAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasRefreshToken = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ConnectedViaOAuth = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SupportsUpstreamRevocation = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConnectedAppsUrl = null)
 {
     /// <summary>The card for <paramref name="kind"/>: <paramref name="connection"/>'s state where the caller has connected one.</summary>
-    public static GitConnectionView Of(IGitConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
-        connection?.Id, kind.Id, kind.DisplayName, kind.SecretLabel, kind.SecretHelp, kind.HelpUrl,
-        connection?.Account, connection?.ConnectedAt, oauth,
-        connection?.ReconnectRequired ?? false,
-        connection?.AccessTokenExpiresAt,
-        connection?.RefreshTokenBlobId is not null,
-        connection?.LastRefreshError);
+    public static GitConnectionView Of(IGitConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null)
+    {
+        var oauthKind = kind as IOAuthConnectionKind;
+        var connectedViaOAuth = connection?.ConnectedViaOAuth ?? false;
+        var isOAuthConnection = connection is not null && (connection.ConnectedViaOAuth || connection.RefreshTokenBlobId is not null);
+        var supportsUpstreamRevocation = isOAuthConnection
+            && oauthKind is not null
+            && !string.IsNullOrWhiteSpace(oauthKind.OAuth.RevocationEndpoint)
+            && (oauthKind.OAuth.RevocationProtocol != OAuthRevocationProtocol.GitHubAppToken || oauth?.Available == true);
+        var connectedAppsUrl = isOAuthConnection
+            ? oauthKind?.OAuth.ConnectedAppsUrl
+            : null;
+
+        return new(
+            connection?.Id, kind.Id, kind.DisplayName, kind.SecretLabel, kind.SecretHelp, kind.HelpUrl,
+            connection?.Account, connection?.ConnectedAt, oauth,
+            connection?.ReconnectRequired ?? false,
+            connection?.AccessTokenExpiresAt,
+            connection?.RefreshTokenBlobId is not null,
+            connection?.LastRefreshError,
+            connectedViaOAuth,
+            supportsUpstreamRevocation,
+            connectedAppsUrl);
+    }
 }
 
 /// <summary>

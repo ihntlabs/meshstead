@@ -53,6 +53,10 @@ internal static class ConnectionOAuthViewBuilder
         var scopes = oauthKind.OAuth.ScopeOptions?
             .Select(s => new OAuthScopeOptionView(s.Id, s.Label))
             .ToList() ?? [];
-        return new ConnectionOAuthView(true, scopes);
+        return new ConnectionOAuthView(
+            true,
+            scopes,
+            !string.IsNullOrWhiteSpace(oauthKind.OAuth.RevocationEndpoint),
+            oauthKind.OAuth.ConnectedAppsUrl);
     }
 }

@@ -34,26 +34,46 @@ public sealed record ServiceConnectionView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReconnectRequired = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] DateTimeOffset? AccessTokenExpiresAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasRefreshToken = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string? LastRefreshError = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ConnectedViaOAuth = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SupportsUpstreamRevocation = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConnectedAppsUrl = null)
 {
     /// <summary>Builds the card view for <paramref name="kind"/> and optional <paramref name="connection"/>.</summary>
-    public static ServiceConnectionView Of(IConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null) => new(
-        connection?.Id,
-        kind.Id,
-        kind.DisplayName,
-        kind.SecretLabel,
-        kind.SecretHelp,
-        kind.HelpUrl,
-        kind.AddressLabel,
-        kind.AddressHelp,
-        kind.Hosts.Count == 0 ? connection?.Origins.FirstOrDefault() : null,
-        connection?.Account,
-        connection?.ConnectedAt,
-        oauth,
-        connection?.ReconnectRequired ?? false,
-        connection?.AccessTokenExpiresAt,
-        connection?.RefreshTokenBlobId is not null,
-        connection?.LastRefreshError);
+    public static ServiceConnectionView Of(IConnectionKind kind, Connection? connection, ConnectionOAuthView? oauth = null)
+    {
+        var oauthKind = kind as IOAuthConnectionKind;
+        var connectedViaOAuth = connection?.ConnectedViaOAuth ?? false;
+        var isOAuthConnection = connection is not null && (connection.ConnectedViaOAuth || connection.RefreshTokenBlobId is not null);
+        var supportsUpstreamRevocation = isOAuthConnection
+            && oauthKind is not null
+            && !string.IsNullOrWhiteSpace(oauthKind.OAuth.RevocationEndpoint)
+            && (oauthKind.OAuth.RevocationProtocol != OAuthRevocationProtocol.GitHubAppToken || oauth?.Available == true);
+        var connectedAppsUrl = isOAuthConnection
+            ? oauthKind?.OAuth.ConnectedAppsUrl
+            : null;
+
+        return new(
+            connection?.Id,
+            kind.Id,
+            kind.DisplayName,
+            kind.SecretLabel,
+            kind.SecretHelp,
+            kind.HelpUrl,
+            kind.AddressLabel,
+            kind.AddressHelp,
+            kind.Hosts.Count == 0 ? connection?.Origins.FirstOrDefault() : null,
+            connection?.Account,
+            connection?.ConnectedAt,
+            oauth,
+            connection?.ReconnectRequired ?? false,
+            connection?.AccessTokenExpiresAt,
+            connection?.RefreshTokenBlobId is not null,
+            connection?.LastRefreshError,
+            connectedViaOAuth,
+            supportsUpstreamRevocation,
+            connectedAppsUrl);
+    }
 }
 
 /// <summary>

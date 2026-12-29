@@ -182,6 +182,7 @@ public static class ToolsServices
         });
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
+        services.AddScoped<OAuthRevocationStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
         services.AddScoped<Meshstead.Secrets.UserSecretStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();

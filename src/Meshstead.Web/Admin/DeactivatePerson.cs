@@ -43,7 +43,8 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<Connection> PersonalConnections,
     IReadOnlyList<McpOAuthToken> McpOAuthTokens,
     IReadOnlyList<MailCalAccount> PersonalMailCalAccounts,
-    IReadOnlyList<UserSecret> PersonalSecrets);
+    IReadOnlyList<UserSecret> PersonalSecrets,
+    IReadOnlyList<PreparedOAuthRevocation> PendingRevocations);
 
 public static class DeactivatePersonEndpoint
 {
@@ -60,9 +61,15 @@ public static class DeactivatePersonEndpoint
         SshWorkspaceTargetStore sshTargets,
         WorkspaceBindingStore workspaceBindings,
         ConnectionStore connectionStore,
+        McpServerStore mcpServers,
         McpOAuthTokenStore mcpTokens,
         MailCalAccountStore mailCalAccounts,
         UserSecretStore userSecrets,
+        OAuthRevocationStore revocations,
+        IOAuthAppCatalog oauthCatalog,
+        IOAuthClientResolver oauthClients,
+        IEnumerable<IConnectionKind> connectionKinds,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -100,6 +107,22 @@ public static class DeactivatePersonEndpoint
         var ownedMailCal = await mailCalAccounts.ListAsync(orgId, targetPersonId, ct);
         var ownedSecrets = await userSecrets.ListAsync(orgId, targetPersonId, ct);
 
+        var now = clock.GetUtcNow();
+        var pendingRevocations = new List<PreparedOAuthRevocation>();
+        foreach (var conn in ownedConnections)
+        {
+            if (await revocations.PrepareForConnectionAsync(conn, connectionStore, connectionKinds, oauthClients, now, ct) is { } rev)
+                pendingRevocations.Add(rev);
+        }
+        if (ownedMcpTokens.Count > 0)
+        {
+            var serversById = (await mcpServers.ListAsync(orgId, ct)).ToDictionary(s => s.Id);
+            pendingRevocations.AddRange(await revocations.PrepareForMcpTokensAsync(
+                ownedMcpTokens, serversById, mcpTokens, mcpServers, now, ct));
+        }
+        pendingRevocations.AddRange(await revocations.PrepareForMailCalAccountsAsync(
+            ownedMailCal, mailCalAccounts, oauthCatalog, now, ct));
+
         return (
             WolverineContinue.NoProblems,
             new TargetPerson(target),
@@ -116,7 +139,8 @@ public static class DeactivatePersonEndpoint
                 ownedConnections,
                 ownedMcpTokens,
                 ownedMailCal,
-                ownedSecrets));
+                ownedSecrets,
+                pendingRevocations));
     }
 
     public static ProblemDetails Validate(
@@ -208,6 +232,11 @@ public static class DeactivatePersonEndpoint
             ops.Add(MartenOps.Store(key));
         }
         var cascade = new OutgoingMessages();
+        foreach (var rev in ctx.PendingRevocations)
+        {
+            ops.Add(rev.ToOp());
+            cascade.Add(rev.Message);
+        }
         foreach (var device in ctx.ActiveDevices)
         {
             device.RevokedAt = now;

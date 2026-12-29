@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckCircle2, Mail, Pencil, RefreshCw, Trash2, XCircle } from '@lucide/vue'
+import { CheckCircle2, ExternalLink, Mail, Pencil, RefreshCw, Trash2, XCircle } from '@lucide/vue'
 import { computed, useId } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -87,6 +87,17 @@ const scopeLabel = computed(() => {
           Default calendar: <span class="font-mono">{{ account.defaultCalendarId }}</span>
         </p>
         <p class="text-xs text-muted-foreground">Connected {{ connectedDate }}</p>
+        <a
+          v-if="!readonly && account.connectedAppsUrl"
+          data-connected-apps-link
+          :href="account.connectedAppsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          <span>{{ account.kind === 'google' ? 'Manage Google access' : 'Manage app access' }}</span>
+          <ExternalLink class="size-3" />
+        </a>
 
         <div
           v-if="account.scope === 'personal' && !readonly"

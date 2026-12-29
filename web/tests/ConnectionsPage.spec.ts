@@ -744,4 +744,57 @@ describe('Service connections', () => {
     await haReconnect.trigger('click')
     expect(ha.find('#token-home_assistant').exists()).toBe(true)
   })
+
+  it('shows_connected_apps_link_and_revocation_aware_remove_dialog_for_oauth_vs_pat_github', async () => {
+    const { wrapper } = await mountPage([
+      githubCard({
+        id: 'gh-oauth',
+        account: 'jeffcj',
+        connectedAt: '2030-11-20T08:00:00Z',
+        connectedViaOAuth: true,
+        supportsUpstreamRevocation: true,
+        connectedAppsUrl: 'https://github.com/settings/applications',
+        oauth: {
+          available: true,
+          scopeOptions: [{ id: 'repo', label: 'Repos' }],
+          supportsUpstreamRevocation: true,
+          connectedAppsUrl: 'https://github.com/settings/applications',
+        },
+      }),
+      gitlabCard({
+        id: 'gl-pat',
+        account: 'jeffgl',
+        connectedAt: '2030-11-20T08:00:00Z',
+        connectedViaOAuth: false,
+        supportsUpstreamRevocation: false,
+        connectedAppsUrl: null,
+        oauth: {
+          available: true,
+          scopeOptions: [{ id: 'api', label: 'API' }],
+          supportsUpstreamRevocation: true,
+          connectedAppsUrl: 'https://gitlab.example/oauth/applications',
+        },
+      }),
+    ])
+
+    const gh = cardOf(wrapper, 'github')
+    const appsLink = gh.get('a[data-connected-apps-link]')
+    expect(appsLink.attributes('href')).toBe('https://github.com/settings/applications')
+    expect(appsLink.attributes('target')).toBe('_blank')
+    expect(appsLink.attributes('rel')).toContain('noopener')
+    expect(appsLink.text()).toContain('Manage app access')
+
+    await gh.get('button[data-remove]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain('Meshstead will revoke this OAuth grant')
+    const cancelBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Cancel'))
+    cancelBtn?.click()
+    await flush()
+
+    const gl = cardOf(wrapper, 'gitlab')
+    expect(gl.find('a[data-connected-apps-link]').exists()).toBe(false)
+    await gl.get('button[data-remove]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain("revoke it in your provider's settings")
+  })
 })

@@ -401,6 +401,7 @@ public static class AdminPutMcpEndpoint
             AuthorizationEndpoint = discovered.AuthorizationEndpoint,
             TokenEndpoint = discovered.TokenEndpoint,
             RegistrationEndpoint = discovered.RegistrationEndpoint,
+            RevocationEndpoint = discovered.RevocationEndpoint,
             ClientId = clientId,
             Scopes = manualScopes ?? discovered.DefaultScopes,
             DynamicallyRegistered = dynamicallyRegistered,
@@ -427,18 +428,34 @@ public static class AdminPutMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/mcp/{slug}")]
-    public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>)> Put(
+    public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>, OutgoingMessages)> Put(
         McpServerInput input,
         [NotBody] Plan plan,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpServerStore serverStore,
         McpOAuthTokenStore tokenStore,
+        OAuthRevocationStore revocations,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var org = new OrgId(plan.Prepared.Server.OrgId);
+        var outgoing = new OutgoingMessages();
         if (plan.Prepared.InvalidateUserTokens)
-            await tokenStore.StageDeleteForServerAsync(session, org, plan.Prepared.Server.Id, ct);
+        {
+            if (plan.Prepared.Existing is { } previousServer)
+            {
+                var revMsgs = await McpServerDeletion.StageTokenRevocationsAndDeleteAsync(
+                    session, tokenStore, serverStore, revocations, previousServer, clock.GetUtcNow(), ct);
+                foreach (var msg in revMsgs)
+                    outgoing.Add(msg);
+            }
+            else
+            {
+                await tokenStore.StageDeleteForServerAsync(session, org, plan.Prepared.Server.Id, ct);
+            }
+        }
 
         plan.Prepared.Execute(session);
         health.ResetServer(org, plan.Prepared.Server.Slug);
@@ -447,7 +464,8 @@ public static class AdminPutMcpEndpoint
         return (
             McpServerView.Of(plan.Prepared.Server, health.GetServerHealth(org, plan.Prepared.Server.Slug)),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
-            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>());
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>(),
+            outgoing);
     }
 
     private static async Task<(ProblemDetails, Plan?)> LoadStdioAsync(
@@ -848,14 +866,20 @@ public static class AdminDeleteMcpEndpoint
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpServerStore serverStore,
         McpOAuthTokenStore tokenStore,
+        OAuthRevocationStore revocations,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var org = new OrgId(server.OrgId);
-        await McpServerDeletion.StageAsync(session, tokenStore, server, ct);
+        var deletion = await McpServerDeletion.StageAsync(
+            session, tokenStore, serverStore, revocations, server, clock.GetUtcNow(), ct);
         health.ResetServer(org, server.Slug);
 
         var outgoing = new OutgoingMessages();
+        foreach (var msg in deletion.RevocationMessages)
+            outgoing.Add(msg);
         if (server.Transport == McpTransportKind.Stdio)
         {
             await stdioClient.EvictAsync(org, server.Slug, ct);

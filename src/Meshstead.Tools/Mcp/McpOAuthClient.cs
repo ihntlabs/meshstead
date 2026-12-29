@@ -14,7 +14,8 @@ public sealed record McpOAuthDiscoveryResult(
     string AuthorizationEndpoint,
     string TokenEndpoint,
     string? RegistrationEndpoint,
-    string? DefaultScopes);
+    string? DefaultScopes,
+    string? RevocationEndpoint = null);
 
 public sealed record McpOAuthRegistrationResult(
     string ClientId,
@@ -62,6 +63,15 @@ public interface IMcpOAuthClient
         string? clientSecret,
         string refreshToken,
         string resource,
+        IReadOnlyList<ApprovedDestination> destinations,
+        CancellationToken ct);
+
+    Task<OAuthRevocationOutcome> RevokeTokenAsync(
+        Uri revocationEndpoint,
+        string? clientId,
+        string? clientSecret,
+        string token,
+        string? tokenTypeHint,
         IReadOnlyList<ApprovedDestination> destinations,
         CancellationToken ct);
 }
@@ -223,6 +233,17 @@ public sealed partial class McpOAuthClient(IConnectionTransport transport) : IMc
                 normalizedReg = regUri.ToString();
             }
 
+            string? normalizedRev = null;
+            var revEndpointRaw = root.TryGetProperty("revocation_endpoint", out var revProp) && revProp.ValueKind == JsonValueKind.String
+                ? revProp.GetString()?.Trim()
+                : null;
+            if (!string.IsNullOrWhiteSpace(revEndpointRaw)
+                && McpRules.TryNormalizeUrl(revEndpointRaw, out var revUri, out _)
+                && IsSecureAuthEndpoint(revUri, destinations))
+            {
+                normalizedRev = revUri.ToString();
+            }
+
             if (root.TryGetProperty("code_challenge_methods_supported", out var methodsEl)
                 && methodsEl.ValueKind == JsonValueKind.Array)
             {
@@ -239,7 +260,8 @@ public sealed partial class McpOAuthClient(IConnectionTransport transport) : IMc
                 authUri.ToString(),
                 tokenUri.ToString(),
                 normalizedReg,
-                defaultScopes);
+                defaultScopes,
+                normalizedRev);
         }
     }
 
@@ -337,6 +359,61 @@ public sealed partial class McpOAuthClient(IConnectionTransport transport) : IMc
             form["client_secret"] = clientSecret;
 
         return PostTokenAsync(tokenEndpoint, form, destinations, ct);
+    }
+
+    public async Task<OAuthRevocationOutcome> RevokeTokenAsync(
+        Uri revocationEndpoint,
+        string? clientId,
+        string? clientSecret,
+        string token,
+        string? tokenTypeHint,
+        IReadOnlyList<ApprovedDestination> destinations,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(token) || !IsSecureAuthEndpoint(revocationEndpoint, destinations))
+            return OAuthRevocationOutcome.PermanentFailure;
+
+        var form = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["token"] = token,
+        };
+        if (!string.IsNullOrWhiteSpace(tokenTypeHint))
+            form["token_type_hint"] = tokenTypeHint;
+        if (!string.IsNullOrWhiteSpace(clientId))
+            form["client_id"] = clientId;
+        if (!string.IsNullOrWhiteSpace(clientSecret))
+            form["client_secret"] = clientSecret;
+
+        using var http = CreateClient(destinations);
+        using var req = new HttpRequestMessage(HttpMethod.Post, revocationEndpoint)
+        {
+            Content = new FormUrlEncodedContent(form),
+        };
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        req.Headers.UserAgent.ParseAdd("Meshstead");
+
+        HttpResponseMessage res;
+        try
+        {
+            res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new OAuthRevocationTransientException("OAuth revocation endpoint timed out.");
+        }
+        catch (FetchRefusedException)
+        {
+            return OAuthRevocationOutcome.PermanentFailure;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new OAuthRevocationTransientException("Could not reach OAuth revocation endpoint.");
+        }
+
+        using (res)
+        {
+            return OAuthRevocationHttp.ClassifyStatus(res.StatusCode);
+        }
     }
 
     private async Task<McpOAuthTokenExchangeResult> PostTokenAsync(

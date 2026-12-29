@@ -1,5 +1,12 @@
 namespace Meshstead.Connections;
 
+/// <summary>Protocol used to revoke an upstream OAuth grant on disconnect.</summary>
+public enum OAuthRevocationProtocol
+{
+    Rfc7009 = 0,
+    GitHubAppToken = 1,
+}
+
 /// <summary>One selectable OAuth scope preset presented to the user before redirecting to the provider.</summary>
 public sealed record OAuthScopeOption(string Id, string Label, string Scope);
 
@@ -18,7 +25,10 @@ public sealed record OAuthAppDescriptor(
     bool UsePkce = false,
     IReadOnlyList<OAuthScopeOption>? ScopeOptions = null,
     string? DefaultReturnUrl = null,
-    string? PluginId = null);
+    string? PluginId = null,
+    string? RevocationEndpoint = null,
+    OAuthRevocationProtocol RevocationProtocol = OAuthRevocationProtocol.Rfc7009,
+    string? ConnectedAppsUrl = null);
 
 /// <summary>
 /// Optional capability implemented by an <see cref="IConnectionKind"/> that supports one-click OAuth 2.0 connection

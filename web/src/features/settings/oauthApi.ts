@@ -73,6 +73,7 @@ export type McpOAuthConnectionView = {
   needsReconnect: boolean
   reconnectRequired?: boolean
   lastRefreshError?: string | null
+  supportsUpstreamRevocation?: boolean
 }
 
 export const listMyMcpOAuth = () => api<McpOAuthConnectionView[]>('/api/me/mcp/oauth')

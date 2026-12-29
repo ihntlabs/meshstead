@@ -67,10 +67,15 @@ public static class ErasePersonHandler
         IOrgSnapshotSource snapshots,
         ConnectionStore connectionStore,
         UserSecretStore userSecrets,
+        McpServerStore mcpServers,
         McpOAuthTokenStore mcpTokens,
         MailCalAccountStore mailCalAccounts,
         BrowserProfileStore browserProfiles,
         SshWorkspaceTargetStore sshTargets,
+        OAuthRevocationStore revocations,
+        IOAuthAppCatalog oauthCatalog,
+        IOAuthClientResolver oauthClients,
+        IEnumerable<IConnectionKind> connectionKinds,
         CancellationToken ct)
     {
         var personId = m.PersonId;
@@ -349,13 +354,42 @@ public static class ErasePersonHandler
         // 4. Secrets, connections, personal devices, agents, and workspaces.
         var orgIdVal = new OrgId(orgId);
         var personIdVal = new PersonId(personId);
-        foreach (var conn in await connectionStore.ListAsync(orgIdVal, personIdVal, ct))
+        var personalConnections = await connectionStore.ListAsync(orgIdVal, personIdVal, ct);
+        var personalMcpTokens = await mcpTokens.ListForPersonAsync(orgIdVal, personIdVal, ct);
+        var personalMailCal = await mailCalAccounts.ListAsync(orgIdVal, personIdVal, ct);
+
+        // Stage durable upstream OAuth grant revocations BEFORE deleting the source credentials.
+        // PendingOAuthRevocation blobs use Owner = Guid.Empty so the person-owned SecretBlob backstop below preserves them.
+        foreach (var conn in personalConnections)
+        {
+            if (await revocations.PrepareForConnectionAsync(conn, connectionStore, connectionKinds, oauthClients, now, ct) is { } rev)
+            {
+                rev.Execute(session);
+                messages.Add(rev.Message);
+            }
+        }
+        if (personalMcpTokens.Count > 0)
+        {
+            var serversById = (await mcpServers.ListAsync(orgIdVal, ct)).ToDictionary(s => s.Id);
+            foreach (var rev in await revocations.PrepareForMcpTokensAsync(personalMcpTokens, serversById, mcpTokens, mcpServers, now, ct))
+            {
+                rev.Execute(session);
+                messages.Add(rev.Message);
+            }
+        }
+        foreach (var rev in await revocations.PrepareForMailCalAccountsAsync(personalMailCal, mailCalAccounts, oauthCatalog, now, ct))
+        {
+            rev.Execute(session);
+            messages.Add(rev.Message);
+        }
+
+        foreach (var conn in personalConnections)
             ConnectionStore.RemoveOp(conn).Execute(session);
         foreach (var op in UserSecretStore.RemoveOps(await userSecrets.ListAsync(orgIdVal, personIdVal, ct)))
             op.Execute(session);
-        foreach (var op in McpOAuthTokenStore.RemoveOps(await mcpTokens.ListForPersonAsync(orgIdVal, personIdVal, ct)))
+        foreach (var op in McpOAuthTokenStore.RemoveOps(personalMcpTokens))
             op.Execute(session);
-        foreach (var op in MailCalAccountStore.RemoveOps(await mailCalAccounts.ListAsync(orgIdVal, personIdVal, ct)))
+        foreach (var op in MailCalAccountStore.RemoveOps(personalMailCal))
             op.Execute(session);
         foreach (var op in BrowserProfileStore.RemoveOps(await browserProfiles.ListForOwnerAsync(session, orgId, personId, ct)))
             op.Execute(session);

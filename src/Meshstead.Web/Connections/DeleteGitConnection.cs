@@ -9,6 +9,8 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.Connections;
 
+public sealed record DeleteConnectionPlan(Connection Connection, PreparedOAuthRevocation? Revocation);
+
 public static class DeleteGitConnectionEndpoint
 {
     /// <summary>
@@ -16,20 +18,40 @@ public static class DeleteGitConnectionEndpoint
     /// there is no such connection, it belongs to someone else, or its kind is not a registered Git provider (found through the
     /// store's id overload, which answers only the owner's own org's record; the caller is the caller middleware's).
     /// </summary>
-    public static async Task<(ProblemDetails, Connection?)> LoadAsync(Guid id, [NotBody] Person caller, ConnectionStore connections, GitProviderCatalog git,
+    public static async Task<(ProblemDetails, DeleteConnectionPlan?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        ConnectionStore connections,
+        GitProviderCatalog git,
+        IEnumerable<IConnectionKind> kinds,
+        IOAuthClientResolver oauthClients,
+        OAuthRevocationStore revocations,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var connection = await connections.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
-        if (connection is null || git.ForKind(connection.Kind) is null) return (Refusals.NotFound(), null);
-        return (WolverineContinue.NoProblems, connection);
+        if (connection is null || git.ForKind(connection.Kind) is null)
+            return (Refusals.NotFound(), null);
+
+        var revocation = await revocations.PrepareForConnectionAsync(
+            connection, connections, kinds, oauthClients, clock.GetUtcNow(), ct);
+        return (WolverineContinue.NoProblems, new DeleteConnectionPlan(connection, revocation));
     }
 
     /// <summary>
-    /// Removes the connection and its sealed blob in the endpoint's one commit, and revokes the id in that same commit: the
-    /// credential a running command may hold is cut the moment the removal lands, and a commit that fails sends none. The answer
-    /// is an empty 204: no provider body, no token, nothing the record held.
+    /// Removes the connection and its sealed blob in the endpoint's one commit, revokes the local id, and stages
+    /// durable upstream OAuth grant revocation when applicable. The answer is an empty 204.
     /// </summary>
     [WolverineDelete("/api/me/git/connections/{id}"), EmptyResponse]
-    public static (IMartenOp, OutgoingMessages) Delete([NotBody] Connection connection) =>
-        (ConnectionStore.RemoveOp(connection), [new GitConnectionRevoked(connection.Id)]);
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Delete([NotBody] DeleteConnectionPlan plan)
+    {
+        List<IMartenOp> ops = [ConnectionStore.RemoveOp(plan.Connection)];
+        OutgoingMessages cascade = [new GitConnectionRevoked(plan.Connection.Id)];
+        if (plan.Revocation is not null)
+        {
+            ops.Add(plan.Revocation.ToOp());
+            cascade.Add(plan.Revocation.Message);
+        }
+        return (ops, cascade);
+    }
 }
