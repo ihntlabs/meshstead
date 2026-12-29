@@ -248,6 +248,8 @@ public class SetupTokenTests
         admin.Entity.ShouldSatisfyAllConditions(
             a => a.OrgId.ShouldBe(org.Entity.Id), a => a.DisplayName.ShouldBe("Jeff"), a => a.Role.ShouldBe(Meshstead.Orgs.OrgRole.Admin));
         invite.Entity.PersonId.ShouldBe(admin.Entity.Id);
-        (completed.PersonId, completed.InviteCode).ShouldBe((admin.Entity.Id, invite.Entity.Id));
+        completed.InviteCode.ShouldNotBeNullOrWhiteSpace();
+        completed.InviteCode.ShouldNotBe(invite.Entity.Id, "the stored invite id is the SHA-256 hash, not the raw code");
+        (completed.PersonId, Meshstead.Orgs.Invite.HashCode(completed.InviteCode)).ShouldBe((admin.Entity.Id, invite.Entity.Id));
     }
 }

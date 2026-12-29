@@ -56,7 +56,8 @@ public class ToolRegistrationTests(MeshsteadFixture fixture)
     {
         await using var host = await StartHost(
             ("Meshstead:Sandbox:Url", "http://sandbox.test"), ("Meshstead:Sandbox:Token", new string('t', SandboxOptions.MinTokenLength)));
-        host.Services.GetRequiredService<ISandboxClient>().ShouldBeOfType<SandboxClient>();
+        var client = host.Services.GetRequiredService<ISandboxClient>().ShouldBeOfType<Meshstead.WorkspaceBindings.RoutingSandboxClient>();
+        client.Inner.ShouldBeOfType<SandboxClient>();
     }
 
     /// <summary>
