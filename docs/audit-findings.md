@@ -8,7 +8,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 
 | Area | Done | Open | Total |
 |---|---|---|---|
-| Release & CI Ops | 1 | 2 | 3 |
+| Release & CI Ops | 2 | 1 | 3 |
 | Security (`S1`-`S28`) | 28 | 0 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
@@ -49,7 +49,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 ## 1. Release & CI Operations
 
 - [x] **OPS-1 (PR #464):** Split `.github/workflows/docker-publish.yml` into native `amd64` (`ubuntu-latest`) and `arm64` (`ubuntu-24.04-arm`) builds pushed by digest and merged via `docker buildx imagetools create`, eliminating slow QEMU multi-arch emulation that caused `v0.1.0` `core` to time out at `45m5s`.
-- [ ] **OPS-2 (P2):** Flip `ghcr.io/ihntlabs/meshstead` and `ghcr.io/ihntlabs/meshstead-sandbox` to **Public** in `https://github.com/orgs/ihntlabs/packages` once pushed (current `gh` token lacks `write:packages`).
+- [x] **OPS-2 (P2):** Both `ghcr.io/ihntlabs/meshstead` and `ghcr.io/ihntlabs/meshstead-sandbox` are now **Public** under `https://github.com/orgs/ihntlabs/packages`.
 - [ ] **OPS-3 (P3):** Wire `meshstead.app` custom domain (`site/public/CNAME`, OG tags, sitemap URLs) once DNS points to GitHub Pages.
 
 ---

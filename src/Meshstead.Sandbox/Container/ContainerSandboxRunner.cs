@@ -162,19 +162,7 @@ internal sealed class ContainerSandboxRunner(
             return ([], [], -1, RunEnd.NotStarted, false, checkpoint);
         }
 
-        CancellationTokenSource runTokenSource;
-        try
-        {
-            runTokenSource = slot.CreateRunTokenSource(linked.Token);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            return ([], [], -1, RunEnd.NotStarted, false, checkpoint);
-        }
+        var (runTokenSource, runStopToken) = slot.CreateRunTokenSource(linked.Token);
 
         using (runTokenSource)
         using (var commandTimer = new CancellationTokenSource(left, time))
@@ -197,7 +185,11 @@ internal sealed class ContainerSandboxRunner(
             {
                 await process.WaitForExitAsync(execLinked.Token);
             }
-            catch (OperationCanceledException) when (commandTimer.IsCancellationRequested && !ct.IsCancellationRequested && !slot.WasStopped)
+            catch (OperationCanceledException) when (
+                (commandTimer.IsCancellationRequested || budget.IsCancellationRequested)
+                && !ct.IsCancellationRequested
+                && !_hostStopping.IsCancellationRequested
+                && !runStopToken.IsCancellationRequested)
             {
                 timedOut = true;
                 await KillProcessGroupAsync(process, grace: true);
@@ -819,17 +811,15 @@ internal sealed class ContainerSandboxRunner(
         private readonly Lock _stateLock = new();
         private CancellationTokenSource _runs = new();
         private LoopbackEgressProxy? _proxy;
-        private volatile bool _stopped;
 
         public SemaphoreSlim Gate { get; } = new(1, 1);
-        public bool WasStopped => _stopped;
 
-        public CancellationTokenSource CreateRunTokenSource(CancellationToken parent)
+        public (CancellationTokenSource Linked, CancellationToken StopToken) CreateRunTokenSource(CancellationToken parent)
         {
             lock (_stateLock)
             {
-                _stopped = false;
-                return CancellationTokenSource.CreateLinkedTokenSource(_runs.Token, parent);
+                var stopToken = _runs.Token;
+                return (CancellationTokenSource.CreateLinkedTokenSource(stopToken, parent), stopToken);
             }
         }
 
@@ -849,7 +839,6 @@ internal sealed class ContainerSandboxRunner(
             CancellationTokenSource previous;
             lock (_stateLock)
             {
-                _stopped = true;
                 previous = _runs;
                 _runs = new CancellationTokenSource();
             }
