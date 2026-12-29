@@ -47,6 +47,7 @@ public class MessageNameTests
     [InlineData(typeof(DeleteKnowledgeClone), "meshstead.knowledge.delete-clone.v1")]
     [InlineData(typeof(SweepExpiredTurnBaselines), "meshstead.workspace.sweep-expired-turn-baselines.v1")]
     [InlineData(typeof(SweepExpiredRecords), "meshstead.lifecycle.sweep-expired-records.v1")]
+    [InlineData(typeof(ReconcileOrphanedWorkspaces), "meshstead.lifecycle.reconcile-orphaned-workspaces.v1")]
     [InlineData(typeof(MemoryAdded), "meshstead.memory.added.v1")]
     [InlineData(typeof(Meshstead.Memories.ForgetExternalMemory), "meshstead.memory.forget-external.v1")]
     [InlineData(typeof(RequestDelivery), "meshstead.delivery.request.v1")]

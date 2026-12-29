@@ -597,7 +597,9 @@ public class SandboxClientTests
     public async Task every_route_for_a_private_key_carries_the_header(bool flag, string header)
     {
         var calls = EveryCall();
-        typeof(ISandboxClient).GetMethods().Select(m => m.Name).Where(n => n != nameof(ISandboxClient.StatusAsync)).Distinct().Order()
+        typeof(ISandboxClient).GetMethods().Select(m => m.Name)
+            .Where(n => n is not (nameof(ISandboxClient.StatusAsync) or nameof(ISandboxClient.ListWorkspacesAsync)))
+            .Distinct().Order()
             .ShouldBe(calls.Keys.Order(), "a method of ISandboxClient is not in the table of calls");
 
         foreach (var (name, call) in calls)
@@ -618,6 +620,12 @@ public class SandboxClientTests
         await FlaggedClient(status, asked).StatusAsync(default);
         status.MachineHeaders.ShouldHaveSingleItem().ShouldBeNull();
         asked.Asked.ShouldBeEmpty();
+
+        var listStub = Answering(_ => Json(HttpStatusCode.OK, new WorkspaceList([])));
+        var listAsked = new Flags((_, _) => Task.FromResult<bool?>(true));
+        await FlaggedClient(listStub, listAsked).ListWorkspacesAsync(default);
+        listStub.MachineHeaders.ShouldHaveSingleItem().ShouldBeNull();
+        listAsked.Asked.ShouldBeEmpty();
     }
 
     /// <summary>A key with no flag (a room's, an agent not stored) sends no header; the client's base address may carry a path before the routes.</summary>

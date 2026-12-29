@@ -224,4 +224,33 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
         Directory.Exists(Path.Combine(WorkspacesDir, "w", _key)).ShouldBeFalse();
         Directory.Exists(Path.Combine(WorkspacesDir, "c", _key)).ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task list_workspaces_scans_both_roots_deduplicates_sorts_and_filters_invalid_names()
+    {
+        var client = await StartAsync();
+        var wRoot = Path.Combine(WorkspacesDir, "w");
+        var cRoot = Path.Combine(WorkspacesDir, "c");
+
+        var shared = WorkspaceKey.ForRoom(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var person = WorkspaceKey.ForPerson(Guid.Parse("22222222-2222-2222-2222-222222222222"), "jules");
+        var ckptOnly = WorkspaceKey.ForRoom(Guid.Parse("33333333-3333-3333-3333-333333333333"));
+        var scratch = WorkspaceKey.ForScratch(Guid.Parse("44444444-4444-4444-4444-444444444444"));
+
+        Directory.CreateDirectory(Path.Combine(wRoot, shared));
+        Directory.CreateDirectory(Path.Combine(wRoot, person));
+        Directory.CreateDirectory(Path.Combine(wRoot, scratch));
+        Directory.CreateDirectory(Path.Combine(wRoot, ".tmp-leftover"));
+        Directory.CreateDirectory(Path.Combine(wRoot, "not-a-valid-key"));
+        Directory.CreateDirectory(Path.Combine(cRoot, shared)); // duplicate across w/ and c/
+        Directory.CreateDirectory(Path.Combine(cRoot, ckptOnly));
+        Directory.CreateDirectory(Path.Combine(cRoot, ".partial-123"));
+
+        var expected = new[] { shared, person, ckptOnly, scratch }.Order(StringComparer.Ordinal).ToArray();
+        var listed = await Runner.ListWorkspacesAsync(CancellationToken.None);
+        listed.ShouldBe(expected);
+
+        var httpList = await client.GetFromJsonAsync<WorkspaceList>("/v1/workspaces");
+        httpList!.Workspaces.ShouldBe(expected);
+    }
 }

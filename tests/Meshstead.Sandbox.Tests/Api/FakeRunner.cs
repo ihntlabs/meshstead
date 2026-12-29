@@ -8,12 +8,15 @@ public sealed class FakeRunner : ISandboxRunner
 {
     private readonly ConcurrentQueue<Func<RunSpec, CancellationToken, Task<RunResult>>> _answers = new();
     private int _statusCalls;
+    private int _listWorkspacesCalls;
 
     public ConcurrentQueue<RunSpec> Runs { get; } = new();
     public ConcurrentQueue<(string Workspace, string Checkpoint)> Restores { get; } = new();
     /// <summary>Whether each restore, in order, was asked to replace an existing "before undo" copy.</summary>
     public ConcurrentQueue<bool> ReplaceCopy { get; } = new();
     public int StatusCalls => _statusCalls;
+    public int ListWorkspacesCalls => _listWorkspacesCalls;
+    public IReadOnlyList<string> Workspaces { get; set; } = [];
 
     /// <summary>What <see cref="RestoreAsync"/> answers.</summary>
     public bool CheckpointExists { get; set; } = true;
@@ -25,7 +28,7 @@ public sealed class FakeRunner : ISandboxRunner
 
     public void SetMachineFlag(string workspace, bool? containers) => MachineFlags.Enqueue((workspace, containers));
 
-    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || StatusCalls > 0
+    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || StatusCalls > 0 || ListWorkspacesCalls > 0
         || !Usages.IsEmpty || !Stops.IsEmpty || !Deletes.IsEmpty || !CheckpointDeletes.IsEmpty;
     public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();
 
@@ -121,6 +124,13 @@ public sealed class FakeRunner : ISandboxRunner
         CheckpointDeletes.Enqueue((workspace, ids));
         if (Throws is not null) throw Throws;
         return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<string>> ListWorkspacesAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _listWorkspacesCalls);
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Workspaces);
     }
 
     public ListeningPorts Ports { get; set; } = new([], false);
