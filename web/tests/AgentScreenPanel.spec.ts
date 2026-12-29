@@ -60,6 +60,9 @@ describe('AgentScreenPanel', () => {
     })
     const iframe = wrapper.get('[data-agent-screen-frame]')
     expect(iframe.attributes('src')).toContain('view_only%3D1')
+    expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-pointer-lock')
+    expect(iframe.attributes('sandbox')).not.toContain('allow-top-navigation')
+    expect(iframe.attributes('referrerpolicy')).toBe('no-referrer')
     expect(wrapper.find('[data-screen-controlling-pill]').exists()).toBe(false)
 
     await wrapper.get('[data-screen-control-toggle]').trigger('click')
@@ -171,5 +174,47 @@ describe('AgentScreenPanel', () => {
     expect(fakeTab.opener).toBeNull()
     expect(fakeTab.location.href).toContain('ticket=ticket-2')
     expect(fakeTab.location.href).not.toContain('ticket=ticket-1')
+  })
+
+  it('applies tightened sandbox and referrerpolicy on mobile screen sheet iframe', async () => {
+    const { fetchMock } = stubApi({})
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST' && url.pathname === '/api/threads/t1/screen') {
+        return new Response(
+          JSON.stringify({
+            url: 'https://preview.test/_meshstead/enter?ticket=mob&next=%2Fvnc.html%3Fautoconnect%3D1%26resize%3Dscale%26view_only%3D1',
+            port: 6080,
+            viewOnly: true,
+            agent: 'bill',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      throw new Error(`unexpected fetch: ${url.pathname}`)
+    })
+
+    const wrapper = mount(AgentScreenPanel, {
+      props: {
+        open: true,
+        threadId: 't1',
+        wide: false,
+        agents: [{ id: 'bill', displayName: 'Bill' }],
+        defaultAgent: 'bill',
+      },
+      attachTo: document.body,
+    })
+
+    await flush()
+    await flush()
+
+    const mobileIframe = document.body.querySelector('[data-agent-screen-frame]')
+    expect(mobileIframe).not.toBeNull()
+    expect(mobileIframe?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-pointer-lock')
+    expect(mobileIframe?.getAttribute('sandbox')).not.toContain('allow-top-navigation')
+    expect(mobileIframe?.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(mobileIframe?.getAttribute('allow')).toBe('clipboard-read; clipboard-write')
+
+    wrapper.unmount()
   })
 })

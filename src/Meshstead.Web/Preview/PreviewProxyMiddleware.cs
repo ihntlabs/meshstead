@@ -30,6 +30,15 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
         AuthCookieName, PreviewCookieName,
     };
 
+    private static readonly HashSet<string> JavaScriptMediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/javascript",
+        "text/javascript",
+        "application/x-javascript",
+        "application/ecmascript",
+        "text/ecmascript",
+    };
+
     private readonly string _publicOrigin = publicUrl.Value.GetLeftPart(UriPartial.Authority);
 
     public async Task InvokeAsync(HttpContext context, ISandboxClient sandbox, IOrgSnapshotSource snapshots, ILogger<PreviewProxyMiddleware> log)
@@ -62,6 +71,15 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
             return;
         }
 
+        if (!previewUrl.IsWildcard && IsServiceWorkerScriptRequest(context.Request))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "text/plain; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-store";
+            await context.Response.WriteAsync("Service workers are disabled in single-host preview mode.", Encoding.UTF8, context.RequestAborted);
+            return;
+        }
+
         if (context.WebSockets.IsWebSocketRequest)
             await ProxyWebSocketAsync(context, session, sandbox, log);
         else
@@ -85,12 +103,47 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
             return;
         }
 
+        var previousSessionId = context.Request.Cookies[PreviewCookieName];
         var session = sessions.RedeemTicket(ticket, slug);
         if (session is null)
         {
             await WriteHtmlAsync(context, StatusCodes.Status403Forbidden, "Invalid preview ticket",
                 "This preview link has already been used or expired. Open it again from Meshstead.");
             return;
+        }
+
+        if (!previewUrl.IsWildcard)
+        {
+            var previousSession = sessions.PeekSession(previousSessionId);
+            var sameWorkspaceAndPerson = previousSession is not null
+                && string.Equals(previousSession.WorkspaceKey, session.WorkspaceKey, StringComparison.Ordinal)
+                && previousSession.Person == session.Person;
+            if (!sameWorkspaceAndPerson)
+            {
+                // Clear browser storage/cache on workspace or caller switch in single-host mode.
+                // Explicitly omit "cookies" from Clear-Site-Data because "cookies" clears the entire
+                // registrable domain (which could wipe meshstead.auth on the parent domain as well as
+                // the freshly issued meshstead.preview cookie on this response).
+                context.Response.Headers["Clear-Site-Data"] = "\"cache\", \"storage\"";
+                if (previousSession is not null)
+                    sessions.RevokeSession(previousSession.Id);
+
+                // Best-effort expire host-only Path=/ app cookies left by the previous workspace on
+                // this single preview host (cookies with narrower Path or parent Domain cannot be
+                // cleared from a host-only Path=/ deletion).
+                var deleteOptions = new CookieOptions
+                {
+                    Path = "/",
+                    HttpOnly = true,
+                    Secure = previewUrl.IsHttps,
+                    SameSite = previewUrl.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                };
+                foreach (var cookieName in context.Request.Cookies.Keys)
+                {
+                    if (ScrubbedCookies.Contains(cookieName)) continue;
+                    context.Response.Cookies.Delete(cookieName, deleteOptions);
+                }
+            }
         }
 
         // Strictly host-only cookie: never set Domain so parent/sibling subdomains stay isolated.
@@ -252,7 +305,8 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
             foreach (var (key, values) in headers)
             {
                 if (string.Equals(key, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(key, "X-Frame-Options", StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(key, "X-Frame-Options", StringComparison.OrdinalIgnoreCase)
+                    || (!previewUrl.IsWildcard && string.Equals(key, "Service-Worker-Allowed", StringComparison.OrdinalIgnoreCase)))
                     continue;
                 if (string.Equals(key, "Content-Security-Policy", StringComparison.OrdinalIgnoreCase))
                 {
@@ -279,7 +333,66 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
 
         ApplyHeaders(upstream.Headers);
         ApplyHeaders(upstream.Content.Headers);
+        if (!previewUrl.IsWildcard)
+        {
+            AppendVaryTokens(resp.Headers, "Service-Worker", "Sec-Fetch-Dest");
+            if (IsJavaScriptResponse(context, upstream))
+                resp.Headers.CacheControl = "no-store";
+        }
         resp.Headers["Content-Security-Policy"] = BuildFrameAncestorsCsp(upstreamCsp, _publicOrigin);
+    }
+
+    private static bool IsJavaScriptResponse(HttpContext context, HttpResponseMessage upstream)
+    {
+        var mediaType = upstream.Content.Headers.ContentType?.MediaType;
+        if (!string.IsNullOrEmpty(mediaType) && JavaScriptMediaTypes.Contains(mediaType))
+            return true;
+
+        var path = context.Request.Path.Value;
+        return path is not null
+            && (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".mjs", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".cjs", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void AppendVaryTokens(IHeaderDictionary headers, params string[] tokens)
+    {
+        var existing = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in headers.Vary)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var trimmed = part.Trim();
+                if (trimmed.Length > 0 && seen.Add(trimmed))
+                    existing.Add(trimmed);
+            }
+        }
+        foreach (var token in tokens)
+        {
+            if (seen.Add(token))
+                existing.Add(token);
+        }
+        headers.Vary = string.Join(", ", existing);
+    }
+
+    public static bool IsServiceWorkerScriptRequest(HttpRequest request) =>
+        HasHeaderToken(request.Headers["Service-Worker"], "script")
+        || HasHeaderToken(request.Headers["Sec-Fetch-Dest"], "serviceworker");
+
+    private static bool HasHeaderToken(Microsoft.Extensions.Primitives.StringValues values, string token)
+    {
+        foreach (var raw in values)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (string.Equals(part.Trim(), token, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     public static string? ScrubCookieHeader(Microsoft.Extensions.Primitives.StringValues rawHeaders)

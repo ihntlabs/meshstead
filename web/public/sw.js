@@ -1,8 +1,9 @@
 // Meshstead service worker: offline shell fallback + Web Push notifications.
 
-const SHELL_CACHE = 'meshstead-shell-v1'
-const SHELL_ASSETS = ['/offline.html', '/meshstead.svg', '/icon-192.png']
-const SHELL_ICONS = new Set(SHELL_ASSETS.filter((asset) => asset !== '/offline.html'))
+// Bump SHELL_CACHE whenever editing /offline.html, /offline.js, or other precached shell assets.
+const SHELL_CACHE = 'meshstead-shell-v2'
+const SHELL_ASSETS = ['/offline.html', '/offline.js', '/meshstead.svg', '/icon-192.png']
+const CACHE_FIRST_ASSETS = new Set(SHELL_ASSETS.filter((asset) => asset !== '/offline.html'))
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -41,7 +42,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (SHELL_ICONS.has(url.pathname)) {
+  if (CACHE_FIRST_ASSETS.has(url.pathname)) {
     event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)))
   }
 })

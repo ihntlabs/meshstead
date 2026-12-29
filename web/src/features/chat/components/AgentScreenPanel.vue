@@ -11,8 +11,6 @@ import type { CompiledBrowserSkillDraft } from '../types'
 import RecordToSkillDialog from './RecordToSkillDialog.vue'
 import ScreenSessionToolbar from './ScreenSessionToolbar.vue'
 
-const DEFAULT_WIDTH = 640
-
 const props = withDefaults(defineProps<{
   threadId: string
   wide: boolean
@@ -26,6 +24,9 @@ const props = withDefaults(defineProps<{
   roomId: null,
 })
 const open = defineModel<boolean>('open', { required: true })
+
+const DEFAULT_WIDTH = 640
+const SCREEN_IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock'
 
 const asideRef = useTemplateRef<HTMLElement>('asideRef')
 const {
@@ -251,6 +252,8 @@ async function openNewTab() {
         :src="url"
         data-agent-screen-frame
         title="Agent screen"
+        :sandbox="SCREEN_IFRAME_SANDBOX"
+        referrerpolicy="no-referrer"
         class="size-full border-0 bg-screen"
         allow="clipboard-read; clipboard-write"
       />
@@ -295,7 +298,17 @@ async function openNewTab() {
           <p>{{ error }}</p>
           <Button type="button" size="sm" variant="secondary" @click="loadScreen">Retry</Button>
         </div>
-        <iframe v-else-if="url" :key="renderKey" :src="url" title="Agent screen" class="size-full border-0 bg-screen" />
+        <iframe
+          v-else-if="url"
+          :key="renderKey"
+          :src="url"
+          data-agent-screen-frame
+          title="Agent screen"
+          :sandbox="SCREEN_IFRAME_SANDBOX"
+          referrerpolicy="no-referrer"
+          class="size-full border-0 bg-screen"
+          allow="clipboard-read; clipboard-write"
+        />
       </div>
     </SheetContent>
   </Sheet>
