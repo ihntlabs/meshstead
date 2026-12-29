@@ -363,6 +363,7 @@ public static class DecideNextHandler
         }
         var agentTools = baseTools.Concat(mcpTicked).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
+        IReadOnlyList<ToolDefinition> callable = atLimit ? [] : agentTools;
 
         if (gated && cmd.Step == 1)
         {
@@ -370,7 +371,7 @@ public static class DecideNextHandler
             // returns what the check found as a tool's result. The prompt is not read, so the step read nothing and costs
             // nothing (no usage, so no provider call is recorded).
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null, encrypted: null,
-                [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
+                [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, callable, agent,
                 usage: null, secrets,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
@@ -651,6 +652,7 @@ public static class DecideNextHandler
                         doomBreak = doom;
                         atLimit = true;
                         offered = [];
+                        callable = [];
                     }
                 }
                 else if (doom.Action == DoomLoopAction.Nudge)
@@ -707,6 +709,8 @@ public static class DecideNextHandler
                 if (fold.Folded)
                 {
                     offered = fold.OfferedTools;
+                    if (toolSearchDef is not null && !callable.Any(t => string.Equals(t.Name, McpToolSearch.ToolName, StringComparison.Ordinal)))
+                        callable = [.. callable, toolSearchDef];
                     deferredMcpNote = fold.TailNote;
                 }
             }
@@ -942,8 +946,8 @@ public static class DecideNextHandler
                     others: new OtherAgents(agent.Role,
                         RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
                         trigger.Id, loaded.OnTrigger),
-                    // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
-                    mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
+                    // An optional turn that can call a tool that changes things (including folded specialty/MCP tools) is told to change nothing unless the message is its own.
+                    mayChange: optional && callable.Any(t => t.Effect != ToolEffect.Read),
                     skills: skills?.Lines, memories: [.. memories.Select(m => $"[{m.At.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}] {m.Text}")],
                     learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
                     scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge,
@@ -1280,7 +1284,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, callable, agent, usage,
                 secrets, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window), advisorInterjectedThisStep, advisorGuidanceThisStep);
             return;
