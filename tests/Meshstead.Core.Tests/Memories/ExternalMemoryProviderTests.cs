@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Agent.Memories;
 using Meshstead.Agents;
 using Meshstead.Memories;
 using Meshstead.Orgs;
@@ -207,5 +208,163 @@ public sealed class ExternalMemoryProviderTests
         health.Configured.ShouldBeTrue();
         health.Reachable.ShouldBeFalse();
         health.StatusCode.ShouldBe(500);
+    }
+
+    [Fact]
+    public async Task hindsight_retain_includes_document_id_and_forget_handles_docs_404_405_501_500_and_bank_safety()
+    {
+        var orgId = Guid.NewGuid();
+        var roomId = Guid.NewGuid();
+        var config = new ExternalMemoryConfig
+        {
+            OrgId = orgId,
+            ProviderKind = ExternalMemoryProviderKind.Hindsight,
+            BaseUrl = "https://hindsight.test",
+            BankPrefix = "acme",
+            EncryptedApiKey = "enc:hs-secret-key",
+            Mode = ExternalMemoryMode.Augment,
+            TimeoutSeconds = 3,
+        };
+
+        var statusToReturn = HttpStatusCode.OK;
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(statusToReturn)));
+        var provider = new HttpExternalMemoryProvider(
+            (_, _) => Task.FromResult<ExternalMemoryConfig?>(config),
+            new StubProtector(),
+            () => new HttpClient(handler),
+            TimeProvider.System,
+            NullLogger<HttpExternalMemoryProvider>.Instance);
+
+        var scopeKey = ExternalMemoryScopeKey.ForRoom(orgId, roomId);
+        var docId = ExternalMemoryDocumentId.ForNote(Guid.NewGuid());
+
+        (await provider.RetainAsync(new ExternalMemoryRetainRequest(orgId, scopeKey, "Keep this", DocumentId: docId), CancellationToken.None)).ShouldBeTrue();
+        handler.Requests[0].Body!.ShouldContain($"\"document_id\":\"{docId}\"");
+
+        // Per-document DELETE with Bearer auth; 404 treated as idempotent Deleted.
+        statusToReturn = HttpStatusCode.NotFound;
+        var docForget = await provider.ForgetAsync(new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false), CancellationToken.None);
+        docForget.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        docForget.DeletedCount.ShouldBe(1);
+        handler.Requests[1].Method.ShouldBe(HttpMethod.Delete);
+        handler.Requests[1].Auth.ShouldBe("Bearer hs-secret-key");
+        handler.Requests[1].Url.AbsolutePath.ShouldBe($"/v1/default/banks/{Uri.EscapeDataString($"acme:{scopeKey}")}/documents/{Uri.EscapeDataString(docId)}");
+
+        // 405 and 501 return NotSupported.
+        statusToReturn = HttpStatusCode.MethodNotAllowed;
+        (await provider.ForgetAsync(new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false), CancellationToken.None))
+            .Outcome.ShouldBe(ExternalMemoryForgetOutcome.NotSupported);
+        statusToReturn = HttpStatusCode.NotImplemented;
+        (await provider.ForgetAsync(new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false), CancellationToken.None))
+            .Outcome.ShouldBe(ExternalMemoryForgetOutcome.NotSupported);
+
+        // 500 returns Failed (so Wolverine retries).
+        statusToReturn = HttpStatusCode.InternalServerError;
+        (await provider.ForgetAsync(new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false), CancellationToken.None))
+            .Outcome.ShouldBe(ExternalMemoryForgetOutcome.Failed);
+
+        // DeleteEntireBank on unmapped dedicated room bank deletes whole bank.
+        handler.Requests.Clear();
+        statusToReturn = HttpStatusCode.OK;
+        var bankDelete = await provider.ForgetAsync(
+            new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false, DeleteEntireBank: true),
+            CancellationToken.None);
+        bankDelete.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath.ShouldBe($"/v1/default/banks/{Uri.EscapeDataString($"acme:{scopeKey}")}");
+
+        // DeleteEntireBank on an admin-mapped custom bank MUST NOT delete the whole bank; falls back to per-document delete.
+        config.BankMappings.Add(new ExternalMemoryBankMapping
+        {
+            Id = "map1",
+            TargetKind = "room",
+            TargetId = roomId,
+            BankId = "shared-custom-bank",
+            ReadOnly = false,
+        });
+        handler.Requests.Clear();
+        var mappedDelete = await provider.ForgetAsync(
+            new ExternalMemoryForgetRequest(orgId, scopeKey, [docId], RoomId: roomId, IsPrivateChat: false, DeleteEntireBank: true),
+            CancellationToken.None);
+        mappedDelete.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        handler.Requests.ShouldHaveSingleItem().Url.AbsolutePath.ShouldBe($"/v1/default/banks/shared-custom-bank/documents/{Uri.EscapeDataString(docId)}");
+    }
+
+    private sealed class StubExternalMemoryProvider(ExternalMemoryForgetResult forgetResult) : IExternalMemoryProvider
+    {
+        public Task<ExternalMemoryRecallResult> RecallAsync(ExternalMemoryRecallRequest request, CancellationToken ct) =>
+            Task.FromResult(ExternalMemoryRecallResult.NotConfigured);
+
+        public Task<bool> RetainAsync(ExternalMemoryRetainRequest request, CancellationToken ct) =>
+            Task.FromResult(false);
+
+        public Task<ExternalMemoryForgetResult> ForgetAsync(ExternalMemoryForgetRequest request, CancellationToken ct) =>
+            Task.FromResult(forgetResult);
+
+        public Task<ExternalMemoryHealthResult> CheckHealthAsync(ExternalMemoryConfig config, CancellationToken ct) =>
+            Task.FromResult(new ExternalMemoryHealthResult(false, false, null, 0));
+
+        public Task<bool> ConsolidateAsync(Guid orgId, string bankKey, CancellationToken ct) =>
+            Task.FromResult(false);
+    }
+
+    [Fact]
+    public void resolve_target_scopes_person_room_and_agent_without_shared_flag_bleed()
+    {
+        var orgId = Guid.NewGuid();
+        var personId = Guid.NewGuid();
+        var roomId = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        IReadOnlySet<Guid> groups = new HashSet<Guid> { groupId };
+
+        var personTarget = ExternalMemoryBankResolver.ResolveTarget(orgId, Scope.Person(new PersonId(personId)).ToString(), "  coder  ", groups);
+        personTarget.ShouldNotBeNull();
+        personTarget.ScopeKey.ShouldBe(ExternalMemoryScopeKey.ForPrivate(orgId, personId));
+        personTarget.AgentId.ShouldBe("coder");
+        personTarget.PersonId.ShouldBe(personId);
+        personTarget.RoomId.ShouldBeNull();
+        personTarget.IsPrivateChat.ShouldBeTrue();
+        personTarget.SharedAgentMemory.ShouldBeFalse();
+        personTarget.ExcludePrivateWritesFromShared.ShouldBeFalse();
+        personTarget.AudienceGroupIds.ShouldBe(groups);
+
+        var roomTarget = ExternalMemoryBankResolver.ResolveTarget(orgId, Scope.Room(new RoomId(roomId)).ToString(), "planner", groups);
+        roomTarget.ShouldNotBeNull();
+        roomTarget.ScopeKey.ShouldBe(ExternalMemoryScopeKey.ForRoom(orgId, roomId));
+        roomTarget.AgentId.ShouldBe("planner");
+        roomTarget.PersonId.ShouldBeNull();
+        roomTarget.RoomId.ShouldBe(roomId);
+        roomTarget.IsPrivateChat.ShouldBeFalse();
+        roomTarget.SharedAgentMemory.ShouldBeFalse();
+        roomTarget.ExcludePrivateWritesFromShared.ShouldBeFalse();
+
+        var agentTarget = ExternalMemoryBankResolver.ResolveTarget(orgId, Scope.Agent(new AgentId("shared-agent")).ToString(), null, groups);
+        agentTarget.ShouldNotBeNull();
+        agentTarget.ScopeKey.ShouldBe(ExternalMemoryScopeKey.ForAgent(orgId, "shared-agent"));
+        agentTarget.AgentId.ShouldBe("shared-agent");
+        agentTarget.PersonId.ShouldBeNull();
+        agentTarget.RoomId.ShouldBeNull();
+        agentTarget.IsPrivateChat.ShouldBeFalse();
+        agentTarget.SharedAgentMemory.ShouldBeTrue();
+        agentTarget.ExcludePrivateWritesFromShared.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task forget_handler_logs_and_returns_on_not_supported_and_throws_on_failed()
+    {
+        var orgId = Guid.NewGuid();
+        var msg = new ForgetExternalMemory(orgId, ExternalMemoryScopeKey.ForPrivate(orgId, Guid.NewGuid()), ["meshstead:note:1"]);
+
+        await ForgetExternalMemoryHandler.HandleAsync(
+            msg,
+            new StubExternalMemoryProvider(ExternalMemoryForgetResult.NotSupported("no forget tool")),
+            NullLogger<ForgetExternalMemory>.Instance,
+            CancellationToken.None);
+
+        await Should.ThrowAsync<ExternalMemoryForgetTransientException>(() =>
+            ForgetExternalMemoryHandler.HandleAsync(
+                msg,
+                new StubExternalMemoryProvider(ExternalMemoryForgetResult.Failed("HTTP 503")),
+                NullLogger<ForgetExternalMemory>.Instance,
+                CancellationToken.None));
     }
 }

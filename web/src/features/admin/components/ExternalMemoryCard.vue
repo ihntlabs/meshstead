@@ -16,10 +16,10 @@ import HindsightConfigForm from './HindsightConfigForm.vue'
 const {
   setting, view, providerKind, baseUrl, bankPrefix, apiKey, mode, timeoutSeconds,
   isolatePrivateByAgent, bankMappings, mcpServerSlug, mcpRecallTool, mcpRecallQueryArg,
-  mcpRetainTool, mcpRetainTextArg, mcpScopeArg, mcpServers, selectedMcpServer, mcpTools,
+  mcpRetainTool, mcpRetainTextArg, mcpScopeArg, mcpForgetTool, mcpForgetIdArg, mcpServers, selectedMcpServer, mcpTools,
   people, rooms, groups, agents, computedBanks, banksPending, keyPlaceholder, refusal,
   testResult, busy, testing, loadError, clearFeedback, onSelectMcpServer,
-  onSelectRecallTool, onSelectRetainTool, addMapping, removeMapping, submit, runTest, runRemove,
+  onSelectRecallTool, onSelectRetainTool, onSelectForgetTool, addMapping, removeMapping, submit, runTest, runRemove,
 } = useExternalMemory()
 
 const expanded = ref(false)
@@ -32,7 +32,13 @@ const summaryLine = computed(() => {
   if (!v || v.providerKind === 'None') return 'Built-in Postgres/pgvector memory only. Optionally connect Hindsight or an MCP memory plugin.'
   const modeLabel = v.mode === 'ReplaceRecall' ? 'Replace recall' : 'Augment'
   if (v.providerKind === 'Hindsight') return ['Hindsight', v.baseUrl, modeLabel].filter(Boolean).join(' · ')
-  return ['MCP', v.mcpServerSlug, v.mcpRecallTool ? `Recall: ${v.mcpRecallTool}` : null, modeLabel].filter(Boolean).join(' · ')
+  return [
+    'MCP',
+    v.mcpServerSlug,
+    v.mcpRecallTool ? `Recall: ${v.mcpRecallTool}` : null,
+    modeLabel,
+    v.supportsForget === false ? 'Deletions stay local' : null,
+  ].filter(Boolean).join(' · ')
 })
 
 function toggleExpanded() {
@@ -159,7 +165,26 @@ watch(busy, (isBusy, wasBusy) => {
                     </SelectContent>
                   </Select>
                 </Field>
+                <Field class="sm:col-span-2">
+                  <FieldLabel for="ext-memory-mcp-forget-tool">Forget tool (optional)</FieldLabel>
+                  <Select :model-value="mcpForgetTool" @update:model-value="(v) => onSelectForgetTool(String(v))">
+                    <SelectTrigger id="ext-memory-mcp-forget-tool" class="w-full"><SelectValue placeholder="None (deletions stay local)" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="__none__">None (deletions stay local)</SelectItem>
+                        <SelectItem v-for="t in mcpTools" :key="t.remoteName" :value="t.remoteName">{{ t.remoteName }}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
               </div>
+              <p
+                v-if="selectedMcpServer && mcpForgetTool === '__none__'"
+                data-forget-unsupported-notice
+                class="rounded-lg border border-status-warning/40 bg-status-warning/10 px-3.5 py-2.5 text-xs text-foreground"
+              >
+                No forget tool is configured. Memories forgotten in Meshstead (or erased with a thread or room) will not be deleted from this external provider.
+              </p>
             </template>
 
             <Field>
@@ -186,6 +211,10 @@ watch(busy, (isBusy, wasBusy) => {
                   <Field v-if="mcpRetainTool !== '__none__'">
                     <FieldLabel for="ext-memory-mcp-retain-arg">Retain text argument</FieldLabel>
                     <Input id="ext-memory-mcp-retain-arg" v-model="mcpRetainTextArg" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="content" @input="clearFeedback" />
+                  </Field>
+                  <Field v-if="mcpForgetTool !== '__none__'">
+                    <FieldLabel for="ext-memory-mcp-forget-arg">Forget ID argument</FieldLabel>
+                    <Input id="ext-memory-mcp-forget-arg" v-model="mcpForgetIdArg" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="id" @input="clearFeedback" />
                   </Field>
                   <Field class="sm:col-span-2">
                     <FieldLabel for="ext-memory-mcp-scope-arg">Scope / bank argument (optional)</FieldLabel>

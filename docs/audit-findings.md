@@ -12,7 +12,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Security (`S1`-`S28`) | 20 | 8 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 4 | 8 | 12 |
-| Deletion Management (`D1`-`D12`) | 7 | 6 | 13 |
+| Deletion Management (`D1`-`D12`) | 8 | 5 | 13 |
 | Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
@@ -27,7 +27,8 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #464:** Wolverine purity (`W11`, `W13`, `W14`), Security P3 (`S15`, `S20`, `S23`), and native multi-arch Docker publish (`OPS-1`).
 - **PR #466:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
 - **PR #467:** Mandatory `IMartenOutbox` helper `MartenOutboxCommit` across all 17 manual-session sites (`W6`) and broadened `IdiomGuardTests` rules 1, 2, 4, 7 plus W6 regression guard (`W9`).
-- **This PR:** Extracted `SubagentStepRecord` from `SubagentRun.Steps` to eliminate `O(N^2)` step write amplification, with idempotent `SubagentStepsUpgradeInitialData` migration and `ThreadActivityReader`/`ThreadEraser` coverage (`M-S2`).
+- **PR #468:** Extracted `SubagentStepRecord` from `SubagentRun.Steps` to eliminate `O(N^2)` step write amplification, with idempotent `SubagentStepsUpgradeInitialData` migration and `ThreadActivityReader`/`ThreadEraser` coverage (`M-S2`).
+- **This PR:** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `document_id` tracking, durable `ForgetExternalMemory` cascades from local memory, tool, thread, and room delete paths, optional MCP forget configuration, and admin/user unsupported-deletion disclosures (`D4`).
 
 ---
 
@@ -102,7 +103,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 ## 4. Marten 9.59 Storage Growth (`M-S1`-`M-S12`)
 
 - [ ] **M-S1 (P1):** Large tool outputs can be persisted up to 4 times (`ToolCallCompleted.Content`, `TurnStepRecord`, `ToolRun.Reply`, `Artifact`) and never purged until thread deletion. **Next step:** store each result once in a content document keyed by turn and call, keep a preview + length + content id in the event and step, and add an org retention setting.
-- [x] **M-S2 (this PR):** Extracted standalone `SubagentStepRecord` (keyed by `{runId:N}:{step}`, indexed by `(RunId, Step)` and `ParentThreadId`) from `SubagentRun.Steps` so step and pending-call commits are `O(1)`. Added idempotent `SubagentStepsUpgradeInitialData` migration, `ReadPathTests` guard for `ThreadActivityReader`, and `ThreadEraser`/`SweepDeletedThreadHandler` cleanup.
+- [x] **M-S2 (PR #468):** Extracted standalone `SubagentStepRecord` (keyed by `{runId:N}:{step}`, indexed by `(RunId, Step)` and `ParentThreadId`) from `SubagentRun.Steps` so step and pending-call commits are `O(1)`. Added idempotent `SubagentStepsUpgradeInitialData` migration, `ReadPathTests` guard for `ThreadActivityReader`, and `ThreadEraser`/`SweepDeletedThreadHandler` cleanup.
 - [x] **M-S3 (PR #461):** `TurnWriter.WriteUnderLockAsync` patches `Reasoning`, `ReasoningItems`, and `ReasoningSource` off `TurnStepRecord` once a turn settles (same-turn replay stays intact).
 - [ ] **M-S4 (P2):** Chat event streams grow without bound; `ThreadCompacted` shortens prompts only. **Next step:** evaluate linked continuation threads + `UseArchivedStreamPartitioning` after `M-S1` and `M-S2` land.
 - [ ] **M-S5 (P3):** `TurnLeaseExtended` appends permanent events every >=15s for external/A2A turns (`RunExternalAgentTurnHandler.cs`, `RunA2aAgentTurnHandler.cs`). **Next step:** move lease heartbeats to an in-place `TurnLease` document.
@@ -122,7 +123,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **D1 Step 2 (P1):** Add durable `ErasePerson` workflow (modeled on `DeleteRoom`) to erase private rooms, memories, personal apps, and the Identity user, and anonymize shared history. Document instance-destroy procedure for org erasure.
 - [ ] **D2 (P1):** Deleted and edited message text remains in `MessagePosted` / `MessageEdited` events (`DeleteMessage.cs:44`). **Next step:** cascade a durable `RedactMessage` using Marten event data masking (verify Marten 9.59 API first) and remove its `Delivery` rows; until then, disclose in the delete dialog.
 - [x] **D3 (PR #460):** Completed `ThreadEraser` and `SweepDeletedThreadHandler` for all 7 missing thread-scoped documents plus `ChannelTopicLink.ActiveThreadId` patch, guarded by `IdiomGuardTests.thread_eraser_covers_every_thread_keyed_document`.
-- [ ] **D4 (P1):** Forgotten memories stay in external memory providers (`IExternalMemoryProvider.cs:99-108` has no delete). **Next step:** add `ForgetAsync` and durable `ForgetExternalMemory` from local memory, thread, and room delete paths; disclose when a provider does not support deletion.
+- [x] **D4 (this PR):** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `ExternalMemoryDocumentId` (`document_id`) on Hindsight retain calls, durable `ForgetExternalMemory` (`meshstead.memory.forget-external.v1`) with retry schedule, cascades from `DeleteMyMemory`, `ForgetLearned`, `memory_forget`, `DeleteThreadHandler`, and `DeleteRoomHandler` (whole-bank delete restricted to unmapped room banks), optional MCP `McpForgetTool`/`McpForgetIdArg`, and admin/user disclosures when deletion is unsupported.
 - [x] **D5 (PR #463):** Switched `BroadcastMessageDeletedHandler`, `DeleteAttachmentEndpoint`, and `DeleteAppFileEndpoint` to cascade durable blob deletion messages (`DeleteAttachmentBlob`, `DeleteAppFileBlob`), and added shared `IOException`/`UnauthorizedAccessException` retry schedules to `DeleteAppBundlesHandler`, `DeleteAppFileBlobHandler`, and `DeleteAttachmentBlobHandler`.
 - [x] **D6 (PR #460):** Added durable `DeleteKnowledgeClone` with I/O retry and read-only git object cleanup, and scrubbed deleted collection IDs from `AgentDefinition.KnowledgeCollectionIds`.
 - [x] **D7 (PR #460):** Extracted `McpServerDeletion.StageAsync` so both HTTP and admin-tool MCP deletes strip `mcp_{slug}_*` tools and cascade durable `RemoveWorkspace`.

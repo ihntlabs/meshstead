@@ -378,6 +378,9 @@ export type ExternalMemoryProviderView = {
   mcpRetainTool?: string | null
   mcpRetainTextArg?: string | null
   mcpScopeArg?: string | null
+  mcpForgetTool?: string | null
+  mcpForgetIdArg?: string | null
+  supportsForget?: boolean
 }
 export type ComputedExternalBankView = {
   targetKind: 'private' | 'room' | 'agent'
@@ -416,6 +419,8 @@ export const saveExternalMemoryProvider = (input: {
   mcpRetainTool?: string | null
   mcpRetainTextArg?: string | null
   mcpScopeArg?: string | null
+  mcpForgetTool?: string | null
+  mcpForgetIdArg?: string | null
 }) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
 export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
 export const testExternalMemoryProvider = (input?: {
@@ -427,6 +432,7 @@ export const testExternalMemoryProvider = (input?: {
   mcpServerSlug?: string | null
   mcpRecallTool?: string | null
   mcpRetainTool?: string | null
+  mcpForgetTool?: string | null
 }) => api<ExternalMemoryTestView>('/api/admin/memory-provider/test', { method: 'POST', body: input ?? {} })
 
 export type EmbeddingsView = {

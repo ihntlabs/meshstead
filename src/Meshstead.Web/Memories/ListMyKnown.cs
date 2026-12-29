@@ -14,7 +14,7 @@ namespace Meshstead.Web.Memories;
 public sealed record KnownView(string Kind, Guid Id, string Text, string Agent, bool AllAgents, DateTimeOffset At, LearnedFromView? From);
 
 /// <summary>A page of <see cref="KnownView"/>, newest first; <see cref="Next"/> asks for the next one, null at the end.</summary>
-public sealed record KnownPage(IReadOnlyList<KnownView> Items, string? Next);
+public sealed record KnownPage(IReadOnlyList<KnownView> Items, string? Next, bool ExternalMemoryWithoutDeletion = false);
 
 public static class ListMyKnownEndpoint
 {
@@ -45,7 +45,9 @@ public static class ListMyKnownEndpoint
         // Ties by the id as Postgres orders a uuid (its text, ordinal), so the merge agrees with each store's cursor.
         var merged = noteViews.Concat(learnedViews).OrderByDescending(v => KnownQuery.Micro(v.At)).ThenByDescending(v => v.Id.ToString(), StringComparer.Ordinal).ToList();
         var page = merged.Take(PageSize).ToList();
-        return new KnownPage(page, merged.Count > PageSize ? CursorOf(page[^1]) : null);
+        var extConfig = await session.LoadAsync<ExternalMemoryConfig>(caller.OrgId, ct);
+        var externalWithoutDeletion = extConfig is { ProviderKind: not ExternalMemoryProviderKind.None } && !extConfig.SupportsForget;
+        return new KnownPage(page, merged.Count > PageSize ? CursorOf(page[^1]) : null, externalWithoutDeletion);
     }
 
     private static string CursorOf(KnownView last) =>

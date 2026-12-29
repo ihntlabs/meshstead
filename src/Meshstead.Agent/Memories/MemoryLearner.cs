@@ -481,7 +481,8 @@ public sealed class MemoryLearner(
                             IsPrivateChat: syncedIsPrivate,
                             SharedAgentMemory: syncedSharedAgent,
                             ExcludePrivateWritesFromShared: syncedExcludePrivate,
-                            AudienceGroupIds: syncedAudienceGroups));
+                            AudienceGroupIds: syncedAudienceGroups,
+                            DocumentId: ExternalMemoryDocumentId.ForLearned(row.Id)));
                     }
                     await session.SaveChangesAsync(ct);
                 }

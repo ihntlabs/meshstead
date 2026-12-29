@@ -332,4 +332,19 @@ describe('Memory portability UI', () => {
       '/api/me/memories/export?format=markdown&includeLearned=true',
     )
   })
+
+  it('discloses when the org external memory provider does not support deletion', async () => {
+    const { wrapper } = await mountPage([truck], {
+      'GET /api/me/known': {
+        status: 200,
+        body: { items: knownOf([truck], []), next: null, externalMemoryWithoutDeletion: true },
+      },
+    })
+
+    expect(wrapper.find('[data-external-memory-deletion-notice]').text()).toContain('does not support deletion')
+
+    await wrapper.find('[data-forget]').trigger('click')
+    await flush()
+    expect(document.body.textContent).toContain('external memory provider does not support deletion')
+  })
 })

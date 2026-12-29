@@ -252,7 +252,8 @@ public static class ImportMyMemoriesEndpoint
                     scrubbed,
                     string.IsNullOrEmpty(item.Agent) ? null : item.Agent,
                     null,
-                    memory.At));
+                    memory.At,
+                    DocumentId: ExternalMemoryDocumentId.ForNote(memory.Id)));
             }
         }
 
