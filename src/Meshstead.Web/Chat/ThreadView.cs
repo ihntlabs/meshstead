@@ -24,4 +24,7 @@ public sealed record PromptCacheEntryView(
 public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt, IReadOnlyList<Listening> Listening, bool CanDelete = false, bool OffRecord = false,
     IReadOnlyList<ActiveYolo>? Yolo = null, DateTimeOffset? LastMessageAt = null, bool HasUnread = false,
     NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null, bool IsMain = false,
-    IReadOnlyList<PromptCacheEntryView>? PromptCache = null);
+    IReadOnlyList<PromptCacheEntryView>? PromptCache = null,
+    Guid? ContinuedFromThreadId = null, string? ContinuedFromTitle = null,
+    Guid? ContinuedToThreadId = null, string? ContinuedToTitle = null,
+    int CompactionCount = 0);

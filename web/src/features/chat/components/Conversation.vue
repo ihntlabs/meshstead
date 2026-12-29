@@ -12,7 +12,7 @@ import { groupTimeline, interleaveRemembered } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { listRemembered, setThreadYolo } from '../api'
+import { continueThread, listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { getAdminOnboarding } from '@/features/admin/api'
@@ -38,6 +38,7 @@ import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
 import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
+import ThreadContinuationBanner from './ThreadContinuationBanner.vue'
 import TypingBubble from './TypingBubble.vue'
 import { parseUiCardPart } from './cards/parseUiCard'
 import TurnChecklist from './TurnChecklist.vue'
@@ -643,6 +644,27 @@ async function onEscalateTurn(turnId: string) {
 }
 
 const stoppingProcessId = ref<string | null>(null)
+const continuingThread = ref(false)
+async function onContinueThread() {
+  const originRoomId = chat.currentRoomId
+  const originThreadId = chat.currentThreadId
+  if (!originThreadId || continuingThread.value) return
+  continuingThread.value = true
+  try {
+    const res = await continueThread(originThreadId)
+    if (chat.currentRoomId === originRoomId) {
+      await chat.refreshListening()
+      if (chat.currentRoomId === originRoomId && chat.currentThreadId === originThreadId) {
+        await chat.selectThread(res.threadId)
+      }
+    }
+    toast.success(res.carriedSummary ? 'Continued in a fresh thread with summary.' : 'Continued in a fresh thread.')
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'Could not continue thread.')
+  } finally {
+    continuingThread.value = false
+  }
+}
 async function onStopProcess(processId: string) {
   const tid = chat.currentThreadId
   if (!tid || stoppingProcessId.value) return
@@ -706,6 +728,15 @@ watch(
           </div>
         </div>
         <template v-else>
+          <ThreadContinuationBanner
+            v-if="chat.currentThread"
+            :thread="chat.currentThread"
+            :room-archived="Boolean(chat.currentRoom?.archivedAt)"
+            :threads="chat.threads"
+            :continuing="continuingThread"
+            @select-thread="chat.selectThread"
+            @continue-thread="onContinueThread"
+          />
           <div v-if="chat.hasOlderMessages" class="mb-4 flex justify-center">
             <Button
               type="button"

@@ -259,3 +259,17 @@ ALTER TABLE mt_events SET (
 ```
 
 Check `pg_stat_user_tables` (or refresh **Database storage** in Admin) after a few days of traffic. If a table still shows high `n_dead_tup` with old `last_autovacuum`, lower `autovacuum_vacuum_scale_factor` further or raise `autovacuum_vacuum_cost_limit` on the instance.
+
+---
+
+## Event Stream Growth & Stream Partitioning Notes
+
+Meshstead keeps each chat's event stream short through two built-in mechanisms:
+
+- **Linked continuation threads (`POST /api/threads/{threadId}/continue`):** Users can roll a long non-main thread into a fresh linked stream from the thread menu (or from the in-conversation suggestion banner that appears once a thread has been compacted twice or more). The new stream starts at version 1 with an audience-scoped `ThreadContinuedFrom` handoff summary projected into `ThreadSummaryRecord` at `UpToVersion = 0`, so every new message stays visible while the prior context leads the first prompt.
+- **Deletion tombstoning (`TombstoneStream`):** Deleting a thread invokes `ThreadEraser`, which runs Marten's `TombstoneStream(threadId)` alongside single-statement deletes for projected documents so deleted chat streams and their events are physically removed from `mt_events` and `mt_streams`.
+
+**Why neither `UseArchivedStreamPartitioning` nor `CompactStreamAsync<ConversationThread>` is enabled today:**
+
+- **`UseArchivedStreamPartitioning` is intentionally not enabled:** Marten's active/archived PostgreSQL `LIST` partitioning only benefits workloads that archive streams via `ArchiveStream`. Meshstead currently has zero `ArchiveStream` callers and physically removes deleted threads with `TombstoneStream`, so enabling partitioning today would add table-rewrite migration downtime risk for zero benefit. `UseArchivedStreamPartitioning` (together with `EnableStrictStreamIdentityEnforcement`) should only be added if stream archival is introduced later.
+- **`CompactStreamAsync<ConversationThread>` is intentionally not enabled:** Marten's stream compaction replaces raw stream events with a single aggregate snapshot. In Meshstead, a thread stream feeds multiple independent projections (`ConversationThread`, `MessageRecordProjection`, `TurnRecordProjection`, `TurnStepRecordProjection`, `ProviderCallRecordProjection`, and `ThreadSummaryRecordProjection`). Compacting the stream to `ConversationThread` alone would discard the underlying events needed by those sibling projections and prevent projection rebuilds and usage/message auditing. Linked continuation threads keep active streams bounded without breaking multi-projection replay.

@@ -9,6 +9,11 @@ export const openDirectRoom = (personId: string) => api<{ roomId: string }>(`/ap
 export const listThreads = (roomId: string) => api<Thread[]>(`/api/rooms/${roomId}/threads`)
 export const openMainThread = (roomId: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/main-thread`, { method: 'POST' })
 export const startThread = (roomId: string, title: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/threads`, { method: 'POST', body: { title } })
+export const continueThread = (threadId: string, title?: string) =>
+  api<{ threadId: string; title: string; continuedFromThreadId: string; carriedSummary: boolean }>(
+    `/api/threads/${encodeURIComponent(threadId)}/continue`,
+    { method: 'POST', body: title ? { title } : {} },
+  )
 export const renameThread = (threadId: string, title: string) =>
   api(`/api/threads/${threadId}/title`, { method: 'PUT', body: { title } })
 export const readMessages = (threadId: string, last = 100, beforeVersion?: number | null) =>

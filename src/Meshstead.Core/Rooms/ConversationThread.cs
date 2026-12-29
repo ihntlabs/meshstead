@@ -13,6 +13,18 @@ public sealed class ConversationThread
     public DateTimeOffset StartedAt { get; set; }
     /// <summary>The person who started the thread (<see cref="ThreadStarted.StartedBy"/>); null on a snapshot stored before this field (<see cref="ThreadStarter.OfAsync"/> reads it from the stream).</summary>
     public Guid? StartedBy { get; set; }
+    /// <summary>The source thread this conversation was continued from, if any.</summary>
+    public Guid? ContinuedFromThreadId { get; set; }
+    /// <summary>Title of the source thread when this continuation was created.</summary>
+    public string? ContinuedFromTitle { get; set; }
+    /// <summary>The linked continuation thread created from this thread, if any.</summary>
+    public Guid? ContinuedToThreadId { get; set; }
+    /// <summary>Title of the linked continuation thread when it was created.</summary>
+    public string? ContinuedToTitle { get; set; }
+    /// <summary>When this thread was continued into a linked fresh thread.</summary>
+    public DateTimeOffset? ContinuedAt { get; set; }
+    /// <summary>Number of times this thread has been compacted (<see cref="ThreadCompacted"/>).</summary>
+    public int CompactionCount { get; set; }
     /// <summary>When the thread was closed (deleted); null while it is open.</summary>
     public DateTimeOffset? ClosedAt { get; set; }
     public Guid? ClosedBy { get; set; }
@@ -122,7 +134,29 @@ public sealed class ConversationThread
         Title = e.Data.Title,
         StartedAt = e.Timestamp,
         StartedBy = e.Data.StartedBy,
+        ContinuedFromThreadId = e.Data.ContinuedFromThreadId,
+        ContinuedFromTitle = e.Data.ContinuedFromTitle,
     };
+
+    public void Apply(ThreadContinued e)
+    {
+        ContinuedToThreadId = e.ContinuedToThreadId;
+        ContinuedToTitle = e.ContinuedToTitle;
+        ContinuedAt = e.At;
+    }
+
+    public void Apply(ThreadContinuedFrom e)
+    {
+        if (e.OffRecord) FirstOffRecordAt ??= e.At;
+        if (e.ActiveChecklists is { Count: > 0 })
+        {
+            foreach (var (agent, checklist) in e.ActiveChecklists)
+            {
+                if (checklist.Tasks is { Count: > 0 } && checklist.Audience is { Count: > 0 })
+                    ActiveChecklists[agent] = new ActiveChecklist([.. checklist.Audience], [.. checklist.Tasks]);
+            }
+        }
+    }
 
     public void Apply(ThreadClosed e)
     {
@@ -218,6 +252,7 @@ public sealed class ConversationThread
 
     public void Apply(ThreadCompacted e)
     {
+        CompactionCount++;
         LastInputTokens.Clear();
         PromptCache.Clear();
         if (e.ActiveChecklist is { Count: > 0 } && e.Audience is { Count: > 0 })
