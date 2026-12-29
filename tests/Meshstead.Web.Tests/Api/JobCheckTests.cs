@@ -1028,7 +1028,13 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         (job.Check.Script, job.Instruction).ShouldBe((script, Watching));
 
         var listed = await f.ExecutedListAsync(f.JobCall(w, JobTools.List, "{}", w.PrivateA, w.MemberA, callId: "c3"));
-        using var rows = JsonDocument.Parse(listed.Content);
+        listed.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        listed.Truncated.ShouldBeFalse();
+        listed.ContentId.ShouldNotBeNull();
+        await using var q = Store.QuerySession();
+        var artifact = (await q.LoadAsync<Artifact>(listed.ContentId)).ShouldNotBeNull();
+        listed.ContentLength.ShouldBe(artifact.Text.Length);
+        using var rows = JsonDocument.Parse(artifact.Text);
         var check = rows.RootElement.EnumerateArray().Single().GetProperty("check");
         (check.GetProperty("fetch").EnumerateArray().Single().GetString(), check.GetProperty("script").GetString()).ShouldBe((url, script));
 
