@@ -11,7 +11,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteThread, hideThread, renameThread, setRecording, setThreadMute, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
+import { continueThread, deleteThread, hideThread, renameThread, setRecording, setThreadMute, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
 import type { NotificationLevel, Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
@@ -44,6 +44,25 @@ const rename = useMutation({
     toast.success('Thread renamed.')
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not rename thread.'),
+})
+
+const continueInNew = useMutation({
+  mutationFn: async () => {
+    const originRoomId = chat.currentRoomId
+    const originThreadId = chat.currentThreadId
+    const res = await continueThread(props.thread.id)
+    return { res, originRoomId, originThreadId }
+  },
+  onSuccess: async ({ res, originRoomId, originThreadId }) => {
+    if (chat.currentRoomId === originRoomId) {
+      await chat.refreshListening()
+      if (chat.currentRoomId === originRoomId && chat.currentThreadId === originThreadId) {
+        await chat.selectThread(res.threadId)
+      }
+    }
+    toast.success(res.carriedSummary ? 'Continued in a fresh thread with summary.' : 'Continued in a fresh thread.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not continue thread.'),
 })
 /** Only a chat in a private room runs in a workspace that is the chat's own to clear. */
 const canClearWorkspace = computed(() => chat.currentRoom?.kind === 'Private')
@@ -147,6 +166,12 @@ const mute = useMutation({
         v-if="!chat.currentRoom?.archivedAt && !thread.isMain"
         @select="renaming = true"
       >Rename thread</DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="!chat.currentRoom?.archivedAt && !thread.isMain"
+        data-continue-thread
+        :disabled="continueInNew.isPending.value"
+        @select="continueInNew.mutate()"
+      >Continue in new thread</DropdownMenuItem>
       <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt"
         :disabled="record.isPending.value"

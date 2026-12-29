@@ -183,6 +183,11 @@ export type Thread = {
   mutedUntil?: string | null
   isMain?: boolean
   promptCache?: PromptCacheEntry[] | null
+  continuedFromThreadId?: string | null
+  continuedFromTitle?: string | null
+  continuedToThreadId?: string | null
+  continuedToTitle?: string | null
+  compactionCount?: number
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }

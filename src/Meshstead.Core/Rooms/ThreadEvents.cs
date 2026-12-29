@@ -6,7 +6,36 @@ namespace Meshstead.Rooms;
 public enum AuthorKind { Person, Agent, Job, Process, Subagent }
 
 /// <summary>A chat began.</summary>
-public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
+public sealed record ThreadStarted(
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    string Title,
+    Guid StartedBy,
+    Guid? ContinuedFromThreadId = null,
+    string? ContinuedFromTitle = null);
+
+/// <summary>This thread was continued in a linked fresh thread so future turns run on a new short stream.</summary>
+public sealed record ThreadContinued(Guid ContinuedToThreadId, string ContinuedToTitle, Guid By, DateTimeOffset At);
+
+/// <summary>
+/// Audience-scoped handoff summary carried from a linked parent thread into a fresh continuation stream.
+/// Projected into <see cref="ThreadSummaryRecord"/> at <see cref="ThreadSummaryRecord.UpToVersion"/> = 0 so every
+/// message posted in the new thread stays visible while the prior context leads the first prompt.
+/// </summary>
+public sealed record ThreadContinuedFrom(
+    Guid SummaryId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid OrgId,
+    Guid SourceThreadId,
+    string SourceTitle,
+    List<Guid> Audience,
+    string SummaryText,
+    DateTimeOffset At,
+    List<ChecklistItem>? ActiveChecklist = null,
+    bool OffRecord = false,
+    Dictionary<string, ActiveChecklist>? ActiveChecklists = null);
 
 /// <summary>Someone in the chat renamed it (<see cref="ConversationThread.Title"/>).</summary>
 public sealed record ThreadRenamed(string Title, Guid By, DateTimeOffset At);

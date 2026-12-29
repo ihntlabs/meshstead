@@ -1150,6 +1150,15 @@ export const useChat = defineStore('chat', () => {
     void queryClient.invalidateQueries({ queryKey: keys.chat.activePreviews() })
   }
 
+  async function selectThread(threadId: string) {
+    const selfRouter = useChat().router
+    if (selfRouter && currentRoomId.value) {
+      await selfRouter.push(`/rooms/${currentRoomId.value}/threads/${threadId}`)
+      return
+    }
+    await openThread(threadId)
+  }
+
   async function openThread(threadId: string | null, reload = false) {
     if (threadId === currentThreadId.value && !reload) return
     const asked = ++runningAsks
@@ -1563,6 +1572,7 @@ export const useChat = defineStore('chat', () => {
     stopBackgroundProcess,
     openRoom: dir.openRoom,
     openThread,
+    selectThread,
     loadOlderMessages,
     openPrivateRoom: dir.openPrivateRoom,
     openDirectRoom: dir.openDirectRoom,

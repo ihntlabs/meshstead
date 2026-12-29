@@ -86,7 +86,10 @@ public static class ListThreadsEndpoint
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
                 canDelete, t.OffRecord, yolo,
                 t.LastMessageAt, hasUnread, level, mutedUntil, isMain,
-                promptCache.Count > 0 ? promptCache : null));
+                promptCache.Count > 0 ? promptCache : null,
+                t.ContinuedFromThreadId, t.ContinuedFromTitle,
+                t.ContinuedToThreadId, t.ContinuedToTitle,
+                t.CompactionCount));
         }
         return views;
     }
