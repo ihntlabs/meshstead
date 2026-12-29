@@ -12,7 +12,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Security (`S1`-`S28`) | 20 | 8 | 28 |
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 4 | 8 | 12 |
-| Deletion Management (`D1`-`D12`) | 8 | 5 | 13 |
+| Deletion Management (`D1`-`D12`) | 9 | 4 | 13 |
 | Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
@@ -28,7 +28,8 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #466:** OIDC group membership removal (`S14`), OIDC step-up `auth_time` requirement (`S16`), and SHA-256 hashed invite codes (`S21`).
 - **PR #467:** Mandatory `IMartenOutbox` helper `MartenOutboxCommit` across all 17 manual-session sites (`W6`) and broadened `IdiomGuardTests` rules 1, 2, 4, 7 plus W6 regression guard (`W9`).
 - **PR #468:** Extracted `SubagentStepRecord` from `SubagentRun.Steps` to eliminate `O(N^2)` step write amplification, with idempotent `SubagentStepsUpgradeInitialData` migration and `ThreadActivityReader`/`ThreadEraser` coverage (`M-S2`).
-- **This PR:** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `document_id` tracking, durable `ForgetExternalMemory` cascades from local memory, tool, thread, and room delete paths, optional MCP forget configuration, and admin/user unsupported-deletion disclosures (`D4`).
+- **PR #469:** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `document_id` tracking, durable `ForgetExternalMemory` cascades from local memory, tool, thread, and room delete paths, optional MCP forget configuration, and admin/user unsupported-deletion disclosures (`D4`).
+- **This PR:** Added Marten event data masking rules for `MessagePosted` and `MessageEdited`, durable `RedactMessage` cascades on message edit and delete, `Delivery` cleanup/preview scrubbing, and `(ThreadId, MessageId)` `Delivery` index (`D2`).
 
 ---
 
@@ -121,9 +122,9 @@ Completed audit PRs on `ihntlabs/meshstead`:
 
 - [x] **D1 Step 1 (PR #460):** `DeactivatePersonEndpoint` now removes `PushDevice`, personal `Connection`, `McpOAuthToken`, personal `MailCalAccount`, and `UserSecret` records while keeping `ChannelAccount` so deactivated users are still refused on external channels.
 - [ ] **D1 Step 2 (P1):** Add durable `ErasePerson` workflow (modeled on `DeleteRoom`) to erase private rooms, memories, personal apps, and the Identity user, and anonymize shared history. Document instance-destroy procedure for org erasure.
-- [ ] **D2 (P1):** Deleted and edited message text remains in `MessagePosted` / `MessageEdited` events (`DeleteMessage.cs:44`). **Next step:** cascade a durable `RedactMessage` using Marten event data masking (verify Marten 9.59 API first) and remove its `Delivery` rows; until then, disclose in the delete dialog.
+- [x] **D2 (this PR):** Added Marten 9.59 event data masking rules for `MessagePosted` (preserving `Attachments` and structural metadata) and `MessageEdited`, partitioned durable `RedactMessage` (`meshstead.chat.redact-message.v1`) cascaded on both `DeleteMessage` and `EditMessage` to mask deleted or superseded edited message text in `mt_events`, synchronous + durable `Delivery` row deletion on message delete, `Delivery.Body` preview scrubbing on message edit, and a composite `(ThreadId, MessageId)` index on `Delivery`. *Remaining / out of scope:* on deleted messages, masked `MessagePosted` retains non-`Text` metadata (`Attachments`, `Fallback`, `RoutingNote`, `ProcessPost` command summary, `SubagentPost` task summary) so the global per-type mask rule keeps edit rebuilds intact; downstream copies (`ThreadSummaryRecord.Text`, `ProviderCallRecord`/turn-step payloads under `M-S7`, external memory, and already-sent push/channel/email deliveries) are not redacted by `RedactMessage`.
 - [x] **D3 (PR #460):** Completed `ThreadEraser` and `SweepDeletedThreadHandler` for all 7 missing thread-scoped documents plus `ChannelTopicLink.ActiveThreadId` patch, guarded by `IdiomGuardTests.thread_eraser_covers_every_thread_keyed_document`.
-- [x] **D4 (this PR):** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `ExternalMemoryDocumentId` (`document_id`) on Hindsight retain calls, durable `ForgetExternalMemory` (`meshstead.memory.forget-external.v1`) with retry schedule, cascades from `DeleteMyMemory`, `ForgetLearned`, `memory_forget`, `DeleteThreadHandler`, and `DeleteRoomHandler` (whole-bank delete restricted to unmapped room banks), optional MCP `McpForgetTool`/`McpForgetIdArg`, and admin/user disclosures when deletion is unsupported.
+- [x] **D4 (PR #469):** Added `IExternalMemoryProvider.ForgetAsync`, deterministic `ExternalMemoryDocumentId` (`document_id`) on Hindsight retain calls, durable `ForgetExternalMemory` (`meshstead.memory.forget-external.v1`) with retry schedule, cascades from `DeleteMyMemory`, `ForgetLearned`, `memory_forget`, `DeleteThreadHandler`, and `DeleteRoomHandler` (whole-bank delete restricted to unmapped room banks), optional MCP `McpForgetTool`/`McpForgetIdArg`, and admin/user disclosures when deletion is unsupported.
 - [x] **D5 (PR #463):** Switched `BroadcastMessageDeletedHandler`, `DeleteAttachmentEndpoint`, and `DeleteAppFileEndpoint` to cascade durable blob deletion messages (`DeleteAttachmentBlob`, `DeleteAppFileBlob`), and added shared `IOException`/`UnauthorizedAccessException` retry schedules to `DeleteAppBundlesHandler`, `DeleteAppFileBlobHandler`, and `DeleteAttachmentBlobHandler`.
 - [x] **D6 (PR #460):** Added durable `DeleteKnowledgeClone` with I/O retry and read-only git object cleanup, and scrubbed deleted collection IDs from `AgentDefinition.KnowledgeCollectionIds`.
 - [x] **D7 (PR #460):** Extracted `McpServerDeletion.StageAsync` so both HTTP and admin-tool MCP deletes strip `mcp_{slug}_*` tools and cascade durable `RemoveWorkspace`.
