@@ -7,7 +7,9 @@ namespace Meshstead.Web.Apps;
 
 public static class ExecAppDbEndpoint
 {
-    public static async Task<(ProblemDetails, MeshsteadApp?)> LoadAsync(
+    public sealed record ExecAppContext(MeshsteadApp App, bool CanManage);
+
+    public static async Task<(ProblemDetails, ExecAppContext?)> LoadAsync(
         Guid appId,
         [NotBody] Person caller,
         AppStore apps,
@@ -17,10 +19,13 @@ public static class ExecAppDbEndpoint
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var callerId = new PersonId(caller.Id);
         var app = await apps.GetByIdAsync(caller.OrgId, appId, ct);
-        if (app is null || !AppAccess.CanWriteData(app, callerId, org))
+        if (app is null || !AppAccess.CanRead(app, callerId, org))
             return (Refusals.NotFound(), null);
 
-        return (WolverineContinue.NoProblems, app);
+        if (!AppAccess.CanWriteData(app, callerId, org))
+            return (Refusals.Forbidden(), null);
+
+        return (WolverineContinue.NoProblems, new ExecAppContext(app, AppAccess.CanManage(app, callerId, org)));
     }
 
     public static ProblemDetails Validate(AppSqlRequest? cmd)
@@ -37,15 +42,16 @@ public static class ExecAppDbEndpoint
         return WolverineContinue.NoProblems;
     }
 
-    // Idiom deviation: returns TypedResults to map AppSqlException (SQL/sandbox/timeout errors) to 400/408 ProblemDetails.
+    // Idiom deviation: returns TypedResults to map AppSqlException (SQL/sandbox/forbidden/timeout errors) to 400/403/408 ProblemDetails.
     [WolverinePost("/api/apps/{appId:guid}/db/exec")]
     public static async Task<IResult> Post(
         AppSqlRequest cmd,
-        [NotBody] MeshsteadApp app,
+        [NotBody] ExecAppContext context,
         AppStore apps,
         AppSqliteService sqlite,
         CancellationToken ct)
     {
+        var app = context.App;
         try
         {
             var result = await sqlite.ExecAsync(
@@ -53,12 +59,21 @@ public static class ExecAppDbEndpoint
                 cmd.Sql,
                 cmd.Params,
                 ct,
-                verifyExists: async innerCt => await apps.GetByIdAsync(app.OrgId, app.Id, innerCt) is not null);
+                verifyExists: async innerCt => await apps.GetByIdAsync(app.OrgId, app.Id, innerCt) is not null,
+                allowSchemaChanges: context.CanManage);
             return TypedResults.Ok(result);
         }
         catch (AppDeletedException)
         {
             return TypedResults.Problem(Refusals.NotFound());
+        }
+        catch (AppSqlException ex) when (ex.IsForbidden)
+        {
+            return TypedResults.Problem(new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = ex.Message,
+            });
         }
         catch (AppSqlException ex) when (ex.IsTimeout)
         {

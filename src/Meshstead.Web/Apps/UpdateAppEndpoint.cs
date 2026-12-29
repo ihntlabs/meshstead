@@ -12,7 +12,8 @@ public sealed record UpdateAppRequest(
     string? Description,
     string? Icon,
     AppScopeKind ScopeKind,
-    IReadOnlyList<Guid>? GroupIds);
+    IReadOnlyList<Guid>? GroupIds,
+    bool? ViewersCanEditData = null);
 
 public static class UpdateAppEndpoint
 {
@@ -86,10 +87,14 @@ public static class UpdateAppEndpoint
         app.Description = cmd.Description?.Trim() ?? "";
         if (cmd.Icon is not null)
             app.Icon = MeshsteadApp.NormalizeIcon(cmd.Icon);
+        var scopeChanged = app.ScopeKind != cmd.ScopeKind;
         app.ScopeKind = cmd.ScopeKind;
         app.GroupIds = cmd.ScopeKind == AppScopeKind.Group
             ? [.. (cmd.GroupIds ?? []).Where(id => id != Guid.Empty).Distinct()]
             : [];
+        app.ViewersCanEditData = app.ScopeKind == AppScopeKind.Personal
+            ? false
+            : cmd.ViewersCanEditData ?? (scopeChanged ? false : app.ViewersCanEditData);
         app.UpdatedAt = clock.GetUtcNow();
 
         var detail = AppViewMapper.ToDetail(app, new PersonId(caller.Id), loaded.Org, loaded.OwnerName, loaded.GroupNames);

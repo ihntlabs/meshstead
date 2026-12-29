@@ -48,7 +48,7 @@ public sealed class AppSqliteTests : IDisposable
         await _service.ExecAsync(appId, """
             CREATE TABLE plants (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, height REAL, active INTEGER);
             INSERT INTO plants (name, height, active) VALUES (?, ?, ?);
-            """, Params("Tomato", 12.5, true));
+            """, Params("Tomato", 12.5, true), allowSchemaChanges: true);
 
         var insertRes = await _service.ExecAsync(
             appId,
@@ -90,23 +90,23 @@ public sealed class AppSqliteTests : IDisposable
     {
         var appId = Guid.NewGuid();
         var otherDb = Path.Combine(_root, "other.db");
-        await _service.ExecAsync(appId, "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)");
+        await _service.ExecAsync(appId, "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)", allowSchemaChanges: true);
 
         // ATTACH / DETACH blocked on both exec and query.
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, $"ATTACH DATABASE '{otherDb}' AS other"));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, $"ATTACH DATABASE '{otherDb}' AS other", allowSchemaChanges: true));
         await Should.ThrowAsync<AppSqlException>(() => _service.QueryAsync(appId, $"ATTACH DATABASE '{otherDb}' AS other"));
 
         // Mutating PRAGMAs blocked.
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA writable_schema = ON"));
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA max_page_count = 999999"));
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA journal_mode = WAL"));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA writable_schema = ON", allowSchemaChanges: true));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA max_page_count = 999999", allowSchemaChanges: true));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "PRAGMA journal_mode = WAL", allowSchemaChanges: true));
 
         // load_extension blocked.
         await Should.ThrowAsync<AppSqlException>(() => _service.QueryAsync(appId, "SELECT load_extension('evil')"));
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "SELECT load_extension('evil')"));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "SELECT load_extension('evil')", allowSchemaChanges: true));
 
         // Virtual tables blocked.
-        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "CREATE VIRTUAL TABLE v USING fts5(x)"));
+        await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, "CREATE VIRTUAL TABLE v USING fts5(x)", allowSchemaChanges: true));
 
         // Writes blocked on query.
         await Should.ThrowAsync<AppSqlException>(() => _service.QueryAsync(appId, "INSERT INTO notes (body) VALUES ('hack')"));
@@ -126,7 +126,7 @@ public sealed class AppSqliteTests : IDisposable
             CREATE TABLE nums (n INTEGER);
             WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x < 1200)
             INSERT INTO nums SELECT x FROM cnt;
-            """);
+            """, allowSchemaChanges: true);
 
         var cappedRows = await _service.QueryAsync(appId, "SELECT n FROM nums");
         cappedRows.RowCount.ShouldBe(AppSqliteService.MaxRows);
@@ -150,7 +150,7 @@ public sealed class AppSqliteTests : IDisposable
     public async Task delete_database_removes_directory_and_pooling_false_allows_immediate_cleanup()
     {
         var appId = Guid.NewGuid();
-        await _service.ExecAsync(appId, "CREATE TABLE t (id INTEGER PRIMARY KEY)");
+        await _service.ExecAsync(appId, "CREATE TABLE t (id INTEGER PRIMARY KEY)", allowSchemaChanges: true);
         var path = _service.GetDatabasePath(appId);
         File.Exists(path).ShouldBeTrue();
 
@@ -166,7 +166,7 @@ public sealed class AppSqliteTests : IDisposable
     public async Task exec_rolls_back_on_error_and_delete_preserves_utf8_content()
     {
         var appId = Guid.NewGuid();
-        await _service.ExecAsync(appId, "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT UNIQUE NOT NULL)");
+        await _service.ExecAsync(appId, "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT UNIQUE NOT NULL)", allowSchemaChanges: true);
         await _service.ExecAsync(appId, "INSERT INTO items (label) VALUES (?)", Params("café"));
 
         await Should.ThrowAsync<AppSqlException>(() => _service.ExecAsync(appId, """
@@ -184,7 +184,7 @@ public sealed class AppSqliteTests : IDisposable
     {
         var appId = Guid.NewGuid();
         var bigText = Encoding.UTF8.GetString(Enumerable.Repeat((byte)'a', 200_000).ToArray());
-        await _service.ExecAsync(appId, "CREATE TABLE blobs (id INTEGER PRIMARY KEY, body TEXT)");
+        await _service.ExecAsync(appId, "CREATE TABLE blobs (id INTEGER PRIMARY KEY, body TEXT)", allowSchemaChanges: true);
         for (var i = 0; i < 8; i++)
             await _service.ExecAsync(appId, "INSERT INTO blobs (body) VALUES (?)", Params(bigText));
 
@@ -198,7 +198,7 @@ public sealed class AppSqliteTests : IDisposable
     public async Task numbered_placeholders_work_and_unbound_parameters_fail_as_validation()
     {
         var appId = Guid.NewGuid();
-        await _service.ExecAsync(appId, "CREATE TABLE beds (id INTEGER PRIMARY KEY, name TEXT, zone TEXT)");
+        await _service.ExecAsync(appId, "CREATE TABLE beds (id INTEGER PRIMARY KEY, name TEXT, zone TEXT)", allowSchemaChanges: true);
         await _service.ExecAsync(appId, "INSERT INTO beds (name, zone) VALUES (?1, ?2)", Params("North", "Sun"));
 
         var found = await _service.QueryAsync(
@@ -228,7 +228,7 @@ public sealed class AppSqliteTests : IDisposable
             new ArtifactSettings { Root = _root },
             new AppStorageSettings { MaxDatabaseBytes = 1 * 1024 * 1024 });
         var appId = Guid.NewGuid();
-        await limited.ExecAsync(appId, "CREATE TABLE big (id INTEGER PRIMARY KEY, body TEXT)");
+        await limited.ExecAsync(appId, "CREATE TABLE big (id INTEGER PRIMARY KEY, body TEXT)", allowSchemaChanges: true);
         var chunk = new string('x', 200_000);
 
         var ex = await Should.ThrowAsync<AppSqlException>(async () =>
@@ -257,5 +257,75 @@ public sealed class AppSqliteTests : IDisposable
         Should.Throw<InvalidOperationException>(() =>
             new AppStorageSettings { MaxFileBytes = 10 * 1024 * 1024, MaxTotalFileBytesPerApp = 5 * 1024 * 1024 }.Validate())
             .Message.ShouldContain(nameof(AppStorageSettings.MaxTotalFileBytesPerApp));
+    }
+
+    [Fact]
+    public async Task exec_without_schema_permission_blocks_uninitialized_db_and_ddl_while_allowing_dml_and_autoincrement()
+    {
+        var appId = Guid.NewGuid();
+        var dbPath = _service.GetDatabasePath(appId);
+
+        // Uninitialized DB refuses non-manager exec with IsForbidden without creating file or directory.
+        var uninit = await Should.ThrowAsync<AppSqlException>(() =>
+            _service.ExecAsync(appId, "CREATE TABLE t (id INTEGER PRIMARY KEY)", allowSchemaChanges: false));
+        uninit.IsForbidden.ShouldBeTrue();
+        File.Exists(dbPath).ShouldBeFalse();
+        Directory.Exists(Path.GetDirectoryName(dbPath)).ShouldBeFalse();
+
+        // Manager initializes schema (with AUTOINCREMENT + an index so DROP INDEX can be tested too).
+        await _service.ExecAsync(appId, """
+            CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+            CREATE INDEX idx_items_name ON items (name);
+            """, allowSchemaChanges: true);
+
+        // Non-manager DML (INSERT with AUTOINCREMENT -> sqlite_sequence update, UPDATE, DELETE) succeeds.
+        var ins = await _service.ExecAsync(
+            appId,
+            "INSERT INTO items (name) VALUES (?)",
+            Params("Sprout"),
+            allowSchemaChanges: false);
+        ins.RowsAffected.ShouldBe(1);
+        ins.LastInsertRowId.ShouldBe(1);
+
+        var upd = await _service.ExecAsync(
+            appId,
+            "UPDATE items SET name = ? WHERE id = ?",
+            Params("Tomato", 1),
+            allowSchemaChanges: false);
+        upd.RowsAffected.ShouldBe(1);
+
+        var del = await _service.ExecAsync(
+            appId,
+            "DELETE FROM items WHERE id = ?",
+            Params(1),
+            allowSchemaChanges: false);
+        del.RowsAffected.ShouldBe(1);
+
+        // All schema DDL statements are denied with IsForbidden == true.
+        var blockedDdl = new[]
+        {
+            "CREATE TABLE extra (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+            "ALTER TABLE items ADD COLUMN note TEXT",
+            "DROP TABLE items",
+            "CREATE TRIGGER tr_items AFTER INSERT ON items BEGIN SELECT 1; END",
+            "CREATE VIEW v_items AS SELECT * FROM items",
+            "CREATE INDEX idx_items_id ON items (id)",
+            "DROP INDEX idx_items_name",
+            "REINDEX",
+            "ANALYZE",
+        };
+
+        foreach (var sql in blockedDdl)
+        {
+            var ex = await Should.ThrowAsync<AppSqlException>(() =>
+                _service.ExecAsync(appId, sql, allowSchemaChanges: false));
+            ex.IsForbidden.ShouldBeTrue($"Expected IsForbidden for: {sql}");
+        }
+
+        // Non-schema sandbox blocks remain IsForbidden == false (400).
+        var sandboxEx = await Should.ThrowAsync<AppSqlException>(() =>
+            _service.ExecAsync(appId, "PRAGMA journal_mode = WAL", allowSchemaChanges: false));
+        sandboxEx.IsForbidden.ShouldBeFalse();
     }
 }

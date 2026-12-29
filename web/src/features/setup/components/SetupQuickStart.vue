@@ -9,6 +9,7 @@ import {
   runOnboardingQuickstart,
   startChatGptSignIn,
   type DiscoveredLocalRuntime,
+  type WorkspaceNetworkMode,
 } from '@/features/admin/api'
 import { openPrivateRoom } from '@/features/chat/api'
 import { ApiError } from '@/shared/api/client'
@@ -20,6 +21,7 @@ import { Input } from '@/shared/ui/input'
 import SecretInput from '@/shared/ui/SecretInput.vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Spinner } from '@/shared/ui/spinner'
+import QuickstartNetworkPolicy from './QuickstartNetworkPolicy.vue'
 
 const emit = defineEmits<{
   done: [roomId: string]
@@ -99,6 +101,9 @@ const modelInputId = `${uid}-model`
 const agentDisplayName = ref(DEFAULT_AGENT_NAME)
 const effectiveAgentName = computed(() => agentDisplayName.value.trim() || DEFAULT_AGENT_NAME)
 const derivedAgentId = computed(() => slugifyAgentId(effectiveAgentName.value))
+
+const workspaceNetworkMode = ref<WorkspaceNetworkMode>('allowlist')
+const workspaceNetworkPresets = ref<string[]>(['packages', 'github'])
 
 const probingLocal = ref(false)
 const discoveredRuntimes = shallowRef<DiscoveredLocalRuntime[]>([])
@@ -224,6 +229,8 @@ async function useLocalRuntime(rt: DiscoveredLocalRuntime) {
       model: chosenModel,
       agentId: derivedAgentId.value,
       agentDisplayName: effectiveAgentName.value,
+      workspaceNetworkMode: workspaceNetworkMode.value,
+      workspaceNetworkPresets: workspaceNetworkMode.value === 'allowlist' ? [...workspaceNetworkPresets.value] : undefined,
     })
     await openStarterChat(outcome.agentId)
   } catch (e) {
@@ -249,6 +256,8 @@ async function submitCloudPreset() {
       model: model.value.trim() || selectedPreset.value.defaultModel,
       agentId: derivedAgentId.value,
       agentDisplayName: effectiveAgentName.value,
+      workspaceNetworkMode: workspaceNetworkMode.value,
+      workspaceNetworkPresets: workspaceNetworkMode.value === 'allowlist' ? [...workspaceNetworkPresets.value] : undefined,
     })
     apiKey.value = ''
     await openStarterChat(outcome.agentId)
@@ -302,6 +311,8 @@ async function checkChatGptSignIn() {
         providerName: 'chatgpt',
         agentId: derivedAgentId.value,
         agentDisplayName: effectiveAgentName.value,
+        workspaceNetworkMode: workspaceNetworkMode.value,
+        workspaceNetworkPresets: workspaceNetworkMode.value === 'allowlist' ? [...workspaceNetworkPresets.value] : undefined,
       })
       await openStarterChat(outcome.agentId)
     } finally {
@@ -366,6 +377,12 @@ async function onSkip() {
         </FieldDescription>
       </Field>
     </div>
+
+    <QuickstartNetworkPolicy
+      v-model:mode="workspaceNetworkMode"
+      v-model:presets="workspaceNetworkPresets"
+      :disabled="anyBusy"
+    />
 
     <Alert v-if="error" variant="destructive" data-quickstart-error>
       <AlertDescription>{{ error }}</AlertDescription>

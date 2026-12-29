@@ -4,7 +4,7 @@ import { inject, type MaybeRefOrGetter, onBeforeUnmount, type Ref, toValue } fro
 import { toast } from 'vue-sonner'
 import { readHostStyleVariables, readHostTheme } from '@/features/chat/components/mcp-apps/hostStyles'
 import { ApiError } from '@/shared/api/client'
-import { createAppBridgeHandlers } from '../lib/appBridgeHandlers'
+import { type AppListsConsentRequest, createAppBridgeHandlers } from '../lib/appBridgeHandlers'
 import { MAX_APP_FILE_BYTES, MESHSTEAD_APP_CHANNEL } from '../lib/appSdkShim'
 
 const MAX_IN_FLIGHT_REQUESTS = 16
@@ -51,6 +51,7 @@ export interface UseAppBridgeOptions {
   maxFileBytes?: MaybeRefOrGetter<number>
   onOpenChat: (prompt: string) => void
   onStateMutated?: (entries: Record<string, unknown>) => void
+  requestListsConsent?: (request: AppListsConsentRequest) => Promise<boolean>
 }
 
 /**
@@ -66,6 +67,7 @@ export function useAppBridge(options: UseAppBridgeOptions) {
     queryClient,
     onStateMutated: options.onStateMutated,
     getMaxFileBytes: () => toValue(options.maxFileBytes) ?? MAX_APP_FILE_BYTES,
+    requestListsConsent: options.requestListsConsent,
   })
 
   function postToGuest(message: Record<string, unknown>) {
@@ -175,5 +177,6 @@ export function useAppBridge(options: UseAppBridgeOptions) {
     hydrateState: handlers.hydrateState,
     pushTheme,
     reset,
+    revokeListsConsentSession: handlers.revokeListsConsentSession,
   }
 }

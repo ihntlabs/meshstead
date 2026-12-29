@@ -70,11 +70,19 @@ public sealed class AppSqlExecTool(AppStorageSettings? storageSettings = null) :
             return ToolResult.Fail($"App '{appRef}' was not found or is not accessible in this conversation.", defaultVis);
 
         var vis = AppToolHelpers.AppVisibility(app, ctx);
+        if (!AppAccess.CanWriteData(app, ctx.Speaker, org))
+            return ToolResult.Fail($"You are not authorized to edit data for app '{app.Slug}'.", vis);
+
         var sqlite = services.GetRequiredService<AppSqliteService>();
 
         try
         {
-            var result = await sqlite.ExecAsync(app.Id, sql, parameters, ct);
+            var result = await sqlite.ExecAsync(
+                app.Id,
+                sql,
+                parameters,
+                ct,
+                allowSchemaChanges: AppAccess.CanManage(app, ctx.Speaker, org));
             return ToolResult.Ok(JsonSerializer.Serialize(new
             {
                 app_id = app.Id,

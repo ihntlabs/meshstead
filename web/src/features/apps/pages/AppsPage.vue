@@ -3,6 +3,7 @@ import { LayoutGrid, Plus } from '@lucide/vue'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
+import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
@@ -49,6 +50,7 @@ const {
   openEditInChat,
 } = useApps()
 
+const session = useSession()
 const builderDialogOpen = ref(false)
 const editDialogOpen = ref(false)
 const editBusy = ref(false)
@@ -169,6 +171,7 @@ function handleDelete() {
         </Alert>
         <AppRunnerView
           v-else-if="detailQuery.data.value"
+          :key="`${session.me?.personId ?? ''}:${detailQuery.data.value.id}`"
           :app="detailQuery.data.value"
           :bundle="bundleQuery.data.value"
           :bundle-loading="bundleQuery.isPending.value"

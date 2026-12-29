@@ -25,7 +25,7 @@ public static class AppAccess
     }
 
     public static bool CanWriteData(MeshsteadApp app, PersonId person, OrgSnapshot org) =>
-        CanRead(app, person, org);
+        CanManage(app, person, org) || (app.ViewersCanEditData && CanRead(app, person, org));
 
     public static bool CanManage(MeshsteadApp app, PersonId person, OrgSnapshot org)
     {

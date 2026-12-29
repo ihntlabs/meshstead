@@ -147,6 +147,8 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
         outsiderDoc.RootElement.GetArrayLength().ShouldBe(1);
         outsiderDoc.RootElement[0].GetProperty("id").GetGuid().ShouldBe(w.OrgAppId);
         outsiderDoc.RootElement[0].GetProperty("canManage").GetBoolean().ShouldBeFalse();
+        outsiderDoc.RootElement[0].GetProperty("canWriteData").GetBoolean().ShouldBeFalse();
+        outsiderDoc.RootElement[0].GetProperty("viewersCanEditData").GetBoolean().ShouldBeFalse();
 
         // Admin cannot see owner's Personal app
         await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Get.Url($"/api/apps/{w.PersonalAppId}"); s.StatusCodeShouldBe(404); });
@@ -236,12 +238,34 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await SeedAsync();
 
-        // Any reader (outsider on Org app) can write & read state
+        // Read-only viewer (outsider on Org app with ViewersCanEditData = false) gets 403; non-reader gets 404.
         await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Outsider);
+            s.Put.Json(new { value = new { items = new[] { "tomato" } } }).ToUrl($"/api/apps/{w.OrgAppId}/state/plants");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Put.Json(new { value = 1 }).ToUrl($"/api/apps/{w.GroupAppId}/state/plants");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // Owner can write & read state
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
             s.Put.Json(new { value = new { items = new[] { "tomato", "basil" } } }).ToUrl($"/api/apps/{w.OrgAppId}/state/plants");
             s.StatusCodeShouldBe(200);
+        });
+
+        // Read-only viewer cannot delete existing state (403)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Delete.Url($"/api/apps/{w.OrgAppId}/state/plants");
+            s.StatusCodeShouldBe(403);
         });
 
         var stateRes = await f.Host.Scenario(s => { s.AsPerson(w.Owner); s.Get.Url($"/api/apps/{w.OrgAppId}/state"); s.StatusCodeShouldBe(200); });
@@ -325,10 +349,24 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
         using var emptyDoc = JsonDocument.Parse(emptyRes.ReadAsText());
         emptyDoc.RootElement.GetProperty("rowCount").GetInt32().ShouldBe(0);
 
-        // Exec creates schema & inserts parameterized row
-        var execRes = await f.Host.Scenario(s =>
+        // Read-only viewer gets 403 on /db/exec; non-reader gets 404.
+        await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "CREATE TABLE blocked (id INTEGER PRIMARY KEY)" }).ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "CREATE TABLE blocked (id INTEGER PRIMARY KEY)" }).ToUrl($"/api/apps/{w.GroupAppId}/db/exec");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // Manager (owner) exec creates schema & inserts parameterized row
+        var execRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
             s.Post.Json(new
             {
                 sql = "CREATE TABLE meals (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO meals (title) VALUES (?);",
@@ -379,11 +417,35 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await SeedAsync();
 
-        // PNG magic bytes uploaded even with wrong declared content type -> stored as image/png
+        // Read-only viewer gets 403 on file upload; non-reader gets 404.
         var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00 };
-        var uploadRes = await f.Host.Scenario(s =>
+        await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Outsider);
+            s.Post.Json(new
+            {
+                fileName = "denied.png",
+                contentType = "image/png",
+                dataBase64 = Convert.ToBase64String(pngBytes),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(403);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new
+            {
+                fileName = "hidden.png",
+                contentType = "image/png",
+                dataBase64 = Convert.ToBase64String(pngBytes),
+            }).ToUrl($"/api/apps/{w.GroupAppId}/files");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // PNG magic bytes uploaded by owner even with wrong declared content type -> stored as image/png
+        var uploadRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
             s.Post.Json(new
             {
                 fileName = "../../garden/photo.bin",
@@ -536,5 +598,208 @@ public class AppsEndpointsTests(MeshsteadFixture f) : IAsyncLifetime
         limitsDoc.RootElement.GetProperty("maxFilesPerApp").GetInt32().ShouldBe(10);
         limitsDoc.RootElement.GetProperty("maxFileBytes").GetInt32().ShouldBe(150);
         limitsDoc.RootElement.GetProperty("maxTotalFileBytesPerApp").GetInt64().ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task viewers_can_edit_data_toggle_enables_viewer_dml_and_state_while_keeping_ddl_manager_only_and_clears_on_personal()
+    {
+        var w = await SeedAsync();
+
+        // Owner enables ViewersCanEditData on Org app
+        var enableRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Homelab Status",
+                description = "Status board",
+                icon = "gauge",
+                scopeKind = "Org",
+                groupIds = Array.Empty<Guid>(),
+                viewersCanEditData = true,
+            }).ToUrl($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(enableRes.ReadAsText()))
+        {
+            doc.RootElement.GetProperty("viewersCanEditData").GetBoolean().ShouldBeTrue();
+            doc.RootElement.GetProperty("canWriteData").GetBoolean().ShouldBeTrue();
+        }
+
+        // Viewer (Outsider) sees canWriteData = true
+        var viewerDetail = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Get.Url($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(viewerDetail.ReadAsText()))
+        {
+            doc.RootElement.GetProperty("viewersCanEditData").GetBoolean().ShouldBeTrue();
+            doc.RootElement.GetProperty("canManage").GetBoolean().ShouldBeFalse();
+            doc.RootElement.GetProperty("canWriteData").GetBoolean().ShouldBeTrue();
+        }
+
+        // Viewer can now PUT & DELETE state and upload & delete files
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Put.Json(new { value = new { ok = true } }).ToUrl($"/api/apps/{w.OrgAppId}/state/viewer-key");
+            s.StatusCodeShouldBe(200);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Delete.Url($"/api/apps/{w.OrgAppId}/state/viewer-key");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var uploadRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new
+            {
+                fileName = "note.txt",
+                contentType = "text/plain",
+                dataBase64 = Convert.ToBase64String("hello"u8),
+            }).ToUrl($"/api/apps/{w.OrgAppId}/files");
+            s.StatusCodeShouldBe(201);
+        });
+        using var uploadDoc = JsonDocument.Parse(uploadRes.ReadAsText());
+        var uploadedFileId = uploadDoc.RootElement.GetProperty("id").GetGuid();
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Delete.Url($"/api/apps/{w.OrgAppId}/files/{uploadedFileId}");
+            s.StatusCodeShouldBe(204);
+        });
+
+        // Viewer still cannot initialize DB or run DDL (403)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT)" })
+                .ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Manager initializes DB
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Post.Json(new { sql = "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT)" })
+                .ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // Viewer can run DML (INSERT/UPDATE/DELETE)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "INSERT INTO tasks (title) VALUES (?)", @params = new[] { "Check NAS" } })
+                .ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // Viewer is still blocked from schema changes (ALTER / DROP) with 403
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Outsider);
+            s.Post.Json(new { sql = "DROP TABLE tasks" }).ToUrl($"/api/apps/{w.OrgAppId}/db/exec");
+            s.StatusCodeShouldBe(403);
+        });
+
+        // Switching scope to Personal clears ViewersCanEditData even if request passes true
+        var personalRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Homelab Status",
+                description = "Status board",
+                icon = "gauge",
+                scopeKind = "Personal",
+                groupIds = Array.Empty<Guid>(),
+                viewersCanEditData = true,
+            }).ToUrl($"/api/apps/{w.OrgAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(personalRes.ReadAsText()))
+        {
+            doc.RootElement.GetProperty("scopeKind").GetString().ShouldBe("Personal");
+            doc.RootElement.GetProperty("viewersCanEditData").GetBoolean().ShouldBeFalse();
+        }
+
+        // Group app with ViewersCanEditData = true widened to Org without viewersCanEditData resets it to false.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Garden Tracker",
+                description = "",
+                icon = "layout-grid",
+                scopeKind = "Group",
+                groupIds = new[] { w.GroupId },
+                viewersCanEditData = true,
+            }).ToUrl($"/api/apps/{w.GroupAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var widenedOmitted = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Garden Tracker",
+                description = "",
+                icon = "layout-grid",
+                scopeKind = "Org",
+                groupIds = Array.Empty<Guid>(),
+            }).ToUrl($"/api/apps/{w.GroupAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(widenedOmitted.ReadAsText()))
+        {
+            doc.RootElement.GetProperty("scopeKind").GetString().ShouldBe("Org");
+            doc.RootElement.GetProperty("viewersCanEditData").GetBoolean().ShouldBeFalse();
+        }
+
+        // Explicit viewersCanEditData = true during Group -> Org widening preserves true.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Garden Tracker",
+                description = "",
+                icon = "layout-grid",
+                scopeKind = "Group",
+                groupIds = new[] { w.GroupId },
+                viewersCanEditData = true,
+            }).ToUrl($"/api/apps/{w.GroupAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var widenedExplicit = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Owner);
+            s.Put.Json(new
+            {
+                name = "Garden Tracker",
+                description = "",
+                icon = "layout-grid",
+                scopeKind = "Org",
+                groupIds = Array.Empty<Guid>(),
+                viewersCanEditData = true,
+            }).ToUrl($"/api/apps/{w.GroupAppId}");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var doc = JsonDocument.Parse(widenedExplicit.ReadAsText()))
+        {
+            doc.RootElement.GetProperty("scopeKind").GetString().ShouldBe("Org");
+            doc.RootElement.GetProperty("viewersCanEditData").GetBoolean().ShouldBeTrue();
+        }
     }
 }

@@ -27,7 +27,8 @@ public sealed record OnboardingChecklistView(
     bool HasSearch = false,
     bool HasMcpServer = false,
     bool HasPairedDevice = false,
-    bool HasBoard = false);
+    bool HasBoard = false,
+    bool HasReviewedWorkspaceNetwork = false);
 
 public static class GetOnboardingEndpoint
 {
@@ -51,6 +52,12 @@ public static class GetOnboardingEndpoint
         var mcpTask = batch.Query<McpServer>().Where(m => m.OrgId == caller.OrgId && m.Enabled).Any();
         var deviceTask = UserDeviceStore.AnyActiveInOrg(batch, caller.OrgId);
         var boardTask = batch.Query<WorkBoard>().Where(b => b.OrgId == caller.OrgId && !b.Archived).Any();
+        var networkAuditTask = batch.Query<OrgAudit>()
+            .Where(a => a.OrgId == caller.OrgId
+                && (a.Kind == OrgAuditKind.WorkspaceNetworkOn
+                    || a.Kind == OrgAuditKind.WorkspaceNetworkOff
+                    || a.Kind == OrgAuditKind.WorkspaceNetworkAllowlist))
+            .Any();
         await batch.Execute(ct);
 
         var org = await orgTask;
@@ -69,6 +76,9 @@ public static class GetOnboardingEndpoint
         var hasMcpServer = await mcpTask;
         var hasPairedDevice = await deviceTask;
         var hasBoard = await boardTask;
+        var hasReviewedWorkspaceNetwork =
+            (org is not null && (org.WorkspaceNetworkOff || org.WorkspaceNetworkRestricted))
+            || await networkAuditTask;
 
         return new OnboardingChecklistView(
             dismissed,
@@ -81,7 +91,8 @@ public static class GetOnboardingEndpoint
             hasSearch,
             hasMcpServer,
             hasPairedDevice,
-            hasBoard);
+            hasBoard,
+            hasReviewedWorkspaceNetwork);
     }
 }
 

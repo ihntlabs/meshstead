@@ -27,11 +27,17 @@ public sealed record AppSqlExecResult(int RowsAffected, long LastInsertRowId);
 public sealed class AppDeletedException(Guid appId) : Exception($"App {appId} no longer exists.");
 
 /// <summary>Safe, user-presentable error from <see cref="AppSqliteService"/>.</summary>
-public sealed class AppSqlException(string message, bool isTimeout = false, bool isValidation = false, Exception? inner = null)
+public sealed class AppSqlException(
+    string message,
+    bool isTimeout = false,
+    bool isValidation = false,
+    bool isForbidden = false,
+    Exception? inner = null)
     : Exception(message, inner)
 {
     public bool IsTimeout { get; } = isTimeout;
     public bool IsValidation { get; } = isValidation;
+    public bool IsForbidden { get; } = isForbidden;
 }
 
 /// <summary>
@@ -72,11 +78,25 @@ public sealed class AppSqliteService
         "fts3_tokenizer",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<int> WriteActionCodes = new[]
+    private static readonly FrozenSet<string> SchemaCatalogTables = new[]
+    {
+        "sqlite_schema",
+        "sqlite_master",
+        "sqlite_temp_schema",
+        "sqlite_temp_master",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<int> DmlActionCodes = new[]
     {
         raw.SQLITE_INSERT,
         raw.SQLITE_UPDATE,
         raw.SQLITE_DELETE,
+        raw.SQLITE_TRANSACTION,
+        raw.SQLITE_SAVEPOINT,
+    }.ToFrozenSet();
+
+    private static readonly FrozenSet<int> SchemaActionCodes = new[]
+    {
         raw.SQLITE_CREATE_INDEX,
         raw.SQLITE_CREATE_TABLE,
         raw.SQLITE_CREATE_TEMP_INDEX,
@@ -96,8 +116,6 @@ public sealed class AppSqliteService
         raw.SQLITE_ALTER_TABLE,
         raw.SQLITE_REINDEX,
         raw.SQLITE_ANALYZE,
-        raw.SQLITE_TRANSACTION,
-        raw.SQLITE_SAVEPOINT,
     }.ToFrozenSet();
 
     private readonly string _baseDir;
@@ -142,7 +160,7 @@ public sealed class AppSqliteService
             timeoutCts.CancelAfter(QueryTimeout);
             var stopwatch = Stopwatch.StartNew();
 
-            delegate_authorizer authorizer = CreateAuthorizer(readOnly: true);
+            delegate_authorizer authorizer = CreateAuthorizer(readOnly: true, allowSchemaChanges: false);
             delegate_progress progress = _ =>
                 timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout ? 1 : 0;
 
@@ -227,7 +245,8 @@ public sealed class AppSqliteService
         string sql,
         IReadOnlyList<JsonElement>? parameters = null,
         CancellationToken ct = default,
-        Func<CancellationToken, Task<bool>>? verifyExists = null)
+        Func<CancellationToken, Task<bool>>? verifyExists = null,
+        bool allowSchemaChanges = false)
     {
         ValidateSqlAndParams(sql, parameters);
 
@@ -238,11 +257,14 @@ public sealed class AppSqliteService
             if (verifyExists is not null && !await verifyExists(ct))
                 throw new AppDeletedException(appId);
 
+            var path = GetDatabasePath(appId);
+            if (!allowSchemaChanges && !File.Exists(path))
+                throw new AppSqlException("App database has not been initialized by a manager yet.", isForbidden: true);
+
             var appDir = AppDir(appId);
             EnsureOwnerOnlyDirectory(_baseDir);
             EnsureOwnerOnlyDirectory(appDir);
 
-            var path = Path.Combine(appDir, "data.db");
             var createdNew = !File.Exists(path);
 
             var connString = BuildConnectionString(path, SqliteOpenMode.ReadWriteCreate);
@@ -259,7 +281,11 @@ public sealed class AppSqliteService
             timeoutCts.CancelAfter(QueryTimeout);
             var stopwatch = Stopwatch.StartNew();
 
-            delegate_authorizer authorizer = CreateAuthorizer(readOnly: false);
+            var deniedSchemaChange = false;
+            delegate_authorizer authorizer = CreateAuthorizer(
+                readOnly: false,
+                allowSchemaChanges: allowSchemaChanges,
+                onSchemaDenied: () => deniedSchemaChange = true);
             delegate_progress progress = _ =>
                 timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout ? 1 : 0;
 
@@ -284,7 +310,10 @@ public sealed class AppSqliteService
             }
             catch (SqliteException ex)
             {
-                throw MapSqliteException(ex, timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout);
+                throw MapSqliteException(
+                    ex,
+                    timeoutCts.IsCancellationRequested || stopwatch.Elapsed >= QueryTimeout,
+                    deniedSchemaChange);
             }
             catch (InvalidOperationException ex)
             {
@@ -362,7 +391,7 @@ public sealed class AppSqliteService
         pragma.ExecuteNonQuery();
     }
 
-    private static delegate_authorizer CreateAuthorizer(bool readOnly) =>
+    private static delegate_authorizer CreateAuthorizer(bool readOnly, bool allowSchemaChanges, Action? onSchemaDenied = null) =>
         (_, actionCode, arg1, arg2, _, _) =>
         {
             switch (actionCode)
@@ -386,8 +415,27 @@ public sealed class AppSqliteService
                         : raw.SQLITE_OK;
 
                 default:
-                    if (readOnly && WriteActionCodes.Contains(actionCode))
+                    if (readOnly && (DmlActionCodes.Contains(actionCode) || SchemaActionCodes.Contains(actionCode)))
                         return raw.SQLITE_DENY;
+
+                    if (!readOnly && !allowSchemaChanges)
+                    {
+                        if (SchemaActionCodes.Contains(actionCode))
+                        {
+                            onSchemaDenied?.Invoke();
+                            return raw.SQLITE_DENY;
+                        }
+
+                        if (actionCode is raw.SQLITE_INSERT or raw.SQLITE_UPDATE or raw.SQLITE_DELETE)
+                        {
+                            var tableName = arg1.utf8_to_string();
+                            if (tableName is not null && SchemaCatalogTables.Contains(tableName))
+                            {
+                                onSchemaDenied?.Invoke();
+                                return raw.SQLITE_DENY;
+                            }
+                        }
+                    }
 
                     return raw.SQLITE_OK;
             }
@@ -562,7 +610,7 @@ public sealed class AppSqliteService
         };
     }
 
-    private AppSqlException MapSqliteException(SqliteException ex, bool timedOut)
+    private AppSqlException MapSqliteException(SqliteException ex, bool timedOut, bool deniedSchemaChange = false)
     {
         if (timedOut || ex.SqliteErrorCode == raw.SQLITE_INTERRUPT)
             return new AppSqlException("SQL operation timed out after 2 seconds.", isTimeout: true, inner: ex);
@@ -574,7 +622,11 @@ public sealed class AppSqliteService
             return new AppSqlException("SQL value or statement exceeds size limits.", inner: ex);
 
         if (ex.SqliteErrorCode == raw.SQLITE_AUTH)
-            return new AppSqlException("SQL statement was blocked by the app database sandbox.", inner: ex);
+        {
+            return deniedSchemaChange
+                ? new AppSqlException("Schema changes require app manager permission.", isForbidden: true, inner: ex)
+                : new AppSqlException("SQL statement was blocked by the app database sandbox.", inner: ex);
+        }
 
         return new AppSqlException($"SQL error: {ex.Message}", inner: ex);
     }

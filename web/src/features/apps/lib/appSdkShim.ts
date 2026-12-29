@@ -31,6 +31,8 @@ export interface AppSrcdocInit {
   user: AppSdkUser
   initialState: Record<string, unknown>
   maxFileBytes?: number
+  canWriteData?: boolean
+  canManage?: boolean
 }
 
 export function safeJsonForScript(value: unknown): string {
@@ -60,6 +62,8 @@ function buildSdkBootstrapScript(init: AppSrcdocInit): string {
     user: init.user,
     initialState: init.initialState,
     maxFileBytes: init.maxFileBytes ?? MAX_APP_FILE_BYTES,
+    canWriteData: init.canWriteData !== false,
+    canManage: Boolean(init.canManage),
   })
 
   return `(function(){
@@ -133,6 +137,8 @@ localState=Object.assign({},data.entries);
 });
 window.meshstead=Object.freeze({
 appId:cfg.appId,
+canWriteData:cfg.canWriteData!==false,
+canManage:!!cfg.canManage,
 get theme(){return currentTheme;},
 onThemeChange:function(cb){
 if(typeof cb!=='function')return function(){};
