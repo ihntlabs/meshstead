@@ -19,4 +19,5 @@ public sealed record SyncExternalMemory(
     bool? IsPrivateChat = null,
     bool SharedAgentMemory = false,
     bool ExcludePrivateWritesFromShared = false,
-    IReadOnlyCollection<Guid>? AudienceGroupIds = null);
+    IReadOnlyCollection<Guid>? AudienceGroupIds = null,
+    string? DocumentId = null);

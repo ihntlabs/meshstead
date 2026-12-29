@@ -76,6 +76,21 @@ public sealed record ExternalMemoryRecallResult(
         new(Configured: true, Succeeded: false, mode, []);
 }
 
+/// <summary>Deterministic external document identifiers so local forget/erase cascades can delete matching remote items.</summary>
+public static class ExternalMemoryDocumentId
+{
+    public static string ForNote(Guid memoryId) => $"meshstead:note:{memoryId:N}";
+    public static string ForLearned(Guid learnedMemoryId) => $"meshstead:learned:{learnedMemoryId:N}";
+}
+
+public enum ExternalMemoryForgetOutcome
+{
+    NotConfigured = 0,
+    Deleted = 1,
+    NotSupported = 2,
+    Failed = 3,
+}
+
 public sealed record ExternalMemoryRetainRequest(
     Guid OrgId,
     string ScopeKey,
@@ -88,7 +103,32 @@ public sealed record ExternalMemoryRetainRequest(
     bool? IsPrivateChat = null,
     bool SharedAgentMemory = false,
     bool ExcludePrivateWritesFromShared = false,
-    IReadOnlySet<Guid>? AudienceGroupIds = null);
+    IReadOnlySet<Guid>? AudienceGroupIds = null,
+    string? DocumentId = null);
+
+public sealed record ExternalMemoryForgetRequest(
+    Guid OrgId,
+    string ScopeKey,
+    IReadOnlyList<string> DocumentIds,
+    string? AgentId = null,
+    Guid? PersonId = null,
+    Guid? RoomId = null,
+    bool? IsPrivateChat = null,
+    bool SharedAgentMemory = false,
+    bool ExcludePrivateWritesFromShared = false,
+    IReadOnlySet<Guid>? AudienceGroupIds = null,
+    bool DeleteEntireBank = false);
+
+public sealed record ExternalMemoryForgetResult(
+    ExternalMemoryForgetOutcome Outcome,
+    int DeletedCount = 0,
+    string? Detail = null)
+{
+    public static ExternalMemoryForgetResult NotConfigured { get; } = new(ExternalMemoryForgetOutcome.NotConfigured);
+    public static ExternalMemoryForgetResult Deleted(int count) => new(ExternalMemoryForgetOutcome.Deleted, count);
+    public static ExternalMemoryForgetResult NotSupported(string? detail = null) => new(ExternalMemoryForgetOutcome.NotSupported, 0, detail);
+    public static ExternalMemoryForgetResult Failed(string? detail = null) => new(ExternalMemoryForgetOutcome.Failed, 0, detail);
+}
 
 public sealed record ExternalMemoryHealthResult(bool Configured, bool Reachable, int? StatusCode, long LatencyMs);
 
@@ -101,6 +141,8 @@ public interface IExternalMemoryProvider
     Task<ExternalMemoryRecallResult> RecallAsync(ExternalMemoryRecallRequest request, CancellationToken ct);
 
     Task<bool> RetainAsync(ExternalMemoryRetainRequest request, CancellationToken ct);
+
+    Task<ExternalMemoryForgetResult> ForgetAsync(ExternalMemoryForgetRequest request, CancellationToken ct);
 
     Task<ExternalMemoryHealthResult> CheckHealthAsync(ExternalMemoryConfig config, CancellationToken ct);
 

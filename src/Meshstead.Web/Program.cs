@@ -856,7 +856,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
     opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
     opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
-    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -934,6 +934,7 @@ builder.Host.UseWolverine(opts =>
     // Quiet-chat memory learning runs on its own durable queue, two at a time.
     opts.PublishMessage<Meshstead.Memories.LearnFromChat>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.PublishMessage<Meshstead.Memories.SyncExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
+    opts.PublishMessage<Meshstead.Memories.ForgetExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.PublishMessage<ReconcileMemories>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);

@@ -65,7 +65,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         var now = clock.GetUtcNow();
         await using var writeSession = services.GetRequiredService<IDocumentStore>().LightweightSession();
         var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
-        var saved = await new MemoryStore(writeSession, snapshots).SaveAsync(ctx, text, now, ct, agent, saveChanges: false);
+        var (saved, savedMemoryId) = await new MemoryStore(writeSession, snapshots).SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges: false);
         // The chat's line for it: staged in the outbox with the insert so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
         {
@@ -90,7 +90,8 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
                     IsPrivateChat: isPrivate,
                     SharedAgentMemory: agent?.MemoryScope == AgentMemoryScope.Shared,
                     ExcludePrivateWritesFromShared: agent?.ExcludePrivateChatsFromSharedMemory == true,
-                    AudienceGroupIds: [.. ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)]));
+                    AudienceGroupIds: [.. ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)],
+                    DocumentId: savedMemoryId is { } mid ? ExternalMemoryDocumentId.ForNote(mid) : null));
             }
 
             await MartenOutboxCommit.CommitWithMessagesAsync(services, writeSession, outgoing, ct);
@@ -222,12 +223,45 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
             return ToolResult.Fail("There is no memory with that id here.", home);
 
         var store = services.GetRequiredService<IDocumentStore>();
+        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
         await using var session = store.LightweightSession();
         var agent = await session.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
-        if (await MemoryToolset.Store(services).ForgetAsync(ctx, id, ct, agent))
+        var memoryStore = new MemoryStore(session, snapshots);
+        if (await memoryStore.StageForgetAsync(ctx, id, ct, agent) is { } forgottenNote)
+        {
+            var extConfig = await session.LoadAsync<ExternalMemoryConfig>(ctx.Org.Value, ct);
+            if (extConfig is { ProviderKind: not ExternalMemoryProviderKind.None })
+            {
+                var orgSnap = await snapshots.GetAsync(ctx.Org, ct);
+                var target = ExternalMemoryBankResolver.ResolveTarget(
+                    forgottenNote.OrgId,
+                    forgottenNote.Scope,
+                    forgottenNote.Agent,
+                    ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, orgSnap));
+                if (target is not null)
+                {
+                    await MartenOutboxCommit.CommitWithMessageAsync(
+                        services,
+                        session,
+                        new ForgetExternalMemory(
+                            forgottenNote.OrgId,
+                            target.ScopeKey,
+                            [ExternalMemoryDocumentId.ForNote(forgottenNote.Id)],
+                            AgentId: target.AgentId,
+                            PersonId: target.PersonId,
+                            RoomId: target.RoomId,
+                            IsPrivateChat: target.IsPrivateChat,
+                            SharedAgentMemory: target.SharedAgentMemory,
+                            ExcludePrivateWritesFromShared: target.ExcludePrivateWritesFromShared,
+                            AudienceGroupIds: target.AudienceGroupIds),
+                        ct);
+                    return ToolResult.Ok("Forgotten.", home);
+                }
+            }
+            await session.SaveChangesAsync(ct);
             return ToolResult.Ok("Forgotten.", home);
+        }
 
-        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
         var reader = services.GetRequiredService<IConversationReader>();
         var learned = new LearnedStore(session, reader, snapshots, clock);
         var org = await snapshots.GetAsync(ctx.Org, ct);
@@ -243,6 +277,34 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
             return ToolResult.Fail("There is no memory with that id here.", home);
 
         await LearnedStore.ForgetAsync(session, current, clock.GetUtcNow(), ct);
+        var learnedExtConfig = await session.LoadAsync<ExternalMemoryConfig>(current.OrgId, ct);
+        if (learnedExtConfig is { ProviderKind: not ExternalMemoryProviderKind.None })
+        {
+            var target = ExternalMemoryBankResolver.ResolveTarget(
+                current.OrgId,
+                current.Home,
+                current.Agent,
+                ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, freshOrg));
+            if (target is not null)
+            {
+                await MartenOutboxCommit.CommitWithMessageAsync(
+                    services,
+                    session,
+                    new ForgetExternalMemory(
+                        current.OrgId,
+                        target.ScopeKey,
+                        [ExternalMemoryDocumentId.ForLearned(current.Id)],
+                        AgentId: target.AgentId,
+                        PersonId: target.PersonId,
+                        RoomId: target.RoomId,
+                        IsPrivateChat: target.IsPrivateChat,
+                        SharedAgentMemory: target.SharedAgentMemory,
+                        ExcludePrivateWritesFromShared: target.ExcludePrivateWritesFromShared,
+                        AudienceGroupIds: target.AudienceGroupIds),
+                    ct);
+                return ToolResult.Ok("Forgotten.", home);
+            }
+        }
         await session.SaveChangesAsync(ct);
         return ToolResult.Ok("Forgotten.", home);
     }

@@ -485,6 +485,18 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     public static void EraseHome(IDocumentSession s, Guid org, string home) =>
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
 
+    /// <summary>Lists all learned memories belonging to <paramref name="thread"/> for external deletion cascades before erasure.</summary>
+    public static Task<IReadOnlyList<LearnedMemory>> ListForThreadEraseAsync(IQuerySession session, Guid thread, CancellationToken ct) =>
+        session.Query<LearnedMemory>()
+            .Where(m => m.ThreadId == thread)
+            .ToListAsync(ct);
+
+    /// <summary>Lists all learned memories in <paramref name="home"/> for external deletion cascades before room erasure.</summary>
+    public static Task<IReadOnlyList<LearnedMemory>> ListForHomeEraseAsync(IQuerySession session, Guid org, string home, CancellationToken ct) =>
+        session.Query<LearnedMemory>()
+            .Where(m => m.OrgId == org && m.Home == home)
+            .ToListAsync(ct);
+
     /// <summary>Loads all active (non-superseded) <see cref="LearnedMemory"/> rows for an organization (for nightly reconciliation).</summary>
     public static Task<IReadOnlyList<LearnedMemory>> AllActiveForOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
         session.Query<LearnedMemory>()

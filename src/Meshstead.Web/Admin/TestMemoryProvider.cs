@@ -18,7 +18,8 @@ public sealed record TestMemoryProviderRequest(
     int? TimeoutSeconds = null,
     string? McpServerSlug = null,
     string? McpRecallTool = null,
-    string? McpRetainTool = null)
+    string? McpRetainTool = null,
+    string? McpForgetTool = null)
 {
     /// <summary>Leaves the key out so the record never prints it.</summary>
     public override string ToString() =>
@@ -78,6 +79,10 @@ public static class TestMemoryProviderEndpoint
             var retainTool = !string.IsNullOrWhiteSpace(request?.McpRetainTool) ? request.McpRetainTool.Trim() : existing?.McpRetainTool;
             if (!string.IsNullOrWhiteSpace(retainTool) && !PutMemoryProviderEndpoint.HasTool(server, retainTool))
                 return Refusals.BadRequest(PutMemoryProviderEndpoint.InvalidMcpRetainTool);
+
+            var forgetTool = !string.IsNullOrWhiteSpace(request?.McpForgetTool) ? request.McpForgetTool.Trim() : existing?.McpForgetTool;
+            if (!string.IsNullOrWhiteSpace(forgetTool) && !PutMemoryProviderEndpoint.HasTool(server, forgetTool))
+                return Refusals.BadRequest(PutMemoryProviderEndpoint.InvalidMcpForgetTool);
         }
         else
         {
@@ -143,6 +148,9 @@ public static class TestMemoryProviderEndpoint
                 : null,
             McpRetainTool = kind == ExternalMemoryProviderKind.Mcp
                 ? (!string.IsNullOrWhiteSpace(request?.McpRetainTool) ? request.McpRetainTool.Trim() : existing?.McpRetainTool)
+                : null,
+            McpForgetTool = kind == ExternalMemoryProviderKind.Mcp
+                ? (!string.IsNullOrWhiteSpace(request?.McpForgetTool) ? request.McpForgetTool.Trim() : existing?.McpForgetTool)
                 : null,
         };
 

@@ -53,15 +53,19 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
     /// <summary>Saves <paramref name="text"/> in the turn's scope (or the agent's shared scope when enabled).</summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true)
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true) =>
+        (await SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges)).Status;
+
+    /// <summary>Saves <paramref name="text"/> in the turn's scope and returns the inserted <see cref="Memory.Id"/> when saved.</summary>
+    public async Task<(MemorySave Status, Guid? MemoryId)> SaveWithIdAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
-        if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
-        if (thread.OffRecord) return MemorySave.OffRecord;
+        if (stream.Aggregate is not { Closed: false } thread) return (MemorySave.NotHere, null);
+        if (thread.OffRecord) return (MemorySave.OffRecord, null);
         // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
         if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
             && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
-            return MemorySave.OffRecord;
+            return (MemorySave.OffRecord, null);
         var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, JobTools.InPrivateChat(ctx));
         var scope = writeShared ? Scope.Agent(ctx.Agent) : ScopeOf(ctx);
         var line = Line(text);
@@ -70,19 +74,20 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         var usable = writeShared
             ? AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
             : VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org);
-        if (!usable) return MemorySave.NotHere;
+        if (!usable) return (MemorySave.NotHere, null);
         // Only this chat's own scope: a matching note from another room must not stand in for saving here.
-        if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
+        if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return (MemorySave.Same, null);
         var key = scope.ToString();
-        if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
+        if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return (MemorySave.Full, null);
+        var memoryId = Guid.NewGuid();
         session.Insert(new Memory
         {
-            Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
+            Id = memoryId, OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
             ThreadId = ctx.Thread.Value,
         });
         if (saveChanges)
             await session.SaveChangesAsync(ct);
-        return MemorySave.Saved;
+        return (MemorySave.Saved, memoryId);
     }
 
     /// <summary>The turn's memories that hold every word of <paramref name="query"/> (any case), newest first; all of them for no words.</summary>
@@ -97,15 +102,29 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
+    /// <summary>Stages deleting one of the turn's memories without committing; returns null when none matched.</summary>
+    public async Task<Memory?> StageForgetAsync(TurnContext ctx, Guid id, CancellationToken ct, AgentDefinition? agent = null)
+    {
+        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
+        if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return null;
+        session.Delete(memory);
+        return memory;
+    }
+
     /// <summary>Deletes one of the turn's memories; false when it has none of that id.</summary>
     public async Task<bool> ForgetAsync(TurnContext ctx, Guid id, CancellationToken ct, AgentDefinition? agent = null)
     {
-        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
-        if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return false;
-        session.Delete(memory);
+        if (await StageForgetAsync(ctx, id, ct, agent) is null) return false;
         await session.SaveChangesAsync(ct);
         return true;
     }
+
+    /// <summary>Lists all memory ids in <paramref name="scope"/> for room erasure cascades.</summary>
+    public static Task<IReadOnlyList<Guid>> IdsInScopeAsync(IQuerySession session, Guid orgId, string scope, CancellationToken ct) =>
+        session.Query<Memory>()
+            .Where(m => m.OrgId == orgId && m.Scope == scope)
+            .Select(m => m.Id)
+            .ToListAsync(ct);
 
     /// <summary>What a turn's prompt shows: the newest, within <see cref="MaxInPrompt"/> and <see cref="MaxPromptChars"/>.</summary>
     public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)

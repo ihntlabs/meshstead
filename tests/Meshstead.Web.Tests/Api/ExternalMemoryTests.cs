@@ -4,17 +4,21 @@ using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
+using Meshstead.Tools.Mcp;
+using Meshstead.Tools.Memories;
 using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Wolverine.Tracking;
 
@@ -82,6 +86,23 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
                 var body = await reader.ReadToEndAsync();
                 server.Requests.Add(("/retain", $"{bank}:{body}", ctx.Request.Headers.Authorization));
                 ctx.Response.StatusCode = 200;
+            });
+
+            app.MapDelete("/v1/default/banks/{bank}/documents/{docId}", ctx =>
+            {
+                var bank = Uri.UnescapeDataString(ctx.Request.RouteValues["bank"]?.ToString() ?? "");
+                var docId = Uri.UnescapeDataString(ctx.Request.RouteValues["docId"]?.ToString() ?? "");
+                server.Requests.Add(("/delete-doc", $"{bank}:{docId}", ctx.Request.Headers.Authorization));
+                ctx.Response.StatusCode = 200;
+                return Task.CompletedTask;
+            });
+
+            app.MapDelete("/v1/default/banks/{bank}", ctx =>
+            {
+                var bank = Uri.UnescapeDataString(ctx.Request.RouteValues["bank"]?.ToString() ?? "");
+                server.Requests.Add(("/delete-bank", bank, ctx.Request.Headers.Authorization));
+                ctx.Response.StatusCode = 200;
+                return Task.CompletedTask;
             });
 
             await app.StartAsync();
@@ -439,5 +460,271 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
         otherServer.Requests.Count.ShouldBe(1);
         otherServer.Requests[0].Path.ShouldBe("/health");
         otherServer.Requests[0].Auth.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task forget_cascades_across_memory_learned_tool_thread_and_room_deletes_and_discloses_unsupported_mcp()
+    {
+        await using var extServer = await LocalExternalServer.StartAsync();
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var orgId = await f.OrgOfAsync(admin);
+        var agentId = "ext-forget-agent";
+        var privateRoomId = Room.PrivateRoomId(new PersonId(admin), new AgentId(agentId));
+        var sharedRoomId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+        var noteHttpId = Guid.NewGuid();
+        var noteToolId = Guid.NewGuid();
+        var learnedHttpId = Guid.NewGuid();
+        var learnedThreadId = Guid.NewGuid();
+        var roomNoteId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                providerKind = "Hindsight",
+                baseUrl = extServer.BaseUrl,
+                bankPrefix = "mesh",
+                apiKey = SecretKey,
+                mode = "Augment",
+                timeoutSeconds = 3,
+            }).ToUrl(Route);
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new AgentDefinition { Id = agentId, OrgId = orgId, DisplayName = "ExtAgent", Provider = "echo", Model = "m" });
+            session.Store(new Room { Id = privateRoomId, OrgId = orgId, Name = "Private", Kind = RoomKind.Private, Owner = admin, People = [admin], Agents = [agentId] });
+            session.Store(new Room { Id = sharedRoomId, OrgId = orgId, Name = "Shared Forget Room", Kind = RoomKind.Shared, Owner = admin, People = [admin], Agents = [agentId] });
+            session.Events.StartStream<ConversationThread>(threadId, new ThreadStarted(threadId, privateRoomId, orgId, "Forget Thread", admin));
+            var msgId = Guid.NewGuid();
+            var turnId = Guid.NewGuid();
+            session.Store(new MessageRecord { Id = msgId, OrgId = orgId, RoomId = privateRoomId, ThreadId = threadId, Scope = Scope.Room(new RoomId(privateRoomId)).ToString(), AuthorId = admin.ToString(), AuthorKind = AuthorKind.Person, Text = "Fact" });
+            session.Store(new TurnRecord { Id = turnId, ThreadId = threadId, Agent = agentId, TriggerMessageId = msgId, Status = TurnStatus.Started });
+            session.Store(new Memory { Id = noteHttpId, OrgId = orgId, Scope = Scope.Person(new PersonId(admin)).ToString(), Text = "HTTP note", SavedBy = admin, Agent = agentId, At = now, ThreadId = threadId });
+            session.Store(new Memory { Id = noteToolId, OrgId = orgId, Scope = Scope.Person(new PersonId(admin)).ToString(), Text = "Tool note", SavedBy = admin, Agent = agentId, At = now, ThreadId = threadId });
+            session.Store(new Memory { Id = roomNoteId, OrgId = orgId, Scope = Scope.Room(new RoomId(sharedRoomId)).ToString(), Text = "Room note", SavedBy = admin, Agent = agentId, At = now });
+            session.Store(new LearnedMemory { Id = learnedHttpId, OrgId = orgId, Home = Scope.Person(new PersonId(admin)).ToString(), Agent = agentId, ThreadId = threadId, Text = "HTTP learned", Sources = [msgId], At = now });
+            session.Store(new LearnedMemory { Id = learnedThreadId, OrgId = orgId, Home = Scope.Person(new PersonId(admin)).ToString(), Agent = agentId, ThreadId = threadId, Text = "Thread learned", Sources = [msgId], At = now });
+            await session.SaveChangesAsync();
+        }
+
+        // Hindsight supports forget -> /api/me/known reports false.
+        var knownHindsight = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/me/known");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<Meshstead.Web.Memories.KnownPage>();
+        knownHindsight!.ExternalMemoryWithoutDeletion.ShouldBeFalse();
+
+        // 1. DELETE /api/me/memories/{id}
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Delete.Url($"/api/me/memories/{noteHttpId}");
+                s.StatusCodeShouldBe(204);
+            });
+        });
+        extServer.Requests.Any(r => r.Path == "/delete-doc" && r.Body.EndsWith(ExternalMemoryDocumentId.ForNote(noteHttpId), StringComparison.Ordinal)).ShouldBeTrue();
+
+        // 2. DELETE /api/me/learned/{id}
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Delete.Url($"/api/me/learned/{learnedHttpId}");
+                s.StatusCodeShouldBe(204);
+            });
+        });
+        extServer.Requests.Any(r => r.Path == "/delete-doc" && r.Body.EndsWith(ExternalMemoryDocumentId.ForLearned(learnedHttpId), StringComparison.Ordinal)).ShouldBeTrue();
+
+        // 3. memory_forget tool
+        var ctx = new TurnContext(
+            new OrgId(orgId), new RoomId(privateRoomId), new ThreadId(threadId), new PersonId(admin),
+            new HashSet<PersonId> { new(admin) }, new AgentId(agentId), null,
+            [new Initiator(InitiatorKind.Person, admin.ToString())], new TurnId(Guid.NewGuid()));
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var tool = new MemoryForgetTool(TimeProvider.System);
+            var res = await tool.InvokeAsync(new ToolCall("f1", MemoryTools.Forget, $$"""{"id":"{{noteToolId}}"}"""), ctx, scope.ServiceProvider, CancellationToken.None);
+            res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        });
+        extServer.Requests.Any(r => r.Path == "/delete-doc" && r.Body.EndsWith(ExternalMemoryDocumentId.ForNote(noteToolId), StringComparison.Ordinal)).ShouldBeTrue();
+
+        // 4. DeleteThread cascades ForgetExternalMemory for remaining LearnedMemory in thread.
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Delete.Url($"/api/threads/{threadId}");
+                s.StatusCodeShouldBe(202);
+            });
+        });
+        extServer.Requests.Any(r => r.Path == "/delete-doc" && r.Body.EndsWith(ExternalMemoryDocumentId.ForLearned(learnedThreadId), StringComparison.Ordinal)).ShouldBeTrue();
+
+        // 5. DeleteRoom cascades ForgetExternalMemory with DeleteEntireBank on dedicated unmapped room bank.
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(admin);
+                s.Delete.Url($"/api/rooms/{sharedRoomId}");
+                s.StatusCodeShouldBe(202);
+            });
+        });
+        var expectedRoomBank = $"mesh:org:{orgId:N}:room:{sharedRoomId:N}";
+        extServer.Requests.Any(r => r.Path == "/delete-bank" && r.Body == expectedRoomBank).ShouldBeTrue();
+
+        // MCP provider without McpForgetTool sets SupportsForget: false, externalMemoryWithoutDeletion: true, and returns NotSupported.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new McpServer
+            {
+                Id = Guid.NewGuid(),
+                OrgId = orgId,
+                Slug = "mem0",
+                Name = "Mem0",
+                Transport = McpTransportKind.Stdio,
+                Command = "mem0-mcp",
+                Enabled = true,
+                Tools =
+                [
+                    new McpToolSpec("search", "mcp_mem0_search", "Search memories", "{}", ToolEffect.Read, ReadOnlyHint: true, DestructiveHint: false),
+                    new McpToolSpec("add", "mcp_mem0_add", "Add memory", "{}", ToolEffect.Write, ReadOnlyHint: false, DestructiveHint: false),
+                    new McpToolSpec("delete_memory", "mcp_mem0_delete_memory", "Delete memory", "{}", ToolEffect.Write, ReadOnlyHint: false, DestructiveHint: true),
+                ],
+            });
+            await session.SaveChangesAsync();
+        }
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                providerKind = "Mcp",
+                mcpServerSlug = "mem0",
+                mcpRecallTool = "search",
+                mcpRetainTool = "add",
+                mcpForgetTool = (string?)null,
+                mode = "Augment",
+                timeoutSeconds = 3,
+            }).ToUrl(Route);
+            s.StatusCodeShouldBe(204);
+        });
+        var mcpViewNoForget = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url(Route);
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<ExternalMemoryProviderView>();
+        mcpViewNoForget!.SupportsForget.ShouldBeFalse();
+        var knownMcp = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/me/known");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<Meshstead.Web.Memories.KnownPage>();
+        knownMcp!.ExternalMemoryWithoutDeletion.ShouldBeTrue();
+
+        var docId = ExternalMemoryDocumentId.ForNote(Guid.NewGuid());
+        var privateScopeKey = ExternalMemoryScopeKey.ForPrivate(orgId, admin);
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var extProvider = scope.ServiceProvider.GetRequiredService<IExternalMemoryProvider>();
+            var noForgetRes = await extProvider.ForgetAsync(
+                new ExternalMemoryForgetRequest(orgId, privateScopeKey, [docId], PersonId: admin, IsPrivateChat: true),
+                CancellationToken.None);
+            noForgetRes.Outcome.ShouldBe(ExternalMemoryForgetOutcome.NotSupported);
+        }
+
+        // MCP provider WITH McpForgetTool sets SupportsForget: true, externalMemoryWithoutDeletion: false, and invokes the configured tool.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                providerKind = "Mcp",
+                mcpServerSlug = "mem0",
+                mcpRecallTool = "search",
+                mcpRetainTool = "add",
+                mcpForgetTool = "delete_memory",
+                mcpForgetIdArg = "memory_id",
+                mcpScopeArg = "bank_id",
+                mode = "Augment",
+                timeoutSeconds = 3,
+            }).ToUrl(Route);
+            s.StatusCodeShouldBe(204);
+        });
+        var mcpViewWithForget = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url(Route);
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<ExternalMemoryProviderView>();
+        mcpViewWithForget!.SupportsForget.ShouldBeTrue();
+        var knownMcpWithForget = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/me/known");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<Meshstead.Web.Memories.KnownPage>();
+        knownMcpWithForget!.ExternalMemoryWithoutDeletion.ShouldBeFalse();
+
+        var fakeStdio = new RecordingMcpStdioClient();
+        var mcpProvider = new McpExternalMemoryProvider(
+            f.Host.DocumentStore(),
+            f.Host.Services.GetRequiredService<IServiceScopeFactory>(),
+            fakeStdio,
+            NullLogger<McpExternalMemoryProvider>.Instance);
+        var forgetRes = await mcpProvider.ForgetAsync(
+            new ExternalMemoryForgetRequest(orgId, privateScopeKey, [docId], PersonId: admin, IsPrivateChat: true),
+            CancellationToken.None);
+        forgetRes.Outcome.ShouldBe(ExternalMemoryForgetOutcome.Deleted);
+        forgetRes.DeletedCount.ShouldBe(1);
+        var call = fakeStdio.Calls.ShouldHaveSingleItem();
+        call.ToolName.ShouldBe("delete_memory");
+        using var argsDoc = JsonDocument.Parse(call.ArgumentsJson);
+        argsDoc.RootElement.GetProperty("memory_id").GetString().ShouldBe(docId);
+        argsDoc.RootElement.GetProperty("bank_id").GetString().ShouldBe(privateScopeKey);
+    }
+
+    private sealed class RecordingMcpStdioClient : IMcpStdioClient
+    {
+        public List<(string ToolName, string ArgumentsJson)> Calls { get; } = [];
+
+        public Task<McpSyncResult> DiscoverToolsAsync(
+            OrgId org,
+            string slug,
+            string command,
+            IReadOnlyList<string> args,
+            IReadOnlyDictionary<string, string> env,
+            CancellationToken ct,
+            IReadOnlyDictionary<string, string>? plainEnv = null) =>
+            Task.FromResult(new McpSyncResult([]));
+
+        public Task<McpCallResult> CallToolAsync(
+            OrgId org,
+            RoomId? room,
+            McpServer server,
+            IReadOnlyDictionary<string, string> env,
+            string remoteToolName,
+            string argumentsJson,
+            CancellationToken ct,
+            IReadOnlyDictionary<string, string>? plainEnv = null,
+            string? workspaceKeyOverride = null,
+            IMcpElicitationHandler? elicitationHandler = null)
+        {
+            Calls.Add((remoteToolName, argumentsJson));
+            return Task.FromResult(new McpCallResult(IsError: false, Content: "deleted"));
+        }
     }
 }

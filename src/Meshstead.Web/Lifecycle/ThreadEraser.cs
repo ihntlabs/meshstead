@@ -13,8 +13,8 @@ using Meshstead.Vault;
 
 namespace Meshstead.Web.Lifecycle;
 
-/// <summary>What an erase removed that something outside the database still holds: the turns, and their checkpoints in the sandbox.</summary>
-public sealed record ErasedThread(List<Guid> TurnIds, IReadOnlyList<CheckpointFile> Checkpoints);
+/// <summary>What an erase removed that something outside the database still holds: the turns, their checkpoints in the sandbox, and any learned memories to forget externally.</summary>
+public sealed record ErasedThread(List<Guid> TurnIds, IReadOnlyList<CheckpointFile> Checkpoints, IReadOnlyList<LearnedMemory>? ErasedLearned = null);
 
 /// <summary>
 /// Erases a chat from the database: its stream and every document projected from it or written for it. Marten's tombstone
@@ -30,12 +30,15 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
     /// Stages the erase in <paramref name="session"/> (the caller commits it) and returns what the caller still has to tell
     /// the sandbox about. The checkpoints are read first, while their records are still there.
     /// </summary>
-    public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct)
+    public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct, bool collectExternalMemories = false)
     {
         var files = await checkpoints.FilesOfThreadAsync(threadId, ct);
         var turns = (await session.Query<TurnRecord>().Where(t => t.ThreadId == threadId).Select(t => t.Id).ToListAsync(ct)).ToList();
         var subagentRuns = await ThreadActivityReader.RunIdsOfThreadAsync(session, threadId, ct);
         turns.AddRange(subagentRuns);
+        var erasedLearned = collectExternalMemories
+            ? await LearnedStore.ListForThreadEraseAsync(session, threadId, ct)
+            : [];
 
         session.Events.TombstoneStream(threadId);
         session.DeleteWhere<MessageRecord>(m => m.ThreadId == threadId);
@@ -70,7 +73,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<Artifact>(a => a.ThreadId == threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
-        return new ErasedThread(turns, files);
+        return new ErasedThread(turns, files, erasedLearned);
     }
 
     /// <summary>

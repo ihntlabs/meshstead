@@ -43,6 +43,8 @@ export function useExternalMemory() {
   const mcpRetainTool = shallowRef('__none__')
   const mcpRetainTextArg = shallowRef('content')
   const mcpScopeArg = shallowRef('')
+  const mcpForgetTool = shallowRef('__none__')
+  const mcpForgetIdArg = shallowRef('id')
 
   const isConfigured = computed(() => providerKind.value !== 'None')
   const isMcp = computed(() => providerKind.value === 'Mcp')
@@ -115,6 +117,8 @@ export function useExternalMemory() {
     mcpRetainTool.value = v.mcpRetainTool || '__none__'
     mcpRetainTextArg.value = v.mcpRetainTextArg ?? 'content'
     mcpScopeArg.value = v.mcpScopeArg ?? ''
+    mcpForgetTool.value = v.mcpForgetTool || '__none__'
+    mcpForgetIdArg.value = v.mcpForgetIdArg ?? 'id'
   }
 
   let followed = false
@@ -139,6 +143,9 @@ export function useExternalMemory() {
     const firstWrite = server.tools.find((t) => t.effect === 'Write' && /retain|save|add|store|remember|create/i.test(t.remoteName))
     if (firstWrite) onSelectRetainTool(firstWrite.remoteName)
     else mcpRetainTool.value = '__none__'
+    const firstForget = server.tools.find((t) => t.effect === 'Write' && /forget|delete|remove|erase/i.test(t.remoteName))
+    if (firstForget) onSelectForgetTool(firstForget.remoteName)
+    else mcpForgetTool.value = '__none__'
   }
 
   function onSelectRecallTool(toolName: string) {
@@ -152,6 +159,13 @@ export function useExternalMemory() {
     clearFeedback()
     if (toolName === '__none__') return
     if (!mcpRetainTextArg.value) mcpRetainTextArg.value = 'content'
+  }
+
+  function onSelectForgetTool(toolName: string) {
+    mcpForgetTool.value = toolName
+    clearFeedback()
+    if (toolName === '__none__') return
+    if (!mcpForgetIdArg.value) mcpForgetIdArg.value = 'id'
   }
 
   const keyPlaceholder = computed(() =>
@@ -197,6 +211,8 @@ export function useExternalMemory() {
         mcpRetainTool: kind === 'Mcp' && mcpRetainTool.value !== '__none__' ? mcpRetainTool.value.trim() || null : null,
         mcpRetainTextArg: kind === 'Mcp' ? mcpRetainTextArg.value.trim() || null : null,
         mcpScopeArg: kind === 'Mcp' ? mcpScopeArg.value.trim() || null : null,
+        mcpForgetTool: kind === 'Mcp' && mcpForgetTool.value !== '__none__' ? mcpForgetTool.value.trim() || null : null,
+        mcpForgetIdArg: kind === 'Mcp' && mcpForgetTool.value !== '__none__' ? mcpForgetIdArg.value.trim() || null : null,
       }),
     onMutate: clearFeedback,
     onSuccess: async (_result, kind) => {
@@ -235,6 +251,8 @@ export function useExternalMemory() {
         mcpRecallTool: providerKind.value === 'Mcp' ? mcpRecallTool.value.trim() || null : null,
         mcpRetainTool:
           providerKind.value === 'Mcp' && mcpRetainTool.value !== '__none__' ? mcpRetainTool.value.trim() || null : null,
+        mcpForgetTool:
+          providerKind.value === 'Mcp' && mcpForgetTool.value !== '__none__' ? mcpForgetTool.value.trim() || null : null,
       }),
     onMutate: () => {
       clearFeedback()
@@ -280,6 +298,8 @@ export function useExternalMemory() {
     mcpRetainTool,
     mcpRetainTextArg,
     mcpScopeArg,
+    mcpForgetTool,
+    mcpForgetIdArg,
     mcpServers,
     selectedMcpServer,
     mcpTools,
@@ -299,6 +319,7 @@ export function useExternalMemory() {
     onSelectMcpServer,
     onSelectRecallTool,
     onSelectRetainTool,
+    onSelectForgetTool,
     addMapping,
     removeMapping,
     submit,

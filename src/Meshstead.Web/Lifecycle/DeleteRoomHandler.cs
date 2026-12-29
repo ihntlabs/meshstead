@@ -4,7 +4,9 @@ using Meshstead.Apps;
 using Meshstead.Boards;
 using Meshstead.Channels;
 using Meshstead.Egress;
+using Meshstead.Memories;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -59,7 +61,7 @@ public static class DeleteRoomHandler
     /// of them. Failures are redacted by <see cref="OnException"/>.
     /// </summary>
     public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, TimeProvider clock,
-        CheckpointStore checkpoints, Preview.PreviewSessionStore previews, CancellationToken ct)
+        CheckpointStore checkpoints, Preview.PreviewSessionStore previews, IOrgSnapshotSource snapshots, CancellationToken ct)
     {
         var roomId = m.RoomId;
         var deletion = await session.LoadAsync<RoomDeletion>(roomId, ct);
@@ -73,14 +75,25 @@ public static class DeleteRoomHandler
         var rulesRead = batch.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToList();
         var listsRead = ListStore.CountInScopeAsync(batch, scope);
         var boardsRead = batch.Query<WorkBoard>().Where(b => b.OrgId == deletion.OrgId && (b.RoomId == roomId || b.WorkflowRoomId == roomId)).ToList();
+        var extConfigRead = batch.Load<ExternalMemoryConfig>(deletion.OrgId);
         await batch.Execute(ct);
 
         var room = await roomRead;
         var rules = await rulesRead;
         var lists = (int)await listsRead;
         var boards = await boardsRead;
+        var extConfig = await extConfigRead;
 
         if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
+
+        var hasExternalMemory = extConfig is { ProviderKind: not ExternalMemoryProviderKind.None };
+        IReadOnlyList<Guid> externalNoteIds = [];
+        IReadOnlyList<LearnedMemory> externalLearnedRows = [];
+        if (hasExternalMemory)
+        {
+            externalNoteIds = await MemoryStore.IdsInScopeAsync(session, deletion.OrgId, scope, ct);
+            externalLearnedRows = await LearnedStore.ListForHomeEraseAsync(session, deletion.OrgId, scope, ct);
+        }
 
         // On the sweep too: a skill or learned memory saved as the room went is found by its reach/home.
         Meshstead.Skills.SkillStore.EraseRoom(session, roomId);
@@ -134,6 +147,25 @@ public static class DeleteRoomHandler
                 .Select(a => WorkspaceKey.ForRoom(roomId, a)));
         }
         var messages = new OutgoingMessages();
+        if (hasExternalMemory && (firstTime || externalNoteIds.Count > 0 || externalLearnedRows.Count > 0))
+        {
+            var orgSnap = await snapshots.GetAsync(new OrgId(deletion.OrgId), ct);
+            var audienceGroups = room is null
+                ? new HashSet<Guid>()
+                : ExternalMemoryBankResolver.CommonGroupIds(room.People.Select(p => new PersonId(p)).ToHashSet(), orgSnap);
+            var docIds = externalNoteIds.Select(ExternalMemoryDocumentId.ForNote)
+                .Concat(externalLearnedRows.Select(r => ExternalMemoryDocumentId.ForLearned(r.Id)))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            messages.Add(new ForgetExternalMemory(
+                deletion.OrgId,
+                ExternalMemoryScopeKey.ForRoom(deletion.OrgId, roomId),
+                docIds,
+                RoomId: roomId,
+                IsPrivateChat: false,
+                AudienceGroupIds: [.. audienceGroups],
+                DeleteEntireBank: firstTime));
+        }
         foreach (var ws in workspaces)
         {
             session.DeleteWhere<WorkspaceEgressGrant>(g => g.OrgId == deletion.OrgId && g.WorkspaceKey == ws);

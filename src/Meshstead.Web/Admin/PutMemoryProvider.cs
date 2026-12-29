@@ -37,11 +37,13 @@ public sealed record PutMemoryProvider(
     string? McpRecallQueryArg = null,
     string? McpRetainTool = null,
     string? McpRetainTextArg = null,
-    string? McpScopeArg = null)
+    string? McpScopeArg = null,
+    string? McpForgetTool = null,
+    string? McpForgetIdArg = null)
 {
     /// <summary>Leaves the key out so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(PutMemoryProvider)} {{ ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings?.Count ?? 0}, McpServerSlug = {McpServerSlug}, McpRecallTool = {McpRecallTool}, McpRetainTool = {McpRetainTool} }}";
+        $"{nameof(PutMemoryProvider)} {{ ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings?.Count ?? 0}, McpServerSlug = {McpServerSlug}, McpRecallTool = {McpRecallTool}, McpRetainTool = {McpRetainTool}, McpForgetTool = {McpForgetTool} }}";
 }
 
 public sealed record PutMemoryProviderLoaded(
@@ -61,6 +63,7 @@ public static class PutMemoryProviderEndpoint
     public const string InvalidMcpServer = "Select a configured MCP server.";
     public const string InvalidMcpRecallTool = "Select a recall tool from the chosen MCP server.";
     public const string InvalidMcpRetainTool = "The selected retain tool was not found on the chosen MCP server.";
+    public const string InvalidMcpForgetTool = "The selected forget tool was not found on the chosen MCP server.";
     public const string InvalidMcpArg = "MCP argument names must be 1 to 64 characters using letters, digits, '_', or '-'.";
     public const string InvalidBaseUrl = "Base URL must be a full http or https address with no name, password, query, or fragment.";
     public const string InvalidBankPrefix = "Bank prefix may be at most 64 characters and use only letters, digits, '.', '_', ':', or '-'.";
@@ -122,7 +125,11 @@ public static class PutMemoryProviderEndpoint
             if (!string.IsNullOrWhiteSpace(retainTool) && !HasTool(server, retainTool))
                 return Refusals.BadRequest(InvalidMcpRetainTool);
 
-            if (!ValidMcpArg(cmd.McpRecallQueryArg) || !ValidMcpArg(cmd.McpRetainTextArg) || !ValidMcpArg(cmd.McpScopeArg))
+            var forgetTool = cmd.McpForgetTool?.Trim();
+            if (!string.IsNullOrWhiteSpace(forgetTool) && !HasTool(server, forgetTool))
+                return Refusals.BadRequest(InvalidMcpForgetTool);
+
+            if (!ValidMcpArg(cmd.McpRecallQueryArg) || !ValidMcpArg(cmd.McpRetainTextArg) || !ValidMcpArg(cmd.McpScopeArg) || !ValidMcpArg(cmd.McpForgetIdArg))
                 return Refusals.BadRequest(InvalidMcpArg);
         }
         else
@@ -198,6 +205,8 @@ public static class PutMemoryProviderEndpoint
             config.McpRetainTool = TrimOrNull(cmd.McpRetainTool);
             config.McpRetainTextArg = TrimOrNull(cmd.McpRetainTextArg);
             config.McpScopeArg = TrimOrNull(cmd.McpScopeArg);
+            config.McpForgetTool = TrimOrNull(cmd.McpForgetTool);
+            config.McpForgetIdArg = TrimOrNull(cmd.McpForgetIdArg);
         }
         else
         {
@@ -210,6 +219,8 @@ public static class PutMemoryProviderEndpoint
             config.McpRetainTool = null;
             config.McpRetainTextArg = null;
             config.McpScopeArg = null;
+            config.McpForgetTool = null;
+            config.McpForgetIdArg = null;
 
             if (TrimmedKey(cmd.ApiKey) is { } key)
             {
