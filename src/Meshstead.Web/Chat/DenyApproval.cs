@@ -1,6 +1,5 @@
 using Marten;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;

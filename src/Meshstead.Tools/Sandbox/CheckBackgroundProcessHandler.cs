@@ -8,7 +8,6 @@ using Meshstead.Secrets;
 using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.ErrorHandling;
-using Wolverine.Marten;
 using Wolverine.Persistence;
 using Wolverine.Runtime.Handlers;
 

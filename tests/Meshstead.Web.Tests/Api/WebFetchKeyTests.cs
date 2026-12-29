@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Marten;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Secrets;

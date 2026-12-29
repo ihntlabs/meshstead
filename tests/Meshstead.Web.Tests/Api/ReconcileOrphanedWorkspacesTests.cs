@@ -1,4 +1,3 @@
-using Marten;
 using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -6,7 +5,6 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Web.Lifecycle;
 using Meshstead.WorkspaceBindings;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;

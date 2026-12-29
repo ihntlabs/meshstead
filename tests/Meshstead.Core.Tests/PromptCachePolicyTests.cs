@@ -1,7 +1,5 @@
-using Meshstead.Addressing;
 using Meshstead.Agents;
 using Meshstead.Rooms;
-using Shouldly;
 
 namespace Meshstead.Core.Tests;
 

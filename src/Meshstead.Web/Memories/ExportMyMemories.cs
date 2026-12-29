@@ -3,7 +3,6 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Memories;
 using Meshstead.Orgs;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Attributes;
 using Wolverine.Http;

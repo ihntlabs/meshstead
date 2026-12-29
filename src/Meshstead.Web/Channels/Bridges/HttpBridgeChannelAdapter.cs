@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Channels;
 using Meshstead.Tools;
-using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Channels.Bridges;
 

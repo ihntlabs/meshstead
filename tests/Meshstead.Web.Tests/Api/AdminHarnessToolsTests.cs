@@ -1,8 +1,5 @@
 using System.Text.Json;
-using Marten;
-using Meshstead.Agents;
 using Meshstead.Connections;
-using Meshstead.Knowledge;
 using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Orgs;
@@ -12,7 +9,6 @@ using Meshstead.Search;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Admin;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
 

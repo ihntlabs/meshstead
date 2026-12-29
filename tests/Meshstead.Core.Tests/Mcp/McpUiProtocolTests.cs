@@ -11,7 +11,6 @@ using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
-using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;

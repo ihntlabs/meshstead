@@ -7,7 +7,6 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.Logging;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime.Handlers;
 

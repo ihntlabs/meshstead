@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Meshstead.Connections;
 using Meshstead.Extensions;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
@@ -7,7 +6,6 @@ using Meshstead.Tools;
 using Meshstead.Tools.Vetting;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Attributes;
 using Wolverine.Http;

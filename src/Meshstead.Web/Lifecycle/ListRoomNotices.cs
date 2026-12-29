@@ -1,7 +1,6 @@
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;

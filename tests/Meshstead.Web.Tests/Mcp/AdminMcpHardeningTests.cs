@@ -1,8 +1,5 @@
 using System.Text.Json;
-using Meshstead.Orgs;
 using Meshstead.Tools.Mcp;
-using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Mcp;
 

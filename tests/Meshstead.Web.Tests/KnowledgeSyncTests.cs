@@ -6,7 +6,6 @@ using Meshstead.Tools;
 using Meshstead.Web.Knowledge;
 using Microsoft.Extensions.Configuration;
 using Wolverine.Tracking;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Web.Tests;

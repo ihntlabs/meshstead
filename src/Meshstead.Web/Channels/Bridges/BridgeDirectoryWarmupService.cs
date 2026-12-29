@@ -1,7 +1,5 @@
 using Marten;
 using Meshstead.Channels;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Channels.Bridges;
 

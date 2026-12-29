@@ -3,7 +3,6 @@ using System.Net.Sockets;
 using System.Text;
 using Meshstead.GuestProtocol;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.MicroVm;
 
 namespace Meshstead.Sandbox.MicroVm.Tests;
 

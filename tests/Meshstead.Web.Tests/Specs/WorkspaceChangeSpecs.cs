@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bobcat;
 using Bobcat.Xunit;
-using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Messages;
 using Meshstead.Orgs;

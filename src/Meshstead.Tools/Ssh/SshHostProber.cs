@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Text;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Microsoft.Extensions.DependencyInjection;

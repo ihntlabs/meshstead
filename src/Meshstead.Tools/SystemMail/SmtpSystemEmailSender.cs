@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net.Mail;
 using System.Text;
 using Meshstead.MailCalendar;
-using Meshstead.Tools;
 
 namespace Meshstead.Tools.SystemMail;
 

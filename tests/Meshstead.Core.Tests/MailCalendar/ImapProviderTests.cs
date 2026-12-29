@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using Meshstead.Connections;
 using Meshstead.MailCalendar;
 using Meshstead.Tools;
 

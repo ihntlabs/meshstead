@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace Meshstead.NodeProtocol;
 
 public sealed record McpDoctorCheck(

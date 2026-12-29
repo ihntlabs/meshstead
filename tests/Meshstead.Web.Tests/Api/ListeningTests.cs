@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Addressing;
 using Meshstead.Messages;
 using Meshstead.Rooms;

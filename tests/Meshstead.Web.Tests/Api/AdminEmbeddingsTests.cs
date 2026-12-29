@@ -1,9 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
-using Marten;
-using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Providers;
@@ -15,9 +12,7 @@ using Meshstead.Web.Knowledge;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Api;
 

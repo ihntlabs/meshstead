@@ -1,9 +1,7 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Advisors;
 using Meshstead.Agent.Advisors;
 using Meshstead.Agents;
-using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Subagents;
 using Meshstead.Tools;
@@ -11,8 +9,6 @@ using Meshstead.Tools.Advisors;
 using Meshstead.Tools.CodeMode;
 using Meshstead.Turns;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Api;
 

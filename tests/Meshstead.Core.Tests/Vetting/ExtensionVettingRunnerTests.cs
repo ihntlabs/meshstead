@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using Meshstead.Extensions;
 using Meshstead.Mcp;
@@ -8,7 +7,6 @@ using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Tools.Vetting;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Vetting;
 

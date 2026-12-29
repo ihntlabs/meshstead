@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 using Meshstead.Agents;
 
 namespace Meshstead.Web.Tests.Api;

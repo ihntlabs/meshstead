@@ -1,5 +1,4 @@
 using Marten;
-using Meshstead.Agents;
 using Meshstead.Channels;
 using Meshstead.Channels.Slack;
 using Meshstead.Orgs;

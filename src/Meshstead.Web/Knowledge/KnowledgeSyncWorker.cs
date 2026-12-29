@@ -1,8 +1,6 @@
 using Marten;
 using Meshstead.Knowledge;
 using Meshstead.Messages;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Wolverine;
 
 namespace Meshstead.Web.Knowledge;

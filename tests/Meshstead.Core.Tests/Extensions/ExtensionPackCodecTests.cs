@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text;
 using Meshstead.Extensions;
 using Meshstead.Mcp;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Extensions;
 

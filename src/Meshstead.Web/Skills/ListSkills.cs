@@ -2,7 +2,6 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Skills;
-using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Attributes;
 using Wolverine.Http;

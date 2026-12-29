@@ -2,13 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
-using Marten;
 using Meshstead.Identity;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Wolverine.Tracking;
 

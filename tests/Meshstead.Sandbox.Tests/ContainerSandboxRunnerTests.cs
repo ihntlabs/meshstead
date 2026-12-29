@@ -7,7 +7,6 @@ using System.Text;
 using Meshstead.Sandbox.Container;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Sandbox.Tests;

@@ -5,14 +5,12 @@ using System.Text;
 using System.Text.Json;
 using Meshstead.Core.Tests.Egress;
 using Meshstead.Mcp;
-using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests.Mcp;

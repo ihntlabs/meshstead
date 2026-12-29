@@ -8,7 +8,6 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
-using Wolverine;
 
 namespace Meshstead.Tools.Knowledge;
 

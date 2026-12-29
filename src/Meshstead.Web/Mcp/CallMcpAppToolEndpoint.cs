@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Marten;
-using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Rooms;

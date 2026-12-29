@@ -3,9 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Meshstead.Channels;
 using Meshstead.Channels.Telegram;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Wolverine.Attributes;
 
 namespace Meshstead.Web.Channels;

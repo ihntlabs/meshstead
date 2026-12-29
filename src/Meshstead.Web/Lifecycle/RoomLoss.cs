@@ -3,7 +3,6 @@ using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;

@@ -5,9 +5,7 @@ using Meshstead.Channels.Telegram;
 using Meshstead.Identity;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Channels;
-using Meshstead.Web.Tests.Api;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Channels;

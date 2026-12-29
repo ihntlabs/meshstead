@@ -1,9 +1,7 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Tools;
-using Microsoft.Extensions.DependencyInjection;
 using static Meshstead.Web.Tests.ListTestData;
 
 namespace Meshstead.Web.Tests.Api;

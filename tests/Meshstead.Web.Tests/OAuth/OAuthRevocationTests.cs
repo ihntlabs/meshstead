@@ -1,9 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Marten;
 using Meshstead.Connections;
-using Meshstead.Identity;
 using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Messages;
@@ -13,7 +11,6 @@ using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.OAuth;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Wolverine;

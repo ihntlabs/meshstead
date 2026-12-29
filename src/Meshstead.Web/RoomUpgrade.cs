@@ -1,6 +1,5 @@
 using Marten;
 using Marten.Schema;
-using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
