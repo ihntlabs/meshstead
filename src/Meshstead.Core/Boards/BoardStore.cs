@@ -326,6 +326,56 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         return (null, $"Could not find an agent or person matching “{trimmed}” in this organization.");
     }
 
+    /// <summary>
+    /// Pure shared card-creation transition: increments <see cref="WorkBoard.NextCardNumber"/>, updates
+    /// <see cref="WorkBoard.UpdatedAt"/>, builds the <see cref="WorkCard"/>, and appends its audit entries.
+    /// </summary>
+    public static WorkCard AllocateNewCard(
+        WorkBoard board,
+        string title,
+        string description,
+        CardColumn column,
+        int? topPosition,
+        CardPriority priority,
+        List<string> labels,
+        List<AcceptanceCriterion> criteria,
+        CardAssignee? assignee,
+        Guid? linkedThreadId,
+        CardActor actor,
+        DateTimeOffset now)
+    {
+        var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
+        board.NextCardNumber = number + 1;
+        board.UpdatedAt = now;
+
+        var card = new WorkCard
+        {
+            Id = Guid.NewGuid(),
+            OrgId = board.OrgId,
+            BoardId = board.Id,
+            Number = number,
+            Title = title,
+            Description = description,
+            Column = column,
+            Position = (topPosition ?? -1) + 1,
+            Priority = priority,
+            Labels = labels,
+            AcceptanceCriteria = criteria,
+            Assignee = assignee,
+            LinkedThreadId = linkedThreadId,
+            CreatedByKind = actor.Kind,
+            CreatedById = actor.Id,
+            CreatedByName = actor.DisplayName,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        card.RecordAudit("created", actor, $"Created #{number} in {column}", now);
+        if (assignee is not null)
+            card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+
+        return card;
+    }
+
     public async Task<BoardResult<WorkCard>> CreateCardAsync(
         Guid boardId,
         string title,
@@ -358,39 +408,24 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             if (board is null || board.Archived)
                 return BoardResult<WorkCard>.Fail("Board not found or is archived.");
 
-            var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
-            board.NextCardNumber = number + 1;
-            board.UpdatedAt = now;
-
             var topCard = await session.Query<WorkCard>()
                 .Where(c => c.BoardId == boardId && c.Column == column)
                 .OrderByDescending(c => c.Position)
                 .FirstOrDefaultAsync(ct);
 
-            var card = new WorkCard
-            {
-                Id = Guid.NewGuid(),
-                OrgId = board.OrgId,
-                BoardId = board.Id,
-                Number = number,
-                Title = trimmedTitle,
-                Description = trimmedDesc,
-                Column = column,
-                Position = (topCard?.Position ?? -1) + 1,
-                Priority = priority,
-                Labels = normalizedLabels,
-                AcceptanceCriteria = criteria,
-                Assignee = assignee,
-                LinkedThreadId = linkedThreadId,
-                CreatedByKind = actor.Kind,
-                CreatedById = actor.Id,
-                CreatedByName = actor.DisplayName,
-                CreatedAt = now,
-                UpdatedAt = now,
-            };
-            card.RecordAudit("created", actor, $"Created #{number} in {column}", now);
-            if (assignee is not null)
-                card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+            var card = AllocateNewCard(
+                board,
+                trimmedTitle,
+                trimmedDesc,
+                column,
+                topCard?.Position,
+                priority,
+                normalizedLabels,
+                criteria,
+                assignee,
+                linkedThreadId,
+                actor,
+                now);
 
             session.Update(board);
             session.Insert(card);
@@ -449,8 +484,98 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             return null;
         }, ct);
 
-    public Task<BoardResult<WorkCard>> AddCommentAsync(Guid cardId, string body, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
-        MutateCardAsync(cardId, card => ApplyComment(card, body, actor, now), ct);
+    public async Task<BoardResult<(WorkCard Card, WorkCardCommentRecord Comment)>> AddCommentAsync(
+        Guid cardId,
+        string body,
+        CardActor actor,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var card = await session.LoadAsync<WorkCard>(cardId, ct);
+            if (card is null) return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail("Card not found.");
+
+            var (comment, err) = CreateComment(card, body, actor, now);
+            if (err is not null) return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail(err);
+
+            session.Insert(comment!);
+            session.Update(card);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<(WorkCard, WorkCardCommentRecord)>.Success((card, comment!));
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<(WorkCard, WorkCardCommentRecord)>.Fail("Card was busy with concurrent updates; try again.");
+            }
+        }
+    }
+
+    public static async Task<IReadOnlyList<WorkCardCommentRecord>> LoadCommentsForCardAsync(
+        IQuerySession session,
+        Guid cardId,
+        CancellationToken ct)
+    {
+        var comments = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.CardId == cardId)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .ToListAsync(ct);
+        return comments;
+    }
+
+    public static async Task<Dictionary<Guid, List<WorkCardCommentRecord>>> LoadCommentsForBoardAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid boardId,
+        CancellationToken ct)
+    {
+        var rows = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.OrgId == orgId && c.BoardId == boardId)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .ToListAsync(ct);
+
+        var map = new Dictionary<Guid, List<WorkCardCommentRecord>>();
+        foreach (var row in rows)
+        {
+            if (!map.TryGetValue(row.CardId, out var list))
+            {
+                list = [];
+                map[row.CardId] = list;
+            }
+            list.Add(row);
+        }
+        return map;
+    }
+
+    public static async Task<IReadOnlyList<WorkCardCommentRecord>> LoadRecentCommentsForCardAsync(
+        IQuerySession session,
+        Guid cardId,
+        int count,
+        CancellationToken ct)
+    {
+        if (count <= 0)
+            return [];
+
+        var newestFirst = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.CardId == cardId)
+            .OrderByDescending(c => c.CreatedAt)
+            .ThenByDescending(c => c.Id)
+            .Take(count)
+            .ToListAsync(ct);
+
+        if (newestFirst.Count <= 1)
+            return newestFirst;
+
+        var list = newestFirst.ToList();
+        list.Reverse();
+        return list;
+    }
 
     public static string? ApplyUpdate(WorkCard card, CardUpdateSpec spec, CardActor actor, DateTimeOffset now)
     {
@@ -602,7 +727,7 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         stripped = Regex.Replace(stripped, @"`[^`]*`", " ");
 
         var active = orgPeople
-            .Where(p => p.DisabledAt is null && !string.IsNullOrWhiteSpace(p.DisplayName))
+            .Where(p => p.IsActive && !string.IsNullOrWhiteSpace(p.DisplayName))
             .ToList();
         if (active.Count == 0)
             return [];
@@ -684,26 +809,43 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         return null;
     }
 
-    public static string? ApplyComment(WorkCard card, string body, CardActor actor, DateTimeOffset now)
+    public static string? ValidateComment(WorkCard card, string? body)
     {
-        var trimmed = body.Trim();
+        var trimmed = body?.Trim() ?? "";
         if (trimmed.Length is 0 or > WorkCard.MaxCommentChars)
             return $"Comment must be 1 to {WorkCard.MaxCommentChars} characters.";
-        if (card.Comments.Count >= WorkCard.MaxComments)
+        if (card.CommentCount >= WorkCard.MaxComments)
             return $"A card can have at most {WorkCard.MaxComments} comments.";
+        return null;
+    }
 
-        card.Comments.Add(new CardComment
+    public static (WorkCardCommentRecord? Comment, string? Error) CreateComment(
+        WorkCard card,
+        string body,
+        CardActor actor,
+        DateTimeOffset now)
+    {
+        var err = ValidateComment(card, body);
+        if (err is not null)
+            return (null, err);
+
+        var trimmed = body.Trim();
+        var comment = new WorkCardCommentRecord
         {
             Id = Guid.NewGuid(),
+            OrgId = card.OrgId,
+            BoardId = card.BoardId,
+            CardId = card.Id,
             AuthorKind = actor.Kind,
             AuthorId = actor.Id,
             AuthorName = actor.DisplayName,
             Body = trimmed,
             CreatedAt = now,
-        });
+        };
+        card.CommentCount++;
         card.UpdatedAt = now;
         card.RecordAudit("commented", actor, $"Commented: {(trimmed.Length <= 80 ? trimmed : trimmed[..80] + "...")}", now);
-        return null;
+        return (comment, null);
     }
 
     private static void ToggleCriteria(List<AcceptanceCriterion> criteria, IReadOnlyList<string> selectors, bool check)
@@ -751,4 +893,147 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             }
         }
     }
+
+    public static Task<long> CountPersonal(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, Guid personId)
+    {
+        var scope = Scope.Person(new PersonId(personId)).ToString();
+        return batch.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope == scope)
+            .Count();
+    }
+
+    public static Task<IReadOnlyList<WorkBoard>> ListPersonalForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct)
+    {
+        var scope = Scope.Person(new PersonId(personId)).ToString();
+        return session.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope == scope)
+            .ToListAsync(ct);
+    }
+
+    public static async Task<IReadOnlyList<WorkCard>> ListCardsForBoardsAsync(
+        IQuerySession session,
+        Guid orgId,
+        IReadOnlyCollection<Guid> boardIds,
+        CancellationToken ct)
+    {
+        if (boardIds.Count == 0) return [];
+        var ids = boardIds.ToArray();
+        return await session.Query<WorkCard>()
+            .Where(c => c.OrgId == orgId && ids.Contains(c.BoardId))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Anonymizes cached display names for an erased person on surviving shared <see cref="WorkBoard"/> and <see cref="WorkCard"/>
+    /// documents, clearing person assignment on non-terminal cards and replacing cached names with <see cref="Person.ErasedDisplayName"/>.
+    /// </summary>
+    public static async Task ScrubErasedPersonAsync(
+        IDocumentSession session,
+        Guid orgId,
+        Guid personId,
+        IReadOnlySet<Guid> erasedBoardIds,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var personScope = Scope.Person(new PersonId(personId)).ToString();
+        var personIdStr = personId.ToString();
+
+        var sharedBoards = await session.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && b.Scope != personScope)
+            .ToListAsync(ct);
+
+        foreach (var board in sharedBoards)
+        {
+            if (erasedBoardIds.Contains(board.Id)) continue;
+            if (IsPersonMatch(board.CreatedByKind, board.CreatedById, personIdStr)
+                && !string.Equals(board.CreatedByName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                board.CreatedByName = Person.ErasedDisplayName;
+                board.UpdatedAt = now;
+                session.Update(board);
+            }
+        }
+
+        var cards = await session.Query<WorkCard>()
+            .Where(c => c.OrgId == orgId)
+            .ToListAsync(ct);
+
+        foreach (var card in cards)
+        {
+            if (erasedBoardIds.Contains(card.BoardId)) continue;
+            var changed = false;
+
+            if (IsPersonMatch(card.CreatedByKind, card.CreatedById, personIdStr)
+                && !string.Equals(card.CreatedByName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                card.CreatedByName = Person.ErasedDisplayName;
+                changed = true;
+            }
+
+            if (TryParsePersonAssignee(card.Assignee, out var assigneePid) && assigneePid == personId)
+            {
+                if (card.Column != CardColumn.Done)
+                {
+                    card.Assignee = null;
+                    changed = true;
+                }
+                else if (!string.Equals(card.Assignee!.DisplayName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    card.Assignee = card.Assignee with { DisplayName = Person.ErasedDisplayName };
+                    changed = true;
+                }
+            }
+
+            foreach (var comment in card.Comments)
+            {
+                if (IsPersonMatch(comment.AuthorKind, comment.AuthorId, personIdStr)
+                    && !string.Equals(comment.AuthorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    comment.AuthorName = Person.ErasedDisplayName;
+                    changed = true;
+                }
+            }
+
+            foreach (var entry in card.AuditTrail)
+            {
+                if (IsPersonMatch(entry.ActorKind, entry.ActorId, personIdStr)
+                    && !string.Equals(entry.ActorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+                {
+                    entry.ActorName = Person.ErasedDisplayName;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                card.UpdatedAt = now;
+                session.Update(card);
+            }
+        }
+
+        var commentRecords = await session.Query<WorkCardCommentRecord>()
+            .Where(c => c.OrgId == orgId)
+            .ToListAsync(ct);
+
+        foreach (var comment in commentRecords)
+        {
+            if (erasedBoardIds.Contains(comment.BoardId)) continue;
+            if (IsPersonMatch(comment.AuthorKind, comment.AuthorId, personIdStr)
+                && !string.Equals(comment.AuthorName, Person.ErasedDisplayName, StringComparison.Ordinal))
+            {
+                comment.AuthorName = Person.ErasedDisplayName;
+                session.Update(comment);
+            }
+        }
+    }
+
+    private static bool IsPersonMatch(string? kind, string? id, string personIdStr) =>
+        string.Equals(kind, "Person", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(id)
+        && (string.Equals(id, personIdStr, StringComparison.OrdinalIgnoreCase)
+            || (Guid.TryParse(id, out var parsed) && string.Equals(parsed.ToString(), personIdStr, StringComparison.OrdinalIgnoreCase)));
 }

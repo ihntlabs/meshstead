@@ -31,10 +31,7 @@ public static class ResumeSubagentRunHandler
         ILogger<ResumeSubagentRun> logger,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || !run.CanResume)
@@ -73,23 +70,16 @@ public static class ResumeSubagentRunHandler
         var checkCmd = new CheckSubagentRun(run.Id, stepToRun, newLeaseId, newLeaseExpiresAt);
         var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(stepCmd);
-            await outbox.ScheduleAsync(checkCmd, newLeaseExpiresAt);
-            await outbox.PublishAsync(notice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.PublishAsync(stepCmd);
-                await bus.ScheduleAsync(checkCmd, newLeaseExpiresAt);
-                await bus.PublishAsync(notice);
-            }
-        }
+                await outbox.PublishAsync(stepCmd);
+                await outbox.ScheduleAsync(checkCmd, newLeaseExpiresAt);
+                await outbox.PublishAsync(notice);
+            },
+            ct);
 
         logger.LogInformation("Resumed subagent run {RunId} at step {Step} (resume #{ResumeCount}, maxSteps {MaxSteps}).",
             run.Id, stepToRun, run.ResumeCount, run.MaxSteps);

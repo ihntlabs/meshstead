@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -10,7 +11,7 @@ using static Meshstead.Web.Tests.ListTestData;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// A result too long for the prompt is cut, and kept whole as an artifact that <c>artifact_read</c> reads in pages.
+/// A result too long for inline storage or the prompt is offloaded once to <see cref="Artifact"/> and paged via <c>artifact_read</c>.
 /// </summary>
 [Collection("meshstead")]
 public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
@@ -19,6 +20,13 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private static string Echo(string text) => JsonSerializer.Serialize(new { text });
+
+    private async Task<string> HydratedAsync(ToolExecuted reply)
+    {
+        var lookup = (await f.AllArtifactsAsync())
+            .ToDictionary(a => a.Id, a => new HydratedToolOutput(a.Id, a.Text, a.Length, a.Cut), StringComparer.Ordinal);
+        return ToolOutputHydrator.HydrateText(reply.Content, reply.ContentId, reply.ContentLength, reply.Truncated, reply.CutAtChars, lookup);
+    }
 
     private async Task<(Family Fam, Where SharedRoom)> FamilyAsync()
     {
@@ -40,14 +48,20 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Truncated.ShouldBeTrue();
-        reply.Content.ShouldBe(whole[..64_000] + $"\n[Result cut at 64,000 characters. All 100,000 characters are saved as artifact {id}.]");
+        reply.ContentId.ShouldBe(id);
+        reply.ContentLength.ShouldBe(100_000);
+        reply.CutAtChars.ShouldBe(64_000);
+        reply.Content.ShouldBe(whole[..1_024] + $"\n[Result cut at 64,000 characters. All 100,000 characters are saved as artifact {id}.]");
+        (await HydratedAsync(reply)).ShouldBe(whole[..64_000] + $"\n[Result cut at 64,000 characters. All 100,000 characters are saved as artifact {id}.]");
 
         var page = await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000);
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        page.Content.ShouldBe(whole[64_000..100_000] + "\n[characters 64000–100000 of 100000]");
+        page.ContentId.ShouldNotBeNull();
+        page.Content.ShouldBe(whole[64_000..(64_000 + 1_024)]);
+        (await HydratedAsync(page)).ShouldBe(whole[64_000..100_000] + "\n[characters 64000–100000 of 100000]");
         page.Scope.ShouldBe($"room:{fam.G}");
 
-        var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
+        var artifact = (await f.AllArtifactsAsync()).Single(a => a.Id == id);
         artifact.Id.ShouldBe(id);
         artifact.Kind.ShouldBe("tool-result");
         artifact.OrgId.ShouldBe(sharedRoom.Org);
@@ -64,14 +78,26 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         new ToolSettings().MaxResultChars.ShouldBe(64_000);
         var (_, sharedRoom) = await FamilyAsync();
 
+        var inline = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('x', 4_096))));
+        inline.Truncated.ShouldBeFalse();
+        inline.ContentId.ShouldBeNull();
+        inline.Content.Length.ShouldBe(4_096);
+        (await f.AllArtifactsAsync()).ShouldBeEmpty();
+
         var exact = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('x', 64_000))));
         exact.Truncated.ShouldBeFalse();
-        exact.Content.Length.ShouldBe(64_000);
-        (await f.AllArtifactsAsync()).ShouldBeEmpty();
+        exact.ContentId.ShouldNotBeNull();
+        exact.ContentLength.ShouldBe(64_000);
+        exact.CutAtChars.ShouldBeNull();
+        exact.Content.Length.ShouldBe(1_024);
+        (await HydratedAsync(exact)).Length.ShouldBe(64_000);
 
         var over = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('x', 64_001))));
         over.Truncated.ShouldBeTrue();
-        over.Content.ShouldStartWith(new string('x', 64_000) + "\n[Result cut at 64,000 characters.");
+        over.ContentLength.ShouldBe(64_001);
+        over.CutAtChars.ShouldBe(64_000);
+        over.Content.ShouldStartWith(new string('x', 1_024) + "\n[Result cut at 64,000 characters.");
+        (await HydratedAsync(over)).ShouldStartWith(new string('x', 64_000) + "\n[Result cut at 64,000 characters.");
     }
 
     [Fact]
@@ -125,7 +151,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         var reply = await f.ExecutedListAsync(cmd);
 
-        reply.Content.ShouldBe(whole[..64_000]
+        reply.Content.ShouldBe(whole[..1_024]
+            + $"\n[Result cut at 64,000 characters. The first 1,000,000 of its 1,200,000 characters are saved as artifact {id}.]");
+        (await HydratedAsync(reply)).ShouldBe(whole[..64_000]
             + $"\n[Result cut at 64,000 characters. The first 1,000,000 of its 1,200,000 characters are saved as artifact {id}.]");
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         artifact.Text.ShouldBe(whole[..1_000_000]);
@@ -202,7 +230,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read", "react_to_message"]);
         var read = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         read.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        read.Content.ShouldContain("tail-4747");
+        read.ContentId.ShouldNotBeNull();
+        f.Model.Calls[1].Everything().ShouldContain(t => t.Contains("tail-4747", StringComparison.Ordinal));
     }
 
     /// <summary>True when <paramref name="text"/> holds no half of a surrogate pair on its own.</summary>
@@ -230,8 +259,11 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
         page.Truncated.ShouldBeFalse();
-        page.Content.ShouldEndWith("\n[characters 0–60000 of 150000]");
-        page.Content.Length.ShouldBe(60_000 + "\n[characters 0–60000 of 150000]".Length);
+        page.ContentId.ShouldNotBeNull();
+        page.Content.Length.ShouldBe(1_024);
+        var hydratedPage = await HydratedAsync(page);
+        hydratedPage.ShouldEndWith("\n[characters 0–60000 of 150000]");
+        hydratedPage.Length.ShouldBe(60_000 + "\n[characters 0–60000 of 150000]".Length);
     }
 
     [Fact]
@@ -244,13 +276,17 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var cut = await f.ExecutedListAsync(small);
         cut.Truncated.ShouldBeTrue();
         WellFormed(cut.Content).ShouldBeTrue();
-        cut.Content.ShouldStartWith(new string('x', 9_999) + "\n[Result cut at 10,000 characters.");
+        cut.Content.ShouldStartWith(new string('x', 1_024) + "\n[Result cut at 10,000 characters.");
+        var hydratedCut = await HydratedAsync(cut);
+        WellFormed(hydratedCut).ShouldBeTrue();
+        hydratedCut.ShouldStartWith(new string('x', 9_999) + "\n[Result cut at 10,000 characters.");
 
         // A big window: the cap the turn sends is above the module's, and the module's 64,000 holds.
         var large = sharedRoom.ListCall("echo_tool", Echo(new string('z', 70_000))) with { MaxResultChars = 1_000_000 };
         var kept = await f.ExecutedListAsync(large);
         kept.Truncated.ShouldBeTrue();
-        kept.Content.ShouldStartWith(new string('z', 64_000) + "\n[Result cut at 64,000 characters.");
+        kept.Content.ShouldStartWith(new string('z', 1_024) + "\n[Result cut at 64,000 characters.");
+        (await HydratedAsync(kept)).ShouldStartWith(new string('z', 64_000) + "\n[Result cut at 64,000 characters.");
 
         // No cap sent (an approved call, or a message from before): the module's own.
         var none = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('n', 64_000))));
@@ -268,8 +304,10 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
         page.Truncated.ShouldBeFalse();
-        page.Content.Length.ShouldBeLessThanOrEqualTo(10_000);
-        page.Content.ShouldEndWith("\n[characters 0–9900 of 50000]");
+        page.Content.Length.ShouldBe(1_024);
+        var hydratedPage = await HydratedAsync(page);
+        hydratedPage.Length.ShouldBeLessThanOrEqualTo(10_000);
+        hydratedPage.ShouldEndWith("\n[characters 0–9900 of 50000]");
     }
 
     [Fact]
@@ -283,8 +321,16 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await f.ExecutedListAsync(cmd);
 
         WellFormed(reply.Content).ShouldBeTrue();
-        reply.Content.ShouldStartWith(new string('a', 63_999) + "\n[Result cut at 64,000 characters.");
-        (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Text.ShouldBe(whole);
+        var hydrated = await HydratedAsync(reply);
+        WellFormed(hydrated).ShouldBeTrue();
+        hydrated.ShouldStartWith(new string('a', 63_999) + "\n[Result cut at 64,000 characters.");
+        (await f.AllArtifactsAsync()).Single(a => a.Id == reply.ContentId).Text.ShouldBe(whole);
+
+        // And an emoji sitting across the 1,024-char preview boundary is never split in the stored preview either.
+        var previewBoundary = new string('p', 1_023) + Emoji + new string('q', 5_000);
+        var previewReply = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(previewBoundary)));
+        WellFormed(previewReply.Content).ShouldBeTrue();
+        previewReply.Content.ShouldBe(new string('p', 1_023));
     }
 
     [Fact]
@@ -313,7 +359,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         var first = await f.ReadArtifactAsync(sharedRoom, artifact.Id);
         WellFormed(first.Content).ShouldBeTrue();
-        first.Content.ShouldBe(new string('a', 59_999) + "\n[characters 0–59999 of 60101]");
+        var hydratedFirst = await HydratedAsync(first);
+        WellFormed(hydratedFirst).ShouldBeTrue();
+        hydratedFirst.ShouldBe(new string('a', 59_999) + "\n[characters 0–59999 of 60101]");
 
         var next = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 59_999);
         next.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 59999–60101 of 60101]");

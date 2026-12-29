@@ -49,7 +49,7 @@ public static class UpdateGroupEndpoint
 
         var ctx = new UpdateGroupContext(
             (await slugsRead).ToHashSet(StringComparer.Ordinal),
-            (await peopleRead).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToHashSet(),
+            (await peopleRead).Where(p => Enum.IsDefined(p.Role) && p.ErasedAt == null).Select(p => p.Id).ToHashSet(),
             await roomsRead);
 
         return (WolverineContinue.NoProblems, group, ctx);
@@ -96,7 +96,10 @@ public static class UpdateGroupEndpoint
         if (cmd.Description is not null)
             group.Description = cmd.Description.Trim();
         if (cmd.Members is not null)
+        {
             group.Members = cmd.Members.Distinct().ToList();
+            group.ExternalMembers.RemoveAll(id => !group.Members.Contains(id));
+        }
         if (isAdmin)
         {
             if (cmd.Managers is not null)

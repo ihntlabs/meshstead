@@ -3,6 +3,7 @@ using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Mcp;
 using Meshstead.Memories;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
@@ -20,6 +21,7 @@ using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
@@ -38,11 +40,13 @@ public sealed record OnboardingQuickstartRequest(
     string? ApiKey = null,
     string? Model = null,
     string? AgentId = null,
-    string? AgentDisplayName = null)
+    string? AgentDisplayName = null,
+    string? WorkspaceNetworkMode = null,
+    IReadOnlyList<string>? WorkspaceNetworkPresets = null)
 {
     /// <summary>Leaves the key out, so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(OnboardingQuickstartRequest)} {{ PresetId = {PresetId}, ProviderName = {ProviderName}, Kind = {Kind}, BaseUrl = {BaseUrl}, Model = {Model}, AgentId = {AgentId} }}";
+        $"{nameof(OnboardingQuickstartRequest)} {{ PresetId = {PresetId}, ProviderName = {ProviderName}, Kind = {Kind}, BaseUrl = {BaseUrl}, Model = {Model}, AgentId = {AgentId}, WorkspaceNetworkMode = {WorkspaceNetworkMode} }}";
 }
 
 /// <summary>
@@ -53,7 +57,15 @@ public sealed record OnboardingQuickstartOutcome(
     string Model,
     string AgentId,
     bool CreatedAgent,
-    int ModelCount);
+    int ModelCount,
+    string? WorkspaceNetworkMode = null);
+
+public sealed record QuickstartNetworkPlan(
+    Organization Org,
+    WorkspaceNetworkMode Mode,
+    IReadOnlyList<string> Presets,
+    bool Changed,
+    bool RecordAudit);
 
 public sealed record OnboardingQuickstartPlan(
     string ProviderName,
@@ -61,7 +73,9 @@ public sealed record OnboardingQuickstartPlan(
     int ModelCount,
     StoredProvider? ProviderToStore,
     AgentDefinition AgentToStore,
-    bool CreatedAgent);
+    bool CreatedAgent,
+    QuickstartNetworkPlan? NetworkPlan = null,
+    DateTimeOffset RecordedAt = default);
 
 public static class OnboardingQuickstartEndpoint
 {
@@ -206,6 +220,53 @@ public static class OnboardingQuickstartEndpoint
         var rawKind = TrimOrNull(cmd.Kind)?.ToLowerInvariant();
         var now = clock.GetUtcNow();
 
+        // Validate optional workspace network policy BEFORE any outbound connection checks.
+        QuickstartNetworkPlan? networkPlan = null;
+        if (cmd.WorkspaceNetworkMode is null && cmd.WorkspaceNetworkPresets is not null)
+            return (Refusals.BadRequest("Specify workspaceNetworkMode when setting workspaceNetworkPresets."), null);
+
+        if (cmd.WorkspaceNetworkMode is not null)
+        {
+            if (!WorkspaceNetworkAllowlist.TryParseMode(cmd.WorkspaceNetworkMode.Trim(), out var targetMode))
+                return (Refusals.BadRequest("Workspace network mode must be full, allowlist, or off."), null);
+
+            IReadOnlyList<string>? normalizedPresets = null;
+            if (cmd.WorkspaceNetworkPresets is not null)
+            {
+                if (!WorkspaceNetworkAllowlist.TryNormalizePresets(cmd.WorkspaceNetworkPresets, out normalizedPresets, out var presetError))
+                    return (Refusals.BadRequest(presetError!), null);
+            }
+
+            var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+            if (org is null)
+                return (Refusals.NotFound(), null);
+
+            var prevMode = org.GetWorkspaceNetworkMode();
+            var prevPresets = org.WorkspaceNetworkPresets ?? [];
+            IReadOnlyList<string> nextPresets = normalizedPresets is not null
+                ? normalizedPresets
+                : targetMode == WorkspaceNetworkMode.Allowlist
+                    ? (prevPresets.Count > 0 ? prevPresets : ["packages", "github"])
+                    : prevPresets;
+
+            var changed = prevMode != targetMode
+                || ((cmd.WorkspaceNetworkPresets is not null || targetMode == WorkspaceNetworkMode.Allowlist)
+                    && !prevPresets.SequenceEqual(nextPresets, StringComparer.OrdinalIgnoreCase));
+
+            var recordAudit = changed;
+            if (!changed && targetMode == WorkspaceNetworkMode.Full)
+            {
+                var hasAnyNetworkAudit = await session.Query<OrgAudit>()
+                    .AnyAsync(a => a.OrgId == caller.OrgId
+                        && (a.Kind == OrgAuditKind.WorkspaceNetworkOn
+                            || a.Kind == OrgAuditKind.WorkspaceNetworkOff
+                            || a.Kind == OrgAuditKind.WorkspaceNetworkAllowlist), ct);
+                recordAudit = !hasAnyNetworkAudit;
+            }
+
+            networkPlan = new QuickstartNetworkPlan(org, targetMode, nextPresets, changed, recordAudit);
+        }
+
         // 1. Already-signed-in ChatGPT account flow
         if (string.Equals(presetId, "chatgpt", StringComparison.OrdinalIgnoreCase)
             || string.Equals(rawKind, ProviderKinds.ChatGptAccount, StringComparison.OrdinalIgnoreCase))
@@ -251,7 +312,7 @@ public static class OnboardingQuickstartEndpoint
 
             return await FinalizePlanAsync(
                 session, caller, catalog, existingChatGpt.Id, chosenModel, modelCount,
-                providerToStore: null, agentId, agentDisplayName, ct);
+                providerToStore: null, agentId, agentDisplayName, networkPlan, now, ct);
         }
 
         // 2. Hosted canonical preset vs. local/custom provider
@@ -365,16 +426,16 @@ public static class OnboardingQuickstartEndpoint
 
         return await FinalizePlanAsync(
             session, caller, catalog, providerName, model, testResult.ModelCount,
-            provider, agentId, agentDisplayName, ct);
+            provider, agentId, agentDisplayName, networkPlan, now, ct);
     }
 
     /// <summary>
-    /// Atomically persists the tested provider and starter <see cref="AgentDefinition"/> in Wolverine's
-    /// single auto-applied Marten transaction (zero manual <c>SaveChangesAsync()</c>).
+    /// Atomically persists the tested provider, starter <see cref="AgentDefinition"/>, and optional
+    /// workspace network policy in Wolverine's single auto-applied Marten transaction (zero manual <c>SaveChangesAsync()</c>).
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/onboarding/quickstart")]
-    public static async Task<OnboardingQuickstartOutcome> Post(
+    public static async Task<(OnboardingQuickstartOutcome, OutgoingMessages)> Post(
         OnboardingQuickstartRequest? cmd,
         [NotBody] Person caller,
         [NotBody] OnboardingQuickstartPlan plan,
@@ -390,12 +451,38 @@ public static class OnboardingQuickstartEndpoint
 
         session.Store(plan.AgentToStore);
 
-        return new OnboardingQuickstartOutcome(
+        var outgoing = new OutgoingMessages();
+        if (plan.NetworkPlan is { } net)
+        {
+            if (net.Changed)
+            {
+                net.Org.WorkspaceNetworkOff = net.Mode == WorkspaceNetworkMode.Off;
+                net.Org.WorkspaceNetworkRestricted = net.Mode == WorkspaceNetworkMode.Allowlist;
+                net.Org.WorkspaceNetworkPresets = [.. net.Presets];
+                session.Store(net.Org);
+                if (net.Mode != WorkspaceNetworkMode.Full)
+                    outgoing.Add(new WorkspaceNetworkTurnedOff(caller.OrgId));
+            }
+
+            if (net.RecordAudit)
+            {
+                var auditKind = net.Mode switch
+                {
+                    WorkspaceNetworkMode.Off => OrgAuditKind.WorkspaceNetworkOff,
+                    WorkspaceNetworkMode.Allowlist => OrgAuditKind.WorkspaceNetworkAllowlist,
+                    _ => OrgAuditKind.WorkspaceNetworkOn,
+                };
+                session.Insert(OrgAudit.Of(caller.OrgId, auditKind, caller.Id, plan.RecordedAt));
+            }
+        }
+
+        return (new OnboardingQuickstartOutcome(
             plan.ProviderName,
             plan.Model,
             plan.AgentToStore.Id,
             plan.CreatedAgent,
-            plan.ModelCount);
+            plan.ModelCount,
+            plan.NetworkPlan is { } n ? WorkspaceNetworkAllowlist.ToWireMode(n.Mode) : null), outgoing);
     }
 
     private static async Task<(ProblemDetails, OnboardingQuickstartPlan?)> FinalizePlanAsync(
@@ -408,6 +495,8 @@ public static class OnboardingQuickstartEndpoint
         StoredProvider? providerToStore,
         string agentId,
         string agentDisplayName,
+        QuickstartNetworkPlan? networkPlan,
+        DateTimeOffset recordedAt,
         CancellationToken ct)
     {
         var existingAgent = await session.LoadAsync<AgentDefinition>(agentId, ct);
@@ -446,7 +535,9 @@ public static class OnboardingQuickstartEndpoint
             modelCount,
             providerToStore,
             agent,
-            created));
+            created,
+            networkPlan,
+            recordedAt));
     }
 
     internal static string BuildStarterSoul()

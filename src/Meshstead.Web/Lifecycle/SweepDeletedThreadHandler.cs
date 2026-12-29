@@ -1,5 +1,8 @@
 using Marten;
 using Meshstead.Artifacts;
+using Meshstead.Channels;
+using Meshstead.Egress;
+using Meshstead.Rooms;
 using Meshstead.Tools;
 using Wolverine;
 using Wolverine.Attributes;
@@ -37,11 +40,20 @@ public static class SweepDeletedThreadHandler
     {
         await files.DeleteThreadAsync(m.ThreadId);
         var late = await checkpoints.FilesOfThreadAsync(m.ThreadId, ct);
+        session.DeleteWhere<ToolRun>(r => r.ThreadId == m.ThreadId);
+        session.DeleteWhere<Artifact>(a => a.ThreadId == m.ThreadId);
+        session.DeleteWhere<TurnLeaseRecord>(l => l.ThreadId == m.ThreadId);
         ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
         // The late checkpoints and their baselines go as one statement, as in the erase.
         checkpoints.DeleteCheckpointsOfThread(session, m.ThreadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == m.ThreadId);
+        session.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.ThreadId == m.ThreadId);
+        session.DeleteWhere<Meshstead.Subagents.SubagentStepRecord>(s => s.ParentThreadId == m.ThreadId);
+        session.DeleteWhere<BackgroundProcessWatch>(w => w.ThreadId == m.ThreadId);
+        session.DeleteWhere<EgressApprovalRequest>(r => r.ThreadId == m.ThreadId);
+        session.DeleteWhere<ChannelMessageLink>(l => l.ThreadId == m.ThreadId);
+        session.DeleteWhere<ChannelApprovalAction>(a => a.ThreadId == m.ThreadId);
         Meshstead.Skills.SkillStore.ForgetThread(session, m.ThreadId);
         return [.. DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])];
     }

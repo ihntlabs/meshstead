@@ -23,6 +23,8 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             extra.Add("hosts");
             foreach (var host in s.AllowedHosts) extra.Add(host);
         }
+        if (s.AllowUrlSubstitution) extra.Add("allow-url");
+        if (s.AllowBodySubstitution) extra.Add("allow-body");
         return new(s.OrgId, s.Owner, s.Id, $"user-secret:{UserSecretRules.ToWireKind(s.Kind)}", s.Name, extra);
     }
 
@@ -69,7 +71,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         CancellationToken ct) =>
         SaveAsync(org, owner, name, kind, description, username, value, publicKey, allowedHosts: null, now, ct);
 
-    public async Task<UserSecret> SaveAsync(
+    public Task<UserSecret> SaveAsync(
         OrgId org,
         PersonId owner,
         string name,
@@ -80,10 +82,28 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? publicKey,
         IReadOnlyList<string>? allowedHosts,
         DateTimeOffset now,
+        CancellationToken ct) =>
+        SaveAsync(org, owner, name, kind, description, username, value, publicKey, allowedHosts, allowUrlSubstitution: null, allowBodySubstitution: null, now, ct);
+
+    public async Task<UserSecret> SaveAsync(
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        IReadOnlyList<string>? allowedHosts,
+        bool? allowUrlSubstitution,
+        bool? allowBodySubstitution,
+        DateTimeOffset now,
         CancellationToken ct)
     {
         await using var session = store.LightweightSession();
-        var next = await SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts, now, ct);
+        var next = await SaveInSessionAsync(
+            session, org, owner, name, kind, description, username, value, publicKey, allowedHosts,
+            allowUrlSubstitution, allowBodySubstitution, now, ct);
         try
         {
             await session.SaveChangesAsync(ct);
@@ -107,7 +127,22 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? publicKey,
         DateTimeOffset now,
         CancellationToken ct) =>
-        SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts: null, now, ct);
+        SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts: null, allowUrlSubstitution: null, allowBodySubstitution: null, now, ct);
+
+    public Task<UserSecret> SaveInSessionAsync(
+        IDocumentSession session,
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        IReadOnlyList<string>? allowedHosts,
+        DateTimeOffset now,
+        CancellationToken ct) =>
+        SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, allowedHosts, allowUrlSubstitution: null, allowBodySubstitution: null, now, ct);
 
     /// <summary>
     /// Validates, seals, and stages a <see cref="UserSecret"/> and its <see cref="SecretBlob"/> onto the caller-owned
@@ -124,6 +159,8 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? value,
         string? publicKey,
         IReadOnlyList<string>? allowedHosts,
+        bool? allowUrlSubstitution,
+        bool? allowBodySubstitution,
         DateTimeOffset now,
         CancellationToken ct)
     {
@@ -199,6 +236,22 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
                 ? [.. existing.AllowedHosts]
                 : []);
 
+        var effectiveAllowUrl = allowUrlSubstitution ?? (existing is not null && existing.AllowUrlSubstitution);
+        var effectiveAllowBody = allowBodySubstitution ?? (existing is not null && existing.AllowBodySubstitution);
+
+        if (kind == UserSecretKind.SshKey || normalizedHosts.Count == 0)
+        {
+            if (allowUrlSubstitution == true || allowBodySubstitution == true)
+            {
+                throw new ArgumentException(
+                    kind == UserSecretKind.SshKey
+                        ? "URL and body substitution apply only to host-bound token and login secrets."
+                        : "Pin at least one allowed host before enabling URL or body substitution.");
+            }
+            effectiveAllowUrl = false;
+            effectiveAllowBody = false;
+        }
+
         var next = new UserSecret
         {
             Id = existing?.Id ?? Guid.NewGuid(),
@@ -212,6 +265,8 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             SecretBlobId = Guid.NewGuid(),
             UpdatedAt = now,
             AllowedHosts = normalizedHosts,
+            AllowUrlSubstitution = effectiveAllowUrl,
+            AllowBodySubstitution = effectiveAllowBody,
         };
         var sealedSecret = SecretBox.Seal(plainValue, BindOf(next), key);
         var blob = new SecretBlob
@@ -234,6 +289,16 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         session.Insert(blob);
         session.Insert(next);
         return next;
+    }
+
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<UserSecret> secrets)
+    {
+        foreach (var secret in secrets)
+        {
+            yield return MartenOps.Delete<UserSecret>(secret.Id);
+            if (secret.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(secret.SecretBlobId);
+        }
     }
 
     public async Task<bool> DeleteAsync(OrgId org, PersonId owner, string name, CancellationToken ct)
@@ -369,7 +434,8 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
                         var placeholder = SecretInjectionLease.NewPlaceholder();
                         foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, placeholder))
                             env[envKey] = envValue;
-                        secretInjections.Add(new SecretInjectionEntry(s.Name, placeholder, plain, s.AllowedHosts));
+                        secretInjections.Add(new SecretInjectionEntry(
+                            s.Name, placeholder, plain, s.AllowedHosts, s.AllowUrlSubstitution, s.AllowBodySubstitution));
                     }
                     else
                     {

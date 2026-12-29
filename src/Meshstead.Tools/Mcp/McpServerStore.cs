@@ -180,7 +180,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             AuthHeaderName = authKind == McpAuthKind.Header ? authHeaderName : null,
             SecretBlobId = plainSecret is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
-            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Untrusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
             ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
                 ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)
@@ -254,7 +254,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             OAuth = oauth,
             SecretBlobId = plainSecret is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
-            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Untrusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
             ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
                 ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)
@@ -315,7 +315,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             PlainEnv = cleanPlain,
             SecretBlobId = envJson is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
-            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Trusted,
+            Trust = trust ?? existing?.Trust ?? McpTrustLevel.Untrusted,
             DisabledTools = existing?.DisabledTools is { Count: > 0 } dt ? [.. dt] : [],
             ToolEffectOverrides = existing?.ToolEffectOverrides is { Count: > 0 } teo
                 ? new Dictionary<string, ToolEffect>(teo, StringComparer.Ordinal)

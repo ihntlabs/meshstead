@@ -117,8 +117,9 @@ public static class ToolOutputPruner
                 }
 
                 var artifactId = resolveArtifactId?.Invoke(step, c);
+                var originalChars = c.ContentLength ?? c.Content!.Length;
                 var replacement = !string.IsNullOrEmpty(artifactId)
-                    ? ArchivedOutputNotice(c.Tool, c.Content!.Length, artifactId)
+                    ? ArchivedOutputNotice(c.Tool, originalChars, artifactId)
                     : ClearedOutput;
 
                 prunedCalls++;

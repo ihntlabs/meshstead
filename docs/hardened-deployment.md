@@ -139,6 +139,40 @@ docker compose --project-directory deploy up -d sandbox
 
 ---
 
+## Destroying an Instance (Organization Erasure)
+
+Meshstead runs one organization per self-hosted instance. To erase an entire organization and decommission an install, destroy the host state and any external stores in the order below so webhooks stop delivering, upstream providers stop billing, and sealed secret ciphertexts in any residual backups become unrecoverable.
+
+1. **Revoke external ingress and upstream credentials first:**
+   - Remove Telegram, Slack, Discord, and custom HTTP bridge webhooks, and delete OAuth or OIDC client registrations at your identity provider.
+   - Revoke LLM, web search, voice, image generation, and MCP API keys at their upstream providers so nothing can keep billing after teardown.
+2. **Stop containers and remove Docker volumes and host sandbox state:**
+   - On a `deploy/` install, bring down the stack with `-v` to delete `pg-data` (Marten documents, event streams, and ASP.NET Identity tables), `core-data` (`/data/keys`, `/data/artifacts`, app SQLite databases, and knowledge clones), and `caddy-data` / `caddy-config` if `compose.https.yaml` is active, then remove the host sandbox directory (`/var/lib/meshstead/sandbox` or `$MESHSTEAD_SANDBOX_DIR`, including `vm/` disks and `vm/backups/`):
+     ```bash
+     docker compose --project-directory deploy down -v --remove-orphans
+     sudo rm -rf "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
+     ```
+   - On a quickstart install (`deploy/compose.quickstart.yaml`), remove the quickstart containers and named volumes (`pg-data`, `core-data`, `sandbox-data`, `quickstart-secrets`):
+     ```bash
+     docker compose -f deploy/compose.quickstart.yaml down -v --remove-orphans
+     ```
+3. **Purge S3 object storage and backup archives (if configured):**
+   - If `Meshstead__Artifacts__S3__*` is configured, empty and delete the bucket or prefix, including object-versioning delete markers and noncurrent versions.
+   - Delete `deploy/backup.sh` archives (`meshstead-*.dump`, `meshstead-keys-*.tar.gz`, `meshstead-artifacts-*.tar.gz`) in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`), any off-host `MESHSTEAD_BACKUP_OFFBOX` copies, and any `deploy/backup-workspaces.sh` volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
+4. **Purge external memory banks (if configured):**
+   - If Hindsight or an MCP memory server was connected, delete every `org:<orgId>:*` bank (or `<bankPrefix>:org:<orgId>:*` when `BankPrefix` was set) on the external memory server, or destroy its dedicated volume.
+5. **Unpair remote `meshstead-node` daemons and SSH workspace roots:**
+   - Stop `meshstead-node` services on paired machines and delete local `--clone` or worktree checkouts and remote SSH `RootPath` directories if those folders hold organization data you no longer want to keep.
+6. **Destroy host secrets and environment files (cryptographic erasure):**
+   - Shred and remove the master key-encryption key (`/etc/meshstead/keys/kek` or `$MESHSTEAD_KEY_DIR/kek`) along with `deploy/.env` and `deploy/.env.bak-*`:
+     ```bash
+     sudo shred -u /etc/meshstead/keys/kek 2>/dev/null || sudo rm -f /etc/meshstead/keys/kek
+     shred -u deploy/.env deploy/.env.bak-* 2>/dev/null || rm -f deploy/.env deploy/.env.bak-*
+     ```
+   - Once `/etc/meshstead/keys/kek` and the Data Protection key ring are destroyed, any `SecretBlob` or provider-key ciphertext in forgotten backups cannot be decrypted.
+
+---
+
 ## MicroVM Sandbox Security Notes
 
 - `sandbox` runs as an unprivileged UID/GID (`10002` by default) with `cap_drop: [ALL]`, `no-new-privileges:true`, `read_only: true`, and `init: false` (PID 1 is `Meshstead.Sandbox`, marked non-dumpable).
@@ -153,3 +187,89 @@ docker compose --project-directory deploy up -d sandbox
 - Set `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC `:4317` or HTTP `:4318`) to export Wolverine, Marten, and ASP.NET Core spans/metrics without message content, prompts, tool arguments, or secrets.
 - Meshstead runs in single-instance `DurabilityMode.Solo`; multi-node scaling would require an external broker and SignalR backplane.
 - See [docs/deployment.md](deployment.md) for the production deployment and rollback routine.
+
+## PostgreSQL Storage Monitoring & Autovacuum Tuning
+
+Open **Admin -> Infrastructure -> Sandbox** (backed by `GET /api/admin/storage`) to inspect total database size, measured user-table size, table count, live and dead row estimates, and `last_autovacuum` timestamps for the largest tables.
+
+PostgreSQL's default autovacuum settings are fine for small homelab installs. On busy teams where dead tuples build up or table sizes grow faster than row counts, set `search_path` to your Meshstead schema (`meshstead` by default, matching `Meshstead:Database:Schema`) and apply tighter per-table autovacuum thresholds to churn-heavy Wolverine and Marten tables:
+
+```sql
+SET search_path TO meshstead;
+
+-- High-churn Wolverine envelope queues (delete-heavy): vacuum and analyze early.
+ALTER TABLE wolverine_incoming_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_outgoing_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_scheduled_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+
+-- Frequently updated/pruned Marten documents.
+ALTER TABLE mt_doc_turnleaserecord SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_delivery SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 200,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 200
+);
+ALTER TABLE mt_doc_artifact SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 100,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 100
+);
+
+-- High-volume telemetry, step records, and event stream tables.
+ALTER TABLE mt_doc_providercallrecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_doc_turnsteprecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_events SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 1000
+);
+```
+
+Check `pg_stat_user_tables` (or refresh **Database storage** in Admin) after a few days of traffic. If a table still shows high `n_dead_tup` with old `last_autovacuum`, lower `autovacuum_vacuum_scale_factor` further or raise `autovacuum_vacuum_cost_limit` on the instance.
+
+---
+
+## Event Stream Growth & Stream Partitioning Notes
+
+Meshstead keeps each chat's event stream short through two built-in mechanisms:
+
+- **Linked continuation threads (`POST /api/threads/{threadId}/continue`):** Users can roll a long non-main thread into a fresh linked stream from the thread menu (or from the in-conversation suggestion banner that appears once a thread has been compacted twice or more). The new stream starts at version 1 with an audience-scoped `ThreadContinuedFrom` handoff summary projected into `ThreadSummaryRecord` at `UpToVersion = 0`, so every new message stays visible while the prior context leads the first prompt.
+- **Deletion tombstoning (`TombstoneStream`):** Deleting a thread invokes `ThreadEraser`, which runs Marten's `TombstoneStream(threadId)` alongside single-statement deletes for projected documents so deleted chat streams and their events are physically removed from `mt_events` and `mt_streams`.
+
+**Why neither `UseArchivedStreamPartitioning` nor `CompactStreamAsync<ConversationThread>` is enabled today:**
+
+- **`UseArchivedStreamPartitioning` is intentionally not enabled:** Marten's active/archived PostgreSQL `LIST` partitioning only benefits workloads that archive streams via `ArchiveStream`. Meshstead currently has zero `ArchiveStream` callers and physically removes deleted threads with `TombstoneStream`, so enabling partitioning today would add table-rewrite migration downtime risk for zero benefit. `UseArchivedStreamPartitioning` (together with `EnableStrictStreamIdentityEnforcement`) should only be added if stream archival is introduced later.
+- **`CompactStreamAsync<ConversationThread>` is intentionally not enabled:** Marten's stream compaction replaces raw stream events with a single aggregate snapshot. In Meshstead, a thread stream feeds multiple independent projections (`ConversationThread`, `MessageRecordProjection`, `TurnRecordProjection`, `TurnStepRecordProjection`, `ProviderCallRecordProjection`, and `ThreadSummaryRecordProjection`). Compacting the stream to `ConversationThread` alone would discard the underlying events needed by those sibling projections and prevent projection rebuilds and usage/message auditing. Linked continuation threads keep active streams bounded without breaking multi-projection replay.

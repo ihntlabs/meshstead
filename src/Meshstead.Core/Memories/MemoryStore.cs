@@ -53,36 +53,76 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
     /// <summary>Saves <paramref name="text"/> in the turn's scope (or the agent's shared scope when enabled).</summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true)
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true, OrgSnapshot? orgSnapshot = null) =>
+        (await SaveWithIdAsync(ctx, text, now, ct, agent, saveChanges, orgSnapshot)).Status;
+
+    /// <summary>Saves <paramref name="text"/> in the turn's scope and returns the inserted <see cref="Memory.Id"/> when saved.</summary>
+    public async Task<(MemorySave Status, Guid? MemoryId)> SaveWithIdAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null, bool saveChanges = true, OrgSnapshot? orgSnapshot = null)
     {
-        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
-        if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
-        if (thread.OffRecord) return MemorySave.OffRecord;
-        // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
-        if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
-            && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
-            return MemorySave.OffRecord;
-        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, JobTools.InPrivateChat(ctx));
+        var inPrivateChat = JobTools.InPrivateChat(ctx);
+        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, inPrivateChat);
         var scope = writeShared ? Scope.Agent(ctx.Agent) : ScopeOf(ctx);
         var line = Line(text);
-        var org = await snapshots.GetAsync(ctx.Org, ct);
-        // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
+        var org = orgSnapshot ?? await snapshots.GetAsync(ctx.Org, ct);
+
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
+        if (stream.Aggregate is not { Closed: false } thread) return (MemorySave.NotHere, null);
+        if (thread.OffRecord) return (MemorySave.OffRecord, null);
+
+        var audienceIds = ctx.Audience.Select(p => p.Value).Distinct().ToArray();
+        var batch = session.CreateBatchQuery();
+        var turnRead = batch.Load<TurnRecord>(ctx.Turn.Value);
+        var roomRead = batch.Load<Room>(ctx.Room.Value);
+        var peopleRead = audienceIds.Length > 0 ? batch.LoadMany<Person>().ById<Guid>(audienceIds) : null;
+        var groupsRead = writeShared && agent is { GroupIds.Count: > 0 }
+            ? batch.LoadMany<OrgGroup>().ById<Guid>(agent.GroupIds.ToArray())
+            : null;
+        await batch.Execute(ct);
+
+        // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
+        var turn = await turnRead;
+        if (turn is not null && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
+            return (MemorySave.OffRecord, null);
+
+        // Fail closed: a room that is gone, or that the speaker/audience left or was deactivated since the call was made, keeps nothing.
         var usable = writeShared
             ? AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
             : VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org);
-        if (!usable) return MemorySave.NotHere;
+        if (!usable) return (MemorySave.NotHere, null);
+
+        var livePeople = peopleRead is not null ? await peopleRead : [];
+        if (livePeople.Count != audienceIds.Length || livePeople.Any(p => p.DisabledAt is not null || !Enum.IsDefined(p.Role) || p.OrgId != ctx.Org.Value))
+            return (MemorySave.NotHere, null);
+
+        if (groupsRead is not null)
+        {
+            var liveGroups = (await groupsRead).Where(g => g.OrgId == ctx.Org.Value).ToList();
+            foreach (var person in livePeople)
+            {
+                var personGroups = liveGroups.Where(g => g.Members.Contains(person.Id)).Select(g => g.Id).ToHashSet();
+                if (!GroupAccess.CanAccessAgent(agent!, person.Id, person.Role, personGroups))
+                    return (MemorySave.NotHere, null);
+            }
+        }
+
+        var currentRoom = await roomRead;
+        if (currentRoom is not null && (currentRoom.Gone || currentRoom.DeletingAt is not null || currentRoom.OrgId != ctx.Org.Value))
+            return (MemorySave.NotHere, null);
+        if (!writeShared && scope.Kind == ScopeKind.Room && (currentRoom is null || !ctx.Audience.All(p => currentRoom.People.Contains(p.Value))))
+            return (MemorySave.NotHere, null);
         // Only this chat's own scope: a matching note from another room must not stand in for saving here.
-        if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
+        if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return (MemorySave.Same, null);
         var key = scope.ToString();
-        if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
+        if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return (MemorySave.Full, null);
+        var memoryId = Guid.NewGuid();
         session.Insert(new Memory
         {
-            Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
+            Id = memoryId, OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
             ThreadId = ctx.Thread.Value,
         });
         if (saveChanges)
             await session.SaveChangesAsync(ct);
-        return MemorySave.Saved;
+        return (MemorySave.Saved, memoryId);
     }
 
     /// <summary>The turn's memories that hold every word of <paramref name="query"/> (any case), newest first; all of them for no words.</summary>
@@ -97,15 +137,35 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
+    /// <summary>Stages deleting one of the turn's memories without committing; returns null when none matched.</summary>
+    public async Task<Memory?> StageForgetAsync(TurnContext ctx, Guid id, CancellationToken ct, AgentDefinition? agent = null)
+    {
+        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
+        if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return null;
+        session.Delete(memory);
+        return memory;
+    }
+
     /// <summary>Deletes one of the turn's memories; false when it has none of that id.</summary>
     public async Task<bool> ForgetAsync(TurnContext ctx, Guid id, CancellationToken ct, AgentDefinition? agent = null)
     {
-        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
-        if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return false;
-        session.Delete(memory);
+        if (await StageForgetAsync(ctx, id, ct, agent) is null) return false;
         await session.SaveChangesAsync(ct);
         return true;
     }
+
+    /// <summary>Lists all memory ids in <paramref name="scope"/> for room erasure cascades.</summary>
+    public static Task<IReadOnlyList<Guid>> IdsInScopeAsync(IQuerySession session, Guid orgId, string scope, CancellationToken ct) =>
+        session.Query<Memory>()
+            .Where(m => m.OrgId == orgId && m.Scope == scope)
+            .Select(m => m.Id)
+            .ToListAsync(ct);
+
+    /// <summary>Counts memories in <paramref name="scope"/> inside a batch query.</summary>
+    public static Task<long> CountInScope(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, string scope) =>
+        batch.Query<Memory>()
+            .Where(m => m.OrgId == orgId && m.Scope == scope)
+            .Count();
 
     /// <summary>What a turn's prompt shows: the newest, within <see cref="MaxInPrompt"/> and <see cref="MaxPromptChars"/>.</summary>
     public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)
@@ -121,11 +181,14 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>A person's own memories that they may see, newest first.</summary>
-    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct)
+    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct) =>
+        await ListForAsync(session, org, person, await snapshots.GetAsync(org, ct), ct);
+
+    /// <summary>A person's own memories that they may see, newest first, using a read-only <see cref="IQuerySession"/> and preloaded <see cref="OrgSnapshot"/>.</summary>
+    public static async Task<IReadOnlyList<Memory>> ListForAsync(IQuerySession query, OrgId org, PersonId person, OrgSnapshot snapshot, CancellationToken ct)
     {
-        var snapshot = await snapshots.GetAsync(org, ct);
         var key = Scope.Person(person).ToString();
-        var all = await session.Query<Memory>().Where(m => m.OrgId == org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
+        var all = await query.Query<Memory>().Where(m => m.OrgId == org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
         return [.. all.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
     }
 

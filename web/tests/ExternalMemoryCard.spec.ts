@@ -177,6 +177,8 @@ describe('ExternalMemoryCard', () => {
       mcpRetainTool: null,
       mcpRetainTextArg: null,
       mcpScopeArg: null,
+      mcpForgetTool: null,
+      mcpForgetIdArg: null,
     })
     expect(toast.success).toHaveBeenCalledWith('External memory provider saved.')
     wrapper.unmount()
@@ -241,6 +243,7 @@ describe('ExternalMemoryCard', () => {
 
     expect((wrapper.get('#ext-memory-mcp-recall-arg').element as HTMLInputElement).value).toBe('query')
     expect((wrapper.get('#ext-memory-mcp-retain-arg').element as HTMLInputElement).value).toBe('content')
+    expect(wrapper.find('[data-forget-unsupported-notice]').exists()).toBe(true)
     await wrapper.get('#ext-memory-mcp-scope-arg').setValue('user_id')
 
     await wrapper.get('form').trigger('submit')

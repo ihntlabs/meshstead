@@ -63,7 +63,10 @@ public sealed class GitHubKind : IGitConnectionKind, IOAuthConnectionKind
             new("public_repo", "Public repositories only", "public_repo"),
         ],
         DefaultReturnUrl: "/settings/integrations?tab=connections",
-        PluginId: "github");
+        PluginId: "github",
+        RevocationEndpoint: "https://api.github.com/applications/{client_id}/token",
+        RevocationProtocol: OAuthRevocationProtocol.GitHubAppToken,
+        ConnectedAppsUrl: "https://github.com/settings/applications");
 
     /// <summary>The candidate check's one request. Absolute, because the core gives a catalog kind's checking client no
     /// <c>BaseAddress</c>: the guarded transport reads the origin from the URI itself.</summary>

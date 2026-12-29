@@ -43,4 +43,18 @@ public static partial class WorkspaceKey
 
     /// <summary>True for a valid key made by <see cref="ForMcp"/>.</summary>
     public static bool IsMcp(string? key) => IsValid(key) && key![0] == 'm';
+
+    /// <summary>Parses a valid MCP workspace key (<c>m-&lt;32 hex&gt;-&lt;slug&gt;</c>) into its org id and normalized (dash-separated) slug.</summary>
+    public static bool TryParseMcp(string? key, out Guid orgId, out string normalizedSlug)
+    {
+        if (IsMcp(key) && key!.Length > AgentPrefixLength)
+        {
+            orgId = Guid.ParseExact(key.AsSpan(2, 32), "N");
+            normalizedSlug = key[AgentPrefixLength..];
+            return true;
+        }
+        orgId = Guid.Empty;
+        normalizedSlug = "";
+        return false;
+    }
 }

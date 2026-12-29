@@ -154,6 +154,12 @@ public sealed class RoutingSandboxClientTests
             return Task.FromResult<Stream>(new MemoryStream());
         }
 
+        public Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct)
+        {
+            Calls.Add("ListWorkspaces");
+            return Task.FromResult<IReadOnlyList<string>?>(["r-0123456789abcdef0123456789abcdef"]);
+        }
+
         private sealed class NoopDisposable : IDisposable
         {
             public void Dispose() { }
@@ -194,13 +200,14 @@ public sealed class RoutingSandboxClientTests
         });
 
         await client.StatusAsync(CancellationToken.None);
+        (await client.ListWorkspacesAsync(CancellationToken.None)).ShouldBe(["r-0123456789abcdef0123456789abcdef"]);
         await client.RunAsync(WorkspaceKey.ForScratch(Guid.NewGuid()), new RunRequest("echo hi", null, 30), CancellationToken.None);
         await client.RunAsync(WorkspaceKey.ForMcp(Org, "playwright"), new RunRequest("echo hi", null, 30), CancellationToken.None);
         await client.RunAsync("not-a-valid-key", new RunRequest("echo hi", null, 30), CancellationToken.None);
 
         lookups.ShouldBe(0);
         bridge.WorkspaceCalls.ShouldBeEmpty();
-        inner.Calls.Count.ShouldBe(4);
+        inner.Calls.Count.ShouldBe(5);
     }
 
     [Fact]

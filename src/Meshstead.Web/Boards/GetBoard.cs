@@ -9,7 +9,11 @@ namespace Meshstead.Web.Boards;
 
 public static class GetBoardEndpoint
 {
-    public sealed record LoadedBoardDetail(WorkBoard Board, IReadOnlyList<WorkCard> Cards, IReadOnlyList<AssigneeOptionView> Assignees);
+    public sealed record LoadedBoardDetail(
+        WorkBoard Board,
+        IReadOnlyList<WorkCard> Cards,
+        IReadOnlyDictionary<Guid, List<WorkCardCommentRecord>> CommentsByCard,
+        IReadOnlyList<AssigneeOptionView> Assignees);
 
     public static async Task<(ProblemDetails, LoadedBoardDetail?)> LoadAsync(
         Guid boardId,
@@ -26,8 +30,10 @@ public static class GetBoardEndpoint
             .Where(c => c.OrgId == caller.OrgId && c.BoardId == board.Id)
             .ToListAsync(ct);
 
-        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId).ToListAsync(ct);
-        var people = await session.Query<Person>().Where(p => p.OrgId == caller.OrgId).ToListAsync(ct);
+        var commentsByCard = await BoardStore.LoadCommentsForBoardAsync(session, caller.OrgId, board.Id, ct);
+
+        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null).ToListAsync(ct);
+        var people = await session.Query<Person>().Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null).ToListAsync(ct);
 
         var assignees = agents
             .OrderBy(a => a.DisplayName, StringComparer.OrdinalIgnoreCase)
@@ -40,6 +46,7 @@ public static class GetBoardEndpoint
         return (WolverineContinue.NoProblems, new LoadedBoardDetail(
             board,
             [.. cards.OrderBy(c => c.Column).ThenBy(c => c.Position).ThenBy(c => c.Number)],
+            commentsByCard,
             assignees));
     }
 
@@ -54,7 +61,7 @@ public static class GetBoardEndpoint
             b.Scope,
             b.RoomId,
             BoardWorkflowSettingsView.Of(b),
-            [.. loaded.Cards.Select(WorkCardView.Of)],
+            [.. loaded.Cards.Select(c => WorkCardView.Of(c, loaded.CommentsByCard.TryGetValue(c.Id, out var list) ? list : []))],
             loaded.Assignees,
             b.CreatedAt,
             b.UpdatedAt);

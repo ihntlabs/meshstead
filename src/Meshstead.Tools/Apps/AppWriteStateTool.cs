@@ -102,6 +102,9 @@ public sealed class AppWriteStateTool(TimeProvider clock) : ITool
                 return ToolResult.Fail($"App '{appRef}' was not found or is not accessible in this conversation.", defaultVis);
 
             var vis = AppToolHelpers.AppVisibility(app, ctx);
+            if (!AppAccess.CanWriteData(app, ctx.Speaker, org))
+                return ToolResult.Fail($"You are not authorized to edit data for app '{app.Slug}'.", vis);
+
             var existing = await store.GetStateAsync(app.Id, key, ct);
 
             if (delete)

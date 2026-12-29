@@ -6,11 +6,15 @@ import { useSession } from '@/features/auth/store'
 import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
+let mountedWrapper: ReturnType<typeof mount> | null = null
+
 async function mountTab(routes: Record<string, { status: number; body?: unknown }> = {}) {
   const client = testQueryClient()
   const stub = stubApi({
     'GET /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Riverside', skillReviewModel: null } },
     'PUT /api/admin/org': { status: 200, body: { id: 'org-1', name: 'Northwind', skillReviewModel: null } },
+    'PUT /api/admin/org/tool-output-retention': { status: 200, body: { toolOutputRetentionDays: 90 } },
+    'PUT /api/admin/org/audit-retention': { status: 200, body: { auditRetentionDays: 90 } },
     'GET /api/admin/providers': { status: 200, body: ['anthropic', 'ollama'] },
     'GET /api/admin/providers/anthropic/models': { status: 200, body: { models: ['claude-opus-4', 'claude-sonnet-4'] } },
     'PUT /api/admin/skill-review-model': { status: 200, body: { skillReviewModel: { provider: 'anthropic', model: 'claude-opus-4' } } },
@@ -25,12 +29,15 @@ async function mountTab(routes: Record<string, { status: number; body?: unknown 
     global: { plugins: [pinia, queryPlugin(client)] },
     attachTo: document.body,
   })
+  mountedWrapper = wrapper
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, client, session, ...stub }
 }
 
 describe('OrgSettingsTab', () => {
   afterEach(() => {
+    mountedWrapper?.unmount()
+    mountedWrapper = null
     vi.unstubAllGlobals()
   })
 
@@ -167,5 +174,191 @@ describe('OrgSettingsTab', () => {
 
     const checkbox = wrapper.get('[data-allow-external-node-agents]')
     expect(checkbox.attributes('disabled')).toBeDefined()
+  })
+
+  it('saves_lengthened_tool_output_retention_directly_without_confirmation_modal', async () => {
+    const { wrapper, fetchMock, client } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', toolOutputRetentionDays: 30 },
+      },
+      'PUT /api/admin/org/tool-output-retention': {
+        status: 200,
+        body: { toolOutputRetentionDays: 90 },
+      },
+    })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    const card = wrapper.get('[data-tool-output-retention-card]')
+    expect(card.text()).toContain('4,096 characters')
+    expect(card.text()).toContain('permanently deleted')
+    expect(card.find('[data-tool-output-retention-custom]').exists()).toBe(false)
+
+    card.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', '90')
+    await flush()
+    await card.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(document.body.querySelector('[data-testid="confirm-shorten-retention"]')).toBeNull()
+    const putCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/admin/org/tool-output-retention') && init?.method === 'PUT',
+    )
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(String(putCalls[0]![1]!.body))).toEqual({ days: 90 })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminAudit.root() })
+  })
+
+  it('requires_confirm_dialog_when_shortening_tool_output_retention_from_finite_or_indefinite', async () => {
+    const { wrapper, fetchMock } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', toolOutputRetentionDays: 0 },
+      },
+      'PUT /api/admin/org/tool-output-retention': {
+        status: 200,
+        body: { toolOutputRetentionDays: 7 },
+      },
+    })
+
+    const card = wrapper.get('[data-tool-output-retention-card]')
+    card.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', '7')
+    await flush()
+    await card.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Not saved yet: ConfirmDialog must be shown warning of permanent deletion.
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/api/admin/org/tool-output-retention') && init?.method === 'PUT'),
+    ).toHaveLength(0)
+    expect(document.body.textContent).toContain('permanently delete stored full tool outputs older than 7 days')
+
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-shorten-retention"]') as HTMLButtonElement | null
+    expect(confirmBtn).not.toBeNull()
+    confirmBtn!.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    const putCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/admin/org/tool-output-retention') && init?.method === 'PUT',
+    )
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(String(putCalls[0]![1]!.body))).toEqual({ days: 7 })
+  })
+
+  it('validates_and_saves_custom_tool_output_retention_days_and_supports_zero_indefinite', async () => {
+    const { wrapper, fetchMock } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', toolOutputRetentionDays: 45 },
+      },
+      'PUT /api/admin/org/tool-output-retention': {
+        status: 200,
+        body: { toolOutputRetentionDays: 0 },
+      },
+    })
+
+    const card = wrapper.get('[data-tool-output-retention-card]')
+    const customInput = card.get('[data-tool-output-retention-custom]')
+    expect((customInput.element as HTMLInputElement).value).toBe('45')
+
+    // Out-of-range custom days disable Save button
+    await customInput.setValue('4000')
+    await flush()
+    expect(card.get('[data-tool-output-retention-save]').attributes('disabled')).toBeDefined()
+
+    // Switch to '0' (Keep until chat is deleted — lengthening, so no ConfirmDialog) -> hides custom input and saves directly
+    card.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', '0')
+    await flush()
+    expect(card.find('[data-tool-output-retention-custom]').exists()).toBe(false)
+    expect(card.get('[data-tool-output-retention-save]').attributes('disabled')).toBeUndefined()
+
+    await card.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const putCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/admin/org/tool-output-retention') && init?.method === 'PUT',
+    )
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(String(putCalls[0]![1]!.body))).toEqual({ days: 0 })
+  })
+
+  it('defaults_audit_retention_to_indefinite_and_requires_confirm_dialog_when_enabling_pruning', async () => {
+    const { wrapper, fetchMock, client } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', auditRetentionDays: 0 },
+      },
+      'PUT /api/admin/org/audit-retention': {
+        status: 200,
+        body: { auditRetentionDays: 90 },
+      },
+    })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+
+    const card = wrapper.get('[data-audit-retention-card]')
+    expect(card.text()).toContain('kept indefinitely by default')
+    expect(card.find('[data-audit-retention-custom]').exists()).toBe(false)
+
+    card.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', '90')
+    await flush()
+    await card.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Not saved yet: ConfirmDialog must warn of permanent audit deletion.
+    expect(
+      fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/api/admin/org/audit-retention') && init?.method === 'PUT'),
+    ).toHaveLength(0)
+    expect(document.body.textContent).toContain('permanently delete organization, room, agent, and network destination audit log records older than 90 days')
+
+    const confirmBtn = document.body.querySelector('[data-testid="confirm-shorten-audit-retention"]') as HTMLButtonElement | null
+    expect(confirmBtn).not.toBeNull()
+    confirmBtn!.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    const putCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/admin/org/audit-retention') && init?.method === 'PUT',
+    )
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(String(putCalls[0]![1]!.body))).toEqual({ days: 90 })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminOrg.root() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: keys.adminAudit.root() })
+  })
+
+  it('validates_custom_audit_retention_days_and_saves_lengthening_without_confirm_dialog', async () => {
+    const { wrapper, fetchMock } = await mountTab({
+      'GET /api/admin/org': {
+        status: 200,
+        body: { id: 'org-1', name: 'Riverside', auditRetentionDays: 120 },
+      },
+      'PUT /api/admin/org/audit-retention': {
+        status: 200,
+        body: { auditRetentionDays: 365 },
+      },
+    })
+
+    const card = wrapper.get('[data-audit-retention-card]')
+    const customInput = card.get('[data-audit-retention-custom]')
+    expect((customInput.element as HTMLInputElement).value).toBe('120')
+
+    // Out-of-range custom days disable Save button
+    await customInput.setValue('4000')
+    await flush()
+    expect(card.get('[data-audit-retention-save]').attributes('disabled')).toBeDefined()
+
+    // Lengthening from 120 -> 365 saves directly without ConfirmDialog
+    card.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', '365')
+    await flush()
+    expect(card.find('[data-audit-retention-custom]').exists()).toBe(false)
+    expect(card.get('[data-audit-retention-save]').attributes('disabled')).toBeUndefined()
+
+    await card.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(document.body.querySelector('[data-testid="confirm-shorten-audit-retention"]')).toBeNull()
+    const putCalls = fetchMock.mock.calls.filter(
+      ([url, init]) => String(url).endsWith('/api/admin/org/audit-retention') && init?.method === 'PUT',
+    )
+    expect(putCalls).toHaveLength(1)
+    expect(JSON.parse(String(putCalls[0]![1]!.body))).toEqual({ days: 365 })
   })
 })

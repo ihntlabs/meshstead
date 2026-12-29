@@ -15,6 +15,7 @@ using Meshstead.Web.Skills;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
@@ -720,21 +721,28 @@ public static class AdminDeleteExtensionPackEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/extension-packs/{slug}"), EmptyResponse]
-    public static async Task Delete(
+    public static async Task<OutgoingMessages> Delete(
         [NotBody] Person caller,
         [NotBody] DeletePlan plan,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpServerStore serverStore,
         McpOAuthTokenStore tokenStore,
+        OAuthRevocationStore revocations,
         ISandboxClient sandbox,
         TimeProvider clock,
         CancellationToken ct)
     {
         var org = new OrgId(plan.Pack.OrgId);
+        var now = clock.GetUtcNow();
+        var outgoing = new OutgoingMessages();
         foreach (var server in plan.Servers)
         {
-            await tokenStore.StageDeleteForServerAsync(session, org, server.Id, ct);
+            var revMsgs = await McpServerDeletion.StageTokenRevocationsAndDeleteAsync(
+                session, tokenStore, serverStore, revocations, server, now, ct);
+            foreach (var msg in revMsgs)
+                outgoing.Add(msg);
             session.Delete(server);
             if (server.SecretBlobId is { } blobId)
                 session.Delete<SecretBlob>(blobId);
@@ -757,6 +765,7 @@ public static class AdminDeleteExtensionPackEndpoint
             new SkillChangeOp(erase).Execute(session);
 
         session.Delete(plan.Pack);
-        session.Insert(OrgAudit.Of(caller.OrgId, OrgAuditKind.ExtensionPackRemoved, caller.Id, clock.GetUtcNow()));
+        session.Insert(OrgAudit.Of(caller.OrgId, OrgAuditKind.ExtensionPackRemoved, caller.Id, now));
+        return outgoing;
     }
 }

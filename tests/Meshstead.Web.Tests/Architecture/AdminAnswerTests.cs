@@ -100,6 +100,8 @@ public class AdminAnswerTests
     /// </summary>
     private static readonly Allowance[] Allowed =
     [
+        new("TableStorageRow", "TableName", ["GET /api/admin/storage"],
+            "PostgreSQL catalog relation identifier from pg_stat_user_tables.relname, operational storage metadata only."),
         new("AdminJobRow", "OwnerName", ["GET /api/admin/jobs"],
             "The display name of the person whose job it is: decision 5 lets an admin see whose a job is, and the row carries no name of the job itself."),
         new("AdminStandingApprovalView", "OwnerName", ["GET /api/admin/standing-approvals"],

@@ -22,10 +22,10 @@ internal static class Invites
     private static async Task<UsableInvite?> LoadUsableAsync(IQuerySession session, string? code, DateTimeOffset now, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(code)) return null;
-        var invite = await session.LoadAsync<Invite>(code, ct);
+        var invite = await session.LoadAsync<Invite>(Invite.HashCode(code), ct);
         if (invite is null || !invite.IsUsableAt(now)) return null;
         var person = await session.LoadAsync<Person>(invite.PersonId, ct);
-        return person is null || person.DisabledAt is not null ? null : new UsableInvite(invite, person);
+        return person is null || person.DisabledAt is not null || person.ErasedAt is not null ? null : new UsableInvite(invite, person);
     }
 
     /// <summary>
@@ -67,10 +67,10 @@ internal static class Invites
     /// Gives a claimed invite back after the write it was claimed for failed, so the link can be used again. Not cancelled with the
     /// request: a caller who gave up must not leave the link used up.
     /// </summary>
-    public static async Task UnclaimAsync(IDocumentStore store, string code)
+    public static async Task UnclaimAsync(IDocumentStore store, string inviteId)
     {
         await using var undo = store.LightweightSession();
-        if (await undo.LoadAsync<Invite>(code) is not { } invite) return;
+        if (await undo.LoadAsync<Invite>(inviteId) is not { } invite) return;
         invite.UsedAt = null;
         undo.Store(invite);
         await undo.SaveChangesAsync();

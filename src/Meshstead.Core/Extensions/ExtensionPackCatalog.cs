@@ -131,7 +131,7 @@ public static class ExtensionPackCatalog
                     AuthHeaderName: null,
                     OAuthScopes: null,
                     Command: "npx",
-                    Args: ["-y", "@playwright/mcp@latest"],
+                    Args: ["-y", "@playwright/mcp@0.0.88"],
                     PlainEnv: new Dictionary<string, string>(StringComparer.Ordinal),
                     SecretEnvKeys: [],
                     RequiresAuthSecret: false),

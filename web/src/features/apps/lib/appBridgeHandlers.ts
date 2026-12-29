@@ -37,6 +37,13 @@ const textEncoder = new TextEncoder()
 
 export type BridgeHandlerResult = { ok: true; result: unknown } | { ok: false; error: string }
 
+export type AppListsConsentAction = 'lists.list' | 'lists.addItem' | 'lists.addItems'
+
+export interface AppListsConsentRequest {
+  appId: string
+  action: AppListsConsentAction
+}
+
 function validateStorageKey(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   return APP_STATE_KEY_RE.test(raw) ? raw : null
@@ -205,13 +212,17 @@ export interface AppBridgeHandlerContext {
   onStateMutated?: (entries: Record<string, unknown>) => void
   dataUrlCache?: BoundedDataUrlCache
   getMaxFileBytes?: () => number
+  requestListsConsent?: (request: AppListsConsentRequest) => Promise<boolean>
 }
+
+export type AppBridgeContext = AppBridgeHandlerContext
 
 export interface AppBridgeHandlers {
   handle(appId: string, action: string, payload: Record<string, unknown>): Promise<BridgeHandlerResult>
   hydrateState(entries: Record<string, unknown>): void
   reset(entries?: Record<string, unknown>): void
   clearCaches(): void
+  revokeListsConsentSession(): void
 }
 
 export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridgeHandlers {
@@ -219,6 +230,10 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
   let stateCache: Record<string, unknown> = {}
   const dataUrlCache = ctx.dataUrlCache ?? createBoundedDataUrlCache()
   let listWriteTimestamps: number[] = []
+  let pendingListsConsent: Promise<boolean> | null = null
+  let listsConsentGrantedInSession = false
+  let listsConsentDeniedInSession = false
+  let listsConsentGeneration = 0
 
   function hydrateState(entries: Record<string, unknown>) {
     stateCache = { ...entries }
@@ -259,6 +274,54 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
     void ctx.queryClient.invalidateQueries({ queryKey: keys.lists.detail(listId) })
   }
 
+  function revokeListsConsentSession() {
+    listsConsentGeneration += 1
+    listsConsentGrantedInSession = false
+    listsConsentDeniedInSession = false
+    pendingListsConsent = null
+  }
+
+  async function ensureListsConsent(
+    appId: string,
+    action: AppListsConsentAction,
+  ): Promise<BridgeHandlerResult | null> {
+    if (!ctx.requestListsConsent) {
+      return { ok: false, error: 'Shared Lists access requires viewer consent.' }
+    }
+    if (listsConsentGrantedInSession) return null
+    if (listsConsentDeniedInSession) {
+      return { ok: false, error: 'Shared Lists access was denied for this app session.' }
+    }
+    const gen = listsConsentGeneration
+    if (!pendingListsConsent) {
+      const requestConsent = ctx.requestListsConsent
+      let rawPromise: Promise<boolean>
+      try {
+        rawPromise = Promise.resolve(requestConsent({ appId, action }))
+      } catch {
+        rawPromise = Promise.resolve(false)
+      }
+      const current = rawPromise
+        .catch(() => false)
+        .finally(() => {
+          if (gen === listsConsentGeneration && pendingListsConsent === current) {
+            pendingListsConsent = null
+          }
+        })
+      pendingListsConsent = current
+    }
+    const granted = await pendingListsConsent
+    if (gen !== listsConsentGeneration) {
+      return { ok: false, error: 'Shared Lists access was reset.' }
+    }
+    if (granted) {
+      listsConsentGrantedInSession = true
+      return null
+    }
+    listsConsentDeniedInSession = true
+    return { ok: false, error: 'Shared Lists access was denied by the viewer.' }
+  }
+
   function clearCaches() {
     dataUrlCache.clear()
   }
@@ -266,6 +329,7 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
   function reset(entries?: Record<string, unknown>) {
     clearCaches()
     listWriteTimestamps = []
+    revokeListsConsentSession()
     if (entries) {
       hydrateState(entries)
     } else {
@@ -350,6 +414,8 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
         return { ok: true, result: null }
       }
       case 'lists.list': {
+        const consentError = await ensureListsConsent(appId, 'lists.list')
+        if (consentError) return consentError
         const lists = await listSharedLists()
         const visible: AppBridgeSharedList[] = lists
           .filter((l) => !l.roomArchived)
@@ -368,6 +434,8 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
         if (!listIdCheck.ok) return { ok: false, error: listIdCheck.error }
         const textCheck = validateListItemText(payload.text)
         if (!textCheck.ok) return { ok: false, error: textCheck.error }
+        const consentError = await ensureListsConsent(appId, 'lists.addItem')
+        if (consentError) return consentError
         const limited = checkListWriteCapacity(1)
         if (limited) return limited
         const updated = await addSharedListItem(listIdCheck.id, textCheck.text)
@@ -392,12 +460,22 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
           if (!itemCheck.ok) return { ok: false, error: itemCheck.error }
           cleaned.push(itemCheck.text)
         }
+        const consentError = await ensureListsConsent(appId, 'lists.addItems')
+        if (consentError) return consentError
         const limited = checkListWriteCapacity(cleaned.length)
         if (limited) return limited
+        const batchGen = listsConsentGeneration
         let last = null
         let added = 0
         try {
           for (const text of cleaned) {
+            if (batchGen !== listsConsentGeneration) {
+              if (added > 0) {
+                invalidateLists(listIdCheck.id)
+                toast.success(`Added ${added} item${added === 1 ? '' : 's'} to ${last?.name ?? 'list'}.`)
+              }
+              return { ok: false, error: 'Shared Lists access was revoked.' }
+            }
             last = await addSharedListItem(listIdCheck.id, text)
             listWriteTimestamps.push(Date.now())
             added += 1
@@ -421,5 +499,5 @@ export function createAppBridgeHandlers(ctx: AppBridgeHandlerContext): AppBridge
     }
   }
 
-  return { handle, hydrateState, reset, clearCaches }
+  return { handle, hydrateState, reset, clearCaches, revokeListsConsentSession }
 }

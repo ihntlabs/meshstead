@@ -91,6 +91,12 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
             return false;
         }
 
+        if (person.ErasedAt is not null)
+        {
+            Output.WriteLine("This account has been erased and cannot be recovered.");
+            return false;
+        }
+
         if (person.DisabledAt is not null)
         {
             Output.WriteLine("This account is deactivated; reactivate it in Admin first.");
@@ -98,7 +104,7 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
         }
 
         var now = clock.GetUtcNow();
-        var invite = Invite.Issue(person.Id, now, isRecovery: true);
+        var (invite, inviteCode) = Invite.Issue(person.Id, now, isRecovery: true);
         await using (var s = store.LightweightSession())
         {
             s.DeleteWhere<Invite>(i => i.PersonId == person.Id && i.UsedAt == null);
@@ -108,7 +114,7 @@ public sealed class RecoveryInviteCommand : JasperFxAsyncCommand<RecoveryInviteI
         }
 
         var baseUrl = publicUrl.Value.ToString().TrimEnd('/');
-        Output.WriteLine($"{baseUrl}/register?code={Uri.EscapeDataString(invite.Id)}");
+        Output.WriteLine($"{baseUrl}/register?code={Uri.EscapeDataString(inviteCode)}");
         Output.WriteLine($"Expires in 1 hour ({invite.ExpiresAt.ToString("O", CultureInfo.InvariantCulture)}).");
         Output.WriteLine("Note: under SSO-only this is a single local sign-in; disable SSO-only or link SSO before signing out.");
         return true;

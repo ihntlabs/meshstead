@@ -90,12 +90,12 @@ public static class ToolsServices
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 
-        services.AddOptions<WebFetchOptions>().BindConfiguration(WebFetchOptions.Section);
+        services.AddOptions<WebFetchOptions>().Bind(config.GetSection(WebFetchOptions.Section));
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IHostResolver, DnsHostResolver>();
         // Read once: the subnets of this machine's interfaces only when Meshstead:Egress:FloorFromInterfaces says so. A bad
         // Meshstead:Egress:HostAddresses stops the host at start (every tool depends on the floor through web_fetch).
-        services.AddOptions<GuardFloorOptions>().BindConfiguration(GuardFloor.Section).ValidateOnStart();
+        services.AddOptions<GuardFloorOptions>().Bind(config.GetSection(GuardFloor.Section)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<GuardFloorOptions>, GuardFloorOptionsCheck>();
         services.TryAddSingleton(sp => GuardFloor.From(sp.GetRequiredService<IOptions<GuardFloorOptions>>().Value));
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
@@ -110,15 +110,15 @@ public static class ToolsServices
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();
-        // web_search, always (an admin ticks it per agent; with no org setting it answers that search isn't set up). Its own
-        // transport, not web_fetch's guarded one: the admin chooses the service's address, which may be on the LAN.
+        // web_search, always (an admin ticks it per agent; with no org setting it answers that search isn't set up). Uses
+        // AdminGuardedConnector for live DNS pinning while allowing explicit loopback/container-gateway/LAN SearXNG endpoints.
         services.TryAddSingleton<ISearchTransport, SearchTransport>();
         services.AddSingleton<ISearchProvider, BraveSearch>();
         services.AddSingleton<ISearchProvider, SearxngSearch>();
         services.AddSingleton<ITool, WebSearchTool>();
 
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.ImageGen.ImageGenKeySecret>();
-        services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, Meshstead.ImageGen.ImageGenTransport>();
+        services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, GuardedImageGenTransport>();
         services.TryAddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.ImageGen.NoImageGenProviderResolver>();
         services.TryAddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.ImageGen.NoChatGptImageGenAccess>();
         services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.OpenAiImageGenProvider>();
@@ -182,6 +182,7 @@ public static class ToolsServices
         });
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
+        services.AddScoped<OAuthRevocationStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
         services.AddScoped<Meshstead.Secrets.UserSecretStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();
@@ -224,7 +225,7 @@ public static class ToolsServices
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
         // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.
-        services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section).ValidateOnStart();
+        services.AddOptions<EgressOptions>().Bind(config.GetSection(EgressOptions.Section)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<EgressOptions>, EgressOptionsCheck>();
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();

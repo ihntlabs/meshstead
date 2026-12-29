@@ -35,17 +35,31 @@ public sealed class SubagentCall
     public bool Truncated { get; set; }
     public bool Withheld { get; set; }
     public Guid? SpawnedChildRunId { get; set; }
+    public string? ContentId { get; set; }
+    public int? ContentLength { get; set; }
+    public int? CutAtChars { get; set; }
 }
 
-/// <summary>One LLM decision + tool execution round inside a subagent run.</summary>
-public sealed class SubagentStep
+/// <summary>
+/// One LLM decision + tool execution round inside a <see cref="SubagentRun"/>, stored as its own
+/// Marten document keyed by <see cref="IdFor"/> so step commits do not rewrite prior steps (O(1) per step).
+/// Read only through <see cref="Meshstead.Rooms.ThreadActivityReader"/>.
+/// </summary>
+public sealed class SubagentStepRecord
 {
+    public string Id { get; set; } = "";
+    public Guid RunId { get; set; }
+    public Guid OrgId { get; set; }
+    public Guid RoomId { get; set; }
+    public Guid ParentThreadId { get; set; }
     public int Step { get; set; }
     public string? AssistantText { get; set; }
     public string? Reasoning { get; set; }
     public List<SubagentCall> Calls { get; set; } = [];
     public TokenUsage? Usage { get; set; }
     public DateTimeOffset At { get; set; }
+
+    public static string IdFor(Guid runId, int step) => $"{runId:N}:{step}";
 }
 
 /// <summary>
@@ -90,7 +104,6 @@ public sealed class SubagentRun
     public string TaskPrompt { get; set; } = "";
     public string? ContextSummary { get; set; }
     public SubagentStatus Status { get; set; } = SubagentStatus.Queued;
-    public List<SubagentStep> Steps { get; set; } = [];
     public List<Guid> PendingChildRunIds { get; set; } = [];
     public string? ResultSummary { get; set; }
     public string? FailureReason { get; set; }
@@ -156,6 +169,6 @@ public interface ISubagentWorktreeManager
     public const int ProbeIntervalSteps = 3;
 
     Task<(bool Ok, string? Error)> EnsureWorktreeAsync(TurnContext ctx, SubagentRun run, CancellationToken ct);
-    Task ProbeStatusAsync(TurnContext ctx, SubagentRun run, IReadOnlySet<PersonId>? audience, OrgSnapshot? orgSnapshot, CancellationToken ct);
+    Task ProbeStatusAsync(TurnContext ctx, SubagentRun run, IReadOnlyList<SubagentStepRecord> steps, IReadOnlySet<PersonId>? audience, OrgSnapshot? orgSnapshot, CancellationToken ct);
     Task CleanupIfCleanAsync(TurnContext ctx, SubagentRun run, CancellationToken ct);
 }

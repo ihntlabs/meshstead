@@ -12,6 +12,7 @@ public sealed record AppSummaryView(
     string Description,
     string Icon,
     AppScopeKind ScopeKind,
+    bool ViewersCanEditData,
     Guid OwnerPersonId,
     string OwnerName,
     IReadOnlyList<Guid> GroupIds,
@@ -19,6 +20,7 @@ public sealed record AppSummaryView(
     int CurrentVersion,
     long BundleBytes,
     bool CanManage,
+    bool CanWriteData,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt);
 
@@ -48,6 +50,7 @@ public sealed record AppDetailView(
     string Description,
     string Icon,
     AppScopeKind ScopeKind,
+    bool ViewersCanEditData,
     Guid OwnerPersonId,
     string OwnerName,
     IReadOnlyList<Guid> GroupIds,
@@ -56,6 +59,7 @@ public sealed record AppDetailView(
     long BundleBytes,
     string BundleSha256,
     bool CanManage,
+    bool CanWriteData,
     Guid? SourceRoomId,
     string? SourceAgentId,
     string? SourceWorkspacePath,
@@ -121,6 +125,7 @@ public static class AppViewMapper
         app.Description,
         app.Icon,
         app.ScopeKind,
+        app.ViewersCanEditData,
         app.OwnerPersonId,
         ownerNames.TryGetValue(app.OwnerPersonId, out var ownerName) ? ownerName : "Unknown",
         app.GroupIds,
@@ -128,6 +133,7 @@ public static class AppViewMapper
         app.CurrentVersion,
         app.BundleBytes,
         AppAccess.CanManage(app, caller, org),
+        AppAccess.CanWriteData(app, caller, org),
         app.CreatedAt,
         app.UpdatedAt);
 
@@ -143,6 +149,7 @@ public static class AppViewMapper
         app.Description,
         app.Icon,
         app.ScopeKind,
+        app.ViewersCanEditData,
         app.OwnerPersonId,
         ownerName,
         app.GroupIds,
@@ -151,6 +158,7 @@ public static class AppViewMapper
         app.BundleBytes,
         app.BundleSha256,
         AppAccess.CanManage(app, caller, org),
+        AppAccess.CanWriteData(app, caller, org),
         app.SourceRoomId,
         app.SourceAgentId,
         app.SourceWorkspacePath,

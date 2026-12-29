@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
@@ -52,6 +53,11 @@ public static class EditMessageEndpoint
 
         var editedAt = clock.GetUtcNow();
         stream.AppendOne(new MessageEdited(messageId, threadId, currentRoom.Id, currentRoom.OrgId, text, editedAt));
-        return (TypedResults.Ok(new EditMessageResult(messageId, text, editedAt)), [new BroadcastMessageEdited(messageId, threadId)]);
+        return (
+            TypedResults.Ok(new EditMessageResult(messageId, text, editedAt)),
+            [
+                new BroadcastMessageEdited(messageId, threadId),
+                new RedactMessage(threadId, messageId),
+            ]);
     }
 }

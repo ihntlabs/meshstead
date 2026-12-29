@@ -8,7 +8,9 @@ namespace Meshstead.Tools;
 public sealed record DangerFinding(string Id, string Reason);
 
 /// <summary>
-/// Patterns only: nothing is run and no model is asked.
+/// Best-effort safety-prompt patterns only: nothing is run and no model is asked. These regex rules are NOT a security
+/// boundary (shell synonyms such as <c>find . -delete</c> bypass them); real isolation and authorization live in
+/// <c>Meshstead.Sandbox</c>, <c>ApprovalAuthority</c>, and the egress/secret brokers.
 /// Every check is a generated regex with <see cref="RegexOptions.NonBacktracking"/>: a command may be
 /// 32,000 bytes of anything, and a backtracking pattern could be made to run for minutes.
 /// </summary>

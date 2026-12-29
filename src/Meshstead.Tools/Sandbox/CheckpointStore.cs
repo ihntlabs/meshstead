@@ -178,7 +178,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         CheckpointState? state,
         bool firstChange,
         CancellationToken ct,
-        Func<IDocumentSession, Task>? beforeSaveWhenSettling = null)
+        Func<IDocumentSession, Task<IAsyncDisposable?>>? beforeSaveWhenSettling = null)
     {
         var made = state is CheckpointState.Created or CheckpointState.CreatedWhileBusy && firstChange;
         var point = state switch
@@ -197,8 +197,9 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             record.Running.Remove(callId);
             session.Update(record);
             var shouldSettle = record.Running.Count == 0 && record.EndedAt is not null && record.Changes == FileChanges.Unmeasured;
-            if (shouldSettle && beforeSaveWhenSettling is not null)
-                await beforeSaveWhenSettling(session);
+            await using var settleScope = shouldSettle && beforeSaveWhenSettling is not null
+                ? await beforeSaveWhenSettling(session)
+                : null;
             try
             {
                 await session.SaveChangesAsync(ct);
@@ -323,6 +324,21 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <summary>As <see cref="DeleteCheckpointsOfThread"/>, for every checkpoint of a room across all of its agents' workspaces.</summary>
     public void DeleteCheckpointsOfRoom(IDocumentSession session, Guid roomId) =>
         DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'RoomId', data ->> 'roomId') = ?", roomId.ToString());
+
+    /// <summary>As <see cref="DeleteCheckpointsOfThread"/>, for every checkpoint in a person's personal scope.</summary>
+    public void DeleteCheckpointsOfScope(IDocumentSession session, string scope) =>
+        DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'Scope', data ->> 'scope') = ?", scope);
+
+    /// <summary>Lists distinct workspace keys recorded on checkpoints in <paramref name="scope"/> within <paramref name="orgId"/> for account erasure.</summary>
+    public async Task<IReadOnlyList<string>> WorkspacesOfScopeAsync(Guid orgId, string scope, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        return await query.Query<WorkspaceCheckpoint>()
+            .Where(c => c.OrgId == orgId && c.Scope == scope)
+            .Select(c => c.Workspace)
+            .Distinct()
+            .ToListAsync(ct);
+    }
 
     /// <summary>
     /// The atomic delete. Table names are Marten's defaults for these two documents (Marten makes both tables); the JSON

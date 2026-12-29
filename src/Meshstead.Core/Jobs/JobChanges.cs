@@ -17,36 +17,82 @@ public static class JobChanges
     /// </summary>
     public const string PausedByAdmin = "Paused by an admin.";
 
-    /// <summary>Turns an on job off. <paramref name="by"/> is the person, or null when the system pauses it (the owner left).</summary>
-    public static (Job? Job, string? Refusal) Pause(Job job, Guid? by, string why)
-    {
-        if (job.State != JobState.On) return (null, "The job isn't on.");
+    /// <summary>Pure guard for <see cref="ApplyPause"/>. Returns a refusal sentence or null.</summary>
+    public static string? WhyNotPause(Job job) =>
+        job.State != JobState.On ? "The job isn't on." : null;
 
+    /// <summary>Applies the pause transition to <paramref name="job"/> (call <see cref="WhyNotPause"/> first).</summary>
+    public static Job ApplyPause(Job job, Guid? by, string why)
+    {
         job.State = JobState.Paused;
         job.PausedBy = by;
         job.PausedWhy = why;
-        return (job, null);
+        return job;
+    }
+
+    /// <summary>Turns an on job off. <paramref name="by"/> is the person, or null when the system pauses it (the owner left).</summary>
+    public static (Job? Job, string? Refusal) Pause(Job job, Guid? by, string why) =>
+        WhyNotPause(job) is { } refusal ? (null, refusal) : (ApplyPause(job, by, why), null);
+
+    /// <summary>Pure guard for <see cref="ApplyResume"/>. Returns a refusal sentence or null.</summary>
+    public static string? WhyNotResume(Job job, DateTimeOffset now) =>
+        WhyNotResume(job, now, out _);
+
+    /// <summary>Pure guard for <see cref="ApplyResume"/> that also yields the computed next run time.</summary>
+    public static string? WhyNotResume(Job job, DateTimeOffset now, out DateTimeOffset? nextRunAt)
+    {
+        nextRunAt = null;
+        if (job.State != JobState.Paused) return "The job isn't paused.";
+        var isPushOnlyWebhook = job.Schedule.Cron is null && job.Schedule.Once is null && job.Arrival?.Source == JobArrivalSource.Webhook;
+        var next = isPushOnlyWebhook ? (DateTimeOffset?)null : JobTimes.Next(job, now);
+        if (!isPushOnlyWebhook && next is null) return TimePassed;
+        nextRunAt = next;
+        return null;
+    }
+
+    /// <summary>Applies the resume transition to <paramref name="job"/> (call <see cref="WhyNotResume(Job, DateTimeOffset)"/> first).</summary>
+    public static Job ApplyResume(Job job, DateTimeOffset now)
+    {
+        var isPushOnlyWebhook = job.Schedule.Cron is null && job.Schedule.Once is null && job.Arrival?.Source == JobArrivalSource.Webhook;
+        job.State = JobState.On;
+        job.PausedBy = null;
+        job.PausedWhy = null;
+        job.NextRunAt = isPushOnlyWebhook ? null : JobTimes.Next(job, now);
+        job.FaultStreak = 0;
+        job.Attempt = 0;
+        return job;
     }
 
     /// <summary>
     /// Turns a paused job back on. Its next run is the first one strictly after <paramref name="now"/>: nothing that came due
     /// while it was paused runs. It starts fresh, with no faults counted and no retry rung.
     /// </summary>
-    public static (Job? Job, string? Refusal) Resume(Job job, DateTimeOffset now)
-    {
-        if (job.State != JobState.Paused) return (null, "The job isn't paused.");
-        var isPushOnlyWebhook = job.Schedule.Cron is null && job.Schedule.Once is null && job.Arrival?.Source == JobArrivalSource.Webhook;
-        var next = isPushOnlyWebhook ? (DateTimeOffset?)null : JobTimes.Next(job, now);
-        if (!isPushOnlyWebhook && next is null)
-            return (null, TimePassed);
+    public static (Job? Job, string? Refusal) Resume(Job job, DateTimeOffset now) =>
+        WhyNotResume(job, now) is { } refusal ? (null, refusal) : (ApplyResume(job, now), null);
 
-        job.State = JobState.On;
-        job.PausedBy = null;
-        job.PausedWhy = null;
-        job.NextRunAt = next;
-        job.FaultStreak = 0;
-        job.Attempt = 0;
-        return (job, null);
+    /// <summary>Pure guard for <see cref="ApplyRunNow"/>. Returns a refusal sentence or null.</summary>
+    public static string? WhyNotRunNow(Job job, bool orgPaused)
+    {
+        if (orgPaused) return "Jobs are paused for everyone.";
+        if (job.Arrival?.Source == JobArrivalSource.Webhook)
+            return "Webhook jobs run automatically when a webhook arrives.";
+        if (job.Run is not null) return "It's already running.";
+        if (job.State == JobState.Paused) return "Resume it first.";
+        if (job.State == JobState.Done) return "That job has already run. Make a new one to run it again.";
+        return null;
+    }
+
+    /// <summary>Applies the run-now claim to <paramref name="job"/> (call <see cref="WhyNotRunNow"/> first).</summary>
+    public static Job ApplyRunNow(Job job, DateTimeOffset now)
+    {
+        if (IsDue(job, now))
+        {
+            TakeDue(job, now);
+            return job;
+        }
+
+        job.Run = new JobRun(JobIds.ManualRunId(job, now), DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
+        return job;
     }
 
     /// <summary>
@@ -55,24 +101,8 @@ public static class JobChanges
     /// due run (<see cref="IsDue"/>, <see cref="TakeDue"/>), the one rule the tick's claim uses too, so the tick finds nothing left
     /// due and the job does not run twice.
     /// </summary>
-    public static (Job? Job, string? Refusal) RunNow(Job job, DateTimeOffset now, bool orgPaused)
-    {
-        if (orgPaused) return (null, "Jobs are paused for everyone.");
-        if (job.Arrival?.Source == JobArrivalSource.Webhook)
-            return (null, "Webhook jobs run automatically when a webhook arrives.");
-        if (job.Run is not null) return (null, "It's already running.");
-        if (job.State == JobState.Paused) return (null, "Resume it first.");
-        if (job.State == JobState.Done) return (null, "That job has already run. Make a new one to run it again.");
-
-        if (IsDue(job, now))
-        {
-            TakeDue(job, now);
-            return (job, null);
-        }
-
-        job.Run = new JobRun(JobIds.ManualRunId(job, now), DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
-        return (job, null);
-    }
+    public static (Job? Job, string? Refusal) RunNow(Job job, DateTimeOffset now, bool orgPaused) =>
+        WhyNotRunNow(job, orgPaused) is { } refusal ? (null, refusal) : (ApplyRunNow(job, now), null);
 
     /// <summary>
     /// Whether the job has a run to take now: its next run has come, or it is a one-shot whose own time has passed (a one-shot that

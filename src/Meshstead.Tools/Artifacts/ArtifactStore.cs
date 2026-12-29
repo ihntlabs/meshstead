@@ -61,6 +61,7 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
             {
                 Id = o.Id,
                 OrgId = o.OrgId,
+                ThreadId = o.ThreadId,
                 Kind = Artifact.CompactedToolOutput,
                 Name = o.Name,
                 Scope = o.Scope,
@@ -98,6 +99,40 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
                 // A concurrent writer inserted one or more ids; re-check and insert only remaining missing ones.
             }
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, HydratedToolOutput>> ReadBatchForAsync(
+        IReadOnlyCollection<string> ids,
+        TurnContext ctx,
+        CancellationToken ct)
+    {
+        var empty = new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+        if (ids.Count == 0 || ctx.Audience.Count == 0)
+            return empty;
+
+        var distinctIds = ids
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (distinctIds.Length == 0)
+            return empty;
+
+        await using var query = store.QuerySession();
+        var loaded = await query.LoadManyAsync<Artifact>(ct, distinctIds);
+        if (loaded.Count == 0)
+            return empty;
+
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        var result = new Dictionary<string, HydratedToolOutput>(loaded.Count, StringComparer.Ordinal);
+        foreach (var artifact in loaded)
+        {
+            if (artifact.OrgId != ctx.Org.Value || VisibilityOf(artifact) is not { } visibility)
+                continue;
+            if (VisibilityPolicy.UsableFor(ctx.Audience, visibility, org))
+                result[artifact.Id] = new HydratedToolOutput(artifact.Id, artifact.Text, artifact.Length, artifact.Cut);
+        }
+        return result;
     }
 
     /// <summary>

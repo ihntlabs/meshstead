@@ -396,7 +396,7 @@ public sealed class NodeExecRunner(
         }
         sb.AppendLine($"Working directory: {workingDir}");
         sb.AppendLine("Command:");
-        sb.Append(command.Length <= 800 ? command : command[..800] + "\n... [truncated]");
+        sb.Append(command);
         return sb.ToString();
     }
 }

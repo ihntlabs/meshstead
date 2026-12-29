@@ -1,7 +1,9 @@
 using Meshstead.Apps;
 using Meshstead.Artifacts;
+using Meshstead.Messages.Apps;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -20,8 +22,11 @@ public static class DeleteAppFileEndpoint
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var callerId = new PersonId(caller.Id);
         var app = await apps.GetByIdAsync(caller.OrgId, appId, ct);
-        if (app is null || !AppAccess.CanWriteData(app, callerId, org))
+        if (app is null || !AppAccess.CanRead(app, callerId, org))
             return (Refusals.NotFound(), null);
+
+        if (!AppAccess.CanWriteData(app, callerId, org))
+            return (Refusals.Forbidden(), null);
 
         var doc = await apps.GetFileAsync(app.Id, fileId, ct);
         return doc is null
@@ -31,13 +36,12 @@ public static class DeleteAppFileEndpoint
 
     [WolverineDelete("/api/apps/{appId:guid}/files/{fileId:guid}")]
     [EmptyResponse]
-    public static async Task<Delete<AppFileDocument>> Delete(
-        [NotBody] AppFileDocument doc,
-        IArtifactFileStore files)
+    public static (Delete<AppFileDocument>, OutgoingMessages) Delete([NotBody] AppFileDocument doc)
     {
+        var outgoing = new OutgoingMessages();
         if (ArtifactIds.IsValid(doc.ArtifactId))
-            await files.DeleteAsync(doc.AppId, doc.ArtifactId);
+            outgoing.Add(new DeleteAppFileBlob(doc.AppId, doc.ArtifactId));
 
-        return Storage.Delete(doc);
+        return (Storage.Delete(doc), outgoing);
     }
 }

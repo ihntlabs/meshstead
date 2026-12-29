@@ -179,7 +179,7 @@ export function useIntegrations() {
     argsText: '',
     envRows: [] as EnvRow[],
     enabled: true,
-    trust: 'trusted' as 'trusted' | 'untrusted',
+    trust: '' as '' | 'trusted' | 'untrusted',
   })
 
   const expandedTools = shallowRef<Set<string>>(new Set())
@@ -255,7 +255,7 @@ export function useIntegrations() {
     form.argsText = ''
     form.envRows = []
     form.enabled = true
-    form.trust = 'trusted'
+    form.trust = ''
     mcpError.value = null
     resetMcpVet()
   }
@@ -369,7 +369,7 @@ export function useIntegrations() {
         )
       : (server.envKeys ?? []).map((key) => makeEnvRow({ key, value: '', isSecret: true, secretManual: true, saved: true }))
     form.enabled = server.enabled
-    form.trust = server.trust ?? 'trusted'
+    form.trust = server.trust
     mcpError.value = null
     resetMcpVet()
     formOpen.value = true
@@ -508,7 +508,7 @@ export function useIntegrations() {
               args: parseMcpArgs(form.argsText),
               plainEnv,
               secretEnvKeys,
-              trust: form.trust,
+              trust: form.trust || undefined,
               dryRun: true,
             }
           : {
@@ -517,7 +517,7 @@ export function useIntegrations() {
               url: form.url.trim(),
               authKind: form.authKind,
               authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
-              trust: form.trust,
+              trust: form.trust || undefined,
               dryRun: true,
             },
       )
@@ -575,7 +575,7 @@ export function useIntegrations() {
               env: secretEnv,
               plainEnv,
               enabled: form.enabled,
-              trust: form.trust,
+              trust: form.trust as 'trusted' | 'untrusted',
             }
           : {
               name: form.name.trim(),
@@ -587,7 +587,7 @@ export function useIntegrations() {
               oauthClientId: form.authKind === 'oauth' && form.oauthClientId.trim() !== '' ? form.oauthClientId.trim() : null,
               oauthScopes: form.authKind === 'oauth' && form.oauthScopes.trim() !== '' ? form.oauthScopes.trim() : null,
               enabled: form.enabled,
-              trust: form.trust,
+              trust: form.trust as 'trusted' | 'untrusted',
             }
       return saveMcpServer(slug, payload)
     },
@@ -717,6 +717,7 @@ export function useIntegrations() {
     if (mcpHasCritical.value && !mcpCriticalAck.value) return false
     if (effectiveSlug.value.length < 2) return false
     if (form.name.trim().length === 0) return false
+    if (form.trust !== 'trusted' && form.trust !== 'untrusted') return false
     if (form.transport === 'stdio') return form.command.trim().length > 0
     if (form.url.trim().length === 0) return false
     if (form.authKind === 'header' && form.authHeaderName.trim().length === 0) return false
@@ -785,7 +786,13 @@ export function useIntegrations() {
     onEnvKeyInput,
     toggleEnvSecret,
     cancelForm,
-    submitMcp: () => saveMcp.mutate(),
+    submitMcp: () => {
+      if (form.trust !== 'trusted' && form.trust !== 'untrusted') {
+        mcpError.value = 'Choose a trust level before saving.'
+        return
+      }
+      saveMcp.mutate()
+    },
     runSyncMcp: (slug: string) => syncMcp.mutate(slug),
     runToggleMcp: (server: McpServerView) => toggleMcp.mutate(server),
     runToggleMcpTool: (slug: string, remoteName: string, enabled: boolean) =>

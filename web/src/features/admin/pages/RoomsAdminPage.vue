@@ -33,6 +33,7 @@ const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents 
 const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
 const rooms = computed(() => (roomsQuery.data.value ?? []).filter((r) => r.kind !== 'Direct'))
 const people = computed(() => peopleQuery.data.value ?? [])
+const selectablePeople = computed(() => people.value.filter((p) => !p.disabledAt && !p.erasedAt))
 const agents = computed(() => agentsQuery.data.value ?? [])
 const groups = computed(() => groupsQuery.data.value ?? [])
 
@@ -211,7 +212,7 @@ const error = computed(() => {
             <FieldSet v-if="!draft.openToOrg && !(draft.groupId && draft.openToGroup)">
               <FieldLegend variant="label">Members</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
-                <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+                <label v-for="p in selectablePeople" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
                   <Checkbox :model-value="draft.people.includes(p.id)" @update:model-value="(v) => toggle(draft.people, p.id, v)" />
                   {{ p.displayName }}
                 </label>

@@ -139,7 +139,7 @@ public class PlaywrightMcpSessionTests
         McpRules.TryValidateArgs(preset.Args, out var args, out var argsErr).ShouldBeTrue(argsErr);
 
         args.ShouldContain("-y");
-        args.ShouldContain("@playwright/mcp@latest");
+        args.ShouldContain("@playwright/mcp@0.0.88");
         args.ShouldContain("--headless");
         args.ShouldContain("--no-sandbox");
         args.ShouldContain("--isolated");

@@ -100,3 +100,94 @@ Restore the pre-upgrade database dump and key/artifact archives while `core` is 
 ```bash
 docker compose --project-directory deploy up -d
 ```
+
+## Destroying an Instance (Organization Erasure)
+
+Meshstead runs one organization per self-hosted instance. To erase an entire organization and decommission an install, tear down external integrations, volumes, backups, and host keys in order:
+
+1. **Revoke external ingress and upstream credentials first:** delete Telegram, Slack, Discord, and bridge webhooks, remove OAuth or OIDC client registrations at your identity provider, and revoke LLM, search, voice, image, and MCP API keys at upstream providers.
+2. **Stop containers and remove volumes and sandbox state:**
+   - Production `deploy/` stack (`pg-data`, `core-data`, optional `caddy-data` and `caddy-config` when `compose.https.yaml` is active, and `/var/lib/meshstead/sandbox`):
+     ```bash
+     docker compose --project-directory deploy down -v --remove-orphans
+     sudo rm -rf "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
+     ```
+   - Quickstart stack (`pg-data`, `core-data`, `sandbox-data`, `quickstart-secrets`):
+     ```bash
+     docker compose -f deploy/compose.quickstart.yaml down -v --remove-orphans
+     ```
+3. **Purge S3 object storage and backup archives:** if `Meshstead__Artifacts__S3__*` is configured, empty and delete the bucket or prefix (including versioned objects and delete markers), delete `deploy/backup.sh` archives in `$MESHSTEAD_BACKUP_DIR` (default `<repo>/backups/`) plus any `MESHSTEAD_BACKUP_OFFBOX` copies, and delete any `deploy/backup-workspaces.sh` workspace volume archives under `$MESHSTEAD_WORKSPACE_BACKUP_DIR` (default `~meshstead-sandbox/backups/meshstead-ws-*`).
+4. **Purge external memory banks:** if Hindsight or an MCP memory provider was configured, delete every `org:<orgId>:*` bank (or `<bankPrefix>:org:<orgId>:*` when `BankPrefix` was set) on the external memory server, or remove its dedicated volume.
+5. **Unpair remote `meshstead-node` daemons and SSH workspace roots:** stop `meshstead-node` on paired hosts and remove local `--clone` or worktree directories and remote SSH `RootPath` folders if they contain organization files you do not intend to keep.
+6. **Destroy host secrets (cryptographic erasure):** shred or delete `/etc/meshstead/keys/kek` (`$MESHSTEAD_KEY_DIR/kek`), `deploy/.env`, and `deploy/.env.bak-*`. Destroying `/etc/meshstead/keys/kek` renders any residual `SecretBlob` ciphertext unrecoverable:
+   ```bash
+   sudo shred -u /etc/meshstead/keys/kek 2>/dev/null || sudo rm -f /etc/meshstead/keys/kek
+   shred -u deploy/.env deploy/.env.bak-* 2>/dev/null || rm -f deploy/.env deploy/.env.bak-*
+   ```
+
+## PostgreSQL Storage Monitoring & Autovacuum Tuning
+
+Check PostgreSQL growth from **Admin -> Infrastructure -> Sandbox** (backed by `GET /api/admin/storage`). The card reports total database size, measured user-table size, table count, and the largest tables with data/index size, live rows, dead rows, and `last_autovacuum`.
+
+Default PostgreSQL autovacuum settings work fine for small homelab installs. On larger or busier instances where dead tuples accumulate on queue and retention-swept tables, set `search_path` to your Meshstead schema (`meshstead` by default, matching `Meshstead:Database:Schema`) and apply tighter per-table settings:
+
+```sql
+SET search_path TO meshstead;
+
+ALTER TABLE wolverine_incoming_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_outgoing_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.01,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE wolverine_scheduled_envelopes SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_turnleaserecord SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 50,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 50
+);
+ALTER TABLE mt_doc_delivery SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 200,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 200
+);
+ALTER TABLE mt_doc_artifact SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 100,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 100
+);
+ALTER TABLE mt_doc_providercallrecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_doc_turnsteprecord SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 500,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 500
+);
+ALTER TABLE mt_events SET (
+  autovacuum_vacuum_scale_factor = 0.05,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_analyze_threshold = 1000
+);
+```
+
+See `docs/hardened-deployment.md` for additional tuning notes if `n_dead_tup` stays elevated after a few days.

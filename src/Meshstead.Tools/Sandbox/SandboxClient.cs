@@ -39,6 +39,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string SecretEnvironmentUnsupported = "The sandbox needs an update before saved secrets can be injected into commands.";
     /// <summary>The protocol that added the lifecycle routes (usage, stop, delete workspace, delete checkpoints): a sandbox below it has none.</summary>
     public const int LifecycleProtocol = 2;
+    /// <summary>The protocol that added <c>GET /v1/workspaces</c> for orphan reconciliation.</summary>
+    public const int ListWorkspacesProtocol = 12;
     /// <summary>A 404 from a lifecycle route: the sandbox has none of the routes added in protocol 2.</summary>
     public const string LifecycleUnsupported = "The sandbox is older than the core: update it to download, archive or delete workspaces.";
     /// <summary>
@@ -316,6 +318,15 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
                 Lifecycle, NoContent, ct);
     }
 
+    public Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct) =>
+        Send(HttpMethod.Get, "v1/workspaces", null, Lifecycle,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                var list = await ReadBody<WorkspaceList>(response, token);
+                return list.Workspaces ?? throw new SandboxUnavailableException(Refused);
+            }, ct);
+
     /// <summary>A lifecycle route's answer: 204 is done, a 404 is a sandbox that has no such route, anything else is a refusal.</summary>
     private async Task<bool> NoContent(HttpResponseMessage response, CancellationToken ct)
     {
@@ -541,6 +552,7 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task StopAsync(string workspace, CancellationToken ct) => Fail<bool>();
     public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => Fail<bool>();
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) => Fail<bool>();
+    public Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>?>(null);
     public Task<EditFileResult> EditFileAsync(string workspace, string path, EditFileRequest request, CancellationToken ct) => Fail<EditFileResult>();
     public Task<SearchFilesResult> SearchFilesAsync(string workspace, SearchFilesRequest request, CancellationToken ct) => Fail<SearchFilesResult>();
     public Task<StartProcessResult> StartProcessAsync(string workspace, StartProcessRequest request, CancellationToken ct) => Fail<StartProcessResult>();

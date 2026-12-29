@@ -3,6 +3,8 @@ using Meshstead.Artifacts;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Wolverine;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime.Handlers;
 
 namespace Meshstead.Web.Chat;
 
@@ -62,9 +64,15 @@ public static class ReapOrphanedDraftAttachmentsForThreadHandler
 /// </summary>
 public static class DeleteAttachmentBlobHandler
 {
+    public static readonly TimeSpan[] Retries =
+        [TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5)];
+
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<IOException>().Or<UnauthorizedAccessException>().ScheduleRetry(Retries);
+
     public static async Task HandleAsync(DeleteAttachmentBlob m, IArtifactFileStore files, ILogger<DeleteAttachmentBlob> logger)
     {
         await files.DeleteAsync(m.ThreadId, m.AttachmentId);
-        logger.LogDebug("Deleted orphaned draft attachment blob {AttachmentId} in thread {ThreadId}", m.AttachmentId, m.ThreadId);
+        logger.LogDebug("Deleted attachment blob {AttachmentId} in thread {ThreadId}", m.AttachmentId, m.ThreadId);
     }
 }

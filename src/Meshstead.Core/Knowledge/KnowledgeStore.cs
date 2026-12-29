@@ -426,14 +426,54 @@ public sealed class KnowledgeStore(IQuerySession q)
         session.Store(col);
     }
 
+    /// <summary>Lists all collections in <paramref name="orgId"/> referencing <paramref name="groupId"/>.</summary>
+    public async Task<IReadOnlyList<KnowledgeCollection>> ListByGroupAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid groupId,
+        CancellationToken ct) =>
+        await session.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.GroupIds.Contains(groupId))
+            .ToListAsync(ct);
+
+    /// <summary>Counts personal knowledge collections owned by <paramref name="personId"/> inside a batch query.</summary>
+    public static Task<long> CountPersonal(Marten.Services.BatchQuerying.IBatchedQuery batch, Guid orgId, Guid personId) =>
+        batch.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.ScopeKind == KnowledgeScopeKind.Personal && c.OwnerPersonId == personId)
+            .Count();
+
+    /// <summary>Lists all personal knowledge collections owned by <paramref name="personId"/> for personal data export.</summary>
+    public static Task<IReadOnlyList<KnowledgeCollection>> ListPersonalForExportAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct) =>
+        ListPersonalForEraseAsync(session, orgId, personId, ct);
+
+    /// <summary>Lists all personal knowledge collections owned by <paramref name="personId"/> for account erasure.</summary>
+    public static Task<IReadOnlyList<KnowledgeCollection>> ListPersonalForEraseAsync(
+        IQuerySession session,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct) =>
+        session.Query<KnowledgeCollection>()
+            .Where(c => c.OrgId == orgId && c.ScopeKind == KnowledgeScopeKind.Personal && c.OwnerPersonId == personId)
+            .ToListAsync(ct);
+
+    /// <summary>Stages deletion of a collection, all of its documents, and all of its chunks in the caller's session.</summary>
+    public static void StageDeleteCollection(IDocumentSession session, Guid collectionId)
+    {
+        session.DeleteWhere<KnowledgeChunk>(c => c.CollectionId == collectionId);
+        session.DeleteWhere<KnowledgeDocument>(d => d.CollectionId == collectionId);
+        session.Delete<KnowledgeCollection>(collectionId);
+    }
+
     public async Task<bool> DeleteCollectionAsync(IDocumentSession session, Guid orgId, Guid collectionId, CancellationToken ct)
     {
         var col = await GetCollectionAsync(orgId, collectionId, ct);
         if (col is null) return false;
 
-        session.DeleteWhere<KnowledgeChunk>(c => c.CollectionId == collectionId);
-        session.DeleteWhere<KnowledgeDocument>(d => d.CollectionId == collectionId);
-        session.Delete<KnowledgeCollection>(collectionId);
+        StageDeleteCollection(session, collectionId);
         return true;
     }
 

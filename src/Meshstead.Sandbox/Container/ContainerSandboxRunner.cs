@@ -455,6 +455,34 @@ internal sealed class ContainerSandboxRunner(
         }
     }
 
+    public Task<IReadOnlyList<string>> ListWorkspacesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        AddWorkspaceKeys(keys, WorkspacesRoot, ct);
+        AddWorkspaceKeys(keys, CheckpointsRoot, ct);
+        return Task.FromResult<IReadOnlyList<string>>([.. keys.Order(StringComparer.Ordinal)]);
+    }
+
+    private static void AddWorkspaceKeys(HashSet<string> keys, string root, CancellationToken ct)
+    {
+        if (!Directory.Exists(root)) return;
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                ct.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(dir);
+                if (WorkspaceKey.IsValid(name))
+                    keys.Add(name);
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Removed between Exists and EnumerateDirectories.
+        }
+    }
+
     public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
     {
         var key = CheckedKey(workspace);

@@ -164,11 +164,15 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// 9 added <see cref="RunRequest.SecretEnvironment"/> for per-command ephemeral secret injection.
 /// 10 added targeted file edit (<c>/files/edit</c>), workspace search (<c>/search</c>), and persistent background processes (<c>/processes</c>).
 /// 11 added <see cref="RunRequest.CodeModeToken"/> for per-command ephemeral Code Mode RPC (<c>MESHSTEAD_CODE_MODE_URL</c> / <c>MESHSTEAD_CODE_MODE_TOKEN</c>) on <c>p-</c>/<c>r-</c> workspaces.
+/// 12 added <c>GET /v1/workspaces</c> (<see cref="WorkspaceList"/>) enumerating stored workspace keys for orphan reconciliation; a 404 from an older sandbox is treated as unsupported/no-op.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 11;
+    public const int Current = 12;
 }
+
+/// <summary>Stored workspace keys reported by <c>GET /v1/workspaces</c> (protocol 12).</summary>
+public sealed record WorkspaceList(IReadOnlyList<string> Workspaces);
 
 /// <summary>The listening loopback TCP ports in a running workspace machine (excluding the egress forwarder on 3128).</summary>
 public sealed record ListeningPorts(IReadOnlyList<int> Ports, bool Running);

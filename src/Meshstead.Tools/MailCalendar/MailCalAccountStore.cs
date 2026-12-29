@@ -47,6 +47,52 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
     public static Task<bool> AnyInOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
         session.Query<MailCalAccount>().AnyAsync(a => a.OrgId == orgId, ct);
 
+    /// <summary>
+    /// Case-insensitive set of Google <see cref="MailCalAccount.AccountAddress"/> values in <paramref name="org"/>
+    /// belonging to accounts NOT in <paramref name="excludeAccountIds"/>. Used to guard Google's grant-wide
+    /// <c>/revoke</c> endpoint against cancelling a surviving sibling account sharing the same Google identity.
+    /// </summary>
+    public async Task<HashSet<string>> ListGoogleAddressesAsync(
+        OrgId org,
+        IEnumerable<Guid> excludeAccountIds,
+        CancellationToken ct)
+    {
+        var excluded = excludeAccountIds as HashSet<Guid> ?? [.. excludeAccountIds];
+        await using var q = store.QuerySession();
+        var googleAccounts = await q.Query<MailCalAccount>()
+            .Where(a => a.OrgId == org.Value && a.Kind == MailCalAccountKind.Google)
+            .ToListAsync(ct);
+
+        var addresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var account in googleAccounts)
+        {
+            if (!excluded.Contains(account.Id) && !string.IsNullOrWhiteSpace(account.AccountAddress))
+                addresses.Add(account.AccountAddress.Trim());
+        }
+        return addresses;
+    }
+
+    /// <summary>
+    /// Case-insensitive counts of Google <see cref="MailCalAccount.AccountAddress"/> values across all scopes in
+    /// <paramref name="org"/>, so list/view endpoints know when a Google account shares its grant with a sibling.
+    /// </summary>
+    public async Task<Dictionary<string, int>> ListGoogleAddressCountsAsync(OrgId org, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var googleAccounts = await q.Query<MailCalAccount>()
+            .Where(a => a.OrgId == org.Value && a.Kind == MailCalAccountKind.Google)
+            .ToListAsync(ct);
+
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var account in googleAccounts)
+        {
+            if (string.IsNullOrWhiteSpace(account.AccountAddress)) continue;
+            var addr = account.AccountAddress.Trim();
+            counts[addr] = counts.TryGetValue(addr, out var n) ? n + 1 : 1;
+        }
+        return counts;
+    }
+
     public async Task<IReadOnlyList<MailCalAccount>> ListSharedInOrgAsync(OrgId org, CancellationToken ct)
     {
         await using var q = store.QuerySession();
@@ -401,6 +447,16 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
 
         account.SecretBlobId = newBlobId;
         account.UpdatedAt = now;
+    }
+
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<MailCalAccount> accounts)
+    {
+        foreach (var account in accounts)
+        {
+            yield return MartenOps.Delete<MailCalAccount>(account.Id);
+            if (account.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(account.SecretBlobId);
+        }
     }
 
     public async Task<bool> RemoveAsync(OrgId org, PersonId owner, Guid accountId, CancellationToken ct)

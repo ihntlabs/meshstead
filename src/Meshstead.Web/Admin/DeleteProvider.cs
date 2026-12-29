@@ -41,6 +41,7 @@ public static class DeleteProviderEndpoint
         var revocation = await accounts.DeleteAsync(session, caller.OrgId, name, ct);
         session.Delete(existing!);
         signIns.DropFor(caller.OrgId, name);
+        // Idiom deviation: commits Marten deletion before revoking the upstream ChatGPT account session so a failed commit never revokes an active provider.
         await session.SaveChangesAsync(ct);
         if (revocation is not null) await auth.RevokeAsync(revocation, CancellationToken.None);
     }

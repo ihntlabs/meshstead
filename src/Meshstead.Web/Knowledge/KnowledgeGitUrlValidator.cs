@@ -1,16 +1,24 @@
 using System.Net;
+using Marten;
 using Meshstead.Knowledge;
 using Meshstead.Messages;
 using Meshstead.Tools;
 using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Knowledge;
 
-/// <summary>Dispatches <see cref="EmbedKnowledgeDocument"/> messages through Wolverine.</summary>
-public sealed class WolverineKnowledgeEmbeddingDispatcher(IMessageBus bus) : IKnowledgeEmbeddingDispatcher
+/// <summary>Dispatches <see cref="EmbedKnowledgeDocument"/> messages through Wolverine (atomically via <see cref="IMartenOutbox"/> when given a session).</summary>
+public sealed class WolverineKnowledgeEmbeddingDispatcher(IMartenOutbox outbox, IMessageBus bus) : IKnowledgeEmbeddingDispatcher
 {
     public ValueTask DispatchEmbedAsync(Guid orgId, Guid collectionId, Guid documentId, string contentHash, CancellationToken ct) =>
         bus.PublishAsync(new EmbedKnowledgeDocument(orgId, collectionId, documentId, contentHash));
+
+    public ValueTask DispatchEmbedAsync(IDocumentSession session, Guid orgId, Guid collectionId, Guid documentId, string contentHash, CancellationToken ct)
+    {
+        outbox.Enroll(session);
+        return outbox.PublishAsync(new EmbedKnowledgeDocument(orgId, collectionId, documentId, contentHash));
+    }
 }
 
 /// <summary>

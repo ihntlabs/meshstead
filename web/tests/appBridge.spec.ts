@@ -35,6 +35,8 @@ describe('appSdkShim & builderPrompt', () => {
       styleVars: { '--color-background-primary': '#fdfdfa' },
       user: { personId: 'p1', displayName: 'Alice', role: 'Member' },
       initialState: { count: 3 },
+      canWriteData: false,
+      canManage: false,
     })
 
     expect(srcdoc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="')).toBe(true)
@@ -49,6 +51,10 @@ describe('appSdkShim & builderPrompt', () => {
     expect(srcdoc).toContain("object-src 'none'")
     expect(srcdoc).toContain('--color-background-primary:#fdfdfa')
     expect(srcdoc).toContain('window.meshstead=Object.freeze(')
+    expect(srcdoc).toContain('canWriteData:cfg.canWriteData!==false')
+    expect(srcdoc).toContain('canManage:!!cfg.canManage')
+    expect(srcdoc).toContain('"canWriteData":false')
+    expect(srcdoc).toContain('"canManage":false')
     expect(srcdoc).toContain('db:Object.freeze(')
     expect(srcdoc).toContain('files:Object.freeze(')
     expect(srcdoc).toContain('lists:Object.freeze(')
@@ -183,7 +189,12 @@ describe('useAppBridge', () => {
     vi.unstubAllGlobals()
   })
 
-  function mountBridge(onOpenChat = vi.fn(), onStateMutated = vi.fn(), withQueryClient = false) {
+  function mountBridge(
+    onOpenChat = vi.fn(),
+    onStateMutated = vi.fn(),
+    withQueryClient = false,
+    requestListsConsent?: (req: { appId: string; action: 'lists.list' | 'lists.addItem' | 'lists.addItems' }) => Promise<boolean>,
+  ) {
     const iframeWin = makeFakeWindow()
     const otherWin = makeFakeWindow()
     const iframeEl = shallowRef<HTMLIFrameElement | null>({ contentWindow: iframeWin } as unknown as HTMLIFrameElement)
@@ -198,6 +209,7 @@ describe('useAppBridge', () => {
             appId: () => 'app-1',
             onOpenChat,
             onStateMutated,
+            requestListsConsent,
           })
           return () => null
         },
@@ -583,7 +595,8 @@ describe('useAppBridge', () => {
       },
     })
 
-    const { wrapper, qc, iframeWin, dispatchFrom } = mountBridge(vi.fn(), vi.fn(), true)
+    const consentSpy = vi.fn(async () => true)
+    const { wrapper, qc, iframeWin, dispatchFrom } = mountBridge(vi.fn(), vi.fn(), true, consentSpy)
     const invalidateSpy = vi.spyOn(qc!, 'invalidateQueries')
 
     dispatchFrom(iframeWin, {
@@ -667,6 +680,144 @@ describe('useAppBridge', () => {
     )
 
     toastSpy.mockRestore()
+    expect(consentSpy).toHaveBeenCalledTimes(1)
     wrapper.unmount()
+  })
+
+  it('fails closed when lists consent handler is omitted, deduplicates concurrent prompts, caches session deny, and re-prompts after revoke', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/lists': {
+        status: 200,
+        body: [
+          {
+            id: 'list-1',
+            name: 'Groceries',
+            scopeKind: 'room',
+            roomId: 'r1',
+            roomName: 'Kitchen',
+            roomArchived: false,
+            totalCount: 1,
+            doneCount: 0,
+            updatedAt: '2030-01-01T00:00:00Z',
+          },
+        ],
+      },
+    })
+
+    // 1. Missing requestListsConsent fails closed without hitting /api/lists
+    const noConsentHandlers = createAppBridgeHandlers({ queryClient: null })
+    const blocked = await noConsentHandlers.handle('app-1', 'lists.list', {})
+    expect(blocked).toEqual({ ok: false, error: 'Shared Lists access requires viewer consent.' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // 2. Concurrent lists.* calls deduplicate into a single consent prompt and cache session grant
+    let resolvePrompt!: (allowed: boolean) => void
+    const consentPrompt = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolvePrompt = resolve
+        }),
+    )
+    const handlers = createAppBridgeHandlers({
+      queryClient: null,
+      requestListsConsent: consentPrompt,
+    })
+
+    const p1 = handlers.handle('app-1', 'lists.list', {})
+    const p2 = handlers.handle('app-1', 'lists.list', {})
+    expect(consentPrompt).toHaveBeenCalledTimes(1)
+
+    resolvePrompt(true)
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1.ok).toBe(true)
+    expect(r2.ok).toBe(true)
+
+    // Subsequent call reuses in-session grant without prompting again
+    const r3 = await handlers.handle('app-1', 'lists.list', {})
+    expect(r3.ok).toBe(true)
+    expect(consentPrompt).toHaveBeenCalledTimes(1)
+
+    // 3. Revoking session consent causes the next call to prompt again; denying stops further prompts
+    handlers.revokeListsConsentSession()
+    consentPrompt.mockResolvedValueOnce(false)
+    const denied1 = await handlers.handle('app-1', 'lists.list', {})
+    expect(denied1).toEqual({ ok: false, error: 'Shared Lists access was denied by the viewer.' })
+    expect(consentPrompt).toHaveBeenCalledTimes(2)
+
+    const denied2 = await handlers.handle('app-1', 'lists.list', {})
+    expect(denied2).toEqual({ ok: false, error: 'Shared Lists access was denied for this app session.' })
+    expect(consentPrompt).toHaveBeenCalledTimes(2)
+
+    // Revoking clears session denial too so a subsequent call re-prompts
+    handlers.revokeListsConsentSession()
+    consentPrompt.mockResolvedValueOnce(true)
+    const regranted = await handlers.handle('app-1', 'lists.list', {})
+    expect(regranted.ok).toBe(true)
+    expect(consentPrompt).toHaveBeenCalledTimes(3)
+  })
+
+  it('ignores stale in-flight consent resolution after reset/revoke and stops mid-batch lists.addItems on revoke', async () => {
+    let resolveStale!: (allowed: boolean) => void
+    const consentPrompt = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveStale = resolve
+        }),
+    )
+    const handlers = createAppBridgeHandlers({
+      queryClient: null,
+      requestListsConsent: consentPrompt,
+    })
+
+    // Start consent prompt, then reset/revoke before it settles
+    const staleCall = handlers.handle('app-1', 'lists.list', {})
+    handlers.reset()
+    resolveStale(true)
+    const staleRes = await staleCall
+    expect(staleRes).toEqual({ ok: false, error: 'Shared Lists access was reset.' })
+
+    // Next session must NOT inherit the stale grant; it must prompt fresh
+    consentPrompt.mockResolvedValueOnce(false)
+    const freshAfterReset = await handlers.handle('app-1', 'lists.list', {})
+    expect(freshAfterReset).toEqual({ ok: false, error: 'Shared Lists access was denied by the viewer.' })
+    expect(consentPrompt).toHaveBeenCalledTimes(2)
+
+    // Mid-batch revocation stops remaining lists.addItems writes
+    handlers.revokeListsConsentSession()
+    consentPrompt.mockResolvedValueOnce(true)
+    const toastSpy = vi.spyOn(toast, 'success').mockImplementation(() => '1')
+    let postCount = 0
+    const { fetchMock } = stubApi({})
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/lists/list-1/items' && init?.method === 'POST') {
+        postCount += 1
+        if (postCount === 1) {
+          handlers.revokeListsConsentSession()
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'list-1',
+            name: 'Groceries',
+            scopeKind: 'room',
+            roomId: 'r1',
+            roomName: 'Kitchen',
+            roomArchived: false,
+            updatedAt: '2030-01-01T00:00:00Z',
+            items: [{ id: `i${postCount}`, text: 'Item', done: false, addedAt: '2030-01-01T00:00:00Z', addedBy: 'p1', addedByName: 'Alice' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+
+    const batchRes = await handlers.handle('app-1', 'lists.addItems', {
+      listId: 'list-1',
+      texts: ['Milk', 'Bread', 'Eggs'],
+    })
+    expect(batchRes).toEqual({ ok: false, error: 'Shared Lists access was revoked.' })
+    expect(postCount).toBe(1)
+    expect(toastSpy).toHaveBeenCalledWith('Added 1 item to Groceries.')
+    toastSpy.mockRestore()
   })
 })

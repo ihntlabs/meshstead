@@ -199,7 +199,24 @@ public static class CompactionInput
         var step = entry.Step!;
         // Reasoning is only ever on the turn being decided's own steps (MartenConversationReader), so it is counted only there.
         return CompactionPolicy.Estimate(step.Text ?? "") + CompactionPolicy.Estimate(step.Reasoning ?? "")
-            + step.Calls.Sum(c => CompactionPolicy.Estimate(c.Tool) + CompactionPolicy.Estimate(c.ArgumentsJson) + CompactionPolicy.Estimate(c.Content ?? "") + 8);
+            + step.Calls.Sum(c => CompactionPolicy.Estimate(c.Tool) + CompactionPolicy.Estimate(c.ArgumentsJson) + ((EffectivePromptChars(c) + 3) / 4) + 8);
+    }
+
+    internal static int EffectivePromptChars(StepCall c)
+    {
+        if (StepWithholding.IsWithheld(c) || string.IsNullOrEmpty(c.Content))
+            return 0;
+        if (string.Equals(c.Content, ToolOutputPruner.ClearedOutput, StringComparison.Ordinal)
+            || c.Content.StartsWith(ToolOutputPruner.ArchivedOutputPrefix, StringComparison.Ordinal)
+            || ToolOutputHydrator.IsExpiredHydratedContent(c.Content))
+            return c.Content.Length;
+        if (!string.IsNullOrEmpty(c.ContentId))
+        {
+            var fullLen = c.ContentLength ?? c.Content.Length;
+            var cap = c.CutAtChars is > 0 ? c.CutAtChars.Value : ToolOutputHydrator.DefaultMaxResultChars;
+            return Math.Max(c.Content.Length, Math.Min(fullLen, cap));
+        }
+        return c.Content.Length;
     }
 
     /// <summary>A rough size of a whole prompt: every text, attachment, call's arguments and result.</summary>
@@ -288,11 +305,15 @@ public static class CompactionInput
             if (!string.IsNullOrEmpty(step.Text)) lines.Add($"[{agentName}] {step.Text}");
             foreach (var call in step.Calls)
             {
-                var artifactId = !call.Withheld && call.Content is { Length: > 0 } content && archivedArtifactIds is not null
-                    ? ArchivedToolOutput.IdFor(step.TurnId, call.CallId)
+                var candidateId = !string.IsNullOrEmpty(call.ContentId)
+                    ? call.ContentId
+                    : ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
+                var artifactId = !call.Withheld && call.Content is { Length: > 0 } && archivedArtifactIds is not null
+                    ? candidateId
                     : null;
+                var charCount = call.ContentLength ?? call.Content?.Length ?? 0;
                 var marker = artifactId is not null && archivedArtifactIds!.Contains(artifactId)
-                    ? $"[output archived: artifact {artifactId}, {call.Content!.Length.ToString("N0", CultureInfo.InvariantCulture)} chars]"
+                    ? $"[output archived: artifact {artifactId}, {charCount.ToString("N0", CultureInfo.InvariantCulture)} chars]"
                     : SummaryPrompt.ClearedOutput;
                 lines.Add($"[{agentName} called {call.Tool}] {call.ArgumentsJson} {marker}");
             }

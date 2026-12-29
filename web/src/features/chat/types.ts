@@ -183,6 +183,11 @@ export type Thread = {
   mutedUntil?: string | null
   isMain?: boolean
   promptCache?: PromptCacheEntry[] | null
+  continuedFromThreadId?: string | null
+  continuedFromTitle?: string | null
+  continuedToThreadId?: string | null
+  continuedToTitle?: string | null
+  compactionCount?: number
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }
@@ -197,7 +202,13 @@ export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
 /** A chat's state changed (e.g. off the record): the room and the chat. */
 export type ThreadChangedEvent = { roomId: string; threadId: string }
-export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member'; disabledAt?: string | null }
+export type PersonSummary = {
+  id: string
+  displayName: string
+  role: 'Admin' | 'Member'
+  disabledAt?: string | null
+  erasedAt?: string | null
+}
 export type ModelRoutingPolicy = {
   enabled: boolean
   escalateOnHighEffort: boolean

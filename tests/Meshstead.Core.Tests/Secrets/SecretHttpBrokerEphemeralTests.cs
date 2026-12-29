@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Meshstead.Connections;
@@ -28,7 +29,7 @@ public class SecretHttpBrokerEphemeralTests
     private sealed class CapturingUpstream : IGitUpstreamTransport
     {
         public sealed record Captured(string Method, string Uri, string? Auth, string? Body);
-        public List<Captured> Requests { get; } = [];
+        public ConcurrentQueue<Captured> Requests { get; } = new();
 
         public HttpMessageHandler Create() => new Handler(this);
 
@@ -38,7 +39,7 @@ public class SecretHttpBrokerEphemeralTests
             {
                 var auth = request.Headers.TryGetValues("Authorization", out var a) ? string.Join(",", a) : null;
                 var body = request.Content is not null ? await request.Content.ReadAsStringAsync(cancellationToken) : null;
-                owner.Requests.Add(new Captured(request.Method.Method, request.RequestUri!.ToString(), auth, body));
+                owner.Requests.Enqueue(new Captured(request.Method.Method, request.RequestUri!.ToString(), auth, body));
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("ok", Encoding.UTF8, "text/plain"),
@@ -301,5 +302,79 @@ public class SecretHttpBrokerEphemeralTests
         response.ShouldNotContain("gho_expired_secret");
         upstream.Requests.ShouldBeEmpty();
         window.Record.Rows.ShouldContain(r => r.Host == "api.github.com" && r.Verdict.Refused == EgressRefusal.SecretRefreshFailed);
+    }
+
+    [Fact]
+    public async Task refuses_disallowed_url_or_body_location_for_ephemeral_secret_before_refresh()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+        var refresher = new EphemeralSecretRefresher(clock);
+        var refreshCalls = 0;
+
+        var placeholder = SecretInjectionLease.NewPlaceholder();
+        var source = new FakeEphemeralSource(
+            "conn:gh-location-guard",
+            refresher,
+            new EphemeralSecretValue("gho_expired", clock.GetUtcNow().AddSeconds(5)),
+            _ =>
+            {
+                Interlocked.Increment(ref refreshCalls);
+                return Task.FromResult(EphemeralSecretResult.Ok("gho_new", clock.GetUtcNow().AddHours(1)));
+            });
+
+        // Ephemeral entries remain strictly header-only even if opt-in flags are passed.
+        var entry = new SecretInjectionEntry("GITHUB_TOKEN", placeholder, source, ["api.github.com"], allowUrlSubstitution: true, allowBodySubstitution: true);
+        entry.AllowUrlSubstitution.ShouldBeFalse();
+        entry.AllowBodySubstitution.ShouldBeFalse();
+
+        var upstream = new CapturingUpstream();
+        var broker = new SecretHttpBroker(upstream, clock);
+        var windows = new EgressWindows(new FixedPolicy(new EgressPolicy(OrgOn: true)));
+
+        using var lease = new SecretInjectionLease([entry]);
+        using var window = await windows.OpenAsync(
+            Workspace, new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()),
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]),
+            sshAgent: null, CancellationToken.None, unattendedGuarded: false, secretInjection: lease);
+
+        // URL placeholder refused before refresh
+        {
+            using var conn = windows.Register(Workspace);
+            conn.Admit(EgressKind.Http, "api.github.com", 443, overRate: false, maxOpen: 8).ShouldBeNull();
+            var rawReq =
+                $"GET http://api.github.com:443/user?access_token={placeholder} HTTP/1.1\r\n" +
+                "Host: api.github.com\r\n" +
+                "\r\n";
+            using var wire = new DuplexMemoryStream(Encoding.UTF8.GetBytes(rawReq));
+            await broker.ServeAsync(wire, conn, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+            var response = Encoding.UTF8.GetString(wire.WrittenBytes);
+            response.ShouldStartWith("HTTP/1.1 403 Forbidden");
+            response.ShouldContain(EgressWire.Says(EgressRefusal.SecretLocationNotAllowed));
+        }
+
+        // Body placeholder refused before refresh
+        {
+            using var conn = windows.Register(Workspace);
+            conn.Admit(EgressKind.Http, "api.github.com", 443, overRate: false, maxOpen: 8).ShouldBeNull();
+            var json = $$"""{"token":"{{placeholder}}"}""";
+            var rawReq =
+                "POST http://api.github.com:443/user HTTP/1.1\r\n" +
+                "Host: api.github.com\r\n" +
+                "Content-Type: application/json\r\n" +
+                $"Content-Length: {Encoding.UTF8.GetByteCount(json)}\r\n" +
+                "\r\n" +
+                json;
+            using var wire = new DuplexMemoryStream(Encoding.UTF8.GetBytes(rawReq));
+            await broker.ServeAsync(wire, conn, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+            var response = Encoding.UTF8.GetString(wire.WrittenBytes);
+            response.ShouldStartWith("HTTP/1.1 403 Forbidden");
+            response.ShouldContain(EgressWire.Says(EgressRefusal.SecretLocationNotAllowed));
+        }
+
+        refreshCalls.ShouldBe(0);
+        upstream.Requests.ShouldBeEmpty();
+        window.Record.Rows.ShouldContain(r => r.Host == "api.github.com" && r.Verdict.Refused == EgressRefusal.SecretLocationNotAllowed);
     }
 }

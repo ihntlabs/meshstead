@@ -14,17 +14,13 @@ public static class ResumeJobEndpoint
         JobGate.OwnedAsync(jobId, caller, session, ct);
 
     /// <summary>
-    /// <see cref="JobChanges.Resume"/> decides, from the clock: the next run is the first one strictly after now, and a paused one-shot
-    /// whose time has passed is refused with the sentence that says so. A refusal is a 409 problem with that sentence as its title.
+    /// Pure guard via <see cref="JobChanges.WhyNotResume(Job, DateTimeOffset)"/>: a paused one-shot whose time has passed is refused with a 409 problem.
     /// </summary>
-    // Idiom deviation: Validate applies the transition, for the reason given at PauseJobEndpoint.Validate.
-    public static ProblemDetails Validate([NotBody] Job job, TimeProvider clock)
-    {
-        var (_, refusal) = JobChanges.Resume(job, clock.GetUtcNow());
-        return refusal is null ? WolverineContinue.NoProblems : Refusals.Conflict(refusal);
-    }
+    public static ProblemDetails Validate([NotBody] Job job, TimeProvider clock) =>
+        JobChanges.WhyNotResume(job, clock.GetUtcNow()) is { } refusal ? Refusals.Conflict(refusal) : WolverineContinue.NoProblems;
 
-    /// <summary>Stores the resumed job in the endpoint's one commit. 204.</summary>
+    /// <summary>Applies the resume and stores the job in the endpoint's one commit. 204.</summary>
     [WolverinePost("/api/jobs/{jobId}/resume"), EmptyResponse]
-    public static Update<Job> Post([NotBody] Job job) => Storage.Update(job);
+    public static Update<Job> Post([NotBody] Job job, TimeProvider clock) =>
+        Storage.Update(JobChanges.ApplyResume(job, clock.GetUtcNow()));
 }

@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Patching;
 using JasperFx.Events;
 using Meshstead.Delivery;
 using Meshstead.Jobs;
@@ -91,7 +92,16 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             // A turn that ended may have changed its workspace: its files are measured once it is over.
             var settled = Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList());
             foreach (var ended in settled)
+            {
                 await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
+                session.Delete<TurnLeaseRecord>(ended);
+                // Ephemeral reasoning is only replayed on later steps of the same turn (PromptBuilder.AddStep).
+                // Clear it from TurnStepRecord once the turn settles so thinking/encrypted blobs are not kept indefinitely.
+                session.Patch<TurnStepRecord>(s => s.ThreadId == threadId && s.TurnId == ended)
+                    .Delete(s => s.Reasoning!)
+                    .Delete(s => s.ReasoningItems!)
+                    .Delete(s => s.ReasoningSource!);
+            }
             var records = await SettledRecordsAsync(session, record, settled, ct);
             // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
             foreach (var ended in JobRunsEnded(records, stream.Events.Select(e => e.Data).ToList(), settled))
@@ -104,6 +114,21 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             {
                 foreach (var parked in appendedData.OfType<TurnParked>())
                     await outbox.PublishAsync(new CardTurnParked(parkedCardId, parked.TurnId));
+                foreach (var resumed in appendedData.OfType<TurnResumed>())
+                    await outbox.PublishAsync(new CardTurnResumed(parkedCardId, resumed.TurnId));
+            }
+            var skippedTurns = appendedData.OfType<TurnSkipped>().Select(s => s.TurnId).Distinct().ToList();
+            if (skippedTurns.Count > 0)
+            {
+                var skippedRecords = await SettledRecordsAsync(session, record, skippedTurns, ct);
+                foreach (var skippedTurnId in skippedTurns)
+                {
+                    if (skippedRecords.TryGetValue(skippedTurnId, out var skippedRec)
+                        && Initiators.BoardCardOf(skippedRec.InitiatedBy) is { } skippedCardId)
+                    {
+                        await outbox.PublishAsync(new CardTurnEnded(skippedCardId, skippedTurnId, JobEndings.Failed));
+                    }
+                }
             }
             // Every agent reply posted here cascades a durable delivery request in the same commit.
             foreach (var delivery in ReplyDeliveries(records, stream.Events.Select(e => e.Data).ToList()))

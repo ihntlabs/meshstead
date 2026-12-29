@@ -1327,14 +1327,44 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_11()
+    public async Task status_reports_protocol_12()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(11);
+        status!.Protocol.ShouldBe(12);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
+    }
+
+    [Fact]
+    public async Task list_workspaces_returns_runner_keys_and_maps_errors()
+    {
+        var roomKey = WorkspaceKey.ForRoom(Guid.NewGuid());
+        var personKey = WorkspaceKey.ForPerson(Guid.NewGuid(), "jules");
+        var runner = new FakeRunner { Workspaces = [personKey, roomKey] };
+        await using var host = await Start(runner);
+
+        var list = await Client(host).GetFromJsonAsync<WorkspaceList>("/v1/workspaces");
+        list!.Workspaces.ShouldBe([personKey, roomKey]);
+        runner.ListWorkspacesCalls.ShouldBe(1);
+
+        runner.Throws = new InvalidOperationException("boom");
+        using var err = await Client(host).GetAsync("/v1/workspaces");
+        err.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await Problem(err)).Title.ShouldBe(SandboxApi.CouldNotRun);
+    }
+
+    [Fact]
+    public async Task with_no_backend_list_workspaces_is_refused_with_503()
+    {
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=none"]);
+        builder.Logging.ClearProviders();
+        await using var host = await AlbaHost.For(builder, SandboxHost.Configure);
+
+        using var response = await Client(host).GetAsync("/v1/workspaces");
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().ShouldBe(BackendSelection.DisabledExplicit);
     }
 
     /// <summary>The wire names of protocol 4's fields, as the core reads them; a sandbox that says none of them sends them as null.</summary>

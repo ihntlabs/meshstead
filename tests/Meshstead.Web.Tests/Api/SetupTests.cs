@@ -26,7 +26,8 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
         admin.OrgId.ShouldBe(org.Id);
         admin.HasLogin.ShouldBeFalse();
 
-        var invite = await q.LoadAsync<Invite>(setup.InviteCode);
+        (await q.LoadAsync<Invite>(setup.InviteCode)).ShouldBeNull();
+        var invite = await q.LoadAsync<Invite>(Invite.HashCode(setup.InviteCode));
         invite.ShouldNotBeNull();
         invite.PersonId.ShouldBe(setup.PersonId);
         invite.UsedAt.ShouldBeNull();

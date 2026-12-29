@@ -152,7 +152,8 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         var run = (await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).ToListAsync()).ShouldHaveSingleItem();
         run.AllowedTools.ShouldBe(["current_time"]);
-        var refusedCall = run.Steps.First().Calls.ShouldHaveSingleItem();
+        var steps = await ThreadActivityReader.StepsOfRunAsync(q, run.Id);
+        var refusedCall = steps.First().Calls.ShouldHaveSingleItem();
         refusedCall.Outcome.ShouldBe(ToolOutcome.Refused);
         refusedCall.Content.ShouldContain("not in this subagent's allowed toolset");
     }
@@ -253,7 +254,8 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
 
         await using var q = f.Query();
         var run = (await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).ToListAsync()).ShouldHaveSingleItem();
-        var call = run.Steps.First().Calls.ShouldHaveSingleItem();
+        var steps = await ThreadActivityReader.StepsOfRunAsync(q, run.Id);
+        var call = steps.First().Calls.ShouldHaveSingleItem();
         call.Outcome.ShouldBe(ToolOutcome.Denied);
         call.Content.ShouldContain("destructive");
 

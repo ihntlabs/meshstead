@@ -41,7 +41,7 @@ public sealed record AdminMailCalNotifyAccepted(Guid AccountId) : AcceptResponse
 [Authorize(Policy = Policies.Admin)]
 public static class ListAdminMailCalAccountsEndpoint
 {
-    public static async Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+    public static async Task<IReadOnlyList<MailCalAccountView>> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
         MailCalAccountStore store,
@@ -49,12 +49,13 @@ public static class ListAdminMailCalAccountsEndpoint
     {
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
         if (org is not null && !org.IsPluginEnabled(MailCalendarPlugin.PluginId)) return [];
-        return await store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+        var orgId = new OrgId(caller.OrgId);
+        var accounts = await store.ListSharedInOrgAsync(orgId, ct);
+        return await MailCalAccountView.ListOfAsync(orgId, accounts, store, ct);
     }
 
     [WolverineGet("/api/admin/mail-calendar")]
-    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
-        [.. accounts.Select(MailCalAccountView.Of)];
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccountView> views) => views;
 }
 
 [Authorize(Policy = Policies.Admin)]
@@ -132,7 +133,7 @@ public static class PutAdminMailCalAccountEndpoint
         AdminMailCalAccountInput input,
         [NotBody] PutMailCalPlan plan) =>
         (
-            MailCalAccountView.Of(plan.Upsert.Account),
+            MailCalAccountView.Of(plan.Upsert.Account, plan.HasSiblingGoogleAddress),
             plan.Upsert.ToOp(),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
             plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
@@ -142,18 +143,35 @@ public static class PutAdminMailCalAccountEndpoint
 [Authorize(Policy = Policies.Admin)]
 public static class DeleteAdminMailCalAccountEndpoint
 {
-    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+    public static async Task<(ProblemDetails, DeleteMailCalAccountPlan?)> LoadAsync(
         Guid id,
         [NotBody] Person caller,
         MailCalAccountStore store,
+        OAuthRevocationStore revocations,
+        IOAuthAppCatalog catalog,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
-        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+        if (account is null)
+            return (Refusals.NotFound(), null);
+
+        var revocation = await revocations.PrepareForMailCalAsync(account, store, catalog, clock.GetUtcNow(), ct);
+        return (WolverineContinue.NoProblems, new DeleteMailCalAccountPlan(account, revocation));
     }
 
     [WolverineDelete("/api/admin/mail-calendar/{id}"), EmptyResponse]
-    public static IMartenOp Delete([NotBody] MailCalAccount account) => MailCalAccountStore.DeleteOp(account);
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Delete([NotBody] DeleteMailCalAccountPlan plan)
+    {
+        List<IMartenOp> ops = [MailCalAccountStore.DeleteOp(plan.Account)];
+        var cascade = new OutgoingMessages();
+        if (plan.Revocation is not null)
+        {
+            ops.Add(plan.Revocation.ToOp());
+            cascade.Add(plan.Revocation.Message);
+        }
+        return (ops, cascade);
+    }
 }
 
 [Authorize(Policy = Policies.Admin)]
@@ -221,7 +239,7 @@ public static class NotifyAdminMailCalAccountEndpoint
 [Authorize(Policy = Policies.Admin)]
 public static class SetAdminMailCalAccessModeEndpoint
 {
-    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+    public static async Task<(ProblemDetails, LoadedMailCalAccount?)> LoadAsync(
         Guid id,
         SetMailAccessModeInput? input,
         [NotBody] Person caller,
@@ -238,18 +256,20 @@ public static class SetAdminMailCalAccessModeEndpoint
             return (Refusals.BadRequest("Calendar-only accounts do not have a mail access mode."), null);
         if (input is null || !MailCalRules.TryParseAccessMode(input.MailAccessMode, out _))
             return (Refusals.BadRequest("Mail access mode must be 'full', 'draft_only', or 'read_only'."), null);
-        return (WolverineContinue.NoProblems, account);
+        var hasSibling = await MailCalAccountView.HasSiblingGoogleAddressAsync(account, store, ct);
+        return (WolverineContinue.NoProblems, new LoadedMailCalAccount(account, hasSibling));
     }
 
     [WolverinePut("/api/admin/mail-calendar/{id}/access-mode")]
     public static (MailCalAccountView, Update<MailCalAccount>) Put(
         SetMailAccessModeInput input,
-        [NotBody] MailCalAccount account,
+        [NotBody] LoadedMailCalAccount loaded,
         TimeProvider clock)
     {
+        var account = loaded.Account;
         MailCalRules.TryParseAccessMode(input.MailAccessMode, out var mode);
         account.MailAccessMode = mode;
         account.UpdatedAt = clock.GetUtcNow();
-        return (MailCalAccountView.Of(account), Storage.Update(account));
+        return (MailCalAccountView.Of(account, loaded.HasSiblingGoogleAddress), Storage.Update(account));
     }
 }

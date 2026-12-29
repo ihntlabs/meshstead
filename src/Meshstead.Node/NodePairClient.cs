@@ -14,10 +14,18 @@ public static class NodePairClient
 {
     public sealed record ExchangeOutcome(bool Ok, NodeCredentials? Credentials = null, string? Error = null);
 
+    public static Task<ExchangeOutcome> ExchangeAsync(
+        string serverUrl,
+        string code,
+        string? deviceName,
+        CancellationToken ct = default) =>
+        ExchangeAsync(serverUrl, code, deviceName, allowInsecureHttp: false, ct);
+
     public static async Task<ExchangeOutcome> ExchangeAsync(
         string serverUrl,
         string code,
         string? deviceName,
+        bool allowInsecureHttp,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(code))
@@ -25,6 +33,13 @@ public static class NodePairClient
 
         if (!Uri.TryCreate(serverUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             return new ExchangeOutcome(false, Error: "Server URL must be an absolute http:// or https:// address.");
+
+        if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !uri.IsLoopback && !allowInsecureHttp)
+        {
+            return new ExchangeOutcome(
+                false,
+                Error: "Plain http:// pairing is only allowed for localhost. Use https://, or pass --insecure-http (or set MESHSTEAD_NODE_INSECURE_HTTP=1) on a trusted LAN.");
+        }
 
         var exchangeUri = new Uri(uri.ToString().TrimEnd('/') + "/api/node/pair/exchange");
         var payload = new NodePairExchangeRequest(

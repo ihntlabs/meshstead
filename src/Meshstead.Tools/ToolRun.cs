@@ -10,6 +10,7 @@ namespace Meshstead.Tools;
 public sealed class ToolRun
 {
     public string Id { get; set; } = "";
+    public Guid? ThreadId { get; set; }
     public string Tool { get; set; } = "";
     public DateTimeOffset StartedAt { get; set; }
 

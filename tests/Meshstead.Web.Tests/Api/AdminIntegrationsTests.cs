@@ -258,8 +258,8 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
             return (400, "", []);
         });
 
-        // Add LAN MCP server with bearer secret: auto-approves InternalDestination & discovers tools.
-        var saveRes = await f.Host.Scenario(s =>
+        // Adding a new MCP server without explicit trust (or with blank trust) returns 400.
+        await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
             s.Put.Json(new
@@ -269,11 +269,56 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
                 authKind = "bearer",
                 secret,
             }).ToUrl("/api/admin/mcp/playwright");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                name = "Playwright",
+                url = "http://192.168.1.50:8931/mcp",
+                authKind = "bearer",
+                secret,
+                trust = "",
+            }).ToUrl("/api/admin/mcp/playwright");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Add LAN MCP server with bearer secret & explicit trust: auto-approves InternalDestination & discovers tools.
+        var saveRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                name = "Playwright",
+                url = "http://192.168.1.50:8931/mcp",
+                authKind = "bearer",
+                secret,
+                trust = "trusted",
+            }).ToUrl("/api/admin/mcp/playwright");
             s.StatusCodeShouldBe(200);
         });
         var saveBody = saveRes.ReadAsText();
         saveBody.ShouldContain("mcp_playwright_get_title");
         saveBody.ShouldNotContain(secret);
+
+        // Editing an existing MCP server without trust preserves its existing trust level.
+        var editRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                name = "Playwright",
+                url = "http://192.168.1.50:8931/mcp",
+                authKind = "bearer",
+            }).ToUrl("/api/admin/mcp/playwright");
+            s.StatusCodeShouldBe(200);
+        });
+        using (var editDoc = JsonDocument.Parse(editRes.ReadAsText()))
+        {
+            editDoc.RootElement.GetProperty("trust").GetString().ShouldBe("trusted");
+        }
 
         // Secret never appears in GET list either.
         var listBody = (await f.Host.Scenario(s =>
@@ -421,6 +466,7 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
                 args = new[] { "-y", "@example/mcp" },
                 env = new Dictionary<string, string> { ["DEMO_API_KEY"] = envSecret },
                 plainEnv = new Dictionary<string, string> { ["SQLITE_PATH"] = "/workspace/demo.db" },
+                trust = "trusted",
             }).ToUrl("/api/admin/mcp/demo_stdio");
             s.StatusCodeShouldBe(200);
         });
@@ -474,14 +520,33 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
         });
         syncRes.ReadAsText().ShouldContain("mcp_demo_stdio_write_note");
 
-        // Deleting deletes isolated m- sandbox workspace cleanly.
-        await f.Host.Scenario(s =>
+        // Assign a tool from demo_stdio to an agent; deleting via HTTP must strip it and cascade RemoveWorkspace.
+        Guid orgId;
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            s.AsPerson(fam.Jeff);
-            s.Delete.Url("/api/admin/mcp/demo_stdio");
-            s.StatusCodeShouldBe(204);
-        });
+            orgId = (await session.LoadAsync<ConversationThread>(fam.PJThread))!.OrgId;
+            var agent = await session.Query<AgentDefinition>().FirstAsync(a => a.OrgId == orgId);
+            agent.Tools = [.. agent.Tools, "mcp_demo_stdio_write_note"];
+            session.Store(agent);
+            await session.SaveChangesAsync();
+        }
+
+        // Deleting deletes isolated m- sandbox workspace cleanly via durable RemoveWorkspace cascade.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Delete.Url("/api/admin/mcp/demo_stdio");
+                s.StatusCodeShouldBe(204);
+            });
+        }));
         f.Sandbox.DeletedWorkspaces.Any(Meshstead.Sandbox.Protocol.WorkspaceKey.IsMcp).ShouldBeTrue();
+        await using (var q = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession())
+        {
+            var agents = await q.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync();
+            agents.ShouldNotContain(a => a.Tools.Any(t => t.StartsWith("mcp_demo_stdio_", StringComparison.Ordinal)));
+        }
     }
 
     [Fact]
@@ -519,7 +584,7 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
         var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(searchCmd);
         var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
         executed.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        executed.Content.ShouldContain("@playwright/mcp@latest");
+        executed.Content.ShouldContain("@playwright/mcp@0.0.88");
     }
 
     [Fact]
@@ -616,7 +681,7 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
         });
 
         // 5. Register demands single-call Scope.Org approval (no TurnKey / StandingKey / raw secret leak).
-        var registerArgs = """{"name":"Demo Registry Server","url":"http://192.168.1.50:8931/mcp","auth_kind":"bearer","secret_name":"MCP_DEMO_TOKEN"}""";
+        var registerArgs = """{"name":"Demo Registry Server","url":"http://192.168.1.50:8931/mcp","auth_kind":"bearer","secret_name":"MCP_DEMO_TOKEN","trust":"trusted"}""";
         var wire = (Guid turnId) => new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turnId, [Initiators.Person(new PersonId(fam.Jeff))]);
 
         var turnReg = Guid.NewGuid();

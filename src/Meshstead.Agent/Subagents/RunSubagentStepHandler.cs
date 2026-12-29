@@ -58,6 +58,7 @@ public static class RunSubagentStepHandler
         ISubagentWorktreeManager? worktrees = null)
     {
         SubagentRun? run;
+        IReadOnlyList<SubagentStepRecord> steps;
         ConversationThread? thread;
         Room? room;
         AgentDefinition? targetAgent;
@@ -78,6 +79,7 @@ public static class RunSubagentStepHandler
                 return;
 
             var batch = q.CreateBatchQuery();
+            var stepsRead = ThreadActivityReader.QueueStepsOfRun(batch, cmd.RunId);
             var threadRead = batch.Load<ConversationThread>(run.ParentThreadId);
             var roomRead = batch.Load<Room>(run.RoomId);
             var targetAgentRead = batch.Load<AgentDefinition>(run.TargetAgentId);
@@ -88,6 +90,7 @@ public static class RunSubagentStepHandler
             var mcpRead = batch.Query<McpServer>().Where(m => m.OrgId == run.OrgId && m.Enabled).ToList();
             await batch.Execute(ct);
 
+            steps = await stepsRead;
             thread = await threadRead;
             room = await roomRead;
             targetAgent = await targetAgentRead;
@@ -105,9 +108,9 @@ public static class RunSubagentStepHandler
             return;
         }
 
-        if (targetAgent is null || targetAgent.OrgId != run.OrgId)
+        if (!AgentRules.CanRun(targetAgent, run.OrgId))
         {
-            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found.", clock, ct);
+            await FinishRunAsync(store, scopes, cmd.RunId, cmd.LeaseId, SubagentStatus.Failed, null, $"Target agent '{run.TargetAgentId}' was not found or is archived.", clock, ct);
             return;
         }
 
@@ -193,9 +196,19 @@ public static class RunSubagentStepHandler
             var hasNextProvider = pick.Entry + 1 < baseAgent.Chain.Count;
 
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
+            IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs =
+                new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+            var hydratedSteps = steps;
+            if (artifacts is not null && steps.Count > 0)
+            {
+                var contentIds = ToolOutputHydrator.CollectSubagentContentIds(steps);
+                if (contentIds.Count > 0)
+                    hydratedOutputs = await artifacts.ReadBatchForAsync(contentIds, turnCtx, ct);
+                hydratedSteps = ToolOutputHydrator.HydrateSubagentSteps(steps, hydratedOutputs, includeReadHint: true);
+            }
             var prunedOutputs = await PruneAndArchiveStepsAsync(
-                run, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
-            var prompt = BuildCleanPrompt(run, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
+                run, hydratedSteps, hydratedOutputs, currentAudience, orgSnapshot, compactionSettings, thread.OffRecord ? null : artifacts, clock, logger, ct);
+            var prompt = BuildCleanPrompt(run, hydratedSteps, activeAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot, prunedOutputs);
 
             IChatClient client;
             try
@@ -315,7 +328,7 @@ public static class RunSubagentStepHandler
                 var finalStatus = string.IsNullOrWhiteSpace(assistantText) ? SubagentStatus.Failed : SubagentStatus.Completed;
                 if (run.Git is not null && worktrees is not null)
                 {
-                    await worktrees.ProbeStatusAsync(turnCtx, run, currentAudience, orgSnapshot, ct);
+                    await worktrees.ProbeStatusAsync(turnCtx, run, steps, currentAudience, orgSnapshot, ct);
                     if (finalStatus == SubagentStatus.Completed)
                         await worktrees.CleanupIfCleanAsync(turnCtx, run, ct);
                 }
@@ -374,7 +387,7 @@ public static class RunSubagentStepHandler
             .Where(c => c.SpawnedChildRunId is not null)
             .Select(c => c.SpawnedChildRunId!.Value)
             .ToList();
-        var usedIds = run.Steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
+        var usedIds = steps.SelectMany(s => s.Calls).Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
 
         foreach (var reqCall in pendingStep.RequestedCalls)
         {
@@ -420,6 +433,9 @@ public static class RunSubagentStepHandler
                     Truncated = exec.Truncated,
                     Withheld = exec.Withheld,
                     SpawnedChildRunId = exec.SpawnedChildRunId,
+                    ContentId = exec.ContentId,
+                    ContentLength = exec.ContentLength,
+                    CutAtChars = exec.CutAtChars,
                 };
             }
 
@@ -432,8 +448,13 @@ public static class RunSubagentStepHandler
                 return;
         }
 
-        var stepRecord = new SubagentStep
+        var stepRecord = new SubagentStepRecord
         {
+            Id = SubagentStepRecord.IdFor(run.Id, cmd.Step),
+            RunId = run.Id,
+            OrgId = run.OrgId,
+            RoomId = run.RoomId,
+            ParentThreadId = run.ParentThreadId,
             Step = cmd.Step,
             AssistantText = pendingStep.AssistantText,
             Reasoning = pendingStep.Reasoning,
@@ -444,13 +465,8 @@ public static class RunSubagentStepHandler
 
         if (run.Git is not null && worktrees is not null && cmd.Step % ISubagentWorktreeManager.ProbeIntervalSteps == 0)
         {
-            var probeRun = new SubagentRun
-            {
-                Id = run.Id,
-                Steps = [.. run.Steps, stepRecord],
-                Git = run.Git,
-            };
-            await worktrees.ProbeStatusAsync(turnCtx, probeRun, currentAudience, orgSnapshot, ct);
+            IReadOnlyList<SubagentStepRecord> allSteps = [.. steps, stepRecord];
+            await worktrees.ProbeStatusAsync(turnCtx, run, allSteps, currentAudience, orgSnapshot, ct);
         }
 
         await CommitStepAsync(store, scopes, cmd, stepRecord, spawnedChildren, turnSettings, subagentSettings, clock, ct, run.Git);
@@ -535,7 +551,7 @@ public static class RunSubagentStepHandler
         IDocumentStore store,
         IServiceScopeFactory scopes,
         RunSubagentStep cmd,
-        SubagentStep stepRecord,
+        SubagentStepRecord stepRecord,
         List<Guid> spawnedChildren,
         TurnSettings turnSettings,
         SubagentSettings subagentSettings,
@@ -544,9 +560,7 @@ public static class RunSubagentStepHandler
         SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running || run.Step != cmd.Step - 1)
@@ -555,7 +569,7 @@ public static class RunSubagentStepHandler
             return;
 
         var now = clock.GetUtcNow();
-        run.Steps.Add(stepRecord);
+        session.Store(stepRecord);
         run.Step = cmd.Step;
         run.PendingStep = null;
         run.LastCheckpointAt = now;
@@ -575,47 +589,28 @@ public static class RunSubagentStepHandler
             session.Store(run);
             var childRuns = await session.LoadManyAsync<SubagentRun>(ct, spawnedChildren);
             var childById = childRuns.ToDictionary(c => c.Id);
-            if (outbox is not null)
-            {
-                foreach (var childId in spawnedChildren)
-                {
-                    if (childById.TryGetValue(childId, out var child) && child.CanResume)
-                    {
-                        await outbox.PublishAsync(new ResumeSubagentRun(childId));
-                        continue;
-                    }
-                    var delay = child is not null
-                        ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
-                        : TimeSpan.Zero;
-                    if (delay > TimeSpan.Zero)
-                        await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
-                    else
-                        await outbox.PublishAsync(new StartSubagentRun(childId));
-                }
-                await session.SaveChangesAsync(ct);
-            }
-            else
-            {
-                await session.SaveChangesAsync(ct);
-                if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                scopes,
+                session,
+                async outbox =>
                 {
                     foreach (var childId in spawnedChildren)
                     {
                         if (childById.TryGetValue(childId, out var child) && child.CanResume)
                         {
-                            await bus.PublishAsync(new ResumeSubagentRun(childId));
+                            await outbox.PublishAsync(new ResumeSubagentRun(childId));
                             continue;
                         }
                         var delay = child is not null
                             ? SubagentDelegationPolicy.ComputeStaggerDelay(child.SiblingIndex, subagentSettings)
                             : TimeSpan.Zero;
                         if (delay > TimeSpan.Zero)
-                            await bus.ScheduleAsync(new StartSubagentRun(childId), delay);
+                            await outbox.ScheduleAsync(new StartSubagentRun(childId), delay);
                         else
-                            await bus.PublishAsync(new StartSubagentRun(childId));
+                            await outbox.PublishAsync(new StartSubagentRun(childId));
                     }
-                }
-            }
+                },
+                ct);
             if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } childNotifier)
                 await childNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
             return;
@@ -629,21 +624,15 @@ public static class RunSubagentStepHandler
 
         var next = new RunSubagentStep(run.Id, cmd.Step + 1, LeaseId: newLeaseId);
         var check = new CheckSubagentRun(run.Id, cmd.Step + 1, newLeaseId, newLeaseExpiresAt);
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(next);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.PublishAsync(next);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-            }
-        }
+                await outbox.PublishAsync(next);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+            },
+            ct);
         if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } stepNotifier)
             await stepNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
@@ -658,10 +647,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -682,23 +668,16 @@ public static class RunSubagentStepHandler
         var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
         var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.ScheduleAsync(next, delay);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await outbox.PublishAsync(notice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.ScheduleAsync(next, delay);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-                await bus.PublishAsync(notice);
-            }
-        }
+                await outbox.ScheduleAsync(next, delay);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+                await outbox.PublishAsync(notice);
+            },
+            ct);
     }
 
     private static async Task<bool> MoveProviderAsync(
@@ -710,10 +689,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -735,23 +711,16 @@ public static class RunSubagentStepHandler
         var check = new CheckSubagentRun(run.Id, cmd.Step, newLeaseId, newLeaseExpiresAt);
         var notice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(next);
-            await outbox.ScheduleAsync(check, newLeaseExpiresAt);
-            await outbox.PublishAsync(notice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            async outbox =>
             {
-                await bus.PublishAsync(next);
-                await bus.ScheduleAsync(check, newLeaseExpiresAt);
-                await bus.PublishAsync(notice);
-            }
-        }
+                await outbox.PublishAsync(next);
+                await outbox.ScheduleAsync(check, newLeaseExpiresAt);
+                await outbox.PublishAsync(notice);
+            },
+            ct);
 
         return true;
     }
@@ -765,10 +734,7 @@ public static class RunSubagentStepHandler
         TimeProvider clock,
         CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(runId, ct);
         if (run is null || run.Status != SubagentStatus.Running)
@@ -789,21 +755,11 @@ public static class RunSubagentStepHandler
         var parentNotice = new SubagentRunCompleted(run.Id, run.ParentThreadId);
         var activityNotice = new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId);
 
-        if (outbox is not null)
-        {
-            await outbox.PublishAsync(parentNotice);
-            await outbox.PublishAsync(activityNotice);
-            await session.SaveChangesAsync(ct);
-        }
-        else
-        {
-            await session.SaveChangesAsync(ct);
-            if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-            {
-                await bus.PublishAsync(parentNotice);
-                await bus.PublishAsync(activityNotice);
-            }
-        }
+        await MartenOutboxCommit.CommitWithMessagesAsync(
+            scopes,
+            session,
+            [parentNotice, activityNotice],
+            ct);
     }
 
     private static async Task FinishRunAsync(
@@ -822,9 +778,7 @@ public static class RunSubagentStepHandler
         SubagentGitStatus? gitStatus = null)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var outbox = scope.ServiceProvider.GetService<IMartenOutbox>();
         await using var session = store.LightweightSession();
-        outbox?.Enroll(session);
 
         var run = await session.LoadAsync<SubagentRun>(runId, ct);
         if (run is null || run.Status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled)
@@ -835,8 +789,13 @@ public static class RunSubagentStepHandler
         var now = clock.GetUtcNow();
         if (finalStep is { } step && run.Step < step)
         {
-            run.Steps.Add(new SubagentStep
+            session.Store(new SubagentStepRecord
             {
+                Id = SubagentStepRecord.IdFor(run.Id, step),
+                RunId = run.Id,
+                OrgId = run.OrgId,
+                RoomId = run.RoomId,
+                ParentThreadId = run.ParentThreadId,
                 Step = step,
                 AssistantText = resultSummary,
                 Reasoning = reasoning,
@@ -862,18 +821,11 @@ public static class RunSubagentStepHandler
             run.Git = gitStatus;
         session.Store(run);
 
-        var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed;
-        if (publishCompletion && outbox is not null)
-        {
-            await outbox.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));
-            await session.SaveChangesAsync(ct);
-        }
+        var publishCompletion = status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled;
+        if (publishCompletion)
+            await MartenOutboxCommit.CommitWithMessageAsync(scopes, session, new SubagentRunCompleted(run.Id, run.ParentThreadId), ct);
         else
-        {
             await session.SaveChangesAsync(ct);
-            if (publishCompletion && scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
-                await bus.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));
-        }
         if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } notifier)
             await notifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
@@ -891,6 +843,8 @@ public static class RunSubagentStepHandler
 
     private static async Task<IReadOnlyDictionary<(int Step, string CallId), string>?> PruneAndArchiveStepsAsync(
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
+        IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs,
         IReadOnlySet<PersonId> audience,
         OrgSnapshot orgSnapshot,
         CompactionSettings? compactionSettings,
@@ -900,10 +854,10 @@ public static class RunSubagentStepHandler
         CancellationToken ct)
     {
         var compaction = compactionSettings ?? new CompactionSettings();
-        if (run.Steps.Count <= compaction.PruneKeepRecentSteps)
+        if (steps.Count <= compaction.PruneKeepRecentSteps)
             return null;
 
-        var ordered = run.Steps.OrderBy(s => s.Step).ToList();
+        var ordered = steps.OrderBy(s => s.Step).ToList();
         var turnSteps = ordered.Select(s => new TurnStepRecord
         {
             Id = $"{run.Id:N}:{s.Step}",
@@ -921,6 +875,9 @@ public static class RunSubagentStepHandler
                 Scope = c.Scope,
                 Truncated = c.Truncated,
                 Withheld = c.Withheld,
+                ContentId = c.ContentId,
+                ContentLength = c.ContentLength,
+                CutAtChars = c.CutAtChars,
             })],
         }).ToList();
 
@@ -934,6 +891,7 @@ public static class RunSubagentStepHandler
         Func<TurnStepRecord, StepCall, string?>? resolveArtifactId = null;
         if (artifacts is not null)
         {
+            var liveArtifactIds = new HashSet<string>(StringComparer.Ordinal);
             var toArchive = new List<ArchivedToolOutput>(prunable.Count);
             foreach (var (_, call) in prunable)
             {
@@ -943,6 +901,13 @@ public static class RunSubagentStepHandler
                     || !VisibilityPolicy.UsableFor(audience, Visibility.Of(parsedScope), orgSnapshot))
                     continue;
 
+                if (!string.IsNullOrEmpty(call.ContentId))
+                {
+                    if (hydratedOutputs.ContainsKey(call.ContentId))
+                        liveArtifactIds.Add(call.ContentId);
+                    continue;
+                }
+
                 toArchive.Add(new ArchivedToolOutput(
                     ArchivedToolOutput.IdFor(run.Id, call.CallId),
                     run.OrgId,
@@ -950,7 +915,8 @@ public static class RunSubagentStepHandler
                     call.Scope,
                     call.Content,
                     run.Id,
-                    clock.GetUtcNow()));
+                    clock.GetUtcNow(),
+                    run.ParentThreadId));
             }
 
             if (toArchive.Count > 0)
@@ -958,12 +924,8 @@ public static class RunSubagentStepHandler
                 try
                 {
                     await artifacts.EnsureArchivedBatchAsync(toArchive, ct);
-                    var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                    resolveArtifactId = (_, call) =>
-                    {
-                        var id = ArchivedToolOutput.IdFor(run.Id, call.CallId);
-                        return archivedIds.Contains(id) ? id : null;
-                    };
+                    foreach (var a in toArchive)
+                        liveArtifactIds.Add(a.Id);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -972,6 +934,17 @@ public static class RunSubagentStepHandler
                         string.Join(", ", toArchive.Select(a => a.Id)),
                         e.GetType().Name);
                 }
+            }
+
+            if (liveArtifactIds.Count > 0)
+            {
+                resolveArtifactId = (_, call) =>
+                {
+                    var id = !string.IsNullOrEmpty(call.ContentId)
+                        ? call.ContentId
+                        : ArchivedToolOutput.IdFor(run.Id, call.CallId);
+                    return liveArtifactIds.Contains(id) ? id : null;
+                };
             }
         }
 
@@ -998,6 +971,7 @@ public static class RunSubagentStepHandler
 
     internal static IList<ChatMessage> BuildCleanPrompt(
         SubagentRun run,
+        IReadOnlyList<SubagentStepRecord> steps,
         AgentDefinition targetAgent,
         string? orgName,
         IReadOnlyList<ToolDefinition> offered,
@@ -1073,7 +1047,7 @@ public static class RunSubagentStepHandler
                 || VisibilityPolicy.UsableFor(audience, RecordVisibility.From(call.Scope), orgSnapshot));
 
         var redactAfterStep = false;
-        foreach (var step in run.Steps.OrderBy(s => s.Step))
+        foreach (var step in steps.OrderBy(s => s.Step))
         {
             var stepWithheldRetroactively = redactAfterStep || step.Calls.Any(c => !c.Withheld && !IsCallUsable(c));
             if (stepWithheldRetroactively) redactAfterStep = true;

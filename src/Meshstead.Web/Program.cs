@@ -226,7 +226,7 @@ builder.Services.AddSingleton<Meshstead.Advisors.IAdvisorService, Meshstead.Agen
 builder.Services.AddSingleton<Meshstead.Tools.Mcp.IMcpElicitationNotifier, Meshstead.Web.Mcp.HubMcpElicitationNotifier>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 builder.Services.AddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.Web.ImageGen.ChatGptAccountImageGenAccess>();
-builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Decisions.DecisionTransport>();
+builder.Services.AddSingleton<Meshstead.Decisions.IDecisionTransport, Meshstead.Tools.GuardedDecisionTransport>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.GeminiDecisionProvider>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProvider, Meshstead.Decisions.JevDecisionProvider>();
 builder.Services.AddSingleton<Meshstead.Decisions.IDecisionProviderResolver, Meshstead.Web.Decisions.ProviderDirectoryDecisionResolver>();
@@ -447,6 +447,7 @@ builder.Services.AddHttpClient("oauth-connect", client => client.Timeout = TimeS
     })
     .RemoveAllLoggers();
 builder.Services.AddSingleton<Meshstead.Web.OAuth.IOAuthCodeExchanger, Meshstead.Web.OAuth.HttpOAuthCodeExchanger>();
+builder.Services.AddScoped<Meshstead.Web.OAuth.IOAuthTokenRevoker, Meshstead.Web.OAuth.HttpOAuthTokenRevoker>();
 builder.Services.AddSingleton<Meshstead.Secrets.EphemeralSecretRefresher>();
 builder.Services.AddSingleton<Meshstead.Connections.IConnectionOAuthRefresher, Meshstead.Web.OAuth.OAuthCodeExchangerAdapter>();
 builder.Services.AddSingleton<Meshstead.Connections.ConnectionTokenRefresher>();
@@ -489,6 +490,8 @@ builder.Services.AddMarten(sp =>
         opts.Events.UseMandatoryStreamTypeDeclaration = true;
         // Rich append: inline projections need IEvent.Version (MessageRecord.Version is the thread order).
         opts.Events.AppendMode = EventAppendMode.Rich;
+        opts.Events.AddMaskingRuleForProtectedInformation<MessagePosted>(MessageRedaction.Mask);
+        opts.Events.AddMaskingRuleForProtectedInformation<MessageEdited>(MessageRedaction.Mask);
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId).Index(p => p.Email, idx => idx.Casing = Marten.Schema.ComputedIndex.Casings.Lower);
@@ -513,11 +516,11 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
         opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
-        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
+        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId).Index(a => a.At);
         // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
-        opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        opts.Schema.For<OrgAudit>().Index(a => a.OrgId).Index(a => a.At);
         // An admin's acts on one agent's settings (containers in its machine): ids only, never a name (see AgentAudit). Read by org.
-        opts.Schema.For<AgentAudit>().Index(a => a.OrgId);
+        opts.Schema.For<AgentAudit>().Index(a => a.OrgId).Index(a => a.At);
         // The addresses on an org's network Meshstead may reach: one per org, host and port, so of two admins listing one new address at
         // the same moment one loses (a 409), under a fixed index name so the writer can tell this violation from any other. Read by org
         // and by (org, host, port), both on this index, which leads with the org.
@@ -532,13 +535,16 @@ builder.Services.AddMarten(sp =>
             .Index(r => r.OrgId)
             .UseOptimisticConcurrency(true);
         // Who allowed or removed one, and when: kept after the entry goes. Read by org.
-        opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
+        opts.Schema.For<DestinationAudit>().Index(a => a.OrgId).Index(a => a.At);
         // A person's connection and its sealed secret: one connection per org, owner and kind, so connecting again replaces it and two
         // saves at the same moment leave one (the loser is a ConnectionRaceException, a 409), under a fixed index name so the writer can
         // tell this violation from any other. Found and listed by org and owner, both on this index. The blob has no
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Connections.PendingOAuthRevocation>()
+            .Index(r => r.CreatedAt)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
@@ -597,6 +603,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         // Erased by thread when a chat is deleted.
         opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
+        opts.Schema.For<TurnLeaseRecord>()
+            .Index(l => l.ThreadId)
+            .Index(l => l.UpdatedAt)
+            .UseOptimisticConcurrency(true);
         // A person's "Hide for me": deleted with the chat.
         opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
         opts.Schema.For<ThreadReadCursor>().Index(c => c.ThreadId).Index(c => c.PersonId).Index(c => new { c.PersonId, c.RoomId });
@@ -607,23 +617,25 @@ builder.Services.AddMarten(sp =>
         // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
         // Two closing steps at once must not write over each other's counts: the loser rolls back and finds it complete.
         opts.Schema.For<RoomDeletion>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
+        opts.Schema.For<PersonErasure>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
         // Idiom deviation: marten-advanced-indexes-and-query-optimization says a computed index does not work on a DateTimeOffset
         // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
         // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId).Index(c => c.PersonId);
         opts.Schema.For<BackgroundProviderCallRecord>().Index(c => c.At).Index(c => c.OrgId);
+        opts.Schema.For<ProviderCallDailyRollup>().UseOptimisticConcurrency(true).Index(r => r.OrgId).Index(r => r.DayStartUtc);
         opts.Schema.For<CostGovernanceConfig>().Identity(c => c.OrgId).UseOptimisticConcurrency(true);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
-        opts.Schema.For<ToolRun>();
+        opts.Schema.For<ToolRun>().Index(r => r.ThreadId);
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
         // User-uploaded multimodal chat attachments: indexed by thread, message, and creation time (for draft sweeping), version-checked so claims cannot race.
         opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).Index(a => a.CreatedAt).UseOptimisticConcurrency(true);
-        // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
-        opts.Schema.For<Artifact>();
+        // A tool result too long to inline on events/steps, kept once here and read only through ArtifactStore.
+        opts.Schema.For<Artifact>().Index(a => a.ThreadId).Index(a => new { a.OrgId, a.CreatedAt });
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);
@@ -726,6 +738,9 @@ builder.Services.AddMarten(sp =>
             .Index(r => r.ParentTurnId)
             .Index(r => r.ParentSubagentRunId)
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Subagents.SubagentStepRecord>()
+            .Index(s => new { s.RunId, s.Step })
+            .Index(s => s.ParentThreadId);
         opts.Schema.For<Meshstead.Boards.WorkBoard>()
             .Index(b => b.OrgId)
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.LiveNameKey)
@@ -735,6 +750,11 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.BoardId)
             .Index(c => new { c.BoardId, c.Column })
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkCardCommentRecord>()
+            .Index(c => c.OrgId)
+            .Index(c => c.BoardId)
+            .Index(c => c.CardId)
+            .Index(c => new { c.CardId, c.CreatedAt });
         // Wolverine.Saga declares `int Version`, so Marten enforces numeric-revision optimistic concurrency automatically
         // (calling UseOptimisticConcurrency(true) on a Saga throws InvalidDocumentException in Marten 9).
         opts.Schema.For<CardWorkflowSaga>();
@@ -747,7 +767,11 @@ builder.Services.AddMarten(sp =>
         // Delivery & Web Push: install-wide VAPID keys, per-browser push devices, and channel-agnostic delivery records.
         opts.Schema.For<VapidKeys>();
         opts.Schema.For<PushDevice>().Index(d => d.PersonId);
-        opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt).UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Delivery.Delivery>()
+            .Index(d => d.PersonId)
+            .Index(d => d.CreatedAt)
+            .Index(d => new { d.ThreadId, d.MessageId })
+            .UseOptimisticConcurrency(true);
         // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
         opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
         opts.Schema.For<ChannelBridgeConfig>()
@@ -767,6 +791,8 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.WorkspaceBindings.WorkspaceBindingStore.UniqueIndex, b => b.OrgId, b => b.WorkspaceKey)
             .Index(b => b.DeviceId)
             .Index(b => b.OwnerPersonId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.WorkspaceBindings.OrphanedWorkspaceRecord>()
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Agents.ExternalAgentSession>()
             .UniqueIndex(
@@ -836,6 +862,8 @@ builder.Services.AddMarten(sp =>
     .InitializeWith<PluginOptInUpgradeInitialData>()
     .InitializeWith<AppsToolsUpgradeInitialData>()
     .InitializeWith<AgentEscalationUpgrade>()
+    .InitializeWith<SubagentStepsUpgradeInitialData>()
+    .InitializeWith<Meshstead.Web.Boards.WorkCardCommentsUpgradeInitialData>()
     .UseLightweightSessions()
     .IntegrateWithWolverine();
 
@@ -852,7 +880,16 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
     opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat), typeof(ReconcileMemories)));
     opts.Policies.Add(new StepTimeoutPolicy(120, typeof(EmbedKnowledgeDocument)));
-    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory)));
+    opts.Policies.Add(new StepTimeoutPolicy(
+        120,
+        typeof(Meshstead.Web.Lifecycle.DeleteThread),
+        typeof(Meshstead.Web.Lifecycle.SweepDeletedThread),
+        typeof(Meshstead.Web.Lifecycle.DeleteRoom),
+        typeof(Meshstead.Web.Lifecycle.ErasePerson),
+        typeof(Meshstead.Web.Lifecycle.EraseIdentityUser)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(Meshstead.Memories.SyncExternalMemory), typeof(Meshstead.Memories.ForgetExternalMemory)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RedactMessage)));
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(RevokeUpstreamOAuthGrant)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -900,6 +937,7 @@ builder.Host.UseWolverine(opts =>
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<IThreadBroadcast>().Audit(x => x.ThreadId);
     opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<RedactMessage>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
@@ -930,6 +968,7 @@ builder.Host.UseWolverine(opts =>
     // Quiet-chat memory learning runs on its own durable queue, two at a time.
     opts.PublishMessage<Meshstead.Memories.LearnFromChat>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.PublishMessage<Meshstead.Memories.SyncExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
+    opts.PublishMessage<Meshstead.Memories.ForgetExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.PublishMessage<ReconcileMemories>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);
@@ -965,6 +1004,9 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(SweepExpiredDevicePairingCodes.ScheduleName, "0 * * * *", occurrence => new SweepExpiredDevicePairingCodes(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepExpiredUserSessions.ScheduleName, "30 3 * * *", occurrence => new SweepExpiredUserSessions(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(SweepExpiredRecords.ScheduleName, "40 3 * * *", occurrence => new SweepExpiredRecords(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(RollupProviderCalls.ScheduleName, "42 3 * * *", occurrence => new RollupProviderCalls(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(ReconcileOrphanedWorkspaces.ScheduleName, "50 3 * * *", occurrence => new ReconcileOrphanedWorkspaces(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOrphanedDraftAttachments.ScheduleName, "45 * * * *", occurrence => new SweepOrphanedDraftAttachments(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(SweepOfflineEmailDigests.ScheduleName, "*/15 * * * *", occurrence => new SweepOfflineEmailDigests(occurrence)).SkipWhileRunning();
     opts.Schedules.ScheduleRecurring(CheckOrgSpendAlert.ScheduleName, "*/15 * * * *", _ => new CheckOrgSpendAlert(Guid.Empty)).SkipWhileRunning();
@@ -1050,6 +1092,13 @@ builder.Host.UseWolverine(opts =>
             topology.MessagesImplementing<IThreadBroadcast>();
             topology.ConfigureQueues(queue => queue.UseDurableInbox());
         });
+    opts.MessagePartitioning
+        .ByMessage<RedactMessage>(m => m.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging(RedactMessage.Queue, RedactMessage.Queues, topology =>
+        {
+            topology.Message<RedactMessage>();
+            topology.ConfigureQueues(queue => queue.UseDurableInbox());
+        });
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
@@ -1084,9 +1133,6 @@ app.UseWebSockets();
 app.UseMiddleware<PreviewProxyMiddleware>();
 // Reject cross-origin browser requests to /hubs/* and unsafe /api/* methods (protects SameSite=Lax cookies from sibling subdomains).
 app.UseMiddleware<OriginValidationMiddleware>();
-// After the forwarded headers, so the password routes' limit counts the client's address, not the proxy's; before authentication,
-// so a guesser over the limit costs no cookie work.
-app.UseRateLimiter();
 // Ruling 30: two writers racing to give a skill the same name end in the skills' live-key unique index (two first Shares of a name;
 // an Undo bringing a skill back while another write takes its name). That one failure is a 409; Wolverine's mapping of lost version
 // checks cannot see it (it is no ConcurrencyException). The filter declines every other exception, a unique violation on any other
@@ -1116,6 +1162,14 @@ app.Use(async (context, next) =>
         context.Response.Clear();
         await Results.Ok(new { accepted = true, duplicate = true }).ExecuteAsync(context);
     }
+    catch (JasperFx.DocumentAlreadyExistsException e) when (!context.Response.HasStarted)
+    {
+        // Concurrent deterministic-Id insert (e.g. ErasePerson, ExternalLoginLink) lost the race; answer 409 without leaking type/id.
+        app.Logger.LogInformation("Concurrent document insert raced ({Method} {Path}); answering 409",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(Refusals.ConcurrencyConflict(e)).ExecuteAsync(context);
+    }
 });
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
@@ -1144,6 +1198,9 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseAuthentication();
+// Run after authentication so ApiV1Policy partitions per authenticated person instead of sharing one IP bucket behind NAT/proxies.
+// Anonymous routes (password, invite, webhook, node-pair) still partition by the forwarded client IP.
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();

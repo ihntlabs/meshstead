@@ -140,6 +140,24 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
         });
         f.SystemEmail.Sent.ShouldBeEmpty();
 
+        // Unverified email returns 200 generic response without sending a recovery link (S5).
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+            s.Post.Json(new RequestRecoveryEmail("alice@example.test")).ToUrl("/api/auth/recovery/request");
+            s.StatusCodeShouldBe(200);
+        });
+        f.SystemEmail.Sent.ShouldBeEmpty();
+
+        // Verify Alice's email, then recovery sends exactly one email via Wolverine queue.
+        await using (var ws = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var aliceDoc = (await ws.LoadAsync<Person>(alice.PersonId))!;
+            aliceDoc.EmailVerifiedAt = f.Clock.GetUtcNow();
+            ws.Store(aliceDoc);
+            await ws.SaveChangesAsync();
+        }
+
         // Eligible account sends one recovery email via Wolverine queue.
         await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<Meshstead.Messages.SendSystemEmail>(f.Host)
             .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>

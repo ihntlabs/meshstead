@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Connections;
 using Meshstead.Mcp;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -14,6 +15,7 @@ using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Connections;
 using Meshstead.Web.OAuth;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
 using Wolverine.Persistence;
@@ -30,7 +32,8 @@ public sealed record McpToolView(
     bool DestructiveHint = false,
     string? UiResourceUri = null,
     bool ModelVisible = true,
-    bool AppVisible = false);
+    bool AppVisible = false,
+    bool DowngradedFromDestructive = false);
 
 public sealed record McpServerHealthView(
     string Status,
@@ -125,7 +128,8 @@ public sealed record McpServerView(
                 t.DestructiveHint,
                 t.UiResourceUri,
                 t.ModelVisible,
-                t.AppVisible))],
+                t.AppVisible,
+                McpRules.IsDowngradedDestructive(s, t)))],
             entries,
             McpServerHealthView.From(health ?? McpServerHealth.Healthy),
             McpOAuthConfigView.Of(s));
@@ -217,6 +221,8 @@ public static class AdminPutMcpEndpoint
 
         var org = new OrgId(caller.OrgId);
         var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
+        if (existing is null && trust is null)
+            return (Refusals.BadRequest("Select a trust level ('trusted' or 'untrusted') when adding an MCP server."), null);
 
         if (transport == McpTransportKind.Stdio)
             return await LoadStdioAsync(normalizedSlug, trimmedName, input, org, existing, trust, store, stdioClient, key, clock, ct);
@@ -399,6 +405,7 @@ public static class AdminPutMcpEndpoint
             AuthorizationEndpoint = discovered.AuthorizationEndpoint,
             TokenEndpoint = discovered.TokenEndpoint,
             RegistrationEndpoint = discovered.RegistrationEndpoint,
+            RevocationEndpoint = discovered.RevocationEndpoint,
             ClientId = clientId,
             Scopes = manualScopes ?? discovered.DefaultScopes,
             DynamicallyRegistered = dynamicallyRegistered,
@@ -425,18 +432,34 @@ public static class AdminPutMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/mcp/{slug}")]
-    public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>)> Put(
+    public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>, OutgoingMessages)> Put(
         McpServerInput input,
         [NotBody] Plan plan,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpServerStore serverStore,
         McpOAuthTokenStore tokenStore,
+        OAuthRevocationStore revocations,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var org = new OrgId(plan.Prepared.Server.OrgId);
+        var outgoing = new OutgoingMessages();
         if (plan.Prepared.InvalidateUserTokens)
-            await tokenStore.StageDeleteForServerAsync(session, org, plan.Prepared.Server.Id, ct);
+        {
+            if (plan.Prepared.Existing is { } previousServer)
+            {
+                var revMsgs = await McpServerDeletion.StageTokenRevocationsAndDeleteAsync(
+                    session, tokenStore, serverStore, revocations, previousServer, clock.GetUtcNow(), ct);
+                foreach (var msg in revMsgs)
+                    outgoing.Add(msg);
+            }
+            else
+            {
+                await tokenStore.StageDeleteForServerAsync(session, org, plan.Prepared.Server.Id, ct);
+            }
+        }
 
         plan.Prepared.Execute(session);
         health.ResetServer(org, plan.Prepared.Server.Slug);
@@ -445,7 +468,8 @@ public static class AdminPutMcpEndpoint
         return (
             McpServerView.Of(plan.Prepared.Server, health.GetServerHealth(org, plan.Prepared.Server.Slug)),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
-            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>());
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>(),
+            outgoing);
     }
 
     private static async Task<(ProblemDetails, Plan?)> LoadStdioAsync(
@@ -841,32 +865,31 @@ public static class AdminDeleteMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/mcp/{slug}"), EmptyResponse]
-    public static async Task Delete(
+    public static async Task<OutgoingMessages> Delete(
         [NotBody] McpServer server,
         IDocumentSession session,
         IMcpStdioClient stdioClient,
         IMcpHealthTracker health,
+        McpServerStore serverStore,
         McpOAuthTokenStore tokenStore,
-        ISandboxClient sandbox,
+        OAuthRevocationStore revocations,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var org = new OrgId(server.OrgId);
-        await tokenStore.StageDeleteForServerAsync(session, org, server.Id, ct);
-        session.Delete(server);
-        if (server.SecretBlobId is { } blobId)
-            session.Delete<SecretBlob>(blobId);
+        var deletion = await McpServerDeletion.StageAsync(
+            session, tokenStore, serverStore, revocations, server, clock.GetUtcNow(), ct);
         health.ResetServer(org, server.Slug);
+
+        var outgoing = new OutgoingMessages();
+        foreach (var msg in deletion.RevocationMessages)
+            outgoing.Add(msg);
         if (server.Transport == McpTransportKind.Stdio)
         {
             await stdioClient.EvictAsync(org, server.Slug, ct);
-            try
-            {
-                await sandbox.DeleteWorkspaceAsync(WorkspaceKey.ForMcp(server.OrgId, server.Slug), ct);
-            }
-            catch (SandboxUnavailableException)
-            {
-                // Best-effort cleanup of the isolated sandbox microVM; deletion succeeds even if sandbox is down.
-            }
+            outgoing.Add(new RemoveWorkspace(WorkspaceKey.ForMcp(server.OrgId, server.Slug)));
         }
+
+        return outgoing;
     }
 }

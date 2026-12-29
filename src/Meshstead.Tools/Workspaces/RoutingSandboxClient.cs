@@ -649,6 +649,8 @@ public sealed class RoutingSandboxClient(
 
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Inner.StatusAsync(ct);
 
+    public Task<IReadOnlyList<string>?> ListWorkspacesAsync(CancellationToken ct) => Inner.ListWorkspacesAsync(ct);
+
     public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
     {
         var binding = await ResolveBindingAsync(workspace, ct);

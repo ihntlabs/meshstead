@@ -44,20 +44,27 @@ public static class StepWithholding
         Text = null,
         Provider = step.Provider,
         Version = step.Version,
-        Calls = [.. step.Calls.Select(c => new StepCall
+        Calls = [.. step.Calls.Select(c =>
         {
-            CallId = c.CallId,
-            Tool = c.Tool,
-            ArgumentsJson = NoArguments,
-            State = c.State,
-            Outcome = c.Outcome,
-            Content = c.Content,
-            Scope = c.Scope,
-            Truncated = c.Truncated,
-            Withheld = c.Withheld,
-            ApprovedBy = c.ApprovedBy,
-            ApprovedMode = c.ApprovedMode,
-            Images = !IsWithheld(c) && c.Images is { Count: > 0 } ? [.. c.Images] : null,
+            var callWithheld = IsWithheld(c);
+            return new StepCall
+            {
+                CallId = c.CallId,
+                Tool = c.Tool,
+                ArgumentsJson = NoArguments,
+                State = c.State,
+                Outcome = c.Outcome,
+                Content = callWithheld ? null : c.Content,
+                Scope = c.Scope,
+                Truncated = c.Truncated,
+                Withheld = c.Withheld,
+                ApprovedBy = c.ApprovedBy,
+                ApprovedMode = c.ApprovedMode,
+                Images = !callWithheld && c.Images is { Count: > 0 } ? [.. c.Images] : null,
+                ContentId = callWithheld ? null : c.ContentId,
+                ContentLength = callWithheld ? null : c.ContentLength,
+                CutAtChars = callWithheld ? null : c.CutAtChars,
+            };
         })],
     };
 }

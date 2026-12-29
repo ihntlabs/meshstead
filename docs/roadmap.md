@@ -7,6 +7,8 @@ Meshstead is an open-source, self-hosted, multi-user AI agent platform built wit
 - **Zero-config quickstart:** Single-command `docker compose -f deploy/compose.quickstart.yaml up -d` works out of the box on Linux, macOS (Apple Silicon & Intel), Windows (WSL2), ARM64, and non-KVM VPSes.
 - **Scale up to hardened isolation:** On Linux `x86_64` servers with `/dev/kvm`, `deploy/setup.sh` enables per-workspace Cloud Hypervisor microVMs, automatic Caddy HTTPS, and external secrets key custody.
 
+- **Three Structural Security Walls** (see below) and the living [Audit Findings & Hardening Tracker](audit-findings.md) for pre-launch security, Wolverine/Marten, storage, deletion, and product gap items.
+
 ### Three Structural Security Walls
 
 1. **Identity & Scope Wall (`core`):** Per-person authentication (WebAuthn passkeys, passwords, OIDC/SSO), org/role membership, and strict audience scoping across rooms, memories, scheduled jobs, and `session_search` alongside per-person `ApprovalAuthority`.

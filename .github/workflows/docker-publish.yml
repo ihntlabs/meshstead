@@ -17,35 +17,108 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  publish:
-    name: Build and push (${{ matrix.image.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  build:
+    name: Build (${{ matrix.image }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - name: core
+        include:
+          - image: core
             dockerfile: deploy/Dockerfile
             repo_suffix: ""
-          - name: sandbox
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: core
+            dockerfile: deploy/Dockerfile
+            repo_suffix: ""
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - image: sandbox
             dockerfile: deploy/sandbox.Dockerfile
             repo_suffix: "-sandbox"
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: sandbox
+            dockerfile: deploy/sandbox.Dockerfile
+            repo_suffix: "-sandbox"
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
-          driver: docker
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository }}${{ matrix.repo_suffix }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            SOURCE_REVISION=${{ github.sha }}
+
+      - name: Export image digest
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "/tmp/digests/${IMAGE_NAME}"
+          digest_hex="${DIGEST#sha256:}"
+          touch "/tmp/digests/${IMAGE_NAME}/${digest_hex}"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.image }}/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge manifest (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: core
+            repo_suffix: ""
+          - image: sandbox
+            repo_suffix: "-sandbox"
+
+    steps:
+      - name: Download image digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: digests-${{ matrix.image }}-*
+          path: /tmp/digests
+          merge-multiple: true
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -58,7 +131,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository }}${{ matrix.image.repo_suffix }}
+          images: ${{ env.REGISTRY }}/${{ github.repository }}${{ matrix.repo_suffix }}
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -67,14 +140,13 @@ jobs:
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
 
-      - name: Build and push multi-arch image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: ${{ matrix.image.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            SOURCE_REVISION=${{ github.sha }}
+      - name: Create and push multi-arch manifest
+        env:
+          IMAGE_REPO: ${{ env.REGISTRY }}/${{ github.repository }}${{ matrix.repo_suffix }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          mapfile -t tag_args < <(printf '%s\n' "${TAGS}" | awk 'NF { print "-t"; print $0 }')
+          mapfile -t source_args < <(find /tmp/digests -maxdepth 1 -type f -printf '%f\n' | sort | awk -v repo="${IMAGE_REPO}" '{ print repo "@sha256:" $0 }')
+          docker buildx imagetools create "${tag_args[@]}" "${source_args[@]}"
+          docker buildx imagetools inspect "${IMAGE_REPO}:${{ github.ref_name }}" || true

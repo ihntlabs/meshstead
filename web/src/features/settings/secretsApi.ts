@@ -11,6 +11,8 @@ export type UserSecretView = {
   updatedAt: string
   publicKey?: string | null
   allowedHosts?: string[] | null
+  allowUrlSubstitution?: boolean
+  allowBodySubstitution?: boolean
 }
 
 export type SecretsListView = {
@@ -25,6 +27,8 @@ export type SaveSecretInput = {
   username?: string
   value?: string
   allowedHosts?: string[]
+  allowUrlSubstitution?: boolean
+  allowBodySubstitution?: boolean
 }
 
 export type GenerateSshKeyInput = {
@@ -35,7 +39,7 @@ export type GenerateSshKeyInput = {
 
 export const listSecrets = () => api<SecretsListView>('/api/me/secrets')
 
-export const saveSecret = ({ name, kind, description, username, value, allowedHosts }: SaveSecretInput) =>
+export const saveSecret = ({ name, kind, description, username, value, allowedHosts, allowUrlSubstitution, allowBodySubstitution }: SaveSecretInput) =>
   api<UserSecretView>(`/api/me/secrets/${encodeURIComponent(name)}`, {
     method: 'PUT',
     body: {
@@ -44,6 +48,8 @@ export const saveSecret = ({ name, kind, description, username, value, allowedHo
       username: kind === 'token' ? null : (username?.trim() || (kind === 'login' ? '' : null)),
       value: value || null,
       ...(kind !== 'ssh_key' && allowedHosts !== undefined ? { allowedHosts } : {}),
+      ...(kind !== 'ssh_key' && allowUrlSubstitution !== undefined ? { allowUrlSubstitution } : {}),
+      ...(kind !== 'ssh_key' && allowBodySubstitution !== undefined ? { allowBodySubstitution } : {}),
     },
   })
 

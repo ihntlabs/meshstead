@@ -778,4 +778,79 @@ public class AppToolsIntegrationTests(MeshsteadFixture f) : IAsyncLifetime
             doc.RootElement.GetProperty("html").GetString().ShouldBe(v2Html);
         }
     }
+
+    [Fact]
+    public async Task app_tools_enforce_viewers_can_edit_data_and_manager_only_ddl()
+    {
+        var w = await SeedAsync();
+        var publish = new AppPublishTool(w.Clock);
+        var writeState = new AppWriteStateTool(w.Clock);
+        var sqlExec = new AppSqlExecTool();
+        var html = "<!doctype html><html><body>shared app</body></html>";
+
+        // Default shared app: viewersCanEditData = false
+        (await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new { name = "Shared Tracker", scope = "everyone", html }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Non-manager viewer cannot write state or exec SQL
+        var deniedState = await writeState.InvokeAsync(
+            Call(AppWriteStateTool.Name, new { app = "shared-tracker", key = "k", value = 1 }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None);
+        deniedState.Outcome.ShouldBe(ToolOutcome.Failed);
+        deniedState.Content.ShouldContain("not authorized to edit data");
+
+        var deniedSql = await sqlExec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "shared-tracker", sql = "CREATE TABLE x (id INTEGER PRIMARY KEY)" }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None);
+        deniedSql.Outcome.ShouldBe(ToolOutcome.Failed);
+        deniedSql.Content.ShouldContain("not authorized to edit data");
+
+        // Manager initializes DB and republishes with viewersCanEditData = true
+        (await sqlExec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "shared-tracker", sql = "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)" }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        (await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new { name = "Shared Tracker", slug = "shared-tracker", scope = "everyone", viewersCanEditData = true, html }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Omitting viewersCanEditData on a subsequent update preserves true
+        (await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new { name = "Shared Tracker", slug = "shared-tracker", scope = "everyone", html }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        await using (var q = f.Query())
+        {
+            var app = await q.Query<MeshsteadApp>().Where(a => a.OrgId == w.OrgId.Value && a.Slug == "shared-tracker").SingleAsync();
+            app.ViewersCanEditData.ShouldBeTrue();
+        }
+
+        // Viewer can now write state and run DML, but DDL is still refused
+        (await writeState.InvokeAsync(
+            Call(AppWriteStateTool.Name, new { app = "shared-tracker", key = "k", value = 2 }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        (await sqlExec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "shared-tracker", sql = "INSERT INTO notes (body) VALUES (?)", @params = new[] { "hi" } }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        var viewerDdl = await sqlExec.InvokeAsync(
+            Call(AppSqlExecTool.Name, new { app = "shared-tracker", sql = "DROP TABLE notes" }),
+            Ctx(w, w.Outsider), w.Services, CancellationToken.None);
+        viewerDdl.Outcome.ShouldBe(ToolOutcome.Failed);
+        viewerDdl.Content.ShouldContain("manager permission");
+
+        // Switching scope to personal clears viewersCanEditData even if passed true
+        (await publish.InvokeAsync(
+            Call(AppPublishTool.Name, new { name = "Shared Tracker", slug = "shared-tracker", scope = "personal", viewersCanEditData = true, html }),
+            Ctx(w, w.Owner), w.Services, CancellationToken.None)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        await using (var q = f.Query())
+        {
+            var app = await q.Query<MeshsteadApp>().Where(a => a.OrgId == w.OrgId.Value && a.Slug == "shared-tracker").SingleAsync();
+            app.ScopeKind.ShouldBe(AppScopeKind.Personal);
+            app.ViewersCanEditData.ShouldBeFalse();
+        }
+    }
 }

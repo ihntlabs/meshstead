@@ -84,6 +84,7 @@ A quick-reference index of what lives where across `src/`, `web/src/`, and `test
 | Inbound webhooks (`src/Meshstead.Core/Webhooks/`, `src/Meshstead.Web/Webhooks/`) | Single-session atomic receipt + payload + outbox, `DocumentAlreadyExistsException` duplicate middleware in `Program.cs`, `InboundWebhookTests` |
 | `.csproj` references in Sandbox / Channels / Plugins | `LayoutTests`, `BackendLayoutTests`, `EngineLayoutTests`, `ChannelBoundaryTests`, `PluginBoundaryTests` |
 | Persisted Marten document schema (`src/Meshstead.Core/**`) | `.agents/skills/meshstead-marten-migrations/SKILL.md`, `.UseOptimisticConcurrency(true)` (never on `Wolverine.Saga`), idempotent startup upgrade if needed |
+| Person-, room-, or thread-keyed Marten document | `PersonDataCatalog` + `ErasePersonHandler` + `DeactivatePerson` (`IdiomGuardTests.person_eraser_covers_every_person_keyed_document`), `DeleteRoomHandler`, or `ThreadEraser` (`IdiomGuardTests.thread_eraser_covers_every_thread_keyed_document`) |
 | Frontend settings/admin tabs (`web/src/app/settingsNav.ts`, `web/src/features/admin/`, `web/src/features/settings/`) | `web/tests/consolidatedSettings.spec.ts` + feature specs + `pnpm -C web lint && typecheck && test && build` |
 
 ---

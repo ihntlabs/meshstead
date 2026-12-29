@@ -229,9 +229,14 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         var card = (await q.Query<WorkCard>().Where(c => c.OrgId == org).ToListAsync()).ShouldHaveSingleItem();
         card.Column.ShouldBe(CardColumn.Done);
         card.AcceptanceCriteria.ShouldAllBe(c => c.Checked);
-        card.Comments.Count.ShouldBe(2);
-        card.Comments[0].AuthorId.ShouldBe("coder");
-        card.Comments[1].AuthorId.ShouldBe("qa");
+        card.CommentCount.ShouldBe(2);
+        card.Comments.ShouldBeEmpty();
+        var comments = await q.Query<WorkCardCommentRecord>()
+            .Where(c => c.CardId == card.Id)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .ToListAsync();
+        comments.Select(c => c.AuthorId).ShouldBe(["coder", "qa"]);
         card.AuditTrail.Count.ShouldBeGreaterThanOrEqualTo(8);
     }
 

@@ -5,12 +5,17 @@ using Meshstead.Auth;
 using Meshstead.BrowserProfiles;
 using Meshstead.Channels;
 using Meshstead.Connections;
+using Meshstead.Delivery;
 using Meshstead.Devices;
 using Meshstead.Identity;
+using Meshstead.MailCalendar;
+using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Tools.BrowserProfiles;
+using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Devices;
@@ -34,12 +39,18 @@ public sealed record DeactivatePersonContext(
     IReadOnlyList<AgentDefinition> PersonalAcpAgents,
     IReadOnlyList<ExternalAgentSession> ExternalAgentSessions,
     IReadOnlyList<SshWorkspaceTarget> PersonalSshTargets,
-    IReadOnlyList<WorkspaceBinding> PersonalSshBindings);
+    IReadOnlyList<WorkspaceBinding> PersonalSshBindings,
+    IReadOnlyList<Connection> PersonalConnections,
+    IReadOnlyList<McpOAuthToken> McpOAuthTokens,
+    IReadOnlyList<MailCalAccount> PersonalMailCalAccounts,
+    IReadOnlyList<UserSecret> PersonalSecrets,
+    IReadOnlyList<PreparedOAuthRevocation> PendingRevocations);
 
 public static class DeactivatePersonEndpoint
 {
     public const string SelfDeactivateTitle = "You cannot deactivate yourself.";
     public const string LastAdminTitle = "Cannot deactivate the last active admin.";
+    public const string AlreadyErasedTitle = "This account has already been erased.";
 
     public static async Task<(ProblemDetails, TargetPerson?, DeactivatePersonContext?)> LoadAsync(
         Guid personId,
@@ -49,6 +60,16 @@ public static class DeactivatePersonEndpoint
         ExternalAgentSessionStore externalSessions,
         SshWorkspaceTargetStore sshTargets,
         WorkspaceBindingStore workspaceBindings,
+        ConnectionStore connectionStore,
+        McpServerStore mcpServers,
+        McpOAuthTokenStore mcpTokens,
+        MailCalAccountStore mailCalAccounts,
+        UserSecretStore userSecrets,
+        OAuthRevocationStore revocations,
+        IOAuthAppCatalog oauthCatalog,
+        IOAuthClientResolver oauthClients,
+        IEnumerable<IConnectionKind> connectionKinds,
+        TimeProvider clock,
         CancellationToken ct)
     {
         var target = await session.LoadAsync<Person>(personId, ct);
@@ -57,7 +78,7 @@ public static class DeactivatePersonEndpoint
 
         var batch = session.CreateBatchQuery();
         var activePeopleRead = batch.Query<Person>()
-            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null)
+            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null && p.ErasedAt == null)
             .ToList();
         var activeKeysRead = batch.Query<PersonalApiKey>()
             .Where(k => k.OrgId == caller.OrgId && k.PersonId == target.Id && k.RevokedAt == null)
@@ -79,6 +100,28 @@ public static class DeactivatePersonEndpoint
         List<WorkspaceBinding> ownedSshBindings = [];
         foreach (var sshTarget in ownedSshTargets)
             ownedSshBindings.AddRange(await workspaceBindings.ListBySshTargetAsync(caller.OrgId, sshTarget.Id, ct));
+        var orgId = new OrgId(caller.OrgId);
+        var targetPersonId = new PersonId(target.Id);
+        var ownedConnections = await connectionStore.ListAsync(orgId, targetPersonId, ct);
+        var ownedMcpTokens = await mcpTokens.ListForPersonAsync(orgId, targetPersonId, ct);
+        var ownedMailCal = await mailCalAccounts.ListAsync(orgId, targetPersonId, ct);
+        var ownedSecrets = await userSecrets.ListAsync(orgId, targetPersonId, ct);
+
+        var now = clock.GetUtcNow();
+        var pendingRevocations = new List<PreparedOAuthRevocation>();
+        foreach (var conn in ownedConnections)
+        {
+            if (await revocations.PrepareForConnectionAsync(conn, connectionStore, connectionKinds, oauthClients, now, ct) is { } rev)
+                pendingRevocations.Add(rev);
+        }
+        if (ownedMcpTokens.Count > 0)
+        {
+            var serversById = (await mcpServers.ListAsync(orgId, ct)).ToDictionary(s => s.Id);
+            pendingRevocations.AddRange(await revocations.PrepareForMcpTokensAsync(
+                ownedMcpTokens, serversById, mcpTokens, mcpServers, now, ct));
+        }
+        pendingRevocations.AddRange(await revocations.PrepareForMailCalAccountsAsync(
+            ownedMailCal, mailCalAccounts, oauthCatalog, now, ct));
 
         return (
             WolverineContinue.NoProblems,
@@ -92,7 +135,12 @@ public static class DeactivatePersonEndpoint
                 [.. await personalAcpAgentsRead],
                 ownedExternalSessions,
                 ownedSshTargets,
-                ownedSshBindings));
+                ownedSshBindings,
+                ownedConnections,
+                ownedMcpTokens,
+                ownedMailCal,
+                ownedSecrets,
+                pendingRevocations));
     }
 
     public static ProblemDetails Validate(
@@ -102,6 +150,9 @@ public static class DeactivatePersonEndpoint
     {
         if (target.Value.Id == caller.Id)
             return Refusals.Conflict(SelfDeactivateTitle);
+
+        if (target.Value.ErasedAt is not null)
+            return Refusals.Conflict(AlreadyErasedTitle);
 
         var activeAdmins = ctx.ActivePeople.Count(p => p.Role == OrgRole.Admin && Enum.IsDefined(p.Role));
         if (target.Value.Role == OrgRole.Admin && target.Value.DisabledAt is null && activeAdmins <= 1)
@@ -121,6 +172,7 @@ public static class DeactivatePersonEndpoint
         ConnectionRegistry connections,
         NodeConnectionRegistry nodeConnections,
         UserManager<MeshsteadUser> users,
+        ILogger<Person> log,
         TimeProvider clock)
     {
         var person = target.Value;
@@ -130,7 +182,16 @@ public static class DeactivatePersonEndpoint
 
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null)
-            await users.UpdateSecurityStampAsync(login);
+        {
+            var stampResult = await users.UpdateSecurityStampAsync(login);
+            if (!stampResult.Succeeded)
+            {
+                log.LogWarning(
+                    "Failed to update Identity security stamp while deactivating person {PersonId}: {Codes}",
+                    person.Id,
+                    string.Join(", ", stampResult.Errors.Select(e => e.Code)));
+            }
+        }
 
         List<IMartenOp> ops =
         [
@@ -138,7 +199,16 @@ public static class DeactivatePersonEndpoint
             MartenOps.DeleteWhere<ChannelLinkCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<DevicePairingCode>(c => c.OrgId == caller.OrgId && c.PersonId == person.Id && c.UsedAt == null),
             MartenOps.DeleteWhere<UserSession>(s => s.PersonId == person.Id),
+            MartenOps.DeleteWhere<PushDevice>(d => d.OrgId == caller.OrgId && d.PersonId == person.Id),
         ];
+        foreach (var conn in ctx.PersonalConnections)
+            ops.Add(ConnectionStore.RemoveOp(conn));
+        if (ctx.McpOAuthTokens.Count > 0)
+            ops.AddRange(McpOAuthTokenStore.RemoveOps(ctx.McpOAuthTokens));
+        if (ctx.PersonalMailCalAccounts.Count > 0)
+            ops.AddRange(MailCalAccountStore.RemoveOps(ctx.PersonalMailCalAccounts));
+        if (ctx.PersonalSecrets.Count > 0)
+            ops.AddRange(UserSecretStore.RemoveOps(ctx.PersonalSecrets));
         if (ctx.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(ctx.BrowserProfiles));
         foreach (var acpAgent in ctx.PersonalAcpAgents)
@@ -162,6 +232,11 @@ public static class DeactivatePersonEndpoint
             ops.Add(MartenOps.Store(key));
         }
         var cascade = new OutgoingMessages();
+        foreach (var rev in ctx.PendingRevocations)
+        {
+            ops.Add(rev.ToOp());
+            cascade.Add(rev.Message);
+        }
         foreach (var device in ctx.ActiveDevices)
         {
             device.RevokedAt = now;

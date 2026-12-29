@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Messages;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Rooms;
 using Meshstead.Turns;
@@ -165,17 +166,16 @@ public sealed record BroadcastMessageDeleted(
 
 public static class BroadcastMessageDeletedHandler
 {
-    public static async Task Handle(BroadcastMessageDeleted m, HubTurnNotifier hub, Meshstead.Artifacts.IArtifactFileStore files)
+    public static async Task<OutgoingMessages> Handle(BroadcastMessageDeleted m, HubTurnNotifier hub)
     {
+        var outgoing = new OutgoingMessages();
         if (m.AttachmentIds is { Count: > 0 })
         {
             foreach (var attachmentId in m.AttachmentIds)
-            {
-                try { await files.DeleteAsync(m.ThreadId, attachmentId); }
-                catch { /* best-effort file cleanup after DB delete */ }
-            }
+                outgoing.Add(new DeleteAttachmentBlob(m.ThreadId, attachmentId));
         }
         await hub.MessageDeleted(m);
+        return outgoing;
     }
 }
 

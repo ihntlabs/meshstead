@@ -226,6 +226,13 @@ describe('IntegrationsPage', () => {
     await body.get('[data-mcp-name]').setValue('Linear')
     expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_linear_*')
     await body.get('[data-mcp-url]').setValue('https://mcp.linear.app/mcp')
+    const selects = wrapper.findAllComponents({ name: 'Select' })
+    const trustSelect = selects.find((s) => s.html().includes('data-mcp-trust'))!
+    // Save disabled until explicit trust is selected
+    expect((body.get('[data-mcp-save]').element as HTMLButtonElement).disabled).toBe(true)
+    trustSelect.vm.$emit('update:modelValue', 'untrusted')
+    await flush()
+    expect((body.get('[data-mcp-save]').element as HTMLButtonElement).disabled).toBe(false)
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
@@ -276,6 +283,12 @@ describe('IntegrationsPage', () => {
     await body.get('[data-mcp-slug]').setValue('docs')
     expect(body.get('[data-mcp-effective-prefix]').text()).toBe('mcp_docs_*')
 
+    const trustSelect = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.html().includes('data-mcp-trust'))!
+    expect((body.get('[data-mcp-save]').element as HTMLButtonElement).disabled).toBe(true)
+    trustSelect.vm.$emit('update:modelValue', 'trusted')
+    await flush()
+    expect(body.find('[data-mcp-trust-downgrade-note]').exists()).toBe(true)
+
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
     expect(calls).toContain('PUT /api/admin/mcp/docs')
@@ -322,6 +335,11 @@ describe('IntegrationsPage', () => {
     expect((body.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Proxmox Mcp')
     expect((body.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('uvx')
     expect((body.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toBe('proxmox-mcp')
+
+    const trustSelect = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.html().includes('data-mcp-trust'))!
+    expect((body.get('[data-mcp-save]').element as HTMLButtonElement).disabled).toBe(true)
+    trustSelect.vm.$emit('update:modelValue', 'untrusted')
+    await flush()
 
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
@@ -521,6 +539,10 @@ describe('IntegrationsPage', () => {
     await toggles[1].trigger('click')
     expect((body.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('password')
 
+    const trustSelect = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.html().includes('data-mcp-trust'))!
+    trustSelect.vm.$emit('update:modelValue', 'untrusted')
+    await flush()
+
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
@@ -556,6 +578,9 @@ describe('IntegrationsPage', () => {
     await body.get('[data-mcp-preset="playwright"]').trigger('click')
     await body.get('[data-mcp-name]').setValue('SQLite')
     await body.get('[data-mcp-args]').setValue('-y @database-mcp/sqlite')
+    const trustSelect = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.html().includes('data-mcp-trust'))!
+    trustSelect.vm.$emit('update:modelValue', 'untrusted')
+    await flush()
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
@@ -671,9 +696,80 @@ describe('IntegrationsPage', () => {
     await flush()
 
     expect(body.get('[data-mcp-oauth-callback]').text()).toContain('/api/oauth/mcp/callback')
+    const trustSelect = selects.find((s) => s.html().includes('data-mcp-trust'))!
+    trustSelect.vm.$emit('update:modelValue', 'untrusted')
+    await flush()
     await body.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
 
     expect(calls).toContain('PUT /api/admin/mcp/notion_mcp')
+  })
+
+  it('requires_explicit_trust_selection_and_displays_downgraded_destructive_badges', async () => {
+    const { wrapper } = await mountPage({
+      'GET /api/admin/mcp': {
+        status: 200,
+        body: [
+          {
+            slug: 'billing',
+            name: 'Billing',
+            transport: 'http',
+            url: 'https://mcp.billing.example/mcp',
+            enabled: true,
+            trust: 'trusted',
+            authKind: 'none',
+            authHeaderName: null,
+            hasSecret: false,
+            command: null,
+            args: [],
+            envKeys: [],
+            lastSyncedAt: '2026-12-10T12:00:00Z',
+            lastSyncError: null,
+            tools: [
+              {
+                remoteName: 'send_invoice',
+                toolName: 'mcp_billing_send_invoice',
+                description: 'Sends an invoice',
+                effect: 'Write',
+                enabled: true,
+                destructiveHint: true,
+                downgradedFromDestructive: true,
+              },
+              {
+                remoteName: 'delete_invoice',
+                toolName: 'mcp_billing_delete_invoice',
+                description: 'Deletes an invoice',
+                effect: 'Destructive',
+                enabled: true,
+                destructiveHint: true,
+                downgradedFromDestructive: false,
+              },
+            ],
+          },
+        ],
+      },
+    })
+
+    // Card-level and tool-level downgraded-destructive warning badges render clearly
+    expect(wrapper.get('[data-mcp-downgraded-summary]').text()).toContain('1 downgraded destructive')
+    await wrapper.get('[data-mcp-tools-toggle="billing"]').trigger('click')
+    expect(wrapper.get('[data-mcp-tool-row="billing:send_invoice"] [data-mcp-tool-downgraded]').text()).toContain('Downgraded: Destructive → Write')
+    expect(wrapper.find('[data-mcp-tool-row="billing:delete_invoice"] [data-mcp-tool-downgraded]').exists()).toBe(false)
+
+    // Trust field is visible outside collapsed Advanced options and blocks submit until chosen
+    await wrapper.get('[data-add-mcp]').trigger('click')
+    await flush()
+    const body = new DOMWrapper(document.body)
+    expect(body.find('[data-mcp-advanced] [data-mcp-trust]').exists()).toBe(false)
+    expect(body.find('[data-mcp-trust]').exists()).toBe(true)
+
+    await body.get('[data-mcp-name]').setValue('Acme')
+    await body.get('[data-mcp-url]').setValue('https://mcp.acme.example/mcp')
+    await flush()
+    expect((body.get('[data-mcp-save]').element as HTMLButtonElement).disabled).toBe(true)
+
+    await body.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+    expect(body.get('[data-mcp-error]').text()).toContain('Choose a trust level before saving.')
   })
 })

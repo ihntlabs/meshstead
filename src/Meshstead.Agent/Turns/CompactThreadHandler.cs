@@ -195,7 +195,7 @@ public static class CompactThreadHandler
                     shown[stored] = cut;
 
                 var toArchive = new List<ArchivedToolOutput>();
-                var refs = new List<ArchivedToolOutputRef>();
+                var pendingRefs = new List<(string Tool, string Id, int Length, bool Offloaded)>();
                 foreach (var wovenEntry in woven.Where(e => version(e) <= upTo && e.Step is not null))
                 {
                     var step = shown[wovenEntry.Step!];
@@ -209,6 +209,13 @@ public static class CompactThreadHandler
                             || !VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(parsedScope), org))
                             continue;
 
+                        if (!string.IsNullOrEmpty(call.ContentId))
+                        {
+                            // Already offloaded to Artifact on tool completion: never re-archive its preview!
+                            pendingRefs.Add((call.Tool, call.ContentId, call.ContentLength ?? call.Content.Length, Offloaded: true));
+                            continue;
+                        }
+
                         var id = ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
                         toArchive.Add(new ArchivedToolOutput(
                             id,
@@ -217,9 +224,26 @@ public static class CompactThreadHandler
                             call.Scope,
                             call.Content,
                             step.TurnId,
-                            clock.GetUtcNow()));
-                        refs.Add(new ArchivedToolOutputRef(call.Tool, id, call.Content.Length));
+                            clock.GetUtcNow(),
+                            ctx.Thread.Value));
+                        pendingRefs.Add((call.Tool, id, call.Content.Length, Offloaded: false));
                     }
+                }
+
+                var liveIds = new HashSet<string>(StringComparer.Ordinal);
+                var priorRefs = context.Summary?.ArchivedOutputs;
+                var checkIds = pendingRefs
+                    .Where(r => r.Offloaded)
+                    .Select(r => r.Id)
+                    .Concat(priorRefs?.Select(r => r.ArtifactId) ?? [])
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+
+                if (checkIds.Length > 0)
+                {
+                    var existing = await artifacts.ReadBatchForAsync(checkIds, ctx, timeout.Token);
+                    foreach (var id in existing.Keys)
+                        liveIds.Add(id);
                 }
 
                 if (toArchive.Count > 0)
@@ -227,8 +251,8 @@ public static class CompactThreadHandler
                     try
                     {
                         await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
-                        archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                        archivedRefs = MergeArchivedRefs(context.Summary?.ArchivedOutputs, refs);
+                        foreach (var a in toArchive)
+                            liveIds.Add(a.Id);
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
@@ -239,9 +263,16 @@ public static class CompactThreadHandler
                             e.GetType().Name);
                     }
                 }
-                else if (context.Summary?.ArchivedOutputs is { Count: > 0 } priorRefs)
+
+                if (liveIds.Count > 0)
                 {
-                    archivedRefs = MergeArchivedRefs(priorRefs, []);
+                    archivedIds = liveIds;
+                    var liveCurrentRefs = pendingRefs
+                        .Where(r => liveIds.Contains(r.Id))
+                        .Select(r => new ArchivedToolOutputRef(r.Tool, r.Id, r.Length))
+                        .ToList();
+                    var livePriorRefs = priorRefs?.Where(r => liveIds.Contains(r.ArtifactId)).ToList();
+                    archivedRefs = MergeArchivedRefs(livePriorRefs, liveCurrentRefs);
                 }
             }
 
@@ -308,7 +339,8 @@ public static class CompactThreadHandler
                     CacheTier: hasCacheActivity ? PromptCacheTier.Background : null),
                 clock.GetUtcNow(),
                 archivedRefs,
-                activeChecklist);
+                activeChecklist,
+                PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null);
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {

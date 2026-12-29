@@ -134,6 +134,9 @@ describe('Workspace live preview UI', () => {
 
     const iframe = wrapper.get('[data-preview-iframe]')
     expect(iframe.attributes('src')).toBe('https://abc123.preview.meshstead.test/_meshstead/enter?ticket=t1&next=%2F')
+    expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads')
+    expect(iframe.attributes('sandbox')).not.toContain('allow-top-navigation')
+    expect(iframe.attributes('referrerpolicy')).toBe('no-referrer')
 
     await wrapper.get('[data-preview-refresh]').trigger('click')
     await flushPromises()
@@ -236,9 +239,13 @@ describe('Workspace live preview UI', () => {
 
     const sheet = document.body.querySelector('[data-preview-sheet]')
     expect(sheet?.className).toContain('max-h-[90dvh]')
-    expect(document.body.querySelector('[data-preview-iframe]')?.getAttribute('src')).toBe(
+    const mobileIframe = document.body.querySelector('[data-preview-iframe]')
+    expect(mobileIframe?.getAttribute('src')).toBe(
       'https://abc.preview.meshstead.test/_meshstead/enter?ticket=rk1&next=%2F',
     )
+    expect(mobileIframe?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads')
+    expect(mobileIframe?.getAttribute('sandbox')).not.toContain('allow-top-navigation')
+    expect(mobileIframe?.getAttribute('referrerpolicy')).toBe('no-referrer')
 
     await wrapper.setProps({ refreshKey: 1 })
     await flushPromises()

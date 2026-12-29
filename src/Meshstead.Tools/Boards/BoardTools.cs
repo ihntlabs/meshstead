@@ -97,7 +97,7 @@ internal static class BoardToolSupport
         IDocumentSession session,
         WorkBoard board,
         WorkCard card,
-        CardComment comment,
+        WorkCardCommentRecord comment,
         CardActor actor,
         CancellationToken ct)
     {
@@ -162,26 +162,7 @@ internal static class BoardToolSupport
 
         var notice = new BoardChangedNotice(card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id);
         var dispatch = new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: true);
-        var outboxEnrolled = false;
-        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-        {
-            await using var outboxScope = scopeFactory.CreateAsyncScope();
-            if (outboxScope.ServiceProvider.GetService<Wolverine.Marten.IMartenOutbox>() is { } outbox)
-            {
-                outbox.Enroll(session);
-                await outbox.PublishAsync(notice);
-                await outbox.PublishAsync(dispatch);
-                await session.SaveChangesAsync(ct);
-                outboxEnrolled = true;
-            }
-        }
-
-        if (!outboxEnrolled)
-        {
-            await session.SaveChangesAsync(ct);
-            await NotifyChangeAsync(services, card.OrgId, board.Id, BoardChangeKinds.CardUpdated, card.Id, ct);
-            await bus.PublishAsync(dispatch);
-        }
+        await MartenOutboxCommit.CommitWithMessagesAsync(services, session, [notice, dispatch], ct);
         return null;
     }
 
@@ -277,12 +258,24 @@ internal static class BoardToolSupport
         }
         if (c.Column == CardColumn.Blocked && !string.IsNullOrWhiteSpace(c.BlockedReason))
             sb.Append(" | blocked: ").Append(c.BlockedReason);
-        if (c.Comments.Count > 0)
-            sb.Append(CultureInfo.InvariantCulture, $" | comments: {c.Comments.Count}");
+        if (c.CommentCount > 0)
+            sb.Append(CultureInfo.InvariantCulture, $" | comments: {c.CommentCount}");
         return sb.ToString();
     }
 
-    public static string FormatCardDetails(WorkCard c, WorkBoard board)
+    public static async Task<string> FormatCardDetailsAsync(
+        IQuerySession session,
+        WorkCard c,
+        WorkBoard board,
+        CancellationToken ct)
+    {
+        var recent = c.CommentCount > 0
+            ? await BoardStore.LoadRecentCommentsForCardAsync(session, c.Id, 10, ct)
+            : [];
+        return FormatCardDetails(c, board, recent);
+    }
+
+    public static string FormatCardDetails(WorkCard c, WorkBoard board, IReadOnlyList<WorkCardCommentRecord>? recentComments = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"Card #{c.Number} on “{board.Name}” (id: {c.Id})");
@@ -303,10 +296,11 @@ internal static class BoardToolSupport
                 sb.AppendLine(CultureInfo.InvariantCulture, $"  {i + 1}. [{(ac.Checked ? 'x' : ' ')}] {ac.Text}");
             }
         }
-        if (c.Comments.Count > 0)
+        var comments = recentComments ?? [];
+        if (c.CommentCount > 0 && comments.Count > 0)
         {
-            sb.AppendLine(CultureInfo.InvariantCulture, $"Comments ({c.Comments.Count}):");
-            foreach (var cm in c.Comments.TakeLast(10))
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Comments ({c.CommentCount}):");
+            foreach (var cm in comments)
                 sb.AppendLine($"  - [{cm.AuthorName} ({cm.AuthorKind})] {cm.Body}");
         }
         return sb.ToString().TrimEnd();
@@ -550,7 +544,7 @@ public sealed class CardCreateTool : ITool
         {
             await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, created.Value!, ctx);
         }
-        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board), vis);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board, []), vis);
     }
 }
 
@@ -641,7 +635,7 @@ public sealed class CardUpdateTool : ITool
             return ToolResult.Fail(updated.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardUpdated, updated.Value!.Id, ct);
-        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
+        return ToolResult.Ok(await BoardToolSupport.FormatCardDetailsAsync(session, updated.Value!, board, ct), vis);
     }
 }
 
@@ -728,7 +722,7 @@ public sealed class CardMoveTool : ITool
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardMoved, moved.Value!.Id, ct);
         await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, moved.Value!, ctx);
-        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(moved.Value!, board), vis);
+        return ToolResult.Ok(await BoardToolSupport.FormatCardDetailsAsync(session, moved.Value!, board, ct), vis);
     }
 }
 
@@ -798,7 +792,7 @@ public sealed class CardAssignTool : ITool
         if (!BoardStore.IsSameAssignee(previousAssignee, assignee))
             await BoardToolSupport.PublishHumanAssignedDeliveryAsync(services, board, updated.Value!, actor, now);
         await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, updated.Value!, ctx);
-        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
+        return ToolResult.Ok(await BoardToolSupport.FormatCardDetailsAsync(session, updated.Value!, board, ct), vis);
     }
 }
 
@@ -857,10 +851,10 @@ public sealed class CardCommentTool : ITool
         if (!updated.Ok)
             return ToolResult.Fail(updated.Error!, vis);
 
-        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCommented, updated.Value!.Id, ct);
-        if (updated.Value!.Comments.Count > 0)
-            await BoardToolSupport.PublishHumanCommentDeliveriesAsync(services, session, board, updated.Value!, updated.Value!.Comments[^1], actor, ct);
-        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
+        var (updatedCard, createdComment) = updated.Value;
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCommented, updatedCard.Id, ct);
+        await BoardToolSupport.PublishHumanCommentDeliveriesAsync(services, session, board, updatedCard, createdComment, actor, ct);
+        return ToolResult.Ok(await BoardToolSupport.FormatCardDetailsAsync(session, updatedCard, board, ct), vis);
     }
 }
 
@@ -914,7 +908,7 @@ public sealed class CardDispatchTool : ITool
             return ToolResult.Fail(dispatchErr, vis);
 
         return ToolResult.Ok(
-            $"Dispatched card #{cardRes.Value.Number} ({cardRes.Value.LastDispatchSummary}).\n{BoardToolSupport.FormatCardDetails(cardRes.Value, board)}",
+            $"Dispatched card #{cardRes.Value.Number} ({cardRes.Value.LastDispatchSummary}).\n{await BoardToolSupport.FormatCardDetailsAsync(session, cardRes.Value, board, ct)}",
             vis);
     }
 }

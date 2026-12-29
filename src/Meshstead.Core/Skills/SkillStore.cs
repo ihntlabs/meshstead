@@ -310,6 +310,43 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         session.DeleteWhere<SkillReview>(r => r.RoomId == roomId);
     }
 
+    /// <summary>Lists all private skills written for <paramref name="personId"/> (<see cref="Skill.PrivateTo"/>) and all of their versions, for personal data export.</summary>
+    public static async Task<(IReadOnlyList<Skill> Skills, IReadOnlyList<SkillVersion> Versions)> ListPrivateForExportAsync(
+        IQuerySession q,
+        Guid orgId,
+        Guid personId,
+        CancellationToken ct)
+    {
+        var skills = await q.Query<Skill>()
+            .Where(s => s.OrgId == orgId && s.PrivateTo == personId)
+            .OrderBy(s => s.Name)
+            .ThenBy(s => s.Id)
+            .ToListAsync(ct);
+        if (skills.Count == 0)
+            return ([], []);
+
+        var skillIds = skills.Select(s => s.Id).ToArray();
+        var versions = await q.Query<SkillVersion>()
+            .Where(v => v.SkillId.IsOneOf(skillIds))
+            .OrderBy(v => v.SkillId)
+            .ThenBy(v => v.Number)
+            .ToListAsync(ct);
+        return (skills, versions);
+    }
+
+    /// <summary>Stages the erasure of all private skills written for <paramref name="personId"/> (<see cref="Skill.PrivateTo"/>) and all of their versions.</summary>
+    public static async Task ErasePersonPrivateAsync(IDocumentSession session, Guid orgId, Guid personId, CancellationToken ct)
+    {
+        var privateSkillIds = (await session.Query<Skill>()
+            .Where(s => s.OrgId == orgId && s.PrivateTo == personId)
+            .Select(s => s.Id)
+            .ToListAsync(ct))
+            .ToArray();
+        if (privateSkillIds.Length > 0)
+            session.DeleteWhere<SkillVersion>(v => privateSkillIds.Contains(v.SkillId));
+        session.DeleteWhere<Skill>(s => s.OrgId == orgId && s.PrivateTo == personId);
+    }
+
     /// <summary>
     /// Stages what an erased chat leaves in no skill: its versions' ids of it and of its messages, and its reviews. What was learned there
     /// stays. Field by field, so a mark made on a version meanwhile (an undo's) is kept; the caller saves.

@@ -48,11 +48,13 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         person.DisplayName.ShouldBe("Amanda");
         person.Role.ShouldBe(OrgRole.Member);
 
-        var invite = await q.LoadAsync<Invite>(amanda.InviteCode);
+        (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldBeNull("raw invite code is not stored at rest");
+        var invite = await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode));
         invite.ShouldNotBeNull();
+        invite.Id.ShouldBe(Invite.HashCode(amanda.InviteCode));
         invite.PersonId.ShouldBe(amanda.PersonId);
         invite.ExpiresAt.ShouldBeInRange(before.AddHours(72).AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(72).AddMinutes(1));
-        Convert.FromBase64String(invite.Id.Replace('-', '+').Replace('_', '/') + "=").Length.ShouldBe(32);
+        Convert.FromBase64String(amanda.InviteCode.Replace('-', '+').Replace('_', '/') + "=").Length.ShouldBe(32);
     }
 
     /// <summary>
@@ -144,8 +146,8 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         fresh.InviteCode.ShouldNotBe(amanda.InviteCode);
 
         await using var q = f.Query();
-        (await q.LoadAsync<Invite>(fresh.InviteCode)).ShouldNotBeNull();
-        (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldBeNull();
+        (await q.LoadAsync<Invite>(Invite.HashCode(fresh.InviteCode))).ShouldNotBeNull();
+        (await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode))).ShouldBeNull();
     }
 
     [Fact]

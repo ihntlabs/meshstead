@@ -93,8 +93,8 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
         var used = await f.AddPersonAsync(setup.PersonId, "Used");
         var expired = await f.AddPersonAsync(setup.PersonId, "Expired");
         var orphaned = await f.AddPersonAsync(setup.PersonId, "Orphaned");
-        await EditAsync<Invite>(used.InviteCode, i => i.UsedAt = DateTimeOffset.UtcNow);
-        await EditAsync<Invite>(expired.InviteCode, i => i.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1));
+        await EditAsync<Invite>(Invite.HashCode(used.InviteCode), i => i.UsedAt = DateTimeOffset.UtcNow);
+        await EditAsync<Invite>(Invite.HashCode(expired.InviteCode), i => i.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1));
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
             session.Delete<Person>(orphaned.PersonId);
@@ -114,7 +114,7 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
 
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<Invite>(expired.InviteCode)).ShouldNotBeNull().UsedAt.ShouldBeNull("a refused registration writes nothing");
+            (await q.LoadAsync<Invite>(Invite.HashCode(expired.InviteCode))).ShouldNotBeNull().UsedAt.ShouldBeNull("a refused registration writes nothing");
             (await q.LoadAsync<Person>(expired.PersonId)).ShouldNotBeNull().HasLogin.ShouldBeFalse("a refused registration writes nothing");
         }
 
@@ -142,7 +142,7 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
         r.Context.Response.StatusCode.ShouldBe(500);
         (await r.ReadAsTextAsync()).ShouldContain("No passkey attestation is underway.");
         await using var q = f.Query();
-        (await q.LoadAsync<Invite>(setup.InviteCode)).ShouldNotBeNull().UsedAt.ShouldBeNull("nothing is written");
+        (await q.LoadAsync<Invite>(Invite.HashCode(setup.InviteCode))).ShouldNotBeNull().UsedAt.ShouldBeNull("nothing is written");
         (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull().HasLogin.ShouldBeFalse("nothing is written");
     }
 
@@ -178,7 +178,7 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
                 .ShouldBeNull("no login is created for a ceremony that does not verify");
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldNotBeNull().UsedAt.ShouldBeNull("the invite is not used up");
+            (await q.LoadAsync<Invite>(Invite.HashCode(amanda.InviteCode))).ShouldNotBeNull().UsedAt.ShouldBeNull("the invite is not used up");
             (await q.LoadAsync<Person>(amanda.PersonId)).ShouldNotBeNull().HasLogin.ShouldBeFalse();
         }
         (await PostAsync("/api/auth/passkey/register/options", new { inviteCode = amanda.InviteCode })).Context.Response.StatusCode

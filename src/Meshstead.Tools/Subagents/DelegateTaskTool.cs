@@ -86,28 +86,9 @@ public sealed class DelegateTaskTool : ITool
             else
             {
                 var resumeCmd = new ResumeSubagentRun(existing.Id, plan.AdditionalSteps);
-                var committed = false;
-                if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-                {
-                    await using var outboxScope = scopeFactory.CreateAsyncScope();
-                    if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-                    {
-                        await using var session = store.LightweightSession();
-                        outbox.Enroll(session);
-                        session.Store(existing);
-                        await outbox.PublishAsync(resumeCmd);
-                        await session.SaveChangesAsync(ct);
-                        committed = true;
-                    }
-                }
-                if (!committed)
-                {
-                    await using var session = store.LightweightSession();
-                    session.Store(existing);
-                    await session.SaveChangesAsync(ct);
-                    var bus = services.GetRequiredService<IMessageBus>();
-                    await bus.PublishAsync(resumeCmd);
-                }
+                await using var session = store.LightweightSession();
+                session.Store(existing);
+                await MartenOutboxCommit.CommitWithMessageAsync(services, session, resumeCmd, ct);
             }
 
             if (services.GetService<ToolCallScope>() is { } resumeCallScope)
@@ -172,34 +153,19 @@ public sealed class DelegateTaskTool : ITool
         else
         {
             var startCmd = new StartSubagentRun(run.Id);
-            var committed = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+            await using var session = store.LightweightSession();
+            session.Store(run);
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                services,
+                session,
+                async outbox =>
                 {
-                    await using var session = store.LightweightSession();
-                    outbox.Enroll(session);
-                    session.Store(run);
                     if (plan.StaggerDelay > TimeSpan.Zero)
                         await outbox.ScheduleAsync(startCmd, plan.StaggerDelay);
                     else
                         await outbox.PublishAsync(startCmd);
-                    await session.SaveChangesAsync(ct);
-                    committed = true;
-                }
-            }
-            if (!committed)
-            {
-                await using var session = store.LightweightSession();
-                session.Store(run);
-                await session.SaveChangesAsync(ct);
-                var bus = services.GetRequiredService<IMessageBus>();
-                if (plan.StaggerDelay > TimeSpan.Zero)
-                    await bus.ScheduleAsync(startCmd, plan.StaggerDelay);
-                else
-                    await bus.PublishAsync(startCmd);
-            }
+                },
+                ct);
         }
 
         if (services.GetService<ToolCallScope>() is { } callScope)

@@ -17,6 +17,10 @@ public sealed record KnowledgeSyncResult(
 public interface IKnowledgeEmbeddingDispatcher
 {
     ValueTask DispatchEmbedAsync(Guid orgId, Guid collectionId, Guid documentId, string contentHash, CancellationToken ct);
+
+    /// <summary>Publishes <c>EmbedKnowledgeDocument</c> inside <paramref name="session"/>'s outbox when supported.</summary>
+    ValueTask DispatchEmbedAsync(IDocumentSession session, Guid orgId, Guid collectionId, Guid documentId, string contentHash, CancellationToken ct) =>
+        DispatchEmbedAsync(orgId, collectionId, documentId, contentHash, ct);
 }
 
 /// <summary>Result of validating an external Git repository URL against SSRF / network policy.</summary>
@@ -233,15 +237,15 @@ internal static class KnowledgeDirectoryScanner
             col.Source.LastSyncSummary = lastSyncSummary;
         }, ct);
 
-        await session.SaveChangesAsync(ct);
-
         if (embedder is not null)
         {
             foreach (var (docId, hash) in toEmbed)
             {
-                await embedder.DispatchEmbedAsync(collection.OrgId, collection.Id, docId, hash, ct);
+                await embedder.DispatchEmbedAsync(session, collection.OrgId, collection.Id, docId, hash, ct);
             }
         }
+
+        await session.SaveChangesAsync(ct);
 
         return new KnowledgeSyncResult(upserted, unchanged, deleted, errors, now);
     }

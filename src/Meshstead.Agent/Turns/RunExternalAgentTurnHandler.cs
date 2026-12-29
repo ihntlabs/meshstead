@@ -51,7 +51,8 @@ public static class RunExternalAgentTurnHandler
         ILogger Logger,
         TimeSpan? HeartbeatInterval = null,
         ILoopbackMcpToolExecutor? LoopbackExecutor = null,
-        Func<Guid, Guid, IReadOnlyList<TurnPartAdded>, CancellationToken, Task<IReadOnlyList<AppendedPart>>>? AppendPartsAsync = null);
+        Func<Guid, Guid, IReadOnlyList<TurnPartAdded>, CancellationToken, Task<IReadOnlyList<AppendedPart>>>? AppendPartsAsync = null,
+        Func<Guid, Guid, DateTimeOffset, CancellationToken, Task<bool>>? HeartbeatLeaseAsync = null);
 
     public static async Task Handle(
         RunExternalAgentTurn cmd,
@@ -162,7 +163,8 @@ public static class RunExternalAgentTurnHandler
                     if (!wrote)
                         return [];
                     return appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version)).ToList();
-                });
+                },
+                HeartbeatLeaseAsync: (threadId, turnId, at, token) => TurnLease.HeartbeatAsync(store, threadId, turnId, at, token));
 
             await ExecuteCoreAsync(cmd, ops, ct);
         }
@@ -417,7 +419,8 @@ public static class RunExternalAgentTurnHandler
                 }
 
                 postedOffRecord = thread?.OffRecord == true;
-                events.Add(new TurnStepDecided(cmd.TurnId, finalStep, triggerId, ctx.Agent.Value, finalText, [], null, now));
+                events.Add(new TurnStepDecided(cmd.TurnId, finalStep, triggerId, ctx.Agent.Value, finalText, [], null, now,
+                    OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
                 events.Add(new MessagePosted(
                     messageId,
                     ctx.Thread.Value,
@@ -607,7 +610,9 @@ public static class RunExternalAgentTurnHandler
                                 null,
                                 [new RequestedCall(perm.PermissionId, toolName, summaryJson)],
                                 null,
-                                now));
+                                now,
+                                OrgId: ctx.Org.Value,
+                                PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
                             events.Add(asked);
                             outboxMessages.Add(new RequestDelivery(
                                 ctx.Org.Value,
@@ -724,22 +729,14 @@ public static class RunExternalAgentTurnHandler
 
     private static async Task RunLeaseHeartbeatAsync(RunExternalAgentTurn cmd, ExternalTurnOps ops, TimeSpan interval, CancellationToken ct)
     {
-        if (interval <= TimeSpan.Zero) return;
+        if (interval <= TimeSpan.Zero || ops.HeartbeatLeaseAsync is null) return;
         try
         {
             using var timer = new PeriodicTimer(interval);
             while (await timer.WaitForNextTickAsync(ct))
             {
-                await ops.WriteAsync(
-                    cmd.ThreadId,
-                    cmd.TurnId,
-                    r => r is { Status: TurnStatus.Started },
-                    (events, _, _, _, _) =>
-                    {
-                        events.Add(new TurnLeaseExtended(cmd.TurnId, ops.Clock.GetUtcNow()));
-                        return ValueTask.CompletedTask;
-                    },
-                    ct);
+                if (!await ops.HeartbeatLeaseAsync(cmd.ThreadId, cmd.TurnId, ops.Clock.GetUtcNow(), ct))
+                    return;
             }
         }
         catch (OperationCanceledException)

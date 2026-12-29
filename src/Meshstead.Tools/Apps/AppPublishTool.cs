@@ -29,19 +29,19 @@ public sealed class AppPublishTool : ITool
         var filesTotal = AppStorageSettings.FormatBytes(limits.MaxTotalFileBytesPerApp);
         var fileEach = AppStorageSettings.FormatBytes(limits.MaxFileBytes);
         return
-            "Publish/update a Meshstead App (<= 5 MiB; pass path or html). Path inlines relative <link rel=stylesheet>, <script src> (module ok), and raster <img src> (<= 32 assets). "
+            "Publish/update a Meshstead App (<= 5 MiB; path or html; path inlines relative css/js/img, <= 32 assets). "
             + "Offline iframe (connect-src 'none'; no CDNs/fetch). "
-            + $"Async SDK: window.meshstead.db.query(sql,params?)->{{columns,rows:[{{col:val}}],rowCount,truncated}}, db.exec(sql,params?)->{{rowsAffected,lastInsertRowId}} ({dbLimit} SQLite); "
-            + $"files.{{list,upload,getDataUrl,delete}} ({filesTotal}/{limits.MaxFilesPerApp} files, <= {fileEach}/file, no SVG: list()->[{{id,fileName,contentType,sizeBytes}}], upload(File), getDataUrl(id)); "
-            + "lists.{list,addItem,addItems} (list()->[{id,name,totalCount,doneCount}], addItem(listId,text)); "
-            + "storage.{get,set,delete,list} (200x64 KiB); toast(msg,kind); openChat(prompt); user; "
+            + $"SDK: window.meshstead.db.query(sql,params?)->{{columns,rows,rowCount,truncated}}, db.exec(sql,params?)->{{rowsAffected,lastInsertRowId}} ({dbLimit} SQLite); "
+            + $"files.{{list,upload,getDataUrl,delete}} ({filesTotal}/{limits.MaxFilesPerApp} files, <= {fileEach}/file, no SVG); "
+            + "lists.{list,addItem,addItems}; storage.{get,set,delete,list} (200x64 KiB); toast(msg,kind); openChat(prompt); user; canWriteData; canManage; "
             + "onThemeChange(cb) + --color-background-primary, --color-text-primary, --color-background-inverse, --color-border-primary. "
+            + "Init SQLite schema via app_sql_exec at publish (not CREATE TABLE on load; DDL is 403 for non-managers) and check window.meshstead.canWriteData/canManage for read-only viewers. "
             + "Tools: app_sql_query, app_sql_exec, app_write_state, app_get_bundle. "
             + "Not for CRMs, ERPs, public websites, or backend servers; use a standalone project.";
     }
 
     private const string Schema =
-        """{"type":"object","required":["name","scope"],"properties":{"name":{"type":"string","maxLength":80,"description":"Display name for the app."},"slug":{"type":"string","maxLength":48,"description":"Optional lowercase slug (2–48 chars of a-z, 0-9, '-'). Derived from name if omitted; reused slug updates the existing app."},"description":{"type":"string","maxLength":300,"description":"Optional short description of what the app does."},"icon":{"type":"string","description":"Optional icon name (e.g. layout-grid, sprout, wallet, calendar, gauge, check-square, bar-chart, wrench, sparkles, home, book-open, heart)."},"scope":{"type":"string","enum":["personal","group","everyone"],"description":"Who can open and use the app: personal (owner only), group (selected org groups), or everyone (whole org)."},"groupIds":{"type":"array","items":{"type":"string"},"description":"Required when scope is 'group': org group GUIDs."},"summary":{"type":"string","maxLength":200,"description":"Optional version note describing what changed."},"path":{"type":"string","description":"Workspace file path containing the self-contained HTML bundle. Mutually exclusive with html."},"html":{"type":"string","description":"Inline self-contained HTML bundle string. Mutually exclusive with path."}}}""";
+        """{"type":"object","required":["name","scope"],"properties":{"name":{"type":"string","maxLength":80,"description":"Display name for the app."},"slug":{"type":"string","maxLength":48,"description":"Optional lowercase slug (2–48 chars of a-z, 0-9, '-'). Derived from name if omitted; reused slug updates the existing app."},"description":{"type":"string","maxLength":300,"description":"Optional short description of what the app does."},"icon":{"type":"string","description":"Optional icon name (e.g. layout-grid, sprout, wallet, calendar, gauge, check-square, bar-chart, wrench, sparkles, home, book-open, heart)."},"scope":{"type":"string","enum":["personal","group","everyone"],"description":"Who can open and use the app: personal (owner only), group (selected org groups), or everyone (whole org)."},"groupIds":{"type":"array","items":{"type":"string"},"description":"Required when scope is 'group': org group GUIDs."},"viewersCanEditData":{"type":"boolean","description":"Optional for shared apps ('group' or 'everyone'): allow viewers to edit app state, files, and SQLite rows (defaults to false; schema changes stay manager-only)."},"summary":{"type":"string","maxLength":200,"description":"Optional version note describing what changed."},"path":{"type":"string","description":"Workspace file path containing the self-contained HTML bundle. Mutually exclusive with html."},"html":{"type":"string","description":"Inline self-contained HTML bundle string. Mutually exclusive with path."}}}""";
 
     private readonly TimeProvider _clock;
 
@@ -237,8 +237,14 @@ public sealed class AppPublishTool : ITool
                 app.Icon = MeshsteadApp.DefaultIcon;
 
             var agentSlug = string.IsNullOrWhiteSpace(ctx.Agent.Value) ? null : ctx.Agent.Value;
+            var scopeChanged = !isCreate && app.ScopeKind != args.ScopeKind;
             app.ScopeKind = args.ScopeKind;
             app.GroupIds = args.ScopeKind == AppScopeKind.Group ? [.. resolvedGroupIds] : [];
+            app.ViewersCanEditData = app.ScopeKind == AppScopeKind.Personal
+                ? false
+                : isCreate
+                    ? args.ViewersCanEditData == true
+                    : args.ViewersCanEditData ?? (scopeChanged ? false : app.ViewersCanEditData);
             app.SourceRoomId = ctx.Room.Value;
             app.SourceAgentId = agentSlug;
             app.SourceWorkspacePath = args.WorkspacePath;
@@ -465,6 +471,7 @@ public sealed class AppPublishTool : ITool
         string? Icon,
         AppScopeKind ScopeKind,
         List<string> RawGroupRefs,
+        bool? ViewersCanEditData,
         string? Summary,
         string? WorkspacePath,
         string? InlineHtml);
@@ -563,6 +570,17 @@ public sealed class AppPublishTool : ITool
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        bool? viewersCanEditData = null;
+        if (root.TryGetProperty("viewersCanEditData", out var vcedEl) && vcedEl.ValueKind != JsonValueKind.Null)
+        {
+            if (vcedEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error = "Parameter \"viewersCanEditData\" must be a boolean.";
+                return false;
+            }
+            viewersCanEditData = vcedEl.GetBoolean();
+        }
+
         if (!McpManagementHelpers.TryGetOptionalString(root, "summary", out var summary, out error))
             return false;
         if (summary is not null && summary.Length > MaxSummaryLength)
@@ -605,7 +623,7 @@ public sealed class AppPublishTool : ITool
             normalizedPath = file;
         }
 
-        args = new PublishArgs(name, slug, description, icon, scopeKind, rawGroupRefs, summary, normalizedPath, inlineHtml);
+        args = new PublishArgs(name, slug, description, icon, scopeKind, rawGroupRefs, viewersCanEditData, summary, normalizedPath, inlineHtml);
         return true;
     }
 

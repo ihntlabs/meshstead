@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ExternalLink } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
@@ -112,6 +113,24 @@ function handleReconnect(card: GitConnectionView) {
 function expiresLabel(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString() : ''
 }
+
+function connectedAppsUrlOf(card: GitConnectionView): string | null {
+  return card.connectedAppsUrl ?? card.oauth?.connectedAppsUrl ?? null
+}
+
+function supportsUpstreamRevocationOf(card: GitConnectionView | null): boolean {
+  if (!card) return false
+  if (typeof card.supportsUpstreamRevocation === 'boolean') return card.supportsUpstreamRevocation
+  return Boolean(card.connectedViaOAuth && card.oauth?.supportsUpstreamRevocation)
+}
+
+const removeDialogDescription = computed(() => {
+  const card = confirmingRemove.value
+  if (supportsUpstreamRevocationOf(card)) {
+    return 'Your saved token will be deleted, Meshstead will revoke this OAuth grant with the provider, and workspace commands will no longer authenticate until you reconnect.'
+  }
+  return "Your saved token will be deleted and workspace commands will no longer authenticate with this Git provider until you reconnect. If this token was created manually, revoke it in your provider's settings too."
+})
 </script>
 
 <template>
@@ -147,6 +166,17 @@ function expiresLabel(iso: string | null | undefined): string {
               Connected as {{ card.account }} since {{ card.connectedAt ? date(card.connectedAt) : '' }}
               <span v-if="card.accessTokenExpiresAt"> · Token expires {{ expiresLabel(card.accessTokenExpiresAt) }}</span>
             </p>
+            <a
+              v-if="card.account && card.connectedViaOAuth === true && connectedAppsUrlOf(card)"
+              data-connected-apps-link
+              :href="connectedAppsUrlOf(card)!"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              <span>Manage app access</span>
+              <ExternalLink class="size-3" />
+            </a>
           </div>
 
           <div v-if="card.account" class="flex shrink-0 flex-wrap items-center gap-2">
@@ -263,7 +293,7 @@ function expiresLabel(iso: string | null | undefined): string {
     <ConfirmDialog
       :open="confirmingRemove !== null"
       :title="`Remove ${confirmingRemove?.displayName ?? 'Git connection'}?`"
-      description="Your saved token will be deleted and workspace commands will no longer authenticate with this Git provider until you reconnect."
+      :description="removeDialogDescription"
       confirm-label="Remove connection"
       confirming-label="Removing…"
       confirm-test-id="confirm-remove-git-connection"

@@ -111,28 +111,9 @@ public sealed class RequestMailCalConfigTool : ITool
         var db = services.GetRequiredService<IDocumentStore>();
         var notice = new MailCalConfigRequestCreated(request.Id, request.ThreadId);
 
-        var committed = false;
-        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-        {
-            await using var outboxScope = scopeFactory.CreateAsyncScope();
-            if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-            {
-                await using var session = db.LightweightSession();
-                outbox.Enroll(session);
-                MailCalConfigRequestStore.StageInsert(session, request);
-                await outbox.PublishAsync(notice);
-                await session.SaveChangesAsync(ct);
-                committed = true;
-            }
-        }
-        if (!committed)
-        {
-            await using var session = db.LightweightSession();
-            MailCalConfigRequestStore.StageInsert(session, request);
-            await session.SaveChangesAsync(ct);
-            if (services.GetService<IMessageBus>() is { } bus)
-                await bus.PublishAsync(notice);
-        }
+        await using var session = db.LightweightSession();
+        MailCalConfigRequestStore.StageInsert(session, request);
+        await MartenOutboxCommit.CommitWithMessageAsync(services, session, notice, ct);
 
         return ToolResult.Ok(JsonSerializer.Serialize(new
         {

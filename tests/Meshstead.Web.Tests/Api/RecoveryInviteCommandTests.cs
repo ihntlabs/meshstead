@@ -64,7 +64,8 @@ public class RecoveryInviteCommandTests(MeshsteadFixture f) : IAsyncLifetime
 
         await using (var q = Store.QuerySession())
         {
-            var inv = (await q.LoadAsync<Invite>(code1)).ShouldNotBeNull();
+            (await q.LoadAsync<Invite>(code1)).ShouldBeNull();
+            var inv = (await q.LoadAsync<Invite>(Invite.HashCode(code1))).ShouldNotBeNull();
             inv.IsRecovery.ShouldBeTrue();
             inv.PersonId.ShouldBe(jeff.PersonId);
             (inv.ExpiresAt - f.Clock.GetUtcNow()).ShouldBeLessThanOrEqualTo(Invite.RecoveryLifetime + TimeSpan.FromSeconds(5));
@@ -85,8 +86,8 @@ public class RecoveryInviteCommandTests(MeshsteadFixture f) : IAsyncLifetime
         code2.ShouldNotBe(code1);
         await using (var q = Store.QuerySession())
         {
-            (await q.LoadAsync<Invite>(code1)).ShouldBeNull();
-            (await q.LoadAsync<Invite>(code2)).ShouldNotBeNull();
+            (await q.LoadAsync<Invite>(Invite.HashCode(code1))).ShouldBeNull();
+            (await q.LoadAsync<Invite>(Invite.HashCode(code2))).ShouldNotBeNull();
         }
 
         // By exact case-insensitive display name

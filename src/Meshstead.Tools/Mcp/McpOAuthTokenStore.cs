@@ -48,6 +48,14 @@ public sealed class McpOAuthTokenStore(IDocumentStore store, SecretKey key)
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<McpOAuthToken>> ListForServerAsync(OrgId org, Guid serverId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        return await q.Query<McpOAuthToken>()
+            .Where(t => t.OrgId == org.Value && t.ServerId == serverId)
+            .ToListAsync(ct);
+    }
+
     public async Task<McpOAuthTokenPayload?> OpenPayloadAsync(McpOAuthToken token, McpServer server, CancellationToken ct)
     {
         if (!key.Present || token.SecretBlobId == Guid.Empty) return null;
@@ -167,6 +175,16 @@ public sealed class McpOAuthTokenStore(IDocumentStore store, SecretKey key)
         catch (Exception)
         {
             // Ignore concurrency conflict if the user concurrently disconnected or reconnected.
+        }
+    }
+
+    public static IEnumerable<IMartenOp> RemoveOps(IEnumerable<McpOAuthToken> tokens)
+    {
+        foreach (var token in tokens)
+        {
+            yield return MartenOps.Delete<McpOAuthToken>(token.Id);
+            if (token.SecretBlobId != Guid.Empty)
+                yield return MartenOps.Delete<SecretBlob>(token.SecretBlobId);
         }
     }
 

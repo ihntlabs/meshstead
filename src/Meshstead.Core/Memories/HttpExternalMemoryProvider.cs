@@ -192,11 +192,14 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
         var apiKey = UnprotectKey(config);
         var timestamp = (request.At ?? _clock.GetUtcNow()).ToString("O");
 
+        object retainItem = !string.IsNullOrWhiteSpace(request.DocumentId)
+            ? new { content = request.Text, timestamp, document_id = request.DocumentId.Trim() }
+            : new { content = request.Text, timestamp };
         var (path, payload) = config.ProviderKind switch
         {
             ExternalMemoryProviderKind.Hindsight => (
                 $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}/memories",
-                (object)new { items = new[] { new { content = request.Text, timestamp } } }),
+                (object)new { items = new[] { retainItem } }),
             _ => throw new InvalidOperationException($"Unsupported provider kind: {config.ProviderKind}")
         };
 
@@ -225,6 +228,110 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             _logger.LogWarning("External memory retain error ({ErrorType}) for org {OrgId} ({Provider})",
                 ex.GetType().Name, request.OrgId, config.ProviderKind);
             return false;
+        }
+    }
+
+    public async Task<ExternalMemoryForgetResult> ForgetAsync(ExternalMemoryForgetRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.ScopeKey))
+            return ExternalMemoryForgetResult.NotConfigured;
+
+        var config = await _loadConfig(request.OrgId, ct);
+        if (!IsActive(config))
+            return ExternalMemoryForgetResult.NotConfigured;
+
+        var bankKey = ExternalMemoryBankResolver.Resolve(
+            config!,
+            new ExternalMemoryBankContext(
+                request.OrgId,
+                request.ScopeKey,
+                request.PersonId,
+                request.RoomId,
+                request.AgentId,
+                request.IsPrivateChat,
+                request.SharedAgentMemory,
+                request.ExcludePrivateWritesFromShared,
+                request.AudienceGroupIds)).PrimaryBankKey;
+
+        var baseUrl = config!.BaseUrl!.TrimEnd('/');
+        var apiKey = UnprotectKey(config);
+        var distinctIds = request.DocumentIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        // Delete an entire bank only when erasing a room or private person scope that still uses its dedicated unmapped bank.
+        var isDedicatedRoomBank = request.RoomId is { } roomId
+            && request.IsPrivateChat != true
+            && string.Equals(bankKey, ExternalMemoryScopeKey.ForRoom(request.OrgId, roomId, config.BankPrefix), StringComparison.Ordinal);
+        var isDedicatedPrivateBank = request.IsPrivateChat == true
+            && request.PersonId is { } personId
+            && (string.Equals(bankKey, ExternalMemoryScopeKey.ForPrivate(request.OrgId, personId, config.BankPrefix), StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(request.AgentId)
+                    && string.Equals(bankKey, ExternalMemoryScopeKey.ForPrivateAgent(request.OrgId, personId, request.AgentId.Trim(), config.BankPrefix), StringComparison.Ordinal)));
+
+        if (request.DeleteEntireBank && (isDedicatedRoomBank || isDedicatedPrivateBank))
+        {
+            var bankUrl = $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}";
+            return await SendDeleteAsync(config, request.OrgId, bankUrl, apiKey, Math.Max(1, distinctIds.Count), ct);
+        }
+
+        if (distinctIds.Count == 0)
+            return ExternalMemoryForgetResult.Deleted(0);
+
+        var deleted = 0;
+        foreach (var docId in distinctIds)
+        {
+            var docUrl = $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}/documents/{Uri.EscapeDataString(docId)}";
+            var res = await SendDeleteAsync(config, request.OrgId, docUrl, apiKey, 1, ct);
+            if (res.Outcome != ExternalMemoryForgetOutcome.Deleted)
+                return res;
+            deleted += res.DeletedCount;
+        }
+
+        return ExternalMemoryForgetResult.Deleted(deleted);
+    }
+
+    private async Task<ExternalMemoryForgetResult> SendDeleteAsync(
+        ExternalMemoryConfig config,
+        Guid orgId,
+        string url,
+        string? apiKey,
+        int countOnSuccess,
+        CancellationToken ct)
+    {
+        using var timeoutCts = TimeoutTokenSource(config, ct);
+        try
+        {
+            using var client = _createClient();
+            using var msg = CreateRequest(HttpMethod.Delete, url, apiKey, body: null);
+            using var response = await client.SendAsync(msg, timeoutCts.Token);
+            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
+                return ExternalMemoryForgetResult.Deleted(countOnSuccess);
+
+            if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+            {
+                _logger.LogWarning("External memory forget is not supported (HTTP {StatusCode}) for org {OrgId} ({Provider})",
+                    (int)response.StatusCode, orgId, config.ProviderKind);
+                return ExternalMemoryForgetResult.NotSupported($"HTTP {(int)response.StatusCode}");
+            }
+
+            _logger.LogWarning("External memory forget failed with status {StatusCode} for org {OrgId} ({Provider})",
+                (int)response.StatusCode, orgId, config.ProviderKind);
+            return ExternalMemoryForgetResult.Failed($"HTTP {(int)response.StatusCode}");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("External memory forget timed out after {TimeoutSeconds}s for org {OrgId} ({Provider})",
+                config.TimeoutSeconds, orgId, config.ProviderKind);
+            return ExternalMemoryForgetResult.Failed("timeout");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or UriFormatException or InvalidOperationException or FormatException)
+        {
+            _logger.LogWarning("External memory forget error ({ErrorType}) for org {OrgId} ({Provider})",
+                ex.GetType().Name, orgId, config.ProviderKind);
+            return ExternalMemoryForgetResult.Failed(ex.GetType().Name);
         }
     }
 

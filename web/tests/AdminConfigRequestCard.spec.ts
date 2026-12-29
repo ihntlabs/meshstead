@@ -169,6 +169,7 @@ describe('AdminConfigRequestCard', () => {
     })
 
     expect(wrapper.get('[data-admin-config-stdio-summary]').text()).toContain('npx -y @linear/mcp-server')
+    expect(wrapper.get('[data-admin-config-mcp-trust="default"]').text()).toContain('untrusted')
     const envInput = wrapper.get('[data-admin-config-env-input="LINEAR_API_KEY"]')
     expect(envInput.attributes('type')).toBe('password')
     await envInput.setValue('lin_api_secret_12345')
@@ -177,6 +178,44 @@ describe('AdminConfigRequestCard', () => {
     expect(wrapper.emitted('submit')).toEqual([
       [{ secretEnvValues: { LINEAR_API_KEY: 'lin_api_secret_12345' }, autoEnableTools: true }],
     ])
+  })
+
+  it('displays_requested_mcp_trust_with_warning_for_trusted_servers', () => {
+    const trustedCard = mount(AdminConfigRequestCard, {
+      props: {
+        configRequest: makeRequest({
+          target: 'mcp_server',
+          title: 'Connect MCP Server: Billing',
+          presetId: 'http',
+          mcpSlug: 'billing',
+          mcpName: 'Billing',
+          mcpTransport: 'http',
+          mcpAuthKind: 'none',
+          mcpTrust: 'trusted',
+        }),
+        agentName: 'Jules',
+      },
+    })
+    const trustedBadge = trustedCard.get('[data-admin-config-mcp-trust="trusted"]')
+    expect(trustedBadge.text()).toContain('Trust: trusted')
+    expect(trustedBadge.classes()).toContain('text-status-warning')
+
+    const untrustedCard = mount(AdminConfigRequestCard, {
+      props: {
+        configRequest: makeRequest({
+          target: 'mcp_server',
+          title: 'Connect MCP Server: External',
+          presetId: 'http',
+          mcpSlug: 'external',
+          mcpName: 'External',
+          mcpTransport: 'http',
+          mcpAuthKind: 'none',
+          mcpTrust: 'untrusted',
+        }),
+        agentName: 'Jules',
+      },
+    })
+    expect(untrustedCard.get('[data-admin-config-mcp-trust="untrusted"]').text()).toContain('Trust: untrusted')
   })
 
   it('renders_chatgpt_account_guidance_link_to_admin_providers', () => {

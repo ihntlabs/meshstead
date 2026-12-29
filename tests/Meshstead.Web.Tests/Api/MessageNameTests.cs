@@ -21,6 +21,7 @@ public class MessageNameTests
     [InlineData(typeof(ExpireApproval), "meshstead.approval.expire.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.RoomPeopleChanged), "meshstead.room.people-changed.v1")]
     [InlineData(typeof(BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
+    [InlineData(typeof(RedactMessage), "meshstead.chat.redact-message.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.LifecycleNotice), "meshstead.lifecycle.notice.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.StandingApprovalTakenBackNotice), "meshstead.standing-approval.taken-back.v1")]
@@ -35,14 +36,21 @@ public class MessageNameTests
     [InlineData(typeof(CheckDone), "meshstead.job.check-done.v1")]
     [InlineData(typeof(WorkspaceNetworkTurnedOff), "meshstead.egress.network-turned-off.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteRoom), "meshstead.room.delete.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.ErasePerson), "meshstead.person.erase.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.EraseIdentityUser), "meshstead.person.erase-identity.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteThread), "meshstead.thread.delete.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.RoomArchived), "meshstead.room.archived.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.SweepDeletedThread), "meshstead.thread.sweep-deleted.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveCheckpointFiles), "meshstead.workspace.remove-checkpoints.v1")]
-    [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveWorkspace), "meshstead.workspace.remove.v1")]
+    [InlineData(typeof(RemoveWorkspace), "meshstead.workspace.remove.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.StopWorkspace), "meshstead.workspace.stop.v1")]
+    [InlineData(typeof(DeleteKnowledgeClone), "meshstead.knowledge.delete-clone.v1")]
     [InlineData(typeof(SweepExpiredTurnBaselines), "meshstead.workspace.sweep-expired-turn-baselines.v1")]
+    [InlineData(typeof(SweepExpiredRecords), "meshstead.lifecycle.sweep-expired-records.v1")]
+    [InlineData(typeof(RollupProviderCalls), "meshstead.lifecycle.rollup-provider-calls.v1")]
+    [InlineData(typeof(ReconcileOrphanedWorkspaces), "meshstead.lifecycle.reconcile-orphaned-workspaces.v1")]
     [InlineData(typeof(MemoryAdded), "meshstead.memory.added.v1")]
+    [InlineData(typeof(Meshstead.Memories.ForgetExternalMemory), "meshstead.memory.forget-external.v1")]
     [InlineData(typeof(RequestDelivery), "meshstead.delivery.request.v1")]
     [InlineData(typeof(SendWebPush), "meshstead.delivery.web-push.v1")]
     [InlineData(typeof(SendChannelDelivery), "meshstead.delivery.channel.v1")]
@@ -72,6 +80,9 @@ public class MessageNameTests
     [InlineData(typeof(EgressApprovalRequestCreated), "meshstead.egress.approval-request-created.v1")]
     [InlineData(typeof(EgressApprovalRequestUpdated), "meshstead.egress.approval-request-updated.v1")]
     [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppBundles), "meshstead.apps.delete-bundles.v1")]
+    [InlineData(typeof(Meshstead.Messages.Apps.DeleteAppFileBlob), "meshstead.apps.delete-file-blob.v1")]
+    [InlineData(typeof(CardDeleted), "meshstead.board.card-deleted.v1")]
+    [InlineData(typeof(RevokeUpstreamOAuthGrant), "meshstead.oauth.revoke-upstream.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>
@@ -110,6 +121,7 @@ public class MessageNameTests
         durable.ShouldContain(typeof(ExpireApproval));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.RoomPeopleChanged));
         durable.ShouldContain(typeof(BroadcastMessage));
+        durable.ShouldContain(typeof(RedactMessage));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
         durable.ShouldNotContain(typeof(Meshstead.Web.Auth.OrgPersonRequirement));
 

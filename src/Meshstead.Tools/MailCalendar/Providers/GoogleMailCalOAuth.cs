@@ -20,5 +20,8 @@ public static class GoogleMailCalOAuth
         UsePkce: true,
         ScopeOptions: null,
         DefaultReturnUrl: "/settings/integrations?tab=mail-cal",
-        PluginId: MailCalendarPlugin.PluginId);
+        PluginId: MailCalendarPlugin.PluginId,
+        RevocationEndpoint: "https://oauth2.googleapis.com/revoke",
+        RevocationProtocol: OAuthRevocationProtocol.Rfc7009,
+        ConnectedAppsUrl: "https://myaccount.google.com/permissions");
 }

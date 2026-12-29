@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
@@ -10,6 +11,8 @@ using Meshstead.Tools.Admin;
 using Meshstead.Web.Admin;
 using Microsoft.AspNetCore.Mvc;
 using Shouldly;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Admin;
 
@@ -385,5 +388,255 @@ public class OnboardingQuickstartTests(MeshsteadFixture f) : IAsyncLifetime
         var agent = (await q.LoadAsync<AgentDefinition>("jules")).ShouldNotBeNull();
         agent.Provider.ShouldBe("chatgpt");
         agent.Model.ShouldBe("gpt-5.2");
+    }
+
+    [Fact]
+    public async Task quickstart_without_workspace_network_mode_leaves_org_untouched()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        var orgId = await f.OrgOfAsync(setup.PersonId);
+        StubModelsOk("qwen2.5:14b");
+
+        var res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                ProviderName: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b"))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var outcome = (await res.ReadAsJsonAsync<OnboardingQuickstartOutcome>()).ShouldNotBeNull();
+        outcome.WorkspaceNetworkMode.ShouldBeNull();
+
+        await using var q = f.Query();
+        var org = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        org.GetWorkspaceNetworkMode().ShouldBe(WorkspaceNetworkMode.Full);
+        org.WorkspaceNetworkOff.ShouldBeFalse();
+        org.WorkspaceNetworkRestricted.ShouldBeFalse();
+        org.WorkspaceNetworkPresets.ShouldBeEmpty();
+
+        var networkAudits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == orgId
+                && (a.Kind == OrgAuditKind.WorkspaceNetworkOn
+                    || a.Kind == OrgAuditKind.WorkspaceNetworkOff
+                    || a.Kind == OrgAuditKind.WorkspaceNetworkAllowlist))
+            .ToListAsync();
+        networkAudits.ShouldBeEmpty();
+
+        var checklistRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var checklist = (await checklistRes.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        checklist.HasReviewedWorkspaceNetwork.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task quickstart_with_allowlist_persists_presets_audits_cascades_and_marks_onboarding_reviewed()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        var orgId = await f.OrgOfAsync(setup.PersonId);
+        StubModelsOk("qwen2.5:14b");
+
+        OnboardingQuickstartOutcome? outcome = null;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                var res = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(setup.PersonId);
+                    s.Post.Json(new OnboardingQuickstartRequest(
+                        PresetId: "ollama",
+                        ProviderName: "ollama",
+                        BaseUrl: "http://localhost:11434/v1",
+                        Model: "qwen2.5:14b",
+                        WorkspaceNetworkMode: "allowlist",
+                        WorkspaceNetworkPresets: ["packages", "github", "containers"]))
+                        .ToUrl("/api/admin/onboarding/quickstart");
+                    s.StatusCodeShouldBe(200);
+                });
+                outcome = await res.ReadAsJsonAsync<OnboardingQuickstartOutcome>();
+            }));
+
+        outcome.ShouldNotBeNull();
+        outcome.WorkspaceNetworkMode.ShouldBe("allowlist");
+        tracked.Sent.MessagesOf<WorkspaceNetworkTurnedOff>().ShouldContain(m => m.OrgId == orgId);
+
+        await using var q = f.Query();
+        var org = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        org.GetWorkspaceNetworkMode().ShouldBe(WorkspaceNetworkMode.Allowlist);
+        org.WorkspaceNetworkOff.ShouldBeFalse();
+        org.WorkspaceNetworkRestricted.ShouldBeTrue();
+        org.WorkspaceNetworkPresets.ShouldBe(["packages", "github", "containers"]);
+
+        var audits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == orgId && a.Kind == OrgAuditKind.WorkspaceNetworkAllowlist)
+            .ToListAsync();
+        audits.Count.ShouldBe(1);
+        audits[0].Actor.ShouldBe(setup.PersonId);
+
+        var checklistRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var checklist = (await checklistRes.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        checklist.HasReviewedWorkspaceNetwork.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task quickstart_rejects_invalid_workspace_network_config_before_testing_provider_or_persisting()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        var orgId = await f.OrgOfAsync(setup.PersonId);
+        var providerCalls = 0;
+        f.Provider.Handle((_, _) =>
+        {
+            providerCalls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"object":"list","data":[{"id":"m1","object":"model"}]}""", Encoding.UTF8, "application/json"),
+            });
+        });
+
+        // 1. Presets without mode -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                WorkspaceNetworkPresets: ["packages"]))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // 2. Invalid mode -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                WorkspaceNetworkMode: "invalid-mode"))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // 3. Invalid preset -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                WorkspaceNetworkMode: "allowlist",
+                WorkspaceNetworkPresets: ["unknown-preset"]))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(400);
+        });
+
+        providerCalls.ShouldBe(0);
+
+        await using var q = f.Query();
+        (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+        (await q.LoadAsync<StoredProvider>("ollama")).ShouldBeNull();
+        var org = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        org.GetWorkspaceNetworkMode().ShouldBe(WorkspaceNetworkMode.Full);
+    }
+
+    [Fact]
+    public async Task quickstart_allowlist_without_presets_preserves_existing_presets_and_defaults_when_empty()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        var orgId = await f.OrgOfAsync(setup.PersonId);
+        StubModelsOk("qwen2.5:14b");
+
+        // Pre-seed custom preset list on org before quickstart
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var org = (await session.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+            org.WorkspaceNetworkPresets = ["containers"];
+            session.Store(org);
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new OnboardingQuickstartRequest(
+                PresetId: "ollama",
+                ProviderName: "ollama",
+                BaseUrl: "http://localhost:11434/v1",
+                Model: "qwen2.5:14b",
+                WorkspaceNetworkMode: "allowlist"))
+                .ToUrl("/api/admin/onboarding/quickstart");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await using var q = f.Query();
+        var updated = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        updated.GetWorkspaceNetworkMode().ShouldBe(WorkspaceNetworkMode.Allowlist);
+        updated.WorkspaceNetworkPresets.ShouldBe(["containers"]);
+    }
+
+    [Fact]
+    public async Task quickstart_with_full_mode_records_review_audit_without_cutting_relays()
+    {
+        var setup = await f.SetupOrgAsync("Admin", "Acme");
+        var orgId = await f.OrgOfAsync(setup.PersonId);
+        StubModelsOk("qwen2.5:14b");
+
+        OnboardingQuickstartOutcome? outcome = null;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                var res = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(setup.PersonId);
+                    s.Post.Json(new OnboardingQuickstartRequest(
+                        PresetId: "ollama",
+                        ProviderName: "ollama",
+                        BaseUrl: "http://localhost:11434/v1",
+                        Model: "qwen2.5:14b",
+                        WorkspaceNetworkMode: "full"))
+                        .ToUrl("/api/admin/onboarding/quickstart");
+                    s.StatusCodeShouldBe(200);
+                });
+                outcome = await res.ReadAsJsonAsync<OnboardingQuickstartOutcome>();
+            }));
+
+        outcome.ShouldNotBeNull();
+        outcome.WorkspaceNetworkMode.ShouldBe("full");
+        tracked.Sent.MessagesOf<WorkspaceNetworkTurnedOff>().ShouldBeEmpty();
+
+        await using var q = f.Query();
+        var org = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        org.GetWorkspaceNetworkMode().ShouldBe(WorkspaceNetworkMode.Full);
+
+        var audits = await q.Query<OrgAudit>()
+            .Where(a => a.OrgId == orgId && a.Kind == OrgAuditKind.WorkspaceNetworkOn)
+            .ToListAsync();
+        audits.Count.ShouldBe(1);
+        audits[0].Actor.ShouldBe(setup.PersonId);
+
+        var checklistRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Get.Url("/api/admin/onboarding");
+            s.StatusCodeShouldBe(200);
+        });
+        var checklist = (await checklistRes.ReadAsJsonAsync<OnboardingChecklistView>()).ShouldNotBeNull();
+        checklist.HasReviewedWorkspaceNetwork.ShouldBeTrue();
     }
 }

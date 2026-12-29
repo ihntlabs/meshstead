@@ -13,6 +13,8 @@ export type OAuthScopeOptionView = {
 export type ConnectionOAuthView = {
   available: boolean
   scopeOptions: OAuthScopeOptionView[]
+  supportsUpstreamRevocation?: boolean
+  connectedAppsUrl?: string | null
 }
 
 export type GitConnectionView = {
@@ -29,6 +31,9 @@ export type GitConnectionView = {
   lastRefreshError?: string | null
   accessTokenExpiresAt?: string | null
   hasRefreshToken?: boolean
+  connectedViaOAuth?: boolean
+  supportsUpstreamRevocation?: boolean
+  connectedAppsUrl?: string | null
 }
 
 /**
@@ -51,6 +56,9 @@ export type ServiceConnectionView = {
   lastRefreshError?: string | null
   accessTokenExpiresAt?: string | null
   hasRefreshToken?: boolean
+  connectedViaOAuth?: boolean
+  supportsUpstreamRevocation?: boolean
+  connectedAppsUrl?: string | null
 }
 
 /** The caller's Git provider cards, one per registered kind. */

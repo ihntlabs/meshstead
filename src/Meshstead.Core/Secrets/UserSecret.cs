@@ -29,6 +29,8 @@ public sealed class UserSecret
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public List<string> AllowedHosts { get; set; } = [];
+    public bool AllowUrlSubstitution { get; set; }
+    public bool AllowBodySubstitution { get; set; }
 }
 
 /// <summary>Non-secret index entry surfaced in an agent's private turn prompt so it knows which secret names exist.</summary>

@@ -34,6 +34,17 @@ public sealed class CompositeExternalMemoryProvider(
         };
     }
 
+    public async Task<ExternalMemoryForgetResult> ForgetAsync(ExternalMemoryForgetRequest request, CancellationToken ct)
+    {
+        var kind = await LoadKindAsync(request.OrgId, ct);
+        return kind switch
+        {
+            ExternalMemoryProviderKind.Hindsight => await httpProvider.ForgetAsync(request, ct),
+            ExternalMemoryProviderKind.Mcp => await mcpProvider.ForgetAsync(request, ct),
+            _ => ExternalMemoryForgetResult.NotConfigured,
+        };
+    }
+
     public Task<ExternalMemoryHealthResult> CheckHealthAsync(ExternalMemoryConfig config, CancellationToken ct) =>
         config.ProviderKind switch
         {

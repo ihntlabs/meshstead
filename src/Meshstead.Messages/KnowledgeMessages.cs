@@ -13,3 +13,7 @@ public sealed record KnowledgeSyncTick(DateTimeOffset Occurrence);
 /// <summary>Synchronizes a single Directory or Git knowledge collection, partitioned by <see cref="CollectionId"/>.</summary>
 [MessageIdentity("meshstead.knowledge.sync-collection.v1")]
 public sealed record SyncKnowledgeCollection(Guid CollectionId);
+
+/// <summary>Deletes the local Git clone directory for a deleted knowledge collection.</summary>
+[MessageIdentity("meshstead.knowledge.delete-clone.v1")]
+public sealed record DeleteKnowledgeClone(Guid CollectionId);

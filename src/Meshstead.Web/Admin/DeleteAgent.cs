@@ -103,13 +103,20 @@ public static class DeleteAgentEndpoint
         if (agent.ArchivedAt is null)
             agent.ArchivedAt = now;
 
+        Guid? a2aBlobToDelete = null;
+        if (agent.Runtime == AgentRuntimeKind.ExternalA2a && agent.A2a?.SecretBlobId is { } a2aBlobId && a2aBlobId != Guid.Empty)
+        {
+            a2aBlobToDelete = a2aBlobId;
+            agent.A2a = agent.A2a with { SecretBlobId = null };
+        }
+
         List<IMartenOp> ops = [MartenOps.Store(agent)];
         if (sharedRooms.BrowserProfiles.Count > 0)
             ops.AddRange(BrowserProfileStore.RemoveOps(sharedRooms.BrowserProfiles));
         if (sharedRooms.ExternalSessions is { Count: > 0 } extSessions)
             ops.AddRange(ExternalAgentSessionStore.DeleteOps(extSessions));
-        if (agent.Runtime == AgentRuntimeKind.ExternalA2a && agent.A2a?.SecretBlobId is { } a2aBlobId && a2aBlobId != Guid.Empty)
-            ops.Add(MartenOps.Delete<SecretBlob>(a2aBlobId));
+        if (a2aBlobToDelete is { } blobId)
+            ops.Add(MartenOps.Delete<SecretBlob>(blobId));
         var cascade = new OutgoingMessages();
         foreach (var b in sharedRooms.WorkspaceBindings)
         {

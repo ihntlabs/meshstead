@@ -86,7 +86,7 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
             Args:
             [
                 "-y",
-                "@playwright/mcp@latest",
+                "@playwright/mcp@0.0.88",
                 "--headless",
                 "--browser",
                 "chromium",

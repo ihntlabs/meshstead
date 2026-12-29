@@ -78,9 +78,9 @@ public static class RunTurnHandler
             }
 
             var agent = await q.LoadAsync<AgentDefinition>(cmd.Agent, ct);
-            if (agent is null || agent.OrgId != room.OrgId)
+            if (!AgentRules.CanRun(agent, room.OrgId))
             {
-                logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, cmd.Agent);
+                logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found or archived.", cmd.TriggerMessageId, cmd.Agent);
                 await LeaveTheLineAsync(cmd, writer, ct);
                 return [];
             }

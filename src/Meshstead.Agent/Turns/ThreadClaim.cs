@@ -1,3 +1,4 @@
+using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Rooms;
 
@@ -71,10 +72,11 @@ public static class ThreadClaim
     /// When the turn's lease runs out (<see cref="TurnLease.End"/>); null means it started before turns had a lease, so it
     /// is long gone.
     /// </summary>
-    private static DateTimeOffset? LeaseEnd(TurnRecord? record, TurnSettings settings) => TurnLease.End(record, settings);
+    private static DateTimeOffset? LeaseEnd(TurnRecord? record, TurnSettings settings, TurnLeaseRecord? lease = null) =>
+        TurnLease.End(record, settings, lease);
 
-    private static bool Expired(TurnRecord? record, TurnSettings settings, DateTimeOffset now) =>
-        LeaseEnd(record, settings) is not { } end || now >= end;
+    private static bool Expired(TurnRecord? record, TurnSettings settings, DateTimeOffset now, TurnLeaseRecord? lease = null) =>
+        LeaseEnd(record, settings, lease) is not { } end || now >= end;
 
     private static async Task<ClaimResult> StartAsync(TurnWrite w, Guid turn, RunTurn cmd, Func<TurnWrite, ValueTask> onTaken,
         TurnSettings settings, DateTimeOffset now, ILogger logger, CancellationToken ct)
@@ -96,10 +98,11 @@ public static class ThreadClaim
         }
         if (status == TurnStatus.Started)
         {
-            if (!Expired(record, settings, now))
+            var selfLease = await w.Outbox.Session!.LoadAsync<TurnLeaseRecord>(turn, ct);
+            if (!Expired(record, settings, now, selfLease))
             {
                 // Started and maybe still running elsewhere: never close a turn under its runner.
-                var wait = LeaseEnd(record, settings)!.Value - now;
+                var wait = LeaseEnd(record, settings, selfLease)!.Value - now;
                 logger.LogInformation("Turn {TurnId} is already running; looking again in {Wait}.", turn, wait);
                 return new ClaimResult(ClaimOutcome.RetryAfter, wait, []);
             }
@@ -118,7 +121,7 @@ public static class ThreadClaim
             if (thread?.Waiting.Any(q => q.TurnId == turn) != true)
                 w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now,
                     WaitForAgentIdle: cmd.WaitForAgentIdle, ReasoningEffort: cmd.ReasoningEffort, ForceEscalate: cmd.ForceEscalate));
-            var backstop = LeaseEnd(holder, settings)!.Value - now;
+            var backstop = LeaseEnd(holder.Record, settings, holder.Lease)!.Value - now;
             return new ClaimResult(ClaimOutcome.RetryAfter, backstop < MinimumBackstop ? MinimumBackstop : backstop, []);
         }
 
@@ -182,7 +185,7 @@ public static class ThreadClaim
             if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) != true)
                 w.Stream.AppendOne(new TurnWaiting(turn, record.TriggerMessageId, record.Agent, record.Mode ?? TurnMode.Required,
                     record.NamedPlainly, now, Resume: true));
-            var backstop = LeaseEnd(holder, settings)!.Value - now;
+            var backstop = LeaseEnd(holder.Record, settings, holder.Lease)!.Value - now;
             return new ClaimResult(ClaimOutcome.RetryAfter, backstop < MinimumBackstop ? MinimumBackstop : backstop, []);
         }
 
@@ -191,21 +194,26 @@ public static class ThreadClaim
     }
 
     /// <summary>
-    /// The record of another turn holding the thread inside its lease, which makes this one wait. A holder
-    /// past its lease is closed as interrupted in this same commit, and the claim goes on (null).
+    /// The record (and in-place lease heartbeat) of another turn holding the thread inside its lease, which makes this
+    /// one wait. A holder past its lease is closed as interrupted in this same commit, and the claim goes on (null).
     /// </summary>
-    private static async Task<TurnRecord?> HolderAsync(TurnWrite w, Guid turn, TurnSettings settings, DateTimeOffset now,
+    private static async Task<(TurnRecord Record, TurnLeaseRecord? Lease)?> HolderAsync(TurnWrite w, Guid turn, TurnSettings settings, DateTimeOffset now,
         List<InterruptedTurn> interrupted, ILogger logger, CancellationToken ct)
     {
         if (w.Stream.Aggregate?.ActiveTurn is not { } active || active == turn) return null;
 
-        var other = await w.Outbox.Session!.LoadAsync<TurnRecord>(active, ct);
+        var batch = w.Outbox.Session!.CreateBatchQuery();
+        var otherRead = batch.Load<TurnRecord>(active);
+        var otherLeaseRead = batch.Load<TurnLeaseRecord>(active);
+        await batch.Execute(ct);
+        var other = await otherRead;
+        var otherLease = await otherLeaseRead;
         // Parking lets go of the thread; a record that says so wins over a thread that missed it.
         if (other?.Status == TurnStatus.AwaitingApproval) return null;
-        if (!Expired(other, settings, now))
+        if (!Expired(other, settings, now, otherLease))
         {
             logger.LogInformation("Turn {TurnId} waits: turn {Active} holds the thread.", turn, active);
-            return other;
+            return (other!, otherLease);
         }
 
         // The thread is held by a turn past its lease. Free it, and carry on in this same commit.

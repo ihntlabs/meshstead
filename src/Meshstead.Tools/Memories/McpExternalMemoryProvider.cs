@@ -18,6 +18,7 @@ public sealed class McpExternalMemoryProvider : IExternalMemoryProvider
 {
     public const string DefaultRecallQueryArg = "query";
     public const string DefaultRetainTextArg = "content";
+    public const string DefaultForgetIdArg = "id";
 
     private readonly IDocumentStore _store;
     private readonly IServiceScopeFactory? _scopes;
@@ -177,6 +178,70 @@ public sealed class McpExternalMemoryProvider : IExternalMemoryProvider
         return result.Succeeded;
     }
 
+    public async Task<ExternalMemoryForgetResult> ForgetAsync(ExternalMemoryForgetRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.ScopeKey))
+            return ExternalMemoryForgetResult.NotConfigured;
+
+        var config = await LoadConfigAsync(request.OrgId, ct);
+        if (!IsActive(config))
+            return ExternalMemoryForgetResult.NotConfigured;
+
+        if (string.IsNullOrWhiteSpace(config!.McpForgetTool))
+            return ExternalMemoryForgetResult.NotSupported("No MCP forget tool is configured.");
+
+        var distinctIds = request.DocumentIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (distinctIds.Count == 0)
+            return ExternalMemoryForgetResult.Deleted(0);
+
+        await using var scope = _scopes?.CreateAsyncScope();
+        var mcpServers = _directMcpServers ?? scope!.Value.ServiceProvider.GetRequiredService<McpServerStore>();
+        var server = await mcpServers.FindBySlugAsync(new OrgId(request.OrgId), config.McpServerSlug!, ct);
+        if (server is null || !server.Enabled || !HasTool(server, config.McpForgetTool))
+        {
+            _logger.LogWarning("MCP external memory forget server '{Slug}' or tool '{Tool}' is missing or disabled for org {OrgId}",
+                config.McpServerSlug, config.McpForgetTool, request.OrgId);
+            return ExternalMemoryForgetResult.Failed("MCP forget tool unavailable.");
+        }
+
+        var idArg = string.IsNullOrWhiteSpace(config.McpForgetIdArg) ? DefaultForgetIdArg : config.McpForgetIdArg.Trim();
+        var scopeArg = string.IsNullOrWhiteSpace(config.McpScopeArg) ? null : config.McpScopeArg.Trim();
+
+        string? bankKey = null;
+        if (scopeArg is not null)
+        {
+            bankKey = ExternalMemoryBankResolver.Resolve(
+                config,
+                new ExternalMemoryBankContext(
+                    request.OrgId,
+                    request.ScopeKey,
+                    request.PersonId,
+                    request.RoomId,
+                    request.AgentId,
+                    request.IsPrivateChat,
+                    request.SharedAgentMemory,
+                    request.ExcludePrivateWritesFromShared,
+                    request.AudienceGroupIds)).PrimaryBankKey;
+        }
+
+        using var timeoutCts = TimeoutTokenSource(config, ct);
+        var deleted = 0;
+        foreach (var docId in distinctIds)
+        {
+            var argsJson = BuildArgs(idArg, docId, scopeArg, bankKey);
+            var result = await CallToolAsync(server, request.OrgId, request.RoomId, config.McpForgetTool, argsJson, ct, timeoutCts.Token);
+            if (!result.Succeeded)
+                return ExternalMemoryForgetResult.Failed("MCP forget tool call failed.");
+            deleted++;
+        }
+
+        return ExternalMemoryForgetResult.Deleted(deleted);
+    }
+
     public async Task<ExternalMemoryHealthResult> CheckHealthAsync(ExternalMemoryConfig config, CancellationToken ct)
     {
         if (!IsActive(config))
@@ -193,6 +258,12 @@ public sealed class McpExternalMemoryProvider : IExternalMemoryProvider
         }
 
         if (!string.IsNullOrWhiteSpace(config.McpRetainTool) && !HasTool(server, config.McpRetainTool))
+        {
+            sw.Stop();
+            return new ExternalMemoryHealthResult(Configured: true, Reachable: false, StatusCode: 404, LatencyMs: sw.ElapsedMilliseconds);
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.McpForgetTool) && !HasTool(server, config.McpForgetTool))
         {
             sw.Stop();
             return new ExternalMemoryHealthResult(Configured: true, Reachable: false, StatusCode: 404, LatencyMs: sw.ElapsedMilliseconds);

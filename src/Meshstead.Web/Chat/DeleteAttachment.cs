@@ -1,8 +1,10 @@
 using Marten;
 using Meshstead.Artifacts;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -36,29 +38,26 @@ public static class DeleteAttachmentEndpoint
         room.Archived ? Refusals.Conflict(RoomAccess.ArchivedTitle) : WolverineContinue.NoProblems;
 
     [WolverineDelete("/api/threads/{threadId}/attachments/{attachmentId}")]
-    public static async Task<IResult> Delete(
+    public static async Task<(IResult, OutgoingMessages)> Delete(
         Guid threadId,
         [NotBody] ChatAttachment attachment,
         [NotBody] Person caller,
         IDocumentSession session,
-        IArtifactFileStore files,
         CancellationToken ct)
     {
         // Serialize against ThreadPosting.PostWithAttachmentsAsync on the thread stream so a concurrent post
         // cannot claim this draft between LoadAsync and deletion.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } || stream.Aggregate.RoomId != attachment.RoomId)
-            return TypedResults.Problem(Refusals.NotFound());
+            return (TypedResults.Problem(Refusals.NotFound()), []);
 
         var current = await session.Query<ChatAttachment>()
             .Where(a => a.Id == attachment.Id)
             .FirstOrDefaultAsync(ct);
         if (current is null || current.MessageId is not null || current.UploadedBy != caller.Id || current.ThreadId != threadId)
-            return TypedResults.Problem(Refusals.NotFound());
+            return (TypedResults.Problem(Refusals.NotFound()), []);
 
         session.Delete(current);
-        await session.SaveChangesAsync(ct);
-        await files.DeleteAsync(threadId, current.Id);
-        return TypedResults.NoContent();
+        return (TypedResults.NoContent(), [new DeleteAttachmentBlob(threadId, current.Id)]);
     }
 }

@@ -113,7 +113,10 @@ public class AppAccessTests
         AppAccess.CanRead(app, Outsider, org).ShouldBeFalse();
         AppAccess.CanRead(app, Unknown, org).ShouldBeFalse();
 
-        AppAccess.CanWriteData(app, GroupMember, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, Owner, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, GroupManager, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, Admin, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, GroupMember, org).ShouldBeFalse();
         AppAccess.CanWriteData(app, Outsider, org).ShouldBeFalse();
 
         AppAccess.CanManage(app, Owner, org).ShouldBeTrue();
@@ -130,7 +133,9 @@ public class AppAccessTests
         var app = MakeApp(AppScopeKind.Org);
 
         AppAccess.CanRead(app, Outsider, org).ShouldBeTrue();
-        AppAccess.CanWriteData(app, Outsider, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, Outsider, org).ShouldBeFalse();
+        AppAccess.CanWriteData(app, Owner, org).ShouldBeTrue();
+        AppAccess.CanWriteData(app, Admin, org).ShouldBeTrue();
         AppAccess.CanRead(app, Unknown, org).ShouldBeFalse();
 
         AppAccess.CanManage(app, Owner, org).ShouldBeTrue();
@@ -230,6 +235,41 @@ public class AppAccessTests
 
         versions.Count.ShouldBe(AppBundleLimits.MaxVersionsKept);
         versions.Select(v => v.Version).ShouldBe([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    }
+
+    [Fact]
+    public void viewers_can_edit_data_defaults_false_and_grants_writes_only_to_readers_when_enabled()
+    {
+        var org = BuildOrg();
+        var groupApp = MakeApp(AppScopeKind.Group, groups: [GroupA]);
+        var orgApp = MakeApp(AppScopeKind.Org);
+
+        groupApp.ViewersCanEditData.ShouldBeFalse();
+        orgApp.ViewersCanEditData.ShouldBeFalse();
+
+        // Fail-closed default: managers can write, plain viewers cannot.
+        AppAccess.CanWriteData(groupApp, Owner, org).ShouldBeTrue();
+        AppAccess.CanWriteData(groupApp, Admin, org).ShouldBeTrue();
+        AppAccess.CanWriteData(groupApp, GroupManager, org).ShouldBeTrue();
+        AppAccess.CanWriteData(groupApp, GroupMember, org).ShouldBeFalse();
+        AppAccess.CanWriteData(groupApp, Outsider, org).ShouldBeFalse();
+        AppAccess.CanWriteData(orgApp, Outsider, org).ShouldBeFalse();
+
+        // Opt-in enables writes for readers without granting access to non-readers or unknown callers.
+        groupApp.ViewersCanEditData = true;
+        orgApp.ViewersCanEditData = true;
+
+        AppAccess.CanWriteData(groupApp, GroupMember, org).ShouldBeTrue();
+        AppAccess.CanWriteData(groupApp, Outsider, org).ShouldBeFalse();
+        AppAccess.CanWriteData(groupApp, Unknown, org).ShouldBeFalse();
+
+        AppAccess.CanWriteData(orgApp, Outsider, org).ShouldBeTrue();
+        AppAccess.CanWriteData(orgApp, Unknown, org).ShouldBeFalse();
+
+        // Cross-org remains denied even when ViewersCanEditData is true.
+        var otherOrgApp = MakeApp(AppScopeKind.Org, org: OrgB);
+        otherOrgApp.ViewersCanEditData = true;
+        AppAccess.CanWriteData(otherOrgApp, Admin, org).ShouldBeFalse();
     }
 
     [Fact]

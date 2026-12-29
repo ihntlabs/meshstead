@@ -37,7 +37,10 @@ public sealed record ExternalMemoryProviderView(
     string? McpRecallQueryArg = null,
     string? McpRetainTool = null,
     string? McpRetainTextArg = null,
-    string? McpScopeArg = null);
+    string? McpScopeArg = null,
+    string? McpForgetTool = null,
+    string? McpForgetIdArg = null,
+    bool SupportsForget = false);
 
 public static class GetMemoryProviderEndpoint
 {
@@ -78,7 +81,10 @@ public static class GetMemoryProviderEndpoint
                 config.McpRecallQueryArg,
                 config.McpRetainTool,
                 config.McpRetainTextArg,
-                config.McpScopeArg);
+                config.McpScopeArg,
+                config.McpForgetTool,
+                config.McpForgetIdArg,
+                config.SupportsForget);
 
     internal static ExternalMemoryBankMappingView ToView(ExternalMemoryBankMapping m) =>
         new(m.Id, m.TargetKind, m.TargetId, m.AgentId, m.BankId, m.ReadOnly, m.ExcludePrivateWrites);

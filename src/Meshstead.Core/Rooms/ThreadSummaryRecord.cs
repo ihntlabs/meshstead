@@ -26,7 +26,7 @@ public sealed class ThreadSummaryRecord
     public List<ChecklistItem>? ActiveChecklist { get; set; }
 }
 
-/// <summary>Inline: one <see cref="ThreadSummaryRecord"/> per <see cref="ThreadCompacted"/>.</summary>
+/// <summary>Inline: one <see cref="ThreadSummaryRecord"/> per <see cref="ThreadCompacted"/> or <see cref="ThreadContinuedFrom"/>.</summary>
 public sealed partial class ThreadSummaryRecordProjection : EventProjection
 {
     public ThreadSummaryRecord Create(IEvent<ThreadCompacted> e) => new()
@@ -41,5 +41,19 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         At = e.Data.At,
         ArchivedOutputs = e.Data.ArchivedOutputs is { Count: > 0 } ? [.. e.Data.ArchivedOutputs] : null,
         ActiveChecklist = e.Data.ActiveChecklist is { Count: > 0 } ? [.. e.Data.ActiveChecklist] : null,
+    };
+
+    public ThreadSummaryRecord Create(IEvent<ThreadContinuedFrom> e) => new()
+    {
+        Id = e.Data.SummaryId,
+        ThreadId = e.Data.ThreadId,
+        RoomId = e.Data.RoomId,
+        OrgId = e.Data.OrgId,
+        Audience = [.. e.Data.Audience],
+        UpToVersion = 0,
+        Text = e.Data.SummaryText,
+        At = e.Data.At,
+        ArchivedOutputs = null,
+        ActiveChecklist = null,
     };
 }

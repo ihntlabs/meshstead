@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ExternalLink } from '@lucide/vue'
 import { computed, shallowRef, watch } from 'vue'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -38,6 +39,7 @@ watch(
 const isConnected = computed(() => Boolean(props.card.account))
 const reconnectRequired = computed(() => props.card.reconnectRequired === true)
 const showForm = computed(() => !isConnected.value || editingCredentials.value || Boolean(props.error))
+const connectedAppsUrl = computed(() => props.card.connectedAppsUrl ?? props.card.oauth?.connectedAppsUrl ?? null)
 
 const addressModel = computed({
   get: () => props.address,
@@ -96,6 +98,17 @@ function handleReconnect() {
           </p>
           <p v-if="card.address" data-address class="font-mono text-xs">{{ card.address }}</p>
         </div>
+        <a
+          v-if="isConnected && card.connectedViaOAuth === true && connectedAppsUrl"
+          data-connected-apps-link
+          :href="connectedAppsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          <span>Manage app access</span>
+          <ExternalLink class="size-3" />
+        </a>
       </div>
 
       <div v-if="isConnected" class="flex shrink-0 flex-wrap items-center gap-2">

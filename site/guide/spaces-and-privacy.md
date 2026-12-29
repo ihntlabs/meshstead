@@ -8,7 +8,8 @@ Meshstead is built for **more than one person** sharing a single self-hosted ser
 - **Passwords:** per-IP rate limiting and optional password removal once a passkey is enrolled.
 - **OIDC / SSO:** connect Entra ID, Okta, Google, Authentik, or Pocket ID, with optional SSO-only mode.
 - **Active sessions & break-glass recovery:** inspect and revoke other sessions from **Account & Security**, or generate a one-time `recovery-invite` via the CLI if locked out.
-- **Deactivation enforcement:** deactivating a person immediately blocks access across external channels, notifications, scheduled jobs, and active SignalR sessions.
+- **Deactivation enforcement:** deactivating a person immediately blocks access across external channels, notifications, scheduled jobs, and active SignalR sessions, while keeping their account recoverable if an admin reactivates them later.
+- **Permanent member erasure vs. instance destruction:** once a member is deactivated, an admin can run **Erase data** from **Admin -> Members** to permanently delete their private 1-on-1 rooms, workspaces, memories, scheduled jobs, personal apps, personal knowledge collections, personal boards, paired personal devices, and sign-in credentials. In shared rooms, message text and shared files remain as written for room members with the author displayed as `Deleted user`, direct chats with remaining members are kept archived, historical cost totals remain attributed to `Deleted user`, and point-in-time `pg_dump` or workspace backup archives remain until backup retention expires. The erased account can never be reactivated. Erasing an entire organization is a host-level teardown documented in [Operations, Backups & Rollback](/deploy/operations#destroying-an-instance-organization-erasure).
 
 ## Private 1-on-1 rooms vs. shared rooms
 

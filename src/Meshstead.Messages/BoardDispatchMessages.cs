@@ -30,6 +30,12 @@ public sealed record CardTurnParked(
     [property: SagaIdentity] Guid CardId,
     Guid TurnId) : ICardSagaMessage;
 
+/// <summary>Notifies <c>CardWorkflowSaga</c> that its parked turn resumed after human approval.</summary>
+[MessageIdentity("meshstead.board.card-turn-resumed.v1")]
+public sealed record CardTurnResumed(
+    [property: SagaIdentity] Guid CardId,
+    Guid TurnId) : ICardSagaMessage;
+
 /// <summary>Notifies <c>CardWorkflowSaga</c> that its active turn finished (completed, failed, or passed).</summary>
 [MessageIdentity("meshstead.board.card-turn-ended.v1")]
 public sealed record CardTurnEnded(
@@ -44,11 +50,21 @@ public sealed record CardManuallyMoved(
     [property: SagaIdentity] Guid CardId,
     string NewColumn) : ICardSagaMessage;
 
+/// <summary>Notifies <c>CardWorkflowSaga</c> that a card was deleted so any active saga completes immediately.</summary>
+[MessageIdentity("meshstead.board.card-deleted.v1")]
+public sealed record CardDeleted([property: SagaIdentity] Guid CardId) : ICardSagaMessage;
+
 /// <summary>Watchdog timeout for an in-flight <c>CardWorkflowSaga</c> turn.</summary>
 [MessageIdentity("meshstead.board.card-stall-timeout.v1")]
 public sealed record CardStallTimeout(
     [property: SagaIdentity] Guid CardId,
     Guid TurnId) : TimeoutMessage(TimeSpan.FromMinutes(30)), ICardSagaMessage;
+
+/// <summary>Watchdog timeout for a <c>CardWorkflowSaga</c> waiting on delegated subagents.</summary>
+[MessageIdentity("meshstead.board.card-subagent-wait-timeout.v1")]
+public sealed record CardSubagentWaitTimeout(
+    [property: SagaIdentity] Guid CardId,
+    Guid WaitId) : TimeoutMessage(TimeSpan.FromMinutes(30)), ICardSagaMessage;
 
 /// <summary>
 /// Non-starting retry timeout when a card dispatch is deferred by <c>board.MaxConcurrentDispatches</c>.

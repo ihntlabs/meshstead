@@ -12,7 +12,13 @@ public sealed class SecretInjectionEntry
 {
     private readonly FrozenSet<string> _allowedHostSet;
 
-    public SecretInjectionEntry(string secretName, string placeholder, string realValue, IReadOnlyList<string> allowedHosts)
+    public SecretInjectionEntry(
+        string secretName,
+        string placeholder,
+        string realValue,
+        IReadOnlyList<string> allowedHosts,
+        bool allowUrlSubstitution = false,
+        bool allowBodySubstitution = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(secretName);
         ArgumentException.ThrowIfNullOrEmpty(placeholder);
@@ -23,9 +29,17 @@ public sealed class SecretInjectionEntry
         RealValue = realValue;
         AllowedHosts = [.. allowedHosts.Select(h => h.ToLowerInvariant())];
         _allowedHostSet = AllowedHosts.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        AllowUrlSubstitution = allowUrlSubstitution;
+        AllowBodySubstitution = allowBodySubstitution;
     }
 
-    public SecretInjectionEntry(string secretName, string placeholder, IEphemeralSecretSource ephemeralSource, IReadOnlyList<string> allowedHosts)
+    public SecretInjectionEntry(
+        string secretName,
+        string placeholder,
+        IEphemeralSecretSource ephemeralSource,
+        IReadOnlyList<string> allowedHosts,
+        bool allowUrlSubstitution = false,
+        bool allowBodySubstitution = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(secretName);
         ArgumentException.ThrowIfNullOrEmpty(placeholder);
@@ -37,6 +51,9 @@ public sealed class SecretInjectionEntry
         EphemeralSource = ephemeralSource;
         AllowedHosts = [.. allowedHosts.Select(h => h.ToLowerInvariant())];
         _allowedHostSet = AllowedHosts.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        // Ephemeral OAuth credentials are strictly header-only regardless of caller flags.
+        AllowUrlSubstitution = false;
+        AllowBodySubstitution = false;
     }
 
     public string SecretName { get; }
@@ -45,8 +62,18 @@ public sealed class SecretInjectionEntry
     internal IEphemeralSecretSource? EphemeralSource { get; }
     public bool IsEphemeral => EphemeralSource is not null;
     public IReadOnlyList<string> AllowedHosts { get; }
+    public bool AllowUrlSubstitution { get; }
+    public bool AllowBodySubstitution { get; }
 
     public bool AllowsHost(string host) => WorkspaceNetworkAllowlist.Allows(host, _allowedHostSet);
+
+    internal bool AllowsLocation(SecretSubstitutionLocation location) => location switch
+    {
+        SecretSubstitutionLocation.Header => true,
+        SecretSubstitutionLocation.Url => !IsEphemeral && AllowUrlSubstitution,
+        SecretSubstitutionLocation.Body => !IsEphemeral && AllowBodySubstitution,
+        _ => false,
+    };
 
     public override string ToString() => $"SecretInjectionEntry({SecretName})";
 }

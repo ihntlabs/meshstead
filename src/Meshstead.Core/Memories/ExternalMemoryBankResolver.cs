@@ -22,12 +22,68 @@ public sealed record ResolvedExternalBanks(
     string PrimaryBankKey,
     IReadOnlyList<string> AdditionalReadOnlyBankKeys);
 
+/// <summary>Resolved scope/bank context computed from a stored memory scope string and optional agent/room/org metadata.</summary>
+public sealed record ExternalMemoryScopeTarget(
+    string ScopeKey,
+    string? AgentId,
+    Guid? PersonId,
+    Guid? RoomId,
+    bool IsPrivateChat,
+    bool SharedAgentMemory,
+    bool ExcludePrivateWritesFromShared,
+    IReadOnlyCollection<Guid>? AudienceGroupIds);
+
 /// <summary>
 /// Pure resolver that computes the primary external memory bank and any additional read-only banks
 /// from an organization's <see cref="ExternalMemoryConfig"/> and <see cref="ExternalMemoryBankContext"/>.
 /// </summary>
 public static class ExternalMemoryBankResolver
 {
+    /// <summary>Builds a consistent <see cref="ExternalMemoryScopeTarget"/> for a stored <see cref="Scope"/> string (used by forget/erase cascades).</summary>
+    public static ExternalMemoryScopeTarget? ResolveTarget(
+        Guid orgId,
+        string scopeString,
+        string? agentId,
+        IReadOnlySet<Guid>? audienceGroupIds = null)
+    {
+        if (!Scope.TryParse(scopeString, out var parsed))
+            return null;
+
+        var normalizedAgentId = string.IsNullOrWhiteSpace(agentId) ? null : agentId.Trim();
+
+        return parsed.Kind switch
+        {
+            ScopeKind.Person when Guid.TryParse(parsed.Id, out var personId) => new ExternalMemoryScopeTarget(
+                ExternalMemoryScopeKey.ForPrivate(orgId, personId),
+                normalizedAgentId,
+                personId,
+                null,
+                IsPrivateChat: true,
+                SharedAgentMemory: false,
+                ExcludePrivateWritesFromShared: false,
+                AudienceGroupIds: audienceGroupIds),
+            ScopeKind.Room when Guid.TryParse(parsed.Id, out var roomId) => new ExternalMemoryScopeTarget(
+                ExternalMemoryScopeKey.ForRoom(orgId, roomId),
+                normalizedAgentId,
+                null,
+                roomId,
+                IsPrivateChat: false,
+                SharedAgentMemory: false,
+                ExcludePrivateWritesFromShared: false,
+                AudienceGroupIds: audienceGroupIds),
+            ScopeKind.Agent => new ExternalMemoryScopeTarget(
+                ExternalMemoryScopeKey.ForAgent(orgId, parsed.Id),
+                normalizedAgentId ?? parsed.Id,
+                null,
+                null,
+                IsPrivateChat: false,
+                SharedAgentMemory: true,
+                ExcludePrivateWritesFromShared: false,
+                AudienceGroupIds: audienceGroupIds),
+            _ => null,
+        };
+    }
+
     /// <summary>Returns the org group ids that every person in <paramref name="audience"/> belongs to.</summary>
     public static IReadOnlySet<Guid> CommonGroupIds(IReadOnlySet<PersonId> audience, OrgSnapshot org)
     {

@@ -597,6 +597,16 @@ public sealed class ExternalAgentTurnTests
         var updated = projection.Evolve(record, record.Id, extendedEvent);
         updated.LastActivityAt.ShouldBe(laterHeartbeat);
         TurnLease.End(updated, settings).ShouldBe(laterHeartbeat + TurnSettings.Lease(settings.Timeout));
+
+        var docHeartbeat = laterHeartbeat + TimeSpan.FromMinutes(15);
+        var leaseDoc = new TurnLeaseRecord
+        {
+            Id = record.Id,
+            ThreadId = record.ThreadId,
+            LastActivityAt = docHeartbeat,
+            UpdatedAt = docHeartbeat,
+        };
+        TurnLease.End(updated, settings, leaseDoc).ShouldBe(docHeartbeat + TurnSettings.Lease(settings.Timeout));
     }
 
     [Fact]
@@ -604,9 +614,10 @@ public sealed class ExternalAgentTurnTests
     {
         var (orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId) = Ids();
 
-        // 1. Heartbeat emits TurnLeaseExtended while turn runs, then failure closes dangling pending approvals.
+        // 1. Heartbeat updates TurnLeaseRecord (without appending TurnLeaseExtended), then failure closes dangling pending approvals.
         var failSnap = MakeTurnSnapshot(orgId, ownerId, otherMemberId, adminId, deviceId, roomId, threadId, triggerId, turnId);
         var failEvents = new List<object>();
+        var heartbeats = new List<(Guid ThreadId, Guid TurnId, DateTimeOffset At)>();
         var failNotifier = new RecordingTurnNotifier();
         var failBridge = new FakeNodeBridge(async (_, onEvent, _) =>
         {
@@ -638,11 +649,17 @@ public sealed class ExternalAgentTurnTests
             Settings: new TurnSettings(),
             Clock: new FixedClock(Now),
             Logger: NullLogger.Instance,
-            HeartbeatInterval: TimeSpan.FromMilliseconds(20));
+            HeartbeatInterval: TimeSpan.FromMilliseconds(20),
+            HeartbeatLeaseAsync: (hbThreadId, hbTurnId, hbAt, _) =>
+            {
+                lock (heartbeats) heartbeats.Add((hbThreadId, hbTurnId, hbAt));
+                return Task.FromResult(true);
+            });
 
         await RunExternalAgentTurnHandler.ExecuteCoreAsync(new RunExternalAgentTurn(threadId, turnId), failOps, CancellationToken.None);
 
-        failEvents.OfType<TurnLeaseExtended>().ShouldNotBeEmpty();
+        heartbeats.ShouldNotBeEmpty();
+        failEvents.OfType<TurnLeaseExtended>().ShouldBeEmpty();
         var failDecided = failEvents.OfType<ApprovalDecided>().Single();
         failDecided.CallId.ShouldBe("perm-fail");
         failDecided.Granted.ShouldBeFalse();

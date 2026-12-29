@@ -51,7 +51,7 @@ public class SoulTemplatesTests(MeshsteadFixture f) : IAsyncLifetime
         templates.ShouldNotBeEmpty();
         foreach (var t in templates)
         {
-            AgentRules.RoleInvalid(t.Summary).ShouldBeFalse(t.Id);
+            Meshstead.Web.Admin.AgentRules.RoleInvalid(t.Summary).ShouldBeFalse(t.Id);
             t.Summary.Length.ShouldBeLessThanOrEqualTo(AgentDefinition.MaxRoleLength, t.Id);
         }
     }

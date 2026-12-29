@@ -481,28 +481,13 @@ internal static class CommandRun
                 CreatedAt = clock.GetUtcNow(),
             };
 
-            var committed = false;
-            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-            {
-                await using var outboxScope = scopeFactory.CreateAsyncScope();
-                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-                {
-                    await using var session = store.LightweightSession();
-                    outbox.Enroll(session);
-                    session.Insert(req);
-                    await outbox.SendAsync(new EgressApprovalRequestCreated(req.Id, req.ThreadId));
-                    await session.SaveChangesAsync(CancellationToken.None);
-                    committed = true;
-                }
-            }
-            if (!committed)
-            {
-                await using var session = store.LightweightSession();
-                session.Insert(req);
-                await session.SaveChangesAsync(CancellationToken.None);
-                if (services.GetService<IMessageBus>() is { } bus)
-                    await bus.SendAsync(new EgressApprovalRequestCreated(req.Id, req.ThreadId));
-            }
+            await using var session = store.LightweightSession();
+            session.Insert(req);
+            await MartenOutboxCommit.CommitWithMessagesAsync(
+                services,
+                session,
+                async outbox => await outbox.SendAsync(new EgressApprovalRequestCreated(req.Id, req.ThreadId)),
+                CancellationToken.None);
         }
         catch
         {

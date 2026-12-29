@@ -4,7 +4,7 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
-using Wolverine.Persistence;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Boards;
 
@@ -23,6 +23,12 @@ public static class DeleteCardEndpoint
     }
 
     [WolverineDelete("/api/boards/{boardId:guid}/cards/{cardId:guid}"), EmptyResponse]
-    public static (Delete<WorkCard>, BoardChangedNotice) Delete([NotBody] Person caller, [NotBody] WorkCard card) =>
-        (Storage.Delete(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardDeleted, card.Id));
+    public static (IEnumerable<IMartenOp>, BoardChangedNotice, CardDeleted) Delete([NotBody] Person caller, [NotBody] WorkCard card) =>
+    (
+        [
+            MartenOps.Delete(card),
+            MartenOps.DeleteWhere<WorkCardCommentRecord>(c => c.CardId == card.Id),
+        ],
+        new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardDeleted, card.Id),
+        new CardDeleted(card.Id));
 }

@@ -16,7 +16,11 @@ public sealed record AssignCard(string? AssigneeId = null, AssigneeKind? Assigne
 
 public static class AssignCardEndpoint
 {
-    public sealed record PreparedAssign(WorkBoard Board, WorkCard Card, CardAssignee? Assignee);
+    public sealed record PreparedAssign(
+        WorkBoard Board,
+        WorkCard Card,
+        CardAssignee? Assignee,
+        IReadOnlyList<WorkCardCommentRecord> Comments);
 
     public static async Task<(ProblemDetails, PreparedAssign?)> LoadAsync(
         Guid boardId,
@@ -45,7 +49,8 @@ public static class AssignCardEndpoint
                 return (Refusals.BadRequest(RoomRules.PersonalExternalBoardRefusal), null);
         }
 
-        return (WolverineContinue.NoProblems, new PreparedAssign(board, card, assignee));
+        var comments = await BoardStore.LoadCommentsForCardAsync(session, card.Id, ct);
+        return (WolverineContinue.NoProblems, new PreparedAssign(board, card, assignee, comments));
     }
 
     [WolverinePut("/api/boards/{boardId:guid}/cards/{cardId:guid}/assignee")]
@@ -87,6 +92,6 @@ public static class AssignCardEndpoint
                 prepared.Card.Number,
                 $"{prepared.Board.Name}: {prepared.Card.Title}"));
         }
-        return (WorkCardView.Of(prepared.Card), Storage.Update(prepared.Card), cascade);
+        return (WorkCardView.Of(prepared.Card, prepared.Comments), Storage.Update(prepared.Card), cascade);
     }
 }

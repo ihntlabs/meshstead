@@ -64,7 +64,8 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, bool Truncated, List<PartOutput>? Parts = null, List<StepImageRef>? Images = null) : IThreadMessage;
+    string Scope, bool Truncated, List<PartOutput>? Parts = null, List<StepImageRef>? Images = null,
+    string? ContentId = null, int? ContentLength = null, int? CutAtChars = null) : IThreadMessage;
 
 /// <summary>
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.

@@ -22,6 +22,7 @@ public static class UpdatePersonRoleEndpoint
     public const string UnknownRoleTitle = "Unknown role.";
     public const string SelfDemoteTitle = "You cannot demote yourself.";
     public const string LastAdminTitle = "Cannot demote the last active admin.";
+    public const string ErasedAccountTitle = "Cannot modify an erased account.";
 
     public static async Task<(ProblemDetails, TargetPerson?, ActiveAdminCount?)> LoadAsync(
         Guid personId,
@@ -34,7 +35,7 @@ public static class UpdatePersonRoleEndpoint
             return (Refusals.NotFound(), null, null);
 
         var activeAdmins = await session.Query<Person>()
-            .CountAsync(p => p.OrgId == caller.OrgId && p.Role == OrgRole.Admin && p.DisabledAt == null, ct);
+            .CountAsync(p => p.OrgId == caller.OrgId && p.Role == OrgRole.Admin && p.DisabledAt == null && p.ErasedAt == null, ct);
 
         return (WolverineContinue.NoProblems, new TargetPerson(target), new ActiveAdminCount(activeAdmins));
     }
@@ -45,6 +46,9 @@ public static class UpdatePersonRoleEndpoint
         [NotBody] Person caller,
         [NotBody] ActiveAdminCount activeAdmins)
     {
+        if (target.Value.ErasedAt is not null)
+            return Refusals.Conflict(ErasedAccountTitle);
+
         if (cmd.Role is not (OrgRole.Admin or OrgRole.Member))
             return Refusals.BadRequest(UnknownRoleTitle);
 

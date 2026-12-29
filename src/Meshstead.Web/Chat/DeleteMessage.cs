@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
@@ -41,7 +42,14 @@ public static class DeleteMessageEndpoint
         if (attachmentIds is { Count: > 0 })
             session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId && a.MessageId == messageId);
 
+        session.DeleteWhere<Meshstead.Delivery.Delivery>(d => d.ThreadId == threadId && d.MessageId == messageId);
+
         stream.AppendOne(new MessageDeleted(messageId, threadId, currentRoom.Id, currentRoom.OrgId, caller.Id, clock.GetUtcNow()));
-        return (TypedResults.NoContent(), [new BroadcastMessageDeleted(messageId, threadId, currentRoom.Id, currentRoom.OrgId, message.Scope, attachmentIds)]);
+        return (
+            TypedResults.NoContent(),
+            [
+                new BroadcastMessageDeleted(messageId, threadId, currentRoom.Id, currentRoom.OrgId, message.Scope, attachmentIds),
+                new RedactMessage(threadId, messageId),
+            ]);
     }
 }

@@ -94,4 +94,44 @@ public class McpRulesTests
     {
         McpRules.TryValidateEnvKey(raw, out _, out _).ShouldBe(valid);
     }
+
+    [Theory]
+    [InlineData("trusted", true, McpTrustLevel.Trusted)]
+    [InlineData(" TRUSTED ", true, McpTrustLevel.Trusted)]
+    [InlineData("untrusted", true, McpTrustLevel.Untrusted)]
+    [InlineData("unTrusted", true, McpTrustLevel.Untrusted)]
+    [InlineData("", false, null)]
+    [InlineData("   ", false, null)]
+    [InlineData(null, false, null)]
+    [InlineData("partial", false, null)]
+    public void try_parse_trust_level_rejects_null_blank_and_unknown(string? raw, bool expectedOk, McpTrustLevel? expected)
+    {
+        McpRules.TryParseTrustLevel(raw, out var actual).ShouldBe(expectedOk);
+        if (expectedOk) actual.ShouldBe(expected!.Value);
+    }
+
+    [Fact]
+    public void is_downgraded_destructive_matches_trusted_non_verb_destructive_hint_without_override()
+    {
+        var sendInvoice = new McpToolSpec("send_invoice", "mcp_bill_send_invoice", "Send invoice", "{}", ToolEffect.Destructive, ReadOnlyHint: false, DestructiveHint: true);
+        var deleteInvoice = new McpToolSpec("delete_invoice", "mcp_bill_delete_invoice", "Delete invoice", "{}", ToolEffect.Destructive, ReadOnlyHint: false, DestructiveHint: true);
+        var readInvoice = new McpToolSpec("get_invoice", "mcp_bill_get_invoice", "Get invoice", "{}", ToolEffect.Read, ReadOnlyHint: true, DestructiveHint: false);
+
+        var trusted = new McpServer { Slug = "bill", Name = "Billing", Trust = McpTrustLevel.Trusted };
+        McpRules.IsDowngradedDestructive(trusted, sendInvoice).ShouldBeTrue();
+        McpRules.IsDowngradedDestructive(trusted, deleteInvoice).ShouldBeFalse();
+        McpRules.IsDowngradedDestructive(trusted, readInvoice).ShouldBeFalse();
+
+        var untrusted = new McpServer { Slug = "bill", Name = "Billing", Trust = McpTrustLevel.Untrusted };
+        McpRules.IsDowngradedDestructive(untrusted, sendInvoice).ShouldBeFalse();
+
+        var overridden = new McpServer
+        {
+            Slug = "bill",
+            Name = "Billing",
+            Trust = McpTrustLevel.Trusted,
+            ToolEffectOverrides = new Dictionary<string, ToolEffect> { ["send_invoice"] = ToolEffect.Destructive },
+        };
+        McpRules.IsDowngradedDestructive(overridden, sendInvoice).ShouldBeFalse();
+    }
 }

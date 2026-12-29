@@ -1,6 +1,8 @@
 using Marten;
 using Meshstead.Artifacts;
+using Meshstead.Memories;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -58,16 +60,48 @@ public static class DeleteThreadHandler
     /// </para>
     /// </summary>
     public static async Task<OutgoingMessages> Handle(DeleteThread m, IDocumentSession session, IArtifactFileStore files, ThreadEraser eraser,
-        CheckpointStore checkpoints, TimeProvider clock, ILogger<DeleteThread> log, CancellationToken ct)
+        CheckpointStore checkpoints, IOrgSnapshotSource snapshots, TimeProvider clock, ILogger<DeleteThread> log, CancellationToken ct)
     {
         var messages = new OutgoingMessages();
         var threadId = m.ThreadId;
         var deletion = await session.LoadAsync<ThreadDeletion>(threadId, ct);
         if (deletion is null or { CompletedAt: not null }) return messages;
 
+        var extConfig = await session.LoadAsync<ExternalMemoryConfig>(deletion.OrgId, ct);
+        var hasExternalMemory = extConfig is { ProviderKind: not ExternalMemoryProviderKind.None };
+
         await files.DeleteThreadAsync(threadId);
-        var erased = await eraser.EraseAsync(session, threadId, ct);
+        var erased = await eraser.EraseAsync(session, threadId, ct, collectExternalMemories: hasExternalMemory);
         var room = await session.LoadAsync<Room>(deletion.RoomId, ct);
+
+        if (hasExternalMemory && erased.ErasedLearned is { Count: > 0 } learnedRows)
+        {
+            var orgSnap = await snapshots.GetAsync(new OrgId(deletion.OrgId), ct);
+            var audienceGroups = room is null
+                ? new HashSet<Guid>()
+                : ExternalMemoryBankResolver.CommonGroupIds(room.People.Select(p => new PersonId(p)).ToHashSet(), orgSnap);
+
+            foreach (var group in learnedRows.GroupBy(r => (r.Home, r.Agent)))
+            {
+                var target = ExternalMemoryBankResolver.ResolveTarget(
+                    deletion.OrgId,
+                    group.Key.Home,
+                    group.Key.Agent,
+                    audienceGroups);
+                if (target is null) continue;
+                messages.Add(new ForgetExternalMemory(
+                    deletion.OrgId,
+                    target.ScopeKey,
+                    [.. group.Select(r => ExternalMemoryDocumentId.ForLearned(r.Id))],
+                    AgentId: target.AgentId,
+                    PersonId: target.PersonId,
+                    RoomId: target.RoomId,
+                    IsPrivateChat: target.IsPrivateChat,
+                    SharedAgentMemory: target.SharedAgentMemory,
+                    ExcludePrivateWritesFromShared: target.ExcludePrivateWritesFromShared,
+                    AudienceGroupIds: target.AudienceGroupIds));
+            }
+        }
 
         // The whole record, in the session that loaded it above: a re-send (DeleteThreadEndpoint) writes only ResentAt.
         deletion.CompletedAt = clock.GetUtcNow();
@@ -102,6 +136,14 @@ public static class DeleteThreadHandler
         messages.Add(new SweepDeletedThread(threadId, erased.TurnIds, keptFiles).DelayedFor(SweepDelay));
         // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
         if (room is { Gone: true }) messages.Add(new DeleteRoom(room.Id));
+        if (room is { Gone: true, Kind: RoomKind.Private or RoomKind.Direct })
+        {
+            foreach (var memberId in room.People)
+            {
+                if (await session.LoadAsync<PersonErasure>(memberId, ct) is { CompletedAt: null })
+                    messages.Add(new ErasePerson(memberId));
+            }
+        }
         return messages;
     }
 

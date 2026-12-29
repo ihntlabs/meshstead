@@ -66,6 +66,7 @@ static class SandboxApi
         v1.AddEndpointFilter(ReadMachineHeader);
 
         v1.MapGet("/status", (ISandboxRunner runner, EgressSockets egress, CancellationToken aborted) => Status(runner, egress, log, aborted));
+        v1.MapGet("/workspaces", (ISandboxRunner runner, CancellationToken aborted) => ListWorkspaces(runner, log, aborted));
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
             Run(key, request, runner, log, time, aborted));
         v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
@@ -142,8 +143,29 @@ static class SandboxApi
     /// </summary>
     private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> RefuseWorkspaces(string reason) =>
         (context, next) => context.HttpContext.Request.RouteValues.ContainsKey("key")
+            || context.HttpContext.Request.Path.Equals("/v1/workspaces", StringComparison.OrdinalIgnoreCase)
             ? ValueTask.FromResult<object?>(TypedResults.Json(new { error = reason }, statusCode: StatusCodes.Status503ServiceUnavailable))
             : next(context);
+
+    private static async Task<IResult> ListWorkspaces(ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        try
+        {
+            var keys = await runner.ListWorkspacesAsync(aborted);
+            log.LogInformation("Listed {Count} workspaces", keys.Count);
+            return TypedResults.Ok(new WorkspaceList(keys));
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            log.LogInformation("List workspaces was abandoned by the caller");
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+        catch (Exception ex)
+        {
+            log.LogError("List workspaces failed: {ExceptionType}", ex.GetType().Name);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+    }
 
     private static async Task<IResult> Status(ISandboxRunner runner, EgressSockets egress, ILogger log, CancellationToken aborted)
     {

@@ -34,6 +34,7 @@ public sealed class McpOAuthConfig
     public string? AuthorizationEndpoint { get; set; }
     public string? TokenEndpoint { get; set; }
     public string? RegistrationEndpoint { get; set; }
+    public string? RevocationEndpoint { get; set; }
     public string? ClientId { get; set; }
     public bool HasClientSecret { get; set; }
     public string? Scopes { get; set; }
@@ -329,7 +330,12 @@ public static partial class McpRules
 
     public static bool TryParseTrustLevel(string? raw, out McpTrustLevel trust)
     {
-        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "trusted", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            trust = default;
+            return false;
+        }
+        if (string.Equals(raw.Trim(), "trusted", StringComparison.OrdinalIgnoreCase))
         {
             trust = McpTrustLevel.Trusted;
             return true;
@@ -520,6 +526,18 @@ public static partial class McpRules
 
         return false;
     }
+
+    /// <summary>
+    /// True when <paramref name="spec"/> on <paramref name="server"/> is downgraded from <see cref="ToolEffect.Destructive"/>
+    /// (carrying <c>destructiveHint: true</c> without a destructive verb and without an explicit admin override) to
+    /// <see cref="ToolEffect.Write"/> on a <see cref="McpTrustLevel.Trusted"/> server.
+    /// </summary>
+    public static bool IsDowngradedDestructive(McpServer server, McpToolSpec spec) =>
+        server.Trust == McpTrustLevel.Trusted
+        && !(server.ToolEffectOverrides is { Count: > 0 } overrides && overrides.ContainsKey(spec.RemoteName))
+        && spec.Effect == ToolEffect.Destructive
+        && spec.DestructiveHint
+        && !HasDestructiveVerb(spec.RemoteName);
 
     /// <summary>
     /// Effective <see cref="ToolEffect"/> for <paramref name="spec"/> on <paramref name="server"/>:

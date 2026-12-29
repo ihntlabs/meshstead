@@ -95,6 +95,10 @@ public sealed class ExternalAgentSessionStore(IQuerySession session)
         ArgumentNullException.ThrowIfNull(sessions);
         return [.. sessions.Select(s => MartenOps.Delete<ExternalAgentSession>(s.Id))];
     }
+
+    /// <summary>Deletes all persisted external agent sessions scoped to <paramref name="threadId"/>.</summary>
+    public static void EraseThread(IDocumentSession session, Guid threadId) =>
+        session.DeleteWhere<ExternalAgentSession>(s => s.ThreadId == threadId);
 }
 
 /// <summary>Marten-backed <see cref="IExternalAgentSessionAccess"/> delegating all queries and writes to <see cref="ExternalAgentSessionStore"/>.</summary>

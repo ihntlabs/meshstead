@@ -5,6 +5,7 @@ using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Web.Knowledge;
 using Microsoft.Extensions.Configuration;
+using Wolverine.Tracking;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -474,31 +475,36 @@ public class KnowledgeSyncTests(MeshsteadFixture f) : IAsyncLifetime
                 s.StatusCodeShouldBe(401);
             });
 
-            // Valid X-Meshstead-Webhook-Secret -> 200 and syncs hello.md
-            var hookRes = await f.Host.Scenario(s =>
-            {
-                s.Post.Json(new { event_type = "sync" }).ToUrl($"/api/knowledge/webhooks/{colId}");
-                s.WithRequestHeader("X-Meshstead-Webhook-Secret", secret);
-                s.StatusCodeShouldBe(200);
-            });
-            var hookBody = hookRes.ReadAsJson<TriggerKnowledgeSyncResponse>();
-            hookBody.ShouldNotBeNull();
-            hookBody.Upserted.ShouldBe(1);
+            // Valid X-Meshstead-Webhook-Secret -> 202 Accepted and queues SyncKnowledgeCollection
+            await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+                .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+                {
+                    s.Post.Json(new { event_type = "sync" }).ToUrl($"/api/knowledge/webhooks/{colId}");
+                    s.WithRequestHeader("X-Meshstead-Webhook-Secret", secret);
+                    s.StatusCodeShouldBe(202);
+                })));
 
-            // Valid GitHub X-Hub-Signature-256 -> 200 (incremental no-op)
+            // Valid GitHub X-Hub-Signature-256 -> 202 Accepted and queues SyncKnowledgeCollection
             var payload = "{\"ref\":\"refs/heads/main\"}";
             var sigHex = Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(payload)));
-            var ghRes = await f.Host.Scenario(s =>
-            {
-                s.Post.Text(payload).ContentType("application/json").ToUrl($"/api/knowledge/webhooks/{colId}");
-                s.WithRequestHeader("X-Hub-Signature-256", $"sha256={sigHex}");
-                s.StatusCodeShouldBe(200);
-            });
-            var ghBody = ghRes.ReadAsJson<TriggerKnowledgeSyncResponse>();
-            ghBody.ShouldNotBeNull();
-            ghBody.Unchanged.ShouldBe(1);
+            await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+                .ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+                {
+                    s.Post.Text(payload).ContentType("application/json").ToUrl($"/api/knowledge/webhooks/{colId}");
+                    s.WithRequestHeader("X-Hub-Signature-256", $"sha256={sigHex}");
+                    s.StatusCodeShouldBe(202);
+                })));
 
-            // Manual POST /api/knowledge/collections/{id}/sync -> 200
+            // Oversized webhook body (>256 KiB) -> 413 Payload Too Large
+            var oversizedPayload = new string('x', KnowledgeWebhookEndpoint.MaxWebhookBodyBytes + 64);
+            await f.Host.Scenario(s =>
+            {
+                s.Post.Text(oversizedPayload).ContentType("application/json").ToUrl($"/api/knowledge/webhooks/{colId}");
+                s.WithRequestHeader("X-Meshstead-Webhook-Secret", secret);
+                s.StatusCodeShouldBe(413);
+            });
+
+            // Manual POST /api/knowledge/collections/{id}/sync -> 200 (confirms hello.md was synced by the queued webhook)
             var manualRes = await f.Host.Scenario(s =>
             {
                 s.AsPerson(fam.Jeff);

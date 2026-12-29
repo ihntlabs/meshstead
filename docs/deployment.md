@@ -75,3 +75,9 @@ Restore the pre-upgrade database dump and key/artifact archives while `core` is 
 ```bash
 docker compose --project-directory deploy up -d
 ```
+
+---
+
+## Decommissioning an Instance
+
+Meshstead runs one organization per self-hosted instance. When permanently retiring an install or erasing all organization data (volumes, host sandbox disks, S3 buckets, external memory banks, remote workspace roots, and `/etc/meshstead/keys/kek`), follow [Destroying an Instance (Organization Erasure)](hardened-deployment.md#destroying-an-instance-organization-erasure).

@@ -92,6 +92,7 @@ const known = useInfiniteQuery({
   getNextPageParam: (last) => last.next,
 })
 const items = computed(() => known.data.value?.pages.flatMap((p) => p.items) ?? [])
+const externalWithoutDeletion = computed(() => known.data.value?.pages.some((p) => p.externalMemoryWithoutDeletion) ?? false)
 
 const peopleCardsQuery = useQuery({
   queryKey: computed(() => keys.memories.peopleCards(selectedAgent.value)),
@@ -179,6 +180,14 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     description="Facts and notes remembered by agents from your threads, scoped by room. Use Off the record in a thread menu to prevent learning, or forget an item to remove it."
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+
+    <p
+      v-if="externalWithoutDeletion"
+      data-external-memory-deletion-notice
+      class="rounded-xl border border-status-warning/40 bg-status-warning/10 px-4 py-3 text-sm text-foreground"
+    >
+      Forgetting removes items from Meshstead, but your organization's external memory provider does not support deletion.
+    </p>
 
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div ref="viewTablist" class="flex items-center gap-1 rounded-xl border bg-muted/40 p-1" role="tablist" aria-label="Memory view">
@@ -414,7 +423,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     <ConfirmDialog
       v-model:open="forgetDialogOpen"
       title="Forget this?"
-      :description="forgetting?.text ?? ''"
+      :description="externalWithoutDeletion && forgetting ? `${forgetting.text} — Note: your organization's external memory provider does not support deletion, so a copy may remain there.` : (forgetting?.text ?? '')"
       confirm-label="Forget"
       confirming-label="Forgetting…"
       confirm-test-id="confirm-forget-memory"

@@ -28,6 +28,9 @@ export const deactivatePerson = (personId: string) =>
   api(`/api/admin/people/${encodeURIComponent(personId)}/deactivate`, { method: 'POST' })
 export const reactivatePerson = (personId: string) =>
   api(`/api/admin/people/${encodeURIComponent(personId)}/reactivate`, { method: 'POST' })
+export type PersonErasureAccepted = { personId: string; requestedAt: string; completedAt: string | null }
+export const erasePerson = (personId: string) =>
+  api<PersonErasureAccepted>(`/api/admin/people/${encodeURIComponent(personId)}/erase`, { method: 'POST' })
 
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const listProviders = () => api<string[]>('/api/admin/providers')
@@ -378,6 +381,9 @@ export type ExternalMemoryProviderView = {
   mcpRetainTool?: string | null
   mcpRetainTextArg?: string | null
   mcpScopeArg?: string | null
+  mcpForgetTool?: string | null
+  mcpForgetIdArg?: string | null
+  supportsForget?: boolean
 }
 export type ComputedExternalBankView = {
   targetKind: 'private' | 'room' | 'agent'
@@ -416,6 +422,8 @@ export const saveExternalMemoryProvider = (input: {
   mcpRetainTool?: string | null
   mcpRetainTextArg?: string | null
   mcpScopeArg?: string | null
+  mcpForgetTool?: string | null
+  mcpForgetIdArg?: string | null
 }) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
 export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
 export const testExternalMemoryProvider = (input?: {
@@ -427,6 +435,7 @@ export const testExternalMemoryProvider = (input?: {
   mcpServerSlug?: string | null
   mcpRecallTool?: string | null
   mcpRetainTool?: string | null
+  mcpForgetTool?: string | null
 }) => api<ExternalMemoryTestView>('/api/admin/memory-provider/test', { method: 'POST', body: input ?? {} })
 
 export type EmbeddingsView = {
@@ -707,10 +716,16 @@ export type OrgSettingsView = {
   allowSshWorkspaces?: boolean
   allowPersonalSshWorkspaces?: boolean
   skillReviewModel?: SkillReviewModel | null
+  toolOutputRetentionDays?: number
+  auditRetentionDays?: number
 }
 export const getAdminOrg = () => api<OrgSettingsView>('/api/admin/org')
 export const renameAdminOrg = (name: string) =>
   api<OrgSettingsView>('/api/admin/org', { method: 'PUT', body: { name } })
+export const updateAdminOrgRetention = (days: number) =>
+  api<{ toolOutputRetentionDays: number }>('/api/admin/org/tool-output-retention', { method: 'PUT', body: { days } })
+export const updateAdminOrgAuditRetention = (days: number) =>
+  api<{ auditRetentionDays: number }>('/api/admin/org/audit-retention', { method: 'PUT', body: { days } })
 export const setAdminPersonalDevices = (allowPersonalDevices: boolean) =>
   api<{ allowPersonalDevices: boolean }>('/api/admin/personal-devices', {
     method: 'PUT',
@@ -744,6 +759,7 @@ export type OnboardingChecklistView = {
   hasMcpServer?: boolean
   hasPairedDevice?: boolean
   hasBoard?: boolean
+  hasReviewedWorkspaceNetwork?: boolean
 }
 
 export const getAdminOnboarding = () => api<OnboardingChecklistView>('/api/admin/onboarding')
@@ -758,6 +774,8 @@ export type OnboardingQuickstartInput = {
   model?: string | null
   agentId?: string | null
   agentDisplayName?: string | null
+  workspaceNetworkMode?: WorkspaceNetworkMode | null
+  workspaceNetworkPresets?: string[] | null
 }
 
 export type OnboardingQuickstartOutcome = {
@@ -766,6 +784,7 @@ export type OnboardingQuickstartOutcome = {
   agentId: string
   createdAgent: boolean
   modelCount: number
+  workspaceNetworkMode?: WorkspaceNetworkMode | null
 }
 
 export const runOnboardingQuickstart = (input: OnboardingQuickstartInput) =>
@@ -902,3 +921,22 @@ export const discoverLocalProviders = (customBaseUrl?: string | null) =>
     method: 'POST',
     body: { customBaseUrl: customBaseUrl?.trim() || null },
   })
+
+export type TableStorageRow = {
+  tableName: string
+  totalBytes: number
+  tableBytes: number
+  indexBytes: number
+  liveRows: number
+  deadRows: number
+  lastAutovacuum: string | null
+}
+
+export type DatabaseStorageView = {
+  databaseTotalBytes: number
+  measuredTablesBytes: number
+  tableCount: number
+  tables: TableStorageRow[]
+}
+
+export const getAdminStorage = () => api<DatabaseStorageView>('/api/admin/storage')

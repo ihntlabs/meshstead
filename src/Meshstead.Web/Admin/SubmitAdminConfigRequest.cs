@@ -152,13 +152,16 @@ public static class SubmitAdminConfigRequestEndpoint
         ChatGptAccounts accounts,
         IMcpHealthTracker mcpHealth,
         IMcpStdioClient stdioClient,
+        McpServerStore mcpServers,
         McpOAuthTokenStore mcpOAuthTokens,
+        OAuthRevocationStore revocations,
         TimeProvider clock,
         EngagementSettings engagement,
         CancellationToken ct)
     {
         var req = plan.Scene.Request;
         var now = clock.GetUtcNow();
+        var revocationMessages = new List<RevokeUpstreamOAuthGrant>();
 
         if (plan.ProviderToStore is { } provider)
         {
@@ -182,7 +185,18 @@ public static class SubmitAdminConfigRequestEndpoint
         {
             var org = new OrgId(preparedMcp.Server.OrgId);
             if (preparedMcp.InvalidateUserTokens)
-                await mcpOAuthTokens.StageDeleteForServerAsync(session, org, preparedMcp.Server.Id, ct);
+            {
+                if (preparedMcp.Existing is { } previousServer)
+                {
+                    var revMsgs = await McpServerDeletion.StageTokenRevocationsAndDeleteAsync(
+                        session, mcpOAuthTokens, mcpServers, revocations, previousServer, now, ct);
+                    revocationMessages.AddRange(revMsgs);
+                }
+                else
+                {
+                    await mcpOAuthTokens.StageDeleteForServerAsync(session, org, preparedMcp.Server.Id, ct);
+                }
+            }
             preparedMcp.Execute(session);
             mcpHealth.ResetServer(org, preparedMcp.Server.Slug);
             if (preparedMcp.Server.Transport == McpTransportKind.Stdio)
@@ -208,6 +222,8 @@ public static class SubmitAdminConfigRequestEndpoint
             session, plan.Scene.Room, req.ThreadId, caller, plan.ConfirmationText, clock, engagement, ct);
 
         var cascade = new OutgoingMessages();
+        foreach (var revMsg in revocationMessages)
+            cascade.Add(revMsg);
         if (messageId is not null)
             cascade.AddRange(postCascade);
 
@@ -1027,6 +1043,7 @@ public static class SubmitAdminConfigRequestEndpoint
                 AuthorizationEndpoint = discovered.AuthorizationEndpoint,
                 TokenEndpoint = discovered.TokenEndpoint,
                 RegistrationEndpoint = discovered.RegistrationEndpoint,
+                RevocationEndpoint = discovered.RevocationEndpoint,
                 ClientId = clientId,
                 Scopes = discovered.DefaultScopes,
                 DynamicallyRegistered = dynamicallyRegistered,

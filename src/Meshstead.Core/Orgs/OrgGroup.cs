@@ -21,6 +21,9 @@ public sealed class OrgGroup
     /// <summary>Optional OIDC <c>groups</c> claim value that auto-syncs membership on sign-in.</summary>
     public string? ExternalClaim { get; set; }
 
+    /// <summary>Subset of <see cref="Members"/> added via OIDC group sync so stale IdP memberships can be removed without affecting manual memberships.</summary>
+    public List<Guid> ExternalMembers { get; set; } = [];
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 

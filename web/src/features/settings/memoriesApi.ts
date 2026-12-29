@@ -40,7 +40,7 @@ export const listPeopleCards = (agent?: string) => {
 
 /** One thing agents know: a pinned note, or a learned fact with where it came from. */
 export type KnownItem = { kind: 'note' | 'learned'; id: string; text: string; agent: string; allAgents: boolean; at: string; from: LearnedFrom | null }
-export type KnownPage = { items: KnownItem[]; next: string | null }
+export type KnownPage = { items: KnownItem[]; next: string | null; externalMemoryWithoutDeletion?: boolean }
 export type KnownFilter = { q?: string; agent?: string; from?: string }
 
 /** One page of what agents know that the signed-in person may see, newest first; pass the last page's `next` as `after`. */

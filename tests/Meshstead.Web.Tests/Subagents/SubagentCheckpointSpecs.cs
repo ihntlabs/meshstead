@@ -101,9 +101,120 @@ public class SubagentCheckpointSpecs(MeshsteadFixture f) : IAsyncLifetime
         finished.Status.ShouldBe(SubagentStatus.Completed);
         finished.ResumeCount.ShouldBe(1);
         finished.PendingStep.ShouldBeNull();
-        finished.Steps.Count.ShouldBe(2);
-        finished.Steps[0].Calls.Count.ShouldBe(2);
-        finished.Steps[0].Calls[0].Content.ShouldBe("cached-time-c1");
+        var steps = await Meshstead.Rooms.ThreadActivityReader.StepsOfRunAsync(q, runId);
+        steps.Count.ShouldBe(2);
+        steps[0].Id.ShouldBe(SubagentStepRecord.IdFor(runId, 1));
+        steps[1].Id.ShouldBe(SubagentStepRecord.IdFor(runId, 2));
+        steps[0].Calls.Count.ShouldBe(2);
+        steps[0].Calls[0].Content.ShouldBe("cached-time-c1");
+
+        // SubagentRun JSON must not embed the Steps array anymore (M-S2).
+        await using (var conn = f.Host.DocumentStore().Storage.Database.CreateConnection())
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT data::text FROM {f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_subagentrun WHERE id = @id";
+            cmd.Parameters.Add(new Npgsql.NpgsqlParameter("id", runId));
+            var rawJson = (string)(await cmd.ExecuteScalarAsync())!;
+            rawJson.ShouldNotContain("\"Steps\"");
+        }
+
+        // Erasing the parent thread deletes all SubagentStepRecord rows too.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Delete.Url($"/api/threads/{fam.GThread}");
+                s.StatusCodeShouldBe(202);
+            });
+        }));
+
+        await using var qAfter = f.Query();
+        (await Meshstead.Rooms.ThreadActivityReader.StepsOfRunAsync(qAfter, runId)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task startup_upgrade_migrates_legacy_embedded_steps_idempotently()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var runId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(new SubagentRun
+            {
+                Id = runId,
+                OrgId = orgId,
+                RoomId = fam.G,
+                ParentThreadId = fam.GThread,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                SpeakerId = fam.Jeff,
+                TargetAgentId = "jules",
+                Status = SubagentStatus.Completed,
+                Step = 2,
+                CreatedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        // Inject a legacy embedded Steps array into mt_doc_subagentrun.data.
+        var legacyStepsJson = JsonSerializer.Serialize(new object[]
+        {
+            new
+            {
+                Step = 1,
+                AssistantText = "Step one text",
+                Calls = new[]
+                {
+                    new { CallId = "leg-1", Tool = "current_time", ArgumentsJson = "{}", Outcome = 0, Content = "12:00", Scope = $"room:{fam.G}" }
+                },
+                At = now,
+            },
+            new
+            {
+                Step = 2,
+                AssistantText = "Step two done",
+                Calls = Array.Empty<object>(),
+                At = now.AddSeconds(1),
+            },
+        });
+        await using (var conn = f.Host.DocumentStore().Storage.Database.CreateConnection())
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"UPDATE {schema}.mt_doc_subagentrun SET data = jsonb_set(data, '{{Steps}}', @steps::jsonb) WHERE id = @id";
+            cmd.Parameters.Add(new Npgsql.NpgsqlParameter("steps", legacyStepsJson));
+            cmd.Parameters.Add(new Npgsql.NpgsqlParameter("id", runId));
+            (await cmd.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        var migratedFirst = await Meshstead.Web.SubagentStepsUpgradeInitialData.RunAsync(f.Host.DocumentStore(), CancellationToken.None);
+        migratedFirst.ShouldBe(2);
+
+        // Second run is a no-op.
+        var migratedSecond = await Meshstead.Web.SubagentStepsUpgradeInitialData.RunAsync(f.Host.DocumentStore(), CancellationToken.None);
+        migratedSecond.ShouldBe(0);
+
+        await using var q = f.Query();
+        var steps = await Meshstead.Rooms.ThreadActivityReader.StepsOfRunAsync(q, runId);
+        steps.Count.ShouldBe(2);
+        steps[0].AssistantText.ShouldBe("Step one text");
+        steps[0].Calls.ShouldHaveSingleItem().Content.ShouldBe("12:00");
+        steps[1].AssistantText.ShouldBe("Step two done");
+
+        await using (var checkConn = f.Host.DocumentStore().Storage.Database.CreateConnection())
+        {
+            await checkConn.OpenAsync();
+            await using var checkCmd = checkConn.CreateCommand();
+            checkCmd.CommandText = $"SELECT data ? 'Steps' FROM {schema}.mt_doc_subagentrun WHERE id = @id";
+            checkCmd.Parameters.Add(new Npgsql.NpgsqlParameter("id", runId));
+            ((bool)(await checkCmd.ExecuteScalarAsync())!).ShouldBeFalse();
+        }
     }
 
     [Fact]

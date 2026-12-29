@@ -65,9 +65,9 @@ public static class SetupEndpoint
             admin.TimeZone = cmd.TimeZone!;
         if (!string.IsNullOrWhiteSpace(cmd.Email))
             admin.Email = cmd.Email.Trim();
-        var invite = Invite.Issue(admin.Id, clock.GetUtcNow());
+        var (invite, inviteCode) = Invite.Issue(admin.Id, clock.GetUtcNow());
         token.Consume();
 
-        return (new SetupCompleted(admin.Id, invite.Id), Storage.Insert(new SetupLock()), Storage.Insert(org), Storage.Insert(admin), Storage.Insert(invite));
+        return (new SetupCompleted(admin.Id, inviteCode), Storage.Insert(new SetupLock()), Storage.Insert(org), Storage.Insert(admin), Storage.Insert(invite));
     }
 }

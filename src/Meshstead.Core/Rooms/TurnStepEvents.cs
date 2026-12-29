@@ -65,12 +65,17 @@ public sealed record TurnStepDecided(
     string? ReasoningSource = null,
     bool VerificationNudge = false,
     bool AdvisorInterjected = false,
-    string? AdvisorGuidance = null) : ITurnStepEvent;
+    string? AdvisorGuidance = null,
+    Guid? OrgId = null,
+    Guid? PersonId = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
 
-/// <summary>Heartbeat keeping an active long-running turn's lease alive (e.g. a bridged external ACP turn).</summary>
+/// <summary>
+/// Historical heartbeat event that kept an active long-running turn's lease alive before heartbeats moved to
+/// <see cref="TurnLeaseRecord"/>. Retained for stream deserialization and projection replay compatibility only.
+/// </summary>
 public sealed record TurnLeaseExtended(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 
 /// <summary>
@@ -94,7 +99,10 @@ public sealed record ToolCallCompleted(
     string Scope,
     bool Truncated,
     DateTimeOffset At,
-    IReadOnlyList<StepImageRef>? Images = null) : ITurnStepEvent;
+    IReadOnlyList<StepImageRef>? Images = null,
+    string? ContentId = null,
+    int? ContentLength = null,
+    int? CutAtChars = null) : ITurnStepEvent;
 
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
@@ -194,7 +202,8 @@ public sealed record ThreadCompacted(
     TokenUsage? Usage,
     DateTimeOffset At,
     List<ArchivedToolOutputRef>? ArchivedOutputs = null,
-    List<ChecklistItem>? ActiveChecklist = null) : ITurnEvent;
+    List<ChecklistItem>? ActiveChecklist = null,
+    Guid? PersonId = null) : ITurnEvent;
 
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.

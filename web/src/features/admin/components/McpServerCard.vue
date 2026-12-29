@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowRight, ChevronDown, ChevronRight, Pause, Play, RefreshCw, Trash2 } from '@lucide/vue'
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -7,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import type { McpServerView } from '../integrationsApi'
 import { authSummary, enabledToolCount, formatSyncTime, healthLabel, serverSubtitle, toolEffectLabel } from '../composables/useIntegrations'
 
-defineProps<{
+const props = defineProps<{
   server: McpServerView
   busy: boolean
   toolsExpanded: boolean
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   toggleTool: [slug: string, remoteName: string, enabled: boolean]
   toggleAllTools: [slug: string, enabled: boolean]
 }>()
+
+const downgradedCount = computed(() => props.server.tools.filter((t) => t.downgradedFromDestructive).length)
 </script>
 
 <template>
@@ -45,6 +48,14 @@ const emit = defineEmits<{
             class="border-status-warning/40 bg-status-warning/15 text-status-warning"
           >
             Untrusted · approval required
+          </Badge>
+          <Badge
+            v-if="downgradedCount > 0"
+            data-mcp-downgraded-summary
+            variant="outline"
+            class="border-status-warning/40 bg-status-warning/15 text-status-warning"
+          >
+            {{ downgradedCount }} downgraded destructive
           </Badge>
           <Badge
             v-if="server.health && server.health.status !== 'healthy'"
@@ -204,6 +215,15 @@ const emit = defineEmits<{
               <Badge variant="outline" class="text-[11px]">{{ toolEffectLabel(tool, server) }}</Badge>
               <span v-if="tool.readOnlyHint" data-mcp-tool-readonly class="text-[11px] font-medium text-muted-foreground">Read-only</span>
               <span v-if="tool.destructiveHint" data-mcp-tool-destructive class="text-[11px] font-medium text-destructive">Destructive</span>
+              <Badge
+                v-if="tool.downgradedFromDestructive"
+                data-mcp-tool-downgraded
+                variant="outline"
+                class="border-status-warning/40 bg-status-warning/15 text-[11px] text-status-warning"
+                title="Reported destructiveHint: true without a destructive verb in its name, so it runs as Write (standing approvals allowed) on this trusted server."
+              >
+                Downgraded: Destructive → Write
+              </Badge>
               <Badge v-if="tool.uiResourceUri" data-mcp-tool-app variant="secondary" class="text-[11px]" :title="tool.uiResourceUri">
                 MCP App
               </Badge>

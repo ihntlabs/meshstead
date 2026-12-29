@@ -609,7 +609,28 @@ public static class DecideNextHandler
             var ownTurnExempt = record.Audience is not null;
             var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, org, timeout.Token, ownTurnExempt ? ctx.Turn : null);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
-            var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
+            var agentSteps = context.Steps.Where(s => s.Agent == agent.Id).ToList();
+            IReadOnlyDictionary<string, HydratedToolOutput> hydratedOutputs =
+                new Dictionary<string, HydratedToolOutput>(StringComparer.Ordinal);
+            IReadOnlyList<ArchivedToolOutputRef>? liveArchivedOutputs = context.Summary?.ArchivedOutputs;
+            if (artifacts is not null)
+            {
+                var stepContentIds = agentSteps.Count > 0 ? ToolOutputHydrator.CollectContentIds(agentSteps) : [];
+                var summaryIds = context.Summary?.ArchivedOutputs?.Select(a => a.ArtifactId) ?? [];
+                var batchIds = stepContentIds.Concat(summaryIds).Distinct(StringComparer.Ordinal).ToArray();
+                if (batchIds.Length > 0)
+                    hydratedOutputs = await artifacts.ReadBatchForAsync(batchIds, ctx, timeout.Token);
+
+                if (agentSteps.Count > 0)
+                    agentSteps = ToolOutputHydrator.HydrateSteps(agentSteps, hydratedOutputs);
+
+                if (context.Summary?.ArchivedOutputs is { Count: > 0 } summaryRefs)
+                {
+                    var filteredRefs = summaryRefs.Where(a => hydratedOutputs.ContainsKey(a.ArtifactId)).ToList();
+                    liveArchivedOutputs = filteredRefs.Count > 0 ? filteredRefs : null;
+                }
+            }
+            var woven = PromptHistory.Weave(history, agentSteps);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
             currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
 
@@ -933,7 +954,7 @@ public static class DecideNextHandler
                     knowledgeCollections: knowledgeCollections,
                     speakerProfile: loaded.SpeakerProfile,
                     networkDestinations: networkDestinations,
-                    archivedOutputs: context.Summary?.ArchivedOutputs,
+                    archivedOutputs: liveArchivedOutputs,
                     verificationNudgeNote: verificationNudgeNote,
                     stepImages: stepImages,
                     escalationNote: escalationNote);
@@ -980,6 +1001,7 @@ public static class DecideNextHandler
                         excludeTurnId: pruneExcludeTurnId);
                     if (prunable.Count > 0)
                     {
+                        var liveArtifactIds = new HashSet<string>(StringComparer.Ordinal);
                         var toArchive = new List<ArchivedToolOutput>(prunable.Count);
                         foreach (var (step, call) in prunable)
                         {
@@ -987,6 +1009,12 @@ public static class DecideNextHandler
                             if (!Scope.TryParse(call.Scope, out var parsedScope)
                                 || !VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(parsedScope), org))
                                 continue;
+                            if (!string.IsNullOrEmpty(call.ContentId))
+                            {
+                                if (hydratedOutputs.ContainsKey(call.ContentId))
+                                    liveArtifactIds.Add(call.ContentId);
+                                continue;
+                            }
                             toArchive.Add(new ArchivedToolOutput(
                                 ArchivedToolOutput.IdFor(step.TurnId, call.CallId),
                                 ctx.Org.Value,
@@ -994,19 +1022,16 @@ public static class DecideNextHandler
                                 call.Scope,
                                 call.Content,
                                 step.TurnId,
-                                clock.GetUtcNow()));
+                                clock.GetUtcNow(),
+                                ctx.Thread.Value));
                         }
                         if (toArchive.Count > 0)
                         {
                             try
                             {
                                 await artifacts.EnsureArchivedBatchAsync(toArchive, timeout.Token);
-                                var archivedIds = toArchive.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-                                resolveArtifactId = (step, call) =>
-                                {
-                                    var id = ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
-                                    return archivedIds.Contains(id) ? id : null;
-                                };
+                                foreach (var a in toArchive)
+                                    liveArtifactIds.Add(a.Id);
                             }
                             catch (Exception e) when (e is not OperationCanceledException)
                             {
@@ -1016,6 +1041,16 @@ public static class DecideNextHandler
                                     string.Join(", ", toArchive.Select(a => a.Id)),
                                     e.GetType().Name);
                             }
+                        }
+                        if (liveArtifactIds.Count > 0)
+                        {
+                            resolveArtifactId = (step, call) =>
+                            {
+                                var id = !string.IsNullOrEmpty(call.ContentId)
+                                    ? call.ContentId
+                                    : ArchivedToolOutput.IdFor(step.TurnId, call.CallId);
+                                return liveArtifactIds.Contains(id) ? id : null;
+                            };
                         }
                     }
                 }
@@ -1260,7 +1295,8 @@ public static class DecideNextHandler
                 : guardHit?.UserMessage ?? TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
-                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep));
+                UnpostedText: unposted, AdvisorInterjected: advisorInterjectedThisStep, AdvisorGuidance: advisorGuidanceThisStep,
+                OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
             return;
         }
 
@@ -1276,7 +1312,9 @@ public static class DecideNextHandler
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
             UnpostedText: reply is null ? unposted : null,
             AdvisorInterjected: advisorInterjectedThisStep,
-            AdvisorGuidance: advisorGuidanceThisStep);
+            AdvisorGuidance: advisorGuidanceThisStep,
+            OrgId: ctx.Org.Value,
+            PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null);
         var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
         var maxHopsForPost = postedBoardCardId is not null ? settings.MaxBoardCardAgentHops : settings.MaxAgentHops;
         var canMentionAgents = loaded.RoomKind == RoomKind.Shared
@@ -1656,7 +1694,8 @@ public static class DecideNextHandler
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, now,
                     CallsEndBy: callsEndBy, UnpostedText: unposted, Reasoning: keptReasoning,
                     ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source,
-                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance));
+                    AdvisorInterjected: advisorInterjected, AdvisorGuidance: advisorGuidance,
+                    OrgId: ctx.Org.Value, PersonId: ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : null));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)

@@ -4,9 +4,13 @@ using Meshstead.Config;
 using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Mcp;
+using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Tools.Admin;
 
@@ -217,29 +221,22 @@ public sealed class AdminManageMcpTool : ITool
             case "delete":
             {
                 var tokenStore = services.GetRequiredService<McpOAuthTokenStore>();
+                var revocations = services.GetRequiredService<OAuthRevocationStore>();
                 await using var session = db.LightweightSession();
                 var server = await mcpStore.FindBySlugAsync(ctx.Org, p.Server.Slug, ct);
                 if (server is null) return ToolResult.Fail($"MCP server '{p.Server.Slug}' no longer exists.", vis);
 
-                await tokenStore.StageDeleteForServerAsync(session, ctx.Org, server.Id, ct);
-                session.Delete(server);
-                if (server.SecretBlobId is { } blobId)
-                    session.Delete<SecretBlob>(blobId);
+                var deletion = await McpServerDeletion.StageAsync(session, tokenStore, mcpStore, revocations, server, now, ct);
+                var outgoing = new List<object>(deletion.RevocationMessages.Count + 1);
+                foreach (var msg in deletion.RevocationMessages)
+                    outgoing.Add(msg);
+                if (server.Transport == McpTransportKind.Stdio)
+                    outgoing.Add(new RemoveWorkspace(WorkspaceKey.ForMcp(ctx.Org.Value, server.Slug)));
 
-                // Strip tools belonging to this server from all agents in the org.
-                var prefix = $"mcp_{server.Slug}_";
-                var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == ctx.Org.Value).ToListAsync(ct);
-                var strippedAgents = 0;
-                foreach (var agent in agents)
-                {
-                    if (agent.Tools.Any(t => t.StartsWith(prefix, StringComparison.Ordinal)))
-                    {
-                        agent.Tools = [.. agent.Tools.Where(t => !t.StartsWith(prefix, StringComparison.Ordinal))];
-                        session.Store(agent);
-                        strippedAgents++;
-                    }
-                }
-                await session.SaveChangesAsync(ct);
+                if (outgoing.Count > 0)
+                    await MartenOutboxCommit.CommitWithMessagesAsync(services, session, outgoing, ct);
+                else
+                    await session.SaveChangesAsync(ct);
 
                 health.ResetServer(ctx.Org, server.Slug);
                 if (server.Transport == McpTransportKind.Stdio)
@@ -250,7 +247,7 @@ public sealed class AdminManageMcpTool : ITool
                     action = "delete",
                     slug = server.Slug,
                     deleted = true,
-                    agents_updated = strippedAgents,
+                    agents_updated = deletion.StrippedAgents,
                 }, AdminToolHelpers.JsonOptions), vis);
             }
 

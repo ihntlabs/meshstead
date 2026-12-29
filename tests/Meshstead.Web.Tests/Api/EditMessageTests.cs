@@ -1,5 +1,16 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using Marten;
+using Meshstead.Identity;
+using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -9,12 +20,12 @@ public class EditMessageTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private async Task<Guid> PostPersonMessageAsync(Guid person, Guid threadId, string text)
+    private async Task<Guid> PostPersonMessageAsync(Guid person, Guid threadId, string text, string[]? attachmentIds = null)
     {
         var res = await f.Host.Scenario(s =>
         {
             s.AsPerson(person);
-            s.Post.Json(new { text }).ToUrl($"/api/threads/{threadId}/messages");
+            s.Post.Json(new { text, attachmentIds }).ToUrl($"/api/threads/{threadId}/messages");
             s.StatusCodeShouldBe(202);
         });
         return (await res.ReadAsJsonAsync<PostAccepted>())!.MessageId;
@@ -102,5 +113,163 @@ public class EditMessageTests(MeshsteadFixture f) : IAsyncLifetime
         await EditAsync(fam.Jeff, fam.GThread, messageId, "After archive", expect: 409);
     }
 
+    [Fact]
+    public async Task editing_masks_posted_and_superseded_edits_updates_delivery_preview_and_preserves_latest_text_and_attachments_across_rebuild()
+    {
+        const string PushEndpoint = "https://fcm.googleapis.com/fcm/send/edit-redaction-device";
+        const string DummyP256dh = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8";
+        const string DummyAuth = "tBHItJI5svbpez7KI4CCXg";
+
+        var fam = await f.FamilyAsync();
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>();
+            if (await users.FindByIdAsync(fam.Amanda.ToString()) is null)
+            {
+                var user = new MeshsteadUser { Id = fam.Amanda, PersonId = fam.Amanda, UserName = "amanda-edit-redact" };
+                (await users.CreateAsync(user, "correct horse battery")).Succeeded.ShouldBeTrue();
+            }
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Json(new { endpoint = PushEndpoint, p256dh = DummyP256dh, auth = DummyAuth, label = "Amanda Phone" })
+                .ToUrl("/api/me/push/devices");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var uploaded = await UploadTextAttachmentAsync(fam.Jeff, fam.GThread);
+
+        Guid messageId = Guid.Empty;
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+            {
+                messageId = await PostPersonMessageAsync(fam.Jeff, fam.GThread, "DraftSecretV0", [uploaded.AttachmentId]);
+            }));
+
+        await using (var query = f.Host.DocumentStore().QuerySession())
+        {
+            var initialDelivery = await query.Query<Meshstead.Delivery.Delivery>()
+                .Where(d => d.ThreadId == fam.GThread && d.MessageId == messageId)
+                .ToListAsync();
+            initialDelivery.ShouldHaveSingleItem().Body.ShouldBe("DraftSecretV0");
+        }
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+            {
+                await EditAsync(fam.Jeff, fam.GThread, messageId, "DraftSecretV1");
+            }));
+
+        DateTimeOffset? finalEditedAt = null;
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+            {
+                var res = await EditAsync(fam.Jeff, fam.GThread, messageId, "FinalPublicV2");
+                finalEditedAt = (await res.ReadAsJsonAsync<EditMessageResult>())!.EditedAt;
+            }));
+
+        var rawRows = await ReadRawStreamEventsAsync(fam.GThread);
+        foreach (var row in rawRows)
+        {
+            row.DataJson.ShouldNotContain("DraftSecretV0");
+            row.DataJson.ShouldNotContain("DraftSecretV1");
+        }
+
+        var editRows = rawRows.Where(r => r.Type == "message_edited").ToList();
+        editRows.Count.ShouldBe(2);
+        editRows[1].DataJson.ShouldContain("FinalPublicV2");
+
+        await using (var query = f.Host.DocumentStore().QuerySession())
+        {
+            var patchedDelivery = await query.Query<Meshstead.Delivery.Delivery>()
+                .Where(d => d.ThreadId == fam.GThread && d.MessageId == messageId)
+                .ToListAsync();
+            patchedDelivery.ShouldHaveSingleItem().Body.ShouldBe("FinalPublicV2");
+        }
+
+        var rawDeliveryJson = await ReadRawDeliveryBodiesAsync(fam.GThread);
+        rawDeliveryJson.ShouldHaveSingleItem();
+        rawDeliveryJson[0].ShouldNotContain("DraftSecret");
+        rawDeliveryJson[0].ShouldContain("FinalPublicV2");
+
+        using (var daemon = await f.Host.DocumentStore().BuildProjectionDaemonAsync())
+        {
+            await daemon.RebuildProjectionAsync<MessageRecordProjection>(CancellationToken.None);
+            await daemon.RebuildProjectionAsync<ConversationThread>(CancellationToken.None);
+        }
+
+        await using (var query = f.Host.DocumentStore().QuerySession())
+        {
+            var rebuilt = await query.LoadAsync<MessageRecord>(messageId);
+            rebuilt.ShouldNotBeNull();
+            rebuilt.Text.ShouldBe("FinalPublicV2");
+            rebuilt.EditedAt.ShouldNotBeNull();
+            rebuilt.EditedAt.Value.ToUnixTimeMilliseconds().ShouldBe(finalEditedAt!.Value.ToUnixTimeMilliseconds());
+            rebuilt.Attachments.ShouldNotBeNull();
+            rebuilt.Attachments.ShouldHaveSingleItem().AttachmentId.ShouldBe(uploaded.AttachmentId);
+
+            var rebuiltThread = await query.LoadAsync<ConversationThread>(fam.GThread);
+            rebuiltThread.ShouldNotBeNull();
+            rebuiltThread.LastMessageId.ShouldBe(messageId);
+        }
+
+        // Re-delivering RedactMessage is idempotent and leaves events and projections intact.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .InvokeMessageAndWaitAsync(new RedactMessage(fam.GThread, messageId));
+
+        var rawAfterReplay = await ReadRawStreamEventsAsync(fam.GThread);
+        rawAfterReplay.ShouldBe(rawRows);
+    }
+
+    private async Task<UploadedAtt> UploadTextAttachmentAsync(Guid person, Guid threadId)
+    {
+        using var client = f.Host.Server.CreateClient();
+        using var form = new MultipartFormDataContent();
+        var content = new ByteArrayContent(Encoding.UTF8.GetBytes("attachment body"));
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("text/plain");
+        form.Add(content, "file", "note.txt");
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/threads/{threadId}/attachments") { Content = form };
+        req.Headers.Add(TestAuthHandler.HeaderName, person.ToString());
+        using var resp = await client.SendAsync(req);
+        resp.StatusCode.ShouldBe(HttpStatusCode.Created);
+        return (await resp.Content.ReadFromJsonAsync<UploadedAtt>())!;
+    }
+
+    private async Task<List<(string Type, string DataJson)>> ReadRawStreamEventsAsync(Guid streamId)
+    {
+        var schema = f.Host.DocumentStore().Options.Events.DatabaseSchemaName;
+        var rows = new List<(string Type, string DataJson)>();
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"SELECT type, data::text FROM {schema}.mt_events WHERE stream_id = @s ORDER BY version",
+            connection);
+        cmd.Parameters.AddWithValue("s", streamId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add((reader.GetString(0), reader.GetString(1)));
+        return rows;
+    }
+
+    private async Task<List<string>> ReadRawDeliveryBodiesAsync(Guid threadId)
+    {
+        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
+        var rows = new List<string>();
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"SELECT data::text FROM {schema}.mt_doc_delivery WHERE CAST(data ->> 'ThreadId' AS uuid) = @t",
+            connection);
+        cmd.Parameters.AddWithValue("t", threadId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add(reader.GetString(0));
+        return rows;
+    }
+
     private sealed record PostAccepted(Guid MessageId);
+    private sealed record UploadedAtt(string AttachmentId);
 }

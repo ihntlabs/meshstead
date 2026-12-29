@@ -140,7 +140,7 @@ public static class OidcCallbackEndpoint
 
         if (config!.AllowedEmailDomains.Count > 0)
         {
-            if (claims.EmailVerified == false)
+            if (claims.EmailVerified != true)
                 return (RedirectError(OidcErrorCodes.EmailNotVerified), emptyOps, emptyCascade);
 
             if (!OidcHelpers.IsEmailDomainAllowed(claims.Email, config.AllowedEmailDomains))
@@ -152,6 +152,11 @@ public static class OidcCallbackEndpoint
 
         if (flow.LinkPersonId is { } linkPersonId)
         {
+            var linkPersonActive = await querySession.Query<Person>()
+                .AnyAsync(p => p.Id == linkPersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
+            if (!linkPersonActive)
+                return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
+
             if (existingLink is not null && existingLink.PersonId != linkPersonId)
                 return (RedirectError(OidcErrorCodes.AlreadyLinkedElsewhere), emptyOps, emptyCascade);
 
@@ -186,18 +191,16 @@ public static class OidcCallbackEndpoint
                 return (RedirectError(OidcErrorCodes.ReauthMismatch), emptyOps, emptyCascade);
 
             var flowStartedAt = flow.ExpiresAt - OidcHelpers.FlowStateTtl;
-            if (claims.AuthTime is { } authTime)
-            {
-                if (authTime < flowStartedAt - TimeSpan.FromSeconds(60))
-                    return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
-            }
-            else
+            if (claims.AuthTime is not { } authTime)
             {
                 logger.LogWarning("OIDC provider omitted auth_time claim during step-up re-authentication for org {OrgId}.", config.OrgId);
+                return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
             }
+            if (authTime < flowStartedAt - TimeSpan.FromSeconds(60))
+                return (RedirectError(OidcErrorCodes.ReauthRequired), emptyOps, emptyCascade);
 
             var personExists = await querySession.Query<Person>()
-                .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
+                .AnyAsync(p => p.Id == reauthPersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
             if (!personExists)
                 return (RedirectError(OidcErrorCodes.SignInFailed), emptyOps, emptyCascade);
 
@@ -217,7 +220,7 @@ public static class OidcCallbackEndpoint
         if (existingLink is not null)
         {
             var personExists = await querySession.Query<Person>()
-                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
+                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null && p.ErasedAt == null, ct);
             if (!personExists)
                 return (RedirectError(OidcErrorCodes.NotProvisioned), emptyOps, emptyCascade);
 
