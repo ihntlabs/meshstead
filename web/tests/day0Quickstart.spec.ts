@@ -86,6 +86,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       model: 'qwen2.5:14b',
       agentId: 'jules',
       agentDisplayName: 'Jules',
+      workspaceNetworkMode: 'allowlist',
+      workspaceNetworkPresets: ['packages', 'github'],
     })
     expect(wrapper.emitted('done')).toEqual([['room-jules-1']])
   })
@@ -142,6 +144,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       model: 'gpt-5.2',
       agentId: 'jules',
       agentDisplayName: 'Jules',
+      workspaceNetworkMode: 'allowlist',
+      workspaceNetworkPresets: ['packages', 'github'],
     })
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/rooms/room-jules-2'), { timeout: 15000 })
   }, 20000)
@@ -191,6 +195,8 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       providerName: 'chatgpt',
       agentId: 'jules',
       agentDisplayName: 'Jules',
+      workspaceNetworkMode: 'allowlist',
+      workspaceNetworkPresets: ['packages', 'github'],
     })
     expect(wrapper.emitted('done')).toEqual([['room-chatgpt']])
   })
@@ -263,8 +269,87 @@ describe('Day-0 Quickstart (SetupQuickStart & SetupPage)', () => {
       model: 'claude-sonnet-4-6',
       agentId: 'home-helper',
       agentDisplayName: 'Home Helper',
+      workspaceNetworkMode: 'allowlist',
+      workspaceNetworkPresets: ['packages', 'github'],
     })
     expect(wrapper.emitted('done')).toEqual([['room-home-helper']])
+  })
+
+  it('lets the admin customize workspace network allow-list presets or switch to full/off', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const { fetchMock } = stubApi({
+      'POST /api/admin/providers/discover-local': { status: 200, body: { runtimes: [] } },
+      'POST /api/admin/onboarding/quickstart': {
+        status: 200,
+        body: { provider: 'anthropic', model: 'claude-sonnet-4-6', agentId: 'jules', createdAgent: true, modelCount: 3, workspaceNetworkMode: 'allowlist' },
+      },
+      'POST /api/agents/jules/private-room': {
+        status: 200,
+        body: { roomId: 'room-net-1' },
+      },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
+    })
+
+    const wrapper = mount(SetupQuickStart, { global: { plugins: [pinia] } })
+    await flush()
+
+    // Defaults to allowlist with packages + github checked and no empty warning
+    expect(wrapper.get('[data-quickstart-network-mode="allowlist"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-quickstart-network-presets]').exists()).toBe(true)
+    expect(wrapper.find('[data-quickstart-network-empty-warning]').exists()).toBe(false)
+
+    // Unchecking all presets shows inline warning
+    await wrapper.get('[data-quickstart-network-preset="packages"]').trigger('click')
+    await wrapper.get('[data-quickstart-network-preset="github"]').trigger('click')
+    expect(wrapper.find('[data-quickstart-network-empty-warning]').exists()).toBe(true)
+
+    // Re-enable packages and enable containers (github remains unchecked)
+    await wrapper.get('[data-quickstart-network-preset="packages"]').trigger('click')
+    await wrapper.get('[data-quickstart-network-preset="containers"]').trigger('click')
+    expect(wrapper.find('[data-quickstart-network-empty-warning]').exists()).toBe(false)
+
+    await wrapper.get('[data-quickstart-apikey]').setValue('sk-ant-network-preset-123456')
+    await wrapper.get('[data-quickstart-cloud-form]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const firstCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/admin/onboarding/quickstart'))
+    expect(JSON.parse(firstCall![1]!.body as string)).toEqual({
+      presetId: 'anthropic',
+      apiKey: 'sk-ant-network-preset-123456',
+      model: 'claude-sonnet-4-6',
+      agentId: 'jules',
+      agentDisplayName: 'Jules',
+      workspaceNetworkMode: 'allowlist',
+      workspaceNetworkPresets: ['packages', 'containers'],
+    })
+
+    // Switch to full and off -> preset checkboxes hide and workspaceNetworkPresets is omitted
+    const wrapper2 = mount(SetupQuickStart, { global: { plugins: [pinia] } })
+    await flush()
+
+    await wrapper2.get('[data-quickstart-network-mode="full"]').trigger('click')
+    expect(wrapper2.find('[data-quickstart-network-presets]').exists()).toBe(false)
+
+    await wrapper2.get('[data-quickstart-network-mode="off"]').trigger('click')
+    expect(wrapper2.get('[data-quickstart-network-mode="off"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper2.find('[data-quickstart-network-presets]').exists()).toBe(false)
+
+    await wrapper2.get('[data-quickstart-apikey]').setValue('sk-ant-network-off-123456')
+    await wrapper2.get('[data-quickstart-cloud-form]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const quickstartCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/admin/onboarding/quickstart'))
+    expect(JSON.parse(quickstartCalls[1]![1]!.body as string)).toEqual({
+      presetId: 'anthropic',
+      apiKey: 'sk-ant-network-off-123456',
+      model: 'claude-sonnet-4-6',
+      agentId: 'jules',
+      agentDisplayName: 'Jules',
+      workspaceNetworkMode: 'off',
+    })
   })
 })
 

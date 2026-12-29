@@ -759,6 +759,7 @@ export type OnboardingChecklistView = {
   hasMcpServer?: boolean
   hasPairedDevice?: boolean
   hasBoard?: boolean
+  hasReviewedWorkspaceNetwork?: boolean
 }
 
 export const getAdminOnboarding = () => api<OnboardingChecklistView>('/api/admin/onboarding')
@@ -773,6 +774,8 @@ export type OnboardingQuickstartInput = {
   model?: string | null
   agentId?: string | null
   agentDisplayName?: string | null
+  workspaceNetworkMode?: WorkspaceNetworkMode | null
+  workspaceNetworkPresets?: string[] | null
 }
 
 export type OnboardingQuickstartOutcome = {
@@ -781,6 +784,7 @@ export type OnboardingQuickstartOutcome = {
   agentId: string
   createdAgent: boolean
   modelCount: number
+  workspaceNetworkMode?: WorkspaceNetworkMode | null
 }
 
 export const runOnboardingQuickstart = (input: OnboardingQuickstartInput) =>

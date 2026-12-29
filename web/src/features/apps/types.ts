@@ -36,6 +36,7 @@ export interface AppSummaryView {
   description: string
   icon: string
   scopeKind: AppScopeKind
+  viewersCanEditData?: boolean
   ownerPersonId: string
   ownerName: string
   groupIds: string[]
@@ -43,6 +44,7 @@ export interface AppSummaryView {
   currentVersion: number
   bundleBytes: number
   canManage: boolean
+  canWriteData?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -67,6 +69,7 @@ export interface UpdateAppInput {
   icon: AppIconName
   scopeKind: AppScopeKind
   groupIds: string[]
+  viewersCanEditData?: boolean
 }
 
 export interface AppStateResponse {

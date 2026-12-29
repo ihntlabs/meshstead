@@ -8,17 +8,21 @@ import {
   Settings2,
   Users,
 } from '@lucide/vue'
-import { computed, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onWatcherCleanup, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { readHostStyleVariables, readHostTheme } from '@/features/chat/components/mcp-apps/hostStyles'
 import { ApiError } from '@/shared/api/client'
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/alert'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { getAppState } from '../api'
 import { useAppBridge } from '../composables/useAppBridge'
+import type { AppListsConsentRequest } from '../lib/appBridgeHandlers'
 import { resolveAppIcon, scopeLabel } from '../lib/appIcons'
+import { grantListsConsent, hasListsConsent, revokeListsConsent } from '../lib/appListsConsent'
 import { buildAppSrcdoc, MAX_APP_FILE_BYTES } from '../lib/appSdkShim'
 import type { AppBundleResponse, AppDetailView, AppStorageLimitsView } from '../types'
 
@@ -46,12 +50,88 @@ const stateLoading = ref(false)
 const stateError = ref<string | null>(null)
 const reloadTick = ref(0)
 
-const { hydrateState, reset } = useAppBridge({
+const listsConsentGranted = ref(false)
+const listsConsentOpen = ref(false)
+let resolveListsConsent: ((allowed: boolean) => void) | null = null
+
+function settleListsConsent(allowed: boolean) {
+  const resolver = resolveListsConsent
+  resolveListsConsent = null
+  listsConsentOpen.value = false
+  resolver?.(allowed)
+}
+
+function requestListsConsent(request: AppListsConsentRequest): Promise<boolean> {
+  const personId = session.me?.personId ?? ''
+  if (personId && hasListsConsent(personId, request.appId)) {
+    listsConsentGranted.value = true
+    return Promise.resolve(true)
+  }
+  if (resolveListsConsent) {
+    resolveListsConsent(false)
+    resolveListsConsent = null
+  }
+  listsConsentOpen.value = true
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  resolveListsConsent = resolve
+  return promise
+}
+
+const { hydrateState, reset, revokeListsConsentSession } = useAppBridge({
   iframeRef: iframeEl,
   appId: () => props.app.id,
   maxFileBytes: () => props.limits?.maxFileBytes ?? MAX_APP_FILE_BYTES,
   onOpenChat: (prompt) => emit('editInChat', prompt),
+  requestListsConsent,
 })
+
+watch(listsConsentOpen, (isOpen) => {
+  if (!isOpen && resolveListsConsent) {
+    const resolver = resolveListsConsent
+    resolveListsConsent = null
+    resolver(false)
+  }
+})
+
+watch(
+  [() => props.app.id, () => session.me?.personId ?? ''],
+  ([appId, personId]) => {
+    settleListsConsent(false)
+    revokeListsConsentSession()
+    listsConsentGranted.value = Boolean(personId && hasListsConsent(personId, appId))
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  settleListsConsent(false)
+})
+
+const listsConsentTitle = computed(() => `Allow "${props.app.name}" to access your lists?`)
+const listsConsentDescription = computed(() =>
+  props.app.ownerPersonId !== session.me?.personId
+    ? `"${props.app.name}" (shared by ${props.app.ownerName}) wants to view your shared lists and add items to them using your account. You can revoke this anytime from the app bar.`
+    : `"${props.app.name}" wants to view your shared lists and add items to them using your account. You can revoke this anytime from the app bar.`,
+)
+
+function handleConfirmListsConsent() {
+  const personId = session.me?.personId ?? ''
+  if (personId) {
+    grantListsConsent(personId, props.app.id)
+  }
+  listsConsentGranted.value = true
+  settleListsConsent(true)
+}
+
+function handleRevokeListsConsent() {
+  const personId = session.me?.personId ?? ''
+  if (personId) {
+    revokeListsConsent(personId, props.app.id)
+  }
+  revokeListsConsentSession()
+  listsConsentGranted.value = false
+  toast.info(`Revoked lists access for "${props.app.name}".`)
+}
 
 watch(
   [() => props.app.id, reloadTick],
@@ -92,6 +172,8 @@ const srcdoc = computed(() => {
     },
     initialState: stateEntries.value,
     maxFileBytes: props.limits?.maxFileBytes ?? MAX_APP_FILE_BYTES,
+    canWriteData: props.app.canWriteData !== false,
+    canManage: Boolean(props.app.canManage),
   })
 })
 
@@ -113,6 +195,7 @@ const activeError = computed(() => {
 })
 
 function handleReload() {
+  settleListsConsent(false)
   reset()
   reloadTick.value += 1
   emit('reload')
@@ -144,6 +227,14 @@ function handleReload() {
               <component :is="scopeIcon" class="size-3 shrink-0" aria-hidden="true" />
               <span>{{ formattedScope }}</span>
             </Badge>
+            <Badge
+              v-if="app.canWriteData === false"
+              variant="outline"
+              data-app-readonly-badge
+              class="px-2 py-0.5 text-xs font-normal"
+            >
+              Read-only
+            </Badge>
             <span class="font-mono text-xs text-muted-foreground tabular-nums">v{{ app.currentVersion }}</span>
           </div>
           <p v-if="app.description" class="truncate text-xs text-muted-foreground">{{ app.description }}</p>
@@ -151,6 +242,17 @@ function handleReload() {
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
+        <Button
+          v-if="listsConsentGranted"
+          type="button"
+          variant="outline"
+          size="sm"
+          class="min-h-9 pointer-coarse:min-h-11"
+          data-app-revoke-lists
+          @click="handleRevokeListsConsent"
+        >
+          Revoke lists access
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -214,5 +316,16 @@ function handleReload() {
         data-app-iframe
       />
     </div>
+
+    <ConfirmDialog
+      v-model:open="listsConsentOpen"
+      variant="default"
+      :title="listsConsentTitle"
+      :description="listsConsentDescription"
+      confirm-label="Allow lists access"
+      cancel-label="Deny"
+      confirm-test-id="confirm-app-lists-consent"
+      @confirm="handleConfirmListsConsent"
+    />
   </div>
 </template>

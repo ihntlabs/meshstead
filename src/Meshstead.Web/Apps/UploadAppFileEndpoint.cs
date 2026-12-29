@@ -19,8 +19,11 @@ public static class UploadAppFileEndpoint
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var callerId = new PersonId(caller.Id);
         var app = await apps.GetByIdAsync(caller.OrgId, appId, ct);
-        if (app is null || !AppAccess.CanWriteData(app, callerId, org))
+        if (app is null || !AppAccess.CanRead(app, callerId, org))
             return (Refusals.NotFound(), null);
+
+        if (!AppAccess.CanWriteData(app, callerId, org))
+            return (Refusals.Forbidden(), null);
 
         return (WolverineContinue.NoProblems, app);
     }

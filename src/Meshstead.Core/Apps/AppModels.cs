@@ -63,6 +63,7 @@ public sealed partial class MeshsteadApp
     public string Description { get; set; } = "";
     public string Icon { get; set; } = DefaultIcon;
     public AppScopeKind ScopeKind { get; set; } = AppScopeKind.Personal;
+    public bool ViewersCanEditData { get; set; }
     public Guid OwnerPersonId { get; set; }
     public List<Guid> GroupIds { get; set; } = [];
     public Guid? SourceRoomId { get; set; }

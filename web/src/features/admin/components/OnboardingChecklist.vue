@@ -60,6 +60,13 @@ const steps = computed(() => {
       to: '/admin/org?tab=system-email',
       optional: true,
     },
+    {
+      key: 'workspace-network',
+      label: 'Optional: Review workspace network allow-list',
+      done: Boolean(data.hasReviewedWorkspaceNetwork),
+      to: '/admin/sandbox',
+      optional: true,
+    },
   ]
 })
 

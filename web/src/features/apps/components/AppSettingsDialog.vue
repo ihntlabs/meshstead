@@ -53,11 +53,13 @@ const nameId = useId()
 const descId = useId()
 const iconLabelId = useId()
 const scopeLabelId = useId()
+const viewersCanEditId = useId()
 
 const name = ref('')
 const description = ref('')
 const icon = ref<AppIconName>('layout-grid')
 const scopeKind = ref<AppScopeKind>('Personal')
+const viewersCanEditData = ref(false)
 const groupIds = shallowRef<string[]>([])
 const deleteConfirmOpen = ref(false)
 
@@ -73,6 +75,7 @@ watch(
     description.value = app.description
     icon.value = (APP_ICON_NAMES.includes(app.icon as AppIconName) ? app.icon : 'layout-grid') as AppIconName
     scopeKind.value = app.scopeKind
+    viewersCanEditData.value = app.viewersCanEditData ?? false
     groupIds.value = [...app.groupIds]
   },
   { immediate: true },
@@ -119,6 +122,7 @@ function handleSave() {
     icon: icon.value,
     scopeKind: scopeKind.value,
     groupIds: scopeKind.value === 'Group' ? [...groupIds.value] : [],
+    viewersCanEditData: scopeKind.value === 'Personal' ? false : viewersCanEditData.value,
   })
 }
 
@@ -212,6 +216,26 @@ function handleConfirmDelete() {
               <span class="min-w-0 truncate font-medium">{{ group.name }}</span>
             </label>
           </div>
+
+          <label
+            v-if="scopeKind !== 'Personal'"
+            :for="viewersCanEditId"
+            class="mt-1 flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-muted/30 p-3 text-sm"
+          >
+            <Checkbox
+              :id="viewersCanEditId"
+              class="mt-0.5"
+              data-settings-viewers-can-edit
+              :model-value="viewersCanEditData"
+              @update:model-value="(val) => { viewersCanEditData = val === true }"
+            />
+            <span class="flex min-w-0 flex-col gap-0.5">
+              <span class="font-medium text-foreground">Viewers can edit data</span>
+              <span class="text-xs leading-relaxed text-muted-foreground">
+                Let people who can open this app save state, upload files, and edit database rows. Database schema changes stay restricted to app managers.
+              </span>
+            </span>
+          </label>
         </div>
 
         <p v-if="errorText" role="alert" class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
