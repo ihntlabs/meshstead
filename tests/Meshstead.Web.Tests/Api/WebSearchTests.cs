@@ -181,11 +181,19 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await RunAsync(org, Args(new { query = Query, count = 10 }));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.Length.ShouldBeLessThanOrEqualTo(WebSearchTool.MaxResultChars);
-        var hits = reply.Content.Split("\n\n");
+        reply.Truncated.ShouldBeFalse();
+        reply.ContentId.ShouldNotBeNull();
+        string fullText;
+        await using (var q = f.Query())
+        {
+            var artifact = (await q.LoadAsync<Artifact>(reply.ContentId)).ShouldNotBeNull();
+            fullText = artifact.Text;
+        }
+        reply.ContentLength.ShouldBe(fullText.Length);
+        fullText.Length.ShouldBeLessThanOrEqualTo(WebSearchTool.MaxResultChars);
+        var hits = fullText.Split("\n\n");
         hits.Length.ShouldBe(3);
         hits[^1].ShouldEndWith(new string('s', 400));
-        reply.Truncated.ShouldBeFalse();
     }
 
     // ---- Read-only ----
@@ -561,8 +569,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
 
         def.Effect.ShouldBe(ToolEffect.Read);
         def.Timeout.ShouldBe(TimeSpan.FromSeconds(20));
-        def.Description.ShouldBe("Searches the web and returns up to 10 results, each with a title, an address and a short extract. " +
-            "Use it to find pages, then read one with web_fetch. The search words are sent to a search service.");
+        def.Description.ShouldBe("Search the web (up to 10 results with title, URL, snippet).");
         using var schema = JsonDocument.Parse(def.ParametersSchema);
         schema.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ShouldBe(["query"]);
         var count = schema.RootElement.GetProperty("properties").GetProperty("count");
