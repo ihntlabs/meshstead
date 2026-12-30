@@ -4,7 +4,10 @@ export const INVITE_INVALID = 'This invite link is no longer valid. Request a ne
 
 /** Turns a passkey-ceremony failure into a sentence that says what to do next. */
 export function passkeyErrorMessage(error: unknown, action: 'create' | 'use'): string {
-  if (error instanceof ApiError && error.status === 403) return INVITE_INVALID
+  if (error instanceof ApiError && error.status === 403) {
+    if (error.title && error.title !== "This invite link isn't valid any more.") return error.title
+    return INVITE_INVALID
+  }
   if (error instanceof ApiError && error.status === 401) return 'This passkey is not registered. Use your invite link to set one up.'
   if (error instanceof Error && error.name === 'NotAllowedError')
     return action === 'create' ? 'Passkey setup was canceled.' : 'Sign-in was canceled.'

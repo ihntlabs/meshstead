@@ -67,6 +67,7 @@ const kindLabels: Record<string, string> = {
   ToolOutputRetentionUpdated: 'Updated tool output retention',
   AuditRetentionUpdated: 'Updated audit log retention',
   PersonErased: 'Erased member data',
+  PersonTotpReset: 'Reset member two-factor authentication',
   Created: 'Created',
   OwnerChanged: 'Changed owner',
   Archived: 'Archived',
