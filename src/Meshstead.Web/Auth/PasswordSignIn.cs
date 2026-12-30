@@ -95,7 +95,7 @@ public static class PasswordSignInEndpoint
 
         var person = await personRead;
         var totp = await totpRead;
-        if (person is { DisabledAt: not null } or { ErasedAt: not null })
+        if (person is null || person.DisabledAt is not null || person.ErasedAt is not null)
             return Failed();
 
         if (totp is { Enabled: true })
@@ -114,7 +114,7 @@ public static class PasswordSignInEndpoint
         if (context.Request.Cookies.ContainsKey(TwoFactorChallengeCookie.CookieName))
             TwoFactorChallengeCookie.Clear(context);
 
-        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person?.OrgId ?? Guid.Empty, "pwd", clock, persistent: true, ct);
+        await SignIns.SignInNewSessionAsync(context, store, signIn, user, person.OrgId, "pwd", clock, persistent: true, ct);
         return Results.NoContent();
     }
 

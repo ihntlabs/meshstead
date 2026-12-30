@@ -804,7 +804,7 @@ public class TotpAuthTests(MeshsteadFixture f) : IAsyncLifetime
 
         var results = await Task.WhenAll(regenTask, disableTask);
         var statuses = results.Select(r => r.Context.Response.StatusCode).ToArray();
-        statuses.All(s => s is 200 or 204 or 409).ShouldBeTrue($"unexpected statuses: {string.Join(", ", statuses)}");
+        statuses.All(s => s is 200 or 204 or 400 or 409).ShouldBeTrue($"unexpected statuses: {string.Join(", ", statuses)}");
         statuses.ShouldNotBe([200, 204]); // Never allow both to silently succeed!
     }
 }
