@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2026-12-30`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 2 | 10 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -152,7 +152,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 ## 6. Product & Industry Gaps (`G1`-`G12`)
 
 - [ ] **G1:** Regenerate, resend-from-edit, and conversation branching.
-- [ ] **G2:** Optional hard spend caps (current caps alert only).
+- [x] **G2:** Added optional hard spend caps (`CostGovernanceConfig.EnforceHardCaps`, off by default to preserve alert-only behavior; admin `PUT /api/admin/cost-governance` rejects enabling without at least one positive daily or monthly USD cap with HTTP `400`). Added `SpendCapGate` / `ISpendCapEnforcer` backed by `IProviderPricingHints` (`ProviderDirectoryPricingHints`) and unified `ModelPricingCatalog.FindOverride` most-specific-first matching (`exact+exact` -> `exact+*` -> `*+exact` -> `*+*`) so `$0` local/free models remain available even when a cap is reached. Enforced across turns (`DecideNextHandler`, falling back to a `$0` entry via `FallbackReason.SpendCap = 11` or refusing cleanly with `TurnRecord.FailureReason`), advisor interjections, thread compaction (scanning for a `$0` summarizer on paid compaction configs too), scheduled jobs (`JobFailures.OverSpendCap` / `JobOutcomes.OverBudget`, no outage escalation), board cards (`CardWorkflowSaga` preserves active turn state), `delegate_task` (new and `resume_run_id`) and `RunSubagentStepHandler` (`SavePendingStepAsync` attribution), `ask_advisor`, memory learning/reconciling (graceful stop preserving cursor), skill review, decision classifier, embeddings, image generation, voice speech/transcription, and OpenAI-compatible HTTP/SSE endpoints (`429` pre-flight and mid-flight). Added admin `<Switch data-cap-enforce>` toggle (`Alert only` / `Hard cap active`) and split `CostPriceOverridesSection.vue` in Admin -> Agents -> Usage. *Notes / scope:* caps remain fail-open only for genuinely free local/custom `$0` transports or overrides; `BackgroundProviderCallRecord` now tracks nullable `PersonId` (registered in `PersonDataCatalog` under `KeepAuditOrUsage`, rolled up daily into `ProviderCallDailyRollup` with composite `(OrgId, PersonId, DayStartUtc)` index).
 - [ ] **G3:** Supported backup script path for the default quickstart install.
 - [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
 - [ ] **G5:** Optional TOTP second factor for password accounts.
@@ -160,6 +160,6 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **G7:** Expiring, revocable read-only share links (off by default, admin-controlled).
 - [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
 - [ ] **G9:** Optional per-room chat retention policy ("delete after N days").
-- [ ] **G10:** Member self-service usage view (monthly spend vs personal cap).
+- [x] **G10:** Added member self-service usage view at `GET /api/me/usage` (`GetMyUsageEndpoint`, `IQuerySession`, `Audience.Member`, `days` clamped `1..366` defaulting to `30`) exposing the caller's own monthly spend vs personal cap, `byModel` (Wall-1-safe `MyModelCostRow` omitting `RateSource` and per-1M override rates), `byDay`, and `orgCapBlocked` / `orgCapMessage` with zero org-wide dollar totals or other members' data. Added the 4th `Usage` tab on `AccountChannelsPage.vue` (`/settings/account?tab=usage`, with `/settings/usage` redirect preserving query params and Quick Jump entry), `MyUsageTab.vue` (7/30/90-day pills with `44px` touch targets, horizontally scrollable mobile tables), `PersonalCapCard.vue` (progress bar, approaching/reached badges, fallback org-cap banner when `orgCapMessage` is empty), and `keys.usage.mine(days)` TanStack Query integration. *Notes / scope:* pre-existing `BackgroundProviderCallRecord` rows created before `PersonId` attribution was added remain org-only and are not retroactively assigned to members.
 - [ ] **G11:** Local model management UI (pull/remove Ollama models with progress).
 - [ ] **G12:** SCIM or LDAP provisioning (after `S14`).
