@@ -185,6 +185,12 @@ public static class RegenerateTurnEndpoint
                     .FirstOrDefault() ?? sourceTurn;
 
                 var regenTurnId = TurnIds.ForRegenerate(latestTurn.Id);
+                for (var existing = await session.LoadAsync<TurnRecord>(regenTurnId.Value, ct);
+                     existing is { Status: TurnStatus.Skipped };
+                     existing = await session.LoadAsync<TurnRecord>(regenTurnId.Value, ct))
+                {
+                    regenTurnId = TurnIds.ForRegenerate(regenTurnId.Value);
+                }
 
                 TurnContext ctx;
                 try
@@ -199,7 +205,7 @@ public static class RegenerateTurnEndpoint
                 if (ctx.Speaker != new PersonId(caller.Id))
                     return (TypedResults.Problem(Refusals.NotFound()), []);
 
-                if (await session.LoadAsync<TurnRecord>(regenTurnId.Value, ct) is not null)
+                if (await session.LoadAsync<TurnRecord>(regenTurnId.Value, ct) is { Status: not TurnStatus.Skipped })
                 {
                     return (
                         TypedResults.Accepted(
@@ -211,6 +217,7 @@ public static class RegenerateTurnEndpoint
                 var forceEscalate = latestTurn.Escalated || sourceTurn.Escalated;
                 var effort = trigger.ReasoningEffort ?? (!latestTurn.EffortAutoSelected ? latestTurn.ReasoningEffort : null);
 
+                var callerAudience = new HashSet<PersonId> { new(caller.Id) };
                 var activeShape = afterTrigger.LastOrDefault(m =>
                     m.AuthorKind == AuthorKind.Agent
                     && string.Equals(m.AuthorId, sourceTurn.Agent, StringComparison.Ordinal)
@@ -218,6 +225,8 @@ public static class RegenerateTurnEndpoint
                 var activeReply = activeShape is not null
                     ? await session.LoadAsync<MessageRecord>(activeShape.Id, ct)
                     : null;
+                if (activeReply is not null && !VisibilityPolicy.UsableFor(callerAudience, activeReply.ToVisibility(), org))
+                    activeReply = null;
 
                 var toSupersede = existingTurns.Select(t => t.Id).ToHashSet();
                 if (activeReply?.TurnId is { } replyTurnId)
@@ -238,7 +247,7 @@ public static class RegenerateTurnEndpoint
                         activeReply.Id, threadId, currentRoom.Id, currentRoom.OrgId, caller.Id, now, SupersedeKind.Regenerate));
                 }
 
-                if (lockedThread.Dismissed.Contains(sourceTurn.Agent))
+                if (lockedThread.Dismissed.Contains(sourceTurn.Agent) || !lockedThread.Engaged.ContainsKey(sourceTurn.Agent))
                     stream.AppendOne(new AgentEngaged(sourceTurn.Agent, caller.Id, trigger.Id, now));
 
                 stream.AppendOne(new TurnQueued(regenTurnId.Value, sourceTurn.Agent, trigger.Id, TurnMode.Required));

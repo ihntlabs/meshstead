@@ -10,7 +10,14 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
-internal sealed record MessageSnapshot(Guid Id, long Version, DateTimeOffset? EditedAt, string Scope, string Text);
+internal sealed record MessageSnapshot(
+    Guid Id,
+    long Version,
+    DateTimeOffset? EditedAt,
+    string Scope,
+    string Text,
+    DateTimeOffset? SupersededAt,
+    SupersedeKind? SupersededKind);
 
 internal sealed record BranchPlan(
     Guid NewThreadId,
@@ -327,7 +334,7 @@ internal static class ThreadBrancher
                     RoutingNote: m.RoutingNote,
                     ReasoningEffort: m.ReasoningEffort));
 
-                snapshots.Add(new MessageSnapshot(m.Id, m.Version, m.EditedAt, m.Scope, m.Text));
+                snapshots.Add(new MessageSnapshot(m.Id, m.Version, m.EditedAt, m.Scope, m.Text, m.SupersededAt, m.SupersededKind));
             }
         }
         catch
@@ -443,6 +450,8 @@ internal static class ThreadBrancher
             {
                 if (!currentMessages.TryGetValue(snap.Id, out var current)
                     || current.SupersededKind == SupersedeKind.EditResend
+                    || current.SupersededAt != snap.SupersededAt
+                    || current.SupersededKind != snap.SupersededKind
                     || current.EditedAt != snap.EditedAt
                     || !string.Equals(current.Scope, snap.Scope, StringComparison.Ordinal)
                     || !string.Equals(current.Text, snap.Text, StringComparison.Ordinal))

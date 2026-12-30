@@ -110,7 +110,7 @@ public static class ReadMessagesEndpoint
 
                 var latest = slotAttempts[^1];
                 turnsByAgent.TryGetValue(slot.Agent, out var agentTurns);
-                var latestTurn = agentTurns?.FirstOrDefault();
+                var latestTurn = agentTurns?.FirstOrDefault(t => t.Status != TurnStatus.Skipped);
 
                 fallbackReplies.Add(new MessageView(
                     latest.Id,

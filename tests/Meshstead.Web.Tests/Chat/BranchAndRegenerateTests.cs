@@ -114,9 +114,13 @@ public class BranchAndRegenerateTests(MeshsteadFixture f) : IAsyncLifetime
             new FakeStep("Mid branch reply"),
             new FakeStep("Regen branch reply"));
 
-        // 1. In-place Regenerate (202)
+        // 1. In-place Regenerate (202) — also verify live SignalR messageSuperseded event payload
         var triggerId = await PostMessageAsync(fam.Jeff, fam.GThread, "@jules say hi");
-        var firstTurn = (await f.AgentMessagesAsync(fam.GThread)).Single().TurnId!.Value;
+        var firstReply = (await f.AgentMessagesAsync(fam.GThread)).Single();
+        var firstTurn = firstReply.TurnId!.Value;
+
+        await using var jeffHub = await HubClient.ConnectAsync(f, fam.Jeff);
+        await jeffHub.JoinAsync(fam.GThread);
 
         string regenInPlaceJson = "";
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
@@ -129,8 +133,16 @@ public class BranchAndRegenerateTests(MeshsteadFixture f) : IAsyncLifetime
             });
             regenInPlaceJson = await res.ReadAsTextAsync();
         }));
-        var regenInPlaceKeys = JsonDocument.Parse(regenInPlaceJson).RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToList();
+        var regenDoc = JsonDocument.Parse(regenInPlaceJson).RootElement;
+        var regenInPlaceKeys = regenDoc.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToList();
         regenInPlaceKeys.ShouldBe(["branchTitle", "branchedFromMessageId", "branchedFromThreadId", "outcome", "supersededMessageId", "threadId", "turnId"]);
+
+        var replacementTurnId = regenDoc.GetProperty("turnId").GetGuid();
+        var supersededEvent = await jeffHub.WaitForAsync((name, p) =>
+            name == ChatHub.MessageSuperseded && p.GetProperty("messageId").GetGuid() == firstReply.Id);
+        supersededEvent.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        supersededEvent.GetProperty("kind").GetString().ShouldBe("Regenerate");
+        supersededEvent.GetProperty("replacementTurnId").GetGuid().ShouldBe(replacementTurnId);
 
         // 2. In-place Edit & Resend (200)
         string editInPlaceJson = "";
@@ -830,6 +842,65 @@ public class BranchAndRegenerateTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var threadDoc = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
             threadDoc.RetiredTurns.ShouldContain(finalReply.TurnId!.Value);
+        }
+    }
+
+    [Fact]
+    public async Task skipped_regenerate_turn_is_excluded_from_fallback_and_next_regenerate_advances_chain()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        f.Model.Script(
+            new FakeStep("Attempt one"),
+            new FakeStep("Attempt three"));
+
+        var triggerId = await PostMessageAsync(fam.Jeff, fam.GThread, "@jules say something");
+        var reply1 = (await f.AgentMessagesAsync(fam.GThread)).Single();
+        var t1 = reply1.TurnId!.Value;
+        var t2 = TurnIds.ForRegenerate(t1).Value;
+        var t3 = TurnIds.ForRegenerate(t2).Value;
+        var now = DateTimeOffset.UtcNow;
+
+        // Simulate T1 superseded by a regenerate attempt T2 that was queued then skipped (cannot-run).
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Events.Append(
+                fam.GThread,
+                new TurnSuperseded(t1, fam.GThread, fam.G, orgId, fam.Jeff, now, SupersedeKind.Regenerate),
+                new MessageSuperseded(reply1.Id, fam.GThread, fam.G, orgId, fam.Jeff, now, SupersedeKind.Regenerate),
+                new TurnQueued(t2, "jules", triggerId, TurnMode.Required),
+                new TurnSkipped(t2, "jules", triggerId, "cannot-run"));
+            await s.SaveChangesAsync();
+        }
+
+        // ReadMessages FallbackReplies must NOT hand out skipped T2; it falls back to non-skipped T1.
+        var page = await ReadMessagesAsync(fam.Jeff, fam.GThread);
+        var fallback = page[^1].FallbackReplies.ShouldNotBeNull().ShouldHaveSingleItem();
+        fallback.MessageId.ShouldBe(reply1.Id);
+        fallback.TurnId.ShouldBe(t1);
+
+        // Regenerating again must skip past dead T2, derive T3 = ForRegenerate(T2), queue it, and complete.
+        Guid? returnedTurnId = null;
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            var res = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Post.Url($"/api/threads/{fam.GThread}/turns/{fallback.TurnId}/regenerate");
+                s.StatusCodeShouldBe(202);
+            });
+            returnedTurnId = JsonDocument.Parse(await res.ReadAsTextAsync()).RootElement.GetProperty("turnId").GetGuid();
+        }));
+
+        returnedTurnId.ShouldBe(t3);
+        var replies = await f.AgentMessagesAsync(fam.GThread);
+        replies.Last().TurnId.ShouldBe(t3);
+        replies.Last().Text.ShouldBe("Attempt three");
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<TurnRecord>(t2)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Skipped);
+            (await q.LoadAsync<TurnRecord>(t3)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Completed);
         }
     }
 }
