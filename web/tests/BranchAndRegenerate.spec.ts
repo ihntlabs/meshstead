@@ -1,0 +1,427 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSession } from '@/features/auth/store'
+import Conversation from '@/features/chat/components/Conversation.vue'
+import MessageAttemptBar from '@/features/chat/components/MessageAttemptBar.vue'
+import MessageEditForm from '@/features/chat/components/MessageEditForm.vue'
+import MessageReactionBar from '@/features/chat/components/MessageReactionBar.vue'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import StoppedTurnStrip from '@/features/chat/components/StoppedTurnStrip.vue'
+import ThreadContinuationBanner from '@/features/chat/components/ThreadContinuationBanner.vue'
+import ThreadList from '@/features/chat/components/ThreadList.vue'
+import { attemptSlotKey, useChat } from '@/features/chat/store'
+import type { ChatMessage, MessageAttempt, Thread } from '@/features/chat/types'
+import { keys } from '@/shared/query/keys'
+import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn(), error: vi.fn(), success: vi.fn() }))
+vi.mock('vue-sonner', () => ({ toast: toastMock }))
+const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
+
+Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+
+function seededQueryClient() {
+  const qc = testQueryClient()
+  qc.setQueryData(keys.voice.status(), { sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 })
+  qc.setQueryData(keys.chat.previewConfig(), { enabled: false, wildcard: false })
+  qc.setQueryData(keys.gifs.status(), { enabled: false })
+  return qc
+}
+
+function makeMsg(overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    messageId: 'm1',
+    threadId: 't1',
+    authorKind: 'Person',
+    authorId: 'p1',
+    authorName: 'Jeff',
+    text: 'Hello',
+    at: '2026-12-29T12:00:00Z',
+    turnId: null,
+    ...overrides,
+  }
+}
+
+function makeAttempt(overrides: Partial<MessageAttempt> = {}): MessageAttempt {
+  return {
+    messageId: 'a1',
+    turnId: 'turn-1',
+    text: 'First reply',
+    at: '2026-12-29T12:00:05Z',
+    superseded: true,
+    ...overrides,
+  }
+}
+
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: 't1',
+    title: 'Main chat',
+    startedAt: '2026-12-29T12:00:00Z',
+    listening: [],
+    canDelete: true,
+    ...overrides,
+  }
+}
+
+describe('G1 regenerate, edit-resend, and conversation branching UI', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    toastMock.mockClear()
+    toastMock.success.mockClear()
+    toastMock.error.mockClear()
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Org' }
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('MessageReactionBar keeps bar opaque while overflow menu is open and renders mobile bottom sheet classes', async () => {
+    const w = mount(MessageReactionBar, {
+      props: { canBranch: true, canDelete: true, canRegenerate: true },
+    })
+
+    const bar = w.find('div')
+    expect(bar.classes()).toContain('opacity-0')
+
+    await w.get('[data-more-actions]').trigger('click')
+    expect(bar.classes()).toContain('opacity-100')
+
+    const menu = w.get('[role="menu"]')
+    expect(menu.classes()).toContain('fixed')
+    expect(menu.classes()).toContain('inset-x-2')
+    expect(menu.classes()).toContain('bottom-2')
+    expect(menu.classes()).toContain('sm:absolute')
+    expect(menu.classes()).toContain('sm:bottom-full')
+
+    expect(w.get('[data-branch-message]').text()).toContain('Branch from here')
+    await w.get('[data-branch-message]').trigger('click')
+    expect(w.emitted('branch')).toEqual([[]])
+  })
+
+  it('MessageReactionBar shows Regenerate tooltip for tail vs mid-thread and busy state', async () => {
+    const tail = mount(MessageReactionBar, { props: { canRegenerate: true, regenerateBranches: false } })
+    expect(tail.get('[data-regenerate-message]').attributes('title')).toBe('Regenerate reply')
+    expect(tail.get('[data-regenerate-message]').text()).toContain('Regenerate')
+
+    const older = mount(MessageReactionBar, { props: { canRegenerate: true, regenerateBranches: true } })
+    expect(older.get('[data-regenerate-message]').attributes('title')).toBe('Branch from here and regenerate')
+
+    const busy = mount(MessageReactionBar, { props: { canRegenerate: true, regenerating: true } })
+    expect(busy.get('[data-regenerate-message]').attributes('disabled')).toBeDefined()
+    expect(busy.get('[data-regenerate-message]').text()).toContain('Regenerating…')
+  })
+
+  it('MessageAttemptBar cycles attempts with 44px touch targets and shows Earlier attempt badge', async () => {
+    const attempts = [
+      makeAttempt({ messageId: 'a1', text: 'First' }),
+      makeAttempt({ messageId: 'a2', text: 'Second', superseded: false }),
+    ]
+    const w = mount(MessageAttemptBar, {
+      props: { attempts, activeMessageId: 'a1', superseded: true },
+    })
+
+    expect(w.get('[data-attempt-counter]').text()).toBe('1 / 2')
+    expect(w.get('[data-attempt-superseded]').text()).toBe('Earlier attempt')
+    expect(w.get('[data-attempt-prev]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-attempt-prev]').classes()).toContain('pointer-coarse:min-h-11')
+    expect(w.get('[data-attempt-next]').classes()).toContain('pointer-coarse:min-w-11')
+
+    await w.get('[data-attempt-next]').trigger('click')
+    expect(w.emitted('select')).toEqual([['a2']])
+  })
+
+  it('MessageEditForm supports Save & resend, mid-thread branch hint, Ctrl+Enter shortcut, and skips autofocus on coarse pointers', async () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    const focusSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'focus')
+    try {
+      const w = mount(MessageEditForm, {
+        props: { initialText: 'Original', canResend: true, willBranchOnResend: true },
+      })
+      await flush()
+      expect(focusSpy).not.toHaveBeenCalled()
+      expect(w.get('[data-edit-branch-hint]').text()).toBe(
+        'Resending from here starts a new branch so later messages stay intact.',
+      )
+      expect(w.text()).toContain('Enter to save')
+      expect(w.text()).toContain('to resend')
+
+      const textarea = w.get('textarea')
+      await textarea.setValue('Updated prompt')
+      await textarea.trigger('keydown', { key: 'Enter', ctrlKey: true })
+      expect(w.emitted('resend')).toEqual([['Updated prompt']])
+
+      await textarea.setValue('Second try')
+      await w.get('[data-save-and-resend]').trigger('click')
+      expect(w.emitted('resend')).toEqual([['Updated prompt'], ['Second try']])
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
+
+  it('MessageView switches displayed content and emits active attempt IDs across < 1 / 2 >', async () => {
+    const attempts = [
+      makeAttempt({ messageId: 'a1', turnId: 'turn-1', text: 'First draft', superseded: true }),
+      makeAttempt({ messageId: 'a2', turnId: 'turn-2', text: 'Second draft', superseded: false }),
+    ]
+    const msg = makeMsg({
+      messageId: 'a2',
+      authorKind: 'Agent',
+      authorId: 'jules',
+      authorName: 'Jules',
+      inReplyTo: 'q1',
+      turnId: 'turn-2',
+      text: 'Second draft',
+      attempts,
+    })
+
+    const w = mount(MessageView, {
+      props: {
+        message: msg,
+        selectedAttemptId: 'a1',
+        canRegenerate: true,
+        canBranch: true,
+        branches: [{ threadId: 't-br', title: 'Side exploration', sourceMessageId: 'a1', at: '2026-12-29T12:05:00Z' }],
+      },
+    })
+
+    expect(w.get('article').attributes('data-message-id')).toBe('a1')
+    expect(w.text()).toContain('First draft')
+    expect(w.get('[data-attempt-superseded]').text()).toBe('Earlier attempt')
+
+    await w.get('[data-regenerate-message]').trigger('click')
+    expect(w.emitted('regenerate')).toEqual([['turn-1']])
+
+    await w.get('[data-more-actions]').trigger('click')
+    await w.get('[data-branch-message]').trigger('click')
+    expect(w.emitted('branch')).toEqual([['a1']])
+
+    await w.get('[data-message-branch-link]').trigger('click')
+    expect(w.emitted('selectThread')).toEqual([['t-br']])
+  })
+
+  it('store restores stashed attempt on onTurnFailed even before turnStarted fires', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.messages = [
+      makeMsg({ messageId: 'q1', text: 'Prompt' }),
+      makeMsg({ messageId: 'a1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', inReplyTo: 'q1', turnId: 'turn-1', text: 'Original reply' }),
+    ]
+
+    chat.onMessageSuperseded({
+      messageId: 'a1',
+      threadId: 't1',
+      kind: 'Regenerate',
+      replacementTurnId: 'turn-2',
+    })
+    expect(chat.messages.map((m) => m.messageId)).toEqual(['q1'])
+    expect(chat.stashedAttemptsByTurn.has('turn-2')).toBe(true)
+
+    // No onTurnStarted called: typing[] does NOT contain turn-2!
+    chat.onTurnFailed({ turnId: 'turn-2', message: 'Upstream 500' })
+    expect(chat.stashedAttemptsByTurn.has('turn-2')).toBe(false)
+    const restored = chat.messages.find((m) => m.messageId === 'a1')
+    expect(restored?.superseded).toBe(true)
+    expect(restored?.turnId).toBe('turn-2')
+  })
+
+  it('store openThread hydrates stoppedTurns and fallbackReplies from fetch response without breaking pagination and resets state', async () => {
+    const rows: ChatMessage[] = Array.from({ length: 101 }, (_, i) =>
+      makeMsg({ messageId: `m${i}`, text: `Msg ${i}`, version: i + 1 }),
+    )
+    rows[100] = {
+      ...rows[100]!,
+      stoppedTurns: [{ turnId: 'turn-stop-1', agent: 'jules', agentName: 'Jules' }],
+      fallbackReplies: [
+        makeMsg({
+          messageId: 'a-fb',
+          authorKind: 'Agent',
+          authorId: 'jules',
+          authorName: 'Jules',
+          inReplyTo: 'm100',
+          turnId: 'turn-fb',
+          text: 'Earlier attempt text',
+          superseded: true,
+        }),
+      ],
+    }
+
+    stubApi({
+      'GET /api/threads/t2/messages': { status: 200, body: rows },
+      'GET /api/rooms/r1/threads': { status: 200, body: [] },
+      'GET /api/threads/t2/approvals': { status: 200, body: [] },
+      'GET /api/threads/t2/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t2/mcp-elicitations': { status: 200, body: [] },
+      'GET /api/threads/t2/egress-approvals': { status: 200, body: [] },
+      'GET /api/threads/t2/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t2/files': { status: 200, body: [] },
+      'GET /api/threads/t2/previews': { status: 200, body: [] },
+      'GET /api/threads/t2/citations': { status: 200, body: [] },
+      'GET /api/threads/t2/ui-parts': { status: 200, body: [] },
+      'GET /api/threads/t2/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t2/activity': { status: 200, body: { threadId: 't2', subagentRuns: [], processes: [] } },
+      'PUT /api/threads/t2/read': { status: 204 },
+    })
+
+    const chat = useChat()
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.stoppedTurns = [{ turnId: 'old', agent: 'old', agentName: 'Old' }]
+    chat.selectedAttemptBySlot = { 'q1:jules': 'a1' }
+    chat.regeneratingTurnIds = new Set(['old-regen'])
+    chat.branchingMessageIds = new Set(['old-branch'])
+
+    await chat.openThread('t2')
+
+    expect(chat.selectedAttemptBySlot).toEqual({})
+    expect(chat.regeneratingTurnIds.size).toBe(0)
+    expect(chat.branchingMessageIds.size).toBe(0)
+    expect(chat.hasOlderMessages).toBe(true)
+    expect(chat.stoppedTurns).toEqual([{ turnId: 'turn-stop-1', agent: 'jules', agentName: 'Jules' }])
+    // 100 paginated rows + 1 unpacked fallbackReply
+    expect(chat.messages).toHaveLength(101)
+    expect(chat.messages.at(-1)?.messageId).toBe('a-fb')
+  })
+
+  it('store filters hiddenAttemptTurnIds in both historicalTimeline and liveTimeline', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    const attempts = [
+      makeAttempt({ messageId: 'a1', turnId: 'turn-1', text: 'One', superseded: true }),
+      makeAttempt({ messageId: 'a2', turnId: 'turn-2', text: 'Two', superseded: false }),
+    ]
+    chat.messages = [
+      makeMsg({
+        messageId: 'a2',
+        authorKind: 'Agent',
+        authorId: 'jules',
+        authorName: 'Jules',
+        inReplyTo: 'q1',
+        turnId: 'turn-2',
+        text: 'Two',
+        attempts,
+      }),
+    ]
+    chat.parts = {
+      'turn-1': [{ threadId: 't1', turnId: 'turn-1', seq: 1, at: '2026-12-29T12:00:05Z', part: { partId: 'p1', kind: 'file', kindVersion: 1, callId: null, summary: 'old.txt', data: {} } }],
+      'turn-2': [{ threadId: 't1', turnId: 'turn-2', seq: 2, at: '2026-12-29T12:00:10Z', part: { partId: 'p2', kind: 'file', kindVersion: 1, callId: null, summary: 'new.txt', data: {} } }],
+    }
+
+    // Active attempt is a2 (turn-2); turn-1 parts must be hidden.
+    expect(chat.historicalTimeline.filter((i) => i.kind === 'files').map((i) => i.turnId)).toEqual(['turn-2'])
+    expect(chat.liveTimeline.filter((i) => i.kind === 'files')).toHaveLength(0)
+
+    // Switch to a1 (turn-1); turn-2 parts must be hidden.
+    chat.setSelectedAttempt(attemptSlotKey(chat.messages[0]!), 'a1')
+    expect(chat.historicalTimeline.filter((i) => i.kind === 'files').map((i) => i.turnId)).toEqual(['turn-1'])
+  })
+
+  it('ThreadContinuationBanner and ThreadList display branch lineage and pass focusMessageId', async () => {
+    const parent = makeThread({ id: 't-parent', title: 'Original thread' })
+    const branch = makeThread({
+      id: 't-branch',
+      title: 'Original thread (branch)',
+      branchedFromThreadId: 't-parent',
+      branchedFromTitle: 'Original thread',
+      branchedFromMessageId: 'm42',
+    })
+
+    const banner = mount(ThreadContinuationBanner, {
+      props: { thread: branch, roomArchived: false, threads: [parent, branch] },
+    })
+    const bannerEl = banner.get('[data-branched-from-banner]')
+    expect(bannerEl.text()).toContain('Branched from')
+    expect(bannerEl.get('button').text()).toBe('Original thread')
+    await bannerEl.get('button').trigger('click')
+    expect(banner.emitted('selectThread')).toEqual([['t-parent', 'm42']])
+
+    const chat = useChat()
+    chat.rooms = [{ id: 'r1', kind: 'Shared', name: 'General', people: ['p1'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }]
+    chat.currentRoomId = 'r1'
+    chat.threads = [parent, branch]
+    const list = mount(ThreadList, { global: { plugins: [queryPlugin(seededQueryClient())] } })
+    expect(list.findAll('[data-thread-branched-icon]')).toHaveLength(1)
+  })
+
+  it('StoppedTurnStrip renders stopped notice and emits regenerate', async () => {
+    const w = mount(StoppedTurnStrip, {
+      props: {
+        stoppedTurns: [{ turnId: 'turn-s1', agent: 'jules', agentName: 'Jules' }],
+        regeneratingTurnIds: new Set<string>(),
+      },
+    })
+    expect(w.get('[data-stopped-turn-bar]').text()).toContain('Jules stopped.')
+    await w.get('[data-regenerate-stopped-turn]').trigger('click')
+    expect(w.emitted('regenerate')).toEqual([['turn-s1']])
+  })
+
+  it('Conversation updates Regenerating… via v-memo and auto-switches attempts for focusedMessageId', async () => {
+    vi.useFakeTimers()
+    const room = { id: 'r1', kind: 'Shared' as const, name: 'General', people: ['p1'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/threads/t1/remembered': { status: 200, body: [] },
+      },
+      'POST /api/threads/t1/turns/turn-2/regenerate',
+    )
+    const chat = useChat()
+    chat.rooms = [room]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.agents = [{ id: 'jules', displayName: 'Jules' }]
+    chat.messages = [
+      makeMsg({ messageId: 'q1', text: 'Explain branching' }),
+      makeMsg({
+        messageId: 'a2',
+        authorKind: 'Agent',
+        authorId: 'jules',
+        authorName: 'Jules',
+        inReplyTo: 'q1',
+        turnId: 'turn-2',
+        text: 'Second answer',
+        attempts: [
+          makeAttempt({ messageId: 'a1', turnId: 'turn-1', text: 'First answer', superseded: true }),
+          makeAttempt({ messageId: 'a2', turnId: 'turn-2', text: 'Second answer', superseded: false }),
+        ],
+      }),
+    ]
+
+    const w = mount(Conversation, {
+      global: { plugins: [queryPlugin(seededQueryClient())] },
+      attachTo: document.body,
+    })
+    try {
+      await flush()
+      expect(w.get('[data-message-id="a2"]').text()).toContain('Second answer')
+
+      // Focusing an earlier attempt auto-selects it and clears after 2s.
+      chat.setFocusedMessageId('a1')
+      await flush()
+      expect(w.find('[data-message-id="a1"]').exists()).toBe(true)
+      expect(w.get('[data-message-id="a1"]').text()).toContain('First answer')
+      vi.advanceTimersByTime(2000)
+      await flush()
+      expect(chat.focusedMessageId).toBeNull()
+
+      // Switch back to a2 and trigger in-place regenerate; v-memo must show Regenerating…
+      chat.setSelectedAttempt(attemptSlotKey(chat.messages[1]!), 'a2')
+      await flush()
+      await w.get('[data-regenerate-message]').trigger('click')
+      await flush()
+      expect(w.get('[data-regenerate-message]').text()).toContain('Regenerating…')
+      expect(w.get('[data-regenerate-message]').attributes('disabled')).toBeDefined()
+
+      release({ status: 202, body: { outcome: 'InPlace', threadId: 't1', turnId: 'turn-3', supersededMessageId: 'a2' } })
+      await flush()
+      expect(chat.stashedAttemptsByTurn.has('turn-3')).toBe(true)
+    } finally {
+      w.unmount()
+    }
+  })
+})

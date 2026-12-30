@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, PauseCircle, WifiOff, Zap } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, type VNode, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onWatcherCleanup, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -12,7 +12,7 @@ import { groupTimeline, interleaveRemembered } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
-import { continueThread, listRemembered, setThreadYolo } from '../api'
+import { listRemembered, setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { getAdminOnboarding } from '@/features/admin/api'
@@ -20,7 +20,8 @@ import { adminStarterPrompts, starterPrompts } from '../lib/starters'
 import { useGifStatusQuery, usePreviewConfigQuery, useVoiceStatusQuery } from '../composables/useChatConfig'
 import { useChatDrafts } from '../composables/useChatDrafts'
 import { useConversationScroll } from '../composables/useConversationScroll'
-import { useChat } from '../store'
+import { useConversationTurnActions } from '../composables/useConversationTurnActions'
+import { attemptSlotKey, useChat } from '../store'
 import AdminConfigRequestCard from './AdminConfigRequestCard.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import BackgroundProcessPill from './BackgroundProcessPill.vue'
@@ -36,6 +37,7 @@ import NodeApprovalBanner from './NodeApprovalBanner.vue'
 import RememberedLines from './RememberedLines.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
+import StoppedTurnStrip from './StoppedTurnStrip.vue'
 import SubagentRunCard from './SubagentRunCard.vue'
 import SubagentWorktreeHud from './SubagentWorktreeHud.vue'
 import ThreadContinuationBanner from './ThreadContinuationBanner.vue'
@@ -312,61 +314,55 @@ const canShareFromPrivate = computed(
     && chat.rooms.some((r) => r.kind === 'Shared' && !r.archivedAt),
 )
 
-/** Turns Stop was pressed on that have not ended. A failed press is taken back off, so it can be pressed again. */
-const stopping = ref(new Set<string>())
-async function stop(turnId: string) {
-  stopping.value = new Set([...stopping.value, turnId])
-  try {
-    await chat.stopTurn(turnId)
-  } catch (e) {
-    const next = new Set(stopping.value)
-    next.delete(turnId)
-    stopping.value = next
-    toast.error(e instanceof ApiError ? e.message : 'Could not stop response. Try again.')
-  }
+const {
+  replyToAgentMap,
+  branchesByMessageId,
+  actionsByMessageId,
+  isTailUserMessage,
+  stopping,
+  stop,
+  onEditMessage,
+  onEditAndResend,
+  onDeleteMessage,
+  onToggleReaction,
+  onEscalateTurn,
+  onRegenerateTurn,
+  onBranchMessage,
+  stoppingProcessId,
+  onStopProcess,
+  continuingThread,
+  onContinueThread,
+} = useConversationTurnActions()
+
+function selectedAttemptIdFor(m: ChatMessage): string | null {
+  return m.attempts && m.attempts.length > 1
+    ? (chat.selectedAttemptBySlot[attemptSlotKey(m)] ?? null)
+    : null
 }
+
+function activeMessageIdFor(m: ChatMessage): string {
+  const attempts = m.attempts
+  if (!attempts || attempts.length <= 1) return m.messageId
+  const chosen = selectedAttemptIdFor(m)
+  return (chosen && attempts.some((a) => a.messageId === chosen))
+    ? chosen
+    : attempts[attempts.length - 1]!.messageId
+}
+
+function branchesForMessage(m: ChatMessage) {
+  return branchesByMessageId.value.get(activeMessageIdFor(m))
+}
+
+function branchesMemoKey(m: ChatMessage): string {
+  const list = branchesForMessage(m)
+  if (!list?.length) return ''
+  return list.map((b) => b.threadId).join(',')
+}
+
 function steerTurn(agentId: string) {
   draft.value = activeTypingTurns.value.length > 1 ? `/steer @${agentId} ` : '/steer '
   void composer.value?.focus()
 }
-
-const replyToAgentMap = computed(() => {
-  const byId = new Map<string, ChatMessage>()
-  for (const m of chat.messages) byId.set(m.messageId, m)
-  const map = new Map<string, string>()
-  for (const m of chat.messages) {
-    if (m.authorKind !== 'Agent') continue
-    const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
-    if (parent?.authorKind === 'Agent') map.set(m.messageId, parent.authorName)
-    else if ((m.agentHop ?? 0) > 0) map.set(m.messageId, '')
-  }
-  return map
-})
-
-const escalationByMessageId = computed(() => {
-  const map = new Map<string, { label: string | null }>()
-  if (chat.currentRoom?.archivedAt) return map
-  const meId = session.me?.personId
-  if (!meId) return map
-  const isPrivate = chat.currentRoom?.kind === 'Private'
-  const byId = new Map<string, ChatMessage>()
-  for (const m of chat.messages) byId.set(m.messageId, m)
-  const agentById = new Map(chat.agents.map((a) => [a.id, a]))
-  for (const m of chat.messages) {
-    if (m.authorKind !== 'Agent' || !m.turnId || m.job || (m.agentHop ?? 0) > 0) continue
-    if (m.fallback?.startsWith('Escalated to ')) continue
-    const agent = agentById.get(m.authorId)
-    if (!agent || agent.runtime === 'ExternalAcp' || agent.runtime === 'ExternalA2a') continue
-    if (!agent.hasEscalationModel && !agent.escalationModel?.model) continue
-    const parent = m.inReplyTo ? byId.get(m.inReplyTo) : undefined
-    const isOriginalSpeaker = parent
-      ? parent.authorKind === 'Person' && parent.authorId === meId
-      : isPrivate
-    if (!isOriginalSpeaker) continue
-    map.set(m.messageId, { label: agent.escalationModelLabel || agent.escalationModel?.model || null })
-  }
-  return map
-})
 
 const starters = computed(() => starterPrompts(chat.currentRoom))
 const isAdminEmptyPrivate = computed(
@@ -586,6 +582,30 @@ watch(
   { immediate: true },
 )
 
+watch(
+  [() => chat.focusedMessageId, () => chat.currentThreadId, () => chat.messages],
+  async ([messageId]) => {
+    if (!messageId) return
+    const attemptOwner = chat.messages.find((m) => m.attempts?.some((a) => a.messageId === messageId))
+    if (attemptOwner?.attempts && attemptOwner.attempts.length > 1) {
+      chat.setSelectedAttempt(attemptSlotKey(attemptOwner), messageId)
+    }
+    const timer = setTimeout(() => {
+      if (chat.focusedMessageId === messageId) chat.setFocusedMessageId(null)
+    }, 2000)
+    onWatcherCleanup(() => clearTimeout(timer))
+    await nextTick()
+    if (chat.focusedMessageId !== messageId) return
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(messageId)
+        : messageId.replace(/"/g, '\\"')
+    const el = scroller.value?.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
+    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+  },
+  { immediate: true },
+)
+
 function targetPersonName(personId: string): string | undefined {
   return chat.people.find((p) => p.id === personId)?.displayName
 }
@@ -610,73 +630,6 @@ watch(
 
 function arrive(vnode: VNode) {
   if (live.value && vnode.el instanceof HTMLElement) vnode.el.dataset.arrive = ''
-}
-
-async function onEditMessage(messageId: string, text: string) {
-  if (!chat.currentThreadId) return
-  try {
-    await chat.editMessage(chat.currentThreadId, messageId, text)
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : 'Could not edit message.')
-  }
-}
-
-async function onDeleteMessage(messageId: string) {
-  if (!chat.currentThreadId) return
-  try {
-    await chat.deleteMessage(chat.currentThreadId, messageId)
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : 'Could not delete message.')
-  }
-}
-
-async function onToggleReaction(messageId: string, emoji: string) {
-  if (!chat.currentThreadId) return
-  try {
-    await chat.toggleReaction(chat.currentThreadId, messageId, emoji)
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : 'Could not update reaction.')
-  }
-}
-
-async function onEscalateTurn(turnId: string) {
-  await chat.escalateTurn(turnId)
-}
-
-const stoppingProcessId = ref<string | null>(null)
-const continuingThread = ref(false)
-async function onContinueThread() {
-  const originRoomId = chat.currentRoomId
-  const originThreadId = chat.currentThreadId
-  if (!originThreadId || continuingThread.value) return
-  continuingThread.value = true
-  try {
-    const res = await continueThread(originThreadId)
-    if (chat.currentRoomId === originRoomId) {
-      await chat.refreshListening()
-      if (chat.currentRoomId === originRoomId && chat.currentThreadId === originThreadId) {
-        await chat.selectThread(res.threadId)
-      }
-    }
-    toast.success(res.carriedSummary ? 'Continued in a fresh thread with summary.' : 'Continued in a fresh thread.')
-  } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : 'Could not continue thread.')
-  } finally {
-    continuingThread.value = false
-  }
-}
-async function onStopProcess(processId: string) {
-  const tid = chat.currentThreadId
-  if (!tid || stoppingProcessId.value) return
-  stoppingProcessId.value = processId
-  try {
-    await chat.stopBackgroundProcess(tid, processId)
-    toast.success('Process stopped.')
-  } catch (err) {
-    toast.error(err instanceof Error ? err.message : 'Could not stop process.')
-  } finally {
-    stoppingProcessId.value = null
-  }
 }
 
 const { away, onScroll, jumpToLatest, unpin } = useConversationScroll({
@@ -765,7 +718,7 @@ watch(
           <div
             v-for="row in historicalRows"
             :key="row.key"
-            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), Boolean(escalationByMessageId.get(row.item.message.messageId)), escalationByMessageId.get(row.item.message.messageId)?.label ?? null, Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))] : row.kind === 'item' && row.item.kind === 'files' ? [row, previewEnabled, supersededMemoKey(row.item.parts)] : [row]"
+            v-memo="row.kind === 'item' && row.item.kind === 'message' ? [row.item.message, row.continues, canShareFromPrivate, chat.currentRoom?.archivedAt, session.me?.personId, session.me?.role, voiceStatus?.ttsEnabled ?? false, mentionNames, replyToAgentMap.get(row.item.message.messageId), row.item.message.authorKind === 'Person' ? chat.presenceOf(row.item.message.authorId) : undefined, checkpointByMessageId.get(row.item.message.messageId), actionsByMessageId.get(row.item.message.messageId), row.item.message.attempts?.length ?? 0, row.item.message.superseded ?? false, chat.focusedMessageId === activeMessageIdFor(row.item.message), selectedAttemptIdFor(row.item.message), branchesMemoKey(row.item.message), row.item.message.authorKind === 'Person' ? isTailUserMessage(row.item.message.messageId) : false] : row.kind === 'item' && row.item.kind === 'files' ? [row, previewEnabled, supersededMemoKey(row.item.parts)] : [row]"
             :class="row.kind === 'day' ? 'day-line' : row.kind === 'item' ? 'row' : undefined"
             :role="row.kind === 'day' ? 'separator' : undefined"
             :data-continues="row.kind === 'item' && row.continues ? '' : undefined"
@@ -781,11 +734,22 @@ watch(
                 :grouped="row.continues"
                 :can-share="canShareFromPrivate"
                 :can-edit="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
+                :can-resend="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId && !chat.currentRoom?.archivedAt"
+                :will-branch-on-resend="row.item.message.authorKind === 'Person' && !isTailUserMessage(row.item.message.messageId)"
                 :can-delete="!chat.currentRoom?.archivedAt && (session.me?.role === 'Admin' || (row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId))"
                 :can-react="!chat.currentRoom?.archivedAt"
-                :can-escalate="Boolean(escalationByMessageId.get(row.item.message.messageId))"
-                :escalation-label="escalationByMessageId.get(row.item.message.messageId)?.label ?? null"
-                :escalating="Boolean(row.item.message.turnId && chat.escalatingTurnIds.has(row.item.message.turnId))"
+                :can-escalate="actionsByMessageId.get(row.item.message.messageId)?.canEscalate"
+                :escalation-label="actionsByMessageId.get(row.item.message.messageId)?.escalationLabel ?? null"
+                :escalating="actionsByMessageId.get(row.item.message.messageId)?.escalating"
+                :can-regenerate="actionsByMessageId.get(row.item.message.messageId)?.canRegenerate"
+                :regenerate-branches="actionsByMessageId.get(row.item.message.messageId)?.regenerateBranches"
+                :regenerating="actionsByMessageId.get(row.item.message.messageId)?.regenerating"
+                :can-branch="actionsByMessageId.get(row.item.message.messageId)?.canBranch"
+                :branching="actionsByMessageId.get(row.item.message.messageId)?.branching"
+                :selected-attempt-id="selectedAttemptIdFor(row.item.message)"
+                :branches="branchesForMessage(row.item.message)"
+                :threads="chat.threads"
+                :focused="chat.focusedMessageId === activeMessageIdFor(row.item.message)"
                 :my-person-id="session.me?.personId ?? null"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
@@ -794,9 +758,14 @@ watch(
                 :checkpoint="checkpointByMessageId.get(row.item.message.messageId)"
                 @share="(id) => (sharingMessageIds = [id])"
                 @edit="onEditMessage"
+                @resend="onEditAndResend"
                 @delete="onDeleteMessage"
                 @toggle-reaction="onToggleReaction"
                 @escalate="onEscalateTurn"
+                @regenerate="onRegenerateTurn"
+                @branch="onBranchMessage"
+                @select-attempt="chat.setSelectedAttempt"
+                @select-thread="chat.selectThread"
               />
               <VaultRequestCard
                 v-else-if="row.item.kind === 'vault'"
@@ -911,6 +880,12 @@ watch(
               />
             </div>
           </section>
+          <StoppedTurnStrip
+            v-if="chat.stoppedTurns.length && !chat.answering && !chat.currentRoom?.archivedAt"
+            :stopped-turns="chat.stoppedTurns"
+            :regenerating-turn-ids="chat.regeneratingTurnIds"
+            @regenerate="onRegenerateTurn"
+          />
         </template>
         <slot name="end" />
         </div>

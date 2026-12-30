@@ -287,6 +287,19 @@ describe('Conversation', () => {
       await flush()
       await flush()
 
+      // Non-speaker (a2) and already-escalated (a3) replies must not expose Retry with stronger model.
+      const a2Article = wrapper.get('[data-message-id="a2"]')
+      await a2Article.get('[data-more-actions]').trigger('click')
+      expect(a2Article.find('[data-escalate-turn]').exists()).toBe(false)
+      await a2Article.get('[data-more-actions]').trigger('click')
+
+      const a3Article = wrapper.get('[data-message-id="a3"]')
+      await a3Article.get('[data-more-actions]').trigger('click')
+      expect(a3Article.find('[data-escalate-turn]').exists()).toBe(false)
+      await a3Article.get('[data-more-actions]').trigger('click')
+
+      const a1Article = wrapper.get('[data-message-id="a1"]')
+      await a1Article.get('[data-more-actions]').trigger('click')
       const escalateBtns = wrapper.findAll('[data-escalate-turn]')
       expect(escalateBtns).toHaveLength(1)
       expect(escalateBtns[0]!.text()).toContain('Retry with claude-sonnet-4-6')
@@ -295,6 +308,7 @@ describe('Conversation', () => {
       await flush()
 
       // v-memo must update the button to disabled/busy while in flight.
+      await a1Article.get('[data-more-actions]').trigger('click')
       expect(wrapper.get('[data-escalate-turn]').attributes('disabled')).toBeDefined()
       expect(wrapper.get('[data-escalate-turn]').text()).toContain('Retrying…')
 
