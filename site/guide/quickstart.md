@@ -88,7 +88,7 @@ Run `deploy/backup.sh` with `--quickstart` to back up your stack:
 Bare `./deploy/backup.sh` also detects an initialized quickstart stack automatically when `deploy/.env` is absent. Archives are written to `backups/` with mode `0600` and retained for `MESHSTEAD_BACKUP_DAYS` days (default `14`):
 
 - `meshstead-<date>.dump`: PostgreSQL database dump (accounts, chats, rooms, boards, knowledge index, and encrypted secret records).
-- `meshstead-keys-<date>.tar.gz`: data protection key ring (`/data/keys`) and the quickstart secrets key (`/data/secrets`). Without `/data/secrets`, saved connections and vault entries cannot be decrypted after a restore.
+- `meshstead-keys-<date>.tar.gz`: data protection key ring (`/data/keys`) and the quickstart secrets key (`/data/secrets`, when present). Without `/data/secrets`, saved connections and vault entries cannot be decrypted after a restore.
 - `meshstead-artifacts-<date>.tar.gz`: uploaded chat files, saved tool outputs, published app bundles, uploaded app files, and per-app SQLite databases (`app-dbs`).
 - `meshstead-workspaces-<date>.tar.gz`: persistent personal (`p-`), shared room (`r-`), and org MCP stdio (`m-`) workspaces. Ephemeral scratch runs (`s-`), transient top-level swap folders, runtime egress sockets, and undo checkpoints are excluded.
 

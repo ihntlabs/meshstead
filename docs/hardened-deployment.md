@@ -169,7 +169,7 @@ Bare `./deploy/backup.sh` also detects an initialized quickstart stack when `dep
 Quickstart mode writes four mode `0600` archives to `backups/` (kept `MESHSTEAD_BACKUP_DAYS` days, default `14`, optional `MESHSTEAD_BACKUP_OFFBOX` `rsync`):
 
 - `meshstead-<date>.dump`: PostgreSQL database dump (`pg_dump -Fc`).
-- `meshstead-keys-<date>.tar.gz`: `/data/keys` plus `/data/secrets` (the auto-generated quickstart key-encryption key inside `core-data`, required to decrypt `SecretBlob` rows after restore).
+- `meshstead-keys-<date>.tar.gz`: `/data/keys` plus `/data/secrets` (when present; the auto-generated quickstart key-encryption key inside `core-data`, required to decrypt `SecretBlob` rows after restore).
 - `meshstead-artifacts-<date>.tar.gz`: `/data/artifacts` (chat files, offloaded tool outputs, published app bundles, uploaded app files, and per-app SQLite `app-dbs`).
 - `meshstead-workspaces-<date>.tar.gz`: persistent `p-` (personal), `r-` (shared room), and `m-` (org MCP stdio) workspaces from `/data/sandbox/workspaces/w`. Ephemeral `s-` scratch runs, top-level `.restoring.*` and `.old.*` swap directories, runtime egress sockets, and `workspaces/c` undo checkpoints are excluded.
 
