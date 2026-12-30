@@ -1,6 +1,6 @@
 # Audit Findings & Hardening Tracker
 
-Last updated: `2026-12-29`
+Last updated: `2026-12-30`
 
 This file tracks every finding from the pre-launch deep project audit across security, Wolverine 6.64 / Marten 9.59 practices, storage growth, deletion management, release operations, and product gaps against industry peers. Completed items list the PR that merged them into `dev`. Open items stay here until closed or explicitly deferred.
 
@@ -13,7 +13,7 @@ This file tracks every finding from the pre-launch deep project audit across sec
 | Wolverine 6.64 (`W1`-`W14`) | 14 | 0 | 14 |
 | Marten 9.59 Storage (`M-S1`-`M-S12`) | 12 | 0 | 12 |
 | Deletion Management (`D1`-`D12`) | 13 | 0 | 13 |
-| Product & Industry Gaps (`G1`-`G12`) | 0 | 12 | 12 |
+| Product & Industry Gaps (`G1`-`G12`) | 1 | 11 | 12 |
 
 Completed audit PRs on `ihntlabs/meshstead`:
 - **PR #454 / #455:** Org migration to `ihntlabs/meshstead`, `ubuntu-latest` CI runners.
@@ -155,7 +155,7 @@ Completed audit PRs on `ihntlabs/meshstead`:
 - [ ] **G2:** Optional hard spend caps (current caps alert only).
 - [ ] **G3:** Supported backup script path for the default quickstart install.
 - [ ] **G4:** Chat import from other products (e.g. ChatGPT export).
-- [ ] **G5:** Optional TOTP second factor for password accounts.
+- [x] **G5:** Added optional RFC 6238 TOTP second factor (`TotpAuthenticator`, SHA-1, 6 digits, 30s period, `±1` step constant-time check, monotonic `LastUsedTimeStep` replay protection) and 10 single-use Crockford `XXXXX-XXXXX` recovery codes (`TotpRecoveryCodes`, 16-byte salt + 30,000-iteration PBKDF2-SHA256) stored on `UserTotp` (`Id = PersonId`, `.UseOptimisticConcurrency(true)`, encrypted per-person via ASP.NET Data Protection sub-protector `DataProtectionTotpSecretProtector`, excluded from `IKnownSecrets` and `PersonalDataExport`, and covered by `PersonDataCatalog`, `ErasePersonHandler`, `DeactivatePerson`, and `SweepExpiredUserSessionsHandler`). Wired into `PasswordSignInEndpoint` and `PasswordRegisterEndpoint` via a 5-minute `meshstead.2fa` Data-Protected challenge cookie (`ChallengeId` nonce + `ConsumedChallenges` ring + `SecurityStamp` binding) and `POST /api/auth/totp/verify` (issuing `amr = "pwd+totp"`, patching `UserSession.SignInMethod`, blocking unauthenticated invite passkey registration when TOTP is enabled, allowing `IsRecoveryReset` completion under `SsoOnly`, and sharing `PasswordRateLimit.Policy` + raw-SQL lockout counters), self-service lifecycle (`/api/me/totp/{setup,confirm,recovery-codes/regenerate,disable}` with `Cache-Control: no-store`, step-up `Code` support in `Reverify`, and `UserTotp` cleanup on `RemovePasswordEndpoint`), and Admin People `2FA` badge + break-glass `POST /api/admin/people/{personId}/reset-totp` (`OrgAuditKind.PersonTotpReset = 23` + `SecurityAlertKind` `7..10`). Built the frontend with a zero-dependency client-side ISO/IEC 18004 v1–15 ECC-M SVG QR encoder (`qrMatrix.ts`, `bg-canvas text-screen` + `fill="currentColor"`), `TotpVerifyForm.vue`, `TotpCard.vue`, `TotpSetupDialog.vue`, `TotpRecoveryCodesDialog.vue`, step-up `Code` inputs in `SignInSettingsPage.vue` and `ProfileEmailCard.vue`, and `PersonMemberRow.vue` / `PeoplePage.vue` admin reset UI. *Notes / scope:* passkeys and OIDC SSO sign-in remain standalone without a TOTP prompt; `SignedInRecently` step-up actions outside password re-verification keep their existing 10-minute session freshness boundary.
 - [ ] **G6:** Per-person pinning, folders, or tags for rooms and threads.
 - [ ] **G7:** Expiring, revocable read-only share links (off by default, admin-controlled).
 - [ ] **G8:** Side-by-side model comparison view (run one prompt across two agents).
