@@ -389,4 +389,38 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
         string.Equals(heads[1], heads[0], StringComparison.Ordinal).ShouldBeTrue();
         string.Equals(heads[2], heads[0], StringComparison.Ordinal).ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task a_folded_specialty_tool_can_be_called_directly_and_unfolds_on_the_next_step()
+    {
+        var fam = await FamilyAsync("list_read");
+        f.Model.Script(Calling(new FakeCall("c1", "list_read", "{}")), new FakeStep("done"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "what's on my list?");
+
+        Names(f.Model.OfferedTools[0]).ShouldNotContain("list_read");
+        Names(f.Model.OfferedTools[0]).ShouldContain("tool_search");
+        var completed = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        completed.CallId.ShouldBe("c1");
+        completed.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        Names(f.Model.OfferedTools[1]).ShouldContain("list_read");
+        (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem().Text.ShouldBe("done");
+    }
+
+    [Fact]
+    public async Task an_unticked_specialty_tool_is_still_refused_when_folding_is_active()
+    {
+        var fam = await FamilyAsync("jobs_list");
+        f.Model.Script(Calling(new FakeCall("c1", "list_read", "{}")), new FakeStep("done"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "what's on my list?");
+
+        Names(f.Model.OfferedTools[0]).ShouldContain("tool_search");
+        Names(f.Model.OfferedTools[0]).ShouldNotContain("jobs_list");
+        var refused = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        refused.Outcome.ShouldBe(ToolOutcome.Refused);
+        refused.Content.ShouldBe("list_read isn't available here.");
+        tracked.Executed.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem().Text.ShouldBe("done");
+    }
 }

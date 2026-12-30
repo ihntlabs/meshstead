@@ -120,8 +120,14 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await FetchAsync("http://ok.example/many");
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldStartWith("Links:\n");
-        var block = reply.Content[..reply.Content.IndexOf("Text:\n", StringComparison.Ordinal)];
+        reply.Truncated.ShouldBeFalse();
+        reply.ContentId.ShouldNotBeNull();
+        await using var q = f.Query();
+        var artifact = (await q.LoadAsync<Artifact>(reply.ContentId)).ShouldNotBeNull();
+        var fullText = artifact.Text;
+        reply.ContentLength.ShouldBe(fullText.Length);
+        fullText.ShouldStartWith("Links:\n");
+        var block = fullText[..fullText.IndexOf("Text:\n", StringComparison.Ordinal)];
         block.Length.ShouldBeLessThanOrEqualTo(WebFetchTool.MaxLinksChars);
     }
 

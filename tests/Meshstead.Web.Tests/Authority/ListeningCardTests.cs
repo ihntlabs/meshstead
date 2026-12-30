@@ -6,8 +6,8 @@ namespace Meshstead.Web.Tests.Authority;
 
 /// <summary>
 /// An approval card says whether its turn is a listening one (plan v5, Task 4), so the client can offer Send away on it: in the
-/// thread's approvals and in the hub's <c>approvalRequested</c>, from the turn's mode, with nothing stored on the card. The field
-/// is the last one on the wire in both, so a client that does not know it ignores it.
+/// thread's approvals and in the hub's <c>approvalRequested</c>, from the turn's mode, with nothing stored on the card.
+/// <c>yoloEligible</c> follows <c>listening</c> on the wire so older clients ignore both.
 /// </summary>
 [Collection("meshstead")]
 public class ListeningCardTests(MeshsteadFixture f) : IAsyncLifetime
@@ -18,7 +18,7 @@ public class ListeningCardTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly string[] CardNames =
     [
         "turnId", "callId", "agent", "tool", "arguments", "reason", "owner", "ownerName", "target", "canApprove", "canDeny", "requestedAt",
-        "expiresAt", "turnKey", "standingKey", "standingLabel", "canAllowTurn", "canAlwaysAllow", "turnLabel", "listening",
+        "expiresAt", "turnKey", "standingKey", "standingLabel", "canAllowTurn", "canAlwaysAllow", "turnLabel", "listening", "yoloEligible",
     ];
 
     private static readonly string[] HubCardNames = ["threadId", .. CardNames];
@@ -48,7 +48,7 @@ public class ListeningCardTests(MeshsteadFixture f) : IAsyncLifetime
         var cards = json.RootElement.EnumerateArray().ToList();
 
         cards.Count.ShouldBe(2);
-        cards.ShouldAllBe(c => c.EnumerateObject().Select(p => p.Name).SequenceEqual(CardNames), "the wire names, with listening last");
+        cards.ShouldAllBe(c => c.EnumerateObject().Select(p => p.Name).SequenceEqual(CardNames), "the wire names, with listening and yoloEligible last");
         cards.ToDictionary(c => c.GetProperty("turnId").GetGuid(), c => c.GetProperty("listening").GetBoolean())
             .ShouldBe(new Dictionary<Guid, bool> { [listening] = true, [named] = false });
     }
@@ -69,7 +69,7 @@ public class ListeningCardTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules and the old photos");
         var asked = await amanda.WaitForAsync((n, _) => n == "approvalRequested");
 
-        heard.EnumerateObject().Select(p => p.Name).ShouldBe(HubCardNames, "the wire names, with listening last");
+        heard.EnumerateObject().Select(p => p.Name).ShouldBe(HubCardNames, "the wire names, with listening and yoloEligible last");
         heard.GetProperty("listening").GetBoolean().ShouldBeTrue();
         asked.EnumerateObject().Select(p => p.Name).ShouldBe(HubCardNames);
         asked.GetProperty("listening").GetBoolean().ShouldBeFalse();

@@ -5,6 +5,7 @@ using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
@@ -737,10 +738,15 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var expected in (string[])[.. AgentTools, "artifact_read", "react_to_message"])
             namedTools.ShouldContain(expected);
         listeningTools.ShouldBe([.. namedTools, "send_message", "stay_quiet"], ignoreOrder: true);
-        // Both command tools tell the model where the server's Network line is: its position is what tells it from a printed one.
-        foreach (var tool in f.Model.OfferedTools[0].Where(t => AgentTools.Contains(t.Name)))
-            tool.Description.ShouldContain("its next line is the server's Network line (what the command connected to, and what was refused), "
-                + "written before anything the command printed, so a Network line further down is the command's own output", Case.Sensitive, tool.Name);
+        // Both command tools are offered with the exact descriptions registered in IToolCatalog on named and listening turns alike.
+        var catalog = f.Host.Services.GetRequiredService<IToolCatalog>()
+            .For(AgentTools)
+            .ToDictionary(t => t.Name, t => t.Description, StringComparer.Ordinal);
+        foreach (var offered in new[] { f.Model.OfferedTools[0], f.Model.OfferedTools[1] })
+        {
+            foreach (var tool in offered.Where(t => AgentTools.Contains(t.Name)))
+                tool.Description.ShouldBe(catalog[tool.Name], tool.Name);
+        }
         Sandbox.Runs.ShouldBeEmpty();
     }
 

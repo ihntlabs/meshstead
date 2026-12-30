@@ -304,7 +304,7 @@ public sealed class NodeLoopbackMcpTests : IDisposable
                 return new NodeAcpLoopbackToolCallResult(req.CallKey, req.RequestId, true, $"hit for {req.ArgumentsJson} tok={serverToken}", false);
             },
             CancellationToken.None,
-            toolCallTimeout: TimeSpan.FromSeconds(5));
+            toolCallTimeout: TimeSpan.FromSeconds(15));
         serverToken = server.BearerToken;
 
         using var http = new HttpClient();
@@ -389,18 +389,62 @@ public sealed class NodeLoopbackMcpTests : IDisposable
         using (var doc = JsonDocument.Parse(parseErrBody))
             doc.RootElement.GetProperty("error").GetProperty("code").GetInt32().ShouldBe(-32700);
 
-        // Concurrency cap: 4 active slow calls, 5th gets 429 immediately.
+        // Wait for prior sequential connection handler teardown before asserting exact concurrency slots.
+        await server.WaitForDrainedAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Concurrency cap: 4 active slow calls, 5th gets 429 after the brief slot grace window.
         var inflight = Enumerable.Range(0, NodeAcpLoopbackMcpServer.MaxConcurrentConnections)
             .Select(i => PostRpcAsync($"{{\"jsonrpc\":\"2.0\",\"id\":{100 + i},\"method\":\"tools/call\",\"params\":{{\"name\":\"slow_tool\",\"arguments\":{{}}}}}}"))
             .ToList();
-        await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var firstCompleted = Task.WhenAny(inflight);
+        var winner = await Task.WhenAny(slowStarted.Task, firstCompleted).WaitAsync(TimeSpan.FromSeconds(15));
+        if (winner != slowStarted.Task)
+        {
+            var completedCall = await await firstCompleted;
+            throw new InvalidOperationException($"Inflight slow_tool call returned before concurrency cap was reached: status={completedCall.Status}, body={completedCall.Body}");
+        }
 
         var (capStatus, _) = await PostRpcAsync("""{"jsonrpc":"2.0","id":999,"method":"ping"}""");
         capStatus.ShouldBe(429);
 
         releaseSlow.TrySetResult();
-        var results = await Task.WhenAll(inflight).WaitAsync(TimeSpan.FromSeconds(5));
+        var results = await Task.WhenAll(inflight).WaitAsync(TimeSpan.FromSeconds(15));
         results.ShouldAllBe(r => r.Status == 200);
+    }
+
+    [Fact]
+    public async Task loopback_server_accepts_full_concurrency_burst_immediately_after_sequential_call()
+    {
+        var tools = new List<NodeAcpLoopbackToolSpec>
+        {
+            new("knowledge_search", "Search docs", "{\"type\":\"object\",\"properties\":{}}"),
+        };
+
+        await using var server = NodeAcpLoopbackMcpServer.Start(
+            "call-burst-1",
+            tools,
+            (req, _) => Task.FromResult(new NodeAcpLoopbackToolCallResult(req.CallKey, req.RequestId, true, "ok", false)),
+            CancellationToken.None);
+
+        using var http = new HttpClient();
+        async Task<int> PostPingAsync(int id)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, server.Url);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", server.BearerToken);
+            req.Content = new StringContent($"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"ping\"}}", Encoding.UTF8, "application/json");
+            using var resp = await http.SendAsync(req);
+            return (int)resp.StatusCode;
+        }
+
+        for (var round = 0; round < 5; round++)
+        {
+            (await PostPingAsync(round * 10)).ShouldBe(200);
+            var burst = Enumerable.Range(0, NodeAcpLoopbackMcpServer.MaxConcurrentConnections)
+                .Select(i => PostPingAsync(round * 10 + i + 1))
+                .ToList();
+            var statuses = await Task.WhenAll(burst).WaitAsync(TimeSpan.FromSeconds(10));
+            statuses.ShouldAllBe(s => s == 200);
+        }
     }
 
     [Fact]

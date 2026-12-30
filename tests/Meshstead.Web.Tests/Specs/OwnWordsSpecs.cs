@@ -41,11 +41,11 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | turn                                                  | job          | answers         |
-        | the owner's own message in their private chat         | plain        | set up at once  |
-        | the owner's own message in their private chat         | with a check | a card          |
-        | a turn whose initiator is not the speaker             | plain        | a card          |
-        | the owner's message in a shared room they alone hear  | plain        | the wrong place |
+        | turn                                                  | job          | answers          |
+        | the owner's own message in their private chat         | plain        | set up at once   |
+        | the owner's own message in their private chat         | with a check | a card           |
+        | a turn whose initiator is not the speaker             | plain        | a plain job card |
+        | the owner's message in a shared room they alone hear  | plain        | the wrong place  |
         """)]
     public async Task only_the_owners_own_words_set_up_a_plain_job_with_no_card(string turn, string job, string answers)
     {
@@ -158,8 +158,10 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
                 Claim(created ? jobs.Count == 1 : !jobs.SequenceEqual(untouched), $"the job was stored as asked: {string.Join("; ", jobs)}");
                 break;
             case "a card":
+            case "a plain job card":
+                var expectedTurnKey = answers == "a plain job card" ? "job:plain" : "none";
                 ThenExactly("answers", replies.Select(r => r is ToolApprovalNeeded a ? $"a card for {(a.Target == $"person:{_w.MemberA}" ? "the owner" : a.Target)}, turn key {a.TurnKey ?? "none"}, standing key {a.StandingKey ?? "none"}" : $"{((ToolExecuted)r).Outcome}: {((ToolExecuted)r).Content}"),
-                    "a card for the owner, turn key none, standing key none");
+                    $"a card for the owner, turn key {expectedTurnKey}, standing key none");
                 ThenExactly("jobs", jobs, untouched);
                 break;
             case "the wrong place":
