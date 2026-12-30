@@ -161,17 +161,11 @@ public static class ModelPricingCatalog
         var m = (model ?? "").Trim();
 
         // 1. Explicit admin override always wins ($0/0/0 => free; any rate > 0 => paid).
-        if (overrides is { Count: > 0 })
+        if (FindOverride(p, m, overrides) is { } ov)
         {
-            foreach (var ov in overrides)
-            {
-                if (Matches(ov.Provider, p) && Matches(ov.Model, m))
-                {
-                    return ov.InputPerMillionUsd <= 0m
-                        && ov.CachedInputPerMillionUsd <= 0m
-                        && ov.OutputPerMillionUsd <= 0m;
-                }
-            }
+            return ov.InputPerMillionUsd <= 0m
+                && ov.CachedInputPerMillionUsd <= 0m
+                && ov.OutputPerMillionUsd <= 0m;
         }
 
         // 2. Built-in free provider slugs, resolved provider kinds, or free browser/edge voice transports.
@@ -196,14 +190,8 @@ public static class ModelPricingCatalog
         var p = (provider ?? "").Trim();
         var m = (model ?? "").Trim();
 
-        if (overrides is { Count: > 0 })
-        {
-            foreach (var ov in overrides)
-            {
-                if (Matches(ov.Provider, p) && Matches(ov.Model, m))
-                    return (new ModelPriceRate(ov.InputPerMillionUsd, ov.CachedInputPerMillionUsd, ov.OutputPerMillionUsd), "override");
-            }
-        }
+        if (FindOverride(p, m, overrides) is { } ov)
+            return (new ModelPriceRate(ov.InputPerMillionUsd, ov.CachedInputPerMillionUsd, ov.OutputPerMillionUsd), "override");
 
         if (IsFreeTransportOrKind(p)
             || IsFreeTransportOrKind(providerKind)
@@ -293,6 +281,38 @@ public static class ModelPricingCatalog
         else if (pct >= thresholdPercent)
             target.Add(new SpendCapEvaluation(scope, "threshold", periodKey, personId, rounded, cap, pct));
     }
+
+    private static ModelPriceOverride? FindOverride(
+        string provider,
+        string model,
+        IReadOnlyList<ModelPriceOverride>? overrides)
+    {
+        if (overrides is not { Count: > 0 })
+            return null;
+
+        ModelPriceOverride? best = null;
+        var bestScore = -1;
+        foreach (var ov in overrides)
+        {
+            if (!Matches(ov.Provider, provider) || !Matches(ov.Model, model))
+                continue;
+
+            var pExact = !IsWildcard(ov.Provider);
+            var mExact = !IsWildcard(ov.Model);
+            var score = (pExact ? 2 : 0) + (mExact ? 1 : 0);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = ov;
+                if (bestScore == 3)
+                    return best;
+            }
+        }
+        return best;
+    }
+
+    private static bool IsWildcard(string? pattern) =>
+        string.Equals((pattern ?? "").Trim(), "*", StringComparison.Ordinal);
 
     private static bool Matches(string pattern, string value)
     {

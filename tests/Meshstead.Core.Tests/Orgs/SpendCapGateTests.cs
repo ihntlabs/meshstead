@@ -315,4 +315,93 @@ public class SpendCapGateTests
         target.ProviderSlug.ShouldBeNull();
         target.ResolvedKind.ShouldBeNull();
     }
+
+    [Fact]
+    public void override_specificity_matches_most_specific_first()
+    {
+        var catchAll = new ModelPriceOverride("*", "*", 99m, 0m, 99m);
+        var modelOnly = new ModelPriceOverride("*", "custom-x", 50m, 0m, 50m);
+        var providerOnly = new ModelPriceOverride("acme", "*", 25m, 0m, 25m);
+        var exactBoth = new ModelPriceOverride("acme", "custom-x", 0m, 0m, 0m);
+
+        // Listed least-specific-first so a naive first-match loop would fail every assertion.
+        ModelPriceOverride[] list = [catchAll, modelOnly, providerOnly, exactBoth];
+
+        // exact+exact wins over exact+*, *+exact, and *+*.
+        ModelPricingCatalog.IsFreeCall("acme", "custom-x", list).ShouldBeTrue();
+        var (r1, s1) = ModelPricingCatalog.Resolve("acme", "custom-x", list);
+        s1.ShouldBe("override");
+        r1.ShouldBe(ModelPricingCatalog.Zero);
+
+        // exact+* wins over *+exact and *+*.
+        ModelPricingCatalog.IsFreeCall("acme", "other-model", list).ShouldBeFalse();
+        var (r2, s2) = ModelPricingCatalog.Resolve("acme", "other-model", list);
+        s2.ShouldBe("override");
+        r2!.InputPerMillionUsd.ShouldBe(25m);
+
+        // exact+* also beats *+exact when both match.
+        ModelPriceOverride[] noExact = [catchAll, modelOnly, providerOnly];
+        var (r3, s3) = ModelPricingCatalog.Resolve("acme", "custom-x", noExact);
+        s3.ShouldBe("override");
+        r3!.InputPerMillionUsd.ShouldBe(25m);
+
+        // *+exact wins over *+*.
+        var (r4, s4) = ModelPricingCatalog.Resolve("other-provider", "custom-x", list);
+        s4.ShouldBe("override");
+        r4!.InputPerMillionUsd.ShouldBe(50m);
+
+        // *+* catches remaining pairs.
+        var (r5, s5) = ModelPricingCatalog.Resolve("other-provider", "other-model", list);
+        s5.ShouldBe("override");
+        r5!.InputPerMillionUsd.ShouldBe(99m);
+    }
+
+    [Fact]
+    public async Task resolve_call_hints_fills_missing_partial_hint_fields()
+    {
+        var hints = new StubPricingHints(new ProviderPricingHint("ollama", "http://127.0.0.1:11434/v1"));
+
+        // Missing BaseUrl only -> looks up hint and preserves caller's Kind.
+        var (kind1, url1) = await MartenSpendCapEnforcer.ResolveCallHintsAsync(
+            "local-p", providerKind: "openai-compatible", providerBaseUrl: null, hints, CancellationToken.None);
+        kind1.ShouldBe("openai-compatible");
+        url1.ShouldBe("http://127.0.0.1:11434/v1");
+        hints.Calls.ShouldBe(1);
+
+        // Missing Kind only -> looks up hint and preserves caller's BaseUrl.
+        var (kind2, url2) = await MartenSpendCapEnforcer.ResolveCallHintsAsync(
+            "local-p", providerKind: null, providerBaseUrl: "http://192.168.1.10:8000/v1", hints, CancellationToken.None);
+        kind2.ShouldBe("ollama");
+        url2.ShouldBe("http://192.168.1.10:8000/v1");
+        hints.Calls.ShouldBe(2);
+
+        // Both provided -> skips lookup.
+        var (kind3, url3) = await MartenSpendCapEnforcer.ResolveCallHintsAsync(
+            "local-p", providerKind: "openai-compatible", providerBaseUrl: "https://api.example.com/v1", hints, CancellationToken.None);
+        kind3.ShouldBe("openai-compatible");
+        url3.ShouldBe("https://api.example.com/v1");
+        hints.Calls.ShouldBe(2);
+
+        // Blank provider -> skips lookup.
+        var (kind4, url4) = await MartenSpendCapEnforcer.ResolveCallHintsAsync(
+            " ", providerKind: null, providerBaseUrl: null, hints, CancellationToken.None);
+        kind4.ShouldBeNull();
+        url4.ShouldBeNull();
+        hints.Calls.ShouldBe(2);
+    }
+
+    private sealed class StubPricingHints(ProviderPricingHint hint) : IProviderPricingHints
+    {
+        public int Calls { get; private set; }
+
+        public Task<ProviderPricingHint> GetProviderHintAsync(string provider, CancellationToken ct = default)
+        {
+            Calls++;
+            return Task.FromResult(hint);
+        }
+
+        public Task<IReadOnlyDictionary<string, ProviderPricingHint>> GetProviderHintsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, ProviderPricingHint>>(
+                new Dictionary<string, ProviderPricingHint>(StringComparer.OrdinalIgnoreCase));
+    }
 }

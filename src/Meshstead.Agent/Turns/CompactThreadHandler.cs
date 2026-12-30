@@ -158,25 +158,22 @@ public static class CompactThreadHandler
             var capVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, summarizer.Provider, summarizer.Model, ct);
             if (capVerdict.Blocked)
             {
-                if (viaAgent)
+                var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                var (allowedEntry, _) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                    ctx.Org.Value, speakerPersonId, chain, startIndex: viaAgent ? entry : 0, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                if (allowedEntry is { } freeIdx)
                 {
-                    var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
-                    var (allowedEntry, _) = await spendCaps.FindFirstAllowedChainEntryAsync(
-                        ctx.Org.Value, speakerPersonId, chain, startIndex: entry, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
-                    if (allowedEntry is { } freeIdx)
+                    var freeChoice = effectiveBase.Chain[freeIdx];
+                    summarizer = new AgentDefinition
                     {
-                        var freeChoice = effectiveBase.Chain[freeIdx];
-                        summarizer = new AgentDefinition
-                        {
-                            Id = agent.Id,
-                            OrgId = agent.OrgId,
-                            DisplayName = agent.DisplayName,
-                            Provider = freeChoice.Provider,
-                            Model = freeChoice.Model,
-                            ContextWindow = freeIdx == entry ? agent.ContextWindow : null,
-                        };
-                        capVerdict = SpendCapVerdict.Permit;
-                    }
+                        Id = agent.Id,
+                        OrgId = agent.OrgId,
+                        DisplayName = agent.DisplayName,
+                        Provider = freeChoice.Provider,
+                        Model = freeChoice.Model,
+                        ContextWindow = viaAgent && freeIdx == entry ? agent.ContextWindow : null,
+                    };
+                    capVerdict = SpendCapVerdict.Permit;
                 }
                 if (capVerdict.Blocked)
                 {

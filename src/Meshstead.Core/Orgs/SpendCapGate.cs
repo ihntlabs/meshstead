@@ -222,19 +222,30 @@ public sealed class MartenSpendCapEnforcer(
         if (config is null || !config.IsHardCapActive)
             return SpendCapVerdict.Permit;
 
-        var callKind = providerKind;
-        var callBaseUrl = providerBaseUrl;
-        if (callKind is null && callBaseUrl is null && !string.IsNullOrWhiteSpace(provider))
-        {
-            var hint = await _pricingHints.GetProviderHintAsync(provider, ct);
-            callKind = hint.Kind;
-            callBaseUrl = hint.BaseUrl;
-        }
+        var (callKind, callBaseUrl) = await ResolveCallHintsAsync(provider, providerKind, providerBaseUrl, _pricingHints, ct);
 
         if (ModelPricingCatalog.IsFreeCall(provider, model, config.Overrides, callKind, callBaseUrl))
             return SpendCapVerdict.Permit;
 
         return await EvaluateUsageVerdictAsync(session, orgId, personId, config, ct);
+    }
+
+    internal static async Task<(string? Kind, string? BaseUrl)> ResolveCallHintsAsync(
+        string? provider,
+        string? providerKind,
+        string? providerBaseUrl,
+        IProviderPricingHints pricingHints,
+        CancellationToken ct)
+    {
+        var callKind = providerKind;
+        var callBaseUrl = providerBaseUrl;
+        if ((callKind is null || callBaseUrl is null) && !string.IsNullOrWhiteSpace(provider))
+        {
+            var hint = await pricingHints.GetProviderHintAsync(provider, ct);
+            callKind ??= hint.Kind;
+            callBaseUrl ??= hint.BaseUrl;
+        }
+        return (callKind, callBaseUrl);
     }
 
     public async Task<(int? AllowedEntry, SpendCapVerdict PrimaryVerdict)> FindFirstAllowedChainEntryAsync(
