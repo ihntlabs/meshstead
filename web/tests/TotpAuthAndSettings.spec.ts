@@ -190,8 +190,6 @@ describe('G5 TOTP Auth, Settings, ProfileEmail, and Admin UI', () => {
           secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
           formattedSecret: 'JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP',
           otpAuthUri: 'otpauth://totp/Meshstead:jeff?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Meshstead&algorithm=SHA1&digits=6&period=30',
-          issuer: 'Meshstead',
-          account: 'jeff',
           expiresAt: '2026-12-30T10:15:00Z',
         },
       },
@@ -346,6 +344,58 @@ describe('G5 TOTP Auth, Settings, ProfileEmail, and Admin UI', () => {
     const firstReverify = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/me/reverify/password'))
     expect(JSON.parse(firstReverify![1]!.body as string)).toEqual({ password: 'my-pw', code: '123456' })
     w1.unmount()
+
+    // Clicking Set up authenticator with recentSignIn: false requests reverify instead of opening setup dialog
+    table['GET /api/me/sign-in'] = {
+      status: 200,
+      body: { name: 'jeff', passkey: false, password: true, suggested: '', recentSignIn: false, totpEnabled: false },
+    }
+    const wStale = mount(SignInSettingsPage, {
+      global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(wStale)
+    for (let i = 0; i < 4; i++) await flush()
+    await wStale.get('[data-totp-setup-open]').trigger('click')
+    await flush()
+    expect(document.body.querySelector('[data-totp-setup-dialog]')).toBeNull()
+    expect(wStale.find('[data-reverify-panel]').exists()).toBe(true)
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/me/totp/setup'))).toBe(false)
+    wStale.unmount()
+
+    // A 403 mid-mutation closes the dialog and triggers requireReverify
+    table['GET /api/me/sign-in'] = {
+      status: 200,
+      body: { name: 'jeff', passkey: false, password: true, suggested: '', recentSignIn: true, totpEnabled: true, totpRecoveryCodesRemaining: 5 },
+    }
+    table['POST /api/me/totp/disable'] = {
+      status: 403,
+      body: { title: 'Verify your identity again before making this change.' },
+    }
+    const w403 = mount(SignInSettingsPage, {
+      global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(w403)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(w403.find('[data-reverify-panel]').exists()).toBe(false)
+    await w403.get('[data-totp-disable-open]').trigger('click')
+    await flush()
+    const disableInput = document.body.querySelector('[data-totp-disable-input]') as HTMLInputElement
+    disableInput.value = '123456'
+    disableInput.dispatchEvent(new Event('input'))
+    await flush()
+    ;(document.body.querySelector('[data-testid="confirm-disable-totp"]') as HTMLButtonElement).click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(document.body.querySelector('[data-totp-disable-input]')).toBeNull()
+    expect(w403.find('[data-reverify-panel]').exists()).toBe(true)
+    w403.unmount()
+
+    // Restore stale state for ProfileEmailCard reverify dialog test
+    table['GET /api/me/sign-in'] = {
+      status: 200,
+      body: { name: 'jeff', passkey: false, password: true, suggested: '', recentSignIn: false, totpEnabled: true },
+    }
 
     // ProfileEmailCard reverify dialog includes TOTP input
     const w2 = mount(ProfileEmailCard, {

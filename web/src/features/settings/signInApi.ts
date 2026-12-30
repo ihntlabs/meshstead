@@ -20,8 +20,6 @@ export type TotpSetupStarted = {
   secret: string
   formattedSecret: string
   otpAuthUri: string
-  issuer: string
-  account: string
   expiresAt: string
 }
 

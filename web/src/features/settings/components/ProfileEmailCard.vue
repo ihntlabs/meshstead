@@ -55,6 +55,14 @@ const reverifyError = shallowRef('')
 const reverifyPasswordText = shallowRef('')
 const reverifyTotpCode = shallowRef('')
 
+watch(reverifyOpen, (open) => {
+  if (!open) {
+    reverifyPasswordText.value = ''
+    reverifyTotpCode.value = ''
+    reverifyError.value = ''
+  }
+})
+
 const signInQuery = useQuery({
   queryKey: keys.signIn.mine(),
   queryFn: getMySignIn,
