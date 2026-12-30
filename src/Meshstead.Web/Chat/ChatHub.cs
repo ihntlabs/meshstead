@@ -18,6 +18,7 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
     public const string MessageAlert = "messageAlert";
     public const string MessageEdited = "messageEdited";
     public const string MessageDeleted = "messageDeleted";
+    public const string MessageSuperseded = "messageSuperseded";
     public const string MessageReactionsChanged = "messageReactionsChanged";
     public const string TurnChecklistUpdated = "turnChecklistUpdated";
 

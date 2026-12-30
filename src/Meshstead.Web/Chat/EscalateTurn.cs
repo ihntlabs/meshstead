@@ -31,7 +31,7 @@ public static class EscalateTurnEndpoint
     // returns ProblemDetails matching LoadAsync while success returns 202.
     [WolverinePost("/api/threads/{threadId}/turns/{turnId}/escalate")]
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, Guid turnId, [NotBody] Person caller,
-        IDocumentSession session, IOrgSnapshotSource snapshots, CancellationToken ct)
+        IDocumentSession session, IOrgSnapshotSource snapshots, TimeProvider clock, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.OrgId != caller.OrgId)
@@ -99,6 +99,8 @@ public static class EscalateTurnEndpoint
         if (await session.LoadAsync<TurnRecord>(escalatedId.Value, ct) is not null)
             return (TypedResults.Accepted($"/api/threads/{threadId}", new EscalateTurnAccepted(escalatedId.Value)), []);
 
+        if (!thread.SupersededTurns.Contains(sourceTurn.Id))
+            stream.AppendOne(new TurnSuperseded(sourceTurn.Id, threadId, currentRoom.Id, currentRoom.OrgId, caller.Id, clock.GetUtcNow(), SupersedeKind.Regenerate));
         // Apply(TurnQueued) updates LastQueued[agent], which may supersede a pending Optional turn for that agent.
         stream.AppendOne(new TurnQueued(escalatedId.Value, sourceTurn.Agent, sourceTurn.TriggerMessageId, TurnMode.Required));
         return (TypedResults.Accepted($"/api/threads/{threadId}", new EscalateTurnAccepted(escalatedId.Value)),
