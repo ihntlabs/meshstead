@@ -134,6 +134,12 @@ describe('G1 regenerate, edit-resend, and conversation branching UI', () => {
 
     await w.get('[data-attempt-next]').trigger('click')
     expect(w.emitted('select')).toEqual([['a2']])
+
+    const single = mount(MessageAttemptBar, {
+      props: { attempts: [makeAttempt({ messageId: 'a1' })], activeMessageId: 'a1', superseded: true },
+    })
+    expect(single.get('[data-attempt-superseded]').text()).toBe('Previous reply')
+    expect(single.find('[data-attempt-counter]').exists()).toBe(false)
   })
 
   it('MessageEditForm supports Save & resend, mid-thread branch hint, Ctrl+Enter shortcut, and skips autofocus on coarse pointers', async () => {
@@ -570,5 +576,127 @@ describe('G1 regenerate, edit-resend, and conversation branching UI', () => {
     } finally {
       w.unmount()
     }
+  })
+
+  it('Conversation updates branch chip title when child branch is renamed (H1)', async () => {
+    stubApi({ 'GET /api/threads/t1/remembered': { status: 200, body: [] } })
+    const chat = useChat()
+    chat.rooms = [{ id: 'r1', kind: 'Shared', name: 'General', people: ['p1'], agents: ['jules'], owner: 'p1', canManage: true, archivedAt: null, archivedBy: null }]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [
+      makeThread({
+        id: 't1',
+        title: 'Main chat',
+        branches: [{ threadId: 't-branch', title: 'Old branch title', sourceMessageId: 'q1', at: '2026-12-29T12:05:00Z' }],
+      }),
+      makeThread({
+        id: 't-branch',
+        title: 'Old branch title',
+        branchedFromThreadId: 't1',
+        branchedFromMessageId: 'q1',
+      }),
+    ]
+    chat.messages = [makeMsg({ messageId: 'q1', text: 'Source message' })]
+
+    const w = mount(Conversation, {
+      global: { plugins: [queryPlugin(seededQueryClient())] },
+      attachTo: document.body,
+    })
+    try {
+      await flush()
+      expect(w.get('[data-message-branch-link]').text()).toBe('Old branch title')
+
+      chat.setThreadTitle('t-branch', 'Renamed branch')
+      await flush()
+      expect(w.get('[data-message-branch-link]').text()).toBe('Renamed branch')
+    } finally {
+      w.unmount()
+    }
+  })
+
+  it('openThread reload prunes resolved stashedAttemptsByTurn so attempt-1 parts reappear (H2)', async () => {
+    const a1Attempt = makeAttempt({ messageId: 'a1', turnId: 'turn-1', text: 'First', superseded: true })
+    const a2Attempt = makeAttempt({ messageId: 'a2', turnId: 'turn-2', text: 'Second', superseded: false })
+    const a2Msg = makeMsg({
+      messageId: 'a2',
+      authorKind: 'Agent',
+      authorId: 'jules',
+      authorName: 'Jules',
+      inReplyTo: 'q1',
+      turnId: 'turn-2',
+      text: 'Second',
+      attempts: [a1Attempt, a2Attempt],
+    })
+    stubApi({
+      'GET /api/threads/t1/messages': { status: 200, body: [makeMsg({ messageId: 'q1', text: 'Prompt' }), a2Msg] },
+      'GET /api/rooms/r1/threads': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t1/mcp-elicitations': { status: 200, body: [] },
+      'GET /api/threads/t1/egress-approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t1/files': {
+        status: 200,
+        body: [
+          { threadId: 't1', turnId: 'turn-1', seq: 1, at: '2026-12-29T12:00:05Z', part: { partId: 'p1', kind: 'file', kindVersion: 1, callId: null, summary: 'old.txt', data: {} } },
+          { threadId: 't1', turnId: 'turn-2', seq: 2, at: '2026-12-29T12:00:10Z', part: { partId: 'p2', kind: 'file', kindVersion: 1, callId: null, summary: 'new.txt', data: {} } },
+        ],
+      },
+      'GET /api/threads/t1/previews': { status: 200, body: [] },
+      'GET /api/threads/t1/citations': { status: 200, body: [] },
+      'GET /api/threads/t1/ui-parts': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t1/activity': { status: 200, body: { threadId: 't1', subagentRuns: [], processes: [] } },
+      'PUT /api/threads/t1/read': { status: 204 },
+    })
+
+    const chat = useChat()
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.messages = [
+      makeMsg({ messageId: 'q1', text: 'Prompt' }),
+      makeMsg({ messageId: 'a1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', inReplyTo: 'q1', turnId: 'turn-1', text: 'First' }),
+    ]
+    chat.onMessageSuperseded({ messageId: 'a1', threadId: 't1', kind: 'Regenerate', replacementTurnId: 'turn-2' })
+    expect(chat.stashedAttemptsByTurn.has('turn-2')).toBe(true)
+
+    await chat.openThread('t1', true)
+    expect(chat.stashedAttemptsByTurn.size).toBe(0)
+
+    chat.setSelectedAttempt(attemptSlotKey(a2Msg), 'a1')
+    expect(chat.historicalTimeline.filter((i) => i.kind === 'files').map((i) => i.turnId)).toEqual(['turn-1'])
+  })
+
+  it('live stopTurn followed by onTurnCompleted populates stoppedTurns immediately without reload (H3)', async () => {
+    stubApi({
+      'POST /api/threads/t1/turns/turn-stop/stop': { status: 204 },
+      'POST /api/threads/t1/turns/turn-fail-stop/stop': { status: 500 },
+      'POST /api/threads/t1/turns/turn-regen-stop/stop': { status: 204 },
+    })
+
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.agents = [{ id: 'jules', displayName: 'Jules' }]
+    chat.onTurnStarted({ turnId: 'turn-stop', threadId: 't1', agent: 'jules' })
+    await chat.stopTurn('turn-stop')
+    chat.onTurnCompleted({ turnId: 'turn-stop' })
+    expect(chat.stoppedTurns).toEqual([{ turnId: 'turn-stop', agent: 'jules', agentName: 'Jules' }])
+
+    // A failed stop call must not populate stoppedTurns.
+    chat.stoppedTurns = []
+    chat.onTurnStarted({ turnId: 'turn-fail-stop', threadId: 't1', agent: 'jules' })
+    await expect(chat.stopTurn('turn-fail-stop')).rejects.toThrow()
+    chat.onTurnCompleted({ turnId: 'turn-fail-stop' })
+    expect(chat.stoppedTurns).toEqual([])
+
+    // Stopping a regenerate turn that has a stashed prior attempt restores the stash without adding a stopped strip.
+    chat.messages = [makeMsg({ messageId: 'a1', authorKind: 'Agent', authorId: 'jules', authorName: 'Jules', inReplyTo: 'q1', turnId: 'turn-prev', text: 'Prior' })]
+    chat.onMessageSuperseded({ messageId: 'a1', threadId: 't1', kind: 'Regenerate', replacementTurnId: 'turn-regen-stop' })
+    chat.onTurnStarted({ turnId: 'turn-regen-stop', threadId: 't1', agent: 'jules' })
+    await chat.stopTurn('turn-regen-stop')
+    chat.onTurnCompleted({ turnId: 'turn-regen-stop' })
+    expect(chat.stoppedTurns).toEqual([])
+    expect(chat.messages.find((m) => m.messageId === 'a1')?.superseded).toBe(true)
   })
 })

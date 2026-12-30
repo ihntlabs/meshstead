@@ -356,7 +356,7 @@ function branchesForMessage(m: ChatMessage) {
 function branchesMemoKey(m: ChatMessage): string {
   const list = branchesForMessage(m)
   if (!list?.length) return ''
-  return list.map((b) => b.threadId).join(',')
+  return list.map((b) => `${b.threadId}:${chat.threads.find((t) => t.id === b.threadId)?.title ?? b.title}`).join(',')
 }
 
 function steerTurn(agentId: string) {

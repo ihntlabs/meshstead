@@ -181,6 +181,7 @@ export const useChat = defineStore('chat', () => {
   const selectedAttemptBySlot = shallowRef<Record<string, string>>({})
   const stashedAttemptsByTurn = shallowRef<ReadonlyMap<string, ChatMessage>>(new Map())
   const stoppedTurns = shallowRef<StoppedTurnInfo[]>([])
+  const locallyStoppedTurnIds = shallowRef<ReadonlySet<string>>(new Set())
   const regeneratingTurnIds = shallowRef<ReadonlySet<string>>(new Set())
   const branchingMessageIds = shallowRef<ReadonlySet<string>>(new Set())
   const pendingFocusMessageId = ref<{ threadId: string; messageId: string } | null>(null)
@@ -656,7 +657,22 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnCompleted(e: TurnCompletedEvent) {
     endedTurns.add(e.turnId)
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    const hadStash = stashedAttemptsByTurn.value.has(e.turnId)
     restoreStashedAttempt(e.turnId)
+    if (locallyStoppedTurnIds.value.has(e.turnId)) {
+      const nextStopped = new Set(locallyStoppedTurnIds.value)
+      nextStopped.delete(e.turnId)
+      locallyStoppedTurnIds.value = nextStopped
+      if (bubble && !hadStash && !messages.value.some((m) => m.turnId === e.turnId)) {
+        if (!stoppedTurns.value.some((s) => s.turnId === e.turnId || s.agent === bubble.agent)) {
+          stoppedTurns.value = [
+            ...stoppedTurns.value,
+            { turnId: e.turnId, agent: bubble.agent, agentName: dir.agentName(bubble.agent) },
+          ]
+        }
+      }
+    }
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
     clearTurnChecklist(e.turnId)
     syncLiveTurnIds()
@@ -670,6 +686,11 @@ export const useChat = defineStore('chat', () => {
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
     clearTurnChecklist(e.turnId)
+    if (locallyStoppedTurnIds.value.has(e.turnId)) {
+      const nextStopped = new Set(locallyStoppedTurnIds.value)
+      nextStopped.delete(e.turnId)
+      locallyStoppedTurnIds.value = nextStopped
+    }
     // Restore stashed attempt BEFORE the !typing.some guard so a turn failing before turnStarted still restores the prior reply.
     restoreStashedAttempt(e.turnId)
     if (currentThreadId.value) void reloadCheckpoints(currentThreadId.value)
@@ -1204,6 +1225,9 @@ export const useChat = defineStore('chat', () => {
     const threadId = currentThreadId.value
     if (!threadId) return
     await chatApi.stopTurn(threadId, turnId)
+    if (!locallyStoppedTurnIds.value.has(turnId)) {
+      locallyStoppedTurnIds.value = new Set(locallyStoppedTurnIds.value).add(turnId)
+    }
   }
 
   async function retryTurn(turnId: string) {
@@ -1480,6 +1504,7 @@ export const useChat = defineStore('chat', () => {
       retryingTurnIds.value = new Set()
       escalatingTurnIds.value = new Set()
       stoppedTurns.value = []
+      locallyStoppedTurnIds.value = new Set()
       selectedAttemptBySlot.value = {}
       stashedAttemptsByTurn.value = new Map()
       regeneratingTurnIds.value = new Set()
@@ -1515,6 +1540,22 @@ export const useChat = defineStore('chat', () => {
         hasOlderMessages.value = hasMore
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
+        if (stashedAttemptsByTurn.value.size > 0) {
+          const nextStash = new Map(stashedAttemptsByTurn.value)
+          let changed = false
+          for (const [replacementTurnId, stashed] of nextStash) {
+            const stashedSlot = attemptSlotKey(stashed)
+            const replacementPresent = messages.value.some((m) => m.turnId === replacementTurnId && !m.superseded)
+            const activeSlotReply = messages.value.some(
+              (m) => m.authorKind === 'Agent' && !m.superseded && attemptSlotKey(m) === stashedSlot,
+            )
+            if (replacementPresent || activeSlotReply) {
+              nextStash.delete(replacementTurnId)
+              changed = true
+            }
+          }
+          if (changed) stashedAttemptsByTurn.value = nextStash
+        }
         if (pendingFocusMessageId.value?.threadId === threadId) {
           focusedMessageId.value = pendingFocusMessageId.value.messageId
           pendingFocusMessageId.value = null
@@ -1712,6 +1753,7 @@ export const useChat = defineStore('chat', () => {
     selectedAttemptBySlot.value = {}
     stashedAttemptsByTurn.value = new Map()
     stoppedTurns.value = []
+    locallyStoppedTurnIds.value = new Set()
     regeneratingTurnIds.value = new Set()
     branchingMessageIds.value = new Set()
     pendingFocusMessageId.value = null

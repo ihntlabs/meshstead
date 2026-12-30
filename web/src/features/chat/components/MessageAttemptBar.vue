@@ -75,7 +75,7 @@ function goNext() {
       data-attempt-superseded
       class="rounded-pill border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground"
     >
-      Earlier attempt
+      {{ attempts.length > 1 ? 'Earlier attempt' : 'Previous reply' }}
     </span>
   </div>
 </template>
