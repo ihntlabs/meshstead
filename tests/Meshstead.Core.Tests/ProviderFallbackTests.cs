@@ -92,7 +92,7 @@ public class ProviderFallbackTests
         FallbackLine.For(new("openrouter", "m"), new("halo", "m"), FallbackReason.NotAnswering).ShouldBe("Answered with openrouter: halo isn't answering.");
 
     [Theory, InlineData(FallbackReason.KeyRefused, "refused its key"), InlineData(FallbackReason.ModelMissing, "isn't available"),
-        InlineData(FallbackReason.Unusable, "can't be used")]
+        InlineData(FallbackReason.Unusable, "can't be used"), InlineData(FallbackReason.SpendCap, "hit a spend cap")]
     public void the_line_words_the_other_reasons(FallbackReason reason, string why) =>
         FallbackLine.For(new("b", "to"), new("a", "from"), reason).ShouldBe($"Answered with to: from {why}.");
 
@@ -136,6 +136,9 @@ public class ProviderFallbackTests
         FallbackReason.ManualEscalation.IsEscalation().ShouldBeTrue();
         FallbackReason.ManualEscalation.IsFrictionEscalation().ShouldBeFalse();
         ((int)FallbackReason.ManualEscalation).ShouldBe(10);
+        FallbackReason.SpendCap.IsEscalation().ShouldBeFalse();
+        FallbackReason.SpendCap.IsFrictionEscalation().ShouldBeFalse();
+        ((int)FallbackReason.SpendCap).ShouldBe(11);
         FallbackReason.DoomLoop.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.VerificationFailed.IsFrictionEscalation().ShouldBeTrue();
         FallbackReason.ContextOverflow.IsFrictionEscalation().ShouldBeTrue();

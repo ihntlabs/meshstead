@@ -99,6 +99,8 @@ public sealed class TurnRecord
     public List<ChecklistItem> Checklist { get; set; } = [];
     /// <summary>True once this turn has explicitly updated or cleared its structured checklist.</summary>
     public bool ChecklistTouched { get; set; }
+    /// <summary>Internal/diagnostic failure reason recorded by <see cref="TurnFailed"/> (e.g. <c>spend_cap:...</c>); never exposed on member-facing chat DTOs.</summary>
+    public string? FailureReason { get; set; }
 }
 
 /// <summary>A mid-turn steering note sent by a person (<see cref="TurnSteered"/>).</summary>
@@ -271,8 +273,9 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnCompleted:
                 snapshot.Status = TurnStatus.Completed;
                 break;
-            case TurnFailed:
+            case TurnFailed f:
                 snapshot.Status = TurnStatus.Failed;
+                snapshot.FailureReason = f.Reason;
                 break;
             case TurnPassed p:
                 snapshot.Status = TurnStatus.Passed;

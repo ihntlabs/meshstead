@@ -40,7 +40,8 @@ public sealed class CardWorkflowSaga : Saga
         DispatchCard cmd,
         IDocumentSession session,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        ISpendCapEnforcer? spendCaps = null)
     {
         var isNew = Id == Guid.Empty;
         if (isNew)
@@ -52,7 +53,7 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         PendingRetryAttemptId = null;
-        var cascade = await ExecuteDispatchAsync(this, cmd, session, clock, ct);
+        var cascade = await ExecuteDispatchAsync(this, cmd, session, clock, ct, spendCaps);
         if (isNew && ActiveTurnId is null && PendingRetryAttemptId is null && !IsCompleted())
         {
             // Not eligible and no retry scheduled: don't persist an empty saga.
@@ -65,7 +66,8 @@ public sealed class CardWorkflowSaga : Saga
         CardCommentAdded cmd,
         IDocumentSession session,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        ISpendCapEnforcer? spendCaps = null)
     {
         var isNew = Id == Guid.Empty;
         if (isNew)
@@ -108,6 +110,30 @@ public sealed class CardWorkflowSaga : Saga
             : (TriggerPersonId != Guid.Empty
                 ? TriggerPersonId
                 : (Guid.TryParse(board.CreatedById, out var creatorId) ? creatorId : Guid.Empty));
+        if (spendCaps is not null && agent!.Runtime == AgentRuntimeKind.Native)
+        {
+            var chain = agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, verdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                board.OrgId, triggerPersonId != Guid.Empty ? triggerPersonId : null, chain, ct: ct);
+            if (allowedEntry is null && verdict.Blocked)
+            {
+                card.LastDispatchSummary = verdict.UserMessage;
+                card.UpdatedAt = now;
+                if (ActiveTurnId is null)
+                {
+                    card.DispatchStatus = CardDispatchStatus.Failed;
+                    card.ActiveDispatchTurnId = null;
+                    PendingTurnIds.Clear();
+                    WaitingForSubagents = false;
+                    SubagentWaitId = null;
+                    PendingRetryAttemptId = null;
+                    MarkCompleted();
+                }
+                session.Store(card);
+                cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+                return cascade;
+            }
+        }
         var room = await ResolveOrCreateRoomAsync(session, board, agent, triggerPersonId, now, ct);
         if (room is null)
         {
@@ -384,9 +410,12 @@ public sealed class CardWorkflowSaga : Saga
 
         if (msg.Ending == JobEndings.Failed)
         {
+            var turn = await session.LoadAsync<TurnRecord>(msg.TurnId, ct);
             PendingTurnIds.Clear();
             card.DispatchStatus = CardDispatchStatus.Failed;
-            card.LastDispatchSummary = "Agent turn failed.";
+            card.LastDispatchSummary = SpendCapMessages.IsSpendCapReason(turn?.FailureReason)
+                ? SpendCapMessages.StripPrefix(turn!.FailureReason!)
+                : "Agent turn failed.";
             card.UpdatedAt = now;
             session.Store(card);
             MarkCompleted();
@@ -593,7 +622,8 @@ public sealed class CardWorkflowSaga : Saga
         CardDispatchRetryTimeout msg,
         IDocumentSession session,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        ISpendCapEnforcer? spendCaps = null)
     {
         if (PendingRetryAttemptId != msg.AttemptId)
             return Task.FromResult(new OutgoingMessages());
@@ -604,7 +634,8 @@ public sealed class CardWorkflowSaga : Saga
             new DispatchCard(msg.CardId, msg.BoardId, msg.TriggerPersonId, msg.Manual),
             session,
             clock,
-            ct);
+            ct,
+            spendCaps);
     }
 
     public static void NotFound(CardTurnParked msg) { }
@@ -620,7 +651,8 @@ public sealed class CardWorkflowSaga : Saga
         DispatchCard cmd,
         IDocumentSession session,
         TimeProvider clock,
-        CancellationToken ct)
+        CancellationToken ct,
+        ISpendCapEnforcer? spendCaps = null)
     {
         var cascade = new OutgoingMessages();
         if (saga.ActiveTurnId is not null)
@@ -683,6 +715,35 @@ public sealed class CardWorkflowSaga : Saga
             return cascade;
         }
 
+        var triggerPersonId = cmd.TriggerPersonId != Guid.Empty
+            ? cmd.TriggerPersonId
+            : (saga.TriggerPersonId != Guid.Empty
+                ? saga.TriggerPersonId
+                : (Guid.TryParse(board.CreatedById, out var creatorId) ? creatorId : Guid.Empty));
+
+        if (spendCaps is not null && agent!.Runtime == AgentRuntimeKind.Native)
+        {
+            var chain = agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+            var (allowedEntry, verdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                board.OrgId, triggerPersonId != Guid.Empty ? triggerPersonId : null, chain, ct: ct);
+            if (allowedEntry is null && verdict.Blocked)
+            {
+                card.DispatchStatus = CardDispatchStatus.Failed;
+                card.ActiveDispatchTurnId = null;
+                card.LastDispatchSummary = verdict.UserMessage;
+                card.UpdatedAt = now;
+                saga.ActiveTurnId = null;
+                saga.PendingTurnIds.Clear();
+                saga.WaitingForSubagents = false;
+                saga.SubagentWaitId = null;
+                saga.PendingRetryAttemptId = null;
+                session.Store(card);
+                saga.MarkCompleted();
+                cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+                return cascade;
+            }
+        }
+
         // Board-wide concurrency gate: requeue with short delay when at capacity.
         // Note: per-card partitioning serializes one card's saga, but two different cards dispatching
         // simultaneously can still race on this soft count and exceed MaxConcurrentDispatches by the concurrent batch.
@@ -722,11 +783,6 @@ public sealed class CardWorkflowSaga : Saga
                 now);
         }
 
-        var triggerPersonId = cmd.TriggerPersonId != Guid.Empty
-            ? cmd.TriggerPersonId
-            : (saga.TriggerPersonId != Guid.Empty
-                ? saga.TriggerPersonId
-                : (Guid.TryParse(board.CreatedById, out var creatorId) ? creatorId : Guid.Empty));
         var room = await ResolveOrCreateRoomAsync(session, board, agent, triggerPersonId, now, ct);
         if (room is null)
         {

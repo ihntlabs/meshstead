@@ -32,9 +32,12 @@ public sealed class CostGovernanceConfig
     public List<ModelPriceOverride> Overrides { get; set; } = [];
     public DateTimeOffset UpdatedAt { get; set; }
     public Guid UpdatedBy { get; set; }
+    public bool EnforceHardCaps { get; set; }
 
     public bool HasAnyCap =>
         DailyOrgCapUsd is > 0m || MonthlyOrgCapUsd is > 0m || MonthlyPerPersonCapUsd is > 0m;
+
+    public bool IsHardCapActive => EnforceHardCaps && HasAnyCap;
 }
 
 /// <summary>One active spend cap alert for an org or member.</summary>
@@ -135,10 +138,60 @@ public static class ModelPricingCatalog
         ("llama-3-8b", new(0.05m, 0.025m, 0.08m)),
     ];
 
+    public static decimal RoundUsd(decimal value) =>
+        Math.Round(value, 4, MidpointRounding.AwayFromZero);
+
+    public static bool IsFreeTransportOrKind(string? slugOrKind)
+    {
+        if (string.IsNullOrWhiteSpace(slugOrKind)) return false;
+        var k = slugOrKind.Trim();
+        return FreeProviders.Contains(k)
+            || string.Equals(k, "browser", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(k, "edge", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsFreeCall(
+        string? provider,
+        string? model,
+        IReadOnlyList<ModelPriceOverride>? overrides = null,
+        string? providerKind = null,
+        string? providerBaseUrl = null)
+    {
+        var p = (provider ?? "").Trim();
+        var m = (model ?? "").Trim();
+
+        // 1. Explicit admin override always wins ($0/0/0 => free; any rate > 0 => paid).
+        if (overrides is { Count: > 0 })
+        {
+            foreach (var ov in overrides)
+            {
+                if (Matches(ov.Provider, p) && Matches(ov.Model, m))
+                {
+                    return ov.InputPerMillionUsd <= 0m
+                        && ov.CachedInputPerMillionUsd <= 0m
+                        && ov.OutputPerMillionUsd <= 0m;
+                }
+            }
+        }
+
+        // 2. Built-in free provider slugs, resolved provider kinds, or free browser/edge voice transports.
+        if (IsFreeTransportOrKind(p) || IsFreeTransportOrKind(providerKind))
+            return true;
+
+        // 3. Local loopback / container host-gateway / literal RFC1918 LAN URL — regardless of providerKind
+        // ("openai-compatible", "openai-custom", "provider", "jev", "gemini-provider", etc.).
+        if (Meshstead.Providers.LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(providerBaseUrl))
+            return true;
+
+        return false;
+    }
+
     public static (ModelPriceRate? Rate, string Source) Resolve(
         string? provider,
         string? model,
-        IReadOnlyList<ModelPriceOverride>? overrides = null)
+        IReadOnlyList<ModelPriceOverride>? overrides = null,
+        string? providerKind = null,
+        string? providerBaseUrl = null)
     {
         var p = (provider ?? "").Trim();
         var m = (model ?? "").Trim();
@@ -152,7 +205,9 @@ public static class ModelPricingCatalog
             }
         }
 
-        if (FreeProviders.Contains(p))
+        if (IsFreeTransportOrKind(p)
+            || IsFreeTransportOrKind(providerKind)
+            || Meshstead.Providers.LocalProviderUrlPolicy.IsAllowedLocalProviderUrl(providerBaseUrl))
             return (Zero, "free");
 
         var normalized = NormalizeModel(m);
@@ -231,11 +286,12 @@ public static class ModelPricingCatalog
         if (capUsd is not { } cap || cap <= 0m)
             return;
 
-        var pct = Math.Round((currentUsd / cap) * 100m, 1, MidpointRounding.AwayFromZero);
-        if (currentUsd >= cap)
-            target.Add(new SpendCapEvaluation(scope, "exceeded", periodKey, personId, currentUsd, cap, pct));
+        var rounded = RoundUsd(currentUsd);
+        var pct = Math.Round((rounded / cap) * 100m, 1, MidpointRounding.AwayFromZero);
+        if (rounded >= cap)
+            target.Add(new SpendCapEvaluation(scope, "exceeded", periodKey, personId, rounded, cap, pct));
         else if (pct >= thresholdPercent)
-            target.Add(new SpendCapEvaluation(scope, "threshold", periodKey, personId, currentUsd, cap, pct));
+            target.Add(new SpendCapEvaluation(scope, "threshold", periodKey, personId, rounded, cap, pct));
     }
 
     private static bool Matches(string pattern, string value)

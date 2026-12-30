@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -59,7 +60,8 @@ public static class CompactThreadHandler
         CancellationToken ct,
         ProviderSkips? skips = null,
         IToolOutputArchiver? artifacts = null,
-        TurnDrainCoordinator? drain = null)
+        TurnDrainCoordinator? drain = null,
+        ISpendCapEnforcer? spendCaps = null)
     {
         IDisposable? drainLease = null;
         if (drain is not null && !drain.TryEnterStep(out drainLease))
@@ -70,7 +72,7 @@ public static class CompactThreadHandler
 
         using (drainLease)
         {
-            await ExecuteAsync(cmd, store, snapshots, reader, providers, notifier, writer, settings, compaction, windows, secrets, clock, logger, ct, skips, artifacts);
+            await ExecuteAsync(cmd, store, snapshots, reader, providers, notifier, writer, settings, compaction, windows, secrets, clock, logger, ct, skips, artifacts, spendCaps);
             return [];
         }
     }
@@ -91,7 +93,8 @@ public static class CompactThreadHandler
         ILogger<CompactThread> logger,
         CancellationToken ct,
         ProviderSkips? skips = null,
-        IToolOutputArchiver? artifacts = null)
+        IToolOutputArchiver? artifacts = null,
+        ISpendCapEnforcer? spendCaps = null)
     {
         skips ??= new ProviderSkips(clock);
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
@@ -149,6 +152,47 @@ public static class CompactThreadHandler
             Model = model,
             ContextWindow = ownModel ? agent.ContextWindow : null,
         };
+        var speakerPersonId = ctx.Speaker.Value != Guid.Empty ? ctx.Speaker.Value : (Guid?)null;
+        if (spendCaps is not null)
+        {
+            var capVerdict = await spendCaps.CheckAsync(ctx.Org.Value, speakerPersonId, summarizer.Provider, summarizer.Model, ct);
+            if (capVerdict.Blocked)
+            {
+                if (viaAgent)
+                {
+                    var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                    var (allowedEntry, _) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                        ctx.Org.Value, speakerPersonId, chain, startIndex: entry, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                    if (allowedEntry is { } freeIdx)
+                    {
+                        var freeChoice = effectiveBase.Chain[freeIdx];
+                        summarizer = new AgentDefinition
+                        {
+                            Id = agent.Id,
+                            OrgId = agent.OrgId,
+                            DisplayName = agent.DisplayName,
+                            Provider = freeChoice.Provider,
+                            Model = freeChoice.Model,
+                            ContextWindow = freeIdx == entry ? agent.ContextWindow : null,
+                        };
+                        capVerdict = SpendCapVerdict.Permit;
+                    }
+                }
+                if (capVerdict.Blocked)
+                {
+                    if (!cmd.Overflowed)
+                    {
+                        logger.LogInformation("Turn {TurnId} skipped pre-call compaction due to spend cap ({Scope}); proceeding unsummarized.",
+                            ctx.Turn, capVerdict.Scope);
+                        await HandOnAsync();
+                        return;
+                    }
+                    logger.LogInformation("Turn {TurnId} failed overflow compaction due to spend cap ({Scope}).", ctx.Turn, capVerdict.Scope);
+                    await FailAsync(capVerdict.FailureReason!, capVerdict.UserMessage);
+                    return;
+                }
+            }
+        }
         var budget = CompactionPolicy.SummarizerBudget(
             await windows.WindowAsync(summarizer, providers, compaction.AssumedWindow, ct), compaction.MaxSummaryTokens, compaction.MaxInputChars);
 
@@ -370,9 +414,31 @@ public static class CompactThreadHandler
                 skips.Fail(agent.Provider, agent.Model, moveFor);
                 if (hasNext)
                 {
+                    int? moveTarget = null;
+                    if (spendCaps is not null)
+                    {
+                        var chain = effectiveBase.Chain.Select(c => (c.Provider, c.Model)).ToList();
+                        var (allowedNext, capNextVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+                            ctx.Org.Value, speakerPersonId, chain, startIndex: entry + 1, isSkipped: (p, m) => skips.Skipped(p, m) is not null, ct: ct);
+                        if (allowedNext is null && capNextVerdict.Blocked)
+                        {
+                            if (!cmd.Overflowed)
+                            {
+                                logger.LogInformation("Turn {TurnId} skipped compaction failover due to spend cap ({Scope}); proceeding unsummarized.",
+                                    ctx.Turn, capNextVerdict.Scope);
+                                await HandOnAsync();
+                                return;
+                            }
+                            logger.LogInformation("Turn {TurnId} failed overflow compaction failover due to spend cap ({Scope}).",
+                                ctx.Turn, capNextVerdict.Scope);
+                            await FailAsync(capNextVerdict.FailureReason!, capNextVerdict.UserMessage);
+                            return;
+                        }
+                        moveTarget = allowedNext;
+                    }
                     logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} moves on from {Provider} {Model}: {Reason}", cmd.Step, ctx.Turn,
                         agent.Provider, agent.Model, reason);
-                    await MoveAsync(moveFor);
+                    await MoveAsync(moveFor, moveTarget);
                     return;
                 }
             }
@@ -435,15 +501,16 @@ public static class CompactThreadHandler
             _ => agentNames.TryGetValue(m.AuthorId, out var other) ? other : m.AuthorId,
         };
 
-        async Task FailAsync(string reason)
+        async Task FailAsync(string reason, string? failureMessage = null)
         {
             bool failed;
             try
             {
-                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
                     w.Stream.AppendOne(new TurnFailed(cmd.TurnId, reason));
-                    return ValueTask.CompletedTask;
+                    if (SpendCapMessages.IsSpendCapReason(reason) && spendCaps is not null && spendCaps.ShouldPublishSpendAlert(ctx.Org.Value))
+                        await w.Outbox.PublishAsync(new CheckOrgSpendAlert(ctx.Org.Value));
                 }, CancellationToken.None);
             }
             catch (Exception e)
@@ -452,7 +519,7 @@ public static class CompactThreadHandler
                 return;
             }
             if (!failed) return;
-            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason));
+            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, failureMessage ?? TurnNotices.FailureMessage(agent.DisplayName), reason));
         }
 
         async Task RetryAsync(string reason, TimeSpan delay)
@@ -477,11 +544,14 @@ public static class CompactThreadHandler
             else logger.LogWarning("Turn {TurnId} was closed before its retry could be recorded; leaving it closed.", ctx.Turn);
         }
 
-        async Task MoveAsync(FallbackReason why)
+        async Task MoveAsync(FallbackReason why, int? targetEntry = null)
         {
             // No summary was saved, so the step comes back uncompacted, sized for the entry it moves to.
-            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted: false, entry, record.ProviderEntry,
-                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, heldEscalated: record.Escalated);
+            var moved = targetEntry is { } explicitEntry
+                ? await ProviderMoves.MoveToAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted: false, explicitEntry, record.ProviderEntry,
+                    new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, heldEscalated: record.Escalated)
+                : await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted: false, entry, record.ProviderEntry,
+                    new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None, heldEscalated: record.Escalated);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }

@@ -25,6 +25,7 @@ public static class AdvisorLimits
 /// <param name="Question">Focused question for the advisor.</param>
 /// <param name="Context">Optional relevant snippet or harness summary.</param>
 /// <param name="Purpose">Call origin: <c>"tool"</c> or <c>"interjection"</c>.</param>
+/// <param name="PersonId">Person whose turn triggered the consultation, when known (null for unattributed calls).</param>
 public sealed record AdvisorRequest(
     Guid OrgId,
     Guid ThreadId,
@@ -32,7 +33,8 @@ public sealed record AdvisorRequest(
     string AgentId,
     string Question,
     string? Context,
-    string Purpose);
+    string Purpose,
+    Guid? PersonId = null);
 
 /// <summary>
 /// Outcome of a read-only advisor consultation.
