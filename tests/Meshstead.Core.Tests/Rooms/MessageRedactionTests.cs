@@ -253,8 +253,9 @@ public class MessageRedactionTests
             new Event<MessagePosted>(Posted(editResendId, "Secret reply")) { Sequence = 10, Version = 3 },
             new Event<MessageEdited>(Edited(editResendId, "Secret reply v2", 2)) { Sequence = 11, Version = 4 },
             new Event<MessageSuperseded>(new MessageSuperseded(editResendId, Thread, Room, Org, actor, T0.AddMinutes(3), SupersedeKind.EditResend)) { Sequence = 12, Version = 5 },
-            // Out-of-order edit arriving after EditResend must not restore text.
-            new Event<MessageEdited>(Edited(editResendId, "Must not reappear", 4)) { Sequence = 13, Version = 6 },
+            // Out-of-order Regenerate must not downgrade EditResend, and subsequent edit must not restore text.
+            new Event<MessageSuperseded>(new MessageSuperseded(editResendId, Thread, Room, Org, actor, T0.AddMinutes(4), SupersedeKind.Regenerate)) { Sequence = 13, Version = 6 },
+            new Event<MessageEdited>(Edited(editResendId, "Must not reappear", 5)) { Sequence = 14, Version = 7 },
         };
 
         var editResendLive = EvolveAll(projection, editResendId, editResendEvents);

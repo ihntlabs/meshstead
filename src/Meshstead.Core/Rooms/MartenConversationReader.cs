@@ -425,7 +425,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         var rows = await query
             .OrderBy(m => m.Version)
-            .Select(m => new { m.Id, m.TurnId, m.AuthorId, m.Scope, m.SupersededAt, m.Attachments })
+            .Take(IConversationReader.MaxAttemptsQueryRows)
             .ToListAsync(ct);
 
         return [.. rows.Select(r => new AttemptRetirementTarget(

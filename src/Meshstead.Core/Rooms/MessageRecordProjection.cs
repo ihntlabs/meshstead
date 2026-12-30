@@ -46,6 +46,8 @@ public sealed partial class MessageRecordProjection : MultiStreamProjection<Mess
                 return snapshot;
 
             case MessageSuperseded s when snapshot is not null:
+                if (snapshot.SupersededKind == SupersedeKind.EditResend && s.Kind != SupersedeKind.EditResend)
+                    return snapshot;
                 snapshot.SupersededAt = s.SupersededAt;
                 snapshot.SupersededKind = s.Kind;
                 if (s.Kind == SupersedeKind.EditResend)
