@@ -149,4 +149,22 @@ public class ConversationThreadTests
         thread.SupersededTurns.ShouldBe([regenTurn, editResendTurn], ignoreOrder: true);
         thread.RetiredTurns.ShouldBe([editResendTurn]);
     }
+
+    [Fact]
+    public void turn_skipped_clears_pending_turn_never_in_waiting_and_frees_in_flight_check()
+    {
+        var thread = new ConversationThread { Id = Guid.NewGuid(), RoomId = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+        var turnId = Guid.NewGuid();
+        var triggerId = Guid.NewGuid();
+
+        thread.Apply(new TurnQueued(turnId, "sage", triggerId, TurnMode.Required));
+        thread.Waiting.ShouldBeEmpty();
+        thread.PendingTurns.ContainsKey(turnId).ShouldBeTrue();
+        thread.HasInFlightTurn().ShouldBeTrue();
+
+        thread.Apply(new TurnSkipped(turnId, "sage", triggerId, "cannot-run"));
+        thread.PendingTurns.ContainsKey(turnId).ShouldBeFalse();
+        thread.PendingRequiredTurns.ContainsKey(turnId).ShouldBeFalse();
+        thread.HasInFlightTurn().ShouldBeFalse();
+    }
 }

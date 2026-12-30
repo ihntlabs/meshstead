@@ -149,16 +149,18 @@ public static class RunTurnHandler
 
     /// <summary>
     /// A turn that can't run (its trigger, room or agent is gone, or the speaker or agent left the room) must
-    /// not stay in the thread's waiting line: at its head it would take every hand-off and hold up the turns
-    /// behind it. If it is waiting, it is skipped as "cannot-run", and that write hands the thread on. A turn
-    /// that never waited writes nothing, as before.
+    /// not stay in the thread's waiting line or pending turns: at the line's head it would hold up the turns
+    /// behind it, and in <see cref="ConversationThread.PendingTurns"/> it would keep <see cref="ConversationThread.HasInFlightTurn"/>
+    /// true. If it is waiting or pending, it is skipped as "cannot-run", and that write hands the thread on.
+    /// An un-queued stray run writes nothing, as before.
     /// </summary>
     private static async Task LeaveTheLineAsync(RunTurn cmd, TurnWriter writer, CancellationToken ct)
     {
         var turn = cmd.TurnId ?? TurnIds.ForTrigger(cmd.TriggerMessageId, cmd.Agent).Value;
         await writer.WriteAsync(cmd.ThreadId, turn, r => r is null || r.Status == TurnStatus.Queued, w =>
         {
-            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true)
+            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true
+                || w.Stream.Aggregate?.PendingTurns.ContainsKey(turn) == true)
                 w.Stream.AppendOne(new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, "cannot-run"));
             return ValueTask.CompletedTask;
         }, ct);
