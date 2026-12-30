@@ -1,6 +1,5 @@
 using System.Globalization;
 using JasperFx.Events;
-using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;

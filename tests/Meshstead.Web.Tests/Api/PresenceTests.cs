@@ -1,12 +1,9 @@
 using System.Security.Claims;
-using System.Text.Json;
-using Marten;
 using Meshstead.Orgs;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
 

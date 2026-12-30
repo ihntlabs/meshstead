@@ -1,8 +1,6 @@
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Auth;
 

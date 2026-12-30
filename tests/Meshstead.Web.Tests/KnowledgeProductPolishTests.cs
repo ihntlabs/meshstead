@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Agents;
 using Meshstead.Knowledge;
 using Meshstead.Messages;
@@ -8,9 +7,7 @@ using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web.Knowledge;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Shouldly;
 
 namespace Meshstead.Web.Tests;
 

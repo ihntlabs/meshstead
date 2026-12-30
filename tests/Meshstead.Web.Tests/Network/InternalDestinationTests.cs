@@ -1,7 +1,5 @@
 using System.Net;
-using Marten;
 using Meshstead.Tools;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Network;
 

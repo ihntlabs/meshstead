@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Text;
 using Meshstead.Artifacts;
 using Meshstead.Turns;
 using Microsoft.Extensions.AI;

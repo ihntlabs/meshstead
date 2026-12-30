@@ -1,7 +1,6 @@
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
 using Microsoft.AspNetCore.Mvc;

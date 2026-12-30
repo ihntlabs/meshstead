@@ -1,11 +1,8 @@
 using System.Text.Json;
-using Alba;
-using Marten;
 using Meshstead.BrowserProfiles;
 using Meshstead.Connections;
 using Meshstead.Jobs;
 using Meshstead.Mcp;
-using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.BrowserProfiles;
@@ -14,8 +11,6 @@ using Meshstead.Web.BrowserProfiles;
 using Meshstead.Web.Skills;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Wolverine;
 
 namespace Meshstead.Web.Tests.Api;

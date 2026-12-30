@@ -1,6 +1,5 @@
 using JasperFx;
 using Marten;
-using Meshstead.Artifacts;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Secrets;

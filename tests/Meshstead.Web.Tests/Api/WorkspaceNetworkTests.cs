@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Meshstead.Messages;
 using Meshstead.Orgs;
-using Wolverine;
 using Wolverine.Configuration;
 using Wolverine.Tracking;
 

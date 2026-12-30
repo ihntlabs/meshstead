@@ -1,6 +1,5 @@
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
-using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 

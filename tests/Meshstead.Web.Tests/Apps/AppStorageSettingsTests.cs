@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Meshstead.Apps;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 
 namespace Meshstead.Web.Tests.Apps;

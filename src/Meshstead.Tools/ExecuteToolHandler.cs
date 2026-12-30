@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using Marten;
 using JasperFx;
-using Meshstead.Artifacts;
 using Meshstead.Devices;
 using Meshstead.Messages;
 using Meshstead.Orgs;

@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
 using Meshstead.Messages;

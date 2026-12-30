@@ -1,6 +1,5 @@
 using System.Text;
 using Meshstead.Agents;
-using Meshstead.Devices;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
 using Meshstead.Rooms;
@@ -9,7 +8,6 @@ using Meshstead.Tools;
 using Meshstead.Tools.CodeMode;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.CodeMode;
 

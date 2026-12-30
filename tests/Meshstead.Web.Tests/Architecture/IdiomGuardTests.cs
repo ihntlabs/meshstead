@@ -3,15 +3,12 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
-using JasperFx;
-using Marten;
 using Meshstead.Messages;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.Http;
-using Wolverine.Marten;
 
 namespace Meshstead.Web.Tests.Architecture;
 

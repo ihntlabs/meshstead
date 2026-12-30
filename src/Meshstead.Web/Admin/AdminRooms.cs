@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Authorization;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
-using Meshstead.Web.Chat;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;

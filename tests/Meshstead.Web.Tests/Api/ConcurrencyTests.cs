@@ -1,4 +1,3 @@
-using Marten;
 using Meshstead.Rooms;
 
 namespace Meshstead.Web.Tests.Api;

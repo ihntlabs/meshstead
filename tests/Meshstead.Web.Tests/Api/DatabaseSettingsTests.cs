@@ -1,5 +1,3 @@
-using Alba;
-using Marten;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Wolverine;

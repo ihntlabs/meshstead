@@ -5,7 +5,6 @@ using JasperFx.Events;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Messages;
-using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.Extensions.Logging;
 using Wolverine;

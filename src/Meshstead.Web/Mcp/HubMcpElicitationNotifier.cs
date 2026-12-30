@@ -5,7 +5,6 @@ using Meshstead.Rooms;
 using Meshstead.Tools.Mcp;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Mcp;
 

@@ -1,8 +1,6 @@
-using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
-using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Devices;
 using Meshstead.Messages;
@@ -13,10 +11,8 @@ using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Tools.Devices;
 using Meshstead.Tools.Mcp;
-using Meshstead.Turns;
 using Meshstead.Web.Devices;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Devices;
 

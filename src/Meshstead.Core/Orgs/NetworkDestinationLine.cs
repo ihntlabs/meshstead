@@ -1,5 +1,3 @@
-using Meshstead.Orgs;
-
 namespace Meshstead.Tools;
 
 /// <summary>Secret-free summary of an org-approved non-HTTPS/LAN endpoint surfaced to workspace agents in turn context.</summary>

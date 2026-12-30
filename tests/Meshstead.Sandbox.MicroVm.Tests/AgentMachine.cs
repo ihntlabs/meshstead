@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Meshstead.GuestProtocol;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.MicroVm;
 
 namespace Meshstead.Sandbox.MicroVm.Tests;
 

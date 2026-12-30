@@ -3,8 +3,6 @@ using Meshstead.Channels;
 using Meshstead.Channels.Slack;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Channels;
-using Meshstead.Web.Tests.Api;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Channels;

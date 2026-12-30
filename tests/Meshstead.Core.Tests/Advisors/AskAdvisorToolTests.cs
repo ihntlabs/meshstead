@@ -12,7 +12,6 @@ using Meshstead.Tools.Advisors;
 using Meshstead.Tools.CodeMode;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Advisors;
 

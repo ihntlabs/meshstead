@@ -8,7 +8,6 @@ using Meshstead.Plugins.HomeAssistant;
 using Meshstead.Tools;
 using Meshstead.Web.Tests.Leak;
 using Meshstead.Web.Tests.Specs;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Connections;
 

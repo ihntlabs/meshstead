@@ -1,6 +1,5 @@
 using Meshstead.MailCalendar.Providers;
 using Meshstead.Plugins;
-using Meshstead.Tools;
 
 namespace Meshstead.MailCalendar;
 

@@ -4,7 +4,6 @@ using Meshstead.Rooms;
 using Meshstead.Subagents;
 using Meshstead.Tools;
 using Microsoft.Extensions.AI;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Subagents;
 

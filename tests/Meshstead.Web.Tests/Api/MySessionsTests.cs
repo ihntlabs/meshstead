@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Marten;
 using Meshstead.Auth;
 using Meshstead.Identity;
 using Meshstead.Messages;

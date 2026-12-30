@@ -4,7 +4,6 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.Http;

@@ -2,7 +2,6 @@ using Meshstead.Connections;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.MailCalendar;
 

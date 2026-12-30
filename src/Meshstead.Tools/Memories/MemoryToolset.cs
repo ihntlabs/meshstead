@@ -9,7 +9,6 @@ using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
-using Wolverine;
 
 namespace Meshstead.Tools;
 

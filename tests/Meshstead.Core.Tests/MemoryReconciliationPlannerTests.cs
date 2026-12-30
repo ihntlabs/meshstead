@@ -2,7 +2,6 @@ using System.Net;
 using Meshstead.Memories;
 using Meshstead.Secrets;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Core.Tests;
 

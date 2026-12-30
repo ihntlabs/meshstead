@@ -19,7 +19,6 @@ using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Devices;
-using Meshstead.Web.Lifecycle;
 using Meshstead.WorkspaceBindings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;

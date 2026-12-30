@@ -5,7 +5,6 @@ using Meshstead.Secrets;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Channels.Bridges;

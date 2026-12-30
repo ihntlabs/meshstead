@@ -1,11 +1,6 @@
 using System.Text.Json;
-using Alba;
-using Marten;
-using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Messages;
-using Meshstead.Orgs;
-using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Tools;
@@ -13,7 +8,6 @@ using Meshstead.Tools.Mcp;
 using Meshstead.Tools.Vault;
 using Meshstead.Vault;
 using Meshstead.Web.Tests.Leak;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Vault;

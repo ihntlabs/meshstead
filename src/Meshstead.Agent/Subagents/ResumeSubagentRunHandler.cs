@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.ErrorHandling;
-using Wolverine.Marten;
 using Wolverine.Runtime.Handlers;
 
 namespace Meshstead.Agent.Subagents;

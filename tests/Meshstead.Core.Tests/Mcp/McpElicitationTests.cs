@@ -5,11 +5,9 @@ using System.Text;
 using System.Text.Json;
 using Meshstead.Connections;
 using Meshstead.Mcp;
-using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Mcp;
 

@@ -1,9 +1,7 @@
 using System.Text;
 using Meshstead.Knowledge;
 using PdfLexer;
-using PdfLexer.DOM;
 using PdfLexer.Fonts;
-using PdfLexer.Writing;
 
 namespace Meshstead.Core.Tests;
 

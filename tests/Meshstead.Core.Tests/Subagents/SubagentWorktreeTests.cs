@@ -1,7 +1,6 @@
 using Meshstead.Agent.Subagents;
 using Meshstead.Agents;
 using Meshstead.Orgs;
-using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Subagents;
 using Meshstead.Tools;

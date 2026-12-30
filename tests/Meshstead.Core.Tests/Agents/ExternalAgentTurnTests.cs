@@ -16,7 +16,6 @@ using Meshstead.Turns;
 using Meshstead.WorkspaceBindings;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Agents;
 

@@ -1,9 +1,7 @@
 using Meshstead.Agents;
 using Meshstead.Memories;
 using Meshstead.Orgs;
-using Meshstead.Rooms;
 using Meshstead.Turns;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Memories;
 

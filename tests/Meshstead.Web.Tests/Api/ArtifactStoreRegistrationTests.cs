@@ -1,7 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Artifacts.S3;
 using Meshstead.Secrets;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 
 namespace Meshstead.Web.Tests.Api;

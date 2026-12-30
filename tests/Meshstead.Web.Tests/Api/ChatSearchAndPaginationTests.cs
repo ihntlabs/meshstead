@@ -1,4 +1,3 @@
-using Marten;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 

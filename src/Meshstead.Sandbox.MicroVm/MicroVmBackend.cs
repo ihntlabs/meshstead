@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Text;
 using Meshstead.GuestProtocol;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Sandbox.MicroVm;

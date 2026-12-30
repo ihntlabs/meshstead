@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Marten;
-using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Tools.Mcp;

@@ -1,10 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using Meshstead.Channels;
-using Meshstead.Secrets;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Channels.Bridges;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Channels;
 

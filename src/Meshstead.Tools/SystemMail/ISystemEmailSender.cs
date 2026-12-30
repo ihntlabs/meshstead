@@ -1,5 +1,3 @@
-using Meshstead.Tools;
-
 namespace Meshstead.Tools.SystemMail;
 
 public sealed record SystemEmailConfig(

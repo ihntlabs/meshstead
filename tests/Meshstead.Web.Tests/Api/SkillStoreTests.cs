@@ -1,7 +1,5 @@
 using System.Reflection;
-using Marten;
 using Meshstead.Skills;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using static Meshstead.Web.Tests.SkillTestData;
 

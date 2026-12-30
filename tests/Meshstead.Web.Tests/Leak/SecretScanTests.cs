@@ -1,8 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using Marten;
-using Meshstead.Secrets;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 

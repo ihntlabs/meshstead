@@ -9,7 +9,6 @@ using Meshstead.Rooms;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Delivery;
-using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime.Handlers;

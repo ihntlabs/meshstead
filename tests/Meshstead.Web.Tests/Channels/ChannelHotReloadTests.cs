@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Marten;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
 using Meshstead.Channels.Slack;
@@ -7,9 +6,7 @@ using Meshstead.Channels.Telegram;
 using Meshstead.Secrets;
 using Meshstead.Web.Channels;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Channels;
 

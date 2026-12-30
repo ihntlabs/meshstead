@@ -6,7 +6,6 @@ using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Wolverine.Http;
 
 namespace Meshstead.Web.OpenAiApi;

@@ -20,7 +20,6 @@ using Meshstead.Knowledge;
 using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Memories;
-using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Secrets;

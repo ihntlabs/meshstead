@@ -2,7 +2,6 @@ using JasperFx;
 using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
-using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.ErrorHandling;
 using Wolverine.Runtime.Handlers;

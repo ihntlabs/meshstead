@@ -1,5 +1,4 @@
 using JasperFx.Events;
-using Marten;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Wolverine.Tracking;

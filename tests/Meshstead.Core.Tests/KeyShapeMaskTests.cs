@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using Meshstead.Secrets;
-using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests;
 

@@ -1,6 +1,5 @@
 using System.Runtime.Versioning;
 using Meshstead.Sandbox.MicroVm;
-using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Options;
 

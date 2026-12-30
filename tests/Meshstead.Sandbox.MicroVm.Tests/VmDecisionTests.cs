@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Meshstead.GuestProtocol;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.MicroVm;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 

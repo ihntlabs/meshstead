@@ -18,7 +18,6 @@ using Meshstead.Providers;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.Gemini;
 using Meshstead.Providers.ChatGpt;
-using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Secrets;
 using Meshstead.Tools;

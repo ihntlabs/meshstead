@@ -11,7 +11,6 @@ using Meshstead.Orgs;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Wolverine;
 
 namespace Meshstead.Tools.Admin;
 

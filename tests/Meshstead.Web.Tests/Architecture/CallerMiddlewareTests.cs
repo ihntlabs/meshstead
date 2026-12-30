@@ -1,11 +1,9 @@
 using System.Security.Claims;
 using JasperFx.CodeGeneration.Frames;
-using Marten;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Tests.Architecture;

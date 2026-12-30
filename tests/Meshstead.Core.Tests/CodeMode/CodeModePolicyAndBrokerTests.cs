@@ -14,7 +14,6 @@ using Meshstead.Tools;
 using Meshstead.Tools.CodeMode;
 using Meshstead.Tools.Git;
 using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.CodeMode;
 

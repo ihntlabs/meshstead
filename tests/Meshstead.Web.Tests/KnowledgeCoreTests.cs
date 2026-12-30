@@ -5,10 +5,8 @@ using Meshstead.Knowledge;
 using Meshstead.Memories;
 using Meshstead.Messages;
 using Meshstead.Orgs;
-using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Turns;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests;
 

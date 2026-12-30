@@ -1,5 +1,4 @@
 using Marten;
-using Microsoft.AspNetCore.Http;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Providers.Gemini;
