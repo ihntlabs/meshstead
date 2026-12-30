@@ -42,7 +42,7 @@ function removeOverride(index: number) {
       <div>
         <h3 class="text-sm font-semibold text-foreground">Custom model pricing overrides</h3>
         <p class="text-xs text-muted-foreground">
-          Optional USD per 1M tokens rates overriding the built-in catalog (use * as wildcard). Use $0 / $0 / $0 to mark a custom container hostname (like http://vllm:8000) as free.
+          Optional USD per 1M tokens rates overriding the built-in catalog. Provider should be the provider slug (Model may be *). Use $0 / $0 / $0 to mark a custom container hostname (like http://vllm:8000) as free.
         </p>
       </div>
       <Button

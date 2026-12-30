@@ -270,5 +270,18 @@ describe('MyUsageTab', () => {
       },
     })
     expect(blocked.wrapper.get('[data-org-cap-banner]').text()).toContain("organization's daily spend cap has been reached")
+
+    const blockedFallback = await mountTab('/settings/account?tab=usage', {
+      'GET /api/me/usage': {
+        status: 200,
+        body: makeSummary({
+          orgCapBlocked: true,
+          orgCapMessage: null,
+        }),
+      },
+    })
+    expect(blockedFallback.wrapper.get('[data-org-cap-banner]').text()).toBe(
+      'Paid models are paused because an organization spend cap has been reached. Free local models remain available.',
+    )
   })
 })

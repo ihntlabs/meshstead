@@ -186,7 +186,7 @@ function handleSubmit() {
               v-model="dailyCap"
               data-cap-daily
               type="number"
-              min="0"
+              min="0.01"
               step="0.01"
               inputmode="decimal"
               placeholder="No cap"
@@ -199,7 +199,7 @@ function handleSubmit() {
               v-model="monthlyCap"
               data-cap-monthly
               type="number"
-              min="0"
+              min="0.01"
               step="0.01"
               inputmode="decimal"
               placeholder="No cap"
@@ -212,7 +212,7 @@ function handleSubmit() {
               v-model="perPersonCap"
               data-cap-person
               type="number"
-              min="0"
+              min="0.01"
               step="0.01"
               inputmode="decimal"
               placeholder="No cap"

@@ -29,13 +29,13 @@ const progressBarClass = computed(() => {
 <template>
   <div class="flex flex-col gap-3">
     <Alert
-      v-if="orgCapBlocked && orgCapMessage"
+      v-if="orgCapBlocked"
       data-org-cap-banner
       class="border-status-warning/40 bg-status-warning/10 text-foreground"
     >
       <AlertTriangle class="size-4 text-status-warning" />
       <AlertDescription class="text-foreground">
-        {{ orgCapMessage }}
+        {{ orgCapMessage || 'Paid models are paused because an organization spend cap has been reached. Free local models remain available.' }}
       </AlertDescription>
     </Alert>
 
