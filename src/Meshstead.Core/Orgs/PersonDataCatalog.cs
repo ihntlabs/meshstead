@@ -85,6 +85,7 @@ public static class PersonDataCatalog
     [
         // ---- EraseOwned: Auth, sessions & tokens ----
         new(typeof(UserSession), PersonDataDisposition.EraseOwned, false, "PersonId"),
+        new(typeof(UserTotp), PersonDataDisposition.EraseOwned, false, "Id == personId, PersonId"),
         new(typeof(ExternalLoginLink), PersonDataDisposition.EraseOwned, false, "PersonId (OIDC issuer and subject)"),
         new(typeof(Invite), PersonDataDisposition.EraseOwned, false, "PersonId"),
         new(typeof(EmailVerificationToken), PersonDataDisposition.EraseOwned, false, "PersonId"),

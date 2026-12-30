@@ -11,6 +11,10 @@ public enum SecurityAlertKind
     EmailChanged = 4,
     RecoveryCompleted = 5,
     DevicePaired = 6,
+    TotpEnabled = 7,
+    TotpDisabled = 8,
+    TotpRecoveryCodesRegenerated = 9,
+    TotpResetByAdmin = 10,
 }
 
 [MessageIdentity("meshstead.system-email.send.v1")]

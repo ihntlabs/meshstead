@@ -30,6 +30,7 @@ public enum OrgAuditKind
     ToolOutputRetentionUpdated = 20,
     PersonErased = 21,
     AuditRetentionUpdated = 22,
+    PersonTotpReset = 23,
 }
 
 /// <summary>
