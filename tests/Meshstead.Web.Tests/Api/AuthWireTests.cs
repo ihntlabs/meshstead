@@ -281,7 +281,8 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>
     /// The setup lock: of two setups that both found no org, only one commits. Here the other one's lock is already there (it has
     /// committed its lock, as a winner between this request's check and its commit would have), so this one's insert of the same id
-    /// fails, and no second org, admin or invite is written. Control: without a lock the same request sets up.
+    /// fails with 409 Conflict (<c>DocumentAlreadyExistsException</c> middleware in <c>Program.cs</c>), and no second org, admin or invite
+    /// is written. Control: without a lock the same request sets up.
     /// </summary>
     [Fact]
     public async Task a_setup_that_loses_the_lock_writes_nothing()
@@ -293,7 +294,7 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var lost = await PostAsync("/api/setup", new { token = MeshsteadFixture.SetupToken, orgName = "Johnsons", adminDisplayName = "Jeff" });
-        lost.Context.Response.StatusCode.ShouldBe(500, "the lost race: the lock's insert fails the commit, as before");
+        lost.Context.Response.StatusCode.ShouldBe(409, "the lost race: the lock's duplicate insert is answered 409 Conflict without leaking the document id");
         await using (var q = f.Query())
         {
             (await q.Query<Organization>().AnyAsync()).ShouldBeFalse("the loser writes no org");

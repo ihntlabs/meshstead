@@ -115,6 +115,9 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         {
             _container = new PostgreSqlBuilder("pgvector/pgvector:pg17")
                 .WithDatabase("meshstead_test")
+                // Default Postgres max_connections=100 is exhausted during long test runs and Wolverine teardown
+                // when the host, helper queries, and secondary test hosts hold separate Npgsql pools.
+                .WithCommand("-c", "max_connections=250")
                 .Build();
             await _container.StartAsync();
             ConnectionString = _container.GetConnectionString();
@@ -429,12 +432,37 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        if (Host is not null) await Host.DisposeAsync();
-        await WebFetch.DisposeAsync();
-        await Ha.DisposeAsync();
-        if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
-        if (Directory.Exists(KeyDir)) Directory.Delete(KeyDir, recursive: true);
-        if (_container is not null) await _container.DisposeAsync();
+        try
+        {
+            if (Host is not null) await Host.DisposeAsync();
+        }
+        finally
+        {
+            try
+            {
+                await WebFetch.DisposeAsync();
+                await Ha.DisposeAsync();
+                if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
+                if (Directory.Exists(KeyDir)) Directory.Delete(KeyDir, recursive: true);
+            }
+            finally
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(ConnectionString))
+                    {
+                        using var admin = new NpgsqlConnection(ConnectionString);
+                        NpgsqlConnection.ClearPool(admin);
+                        using var host = new NpgsqlConnection(HostConnectionString);
+                        NpgsqlConnection.ClearPool(host);
+                    }
+                }
+                finally
+                {
+                    if (_container is not null) await _container.DisposeAsync();
+                }
+            }
+        }
     }
 
     /// <summary>Optional test hook to intercept IMAP/SMTP TCP connections during verification tests (cleared on ResetAsync).</summary>

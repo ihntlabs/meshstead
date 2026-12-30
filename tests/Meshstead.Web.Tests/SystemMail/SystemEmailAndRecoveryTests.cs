@@ -226,13 +226,15 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
 
         var clientIp = TestAddresses.Next();
         var alice = await f.AddPersonAsync(setup.PersonId, "Alice");
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(setup.PersonId);
-            s.Post.Json(new { displayName = "Bob", role = "Member", email = "bob@example.test" })
-                .ToUrl("/api/people");
-            s.StatusCodeShouldBe(201);
-        });
+        // Drain Bob's invite email so it cannot race Alice's verification email assertion below.
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.Post.Json(new { displayName = "Bob", role = "Member", email = "bob@example.test" })
+                    .ToUrl("/api/people");
+                s.StatusCodeShouldBe(201);
+            })));
         await f.Host.Scenario(s =>
         {
             s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
@@ -284,12 +286,15 @@ public class SystemEmailAndRecoveryTests(MeshsteadFixture f) : IAsyncLifetime
         var firstVerifyToken = ExtractVerifyToken(f.SystemEmail.Sent.Single().Message.Body);
         f.SystemEmail.Reset();
 
-        await f.Host.Scenario(s =>
-        {
-            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
-            s.Post.Json(new VerifyEmailRequest(firstVerifyToken)).ToUrl("/api/auth/email/verify");
-            s.StatusCodeShouldBe(200);
-        });
+        // Drain the EmailChanged security alert sent for Alice's initial verification before updating her email again.
+        await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => f.Host.Scenario(s =>
+            {
+                s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = clientIp);
+                s.Post.Json(new VerifyEmailRequest(firstVerifyToken)).ToUrl("/api/auth/email/verify");
+                s.StatusCodeShouldBe(200);
+            })));
+        f.SystemEmail.Reset();
 
         // Change email -> OldEmail stays until verified; once verified, OldEmail receives EmailChanged alert
         await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<SendSystemEmail>(f.Host)
