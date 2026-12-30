@@ -1,23 +1,18 @@
 <script setup lang="ts">
-import { Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { shallowRef, watch } from 'vue'
+import { computed, shallowRef, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Switch } from '@/shared/ui/switch'
 import { getCostGovernance, type ModelPriceOverride, saveCostGovernance } from '../api'
-
-type OverrideDraft = {
-  provider: string
-  model: string
-  inputPerMillionUsd: string
-  cachedInputPerMillionUsd: string
-  outputPerMillionUsd: string
-}
+import CostPriceOverridesSection, { type OverrideDraft } from './CostPriceOverridesSection.vue'
 
 const queryClient = useQueryClient()
 const governance = useQuery({
@@ -25,12 +20,29 @@ const governance = useQuery({
   queryFn: getCostGovernance,
 })
 
+const dailyId = useId()
+const monthlyId = useId()
+const perPersonId = useId()
+const thresholdId = useId()
+const enforceId = useId()
+
 const dailyCap = shallowRef<string | number>('')
 const monthlyCap = shallowRef<string | number>('')
 const perPersonCap = shallowRef<string | number>('')
 const alertThreshold = shallowRef<string | number>('80')
+const enforceHardCaps = shallowRef(false)
 const overrides = shallowRef<OverrideDraft[]>([])
 const validationError = shallowRef<string | null>(null)
+
+const isHardCapActive = computed(() => {
+  const saved = governance.data.value
+  if (!saved?.enforceHardCaps) return false
+  return Boolean(
+    (saved.dailyOrgCapUsd && saved.dailyOrgCapUsd > 0) ||
+    (saved.monthlyOrgCapUsd && saved.monthlyOrgCapUsd > 0) ||
+    (saved.monthlyPerPersonCapUsd && saved.monthlyPerPersonCapUsd > 0),
+  )
+})
 
 watch(
   () => governance.data.value,
@@ -40,6 +52,7 @@ watch(
     monthlyCap.value = cfg.monthlyOrgCapUsd != null ? String(cfg.monthlyOrgCapUsd) : ''
     perPersonCap.value = cfg.monthlyPerPersonCapUsd != null ? String(cfg.monthlyPerPersonCapUsd) : ''
     alertThreshold.value = String(cfg.alertThresholdPercent ?? 80)
+    enforceHardCaps.value = cfg.enforceHardCaps ?? false
     overrides.value = cfg.overrides.map((o) => ({
       provider: o.provider,
       model: o.model,
@@ -57,21 +70,6 @@ function parseOptionalCap(raw: string | number | null | undefined): { value: num
   const num = Number(trimmed)
   if (!Number.isFinite(num) || num <= 0) return { value: null, error: 'Caps must be positive USD amounts.' }
   return { value: num }
-}
-
-function addOverride() {
-  overrides.value = [
-    ...overrides.value,
-    { provider: '', model: '', inputPerMillionUsd: '0', cachedInputPerMillionUsd: '0', outputPerMillionUsd: '0' },
-  ]
-}
-
-function updateOverride(index: number, patch: Partial<OverrideDraft>) {
-  overrides.value = overrides.value.map((row, i) => (i === index ? { ...row, ...patch } : row))
-}
-
-function removeOverride(index: number) {
-  overrides.value = overrides.value.filter((_, i) => i !== index)
 }
 
 const save = useMutation({
@@ -93,6 +91,11 @@ function handleSubmit() {
   const capErr = daily.error ?? monthly.error ?? perPerson.error
   if (capErr) {
     validationError.value = capErr
+    return
+  }
+
+  if (enforceHardCaps.value && daily.value === null && monthly.value === null && perPerson.value === null) {
+    validationError.value = 'Set at least one daily or monthly USD cap before turning on hard cap enforcement.'
     return
   }
 
@@ -132,6 +135,7 @@ function handleSubmit() {
     monthlyPerPersonCapUsd: perPerson.value,
     alertThresholdPercent: threshold,
     overrides: parsedOverrides,
+    enforceHardCaps: enforceHardCaps.value,
   })
 }
 </script>
@@ -139,9 +143,18 @@ function handleSubmit() {
 <template>
   <Card data-cost-governance-card>
     <CardHeader>
-      <CardTitle>Cost governance & spend alerts</CardTitle>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle>Cost governance & spend alerts</CardTitle>
+        <Badge
+          v-if="governance.data.value"
+          :variant="isHardCapActive ? 'default' : 'secondary'"
+          data-cap-mode-badge
+        >
+          {{ isHardCapActive ? 'Hard cap active' : 'Alert only' }}
+        </Badge>
+      </div>
       <CardDescription>
-        Configure soft USD spend caps and alert thresholds. Alerts appear on this page and email admins when system email is enabled.
+        Set optional USD spend caps, alert thresholds, hard cap enforcement, and custom model token rates.
       </CardDescription>
     </CardHeader>
     <CardContent>
@@ -161,14 +174,15 @@ function handleSubmit() {
       </p>
 
       <form v-else class="flex flex-col gap-4" @submit.prevent="handleSubmit">
-        <p v-if="validationError" role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
+        <p v-if="validationError" data-cap-validation-error role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
           {{ validationError }}
         </p>
 
         <div class="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium text-foreground">Daily org cap (USD)</span>
+          <div class="flex flex-col gap-1.5">
+            <Label :for="dailyId" class="text-sm font-medium text-foreground">Daily org cap (USD)</Label>
             <Input
+              :id="dailyId"
               v-model="dailyCap"
               data-cap-daily
               type="number"
@@ -177,10 +191,11 @@ function handleSubmit() {
               inputmode="decimal"
               placeholder="No cap"
             />
-          </label>
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium text-foreground">Monthly org cap (USD)</span>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label :for="monthlyId" class="text-sm font-medium text-foreground">Monthly org cap (USD)</Label>
             <Input
+              :id="monthlyId"
               v-model="monthlyCap"
               data-cap-monthly
               type="number"
@@ -189,10 +204,11 @@ function handleSubmit() {
               inputmode="decimal"
               placeholder="No cap"
             />
-          </label>
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium text-foreground">Monthly per-member cap (USD)</span>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label :for="perPersonId" class="text-sm font-medium text-foreground">Monthly per-member cap (USD)</Label>
             <Input
+              :id="perPersonId"
               v-model="perPersonCap"
               data-cap-person
               type="number"
@@ -201,10 +217,11 @@ function handleSubmit() {
               inputmode="decimal"
               placeholder="No cap"
             />
-          </label>
-          <label class="flex flex-col gap-1.5 text-sm">
-            <span class="font-medium text-foreground">Alert threshold (%)</span>
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label :for="thresholdId" class="text-sm font-medium text-foreground">Alert threshold (%)</Label>
             <Input
+              :id="thresholdId"
               v-model="alertThreshold"
               data-cap-threshold
               type="number"
@@ -213,102 +230,22 @@ function handleSubmit() {
               step="1"
               inputmode="numeric"
             />
-          </label>
-        </div>
-
-        <div class="flex flex-col gap-2.5 border-t pt-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm font-semibold text-foreground">Custom model pricing overrides</h3>
-              <p class="text-xs text-muted-foreground">Optional USD per 1M tokens rates overriding the built-in catalog (use * as wildcard).</p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-add-price-override
-              class="min-h-9 pointer-coarse:min-h-11"
-              @click="addOverride"
-            >
-              <Plus class="mr-1.5 size-4" />
-              Add override
-            </Button>
-          </div>
-
-          <div v-if="overrides.length" class="flex flex-col gap-2">
-            <div
-              v-for="(row, idx) in overrides"
-              :key="idx"
-              data-price-override-row
-              class="grid gap-2 rounded-xl border bg-muted/30 p-3 sm:grid-cols-6 sm:items-end"
-            >
-              <label class="flex flex-col gap-1 text-xs">
-                <span class="font-medium text-muted-foreground">Provider</span>
-                <Input
-                  :model-value="row.provider"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  placeholder="openai"
-                  @update:model-value="(v) => updateOverride(idx, { provider: String(v) })"
-                />
-              </label>
-              <label class="flex flex-col gap-1 text-xs">
-                <span class="font-medium text-muted-foreground">Model</span>
-                <Input
-                  :model-value="row.model"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  placeholder="custom-model"
-                  @update:model-value="(v) => updateOverride(idx, { model: String(v) })"
-                />
-              </label>
-              <label class="flex flex-col gap-1 text-xs">
-                <span class="font-medium text-muted-foreground">Input $/1M</span>
-                <Input
-                  :model-value="row.inputPerMillionUsd"
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  @update:model-value="(v) => updateOverride(idx, { inputPerMillionUsd: String(v) })"
-                />
-              </label>
-              <label class="flex flex-col gap-1 text-xs">
-                <span class="font-medium text-muted-foreground">Cached $/1M</span>
-                <Input
-                  :model-value="row.cachedInputPerMillionUsd"
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  @update:model-value="(v) => updateOverride(idx, { cachedInputPerMillionUsd: String(v) })"
-                />
-              </label>
-              <label class="flex flex-col gap-1 text-xs">
-                <span class="font-medium text-muted-foreground">Output $/1M</span>
-                <Input
-                  :model-value="row.outputPerMillionUsd"
-                  type="number"
-                  min="0"
-                  step="0.001"
-                  @update:model-value="(v) => updateOverride(idx, { outputPerMillionUsd: String(v) })"
-                />
-              </label>
-              <div class="flex justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  class="size-9 text-muted-foreground hover:text-destructive pointer-coarse:size-11"
-                  :aria-label="`Remove override ${idx + 1}`"
-                  @click="removeOverride(idx)"
-                >
-                  <Trash2 class="size-4" />
-                </Button>
-              </div>
-            </div>
           </div>
         </div>
+
+        <div class="flex items-start gap-3 rounded-xl border bg-muted/30 px-3.5 py-3">
+          <Switch :id="enforceId" v-model="enforceHardCaps" data-cap-enforce class="mt-0.5" />
+          <div class="flex flex-col gap-1">
+            <Label :for="enforceId" class="cursor-pointer text-sm font-semibold text-foreground">
+              Pause paid models when a cap is reached
+            </Label>
+            <p class="text-xs text-muted-foreground">
+              When off, caps only send alerts. When on, reaching an org cap pauses paid calls for everyone, and reaching a per-member cap pauses paid calls for that member until the next UTC day or month. Free local models (Ollama, LM Studio, localhost/LAN URLs), linked ChatGPT accounts, and $0 custom overrides still run.
+            </p>
+          </div>
+        </div>
+
+        <CostPriceOverridesSection v-model="overrides" />
 
         <div class="flex justify-end">
           <Button
