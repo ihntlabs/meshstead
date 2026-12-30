@@ -139,7 +139,9 @@ run_backup() {
     extra_env+=("$1")
     shift
   done
-  [[ "${1:-}" == "--" ]] && shift
+  if [[ "${1:-}" == "--" ]]; then
+    shift
+  fi
   : > "$STUB_LOG"
   env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE \
       -u MESHSTEAD_COMPOSE_FILE -u MESHSTEAD_BACKUP_ENGINE -u MESHSTEAD_SANDBOX_DIR \
@@ -151,7 +153,7 @@ run_backup() {
       MESHSTEAD_SANDBOX_DIR="$tmp/no-host-sandbox" \
       FAKE_CORE_DATA="$tmp/fake-core-data" \
       FAKE_SANDBOX_DATA="$tmp/fake-sandbox-data" \
-      "${extra_env[@]}" \
+      ${extra_env[@]+"${extra_env[@]}"} \
       bash "$backup_script" "$@" > "$tmp/out" 2>&1
 }
 
@@ -166,25 +168,28 @@ for flag in -h --help; do
   dir="$tmp/help-$flag"; rm -rf "$dir"
   run_backup "$dir" MESHSTEAD_BACKUP_DAYS=bad MESHSTEAD_BACKUP_MODE=bad -- "$flag"
   code=$?
-  (( code == 0 )) && ok || bad "$flag exited $code: $(cat "$tmp/out")"
-  grep -q '^Usage: deploy/backup.sh' "$tmp/out" && ok || bad "$flag did not print usage: $(cat "$tmp/out")"
-  [[ ! -s "$STUB_LOG" && ! -e "$dir" ]] && ok || bad "$flag touched stub log or created backup dir"
+  if (( code == 0 )); then ok; else bad "$flag exited $code: $(cat "$tmp/out")"; fi
+  if grep -q '^Usage: deploy/backup.sh' "$tmp/out"; then ok; else bad "$flag did not print usage: $(cat "$tmp/out")"; fi
+  if [[ ! -s "$STUB_LOG" && ! -e "$dir" ]]; then ok; else bad "$flag touched stub log or created backup dir"; fi
 done
 
 # Explicit --quickstart overrides invalid MESHSTEAD_BACKUP_MODE=bad.
 dir="$tmp/cli-qs"; rm -rf "$dir"
 run_backup "$dir" MESHSTEAD_BACKUP_MODE=bad -- --quickstart
 code=$?
-(( code == 0 )) && ok || bad "--quickstart with bad env mode exited $code: $(cat "$tmp/out")"
-[[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] && ok || bad "--quickstart did not produce workspaces archive"
+if (( code == 0 )); then ok; else bad "--quickstart with bad env mode exited $code: $(cat "$tmp/out")"; fi
+if [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]]; then ok; else bad "--quickstart did not produce workspaces archive"; fi
 
 # Explicit --hardened overrides MESHSTEAD_BACKUP_MODE=quickstart.
 dir="$tmp/cli-h"; rm -rf "$dir"
 run_backup "$dir" MESHSTEAD_BACKUP_MODE=quickstart -- --hardened
 code=$?
-(( code == 0 )) && ok || bad "--hardened with quickstart env mode exited $code: $(cat "$tmp/out")"
-[[ -f "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ok || bad "--hardened did not stay in hardened mode"
+if (( code == 0 )); then ok; else bad "--hardened with quickstart env mode exited $code: $(cat "$tmp/out")"; fi
+if [[ -f "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]]; then
+  ok
+else
+  bad "--hardened did not stay in hardened mode"
+fi
 
 # Invalid CLI flags & env values exit 2 with empty STUB_LOG, no dir created, old backups untouched.
 check_refusal() {
@@ -193,18 +198,24 @@ check_refusal() {
   local dir="$tmp/refuse-new"; rm -rf "$dir"
   run_backup "$dir" "$@"
   local code=$?
-  (( code == 2 )) && ok || bad "$label exited $code (want 2): $(cat "$tmp/out")"
-  [[ ! -s "$STUB_LOG" && ! -e "$dir" ]] && ok || bad "$label touched stub log or created dir: $(cat "$STUB_LOG")"
+  if (( code == 2 )); then ok; else bad "$label exited $code (want 2): $(cat "$tmp/out")"; fi
+  if [[ ! -s "$STUB_LOG" && ! -e "$dir" ]]; then ok; else bad "$label touched stub log or created dir: $(cat "$STUB_LOG")"; fi
 
   local existing="$tmp/refuse-existing"; rm -rf "$existing"; mkdir -p "$existing"
   : > "$existing/meshstead-ancient.dump"; age "$existing/meshstead-ancient.dump" $(( 1000 * 1440 ))
   run_backup "$existing" "$@"
   code=$?
-  (( code == 2 )) && [[ -e "$existing/meshstead-ancient.dump" ]] \
-    && ok || bad "$label exited $code or deleted old backup"
+  if (( code == 2 )) && [[ -e "$existing/meshstead-ancient.dump" ]]; then
+    ok
+  else
+    bad "$label exited $code or deleted old backup"
+  fi
 }
 
 check_refusal "both modes" -- --quickstart --hardened
+check_refusal "both modes reversed" -- --hardened --quickstart
+check_refusal "missing -f value" -- -f
+check_refusal "missing --engine value" -- --engine
 check_refusal "unknown flag" -- --unknown
 check_refusal "positional arg" -- extra
 check_refusal "bad MESHSTEAD_BACKUP_MODE" MESHSTEAD_BACKUP_MODE=bogus --
@@ -219,59 +230,94 @@ rm -f "$tmp/repo/deploy/.env"
 dir="$tmp/auto-qs"; rm -rf "$dir"
 run_backup "$dir" "FAKE_VOLUMES=meshstead_core-data\nmeshstead_pg-data\nmeshstead_sandbox-data\nmeshstead_quickstart-secrets" --
 code=$?
-(( code == 0 )) && ok || bad "auto-detect quickstart exited $code: $(cat "$tmp/out")"
+if (( code == 0 )); then ok; else bad "auto-detect quickstart exited $code: $(cat "$tmp/out")"; fi
 for archive in "meshstead-$day.dump" "meshstead-keys-$day.tar.gz" "meshstead-artifacts-$day.tar.gz" "meshstead-workspaces-$day.tar.gz"; do
-  [[ -f "$dir/$archive" && "$(stat -c %a "$dir/$archive")" == "600" ]] \
-    && ok || bad "auto-detect quickstart missing or wrong mode for $archive"
+  if [[ -f "$dir/$archive" && "$(stat -c %a "$dir/$archive")" == "600" ]]; then
+    ok
+  else
+    bad "auto-detect quickstart missing or wrong mode for $archive"
+  fi
 done
 
 # Hardened server missing .env (volume evidence) -> exit 2, 0 files, no compose commands.
 dir="$tmp/auto-hardened-vol"; rm -rf "$dir"
 run_backup "$dir" "FAKE_VOLUMES=meshstead_core-data\nmeshstead_pg-data" --
 code=$?
-(( code == 2 )) && grep -q 'deploy/.env is missing on a hardened install' "$tmp/out" \
-  && ok || bad "hardened volume evidence did not fail closed ($code): $(cat "$tmp/out")"
-[[ ! -e "$dir" ]] && ! grep -q 'compose' "$STUB_LOG" \
-  && ok || bad "hardened volume evidence wrote files or ran compose: $(cat "$STUB_LOG")"
+if (( code == 2 )) && grep -q 'deploy/.env is missing on a hardened install' "$tmp/out"; then
+  ok
+else
+  bad "hardened volume evidence did not fail closed ($code): $(cat "$tmp/out")"
+fi
+if [[ ! -e "$dir" ]] && ! grep -q 'compose' "$STUB_LOG"; then
+  ok
+else
+  bad "hardened volume evidence wrote files or ran compose: $(cat "$STUB_LOG")"
+fi
 
 # Hardened server missing .env (host sandbox dir evidence) -> exit 2, 0 files.
 mkdir -p "$tmp/existing-host-sandbox"
 dir="$tmp/auto-hardened-host"; rm -rf "$dir"
 run_backup "$dir" "MESHSTEAD_SANDBOX_DIR=$tmp/existing-host-sandbox" "FAKE_VOLUMES=" --
 code=$?
-(( code == 2 )) && [[ ! -e "$dir" ]] \
-  && ok || bad "hardened host sandbox evidence did not fail closed ($code): $(cat "$tmp/out")"
+if (( code == 2 )) && [[ ! -e "$dir" ]]; then
+  ok
+else
+  bad "hardened host sandbox evidence did not fail closed ($code): $(cat "$tmp/out")"
+fi
 
 # Ambiguous host (quickstart volume + caddy volume) -> exit 2 asking for explicit flag.
 dir="$tmp/auto-ambig"; rm -rf "$dir"
 run_backup "$dir" "FAKE_VOLUMES=meshstead_sandbox-data\nmeshstead_caddy-data" --
 code=$?
-(( code == 2 )) && grep -q 'both quickstart and hardened state exist' "$tmp/out" \
-  && ok || bad "ambiguous host did not fail closed ($code): $(cat "$tmp/out")"
-[[ ! -e "$dir" ]] && ok || bad "ambiguous host created backup dir"
+if (( code == 2 )) && grep -q 'both quickstart and hardened state exist' "$tmp/out"; then
+  ok
+else
+  bad "ambiguous host did not fail closed ($code): $(cat "$tmp/out")"
+fi
+if [[ ! -e "$dir" ]]; then ok; else bad "ambiguous host created backup dir"; fi
 
 # Uninitialized checkout -> exit 2.
 dir="$tmp/auto-empty"; rm -rf "$dir"
 run_backup "$dir" "FAKE_VOLUMES=" --
 code=$?
-(( code == 2 )) && grep -q 'no initialized Meshstead stack' "$tmp/out" \
-  && ok || bad "uninitialized checkout did not fail closed ($code): $(cat "$tmp/out")"
-[[ ! -e "$dir" ]] && ok || bad "uninitialized checkout created backup dir"
+if (( code == 2 )) && grep -q 'no initialized Meshstead stack' "$tmp/out"; then
+  ok
+else
+  bad "uninitialized checkout did not fail closed ($code): $(cat "$tmp/out")"
+fi
+if [[ ! -e "$dir" ]]; then ok; else bad "uninitialized checkout created backup dir"; fi
+
+# volume ls failure during auto-detection -> exit 1 without creating backup dir.
+dir="$tmp/auto-vol-err"; rm -rf "$dir"
+run_backup "$dir" FAKE_VOLUME_LS_EXIT=1 --
+code=$?
+if (( code == 1 )) && [[ ! -e "$dir" ]]; then
+  ok
+else
+  bad "volume ls failure did not exit 1 cleanly ($code): $(cat "$tmp/out")"
+fi
 
 # Custom COMPOSE_PROJECT_NAME=family + missing .env + family_sandbox-data -> auto-selects quickstart.
 dir="$tmp/auto-family"; rm -rf "$dir"
 run_backup "$dir" "COMPOSE_PROJECT_NAME=family" "FAKE_VOLUMES=family_sandbox-data" --
 code=$?
-(( code == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ok || bad "custom project family did not auto-detect quickstart ($code): $(cat "$tmp/out")"
+if (( code == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]]; then
+  ok
+else
+  bad "custom project family did not auto-detect quickstart ($code): $(cat "$tmp/out")"
+fi
 
 # Present .env, unreadable .env (000), and broken symlink .env -> hardened (3 archives, no volume ls).
 printf 'POSTGRES_PASSWORD=x\n' > "$tmp/repo/deploy/.env"
 dir="$tmp/env-present"; rm -rf "$dir"
 run_backup "$dir" --
 code=$?
-(( code == 0 )) && [[ -f "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ! grep -q 'volume ls' "$STUB_LOG" && ok || bad "present .env did not pick hardened without volume ls"
+if (( code == 0 )) && [[ -f "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+   && ! grep -q 'volume ls' "$STUB_LOG"; then
+  ok
+else
+  bad "present .env did not pick hardened without volume ls"
+fi
 
 # Unreadable .env (skip chmod check only if running as root where mode 000 is still readable).
 if (( EUID != 0 )); then
@@ -279,8 +325,12 @@ if (( EUID != 0 )); then
   dir="$tmp/env-unreadable"; rm -rf "$dir"
   run_backup "$dir" --
   code=$?
-  (( code == 0 )) && [[ ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-    && ! grep -q 'volume ls' "$STUB_LOG" && ok || bad "unreadable .env did not pick hardened"
+  if (( code == 0 )) && [[ ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+     && ! grep -q 'volume ls' "$STUB_LOG"; then
+    ok
+  else
+    bad "unreadable .env did not pick hardened"
+  fi
   chmod 600 "$tmp/repo/deploy/.env"
 fi
 
@@ -289,8 +339,12 @@ ln -s "$tmp/does-not-exist-target" "$tmp/repo/deploy/.env"
 dir="$tmp/env-broken-link"; rm -rf "$dir"
 run_backup "$dir" --
 code=$?
-(( code == 0 )) && [[ ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ! grep -q 'volume ls' "$STUB_LOG" && ok || bad "broken symlink .env did not pick hardened"
+if (( code == 0 )) && [[ ! -e "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+   && ! grep -q 'volume ls' "$STUB_LOG"; then
+  ok
+else
+  bad "broken symlink .env did not pick hardened"
+fi
 rm -f "$tmp/repo/deploy/.env"
 
 # Present .env + COMPOSE_FILE variations -> selects quickstart AND reads DAYS/OFFBOX from deploy/.env.
@@ -305,30 +359,42 @@ for cf in \
   : > "$dir/meshstead-d5.dump"; age "$dir/meshstead-d5.dump" $(( 5 * 1440 ))
   (cd "$tmp/repo" && run_backup "$dir" "COMPOSE_FILE=$cf" --)
   code=$?
-  (( code == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-    && [[ -e "$dir/meshstead-d2.dump" && ! -e "$dir/meshstead-d5.dump" ]] \
-    && grep -q 'rsync .* nas:/from-env/' "$STUB_LOG" \
-    && ok || bad "COMPOSE_FILE='$cf' did not select quickstart and read .env ($code): $(cat "$tmp/out" "$STUB_LOG")"
+  if (( code == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+     && [[ -e "$dir/meshstead-d2.dump" && ! -e "$dir/meshstead-d5.dump" ]] \
+     && grep -q 'rsync .* nas:/from-env/' "$STUB_LOG"; then
+    ok
+  else
+    bad "COMPOSE_FILE='$cf' did not select quickstart and read .env ($code): $(cat "$tmp/out" "$STUB_LOG")"
+  fi
 done
 rm -f "$tmp/repo/deploy/.env"
 
 # -f and MESHSTEAD_COMPOSE_FILE resolution: relative to caller PWD, $here/<name> fallback, absolute path.
 dir="$tmp/res-pwd"; rm -rf "$dir"
-(cd "$tmp/repo" && run_backup "$dir" -- -f deploy/compose.quickstart.yaml)
-(( $? == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && grep -q -- "-f $tmp/repo/deploy/compose.quickstart.yaml " "$STUB_LOG" \
-  && ok || bad "-f relative to PWD failed: $(cat "$tmp/out" "$STUB_LOG")"
+if (cd "$tmp/repo" && run_backup "$dir" -- -f deploy/compose.quickstart.yaml) \
+   && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+   && grep -q -- "-f $tmp/repo/deploy/compose.quickstart.yaml " "$STUB_LOG"; then
+  ok
+else
+  bad "-f relative to PWD failed: $(cat "$tmp/out" "$STUB_LOG")"
+fi
 
 dir="$tmp/res-here"; rm -rf "$dir"
-(cd "$tmp/outside" && run_backup "$dir" -- -f compose.quickstart.yaml)
-(( $? == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && grep -q -- "-f $tmp/repo/deploy/compose.quickstart.yaml " "$STUB_LOG" \
-  && ok || bad "-f \$here fallback failed: $(cat "$tmp/out" "$STUB_LOG")"
+if (cd "$tmp/outside" && run_backup "$dir" -- -f compose.quickstart.yaml) \
+   && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
+   && grep -q -- "-f $tmp/repo/deploy/compose.quickstart.yaml " "$STUB_LOG"; then
+  ok
+else
+  bad "-f \$here fallback failed: $(cat "$tmp/out" "$STUB_LOG")"
+fi
 
 dir="$tmp/res-abs"; rm -rf "$dir"
-(cd "$tmp/outside" && run_backup "$dir" "MESHSTEAD_COMPOSE_FILE=$tmp/repo/deploy/compose.quickstart.yaml" --)
-(( $? == 0 )) && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ok || bad "MESHSTEAD_COMPOSE_FILE absolute path failed: $(cat "$tmp/out" "$STUB_LOG")"
+if (cd "$tmp/outside" && run_backup "$dir" "MESHSTEAD_COMPOSE_FILE=$tmp/repo/deploy/compose.quickstart.yaml" --) \
+   && [[ -f "$dir/meshstead-workspaces-$day.tar.gz" ]]; then
+  ok
+else
+  bad "MESHSTEAD_COMPOSE_FILE absolute path failed: $(cat "$tmp/out" "$STUB_LOG")"
+fi
 
 # --- 3. Real tar round-trip, permissions, anchored excludes & exit-code handling ----------------------------
 reset_data
@@ -364,20 +430,26 @@ printf 'drop-egress' > "$tmp/fake-sandbox-data/$p_key/egress.sock"
 dir="$tmp/rt-qs"; rm -rf "$dir"
 run_backup "$dir" -- --quickstart
 code=$?
-(( code == 0 )) && ok || bad "round-trip quickstart exited $code: $(cat "$tmp/out")"
+if (( code == 0 )); then ok; else bad "round-trip quickstart exited $code: $(cat "$tmp/out")"; fi
 
 ext="$tmp/ext-qs"; rm -rf "$ext"; mkdir -p "$ext/keys" "$ext/artifacts" "$ext/ws"
 tar -xzf "$dir/meshstead-keys-$day.tar.gz" -C "$ext/keys"
 tar -xzf "$dir/meshstead-artifacts-$day.tar.gz" -C "$ext/artifacts"
 tar -xzf "$dir/meshstead-workspaces-$day.tar.gz" -C "$ext/ws"
 
-[[ -f "$ext/keys/keys/key.xml" && -f "$ext/keys/secrets/master-key" \
-   && "$(stat -c %a "$ext/keys/secrets/master-key")" == "400" ]] \
-  && ok || bad "quickstart keys archive missing key.xml or 0400 secrets file"
+if [[ -f "$ext/keys/keys/key.xml" && -f "$ext/keys/secrets/master-key" \
+      && "$(stat -c %a "$ext/keys/secrets/master-key")" == "400" ]]; then
+  ok
+else
+  bad "quickstart keys archive missing key.xml or 0400 secrets file"
+fi
 
-[[ -f "$ext/artifacts/artifacts/app1/blob" && -f "$ext/artifacts/artifacts/app-dbs/app1/data.db" \
-   && ! -e "$ext/artifacts/artifacts/app1/in-flight.partial" ]] \
-  && ok || bad "artifacts archive contents unexpected"
+if [[ -f "$ext/artifacts/artifacts/app1/blob" && -f "$ext/artifacts/artifacts/app-dbs/app1/data.db" \
+      && ! -e "$ext/artifacts/artifacts/app1/in-flight.partial" ]]; then
+  ok
+else
+  bad "artifacts archive contents unexpected"
+fi
 
 for keep in \
   "workspaces/w/$p_key/notes.partial" \
@@ -386,7 +458,7 @@ for keep in \
   "workspaces/w/$p_key/s-nested/keep.txt" \
   "workspaces/w/$r_key/room.txt" \
   "workspaces/w/$m_key/mcp.txt"; do
-  [[ -f "$ext/ws/$keep" ]] && ok || bad "workspaces archive wrongly dropped $keep"
+  if [[ -f "$ext/ws/$keep" ]]; then ok; else bad "workspaces archive wrongly dropped $keep"; fi
 done
 for drop in \
   "workspaces/w/$p_key.restoring.abcd" \
@@ -394,7 +466,7 @@ for drop in \
   "workspaces/w/$s_key" \
   "workspaces/c" \
   "$p_key/egress.sock"; do
-  [[ ! -e "$ext/ws/$drop" ]] && ok || bad "workspaces archive wrongly included $drop"
+  if [[ ! -e "$ext/ws/$drop" ]]; then ok; else bad "workspaces archive wrongly included $drop"; fi
 done
 
 # Hardened mode archives keys only even when /data/secrets exists.
@@ -402,8 +474,11 @@ dir="$tmp/rt-hardened"; rm -rf "$dir"
 run_backup "$dir" -- --hardened
 ext="$tmp/ext-h"; rm -rf "$ext"; mkdir -p "$ext"
 tar -xzf "$dir/meshstead-keys-$day.tar.gz" -C "$ext"
-[[ -f "$ext/keys/key.xml" && ! -e "$ext/secrets" ]] \
-  && ok || bad "hardened keys archive leaked /data/secrets"
+if [[ -f "$ext/keys/key.xml" && ! -e "$ext/secrets" ]]; then
+  ok
+else
+  bad "hardened keys archive leaked /data/secrets"
+fi
 
 # Quickstart without /data/secrets archives keys only.
 rm -rf "$tmp/fake-core-data/secrets"
@@ -411,8 +486,11 @@ dir="$tmp/rt-qs-nosecrets"; rm -rf "$dir"
 run_backup "$dir" -- --quickstart
 ext="$tmp/ext-qs-ns"; rm -rf "$ext"; mkdir -p "$ext"
 tar -xzf "$dir/meshstead-keys-$day.tar.gz" -C "$ext"
-[[ -f "$ext/keys/key.xml" && ! -e "$ext/secrets" ]] \
-  && ok || bad "quickstart keys archive without /data/secrets unexpected"
+if [[ -f "$ext/keys/key.xml" && ! -e "$ext/secrets" ]]; then
+  ok
+else
+  bad "quickstart keys archive without /data/secrets unexpected"
+fi
 
 # Restore /data/secrets for exit-code and staged restore tests.
 mkdir -m 0700 "$tmp/fake-core-data/secrets"
@@ -423,10 +501,13 @@ chmod 0400 "$tmp/fake-core-data/secrets/master-key"
 dir="$tmp/tar-e1"; rm -rf "$dir"
 run_backup "$dir" FAKE_TAR_EXIT_KEYS=1 FAKE_TAR_EXIT_ARTIFACTS=1 FAKE_TAR_EXIT_WORKSPACES=1 -- --quickstart
 code=$?
-(( code == 0 )) && [[ -f "$dir/meshstead-keys-$day.tar.gz" \
+if (( code == 0 )) && [[ -f "$dir/meshstead-keys-$day.tar.gz" \
    && -f "$dir/meshstead-artifacts-$day.tar.gz" \
-   && -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ok || bad "tar exit 1 was not tolerated ($code): $(cat "$tmp/out")"
+   && -f "$dir/meshstead-workspaces-$day.tar.gz" ]]; then
+  ok
+else
+  bad "tar exit 1 was not tolerated ($code): $(cat "$tmp/out")"
+fi
 
 # tar exit 2 fails cleanly with no .partial kept on keys, artifacts, and workspaces.
 for var_and_file in \
@@ -438,8 +519,11 @@ for var_and_file in \
   dir="$tmp/tar-e2-$var"; rm -rf "$dir"
   run_backup "$dir" "$var=2" -- --quickstart
   code=$?
-  (( code == 1 )) && [[ ! -e "$dir/$arch" && ! -e "$dir/$arch.partial" ]] \
-    && ok || bad "$var=2 did not fail cleanly ($code): $(ls -la "$dir")"
+  if (( code == 1 )) && [[ ! -e "$dir/$arch" && ! -e "$dir/$arch.partial" ]]; then
+    ok
+  else
+    bad "$var=2 did not fail cleanly ($code): $(ls -la "$dir")"
+  fi
 done
 
 # Non-destructive staged restore verification (matches spec §4.1).
@@ -459,6 +543,7 @@ wrong_tgz="$tmp/rt-qs/meshstead-artifacts-$day.tar.gz"
 
 staged_restore_keys() {
   local src="$1" archive="$2"
+  # shellcheck disable=SC2016
   sh -c '
     set -eu; d="$1"; rm -rf "$d/.restore-keys" "$d/.old-keys" "$d/.old-secrets"; mkdir -m 0700 "$d/.restore-keys"
     if ! tar -C "$d/.restore-keys" -xzf - || [ ! -d "$d/.restore-keys/keys" ]; then rm -rf "$d/.restore-keys"; exit 1; fi
@@ -470,6 +555,7 @@ staged_restore_keys() {
 
 staged_restore_artifacts() {
   local src="$1" archive="$2"
+  # shellcheck disable=SC2016
   sh -c '
     set -eu; d="$1"; rm -rf "$d/.restore-artifacts" "$d/.old-artifacts"; mkdir -m 0700 "$d/.restore-artifacts"
     if ! tar -C "$d/.restore-artifacts" -xzf - || [ ! -d "$d/.restore-artifacts/artifacts" ]; then rm -rf "$d/.restore-artifacts"; exit 1; fi
@@ -481,6 +567,7 @@ staged_restore_artifacts() {
 
 staged_restore_workspaces() {
   local src="$1" archive="$2"
+  # shellcheck disable=SC2016
   sh -c '
     set -eu; d="$1"; mkdir -m 0700 -p "$d/workspaces"; rm -rf "$d/.restore-ws" "$d/workspaces/.old-w"; mkdir -m 0700 "$d/.restore-ws"
     if ! tar -C "$d/.restore-ws" -xzf - || [ ! -d "$d/.restore-ws/workspaces/w" ]; then rm -rf "$d/.restore-ws"; exit 1; fi
@@ -491,28 +578,53 @@ staged_restore_workspaces() {
 }
 
 # Corrupt and wrong-kind archives must fail and leave live data intact.
-! staged_restore_keys "$restore_core" "$corrupt_tgz" && [[ -f "$restore_core/keys/live.xml" && -f "$restore_core/secrets/live" && -f "$restore_core/setup-token" ]] \
-  && ok || bad "corrupt keys archive damaged live data"
-! staged_restore_keys "$restore_core" "$wrong_tgz" && [[ -f "$restore_core/keys/live.xml" && -f "$restore_core/secrets/live" ]] \
-  && ok || bad "wrong-kind keys archive damaged live data"
-! staged_restore_artifacts "$restore_core" "$corrupt_tgz" && [[ -f "$restore_core/artifacts/live" && -d "$restore_core/knowledge-git" ]] \
-  && ok || bad "corrupt artifacts archive damaged live data"
-! staged_restore_workspaces "$restore_sandbox" "$corrupt_tgz" && [[ -f "$restore_sandbox/workspaces/w/live/file.txt" && -d "$restore_sandbox/workspaces/c/old-cp" ]] \
-  && ok || bad "corrupt workspaces archive damaged live data"
+if ! staged_restore_keys "$restore_core" "$corrupt_tgz" \
+   && [[ -f "$restore_core/keys/live.xml" && -f "$restore_core/secrets/live" && -f "$restore_core/setup-token" ]]; then
+  ok
+else
+  bad "corrupt keys archive damaged live data"
+fi
+if ! staged_restore_keys "$restore_core" "$wrong_tgz" \
+   && [[ -f "$restore_core/keys/live.xml" && -f "$restore_core/secrets/live" ]]; then
+  ok
+else
+  bad "wrong-kind keys archive damaged live data"
+fi
+if ! staged_restore_artifacts "$restore_core" "$corrupt_tgz" \
+   && [[ -f "$restore_core/artifacts/live" && -d "$restore_core/knowledge-git" ]]; then
+  ok
+else
+  bad "corrupt artifacts archive damaged live data"
+fi
+if ! staged_restore_workspaces "$restore_sandbox" "$corrupt_tgz" \
+   && [[ -f "$restore_sandbox/workspaces/w/live/file.txt" && -d "$restore_sandbox/workspaces/c/old-cp" ]]; then
+  ok
+else
+  bad "corrupt workspaces archive damaged live data"
+fi
 
 # Valid staged restores swap atomically and remove setup-token, knowledge-git, and workspaces/c.
-staged_restore_keys "$restore_core" "$tmp/rt-qs/meshstead-keys-$day.tar.gz" \
-  && [[ -f "$restore_core/keys/key.xml" && -f "$restore_core/secrets/master-key" \
-     && ! -e "$restore_core/keys/live.xml" && ! -e "$restore_core/setup-token" ]] \
-  && ok || bad "valid staged keys restore failed"
-staged_restore_artifacts "$restore_core" "$tmp/rt-qs/meshstead-artifacts-$day.tar.gz" \
-  && [[ -f "$restore_core/artifacts/app-dbs/app1/data.db" && ! -e "$restore_core/artifacts/live" \
-     && ! -e "$restore_core/knowledge-git" ]] \
-  && ok || bad "valid staged artifacts restore failed"
-staged_restore_workspaces "$restore_sandbox" "$tmp/rt-qs/meshstead-workspaces-$day.tar.gz" \
-  && [[ -f "$restore_sandbox/workspaces/w/$p_key/notes.partial" && ! -e "$restore_sandbox/workspaces/w/live" \
-     && ! -e "$restore_sandbox/workspaces/c" ]] \
-  && ok || bad "valid staged workspaces restore failed"
+if staged_restore_keys "$restore_core" "$tmp/rt-qs/meshstead-keys-$day.tar.gz" \
+   && [[ -f "$restore_core/keys/key.xml" && -f "$restore_core/secrets/master-key" \
+      && ! -e "$restore_core/keys/live.xml" && ! -e "$restore_core/setup-token" ]]; then
+  ok
+else
+  bad "valid staged keys restore failed"
+fi
+if staged_restore_artifacts "$restore_core" "$tmp/rt-qs/meshstead-artifacts-$day.tar.gz" \
+   && [[ -f "$restore_core/artifacts/app-dbs/app1/data.db" && ! -e "$restore_core/artifacts/live" \
+      && ! -e "$restore_core/knowledge-git" ]]; then
+  ok
+else
+  bad "valid staged artifacts restore failed"
+fi
+if staged_restore_workspaces "$restore_sandbox" "$tmp/rt-qs/meshstead-workspaces-$day.tar.gz" \
+   && [[ -f "$restore_sandbox/workspaces/w/$p_key/notes.partial" && ! -e "$restore_sandbox/workspaces/w/live" \
+      && ! -e "$restore_sandbox/workspaces/c" ]]; then
+  ok
+else
+  bad "valid staged workspaces restore failed"
+fi
 
 # --- 4. Compose engine selection ----------------------------------------------------------------------------
 # Build minimal PATH dirs containing system utilities but only selected engine binaries.
@@ -523,7 +635,9 @@ make_path_dir() {
   local cmd real
   for cmd in bash env dirname pwd date mkdir find mv rm du cut grep cat rsync sh tar gzip stat sleep; do
     real="$(command -v "$cmd" 2>/dev/null || true)"
-    [[ -n "$real" ]] && ln -s "$real" "$target/$cmd"
+    if [[ -n "$real" ]]; then
+      ln -s "$real" "$target/$cmd"
+    fi
   done
   for cmd in "$@"; do
     ln -s "$tmp/bin/$cmd" "$target/$cmd"
@@ -533,20 +647,26 @@ make_path_dir() {
 # docker on PATH -> docker compose.
 dir="$tmp/eng-docker"; rm -rf "$dir"
 run_backup "$dir" -- --quickstart
-grep -q '^docker compose ' "$STUB_LOG" && ! grep -q '^podman compose ' "$STUB_LOG" \
-  && ok || bad "default engine did not pick docker compose: $(cat "$STUB_LOG")"
+if grep -q '^docker compose ' "$STUB_LOG" && ! grep -q '^podman compose ' "$STUB_LOG"; then
+  ok
+else
+  bad "default engine did not pick docker compose: $(cat "$STUB_LOG")"
+fi
 
 # Only podman on PATH -> podman compose.
 make_path_dir "$tmp/path-podman" podman
 dir="$tmp/eng-podman-only"; rm -rf "$dir"; : > "$STUB_LOG"
-env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE \
+if env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE \
     -u MESHSTEAD_COMPOSE_FILE -u MESHSTEAD_BACKUP_ENGINE -u MESHSTEAD_SANDBOX_DIR \
     -u COMPOSE_FILE -u COMPOSE_PROJECT_NAME -u MESHSTEAD_ENGINE \
     PATH="$tmp/path-podman" MESHSTEAD_BACKUP_DIR="$dir" MESHSTEAD_SANDBOX_DIR="$tmp/no-host-sandbox" \
     FAKE_CORE_DATA="$tmp/fake-core-data" FAKE_SANDBOX_DATA="$tmp/fake-sandbox-data" INNER_BIN="$tmp/inner-bin" \
-    bash "$backup_script" --quickstart > "$tmp/out" 2>&1
-(( $? == 0 )) && grep -q '^podman compose ' "$STUB_LOG" \
-  && ok || bad "podman-only PATH did not pick podman compose: $(cat "$tmp/out" "$STUB_LOG")"
+    bash "$backup_script" --quickstart > "$tmp/out" 2>&1 \
+   && grep -q '^podman compose ' "$STUB_LOG"; then
+  ok
+else
+  bad "podman-only PATH did not pick podman compose: $(cat "$tmp/out" "$STUB_LOG")"
+fi
 
 # Neither docker nor podman on PATH -> exits 1 naming missing engine.
 make_path_dir "$tmp/path-none"
@@ -557,19 +677,28 @@ env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE
     PATH="$tmp/path-none" MESHSTEAD_BACKUP_DIR="$dir" MESHSTEAD_SANDBOX_DIR="$tmp/no-host-sandbox" \
     bash "$backup_script" --quickstart > "$tmp/out" 2>&1
 code=$?
-(( code == 1 )) && grep -q 'neither docker nor podman' "$tmp/out" \
-  && ok || bad "missing engines did not exit 1 ($code): $(cat "$tmp/out")"
+if (( code == 1 )) && grep -q 'neither docker nor podman' "$tmp/out"; then
+  ok
+else
+  bad "missing engines did not exit 1 ($code): $(cat "$tmp/out")"
+fi
 
 # --engine podman and MESHSTEAD_BACKUP_ENGINE=podman override docker.
 dir="$tmp/eng-flag"; rm -rf "$dir"
 run_backup "$dir" -- --quickstart --engine podman
-grep -q '^podman compose ' "$STUB_LOG" && ! grep -q '^docker compose ' "$STUB_LOG" \
-  && ok || bad "--engine podman did not override docker: $(cat "$STUB_LOG")"
+if grep -q '^podman compose ' "$STUB_LOG" && ! grep -q '^docker compose ' "$STUB_LOG"; then
+  ok
+else
+  bad "--engine podman did not override docker: $(cat "$STUB_LOG")"
+fi
 
 dir="$tmp/eng-env"; rm -rf "$dir"
 run_backup "$dir" MESHSTEAD_BACKUP_ENGINE=podman -- --quickstart
-grep -q '^podman compose ' "$STUB_LOG" && ! grep -q '^docker compose ' "$STUB_LOG" \
-  && ok || bad "MESHSTEAD_BACKUP_ENGINE=podman did not override docker: $(cat "$STUB_LOG")"
+if grep -q '^podman compose ' "$STUB_LOG" && ! grep -q '^docker compose ' "$STUB_LOG"; then
+  ok
+else
+  bad "MESHSTEAD_BACKUP_ENGINE=podman did not override docker: $(cat "$STUB_LOG")"
+fi
 
 # --engine podman when podman is absent from PATH -> exits 2.
 make_path_dir "$tmp/path-docker" docker
@@ -580,15 +709,21 @@ env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u MESHSTEAD_BACKUP_MODE
     PATH="$tmp/path-docker" MESHSTEAD_BACKUP_DIR="$dir" MESHSTEAD_SANDBOX_DIR="$tmp/no-host-sandbox" \
     bash "$backup_script" --quickstart --engine podman > "$tmp/out" 2>&1
 code=$?
-(( code == 2 )) && grep -q 'podman was requested' "$tmp/out" \
-  && ok || bad "--engine podman without podman did not exit 2 ($code): $(cat "$tmp/out")"
+if (( code == 2 )) && grep -q 'podman was requested' "$tmp/out"; then
+  ok
+else
+  bad "--engine podman without podman did not exit 2 ($code): $(cat "$tmp/out")"
+fi
 
 # MESHSTEAD_ENGINE=podman in deploy/.env with docker on PATH still uses docker compose.
 printf 'MESHSTEAD_ENGINE=podman\n' > "$tmp/repo/deploy/.env"
 dir="$tmp/eng-ignore-dotenv"; rm -rf "$dir"
 run_backup "$dir" -- --quickstart
-grep -q '^docker compose ' "$STUB_LOG" && ! grep -q '^podman compose ' "$STUB_LOG" \
-  && ok || bad "MESHSTEAD_ENGINE=podman in .env wrongly affected backup.sh: $(cat "$STUB_LOG")"
+if grep -q '^docker compose ' "$STUB_LOG" && ! grep -q '^podman compose ' "$STUB_LOG"; then
+  ok
+else
+  bad "MESHSTEAD_ENGINE=podman in .env wrongly affected backup.sh: $(cat "$STUB_LOG")"
+fi
 rm -f "$tmp/repo/deploy/.env"
 
 # --- 5. Partial failures, rsync, pruning & SIGTERM cleanup --------------------------------------------------
@@ -597,30 +732,45 @@ dir="$tmp/partial"; rm -rf "$dir"; mkdir -p "$dir/meshstead-workspaces-keepdir"
 age "$dir/meshstead-workspaces-keepdir" $(( 99 * 1440 ))
 run_backup "$dir" FAKE_PG_EXIT=1 MESHSTEAD_BACKUP_OFFBOX=nas:/dest/ -- --quickstart
 code=$?
-(( code == 1 )) && ok || bad "partial postgres failure exited $code (want 1)"
-[[ ! -e "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-$day.dump.partial" ]] \
-  && ok || bad "partial postgres failure left dump or .partial behind"
-[[ -f "$dir/meshstead-keys-$day.tar.gz" \
-   && -f "$dir/meshstead-artifacts-$day.tar.gz" \
-   && -f "$dir/meshstead-workspaces-$day.tar.gz" ]] \
-  && ok || bad "partial postgres failure did not finish remaining 3 archives"
+if (( code == 1 )); then ok; else bad "partial postgres failure exited $code (want 1)"; fi
+if [[ ! -e "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-$day.dump.partial" ]]; then
+  ok
+else
+  bad "partial postgres failure left dump or .partial behind"
+fi
+if [[ -f "$dir/meshstead-keys-$day.tar.gz" \
+      && -f "$dir/meshstead-artifacts-$day.tar.gz" \
+      && -f "$dir/meshstead-workspaces-$day.tar.gz" ]]; then
+  ok
+else
+  bad "partial postgres failure did not finish remaining 3 archives"
+fi
 rsync_line="$(grep '^rsync ' "$STUB_LOG" || true)"
-[[ "$rsync_line" == *"meshstead-keys-$day.tar.gz"* \
-   && "$rsync_line" == *"meshstead-artifacts-$day.tar.gz"* \
-   && "$rsync_line" == *"meshstead-workspaces-$day.tar.gz"* \
-   && "$rsync_line" != *"meshstead-$day.dump"* ]] \
-  && ok || bad "rsync did not copy exactly the 3 created files: $rsync_line"
-[[ ! -e "$dir/meshstead-workspaces-old.tar.gz" && -d "$dir/meshstead-workspaces-keepdir" ]] \
-  && ok || bad "pruning did not delete expired workspaces file or wrongly deleted directory"
+if [[ "$rsync_line" == *"meshstead-keys-$day.tar.gz"* \
+      && "$rsync_line" == *"meshstead-artifacts-$day.tar.gz"* \
+      && "$rsync_line" == *"meshstead-workspaces-$day.tar.gz"* \
+      && "$rsync_line" != *"meshstead-$day.dump"* ]]; then
+  ok
+else
+  bad "rsync did not copy exactly the 3 created files: $rsync_line"
+fi
+if [[ ! -e "$dir/meshstead-workspaces-old.tar.gz" && -d "$dir/meshstead-workspaces-keepdir" ]]; then
+  ok
+else
+  bad "pruning did not delete expired workspaces file or wrongly deleted directory"
+fi
 
 # SIGTERM mid-write removes .partial, does not promote final archive, and exits non-zero.
 dir="$tmp/sigterm"; rm -rf "$dir"
 run_backup "$dir" FAKE_TERM_ON_PG=1 -- --quickstart
 code=$?
-(( code != 0 )) && [[ ! -e "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-$day.dump.partial" ]] \
-  && ok || bad "SIGTERM mid-write exited $code or left dump/.partial: $(ls -la "$dir" 2>&1)"
+if (( code != 0 )) && [[ ! -e "$dir/meshstead-$day.dump" && ! -e "$dir/meshstead-$day.dump.partial" ]]; then
+  ok
+else
+  bad "SIGTERM mid-write exited $code or left dump/.partial: $(ls -la "$dir" 2>&1)"
+fi
 
 # --- syntax check -------------------------------------------------------------------------------------------
-bash -n "$root/deploy/backup.sh" && ok || bad "bash -n deploy/backup.sh"
+if bash -n "$root/deploy/backup.sh"; then ok; else bad "bash -n deploy/backup.sh"; fi
 
 if (( fail == 0 )); then echo "quickstart_backup_test: $checks checks passed"; else echo "quickstart_backup_test: $fail of $checks checks FAILED" >&2; exit 1; fi

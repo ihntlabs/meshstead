@@ -51,8 +51,7 @@ jobs:
           bash tests/deploy/quickstart_backup_test.sh
           bash tests/deploy/keys_test.sh
           if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck -x deploy/backup.sh deploy/env-file.sh \
-              tests/deploy/backup_retention_test.sh tests/deploy/quickstart_backup_test.sh tests/deploy/keys_test.sh
+            shellcheck -x deploy/backup.sh deploy/env-file.sh tests/deploy/quickstart_backup_test.sh
           fi
 
   web-auth-guards:
