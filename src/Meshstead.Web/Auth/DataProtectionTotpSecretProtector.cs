@@ -16,8 +16,16 @@ public sealed class DataProtectionTotpSecretProtector(IDataProtectionProvider pr
     public string Protect(Guid personId, ReadOnlySpan<byte> secretBytes)
     {
         var protector = CreateProtector(personId);
-        var protectedBytes = protector.Protect(secretBytes.ToArray());
-        return Base64Url.EncodeToString(protectedBytes);
+        var buffer = secretBytes.ToArray();
+        try
+        {
+            var protectedBytes = protector.Protect(buffer);
+            return Base64Url.EncodeToString(protectedBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
     }
 
     public bool TryUnprotect(Guid personId, string protectedSecret, out byte[] secretBytes)

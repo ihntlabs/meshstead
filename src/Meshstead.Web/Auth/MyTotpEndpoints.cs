@@ -513,7 +513,8 @@ public static class TotpDisableEndpoint
         if (await w.ExecuteAsync(deleteCmd, ct) != 1)
             return (SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle), []);
 
-        await TotpEndpointHelpers.RotateSecurityStampAsync(users, db, login);
+        if (!await TotpEndpointHelpers.RotateSecurityStampAsync(users, db, login))
+            return (SignIns.Refused(StatusCodes.Status409Conflict, SignInRules.ConcurrencyConflictTitle), []);
         await SignIns.ResetFailuresAsync(db, login.Id);
 
         var currentAmr = context.User.FindFirstValue("amr");

@@ -321,7 +321,9 @@ public class TotpAuthTests(MeshsteadFixture f) : IAsyncLifetime
         await using var scope = f.Host.Services.CreateAsyncScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>();
         var user = (await users.FindByIdAsync(jeff.PersonId.ToString()))!;
-        user.AccessFailedCount.ShouldBe(0);
+        // 0 when the loser hits Marten ConcurrencyException; 1 if thread scheduling ran its LoadAsync strictly after commit (replayed step).
+        user.AccessFailedCount.ShouldBeLessThanOrEqualTo(1);
+        (await users.IsLockedOutAsync(user)).ShouldBeFalse();
     }
 
     [Fact]
@@ -806,5 +808,113 @@ public class TotpAuthTests(MeshsteadFixture f) : IAsyncLifetime
         var statuses = results.Select(r => r.Context.Response.StatusCode).ToArray();
         statuses.All(s => s is 200 or 204 or 400 or 409).ShouldBeTrue($"unexpected statuses: {string.Join(", ", statuses)}");
         statuses.ShouldNotBe([200, 204]); // Never allow both to silently succeed!
+    }
+
+    [Fact]
+    public async Task peer_admin_can_reset_another_admins_totp()
+    {
+        var setup = await f.SetupOrgAsync("Admin");
+        var peer = await f.AddPersonAsync(setup.PersonId, "PeerAdmin", role: OrgRole.Admin);
+        await PasswordLogins.CreateAsync(f, setup.PersonId, "admin.one", Password);
+        await PasswordLogins.CreateAsync(f, peer.PersonId, "admin.two", Password);
+        await EnrollWithCookieAsync(peer.PersonId);
+
+        var tracked = await f.Host.TrackActivity().WaitForMessageToBeReceivedAt<NotifySecurityEvent>(f.Host).ExecuteAndWaitAsync(async Task (_) =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.Post.Url($"/api/admin/people/{peer.PersonId}/reset-totp");
+                s.StatusCodeShouldBe(204);
+            });
+        });
+
+        tracked.Sent.MessagesOf<NotifySecurityEvent>()
+            .Any(m => m.PersonId == peer.PersonId && m.Kind == SecurityAlertKind.TotpResetByAdmin)
+            .ShouldBeTrue();
+        (await LoadTotpAsync(peer.PersonId)).ShouldBeNull();
+        (await LoadSessionsAsync(peer.PersonId)).ShouldBeEmpty();
+        await using var q = Store.QuerySession();
+        (await q.Query<OrgAudit>().AnyAsync(a => a.Kind == OrgAuditKind.PersonTotpReset && a.Subject == peer.PersonId && a.Actor == setup.PersonId))
+            .ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task disable_totp_is_allowed_under_sso_only_while_setup_and_regenerate_are_refused()
+    {
+        var setup = await f.SetupOrgAsync("Admin");
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", Password);
+        var (secret, _, recoveryCodes, authCookie) = await EnrollWithCookieAsync(jeff.PersonId);
+
+        Guid orgId;
+        await using (var q = Store.QuerySession())
+            orgId = (await q.LoadAsync<Person>(setup.PersonId))!.OrgId;
+        await EnableSsoOnlyAsync(orgId);
+
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", authCookie);
+            s.Post.Url("/api/me/totp/setup");
+            s.StatusCodeShouldBe(403);
+        });
+
+        f.Clock.Advance(TimeSpan.FromSeconds(30));
+        var code = TotpAuthenticator.ComputeCode(secret, TotpAuthenticator.GetTimeStep(f.Clock.GetUtcNow()));
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", authCookie);
+            s.Post.Json(new { code }).ToUrl("/api/me/totp/recovery-codes/regenerate");
+            s.StatusCodeShouldBe(403);
+        });
+
+        var disableRes = await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", authCookie);
+            s.Post.Json(new { code = recoveryCodes[0] }).ToUrl("/api/me/totp/disable");
+            s.StatusCodeShouldBe(204);
+        });
+        var downgraded = CookiePair(FindSetCookie(disableRes.Context.Response, "meshstead.auth").ShouldNotBeNull());
+        UnprotectAuthCookie(downgraded).Principal.FindFirstValue("amr").ShouldBe("pwd");
+        (await LoadTotpAsync(jeff.PersonId)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task password_reverify_accepts_single_use_recovery_code_and_rejects_reuse()
+    {
+        var setup = await f.SetupOrgAsync("Admin");
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", Password);
+        var (_, _, recoveryCodes, authCookie) = await EnrollWithCookieAsync(jeff.PersonId);
+
+        f.Clock.Advance(TimeSpan.FromMinutes(11));
+
+        var ok = await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", authCookie);
+            s.Post.Json(new { password = Password, code = recoveryCodes[0] }).ToUrl("/api/me/reverify/password");
+            s.StatusCodeShouldBe(204);
+        });
+        var refreshed = CookiePair(FindSetCookie(ok.Context.Response, "meshstead.auth").ShouldNotBeNull());
+        UnprotectAuthCookie(refreshed).Principal.FindFirstValue("amr").ShouldBe(SignIns.PasswordTotpAmr);
+        (await LoadTotpAsync(jeff.PersonId)).ShouldNotBeNull().RecoveryCodes.Count.ShouldBe(9);
+
+        // Reusing the consumed recovery code fails with 400.
+        await f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = TestAddresses.Next());
+            s.WithRequestHeader(TestAuthHandler.UseCookieHeader, "1");
+            s.WithRequestHeader("Cookie", refreshed);
+            s.Post.Json(new { password = Password, code = recoveryCodes[0] }).ToUrl("/api/me/reverify/password");
+            s.StatusCodeShouldBe(400);
+        });
     }
 }
