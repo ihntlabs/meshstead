@@ -1,7 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Marten;
-using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -494,13 +492,24 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         var capped = await ExecutedAsync(await PrivateAsync(fam, "list_files", "{}", callId: "c2"));
 
         few.Content.ShouldBe("a.txt  1\nb.txt  1\nc.txt  1\n[first 3 entries]");
-        var lines = capped.Content.Split('\n');
+        var cappedText = await FullTextAsync(capped);
+        var lines = cappedText.Split('\n');
         lines[^1].ShouldBe("[first 1,003 entries]");
         // At the cap itself the line reads as the brief gives it.
         var atCap = Enumerable.Range(0, SandboxLimits.MaxEntries).ToDictionary(i => $"g{i:D4}.txt", _ => "");
         Sandbox.Files[key] = atCap;
         var exact = await ExecutedAsync(await PrivateAsync(fam, "list_files", "{}", callId: "c3"));
-        exact.Content.Split('\n')[^1].ShouldBe("[first 1,000 entries]");
+        (await FullTextAsync(exact)).Split('\n')[^1].ShouldBe("[first 1,000 entries]");
+    }
+
+    private async Task<string> FullTextAsync(ToolExecuted reply)
+    {
+        reply.Truncated.ShouldBeFalse();
+        reply.ContentId.ShouldNotBeNull();
+        await using var q = f.Query();
+        var artifact = (await q.LoadAsync<Artifact>(reply.ContentId)).ShouldNotBeNull();
+        reply.ContentLength.ShouldBe(artifact.Text.Length);
+        return artifact.Text;
     }
 
     [Fact]

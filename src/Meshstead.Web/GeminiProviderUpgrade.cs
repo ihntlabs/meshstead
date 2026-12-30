@@ -5,7 +5,6 @@ using Meshstead.Memories;
 using Meshstead.Providers;
 using Meshstead.Providers.Gemini;
 using Meshstead.Voice;
-using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web;
 

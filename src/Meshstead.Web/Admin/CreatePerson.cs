@@ -7,7 +7,6 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
-using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
 using Wolverine;
 using Wolverine.Http;

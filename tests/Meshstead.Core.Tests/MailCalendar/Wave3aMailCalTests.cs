@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using Meshstead.Jobs;
 using Meshstead.MailCalendar;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.MailCalendar;
 

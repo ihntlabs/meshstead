@@ -1,7 +1,6 @@
 using Meshstead.Devices;
 using Meshstead.Plugins.HomeAssistant;
 using Meshstead.Tools;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.HomeAssistant;
 

@@ -1,4 +1,3 @@
-using System.Text;
 using Meshstead.Devices;
 using Meshstead.Node;
 using Meshstead.NodeProtocol;

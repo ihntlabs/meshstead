@@ -8,7 +8,6 @@ using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
-using Wolverine.Marten;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.SystemMail;

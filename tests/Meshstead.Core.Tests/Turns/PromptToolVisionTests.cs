@@ -3,7 +3,6 @@ using System.Text.Json;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Messages;
-using Meshstead.Orgs;
 using Meshstead.Providers.Anthropic;
 using Meshstead.Rooms;
 using Meshstead.Tools;

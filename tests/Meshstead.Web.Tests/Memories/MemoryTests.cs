@@ -1,10 +1,7 @@
 using System.Text.Json;
-using Alba;
-using Marten;
 using Meshstead.Memories;
 using Microsoft.Extensions.AI;
 using Meshstead.Messages;
-using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Web.Memories;
@@ -312,6 +309,8 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello again");
-        Described().ShouldStartWith("Remember one lasting fact or preference");
+        var defaultDescription = f.Host.Services.GetRequiredService<IToolCatalog>().All.Single(t => t.Name == MemoryTools.Save).Description;
+        defaultDescription.ShouldNotBe(MemoryTools.SaveWhenLearning);
+        Described().ShouldBe(defaultDescription);
     }
 }

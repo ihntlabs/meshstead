@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bobcat;
 using Bobcat.Xunit;
-using Marten;
 using Meshstead.Connections;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.Channels;
-using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Tests.Egress;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;

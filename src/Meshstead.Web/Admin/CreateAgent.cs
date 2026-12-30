@@ -2,7 +2,6 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
-using Meshstead.Connections;
 using Meshstead.Knowledge;
 using Meshstead.Orgs;
 using Meshstead.Providers;

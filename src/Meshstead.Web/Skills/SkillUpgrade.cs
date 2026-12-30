@@ -1,7 +1,6 @@
 using Marten;
 using Marten.Schema;
 using Meshstead.Skills;
-using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Skills;
 

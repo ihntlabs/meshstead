@@ -1,4 +1,3 @@
-using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
@@ -8,7 +7,6 @@ using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Web.Channels;
-using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Channels;

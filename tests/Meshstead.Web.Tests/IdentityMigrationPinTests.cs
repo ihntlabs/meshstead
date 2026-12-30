@@ -1,6 +1,5 @@
 using Meshstead.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Meshstead.Web.Tests;

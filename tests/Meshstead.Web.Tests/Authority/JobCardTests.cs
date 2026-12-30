@@ -1,9 +1,7 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
-using Meshstead.Skills;
 using Meshstead.Tools;
 using Wolverine;
 using Wolverine.Tracking;
@@ -342,7 +340,10 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
 
     // ---------------------------------------------------------------- How far a card reaches
 
-    /// <summary>Every card a job asks on is approved once or not at all: none offers the reply or always, and asking for either is a 400.</summary>
+    /// <summary>
+    /// Checked jobs (update/resume with checks) are approved once or not at all: neither offers the reply or always, and asking for either is a 400.
+    /// Plain private creates offer the reply (<c>job:plain</c>) since PR #389 (<c>5811146a</c>), but still never offer always.
+    /// </summary>
     [Fact]
     public async Task a_card_for_a_job_offers_no_reply_or_always()
     {
@@ -374,16 +375,25 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
         cards.Select(c => c.CallId).Order().ShouldBe(["c1", "c2", "c3"]);
         foreach (var card in cards)
         {
-            (card.TurnKey, card.TurnLabel, card.StandingKey, card.StandingLabel).ShouldBe((null, null, null, null), card.CallId);
-            (await DecideAsync(w.MemberA, thread, card, "grant", "turn")).Status.ShouldBe(400, card.CallId);
+            if (card.CallId == "c1")
+            {
+                (card.TurnKey, card.TurnLabel, card.StandingKey, card.StandingLabel).ShouldBe(
+                    ("job:plain", "Set up or change plain private schedules in the rest of this reply", null, null), card.CallId);
+            }
+            else
+            {
+                (card.TurnKey, card.TurnLabel, card.StandingKey, card.StandingLabel).ShouldBe((null, null, null, null), card.CallId);
+                (await DecideAsync(w.MemberA, thread, card, "grant", "turn")).Status.ShouldBe(400, card.CallId);
+            }
             var always = await DecideAsync(w.MemberA, thread, card, "grant", "always");
             always.Status.ShouldBe(400, card.CallId);
             Title(always.Body).ShouldBe(CantWiden, card.CallId);
         }
         foreach (var shown in await CardsAsync(w.MemberA, thread))
         {
+            var isPlain = shown.GetProperty("callId").GetString() == "c1";
             (shown.GetProperty("canApprove").GetBoolean(), shown.GetProperty("canDeny").GetBoolean()).ShouldBe((true, true));
-            (shown.GetProperty("canAllowTurn").GetBoolean(), shown.GetProperty("canAlwaysAllow").GetBoolean()).ShouldBe((false, false));
+            (shown.GetProperty("canAllowTurn").GetBoolean(), shown.GetProperty("canAlwaysAllow").GetBoolean()).ShouldBe((isPlain, false));
         }
         var current = (await f.AllJobsAsync()).Where(j => j.Name != "Warmup").OrderBy(j => j.Name).ToList();
         foreach (var (was, now) in before.OrderBy(j => j.Name).Zip(current))

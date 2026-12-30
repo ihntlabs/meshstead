@@ -1,5 +1,3 @@
-using Meshstead.Sandbox.MicroVm;
-
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>

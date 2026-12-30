@@ -1,5 +1,4 @@
 using Meshstead.GuestProtocol;
-using Meshstead.Sandbox.MicroVm;
 
 namespace Meshstead.Sandbox.MicroVm.Tests;
 

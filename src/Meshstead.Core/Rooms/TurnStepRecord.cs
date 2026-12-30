@@ -1,4 +1,3 @@
-using JasperFx;
 using JasperFx.Core;
 using JasperFx.Events;
 using Marten.Events.Projections;

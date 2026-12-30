@@ -9,7 +9,6 @@ using Meshstead.Plugins;
 using Meshstead.Subagents;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
-using Wolverine.Marten;
 
 namespace Meshstead.Tools.Subagents;
 

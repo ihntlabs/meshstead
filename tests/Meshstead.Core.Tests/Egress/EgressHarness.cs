@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using Meshstead.Connections;
@@ -9,7 +8,6 @@ using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Tools.Git;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests.Egress;
 

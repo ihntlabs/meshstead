@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Marten;
@@ -8,7 +7,6 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Web.Chat;
-using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Wolverine;

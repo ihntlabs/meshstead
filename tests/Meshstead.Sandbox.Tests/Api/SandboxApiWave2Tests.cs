@@ -4,7 +4,6 @@ using System.Net.Http.Json;
 using System.Text;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Sandbox.Tests.Api;

@@ -1,8 +1,6 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using Alba;
-using Marten;
 using Meshstead.Agents;
 using Meshstead.ApiKeys;
 using Meshstead.Apps;
@@ -21,11 +19,9 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Skills;
-using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Meshstead.Web.Lifecycle;
 using Meshstead.WorkspaceBindings;
-using Microsoft.Extensions.DependencyInjection;
 
 using static Meshstead.Web.Tests.SkillTestData;
 

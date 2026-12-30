@@ -1,5 +1,3 @@
-using System.Net;
-
 namespace Meshstead.Tools;
 
 /// <summary>Gives <c>web_search</c> the invoker its searches are sent through. Tests replace it.</summary>

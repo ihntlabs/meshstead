@@ -5,7 +5,6 @@ using Meshstead.Voice;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Voice;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Wolverine.Http;
 
 namespace Meshstead.Web.OpenAiApi;

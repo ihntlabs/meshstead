@@ -1,9 +1,7 @@
 using System.Text.Json;
-using Marten;
 using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Tools;
-using Microsoft.Extensions.DependencyInjection;
 using static Meshstead.Web.Tests.ListTestData;
 
 namespace Meshstead.Web.Tests.Api;
@@ -161,6 +159,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
             ["mcp_register_server"] = [(Args(new { name = "Demo", slug = "demo", transport = "http", url = "https://mcp.example.com/mcp" }), $"org:{_org}")],
             ["mcp_enable_tools"] = [(Args(new { server_slug = "demo", tools = new[] { "ping" } }), $"org:{_org}")],
             ["admin_manage_agent"] = [(Args(new { action = "create", id = "helper", display_name = "Helper", provider = "echo", model = "echo-1" }), $"org:{_org}")],
+            ["admin_manage_mcp"] = [(Args(new { action = "delete", slug = "demo" }), $"org:{_org}")],
         };
 
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();

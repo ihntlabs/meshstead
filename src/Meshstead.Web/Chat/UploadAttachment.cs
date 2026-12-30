@@ -2,7 +2,6 @@ using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;

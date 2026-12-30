@@ -1,6 +1,5 @@
 using Marten;
 using Meshstead.Agents;
-using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;

@@ -1,5 +1,4 @@
 using JasperFx;
-using Marten;
 using Marten.Services;
 
 namespace Meshstead.Web.Tests;

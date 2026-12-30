@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using Marten;
 using Meshstead.Channels;
 using Meshstead.Web.Channels.Bridges;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Meshstead.Web.Channels;

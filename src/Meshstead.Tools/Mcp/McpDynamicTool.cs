@@ -1,6 +1,5 @@
 using System.Text;
 using Meshstead.Artifacts;
-using Meshstead.Connections;
 using Meshstead.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;

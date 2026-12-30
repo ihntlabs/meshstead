@@ -1,7 +1,5 @@
-using Meshstead.Web;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Auth;
 

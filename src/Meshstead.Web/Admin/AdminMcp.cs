@@ -3,7 +3,6 @@ using System.Net.Sockets;
 using System.Text;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Connections;
 using Meshstead.Mcp;
@@ -17,7 +16,6 @@ using Meshstead.Web.Connections;
 using Meshstead.Web.OAuth;
 using Wolverine;
 using Wolverine.Http;
-using Wolverine.Marten;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;

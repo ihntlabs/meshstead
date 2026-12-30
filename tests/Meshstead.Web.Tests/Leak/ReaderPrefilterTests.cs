@@ -1,4 +1,3 @@
-using Npgsql;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 

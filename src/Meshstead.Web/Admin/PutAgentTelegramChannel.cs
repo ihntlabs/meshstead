@@ -5,7 +5,6 @@ using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Meshstead.Secrets;
 using Meshstead.Web.Auth;
-using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;

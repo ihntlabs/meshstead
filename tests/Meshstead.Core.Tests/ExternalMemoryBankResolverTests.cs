@@ -1,10 +1,8 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using Meshstead.Memories;
 using Meshstead.Secrets;
 using Microsoft.Extensions.Logging.Abstractions;
-using Shouldly;
 
 namespace Meshstead.Core.Tests;
 

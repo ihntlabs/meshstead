@@ -1,5 +1,4 @@
 using System.Runtime.Versioning;
-using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Sandbox.Tests.Egress;
 using Meshstead.TestSupport;

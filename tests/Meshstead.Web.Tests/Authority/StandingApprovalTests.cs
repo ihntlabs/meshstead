@@ -1,8 +1,5 @@
 using System.Text.Json;
-using Marten;
 using Microsoft.Extensions.AI;
-using Meshstead.Messages;
-using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
@@ -244,7 +241,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var h = await f.CreateSharedRoomAsync(fam.Jeff, "Chores room", [fam.Jeff, fam.Amanda], ["jules"]);
         var chores = await f.SeedListAsync(org, $"room:{h}", "Chores", fam.Jeff, "sweep");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules add the mop", Add("c1", "Chores", "mop"));
-        (card.Target, card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe(($"room:{h}", null, $"list:{chores.Id}", "Change the list “Chores”"));
+        (card.Target, card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe(($"room:{h}", $"list:{chores.Id}", $"list:{chores.Id}", "Change the list “Chores”"));
 
         // The same tool, target and key; another asker.
         var turn = LatestTurn(await AskAsync(fam.Amanda, fam.GThread, "@jules add the bucket", new FakeStep(Calls: [Add("c1", "Chores", "bucket")])));
@@ -862,7 +859,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var groceries = await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
-        (card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe((null, $"list:{groceries.Id}", "Change the list “Groceries”"));
+        (card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe(($"list:{groceries.Id}", $"list:{groceries.Id}", "Change the list “Groceries”"));
 
         var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Add butter.", new FakeStep(Calls: [Add("c1", "groceries", "butter")])));
 

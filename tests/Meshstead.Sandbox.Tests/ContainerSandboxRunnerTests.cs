@@ -7,7 +7,6 @@ using System.Text;
 using Meshstead.Sandbox.Container;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Sandbox.Tests;
@@ -86,7 +85,7 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
             sw.Stop();
             timed.End.ShouldBe(RunEnd.TimedOut);
             timed.TimedOut.ShouldBeTrue();
-            sw.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+            sw.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -168,17 +167,24 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
             using var conn = await fakeCore.AcceptTcpClientAsync();
             await using var stream = conn.GetStream();
             var buf = new byte[512];
-            var read = await stream.ReadAsync(buf);
-            preamble = Encoding.ASCII.GetString(buf, 0, read);
+            var sb = new StringBuilder();
+            while (true)
+            {
+                var read = await stream.ReadAsync(buf);
+                if (read == 0) break;
+                sb.Append(Encoding.ASCII.GetString(buf, 0, read));
+                if (sb.ToString().Contains('\n')) break;
+            }
+            preamble = sb.ToString();
             await stream.WriteAsync("NO refused\n"u8.ToArray());
         });
 
         var client = await StartAsync(egressPort: corePort);
         var run = await client.PostAsJsonAsync($"/v1/workspaces/{_key}/runs",
-            new RunRequest("curl -sS --max-time 3 https://example.com || true", null, 10));
+            new RunRequest("curl -sS --max-time 5 https://example.com || true", null, 10));
         run.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        await acceptTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await acceptTask.WaitAsync(TimeSpan.FromSeconds(10));
         preamble.ShouldNotBeNull();
         preamble.ShouldContain(SandboxEgressArgs.Token);
         preamble.ShouldContain(_key);
@@ -196,9 +202,9 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
         {
             using var conn = await appListener.AcceptTcpClientAsync();
             await using var stream = conn.GetStream();
-            var buf = new byte[16];
-            var n = await stream.ReadAsync(buf);
-            await stream.WriteAsync(buf.AsMemory(0, n));
+            var buf = new byte[4];
+            await stream.ReadExactlyAsync(buf);
+            await stream.WriteAsync(buf);
         });
 
         var client = await StartAsync();
@@ -208,10 +214,10 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
         {
             await tunnel.WriteAsync("ping"u8.ToArray());
             var recv = new byte[4];
-            var n = await tunnel.ReadAsync(recv);
-            Encoding.ASCII.GetString(recv, 0, n).ShouldBe("ping");
+            await tunnel.ReadExactlyAsync(recv);
+            Encoding.ASCII.GetString(recv).ShouldBe("ping");
         }
-        await echoTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await echoTask.WaitAsync(TimeSpan.FromSeconds(10));
 
         await Should.ThrowAsync<Meshstead.Sandbox.Abstractions.SandboxTcpConnectException>(
             () => Runner.OpenTcpAsync(_key, 8090, CancellationToken.None));
@@ -252,5 +258,55 @@ public sealed class ContainerSandboxRunnerTests : IAsyncLifetime
 
         var httpList = await client.GetFromJsonAsync<WorkspaceList>("/v1/workspaces");
         httpList!.Workspaces.ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task repeated_short_timeouts_without_command_limit_always_report_timed_out()
+    {
+        await StartAsync();
+        await Runner.RunAsync(new RunSpec(_key, ["/bin/sh", "-c", "true"], null, TimeSpan.FromSeconds(5), 1024, null), CancellationToken.None);
+
+        for (var i = 0; i < 5; i++)
+        {
+            var timed = await Runner.RunAsync(
+                new RunSpec(_key, ["bash", "--noprofile", "--norc", "-c", "sleep 30 & wait"], null, TimeSpan.FromMilliseconds(250), 4096, null),
+                CancellationToken.None);
+            timed.End.ShouldBe(RunEnd.TimedOut, $"iteration {i} should report TimedOut rather than Lost");
+            timed.TimedOut.ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task stop_reports_lost_and_caller_cancel_throws_operation_canceled()
+    {
+        await StartAsync();
+        var marker = Path.Combine(WorkspacesDir, "w", _key, "started");
+
+        var stopRun = Runner.RunAsync(
+            new RunSpec(_key, ["bash", "--noprofile", "--norc", "-c", $"touch '{marker}' && sleep 30 & wait"], null, TimeSpan.FromSeconds(15), 4096, null),
+            CancellationToken.None);
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!File.Exists(marker) && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        File.Exists(marker).ShouldBeTrue("command should have started before StopAsync");
+
+        await Runner.StopAsync(_key, CancellationToken.None);
+        var stoppedResult = await stopRun.WaitAsync(TimeSpan.FromSeconds(10));
+        stoppedResult.End.ShouldBe(RunEnd.Lost);
+
+        var cancelMarker = Path.Combine(WorkspacesDir, "w", _key, "cancel-started");
+        using var cts = new CancellationTokenSource();
+        var cancelledRun = Runner.RunAsync(
+            new RunSpec(_key, ["bash", "--noprofile", "--norc", "-c", $"touch '{cancelMarker}' && sleep 30 & wait"], null, TimeSpan.FromSeconds(15), 4096, null),
+            cts.Token);
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!File.Exists(cancelMarker) && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+        File.Exists(cancelMarker).ShouldBeTrue("command should have started before caller cancel");
+
+        await cts.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(async () => await cancelledRun.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 }

@@ -3,7 +3,6 @@ using Meshstead.Agent.Subagents;
 using Meshstead.Subagents;
 using Meshstead.Tools;
 using Meshstead.Tools.Subagents;
-using Shouldly;
 
 namespace Meshstead.Core.Tests.Subagents;
 

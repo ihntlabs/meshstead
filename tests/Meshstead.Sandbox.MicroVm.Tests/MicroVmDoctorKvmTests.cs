@@ -1,5 +1,4 @@
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.MicroVm;
 
 namespace Meshstead.Sandbox.MicroVm.Tests;
 

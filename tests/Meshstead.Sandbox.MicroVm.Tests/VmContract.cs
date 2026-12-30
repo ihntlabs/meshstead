@@ -1,7 +1,6 @@
 using System.Net.Http.Headers;
 using Alba;
 using Microsoft.Extensions.DependencyInjection;
-using Meshstead.Sandbox.MicroVm;
 using Meshstead.TestSupport;
 using Meshstead.TestSupport.SandboxContract;
 using Microsoft.Extensions.Logging;

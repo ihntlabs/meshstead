@@ -7,12 +7,8 @@ using Meshstead.Agents;
 using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Providers.Gemini;
-using Meshstead.Rooms;
-using Meshstead.Secrets;
 using Meshstead.Turns;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests;
 

@@ -2,14 +2,12 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using Bobcat;
 using Bobcat.Xunit;
-using Marten;
 using Meshstead.Connections;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Web.Tests.Leak;
 using Meshstead.Web.Tests.Specs;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Connections;
 

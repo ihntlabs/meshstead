@@ -4,7 +4,6 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.Extensions.DependencyInjection;
-using Wolverine;
 
 namespace Meshstead.Tools;
 

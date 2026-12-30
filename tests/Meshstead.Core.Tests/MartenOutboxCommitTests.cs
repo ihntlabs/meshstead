@@ -1,7 +1,6 @@
 using System.Reflection;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 using Wolverine.Marten;
 
 namespace Meshstead.Core.Tests;

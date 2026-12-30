@@ -1,9 +1,7 @@
 using System.Text;
 using System.Text.Json;
-using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Mcp;
-using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
@@ -11,8 +9,6 @@ using Meshstead.UiCards;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Mcp;
-using Microsoft.Extensions.DependencyInjection;
-using Shouldly;
 
 namespace Meshstead.Web.Tests.Mcp;
 

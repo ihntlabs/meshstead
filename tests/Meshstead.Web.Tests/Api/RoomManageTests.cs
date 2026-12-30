@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;

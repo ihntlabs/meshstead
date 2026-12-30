@@ -13,7 +13,8 @@ namespace Meshstead.Node;
 /// Ephemeral loopback-only Streamable HTTP MCP (JSON-RPC 2.0) server bound to <c>127.0.0.1:0</c>
 /// strictly for the lifetime of a single bridged ACP agent turn.
 /// Enforces a per-turn 256-bit CSPRNG bearer token via <see cref="CryptographicOperations.FixedTimeEquals"/>,
-/// a 128 KiB request body limit (rejecting chunked transfer encoding), and a 4-connection concurrency cap.
+/// a 128 KiB request body limit (rejecting chunked transfer encoding), and a 4-connection concurrency cap
+/// (excess connections wait briefly for slot teardown before returning <c>429</c>).
 /// Pure <see cref="TcpListener"/> + <see cref="System.Text.Json"/> (zero NuGet packages, NativeAOT-clean).
 /// </summary>
 public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
@@ -24,6 +25,10 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
     public const string McpPath = "/mcp";
     public static readonly TimeSpan DefaultToolCallTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(10);
+    // Absorbs brief post-response handler teardown so sequential-to-burst clients do not spuriously hit 429.
+    private static readonly TimeSpan ConcurrencySlotGrace = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan GracefulDrainTimeout = TimeSpan.FromMilliseconds(50);
+    private const int MaxGracefulDrainBytes = 16 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly TcpListener _listener;
@@ -35,6 +40,7 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
     private readonly TimeSpan _toolCallTimeout;
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly SemaphoreSlim _connGate = new(MaxConcurrentConnections, MaxConcurrentConnections);
+    private readonly Lock _stateLock = new();
     private readonly Task _acceptTask;
     private int _activeHandlers;
     private TaskCompletionSource _drainedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -125,25 +131,40 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
 
             if (!_connGate.Wait(0))
             {
-                _ = Task.Run(async () =>
+                var acquired = false;
+                try
                 {
-                    try
+                    acquired = await _connGate.WaitAsync(ConcurrencySlotGrace, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    client.Dispose();
+                    break;
+                }
+
+                if (!acquired)
+                {
+                    _ = Task.Run(async () =>
                     {
-                        using (client)
+                        try
                         {
-                            await using var stream = client.GetStream();
-                            await WriteHttpResponseAsync(stream, 429, "Too Many Requests", null, [], CancellationToken.None).ConfigureAwait(false);
+                            using (client)
+                            {
+                                await using var stream = client.GetStream();
+                                await WriteHttpResponseAsync(stream, 429, "Too Many Requests", null, [], CancellationToken.None).ConfigureAwait(false);
+                                await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
+                            }
                         }
-                    }
-                    catch { }
-                }, CancellationToken.None);
-                continue;
+                        catch { }
+                    }, CancellationToken.None);
+                    continue;
+                }
             }
 
-            if (Interlocked.Increment(ref _activeHandlers) == 1)
+            lock (_stateLock)
             {
-                var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                Interlocked.Exchange(ref _drainedTcs, next);
+                if (++_activeHandlers == 1)
+                    _drainedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             }
 
             _ = Task.Run(async () =>
@@ -163,8 +184,11 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
                 finally
                 {
                     _connGate.Release();
-                    if (Interlocked.Decrement(ref _activeHandlers) == 0)
-                        Volatile.Read(ref _drainedTcs).TrySetResult();
+                    lock (_stateLock)
+                    {
+                        if (--_activeHandlers == 0)
+                            _drainedTcs.TrySetResult();
+                    }
                 }
             }, CancellationToken.None);
         }
@@ -180,15 +204,22 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
         if (status != 0 || request is null)
         {
             if (status == 413)
+            {
                 await WriteHttpResponseAsync(stream, 413, "Payload Too Large", null, [], CancellationToken.None).ConfigureAwait(false);
+                await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
+            }
             else if (status == 400)
+            {
                 await WriteHttpResponseAsync(stream, 400, "Bad Request", null, [], CancellationToken.None).ConfigureAwait(false);
+                await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
+            }
             return;
         }
 
         if (!string.Equals(request.Path, McpPath, StringComparison.Ordinal))
         {
             await WriteHttpResponseAsync(stream, 404, "Not Found", null, [], CancellationToken.None).ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
@@ -202,6 +233,7 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
                 [],
                 CancellationToken.None,
                 extraHeader: "Allow: POST\r\n").ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
@@ -215,12 +247,14 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
                 [],
                 CancellationToken.None,
                 extraHeader: "WWW-Authenticate: Bearer\r\n").ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
         if (request.Headers.ContainsKey("transfer-encoding"))
         {
             await WriteHttpResponseAsync(stream, 413, "Payload Too Large", null, [], CancellationToken.None).ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
@@ -229,12 +263,14 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
             || contentLength < 0)
         {
             await WriteHttpResponseAsync(stream, 400, "Bad Request", null, [], CancellationToken.None).ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
         if (contentLength > MaxRequestBodyBytes)
         {
             await WriteHttpResponseAsync(stream, 413, "Payload Too Large", null, [], CancellationToken.None).ConfigureAwait(false);
+            await GracefulCloseAfterResponseAsync(client, stream).ConfigureAwait(false);
             return;
         }
 
@@ -311,6 +347,7 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
             if (!hasId)
             {
                 // JSON-RPC notification (e.g. notifications/initialized).
+                // GracefulCloseAfterResponseAsync is skipped here because ReadExactBodyAsync already drained Content-Length bytes.
                 await WriteHttpResponseAsync(stream, 202, "Accepted", null, [], CancellationToken.None).ConfigureAwait(false);
                 return;
             }
@@ -358,6 +395,7 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
                     break;
             }
 
+            // GracefulCloseAfterResponseAsync is skipped here because ReadExactBodyAsync already drained Content-Length bytes.
             await WriteHttpResponseAsync(stream, 200, "OK", "application/json", responsePayload, CancellationToken.None).ConfigureAwait(false);
         }
     }
@@ -635,6 +673,40 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
         return buffer.WrittenSpan.ToArray();
     }
 
+    private static async Task GracefulCloseAfterResponseAsync(TcpClient client, NetworkStream stream)
+    {
+        try { client.Client.Shutdown(SocketShutdown.Send); }
+        catch { }
+
+        using var drainCts = new CancellationTokenSource(GracefulDrainTimeout);
+        var buffer = new byte[4096];
+        var drained = 0;
+        while (drained < MaxGracefulDrainBytes)
+        {
+            try
+            {
+                var read = await stream.ReadAsync(
+                    buffer.AsMemory(0, Math.Min(buffer.Length, MaxGracefulDrainBytes - drained)),
+                    drainCts.Token).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+                drained += read;
+            }
+            catch
+            {
+                break;
+            }
+        }
+    }
+
+    internal Task WaitForDrainedAsync(CancellationToken ct = default)
+    {
+        Task task;
+        lock (_stateLock)
+            task = _drainedTcs.Task;
+        return ct.CanBeCanceled ? task.WaitAsync(ct) : task;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -644,7 +716,10 @@ public sealed class NodeAcpLoopbackMcpServer : IAsyncDisposable
         try { _listener.Stop(); } catch { }
 
         try { await _acceptTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
-        try { await Volatile.Read(ref _drainedTcs).Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        Task drainedTask;
+        lock (_stateLock)
+            drainedTask = _drainedTcs.Task;
+        try { await drainedTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
 
         _disposeCts.Dispose();
     }

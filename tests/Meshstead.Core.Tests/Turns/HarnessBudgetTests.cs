@@ -2,7 +2,6 @@ using System.Text;
 using System.Text.Json;
 using Meshstead.Agents;
 using Meshstead.Mcp;
-using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;

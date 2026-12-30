@@ -1,8 +1,6 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Meshstead.Agents;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -11,7 +9,6 @@ using Meshstead.Secrets;
 using Meshstead.Tools;
 using Meshstead.Turns;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests;

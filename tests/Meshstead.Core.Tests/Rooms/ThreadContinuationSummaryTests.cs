@@ -1,5 +1,4 @@
 using JasperFx.Events;
-using Meshstead.Agents;
 using Meshstead.Rooms;
 
 namespace Meshstead.Core.Tests.Rooms;
