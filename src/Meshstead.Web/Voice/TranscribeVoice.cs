@@ -37,6 +37,7 @@ public static class TranscribeVoiceEndpoint
     [RequestFormLimits(MultipartBodyLengthLimit = VoiceSettings.MaxAllowedAudioBytes + 65_536)]
     public static async Task<IResult> Post(
         HttpRequest request,
+        [NotBody] Person caller,
         [NotBody] VoiceResolution resolution,
         VoiceService voice,
         CancellationToken ct)
@@ -73,6 +74,8 @@ public static class TranscribeVoiceEndpoint
         await using var stream = file.OpenReadStream();
         var result = await voice.TranscribeAsync(
             resolution,
+            caller.OrgId,
+            caller.Id,
             stream,
             file.Length,
             file.FileName,
@@ -95,6 +98,11 @@ public static class TranscribeVoiceEndpoint
         VoiceFailureKind.AudioTooLarge => TypedResults.Problem(new ProblemDetails
         {
             Status = StatusCodes.Status413PayloadTooLarge,
+            Title = message,
+        }),
+        VoiceFailureKind.SpendCapExceeded => TypedResults.Problem(new ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
             Title = message,
         }),
         VoiceFailureKind.ProviderUnavailable => TypedResults.Problem(new ProblemDetails

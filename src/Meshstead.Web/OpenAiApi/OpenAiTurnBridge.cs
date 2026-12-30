@@ -36,6 +36,7 @@ public static class OpenAiTurnBridge
         string? defaultAgentId,
         string? sessionKey,
         string? previousResponseId,
+        ISpendCapEnforcer spendCaps,
         CancellationToken ct)
     {
         var agent = await ResolveAgentAsync(session, caller, model, defaultAgentId, ct);
@@ -58,8 +59,16 @@ public static class OpenAiTurnBridge
             if (thread is null || thread.Closed || thread.RoomId != existingRoom.Id)
                 return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
 
+            var capError = await CheckNativeSpendCapAsync(spendCaps, caller, agent, ct);
+            if (capError is not null)
+                return (capError, null);
+
             return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, prevTurn.ThreadId, IsNewThread: false));
         }
+
+        var targetCapError = await CheckNativeSpendCapAsync(spendCaps, caller, agent, ct);
+        if (targetCapError is not null)
+            return (targetCapError, null);
 
         if (!string.IsNullOrWhiteSpace(sessionKey))
         {
@@ -73,6 +82,30 @@ public static class OpenAiTurnBridge
         }
 
         return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, Guid.NewGuid(), IsNewThread: true));
+    }
+
+    private static async Task<IResult?> CheckNativeSpendCapAsync(
+        ISpendCapEnforcer spendCaps,
+        Person caller,
+        AgentDefinition agent,
+        CancellationToken ct)
+    {
+        if (agent.Runtime != AgentRuntimeKind.Native)
+            return null;
+
+        var chain = agent.Chain.Select(c => (c.Provider, c.Model)).ToList();
+        var (allowedEntry, primaryVerdict) = await spendCaps.FindFirstAllowedChainEntryAsync(
+            caller.OrgId, caller.Id, chain, ct: ct);
+        if (allowedEntry is null && primaryVerdict.Blocked)
+        {
+            return OpenAiInputFormat.Error(
+                StatusCodes.Status429TooManyRequests,
+                primaryVerdict.ApiMessage!,
+                "insufficient_quota",
+                "spend_cap_exceeded");
+        }
+
+        return null;
     }
 
     public static (IResult, ValidatedPrompt?) ValidatePrompt(string? prompt, string emptyMessage)
@@ -167,7 +200,7 @@ public static class OpenAiTurnBridge
         }
     }
 
-    public static async Task<(bool Ok, string Text, string? ErrorMessage)> CollectTurnAsync(
+    public static async Task<(bool Ok, string Text, string? ErrorMessage, string? ErrorDetail)> CollectTurnAsync(
         OpenAiTurnTap.TurnSubscription subscription,
         CancellationToken ct)
     {
@@ -184,14 +217,14 @@ public static class OpenAiTurnBridge
                     break;
                 case OpenAiStreamEvent.Completed c:
                     var text = !string.IsNullOrEmpty(c.FinalText) ? c.FinalText : sb.ToString();
-                    return (true, text, null);
+                    return (true, text, null, null);
                 case OpenAiStreamEvent.Failed f:
-                    return (false, "", f.UserMessage);
+                    return (false, "", f.UserMessage, f.Detail);
             }
         }
 
         var fallback = !string.IsNullOrEmpty(subscription.FinalText) ? subscription.FinalText : sb.ToString();
-        return (true, fallback, null);
+        return (true, fallback, null, null);
     }
 
     private static async Task<AgentDefinition?> ResolveAgentAsync(
