@@ -20,7 +20,10 @@ public sealed record MySignInInfo(
     bool RecentSignIn = false,
     int PasskeyCount = 0,
     bool CanRemovePassword = false,
-    bool SsoOnly = false);
+    bool SsoOnly = false,
+    bool TotpEnabled = false,
+    int TotpRecoveryCodesRemaining = 0,
+    DateTimeOffset? TotpEnabledAt = null);
 
 public static class MySignInEndpoint
 {
@@ -40,17 +43,27 @@ public static class MySignInEndpoint
         var password = login?.PasswordHash is not null;
         var recent = SignIns.SignedInRecently(context, clock);
 
-        var config = await session.LoadAsync<OidcProviderConfig>(caller.OrgId, ct);
-        var link = await session.Query<ExternalLoginLink>()
-            .FirstOrDefaultAsync(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id, ct);
+        var batch = session.CreateBatchQuery();
+        var configRead = batch.Load<OidcProviderConfig>(caller.OrgId);
+        var linkRead = batch.Query<ExternalLoginLink>()
+            .FirstOrDefault(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id);
+        var totpRead = batch.Load<UserTotp>(caller.Id);
+        await batch.Execute(ct);
+
+        var config = await configRead;
+        var link = await linkRead;
+        var totp = await totpRead;
         var canRemovePassword = SignInMethods.CanRemovePassword(login, passkeyCount, link, config);
         var ssoOnly = config?.IsEffectiveSsoOnly == true;
+        var totpEnabled = totp is { Enabled: true };
+        var recoveryRemaining = totpEnabled ? totp!.RecoveryCodes.Count : 0;
+        var totpEnabledAt = totpEnabled ? totp!.EnabledAt : null;
 
         if (login is not null && SignInRules.HasChosenName(login))
-            return new MySignInInfo(login.UserName, passkey, password, "", recent, passkeyCount, canRemovePassword, ssoOnly);
+            return new MySignInInfo(login.UserName, passkey, password, "", recent, passkeyCount, canRemovePassword, ssoOnly, totpEnabled, recoveryRemaining, totpEnabledAt);
 
         var suggested = SignInRules.Suggest(caller.DisplayName);
         var validSuggested = SignInRules.NameProblem(suggested) is null ? suggested : "";
-        return new MySignInInfo(null, passkey, password, validSuggested, recent, passkeyCount, canRemovePassword, ssoOnly);
+        return new MySignInInfo(null, passkey, password, validSuggested, recent, passkeyCount, canRemovePassword, ssoOnly, totpEnabled, recoveryRemaining, totpEnabledAt);
     }
 }

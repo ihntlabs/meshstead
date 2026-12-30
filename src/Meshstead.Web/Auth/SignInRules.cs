@@ -28,6 +28,17 @@ public static class SignInRules
     public const string PasskeyWrongAccountTitle = "That passkey belongs to another account.";
     public const string NoPasskeysTitle = "No passkeys are registered on this account.";
     public const string ConcurrencyConflictTitle = "Your sign-in methods changed; refresh and try again.";
+    public const string TotpVerifyFailedTitle = "That verification code isn't valid, or your sign-in session expired.";
+    public const string InviteRequiresTotpPasswordResetTitle = "This account uses two-factor authentication. Set a new password to continue, or ask an admin to reset two-factor authentication.";
+    public const string TotpRequiresPasswordTitle = "Set a password before enabling two-factor authentication.";
+    public const string TotpAlreadyEnabledTitle = "Two-factor authentication is already enabled.";
+    public const string TotpNotEnabledTitle = "Two-factor authentication isn't enabled.";
+    public const string TotpSetupExpiredTitle = "Your two-factor setup expired. Start again to scan a new code.";
+    public const string InvalidTotpCodeTitle = "That verification code isn't valid.";
+    public const string TotpCodeJustUsedTitle = "That code was just used. Wait for the next code from your authenticator app.";
+    public const string InvalidTotpOrRecoveryCodeTitle = "That verification or recovery code isn't valid.";
+    public const string AdminSelfResetTotpTitle = "You can't reset your own two-factor authentication here.";
+    public const string AdminMemberTotpNotEnabledTitle = "This member doesn't have two-factor authentication enabled.";
 
     private const int MinName = 3;
     private const int MaxName = 32;

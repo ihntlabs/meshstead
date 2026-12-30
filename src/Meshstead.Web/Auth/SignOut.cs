@@ -22,5 +22,6 @@ public static class SignOutEndpoint
         if (signIn.Context.User.GetSessionId() is { } sid)
             await SignIns.DeleteUserSessionAsync(store, sid, ct);
         await signIn.SignOutAsync();
+        TwoFactorChallengeCookie.Clear(signIn.Context);
     }
 }

@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Auth;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
@@ -12,7 +13,7 @@ namespace Meshstead.Web.Admin;
 /// How one person signs in, as an admin sees it: the sign-in name they chose (null while they have none, or no login at all) and whether
 /// they have a passkey and a password. Never the hash, never a passkey's bytes.
 /// </summary>
-public sealed record PersonSignIn(Guid PersonId, string? Name, bool Passkey, bool Password, string? Email = null);
+public sealed record PersonSignIn(Guid PersonId, string? Name, bool Passkey, bool Password, string? Email = null, bool Totp = false);
 
 public static class AdminPeopleSignInEndpoint
 {
@@ -25,10 +26,19 @@ public static class AdminPeopleSignInEndpoint
     public static async Task<IReadOnlyList<PersonSignIn>> Get([NotBody] Person caller, IQuerySession session, UserManager<MeshsteadUser> users,
         IdentityDb identity, CancellationToken ct)
     {
-        var people = await session.Query<Person>()
+        var batch = session.CreateBatchQuery();
+        var peopleRead = batch.Query<Person>()
             .Where(p => p.OrgId == caller.OrgId)
             .OrderBy(p => p.DisplayName)
-            .ToListAsync(ct);
+            .ToList();
+        var withTotpRead = batch.Query<UserTotp>()
+            .Where(t => t.OrgId == caller.OrgId && t.Enabled)
+            .Select(t => t.Id)
+            .ToList();
+        await batch.Execute(ct);
+
+        var people = await peopleRead;
+        var withTotp = (await withTotpRead).ToHashSet();
         var ids = people.Select(p => p.Id).ToArray();
 
         // EF's ToListAsync by its full name: with both Marten's extension and EF's in scope the call is ambiguous.
@@ -45,9 +55,9 @@ public static class AdminPeopleSignInEndpoint
         return people.Select(p =>
         {
             if (p.ErasedAt is not null || !logins.TryGetValue(p.Id, out var login))
-                return new PersonSignIn(p.Id, null, false, false, p.ErasedAt is not null ? null : p.Email);
+                return new PersonSignIn(p.Id, null, false, false, p.ErasedAt is not null ? null : p.Email, false);
             var name = SignInRules.HasChosenName(login.UserName, login.PersonId) ? login.UserName : null;
-            return new PersonSignIn(p.Id, name, withPasskey.Contains(p.Id), login.HasPassword, p.Email);
+            return new PersonSignIn(p.Id, name, withPasskey.Contains(p.Id), login.HasPassword, p.Email, login.HasPassword && withTotp.Contains(p.Id));
         }).ToList();
     }
 }
