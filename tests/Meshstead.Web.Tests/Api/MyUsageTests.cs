@@ -133,10 +133,41 @@ public class MyUsageTests(MeshsteadFixture f) : IAsyncLifetime
         });
         var rawJson = await res.ReadAsTextAsync();
 
-        // Strict Wall-1 raw JSON assertions
-        rawJson.ShouldNotContain("100");
-        rawJson.ShouldNotContain("500");
-        rawJson.ShouldNotContain("7.77");
+        // Strict Wall-1 JSON property-key allowlist assertions (prevents org cap / override rate leakage)
+        using (var doc = JsonDocument.Parse(rawJson))
+        {
+            var root = doc.RootElement;
+            root.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ShouldBe(
+                new[]
+                {
+                    "byDay", "byModel", "cachedInputTokens", "days", "inputTokens", "monthToDateUsd",
+                    "orgCapBlocked", "orgCapMessage", "outputTokens", "personalCap", "todayUsd",
+                    "totalCalls", "windowUsd",
+                }.OrderBy(n => n, StringComparer.Ordinal));
+
+            root.GetProperty("personalCap").EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ShouldBe(
+                new[]
+                {
+                    "alertThresholdPercent", "capUsd", "currentUsd", "enforced",
+                    "percentUsed", "remainingUsd", "resetsAtUtc", "tier",
+                }.OrderBy(n => n, StringComparer.Ordinal));
+
+            foreach (var row in root.GetProperty("byModel").EnumerateArray())
+            {
+                row.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ShouldBe(
+                    new[] { "calls", "cachedInputTokens", "estimatedUsd", "inputTokens", "model", "outputTokens", "provider" }
+                        .OrderBy(n => n, StringComparer.Ordinal));
+            }
+
+            foreach (var row in root.GetProperty("byDay").EnumerateArray())
+            {
+                row.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ShouldBe(
+                    new[] { "calls", "cachedInputTokens", "day", "estimatedUsd", "inputTokens", "outputTokens" }
+                        .OrderBy(n => n, StringComparer.Ordinal));
+            }
+        }
+
+        // Member B and unattributed background usage must never appear
         rawJson.ShouldNotContain("rateSource");
         rawJson.ShouldNotContain("inputPerMillionUsd");
         rawJson.ShouldNotContain("cachedInputPerMillionUsd");
@@ -248,16 +279,32 @@ public class MyUsageTests(MeshsteadFixture f) : IAsyncLifetime
         var hardRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Amanda);
-            s.Get.Url("/api/me/usage?days=365"); // clamped to 90
+            s.Get.Url("/api/me/usage?days=365"); // within 1..366
             s.StatusCodeShouldBe(200);
         });
         var hardJson = await hardRes.ReadAsTextAsync();
         hardJson.ShouldNotContain("$");
         var hardView = JsonSerializer.Deserialize<MyUsageSummaryView>(hardJson, WebJson)!;
-        hardView.Days.ShouldBe(90);
+        hardView.Days.ShouldBe(365);
         hardView.MonthToDateUsd.ShouldBe(0m);
         hardView.OrgCapBlocked.ShouldBeTrue();
         hardView.OrgCapMessage.ShouldNotBeNullOrWhiteSpace();
         hardView.OrgCapMessage.ShouldNotContain("$");
+
+        var maxRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Get.Url("/api/me/usage?days=999"); // clamped to 366
+            s.StatusCodeShouldBe(200);
+        });
+        JsonSerializer.Deserialize<MyUsageSummaryView>(await maxRes.ReadAsTextAsync(), WebJson)!.Days.ShouldBe(366);
+
+        var minRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Get.Url("/api/me/usage?days=0"); // clamped to 1
+            s.StatusCodeShouldBe(200);
+        });
+        JsonSerializer.Deserialize<MyUsageSummaryView>(await minRes.ReadAsTextAsync(), WebJson)!.Days.ShouldBe(1);
     }
 }

@@ -1,17 +1,25 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Meshstead.Agent.Boards;
+using Meshstead.Agent.Subagents;
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Jobs;
+using Meshstead.Memories;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Subagents;
+using Meshstead.Tools;
+using Meshstead.Tools.Advisors;
+using Meshstead.Tools.Subagents;
 using Meshstead.Voice;
 using Meshstead.Web.ApiKeys;
 using Meshstead.Web.Boards;
 using Wolverine;
+using Wolverine.Persistence;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
@@ -563,5 +571,316 @@ public class SpendCapEnforcementTests(MeshsteadFixture f) : IAsyncLifetime
             rollup.InputTokens.ShouldBe(100_000);
             rollup.OutputTokens.ShouldBe(20_000);
         }
+    }
+
+    [Fact]
+    public async Task delegate_task_blocks_new_and_resume_when_capped_and_subagent_persists_attributed_pending_step_record()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["board_list", DelegateTaskTool.Name]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var (paRoom, paThread) = await AmandaPrivateAsync(fam);
+        var now = f.Clock.GetUtcNow();
+
+        // 1. Under cap: run a real subagent step that emits a tool call (SavePendingStepAsync path)
+        var runId = Guid.NewGuid();
+        var leaseId = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new SubagentRun
+            {
+                Id = runId,
+                OrgId = orgId,
+                RoomId = paRoom,
+                ParentThreadId = paThread,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                SpeakerId = fam.Amanda,
+                Audience = [fam.Amanda],
+                TargetAgentId = "jules",
+                AllowedTools = ["board_list"],
+                TaskPrompt = "List boards and summarize",
+                Status = SubagentStatus.Running,
+                MaxSteps = 4,
+                Step = 0,
+                LeaseId = leaseId,
+                StartedAt = now,
+                CreatedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        f.Model.Script(
+            new FakeStep(Calls: [new("c1", "board_list", "{}")], InputTokens: 120_000, OutputTokens: 5_000),
+            new FakeStep("Subagent complete.", InputTokens: 10_000, OutputTokens: 1_000));
+
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .SendMessageAndWaitAsync(new RunSubagentStep(runId, 1, Attempt: 0, LeaseId: leaseId));
+
+        await using (var q = f.Query())
+        {
+            var expectedId = RunSubagentStepHandler.SubagentCallRecordId(runId, 1);
+            var bgRec = (await q.LoadAsync<BackgroundProviderCallRecord>(expectedId)).ShouldNotBeNull();
+            bgRec.OrgId.ShouldBe(orgId);
+            bgRec.PersonId.ShouldBe(fam.Amanda);
+            bgRec.Purpose.ShouldBe("subagent");
+            bgRec.InputTokens.ShouldBe(120_000);
+            bgRec.OutputTokens.ShouldBe(5_000);
+        }
+
+        // 2. Exceed Amanda's personal cap with EnforceHardCaps = true
+        var pausedRunId = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new SubagentRun
+            {
+                Id = pausedRunId,
+                OrgId = orgId,
+                RoomId = paRoom,
+                ParentThreadId = paThread,
+                ParentTurnId = Guid.NewGuid(),
+                ParentAgentId = "jules",
+                SpeakerId = fam.Amanda,
+                Audience = [fam.Amanda],
+                TargetAgentId = "jules",
+                AllowedTools = ["board_list"],
+                TaskPrompt = "Paused run to resume",
+                Status = SubagentStatus.Paused,
+                MaxSteps = 4,
+                Step = 1,
+                CreatedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        await SeedCallAsync(orgId, paThread, fam.Amanda, "fake", "m", inputTokens: 1_000_000, at: now); // $10
+        await TrackAsync(_ => PutGovernanceAsync(fam.Jeff, monthlyPerPersonCapUsd: 5m, enforceHardCaps: true));
+
+        var ctx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(paRoom),
+            new ThreadId(paThread),
+            new PersonId(fam.Amanda),
+            new HashSet<PersonId> { new(fam.Amanda) },
+            new AgentId("jules"),
+            null,
+            [Initiators.Person(new PersonId(fam.Amanda))],
+            new TurnId(Guid.NewGuid()));
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var tool = new DelegateTaskTool();
+
+        // New run branch blocked
+        var newResult = await tool.InvokeAsync(
+            new ToolCall("d1", DelegateTaskTool.Name, """{"task":"new delegated task"}"""),
+            ctx,
+            scope.ServiceProvider,
+            CancellationToken.None);
+        newResult.Outcome.ShouldBe(ToolOutcome.Failed);
+        newResult.Content.ShouldNotContain("$");
+        newResult.Content.ShouldContain("spend cap");
+
+        // Resume run branch blocked
+        var resumeResult = await tool.InvokeAsync(
+            new ToolCall("d2", DelegateTaskTool.Name, $$"""{"resume_run_id":"{{pausedRunId:D}}"}"""),
+            ctx,
+            scope.ServiceProvider,
+            CancellationToken.None);
+        resumeResult.Outcome.ShouldBe(ToolOutcome.Failed);
+        resumeResult.Content.ShouldNotContain("$");
+        resumeResult.Content.ShouldContain("spend cap");
+
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<SubagentRun>(pausedRunId))!.Status.ShouldBe(SubagentStatus.Paused);
+            (await q.Query<SubagentRun>().Where(r => r.OrgId == orgId).CountAsync()).ShouldBe(2);
+        }
+    }
+
+    [Fact]
+    public async Task ask_advisor_is_blocked_and_memory_learner_stops_gracefully_preserving_cursor()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [AskAdvisorTool.Name, "memory_search"]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var now = f.Clock.GetUtcNow();
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var agent = (await s.LoadAsync<AgentDefinition>("jules")).ShouldNotBeNull();
+            agent.EscalationModel = new ProviderChoice("fake", "advisor-paid");
+            agent.MemoryLearningOff = false;
+            s.Store(agent);
+            await s.SaveChangesAsync();
+        }
+
+        // Run a normal turn first while uncapped so LearnFromChat has a thread & turn cursor
+        f.Model.Script(new FakeStep("Hello!"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "remember I prefer concise replies");
+        var turnId = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStarted>().Single().TurnId;
+        var memQuiet = f.Host.Services.GetRequiredService<MemoryLearningSettings>().Quiet;
+        f.Clock.Advance(memQuiet + TimeSpan.FromMinutes(1));
+
+        // Seed spend & enable org hard cap
+        await SeedCallAsync(orgId, fam.PJThread, fam.Jeff, "fake", "m", inputTokens: 1_000_000, at: f.Clock.GetUtcNow()); // $10
+        await TrackAsync(_ => PutGovernanceAsync(
+            fam.Jeff,
+            dailyOrgCapUsd: 5m,
+            enforceHardCaps: true,
+            overrides:
+            [
+                new { provider = "fake", model = "m", inputPerMillionUsd = 10m, cachedInputPerMillionUsd = 0m, outputPerMillionUsd = 0m },
+                new { provider = "fake", model = "advisor-paid", inputPerMillionUsd = 10m, cachedInputPerMillionUsd = 0m, outputPerMillionUsd = 0m },
+            ]));
+
+        var callsBefore = f.Model.Calls.Count;
+
+        // 1. ask_advisor blocked cleanly with zero LLM calls and zero $
+        var ctx = new TurnContext(
+            new OrgId(orgId),
+            new RoomId(fam.PJ),
+            new ThreadId(fam.PJThread),
+            new PersonId(fam.Jeff),
+            new HashSet<PersonId> { new(fam.Jeff) },
+            new AgentId("jules"),
+            null,
+            [Initiators.Person(new PersonId(fam.Jeff))],
+            new TurnId(Guid.NewGuid()));
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var advisorRes = await new AskAdvisorTool().InvokeAsync(
+                new ToolCall("adv1", AskAdvisorTool.Name, """{"question":"architecture check"}"""),
+                ctx,
+                scope.ServiceProvider,
+                CancellationToken.None);
+            advisorRes.Outcome.ShouldBe(ToolOutcome.Failed);
+            advisorRes.Content.ShouldNotContain("$");
+            advisorRes.Content.ShouldContain("spend cap");
+        }
+
+        // 2. MemoryLearner stops gracefully preserving cursor (UpToVersion == 0)
+        await f.Host.InvokeMessageAndWaitAsync(new LearnFromChat(fam.PJThread, turnId));
+        f.Model.Calls.Count.ShouldBe(callsBefore);
+
+        await using (var q = f.Query())
+        {
+            var ml = (await q.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(fam.PJThread, "jules"))).ShouldNotBeNull();
+            ml.Outcome.ShouldBe(MemoryLearning.Stopped);
+            ml.UpToVersion.ShouldBe(0);
+        }
+    }
+
+    [Fact]
+    public async Task blocked_card_comment_preserves_active_turn_and_mid_run_job_cap_failure_ends_over_budget()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["board_list", "card_comment", "card_move"]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var now = f.Clock.GetUtcNow();
+
+        await SeedCallAsync(orgId, fam.PJThread, fam.Jeff, "fake", "m", inputTokens: 1_000_000, at: now); // $10
+        await TrackAsync(_ => PutGovernanceAsync(fam.Jeff, dailyOrgCapUsd: 5m, enforceHardCaps: true));
+
+        // 1. Blocked CardCommentAdded on a card with an active running turn preserves ActiveTurnId & saga
+        var boardRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { name = "Active Saga Board" }).ToUrl("/api/boards");
+            s.StatusCodeShouldBe(201);
+        });
+        var board = JsonSerializer.Deserialize<BoardCreatedResponse>(await boardRes.ReadAsTextAsync(), WebJson)!.Board;
+
+        var activeTurnId = Guid.NewGuid();
+        var cardId = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new WorkCard
+            {
+                Id = cardId,
+                BoardId = board.Id,
+                OrgId = orgId,
+                Title = "Running card",
+                Description = "In progress",
+                Column = CardColumn.InProgress,
+                Assignee = new CardAssignee(AssigneeKind.Agent, "jules", "Jules"),
+                DispatchStatus = CardDispatchStatus.Running,
+                ActiveDispatchTurnId = activeTurnId,
+                CreatedById = fam.Jeff.ToString("D"),
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+            s.Insert(new CardWorkflowSaga
+            {
+                Id = cardId,
+                BoardId = board.Id,
+                TriggerPersonId = fam.Jeff,
+                ActiveTurnId = activeTurnId,
+                StartedAt = now,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .SendMessageAndWaitAsync(new CardCommentAdded(cardId, board.Id, fam.Jeff, "Jeff", Guid.NewGuid(), "blocked follow-up"));
+
+        await using (var q = f.Query())
+        {
+            var card = (await q.LoadAsync<WorkCard>(cardId)).ShouldNotBeNull();
+            card.DispatchStatus.ShouldBe(CardDispatchStatus.Running);
+            card.ActiveDispatchTurnId.ShouldBe(activeTurnId);
+            card.LastDispatchSummary.ShouldNotBeNull();
+            card.LastDispatchSummary.ShouldContain("spend cap");
+            card.LastDispatchSummary.ShouldNotContain("$");
+
+            var saga = (await q.LoadAsync<CardWorkflowSaga>(cardId)).ShouldNotBeNull();
+            saga.ActiveTurnId.ShouldBe(activeTurnId);
+        }
+
+        // 2. Mid-run scheduled job cap failure closes OverBudget with zero FaultStreak / zero JobOutage
+        var jobRunId = Guid.NewGuid();
+        var jobTurnId = Guid.NewGuid();
+        var job = new Job
+        {
+            Id = Guid.NewGuid(),
+            OrgId = orgId,
+            Owner = fam.Jeff,
+            Agent = "jules",
+            Name = "Mid-run cap job",
+            Instruction = "Check status.",
+            Schedule = new JobSchedule("0 8 * * 1", null),
+            TimeZone = "America/New_York",
+            NextRunAt = now.AddDays(1),
+            State = JobState.On,
+            Run = new JobRun(jobRunId, now, now, jobTurnId, null, now, fam.PJThread),
+        };
+        var failedTurn = new TurnRecord
+        {
+            Id = jobTurnId,
+            ThreadId = fam.PJThread,
+            Speaker = fam.Jeff,
+            Agent = "jules",
+            Status = TurnStatus.Failed,
+            FailureReason = SpendCapMessages.FailureReasonFor(SpendCapScope.OrgDaily),
+        };
+
+        Organization org;
+        Person owner;
+        AgentDefinition agent;
+        Room room;
+        await using (var q = f.Query())
+        {
+            org = (await q.LoadAsync<Organization>(orgId))!;
+            owner = (await q.LoadAsync<Person>(fam.Jeff))!;
+            agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+            room = (await q.LoadAsync<Room>(fam.PJ))!;
+        }
+        var scene = new JobScene(org, owner, agent, room, null, null);
+        var (ops, _) = JobRuns.End(job, JobEndings.Failed, failedTurn, null, scene, now);
+
+        job.FaultStreak.ShouldBe(0);
+        job.Last.ShouldNotBeNull();
+        job.Last.Outcome.ShouldBe(JobOutcomes.OverBudget);
+        job.Last.Error.ShouldNotBeNull();
+        job.Last.Error.ShouldNotContain("$");
+        ops.OfType<IStorageAction<JobOutage>>().ShouldBeEmpty();
+        ops.OfType<Insert<JobOutage>>().ShouldBeEmpty();
+        ops.OfType<Store<JobOutage>>().ShouldBeEmpty();
     }
 }

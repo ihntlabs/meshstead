@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Usage;
@@ -49,9 +50,6 @@ public sealed record MyUsageSummaryView(
 
 public static class GetMyUsageEndpoint
 {
-    public const int MinDays = 7;
-    public const int MaxDays = 90;
-
     private sealed record CallEntry(
         DateTimeOffset At,
         string Provider,
@@ -71,7 +69,7 @@ public static class GetMyUsageEndpoint
         CancellationToken ct,
         int days = 30)
     {
-        days = Math.Clamp(days, MinDays, MaxDays);
+        days = Math.Clamp(days, AdminUsageEndpoint.MinDays, AdminUsageEndpoint.MaxDays);
         var now = clock.GetUtcNow();
         var todayStart = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
         var monthStart = new DateTimeOffset(new DateTime(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, DateTimeKind.Utc));
